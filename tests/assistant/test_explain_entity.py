@@ -300,6 +300,28 @@ def test_a_plain_node_has_prices_slacks_and_no_feeders(ectx) -> None:
     assert "node_slack_down_d_e" in out["not_in_run"] and "cost_node_discounted_d_ec" in out["not_in_run"]
 
 
+def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(ectx) -> None:
+    """Scenario all: battery is a storage on its own node battery (storage__node), the alternative battery_invest
+    (ranked last) gives unit_size_energy 1 and number_of_existing_storages 50, battery storage_method
+    node_is_the_storage.  The name is the node's (which lists its storage with the storage's parameters); asked
+    as a storage, the inputs are the storage's, its node a membership, and its results its node's."""
+    out = _call(ectx, entity="battery", run="all_1")
+    assert out["entity_class"] == "node"
+    links = {link["entity_class"]: link for link in out["links"]}
+    storage = {row[0]: row for row in links["storage"]["parameters"]}
+    assert links["storage"]["entity"] == ["battery"]
+    assert storage["storage_method"][1] == "node_is_the_storage"
+    assert storage["unit_size_energy"][1::2] == [1.0, "battery_invest"]
+
+    out = _call(ectx, entity="battery", entity_class="storage", run="all_1")
+    assert out["entity_class"] == "storage"
+    rows = {row[0]: row for row in out["inputs"]["rows"]}
+    assert rows["number_of_existing_storages"][1::2] == [50.0, "battery_invest"]
+    assert rows["unit_size_energy"][1::2] == [1.0, "battery_invest"]
+    assert out["memberships"]["storage__node"] == [["battery", "battery"]]
+    assert "node_slack_down_d_e" in out["not_in_run"]
+
+
 # ---------------------------------------------------------------------------------------------------------
 # Inputs
 
@@ -338,7 +360,7 @@ def test_unknown_names_other_scenarios_and_other_classes(ectx) -> None:
     message = _refused(ectx, entity="coal_plant", run="multi_year_1", scenario="all")
     assert message.startswith('The result folder "multi_year_1" is a run of scenario "multi_year", not of "all".')
     message = _refused(ectx, entity="wind_coal", run="multi_year_1")
-    assert "not a unit, connection or node" in message and '"group"' in message
+    assert "not a unit, connection, node or storage" in message and '"group"' in message
     message = _refused(ectx, entity="coal_plant")
     assert message.startswith("explain_entity needs a result folder") and '"multi_year_1"' in message
     message = _refused(ectx, entity="coal_plant", scenario="no_such_scenario")

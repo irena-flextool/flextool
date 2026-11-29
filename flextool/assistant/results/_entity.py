@@ -1,4 +1,4 @@
-"""explain_entity's readers: one unit, connection or node of one run, its inputs beside its results, and the
+"""explain_entity's readers: one unit, connection, node or storage of one run, its inputs beside its results, and the
 hints the two give together (item 209).
 
 **Inputs** are those of the run's scenario in the run's own input source
@@ -6,8 +6,9 @@ hints the two give together (item 209).
 (``[parameter, value, unit, from_alternative]``, a short map as its table, a longer one summarised), with
 ``invest_method`` and ``existing`` always shown (``"default"`` / ``"not set"`` when no alternative sets them), the
 parameters of its flow and profile links (:data:`LINK_CLASSES`) and the names of its other memberships (groups,
-reserves, flowGroups).  A node lists only its own links (profiles, groups), not the units and connections that
-feed it.
+reserves, flowGroups).  A node lists only its own links (groups, its storage with the storage's parameters and
+profiles), not the units and connections that feed it.  A storage's results are its node's (the storage result
+tables come in a later release).
 
 **Results** are read per period, each block naming its table and unit: capacity (existing, invested, divested,
 in construction, total, never summed over periods), the flows per connected node (never summed over nodes; the
@@ -34,20 +35,24 @@ from flextool.assistant.results import _query
 from flextool.assistant.unit_wording import scaled, shown_unit
 from flextool.lean_parquet import to_long
 
+#: The classes with result tables of their own.
 CLASSES = ("unit", "connection", "node")
+#: The classes explain_entity explains: a storage's results are those of its node (storage__node).
+INPUT_CLASSES = (*CLASSES, "storage")
 #: The link classes whose parameters are inputs of the entity (the others are listed by name only).
 LINK_CLASSES = ("unit__inputNode", "unit__outputNode", "unit__node__profile", "connection__node__node",
-                "node__profile", "connection__profile")
+                "storage__profile", "connection__profile")
 #: The links of a node that are its own (a node's flow links are the inputs of its units and connections).
-NODE_LINK_PREFIXES = ("node__", "group__node")
-#: Parameters shown also when no alternative sets them: (parameter, what the row says without a default).
-ALWAYS_SHOWN = ("invest_method", "existing")
+NODE_LINK_PREFIXES = ("node__", "group__node", "storage__node")
+#: Parameters shown also when no alternative sets them (when the class has them).
+ALWAYS_SHOWN = ("invest_method", "existing", "number_of_existing_storages", "unit_size_energy")
 NOT_SET = "not set"
 DEFAULT = "default"
 #: The parameters kept by the cut step "investment-relevant inputs only".
 INVESTMENT_PREFIXES = ("invest", "retire", "existing", "lifetime", "payback", "cumulative", "net_salvage",
-                       "fixed_cost", "discount_rate", "unitsize", "virtual_unitsize", "construction",
-                       "age_at_model_start", "build_year", "end_of_life")
+                       "fixed_cost", "discount_rate", "unitsize", "virtual_unitsize", "unit_size_energy",
+                       "number_of_existing_storages", "construction", "age_at_model_start", "build_year",
+                       "end_of_life")
 #: |value| below this is zero (slack and investment-value readings).
 ZERO = 1e-6
 #: Relative tolerance of a hint's equality (a result equal to its limit).

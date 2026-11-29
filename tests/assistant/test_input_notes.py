@@ -110,9 +110,27 @@ def test_every_inflow_method_has_its_conclusion() -> None:
 ])
 def test_existing_with_and_without_a_virtual_unitsize(size, expected) -> None:
     assert _notes("unit", "existing", size) == [expected]
-    if size is None:
-        assert _notes("node", "existing", size) == [
-            "Here virtual_unitsize is not set, so existing is the capacity itself (MWh)."]
+
+
+@pytest.mark.parametrize(("size", "expected"), [
+    (50.0, "Here unit_size_energy is 50, so the existing capacity is number_of_existing_storages × 50 MWh."),
+    (None, "Here unit_size_energy is not set: the storage needs one (above 0) to run."),
+    (0.0, "Here unit_size_energy is 0: it must be above 0, so the storage stops the run."),
+])
+def test_a_storage_counts_units_of_its_unit_size(size, expected) -> None:
+    """reference/storages.md: the existing capacity is number_of_existing_storages × unit_size_energy, and
+    unit_size_energy is required (above 0).  A node has no existing or storage parameters any more."""
+    assert _notes("storage", "number_of_existing_storages", size) == [expected]
+    assert notes_for("node", "existing") == []
+    assert notes_for("node", "storage_state_start") == []
+    assert notes_for("storage", "storage_state_start") == [
+        "A share of the storage capacity (0 to 1), not an amount of energy."]
+
+
+def test_storage_investment_needs_an_invest_method() -> None:
+    assert _notes("storage", "invest_max_total", None) == [
+        "Here invest_method is not_allowed (default), so the storage cannot invest and invest_max_total is not "
+        "used."]
 
 
 def test_the_method_sets_cover_the_schema_lists() -> None:

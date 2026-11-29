@@ -1,5 +1,5 @@
-"""explain_entity: one unit, connection or node of one run in one call, its inputs beside its results with the
-hints the two give together (item 209; the readers are ``results._entity``).
+"""explain_entity: one unit, connection, node or storage of one run in one call, its inputs beside its results
+with the hints the two give together (item 209; the readers are ``results._entity``).
 
 The run is named (``run``, refused as query_result refuses it) or is the newest run of ``scenario``
 (``_runs.select_runs``, then ``_runs.resolve_run`` on it: a scenario whose latest run did not succeed is refused,
@@ -111,10 +111,14 @@ def _select_run(ctx: AssistantContext, args: dict) -> tuple[_runs.ResolvedRun, l
 
 
 def _entity_class(rr: _runs.ResolvedRun, db, source: str, name: str, wanted: str | None) -> str:
-    """The entity's class: the one given, else the only one of unit, connection and node that has the name (in
-    the input data, or in the run's results when the input data cannot be read)."""
+    """The entity's class: the one given, else the only one of unit, connection, node and storage that has the
+    name (in the input data, or in the run's results when the input data cannot be read).  A node and a storage
+    of the same name (a storage on its own node, as the migration names them) are the node, which shows its
+    storage."""
     if db is not None:
-        found = [cls for cls in _entity.CLASSES if db.entity_by_name(cls, name) is not None]
+        found = [cls for cls in _entity.INPUT_CLASSES if db.entity_by_name(cls, name) is not None]
+        if wanted is None and found == ["node", "storage"] and db.entity("storage__node", (name, name)) is not None:
+            return "node"
         if wanted is not None:
             if wanted not in found:
                 candidates = sorted(e.name for e in db.entities.get(wanted, {}).values())
@@ -136,7 +140,8 @@ def _entity_class(rr: _runs.ResolvedRun, db, source: str, name: str, wanted: str
         other = sorted({e.entity_class for e in match_names(db, name)})
         if other:
             raise ToolError("explain_not_explained", entity=name, names=other, source=source)
-        everything = sorted({e.name for cls in _entity.CLASSES for e in db.entities.get(cls, {}).values()})
+        everything = sorted({e.name for cls in _entity.INPUT_CLASSES
+                             for e in db.entities.get(cls, {}).values()})
         raise ToolError("entity_not_found", entity=name, source=source, similar=similar_text(name, everything))
     if wanted is not None:
         return wanted
@@ -206,7 +211,9 @@ class _Inputs:
                 continue
             if cls == "node" and not rel.entity_class.startswith(_entity.NODE_LINK_PREFIXES):
                 continue            # a node's flow links are its feeders': not listed (orchestrator Q5)
-            if rel.entity_class in _entity.LINK_CLASSES:
+            if rel.entity_class == "storage__node" and cls == "node":
+                self._add_storage(db, view, rel.byname[0])
+            elif rel.entity_class in _entity.LINK_CLASSES:
                 self.links.append((rel.entity_class, rel.byname, _value_rows(db, view, rel.entity_class,
                                                                              rel.byname)))
             else:
@@ -219,8 +226,25 @@ class _Inputs:
                 inputs.append(rel.byname[1])
             elif rel.entity_class == "connection__node__node":
                 self.nodes += list(rel.byname[1:])
+            elif rel.entity_class == "storage__node":
+                self.nodes.append(rel.byname[1])
         # The nodes whose prices are shown: a unit's output nodes, then its input nodes.
         self.nodes = list(dict.fromkeys([*self.nodes, *inputs]))
+
+    def _add_storage(self, db, view, storage: str) -> None:
+        """A node's storage as one of its links: the storage's own parameters, then its profile links and groups."""
+        if not view.active("storage", (storage,))[0]:
+            return
+        self.links.append(("storage", (storage,), _value_rows(db, view, "storage", (storage,))))
+        for rel in sorted(db.relationships_of("storage", storage), key=lambda r: (r.entity_class, r.byname)):
+            if not view.active(rel.entity_class, rel.byname)[0]:
+                continue
+            if rel.entity_class == "storage__profile":
+                self.links.append((rel.entity_class, rel.byname, _value_rows(db, view, rel.entity_class,
+                                                                             rel.byname)))
+            elif rel.entity_class == "group__storage":
+                self.memberships.setdefault(rel.entity_class, []).append(list(rel.byname))
+                self.groups.append(rel.byname[0])
 
     @property
     def units(self) -> list[str]:
@@ -269,15 +293,20 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
         inactive = not active
         inputs = _Inputs(db, view, cls, name)
 
-    blocks, missing, large = _entity.read_results(rr.folder, cls, name)
+    # A storage's results are its node's (storage__node); the storage keeps its own name and inputs.
+    result_cls, result_name = cls, name
+    if cls == "storage":
+        result_cls = "node"
+        result_name = inputs.nodes[0] if inputs is not None and inputs.nodes else name
+    blocks, missing, large = _entity.read_results(rr.folder, result_cls, result_name)
     if inactive:
         # First of the notes.  Whether the entity is part of the scenario comes from the current input data: the
         # "no capacity, flows or results" part only when the run has none of its results either.
         notes.insert(0, inactive_note(ctx, cls, name, view.scenario, inactive_reason,
                                       consequence=None if not blocks else ""))
     nodes = list(inputs.nodes) if inputs is not None else []
-    if cls == "node":
-        nodes = [name]
+    if result_cls == "node":
+        nodes = [result_name]
     for key in ("output_flows", "input_flows", "flow_to_first_node", "flow_to_second_node"):
         if key in blocks:
             nodes += [row[1] for row in blocks[key]["rows"]]
@@ -289,7 +318,7 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
     elif nodes:
         missing.append(_entity.PRICES_TABLE)
     if "costs" in blocks:
-        blocks["costs"]["note"] = _entity.TEXTS["costs_note"].format(table=_entity.ANNUALIZED_COSTS[cls])
+        blocks["costs"]["note"] = _entity.TEXTS["costs_note"].format(table=_entity.ANNUALIZED_COSTS[result_cls])
     hints = _entity.hints(inputs.hint_inputs if inputs is not None else {}, blocks,
                           inputs.groups if inputs is not None else [])
     if any(key in blocks for key in _entity.ANNUALIZED_BLOCKS):
@@ -299,7 +328,7 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
     too_large = [t.table for t in large]
     if too_large:
         notes.append(_entity.TEXTS["too_large"])
-    related = _entity.related_tables(rr.folder, cls)
+    related = _entity.related_tables(rr.folder, result_cls)
 
     units = [b.get("unit") for b in blocks.values() if b.get("unit")]
     units += [row[-1] for b in blocks.values() if "unit" in b.get("columns", []) for row in b["rows"] if row[-1]]
@@ -380,7 +409,7 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
 TOOLS = [
     make_tool(
         name="explain_entity", title="One entity's inputs and results in one run",
-        description=("One unit, connection or node in one run: its inputs in the run's scenario, and per period "
+        description=("One unit, connection, node or storage in one run (a storage's results are its node's): its inputs in the run's scenario, and per period "
                      "with table and unit its capacity (existing, invested, divested, total), flows per connected "
                      "node, capacity factor, curtailment, storage state, prices at its nodes (mean, min, max), "
                      "non-zero discounted costs and investment value; hints name the input a result is consistent "
@@ -388,7 +417,7 @@ TOOLS = [
                      "(source picks the input source). entity_class only for a name of several classes. max_rows "
                      "(default 20) caps each part's rows."),
         properties={"entity": {"type": "string"},
-                    "entity_class": {"type": "string", "enum": list(_entity.CLASSES)},
+                    "entity_class": {"type": "string", "enum": list(_entity.INPUT_CLASSES)},
                     "run": {"type": "string"}, "scenario": {"type": "string"}, "source": {"type": "string"},
                     "max_rows": {"type": "integer"}, "max_chars": {"type": "integer"}},
         required=("entity",), handler=explain_entity, area="results", small_tier=False,

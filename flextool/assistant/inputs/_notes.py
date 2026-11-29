@@ -33,13 +33,13 @@ class Trap:
     conclude: Callable[[Any, bool], str | None] | None = None
 
 
-_INVEST_CLASSES = ("unit", "connection", "node", "group")
+_INVEST_CLASSES = ("unit", "connection", "storage", "group")
 
 
 @dataclass(frozen=True)
 class InvestMethods:
     """The invest_method values that allow each decision and use each limit, as the engine builds them
-    (engine/preprocess/params/_existing.py).  ``known``: every value of a unit, connection, node or group;
+    (engine/preprocess/params/_existing.py).  ``known``: every value of a unit, connection, storage or group;
     ``group_no_invest``: the group values under which the group limits no investment (``not_active`` and the
     retire-only values)."""
 
@@ -150,6 +150,17 @@ def _existing_conclusion(capacity: str) -> Callable[[Any, bool], str | None]:
     return conclude
 
 
+def _storage_count_conclusion(size: Any, is_default: bool) -> str | None:
+    if size is None:
+        return "Here unit_size_energy is not set: the storage needs one (above 0) to run."
+    if isinstance(size, bool) or not isinstance(size, (int, float)):
+        return None
+    if size > 0:
+        return f"Here unit_size_energy is {size:g}, so the existing capacity is number_of_existing_storages × " \
+               f"{size:g} MWh."
+    return f"Here unit_size_energy is {size:g}: it must be above 0, so the storage stops the run."
+
+
 #: What FlexTool does with a node's stored inflow under each inflow_method.
 INFLOW_METHODS: dict[str, str] = {
     "use_original": "FlexTool uses the stored inflow as it is",
@@ -207,13 +218,22 @@ def traps() -> dict[tuple[str, str], tuple[Trap, ...]]:
             out.setdefault(key, []).append(trap)
 
     # (a) existing is a count only with virtual_unitsize above 0
-    for cls, capacity in (("unit", "MW"), ("connection", "MW"), ("node", "MWh")):
+    for cls, capacity in (("unit", "MW"), ("connection", "MW")):
         add((cls, "existing"), Trap(
             f"existing is a number of units only when virtual_unitsize is above 0; the capacity is then existing "
             f"× virtual_unitsize. With virtual_unitsize unset, 0 or below, existing is the capacity itself "
             f"({capacity}).", control="virtual_unitsize", conclude=_existing_conclusion(capacity)))
         add((cls, "virtual_unitsize"), Trap(
             "A value of 0 or below counts as not set: existing is then the capacity itself, not a number of units."))
+    # (a2) a storage's existing capacity is a count of units of unit_size_energy
+    add(("storage", "number_of_existing_storages"), Trap(
+        "A number of units, not a capacity: the existing capacity is number_of_existing_storages × "
+        "unit_size_energy (MWh, or the node's unit_of_measure).", control="unit_size_energy",
+        conclude=_storage_count_conclusion))
+    add(("storage", "unit_size_energy"), Trap(
+        "The energy capacity of one unit (MWh, or the node's unit_of_measure), required and above 0. The "
+        "existing capacity is number_of_existing_storages × unit_size_energy; investment and retirement limits "
+        "are in MWh."))
     # (b) a connection's capacity limits the delivered flow
     for param in ("existing", "efficiency"):
         add(("connection", param), Trap(
@@ -249,7 +269,7 @@ def traps() -> dict[tuple[str, str], tuple[Trap, ...]]:
             "(the default). penalty_method off removes that slack: the node balance is then a hard equality.",
             control="penalty_method", conclude=_penalty_conclusion(param)))
     # (h) storage_state_start is a share
-    add(("node", "storage_state_start"), Trap(
+    add(("storage", "storage_state_start"), Trap(
         "A share of the storage capacity (0 to 1), not an amount of energy."))
     return {k: tuple(v) for k, v in out.items()}
 

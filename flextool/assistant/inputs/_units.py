@@ -1,24 +1,25 @@
 """The unit of an input parameter, from the shipped schema's description bracket (P0 §4.3).
 
 ``[-]`` is a ratio or share (shown as dimensionless); ``[MW or MWh]`` of a group depends on its members (units and
-connections: MW, storage nodes: MWh, ``resolve_group_capacity_type``); ``[MW or count]`` / ``[MWh or count]`` of
-``existing`` depends on the entity's ``virtual_unitsize`` (above 0: a number of units).  Markers that are not units
+connections: MW, storages and their nodes: MWh, ``resolve_group_capacity_type``); ``[MW or count]`` of ``existing``
+depends on the entity's ``virtual_unitsize`` (above 0: a number of units).  Markers that are not units
 (``[choice]``, ``[yes/no]``, ``[name]``, ``[text]``, ``[version number]``) give no unit.  The tools word the unit
 with :func:`flextool.assistant.unit_wording.shown_unit`.
 
-A node can set ``unit_of_measure`` (m3, t, MWh_th; default MWh).  With *nodes* (a :class:`NodeTopology` of the
+A node can set ``unit_of_measure`` (m3, t, MWh_th; default MWh). With *nodes* (a :class:`NodeTopology` of the
 scenario) the MWh / MW / kWh / kW of a bracket are rewritten for the nodes the parameter is about
 (:func:`node_sources`): the amount tokens (MWh, kWh) to the node's unit A, the rate tokens (MW, kW) to its rate R
-(m3 -> m3/h) or the kilo forms.  Each token has its own source (critique M8): ``unit__inputNode.startup_energy``
-``[MWh per MW started]`` takes MWh from the input node and MW from the unit's capacity side.  Nodes of different
-units give ``Mixed units of measure!`` and the reason names them.  The power features (reserves, inertia,
-non-synchronous share, capacity margin, ``MWs``, ``MVA``) are never rewritten.
+(m3 -> m3/h) or the kilo forms. A storage's amounts are in the unit of its node (``storage__node``). Each token has
+its own source (critique M8): ``unit__inputNode.startup_energy`` ``[MWh per MW started]`` takes MWh from the input
+node and MW from the unit's capacity side. Nodes of different units give ``Mixed units of measure!`` and the reason
+names them. The power features (reserves, inertia, non-synchronous share, capacity margin, ``MWs``, ``MVA``) are
+never rewritten.
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from flextool import units_of_measure as uom
@@ -26,7 +27,7 @@ from flextool.units_of_measure import NOT_UNITS, bracket
 from flextool.assistant.inputs._schema import shipped_schema
 from flextool.assistant.unit_wording import DIMENSIONLESS
 
-_COUNT_FORMS = {"[MW or count]": "MW", "[MWh or count]": "MWh"}
+_COUNT_FORMS = {"[MW or count]": "MW"}
 _GROUP_FORM = "[MW or MWh]"
 _PER_RE = re.compile(r"^\s*(per [^.;,]+)")
 
@@ -99,14 +100,15 @@ def _schema_unit(entity_class: str, parameter: str, *, value_of: Callable[[str],
         from flextool.engine.autoscale._quantity_types import QuantityType, resolve_group_capacity_type
 
         word = {QuantityType.POWER: "MW", QuantityType.ENERGY: "MWh"}
-        kinds = sorted({word[resolve_group_capacity_type(parameter, m)] for m in (members or ())
-                        if m in ("unit", "connection", "node")})
+        # A storage counts as its node (the engine's group_entity reads group__storage as its node's membership).
+        kinds = sorted({word[resolve_group_capacity_type(parameter, "node" if m == "storage" else m)]
+                        for m in (members or ()) if m in ("unit", "connection", "node", "storage")})
         if len(kinds) == 1:
             return kinds[0], ("the group's members are units or connections" if kinds == ["MW"]
-                              else "the group's members are storage nodes")
+                              else "the group's members are storages")
         if len(kinds) > 1:
-            return "MW or MWh", "the group has units or connections (MW) and storage nodes (MWh) as members"
-        return "MW or MWh", "MW for a group of units and connections, MWh for a group of storage nodes"
+            return "MW or MWh", "the group has units or connections (MW) and storages (MWh) as members"
+        return "MW or MWh", "MW for a group of units and connections, MWh for a group of storages"
     unit = mark[1:-1]
     rest = definition.description[len(mark):]
     per = _PER_RE.match(rest)
@@ -141,8 +143,9 @@ class NodeTopology:
     inputs: dict[str, tuple[str, ...]]          # unit -> its input nodes (unit__inputNode)
     connection_ends: dict[str, tuple[str, ...]]  # connection -> its nodes (connection__node__node)
     commodity_nodes: dict[str, tuple[str, ...]]  # commodity -> its nodes (commodity__node)
-    group_members: dict[str, tuple[tuple[str, str], ...]]  # group -> (class, member) of group__node/unit/connection
+    group_members: dict[str, tuple[tuple[str, str], ...]]  # group -> (class, member) of group__node/unit/...
     flowgroup_nodes: dict[str, tuple[str, ...]]  # flowGroup -> the nodes of its arcs
+    storage_nodes: dict[str, tuple[str, ...]] = field(default_factory=dict)  # storage -> its node (storage__node)
 
     def capacity_side(self, unit: str) -> tuple[str, ...]:
         """A unit's capacity-side nodes: its outputs, else its inputs."""
@@ -163,7 +166,7 @@ def node_topology(view) -> NodeTopology:
         (byname[0], item.parsed()) for byname in db.entities.get("node", {})
         if view.active("node", byname)[0] and (item := view.value("node", byname, "unit_of_measure")) is not None)
     if not node_units:
-        return NodeTopology({}, {}, {}, {}, {}, {}, {})
+        return NodeTopology({}, {}, {}, {}, {}, {}, {}, {})
 
     def pairs(cls: str, first: int = 0, second: int = 1) -> dict[str, tuple[str, ...]]:
         out: dict[str, list[str]] = {}
@@ -178,7 +181,8 @@ def node_topology(view) -> NodeTopology:
             if n not in ends.setdefault(el[0], []):
                 ends[el[0]].append(n)
     members: dict[str, list[tuple[str, str]]] = {}
-    for cls, kind in (("group__node", "node"), ("group__unit", "unit"), ("group__connection", "connection")):
+    for cls, kind in (("group__node", "node"), ("group__storage", "storage"), ("group__unit", "unit"),
+                      ("group__connection", "connection")):
         for el in active(cls):
             members.setdefault(el[0], []).append((kind, el[1]))
     flow: dict[str, list[str]] = {}
@@ -188,7 +192,8 @@ def node_topology(view) -> NodeTopology:
                 flow[el[0]].append(el[2])
     return NodeTopology(node_units, pairs("unit__outputNode"), pairs("unit__inputNode"),
                         {k: tuple(v) for k, v in ends.items()}, pairs("commodity__node"),
-                        {k: tuple(v) for k, v in members.items()}, {k: tuple(v) for k, v in flow.items()})
+                        {k: tuple(v) for k, v in members.items()}, {k: tuple(v) for k, v in flow.items()},
+                        pairs("storage__node"))
 
 
 @dataclass(frozen=True)
@@ -210,6 +215,9 @@ def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
     name = byname[0] if byname else ""
     if entity_class == "node":
         src = _Source((name,), f"node {name}")
+        return src, src
+    if entity_class == "storage":
+        src = _Source(nodes.storage_nodes.get(name, ()), f"the node of storage {name}")
         return src, src
     if entity_class in ("unit__inputNode", "unit__outputNode", "connection__node") and len(byname) >= 2:
         arc = _Source((byname[1],), f"node {byname[1]}")
@@ -233,6 +241,7 @@ def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
         found: list[str] = []
         for kind, member in nodes.group_members.get(name, ()):
             side = ((member,) if kind == "node" else nodes.capacity_side(member) if kind == "unit"
+                    else nodes.storage_nodes.get(member, ()) if kind == "storage"
                     else nodes.connection_ends.get(member, ()))
             found.extend(n for n in side if n not in found)
         src = _Source(tuple(found), f"the members of group {name}")

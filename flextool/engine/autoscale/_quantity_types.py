@@ -761,7 +761,6 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     # A capacity, or a number of units with virtual_unitsize.
     ("existing", "unit"): "[MW or count]",
     ("existing", "connection"): "[MW or count]",
-    ("existing", "node"): "[MWh or count]",
     ("annual_flow", "node"): "[MWh/a]",
     # A reserve shortfall is paid per MW and hour.
     ("penalty_reserve", "reserve__upDown__group"): "[CUR/MW per hour]",

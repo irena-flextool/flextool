@@ -172,8 +172,9 @@ MESSAGES: dict[str, str] = {
                              "name a result folder of that source."),
     "explain_no_source_run": ("No result folder of scenario {scenario} is from the input source {source}. The "
                               "scenario's result folders are: {runs}."),
-    "explain_not_explained": ("{entity} is not a unit, connection or node in {source} (it is in {names}). "
-                              "explain_entity explains units, connections and nodes; get_entity shows any entity."),
+    "explain_not_explained": ("{entity} is not a unit, connection, node or storage in {source} (it is in "
+                              "{names}). explain_entity explains units, connections, nodes and storages; "
+                              "get_entity shows any entity."),
     "explain_several_classes": ("{entity} names entities of several classes ({names}) in {source}. Give "
                                 "entity_class, one of them."),
     "explain_not_in_results": ("The run {run} has no results of {entity}, and its input data cannot be read to say "
