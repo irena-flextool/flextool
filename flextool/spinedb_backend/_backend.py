@@ -859,8 +859,9 @@ class SpineDBBackend:
                             "map_index": idx_path,
                         })
             elif ptype in ("array", "time_series"):
-                # Reject array-valued ``node.storage_binding_method`` at
-                # ingestion.  The 2026-04 list-valued design (now reverted)
+                # Reject array-valued ``storage_binding_method`` at
+                # ingestion (a storage's, read as its node's through the
+                # storage view).  The 2026-04 list-valued design (now reverted)
                 # silently flattened arrays into one row per element,
                 # which downstream additive logic in
                 # ``calc_storage_vre.py`` and the constraint emitter
@@ -888,12 +889,12 @@ class SpineDBBackend:
                         "bind_forward_only",
                     ]
                     message = (
-                        "node.storage_binding_method must be a single "
+                        "storage.storage_binding_method must be a single "
                         "string, not an array.\n"
                         f"Offending entity: {ent_str}\n"
                         f"Array contents: {arr_repr}\n"
                         f"Allowed single-string values: {allowed}\n"
-                        "Pick `bind_within_solve_blended_weights` if the node "
+                        "Pick `bind_within_solve_blended_weights` if the storage "
                         "uses representative-period blended weights, "
                         "otherwise pick the dominant non-RP method from "
                         "your array.\n"

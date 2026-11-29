@@ -88,11 +88,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="First solve of a nesting level does not continue the higher level",
         topic=_SOLVES,
         body=(
-            "The solve is the first solve of its nesting level, so its storage nodes start from their "
+            "The solve is the first solve of its nesting level, so its storages start from their "
             "`storage_start_end_method` (`fix_start`) or free, not from the state a solve of a higher level "
             "realised before it. This happens when a nesting level first appears later in the model.\n\n"
             "**How to fix:** usually nothing. If the storage should continue the higher level's state, start the "
-            "nested level together with the higher level, or give the storage nodes a `storage_state_start`."
+            "nested level together with the higher level, or give the storages a `storage_state_start`."
         ),
     ),
     WarningSpec(
@@ -471,9 +471,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         severity=NOTE,
         body=(
-            "In a rolling solve each period is one continuous timeblock, so the storage nodes with "
+            "In a rolling solve each period is one continuous timeblock, so the storages with "
             "`storage_binding_method` `bind_within_timeblock` use `bind_within_period` in this solve.\n\n"
-            "**How to fix:** nothing; set `bind_within_period` on the nodes to say it explicitly."
+            "**How to fix:** nothing; set `bind_within_period` on the storages to say it explicitly."
         ),
     ),
     WarningSpec(
@@ -483,7 +483,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         severity=NOTE,
         body=(
-            "The rolls of the rolling solve start inside a period. Storage nodes with `bind_within_period` (also "
+            "The rolls of the rolling solve start inside a period. Storages with `bind_within_period` (also "
             "`bind_within_timeblock`) or `bind_intraperiod_blocks` continue that period from the level the "
             "previous roll realised; a roll ends its part at least at that level, and the roll(s) holding the "
             "period's end end it at the level it started from.\n\n"
@@ -496,7 +496,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Storage start energy can be used up (an endowment)",
         topic=_STORAGE,
         body=(
-            "The storage nodes start the solve at `storage_state_start` on capacity the solve cannot change "
+            "The storages start the solve at `storage_state_start` on capacity the solve cannot change "
             "(existing capacity, no investment or life extension in the start period) and chain forward to a "
             "free end: `bind_forward_only`, no `fix_end`, no `use_reference_value` and no end fixed by an "
             "upper-level solve. The run may then use this start energy without producing it. This is a valid "
@@ -514,7 +514,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Start of investable storage not matched at the end",
         topic=_STORAGE,
         body=(
-            "The storage nodes start the solve at a level the solve decides by investing: `storage_state_start` "
+            "The storages start the solve at a level the solve decides by investing: `storage_state_start` "
             "(or the reference value of `use_reference_value`) on capacity the solve can build or extend in the "
             "start period, and chain forward. The matching end (the end held at least at the start) needs both "
             "ends in one solve, and this solve does not hold the last step of the model, so it is not applied: "
@@ -531,10 +531,10 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Start differs from the reference value",
         topic=_STORAGE,
         body=(
-            "The storage nodes have `storage_solve_horizon_method` `use_reference_value` and a "
+            "The storages have `storage_solve_horizon_method` `use_reference_value` and a "
             "`storage_start_end_method` that fixes the start (`fix_start` or `fix_start_end`), and their "
             "`storage_state_start` differs from `storage_state_reference_value` at their first step. The start "
-            "uses `storage_state_start`. (A node that does not fix its start starts from the reference value.) "
+            "uses `storage_state_start`. (A storage that does not fix its start starts from the reference value.) "
             "The debug log gives both values per node.\n\n"
             "**How to fix:** give `storage_state_start` the reference value of the first step, or set "
             "`storage_start_end_method` to `fix_nothing` (or `fix_end`) so that the start follows the reference "
@@ -563,7 +563,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Reference value below the start of investable storage",
         topic=_STORAGE,
         body=(
-            "The storage nodes have `storage_solve_horizon_method` `use_reference_value`, their reference value "
+            "The storages have `storage_solve_horizon_method` `use_reference_value`, their reference value "
             "at the end lies below their start, and the solve can invest in their storage in the period they "
             "start in. As for `fix_start_end`, the matching end stays (the end at least at the start), so "
             "storage built must still return its start energy, which caps that investment.\n\n"
@@ -578,11 +578,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         body=(
             "The solve is on representative periods (its timesets have `representative_period_weights`), and "
-            "the storage nodes use a `storage_binding_method` (`bind_within_solve`, `bind_within_period` or "
+            "the storages use a `storage_binding_method` (`bind_within_solve`, `bind_within_period` or "
             "`bind_intraperiod_blocks`) that moves the storage level from one representative period to the next "
             "without their weights, while the flows of each step count with the weight of its period. This is "
             "reasonable when the representative periods have equal weights or when the timing of the storage's "
-            "inflows does not matter (e.g. pumped hydro, large heat storage). Nodes with `storage_start_end_method` "
+            "inflows does not matter (e.g. pumped hydro, large heat storage). Storages with `storage_start_end_method` "
             "`fix_start_end` are not named (their binding method is not used). The debug log gives the "
             "timesets and the method of each node.\n\n"
             "**How to fix:** if the weights matter, use the `*_blended_weights` method, which weights the "
@@ -900,7 +900,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Rolling solve: start level of an instance not known",
         topic=_STORAGE,
         body=(
-            "In a rolling solve, the storage nodes with `bind_within_solve` continue each roll from the level the "
+            "In a rolling solve, the storages with `bind_within_solve` continue each roll from the level the "
             "previous roll realised, and the closing roll ends them at the level the instance (one run of the "
             "rolling solve within its upper-level solve) started from. That start level was not recorded for this instance, so the "
             "closing roll ends at the carried level instead: the storage does not return to its start over the "
@@ -915,11 +915,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Nested rolling solve: no start level for the first roll",
         topic=_STORAGE,
         body=(
-            "The storage nodes are fixed by the upper-level solve (a nested solve), but neither that solve "
+            "The storages are fixed by the upper-level solve (a nested solve), but neither that solve "
             "gives them a start level for the first roll nor do they have `storage_state_start` with a "
             "`storage_start_end_method` that fixes the start. The first roll then cycles on itself: it ends at "
             "the level it starts from. The debug log names the roll.\n\n"
-            "**How to fix:** set `storage_state_start` and `storage_start_end_method` `fix_start` on the nodes, "
+            "**How to fix:** set `storage_state_start` and `storage_start_end_method` `fix_start` on the storages, "
             "so the first roll starts from a known level."
         ),
     ),
@@ -929,9 +929,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Rolling solve: start level of a period not known",
         topic=_STORAGE,
         body=(
-            "The rolls of the rolling solve continue a period that an earlier roll started (storage nodes with "
+            "The rolls of the rolling solve continue a period that an earlier roll started (storages with "
             "`bind_within_period`, `bind_within_timeblock` or `bind_intraperiod_blocks`), but the level the "
-            "node started the period at was not recorded. The roll continues the period from the carried level "
+            "storage started the period at was not recorded. The roll continues the period from the carried level "
             "and closes it there, so the storage does not return to the period's start level. The debug log "
             "names the roll and the period.\n\n"
             "**How to fix:** usually nothing; report it with the debug log (`--debug`) if the storage balance "
@@ -944,7 +944,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Nested solve: fix_start differs from the upper plan",
         topic=_STORAGE,
         body=(
-            "The storage nodes are fixed by an upper-level solve (`storage_nested_fix_method`), and the lower "
+            "The storages are fixed by an upper-level solve (`storage_nested_fix_method`), and the lower "
             "solve starts them from their explicit start (`storage_start_end_method` `fix_start` or "
             "`fix_start_end`, at the start of the model) instead of the level the upper solve planned. After the "
             "solve, the two start levels differ: the storage capacity or the start share is not the same in the "
@@ -964,8 +964,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "given, or 0 everywhere) and no investment option. Only existing capacity and capacity the model "
             "builds can be retired, so there is no retirement variable; retired-capacity terms of user "
             "constraints and group retirement limits are 0. Each entity is named once per run.\n\n"
-            "**How to fix:** give the entity `existing` capacity or an investment option, or choose an "
-            "`invest_method` without retirement."
+            "**How to fix:** give the entity `existing` capacity (a storage `number_of_existing_storages`) or an "
+            "investment option, or choose an `invest_method` without retirement."
         ),
     ),
     WarningSpec(

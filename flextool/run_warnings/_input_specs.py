@@ -38,8 +38,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     # -- groups, flowGroups, reserves (W-01xx) ----------------------------------------------------------------
     _w("W-0100", "capacity-margin group has storage nodes with demand; not covered",
        "Storage node with demand in a capacity-margin group", _GROUPS,
-       "A group with `capacity_margin_method` `absolute` or `relative_of_peak_demand` has a storage node with "
-       "demand (a negative `inflow`, e.g. a heat node with a tank). The capacity margin covers the demand of the "
+       "A group with `capacity_margin_method` `absolute` or `relative_of_peak_demand` has a storage node (the "
+       "node of a `node_is_the_storage` storage) with demand (a negative `inflow`, e.g. a heat node with a tank). The capacity margin covers the demand of the "
        "group's nodes without a storage state, so that demand is left out of the margin. The debug log names the "
        "nodes.\n\n"
        "**How to fix:** model the demand on a balance node of the group, connected to the storage node, if the "
@@ -326,7 +326,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** set the amount unit (e.g. `m3` for `m3/h`)."),
     _w("W-0306", "profile link ({cls}) has no profile_method; the profile is not applied",
        "Profile link without profile_method", _PROFILES,
-       "A `node__profile` / `connection__profile` link without an authored `profile_method` gets the default "
+       "A `storage__profile` / `connection__profile` link without an authored `profile_method` gets the default "
        "`none`, so the profile is not applied. An explicit `none` is not reported.\n\n"
        "**How to fix:** set `profile_method` `upper_limit`, `lower_limit` or `fixed`, or remove the link."),
     _w("W-0307", "profile above 1.5 limits a unit flow; it looks like a percentage",
@@ -465,13 +465,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "library had stored them in a form the upgrade could not read. The line names them (up to three; the run "
        "log lists all of them with FlexTool's defaults). An empty default works like FlexTool's default, because "
        "FlexTool uses its default when none is stored. Only `storage_start_end_method` can change results; "
-       "when the line names it, an unaffected database keeps the start of storage nodes with their own start "
+       "when the line names it, an unaffected database keeps the start of storages with their own start "
        "value fixed (`fix_start`), and this one leaves it free. The GUI lists a \"Method parameter defaults lost "
        "in an old upgrade\" message for it when it opens the project, with a button that copies the repair "
        "command.\n\n"
        "**How to fix:** run the repair tool on the database: `flextool-repair-value-list \"<database>\"` (or "
        "`python -P -m flextool.cli.cmd_repair_value_list \"<database>\"`). It writes a repaired copy next to the "
-       "original, puts FlexTool's defaults back and lists each such storage node to check. Then use the copy in "
+       "original, puts FlexTool's defaults back and lists each such storage to check. Then use the copy in "
        "place of the original. The note stops once the database holds the tool's repair record. The steps are "
        "in [Repairing a value list](../terminal_workflow.md#repairing-a-value-list-w-0490).",
        severity=NOTE, examples=3),

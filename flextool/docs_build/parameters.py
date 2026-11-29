@@ -94,11 +94,15 @@ CLASS_HELP: dict[str, str] = {
              "limits, capacity margin, inertia) or that are reported together.",
     "model": "Settings for the whole model: which solves run and in which order, discounting, and numerical "
              "settings.",
-    "node": "A point where energy is balanced: demand, supply and transfers meet there. A node can also be a "
-            "storage (its state is the energy stored) or a price-setting market.",
+    "node": "A point where energy is balanced: demand, supply and transfers meet there. A storage on the node "
+            "(storage__node) stores its energy; a node can also be a price-setting market.",
     "profile": "A time series of shares of capacity (for example wind or solar capacity factors), used as an "
                "upper limit, a lower limit or a fixed value for a flow or a storage state.",
     "reserve": "A kind of operating reserve (for example primary or secondary), for which capacity is held back.",
+    "storage": "A storage of energy (a battery, a hydro reservoir, a heat tank): its energy capacity, its state "
+               "and how the state starts, ends and binds over time, and its investment and retirement. Linked to "
+               "one balance node by storage__node; with storage_method node_is_the_storage the node holds the "
+               "state and the units and connections attached to it charge and discharge it.",
     "solve": "One optimisation run inside the model: its periods and time steps, whether it decides "
              "investments or dispatch, rolling or stochastic settings, and solver options.",
     "timeline": "The time steps of the input data and the duration of each.",
@@ -113,7 +117,10 @@ CLASS_HELP: dict[str, str] = {
     "group__connection": "Makes a connection a member of a group.",
     "group__node": "Makes a node a member of a group.",
     "group__unit": "Makes a unit a member of a group.",
-    "node__profile": "Applies a profile as a limit on the storage state of a node.",
+    "group__storage": "Makes a storage a member of a group (its investment, retirement and cumulative capacity "
+                      "limits, in MWh).",
+    "storage__node": "The balance node of a storage (exactly one per storage).",
+    "storage__profile": "Applies a profile as a limit on the state of a storage.",
     "unit__inputNode": "An input of a unit: the node it takes energy or fuel from, and the properties of that "
                        "flow (costs, coefficients, ramping).",
     "unit__outputNode": "An output of a unit: the node it delivers to, and the properties of that flow (costs, "

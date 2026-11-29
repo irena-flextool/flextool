@@ -24,7 +24,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "storage_start_end_method starts free. Before, when some node had a storage_state_start, it was "
          "fixed at the start: at its own storage_state_start, or at 0 when only other nodes had one "
          "(results change)."),
-        ("Set storage_start_end_method on these nodes (fix_nothing keeps the new behaviour)."),
+        ("Set storage_start_end_method on these storages (fix_nothing keeps the new behaviour)."),
     ),
     "storage_fix_method_rewritten": (
         "W-0601", "the upgrade rewrote storage_start_end_method",
