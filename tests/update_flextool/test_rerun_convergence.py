@@ -277,7 +277,9 @@ def test_a_clean_migration_finds_nothing_already_applied(v2_chain, v75_chain, on
     assert records == []
     after = snapshot(path)
     assert "Base" in after["alternatives"]
-    assert {key: value for key, value in after["values"].items() if key[3] == "Base"} == V56_BASE_VALUES
+    # v85 removes node__profile; n_in is no storage node, so its state profile is dropped, not moved.
+    assert {key: value for key, value in after["values"].items() if key[3] == "Base"} == {
+        key: value for key, value in V56_BASE_VALUES.items() if key[0] != "node__profile"}
     assert [row for row in after["scenario_alternatives"] if row[1] == "Base"] == []
 
 

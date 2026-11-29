@@ -386,6 +386,25 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     (82, "model", "inflation_rate", "model", "social_discount_rate"),
     (82, "model", "inflation_offset_investment", "model", "discount_offset_investment"),
     (82, "model", "inflation_offset_operations", "model", "discount_offset_operations"),
+    # v85: the storage parameters move from node to storage (v85.V85_MOVED; existing and virtual_unitsize become
+    # the count and the unit size).
+    *((85, "node", name, "storage", name) for name in (
+        "age_at_model_start", "availability", "build_year", "constraint_capacity_coeff",
+        "constraint_cumulative_pre_built_capacity_coeff", "constraint_in_construction_capacity_coeff",
+        "constraint_invested_capacity_coeff", "constraint_retired_capacity_coeff", "constraint_state_coeff",
+        "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity",
+        "cumulative_min_capacity", "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period",
+        "invest_max_total", "invest_method", "invest_min_period", "invest_min_total", "life_extension_cost",
+        "life_extension_years", "lifetime_method", "lifetime_technical", "net_salvage_value", "payback_time",
+        "retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total", "self_discharge_loss",
+        "storage_binding_method", "storage_nested_fix_method", "storage_solve_horizon_method",
+        "storage_start_end_method", "storage_state_end", "storage_state_reference_price",
+        "storage_state_reference_value", "storage_state_start")),
+    (85, "node", "invest_cost", "storage", "invest_cost_energy"),
+    (85, "node", "fixed_cost", "storage", "fixed_cost_energy"),
+    (85, "node", "existing", "storage", "number_of_existing_storages"),
+    (85, "node", "virtual_unitsize", "storage", "unit_size_energy"),
+    (85, "node__profile", "profile_method", "storage__profile", "profile_method"),
 )
 
 #: The definition names a later step brings back after an earlier step removed or renamed them: (class, name) ->

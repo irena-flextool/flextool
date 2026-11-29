@@ -10,6 +10,7 @@ import math
 from spinedb_api import Map, from_database, to_database
 
 from flextool.update_flextool.db_migration.common import (
+    _DEFINITION_RENAMES,
     _already_applied,
     _attach_list_defaults,
     _commit_step,
@@ -20,21 +21,12 @@ from flextool.update_flextool.db_migration.common import (
 )
 from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO, _scenario_alternatives, _v77_winner
 
-#: The node parameters that move to ``storage`` unchanged in meaning: ``{node name: storage name}``.
-V85_MOVED: dict[str, str] = {name: name for name in (
-    "age_at_model_start", "availability", "build_year", "constraint_capacity_coeff",
-    "constraint_cumulative_pre_built_capacity_coeff", "constraint_in_construction_capacity_coeff",
-    "constraint_invested_capacity_coeff", "constraint_retired_capacity_coeff", "constraint_state_coeff",
-    "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity", "cumulative_min_capacity",
-    "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period", "invest_max_total", "invest_method",
-    "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
-    "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
-    "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_binding_method",
-    "storage_nested_fix_method", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
-    "storage_state_reference_price", "storage_state_reference_value", "storage_state_start")}
-V85_MOVED.update({"invest_cost": "invest_cost_energy", "fixed_cost": "fixed_cost_energy"})
 #: The node parameters replaced by the storage's unit size and count.
 V85_SIZE_PARAMETERS: tuple[str, ...] = ("existing", "virtual_unitsize")
+#: The node parameters that move to ``storage``: ``{node name: storage name}`` (the v85 entries of
+#: :data:`~.common._DEFINITION_RENAMES`, the size parameters aside).
+V85_MOVED: dict[str, str] = {old: new for version, old_cls, old, _cls, new in _DEFINITION_RENAMES
+                             if version == 85 and old_cls == "node" and old not in V85_SIZE_PARAMETERS}
 #: The engine's unit size where neither ``virtual_unitsize`` nor a non-zero ``existing`` gives one
 #: (``engine/preprocess/params/_derived/_unitsize.UNITSIZE_DEFAULT``).
 V85_UNITSIZE_FALLBACK = 1000.0
@@ -108,6 +100,29 @@ def _moved_text(text: str | None) -> str | None:
     return text
 
 
+def _shipped_definition(cls: str, name: str) -> dict | None:
+    """The fields of definition *cls*.*name* in the shipped schema (``schemas/spinedb_schema.json``), for a database
+    at 85 that lacks it; ``None`` when the schema has no such definition."""
+    import json
+
+    from flextool._resources import package_data_path
+
+    schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+    for row in schema["parameter_definitions"]:
+        if row[0] == cls and row[1] == name:
+            fields = {"description": row[4],
+                      "parameter_type_list": tuple(t[2] if t[2] != "map" else f"{t[3]}d_map"
+                                                   for t in schema["parameter_types"] if t[0] == cls and t[1] == name)}
+            if row[5]:
+                fields["parameter_group_name"] = row[5]
+            if row[3]:
+                fields["parameter_value_list_name"] = row[3]
+            if row[2] is not None:
+                fields["default_value"], fields["default_type"] = to_database(row[2])
+            return fields
+    return None
+
+
 def _v85_definitions(db) -> None:
     """The ``storage_methods`` list and every ``storage`` / ``storage__profile`` definition that is missing: a moved
     one copies its node original (default, list, types, group, description), a new one takes
@@ -125,6 +140,10 @@ def _v85_definitions(db) -> None:
             continue
         src = _pdef_or_none(db, old_cls, old)
         if src is None:
+            # A database at 85 (the head refresh): the shipped definition.
+            shipped = _shipped_definition(cls, new)
+            if shipped is not None:
+                db.add_parameter_definition(entity_class_name=cls, name=new, **shipped)
             continue
         fields = {"parameter_type_list": tuple(src["parameter_type_list"] or ()),
                   "description": _moved_text(src["description"])}

@@ -7,7 +7,7 @@ or ``realized_invest_periods``, a ``stochastic_branches`` row with an entry).  O
 ``recourse`` row each ``recourse`` row becomes ``investments_after_reveal_period`` and each other row
 ``operations_only``, in its own alternative; nothing else is written (``dispatch_realization_method`` untouched).
 The old definitions and their list go; the solves with a row of any old parameter are printed and listed in the
-W-0637 marker.  Hand-built databases at 83, then the head refresh at 84.
+W-0637 marker.  Hand-built databases at 83.
 """
 from __future__ import annotations
 
@@ -21,9 +21,8 @@ import pytest
 from spinedb_api import Array, DatabaseMapping, Map, to_database
 
 from flextool.engine.input._solve_config import INVEST_SOLVE_BRANCHING_METHODS
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import db_migration as dm
-from flextool.update_flextool.db_migration import head, runner, v84_branching as m
+from flextool.update_flextool.db_migration import v84_branching as m
 from flextool.update_flextool.db_migration import migrate_database
 
 AFTER = "investments_after_reveal_period"
@@ -122,18 +121,3 @@ def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: 
         migrate_database(url)
     with DatabaseMapping(url) as db:
         assert _values(db, "invest_solve_branching_method") == written
-
-
-def test_head_refresh_adds_the_missing_v84_definition(v83_db: Path, tmp_path: Path) -> None:
-    url, _printed = _migrate_copy(v83_db, tmp_path)
-    path = Path(url.removeprefix("sqlite:///"))
-    with DatabaseMapping(url) as db:
-        (pdef,) = db.get_items("parameter_definition", entity_class_name="solve",
-                               name="invest_solve_branching_method")
-        db.remove_item("parameter_definition", pdef["id"])
-        db.commit_session("a database at 84 without the v84 definition")
-    assert head._head_schema_missing_ro(path)
-    with contextlib.redirect_stdout(io.StringIO()):
-        migrate_database(url)
-    assert not head._head_schema_missing_ro(path)
-    assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION

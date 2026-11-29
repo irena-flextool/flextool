@@ -483,12 +483,12 @@ def lh2_master_build_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     spec["entity_alternatives"].append(
         ["unit__outputNode", ["liquefier_B", "lh2_A"], alt, True])
     spec["parameter_values"] += [
-        ["node", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
-        ["node", "lh2_B", "invest_cost", _val(40.0), alt],
+        ["storage", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
+        ["storage", "lh2_B", "invest_cost_energy", _val(40.0), alt],
         ["unit", "liquefier_B", "invest_method", _val("invest_no_limit"),
          alt],
         ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
-        ["node", "lh2_B", "lifetime_technical", _val(20.0), alt],
+        ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
         ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
     ]
     root = tmp_path_factory.mktemp("db_lh2mb")
@@ -534,12 +534,12 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
                 "float" if isinstance(v, float) else "str"]
 
     spec["parameter_values"] += [
-        ["node", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
-        ["node", "lh2_B", "invest_cost", _val(40.0), alt],
+        ["storage", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
+        ["storage", "lh2_B", "invest_cost_energy", _val(40.0), alt],
         ["unit", "liquefier_B", "invest_method", _val("invest_no_limit"),
          alt],
         ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
-        ["node", "lh2_B", "lifetime_technical", _val(20.0), alt],
+        ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
         ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
         # Small DISTINCT flow costs on the (potential) coupling
         # connections: the pure-hourly storage coupling is otherwise
