@@ -329,6 +329,8 @@ class ModelBuilder:
     # -- Storages --
 
     def _build_storages(self) -> None:
+        from flextool.engine.preprocess.params._derived._unitsize import UNITSIZE_DEFAULT
+
         storages = self.spec.get("storages", {})
         for grid_name, storage_types in storages.items():
             node_names = self.grid_nodes.get(grid_name, [])
@@ -350,15 +352,23 @@ class ModelBuilder:
                     storage_node_name = f"{storage_type_name}_{location}_{grid_name}"
                     conn_name = f"{storage_type_name}_conn_{location}_{grid_name}"
 
-                    # Storage node
+                    # Storage node and its storage (node_is_the_storage, named as the node).  Without a
+                    # unit_size_energy in the spec the storage takes the engine's unit size fallback.
                     self._add_entity("node", storage_node_name)
-                    self._add_param("node", storage_node_name, "node_type", "storage")
-                    self._add_invest_method("node", storage_node_name, storage_params)
-                    self._add_param("node", storage_node_name, "storage_binding_method", "bind_within_solve")
-                    self._add_param("node", storage_node_name, "lifetime_technical", storage_params.get("lifetime", 20))
-                    self._add_param("node", storage_node_name, "discount_rate", storage_params.get("discount_rate", 0.05))
+                    self._add_entity("storage", storage_node_name)
+                    self._add_entity("storage__node", [storage_node_name, storage_node_name])
+                    self._add_param("storage", storage_node_name, "storage_method", "node_is_the_storage")
+                    self._add_param("storage", storage_node_name, "unit_size_energy",
+                                    storage_params.get("unit_size_energy", UNITSIZE_DEFAULT))
+                    self._add_invest_method("storage", storage_node_name, storage_params)
+                    self._add_param("storage", storage_node_name, "storage_binding_method", "bind_within_solve")
+                    self._add_param("storage", storage_node_name, "lifetime_technical",
+                                    storage_params.get("lifetime", 20))
+                    self._add_param("storage", storage_node_name, "discount_rate",
+                                    storage_params.get("discount_rate", 0.05))
                     if "invest_cost" in storage_params:
-                        self._add_param("node", storage_node_name, "invest_cost", storage_params["invest_cost"])
+                        self._add_param("storage", storage_node_name, "invest_cost_energy",
+                                        storage_params["invest_cost"])
 
                     # Storage connection (grid_node <-> storage_node)
                     self._add_entity("connection", conn_name)
@@ -379,9 +389,10 @@ class ModelBuilder:
                         self._add_param("constraint", constraint_name, "sense", "equal")
                         self._add_param("constraint", constraint_name, "constant", 0.0)
 
-                        # Node coefficient: +1 per MWh of storage
-                        node_coeff = make_map([constraint_name], [1.0], index_name="constraint")
-                        self._add_param("node", storage_node_name, "constraint_invested_capacity_coeff", node_coeff)
+                        # Storage coefficient: +1 per MWh of storage
+                        storage_coeff = make_map([constraint_name], [1.0], index_name="constraint")
+                        self._add_param("storage", storage_node_name, "constraint_invested_capacity_coeff",
+                                        storage_coeff)
 
                         # Connection coefficient: -ratio per MW of connection
                         conn_coeff = make_map([constraint_name], [-ratio], index_name="constraint")
