@@ -34,12 +34,17 @@ from tests.update_flextool._rerun import (TEMPLATES, Kill, already_applied_recor
 SELF_RERUN_STEPS = (35, 37, 38, 52, 57, 59, 61, 65)
 #: The steps that detect their own effect (the others only tolerate an empty commit).
 GUARDED_STEPS = (35, 37, 38, 52, 65)
+#: The last content a migration by FlexTool 4.6.0 or older could commit under an older stamp: data version 82
+#: (4.6.0).  From 4.6.1 each step's commit carries the previous step's stamp, so content above 82 lags its stamp by
+#: at most one step (``SELF_RERUN_STEPS``, the kill tests); content 83 or later under a stamp further behind is a
+#: state no kill can produce, and the legacy cases and the restamp grid stop at 82.
+LEGACY_LAST_CONTENT = 82
 #: (stamp, content) of a database migrated by FlexTool 4.6.0 or older that failed or was killed after content was
 #: committed (the stamp was written only at the end): steps stamp+1..content run again on their own later results.
 #: Each needs the later names of definitions (``_DEFINITION_RENAMES``), parameter group ``output`` (v43) and the
 #: v62 list members (v51, v60), and v36 / v37 must not rescale or flip ``flow_coefficient`` again ((35, 37), (14, 45)).
 #: Item 284: (31, 56).
-LEGACY_CASES = ((22, 35), (42, 44), (43, 56), (55, 65), (50, 62), (31, 56), (23, FLEXTOOL_DB_VERSION), (35, 37),
+LEGACY_CASES = ((22, 35), (42, 44), (43, 56), (55, 65), (50, 62), (31, 56), (23, LEGACY_LAST_CONTENT), (35, 37),
                 (14, 45), (34, 38))
 
 
@@ -480,9 +485,10 @@ def test_every_kill_inside_a_step_converges(v2_chain, v25_chain, v75_chain, onli
     assert failures == []
 
 
-#: The restamp grid (review m12): stamps s × contents k, s < k.
+#: The restamp grid (review m12): stamps s × contents k, s < k.  The contents end at :data:`LEGACY_LAST_CONTENT`:
+#: a stamp more than one step behind its content comes only from a migration by FlexTool 4.6.0 or older.
 GRID_STAMPS = (11, 18, 24, 31, 37, 43, 50, 55, 60, 64, 70, 75)
-GRID_CONTENTS = (38, 45, 56, 62, 65, 75, FLEXTOOL_DB_VERSION)
+GRID_CONTENTS = (38, 45, 56, 62, 65, 75, LEGACY_LAST_CONTENT)
 
 
 @pytest.fixture(scope="module")
@@ -551,14 +557,15 @@ def test_the_rename_registry_matches_the_migration_chain(v2_chain) -> None:
 
 @pytest.mark.parametrize("s", (22, 37, 55))
 def test_v75_database_restamped_below_its_entities_converges(v75_chain, tmp_path, s: int) -> None:
-    """Item 285: content current with entities made at v75 (after the v38 floor and the v56 ``none`` backfills),
-    stamp 22, 37 or 55, migrated to current equals the clean content: no floor, no backfill on those entities (and
-    v23 does not bring back the flags v38 removed)."""
-    k = FLEXTOOL_DB_VERSION
+    """Item 285: content 82 (the last a migration by FlexTool 4.6.0 or older commits under an older stamp,
+    :data:`LEGACY_LAST_CONTENT`) with entities made at v75 (after the v38 floor and the v56 ``none`` backfills),
+    stamp 22, 37 or 55, migrated to 82 equals the clean content: no floor, no backfill on those entities (and v23
+    does not bring back the flags v38 removed)."""
+    k = LEGACY_LAST_CONTENT
     path = copy_db(v75_chain[k], tmp_path / "db.sqlite")
     restamp_file(path, s)
     with already_applied_records() as records:
-        migrate(path)
+        migrate(path, up_to=k)
     assert version_of(path) == k
     assert diff(snapshot(v75_chain[k]), snapshot(path)) == []
     assert any(" v56 " in r and "default is" in r for r in records), records
