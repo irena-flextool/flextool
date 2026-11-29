@@ -1678,6 +1678,32 @@ def _patch_storage_fix_start_end_within_solve(data: dict) -> dict:
                             ["node", "battery", "storage_state_end", 0.3]])
 
 
+def _battery_no_invest_chain(data: dict) -> list[str]:
+    """``multi_year_one_solve_battery``'s alternatives without ``battery_invest`` (the battery has only its
+    existing capacity, ``existing`` 50 in alternative ``battery``)."""
+    return [a for a in _chain(data, "multi_year_one_solve_battery") if a != "battery_invest"]
+
+
+def _patch_lp_mapex(data: dict) -> dict:
+    """The four-period investment solve with the battery's ``existing`` a period Map (60, 50, 35, 20 MWh) and no
+    ``virtual_unitsize``: the unit size is the Map's largest value and each period's count a share of it."""
+    return _overlay(data, name="lp_mapex", base=_battery_no_invest_chain(data),
+                    values=[["node", "battery", "existing",
+                             _pmap({"p2020": 60.0, "p2025": 50.0, "p2030": 35.0, "p2035": 20.0})]])
+
+
+def _patch_lp_vu_alt(data: dict) -> dict:
+    """The battery's ``existing`` 50 (alternative ``battery``) read as a count by a ``virtual_unitsize`` 10 set in
+    a later alternative (capacity 500 MWh), with investment in units of 10 MWh."""
+    return _overlay(data, name="lp_vu_alt", base=_battery_no_invest_chain(data),
+                    values=[["node", "battery", "virtual_unitsize", 10.0],
+                            ["node", "battery", "invest_method", "invest_total"],
+                            ["node", "battery", "invest_max_total", 200.0],
+                            ["node", "battery", "invest_cost", 200.0],
+                            ["node", "battery", "lifetime_technical", 10.0],
+                            ["node", "battery", "discount_rate", 0.05]])
+
+
 def _patch_rolling_intraperiod_blocks(data: dict) -> dict:
     """battery bind_intraperiod_blocks in the rolling fullYear dispatch over p2020 + p2025 (72 h each, horizon 96 h,
     jump 48 h): roll 0 holds p2020 whole (loops, cut at its realized end t0048) and chains into p2025; roll 1 starts
@@ -2279,6 +2305,8 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "rk_blocks": _patch_rk_blocks,
     "rk_delay": _patch_rk_delay,
     "rk_jump1": _patch_rk_jump1,
+    "lp_mapex": _patch_lp_mapex,
+    "lp_vu_alt": _patch_lp_vu_alt,
 }
 
 
@@ -2507,6 +2535,8 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("rk_blocks", _F + "stochastics.json"),
     ("rk_delay", _F + "stochastics.json"),
     ("rk_jump1", _F + "stochastics.json"),
+    ("lp_mapex", _T),
+    ("lp_vu_alt", _T),
 )
 
 FIXTURES: tuple[Fixture, ...] = (
