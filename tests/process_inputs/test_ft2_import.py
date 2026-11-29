@@ -216,6 +216,13 @@ def _values(url: str, cls: str, param: str) -> dict[tuple[tuple[str, ...], str],
         }
 
 
+def _storage_active(url: str, name: str) -> dict[str, bool]:
+    """``{alternative: active}`` of storage *name*."""
+    with DatabaseMapping(url) as db:
+        return {ea["alternative_name"]: ea["active"]
+                for ea in db.get_items("entity_alternative", entity_class_name="storage", entity_byname=(name,))}
+
+
 def _sheets_with_margin() -> dict[str, list[list]]:
     sheets = ft2_sheets()
     sheets["nodeGroup"].append(["margin_group", 10, None, None, 0, 0])
@@ -295,11 +302,16 @@ def test_import_reaches_current_version_without_markers(
 
 def test_invested_storage_is_existing_beside_max_invest(imported: str) -> None:
     # FT2 storage capacity = storage + invested storage (20) + v_investStorage
-    # with v_investStorage <= max invest (100) (flexModel.mod stateLimit).
-    node = ("battery_nodeA_storage",)
-    assert _values(imported, "node", "existing")[(node, "base")] == 20
-    assert _values(imported, "node", "invest_max_total")[(node, "base")] == 100
-    assert (node, "base") not in _values(imported, "node", "invest_min_total")
+    # with v_investStorage <= max invest (100) (flexModel.mod stateLimit).  The import writes the node's existing
+    # 20 (no virtual_unitsize); the v85 migration reads it as a capacity: one unit of 20 MWh.
+    storage = ("battery_nodeA_storage",)
+    assert _values(imported, "storage", "unit_size_energy")[(storage, "base")] == 20
+    assert _values(imported, "storage", "number_of_existing_storages")[(storage, "base")] == 1
+    assert _values(imported, "storage", "invest_max_total")[(storage, "base")] == 100
+    assert (storage, "base") not in _values(imported, "storage", "invest_min_total")
+    assert _values(imported, "storage", "storage_method")[(storage, "base")] == "node_is_the_storage"
+    assert _values(imported, "node", "node_type")[(storage, "base")] == "balance"
+    assert _storage_active(imported, storage[0]) == {"base": True}
 
 
 def test_storage_kw_per_kwh_link_follows_ft2(tmp_path: Path) -> None:
@@ -320,8 +332,8 @@ def test_storage_kw_per_kwh_link_follows_ft2(tmp_path: Path) -> None:
     coeff = _values(url, "unit", "constraint_invested_capacity_coeff")
     discharger = coeff[(("bat4h_nodeA_discharger",), "base")]
     assert dict(zip(discharger.indexes, discharger.values))[link] == 1.0
-    node = _values(url, "node", "constraint_invested_capacity_coeff")[(("bat4h_nodeA_storage",), "base")]
-    assert dict(zip(node.indexes, node.values)) == {link: -0.25}
+    storage = _values(url, "storage", "constraint_invested_capacity_coeff")[(("bat4h_nodeA_storage",), "base")]
+    assert dict(zip(storage.indexes, storage.values)) == {link: -0.25}
 
 
 def test_invested_capacity_sensitivity_adds_to_capacity(imported: str) -> None:
@@ -367,12 +379,12 @@ def test_storage_start_finish(storage_imported: str, unit_type: str) -> None:
     # alone was already right after migration (v77 kept fix_start for a node
     # with its own start value).
     _, method, binding, start, finish = STORAGE_CASES[unit_type]
-    node = (f"{unit_type}_nodeA_storage",)
-    key = (node, "base")
-    assert _values(storage_imported, "node", "storage_start_end_method")[key] == method
-    assert _values(storage_imported, "node", "storage_binding_method")[key] == binding
-    assert _values(storage_imported, "node", "storage_state_start").get(key) == start
-    assert _values(storage_imported, "node", "storage_state_end").get(key) == finish
+    storage = (f"{unit_type}_nodeA_storage",)
+    key = (storage, "base")
+    assert _values(storage_imported, "storage", "storage_start_end_method")[key] == method
+    assert _values(storage_imported, "storage", "storage_binding_method")[key] == binding
+    assert _values(storage_imported, "storage", "storage_state_start").get(key) == start
+    assert _values(storage_imported, "storage", "storage_state_end").get(key) == finish
 
 
 def test_must_run_and_generation_limits_become_profiles(imported: str) -> None:
@@ -849,9 +861,9 @@ def test_storage_max_invest_derived_through_the_kw_kwh_ratio(tmp_path: Path) -> 
     report = import_old_flextool_xlsm(str(xlsm), url, master=str(master), strict=True)
     assert not report.failed
 
-    node_max = _values(url, "node", "invest_max_total")
+    node_max = _values(url, "storage", "invest_max_total")
     unit_max = _values(url, "unit", "invest_max_total")
-    node_method = _values(url, "node", "invest_method")
+    node_method = _values(url, "storage", "invest_method")
     assert node_max[(("bat_mw_nodeA_storage",), "base")] == pytest.approx(40.0)
     assert node_method[(("bat_mw_nodeA_storage",), "base")] == "invest_total"
     assert node_max[(("bat_mw_nodeA_storage",), "BigMW")] == pytest.approx(80.0)
@@ -922,18 +934,20 @@ def test_zero_invested_storage_keeps_an_investable_storage(
     """Battery: invested storage 20, max invest (MWh) 100.  Invested storage 0
     leaves FT2 C = 0 + v_investStorage <= 100: still a storage (before: balance,
     the investment lost).  Also max invest 0: nothing to store, balance.  Storage
-    (MWh) 0: C = 0 + 20, a storage."""
+    (MWh) 0: C = 0 + 20, a storage.  The v85 migration reads each existing (no virtual_unitsize) as a capacity:
+    NoInvested 0 MWh is no unit of the fallback size 1000, StorageZero 20 MWh one unit of 20."""
     url, _ = sensitivity_imported
-    node = ("battery_nodeA_storage",)
-    node_type = _values(url, "node", "node_type")
-    existing = _values(url, "node", "existing")
-    assert node_type[(node, "NoInvested")] == "storage"
-    assert existing[(node, "NoInvested")] == 0
-    assert node_type[(node, "NoStorage")] == "balance"
-    assert _values(url, "node", "invest_max_total")[(node, "NoStorage")] == 0
-    assert node_type[(node, "StorageZero")] == "storage"
-    assert existing[(node, "StorageZero")] == 20
-    assert _values(url, "node", "invest_cost")[(node, "CheapBat")] == 50
+    storage = ("battery_nodeA_storage",)
+    active = _storage_active(url, storage[0])
+    size = _values(url, "storage", "unit_size_energy")
+    count = _values(url, "storage", "number_of_existing_storages")
+    assert active["NoInvested"] is True
+    assert (size[(storage, "NoInvested")], count[(storage, "NoInvested")]) == (1000, 0)
+    assert active["NoStorage"] is False
+    assert _values(url, "storage", "invest_max_total")[(storage, "NoStorage")] == 0
+    assert active["StorageZero"] is True
+    assert (size[(storage, "StorageZero")], count[(storage, "StorageZero")]) == (20, 1)
+    assert _values(url, "storage", "invest_cost_energy")[(storage, "CheapBat")] == 50
     assert (("battery_nodeA_discharger",), "CheapBat") not in _values(url, "unit", "invest_cost")
 
 
@@ -1004,7 +1018,8 @@ def test_interest_zero_is_written_and_blank_interest_is_not(tmp_path: Path) -> N
     assert "wind_nodeA" not in unit
     storage_rates = [v for k, v in unit.items() if k.startswith("battery")]
     assert storage_rates and all(v == 0 for v in storage_rates)
-    assert all(v == 0 for v in _values(url, "node", "discount_rate").values())
+    storage_rates = _values(url, "storage", "discount_rate")
+    assert storage_rates and all(v == 0 for v in storage_rates.values())
     conn = _values(url, "connection", "discount_rate")
     assert list(conn.values()) == [0]
 
@@ -1350,7 +1365,7 @@ def test_charging_is_limited_on_the_grid_side(
 def test_storage_fixed_cost_goes_to_the_discharger(tmp_path: Path) -> None:
     """FT2 charges ``fixed cost/kW/year`` per kW of the unit's capacity and investment (flexModel.mod 393-394);
     the FT4 discharger carries that capacity and investment, so it gets the cost (12), the charger and the
-    storage node none."""
+    storage none."""
     sheets = ft2_sheets()
     for i, row in enumerate(sheets["unit_type"]):
         if row[0] == "battery":
@@ -1360,7 +1375,7 @@ def test_storage_fixed_cost_goes_to_the_discharger(tmp_path: Path) -> None:
     import_old_flextool_xlsm(str(xlsm), url, strict=True)
     assert {k: v for k, v in _values(url, "unit", "fixed_cost").items() if "battery" in k[0][0]} == {
         (("battery_nodeA_discharger",), "base"): 12}
-    assert _values(url, "node", "fixed_cost") == {}
+    assert _values(url, "storage", "fixed_cost_energy") == {}
 
 
 def test_node_level_capacity_margin_and_non_synchronous_share(tmp_path: Path) -> None:

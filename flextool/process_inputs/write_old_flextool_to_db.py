@@ -790,8 +790,8 @@ def _time_in_years_item(data: OldFlexToolData) -> UnmappedItem | None:
         "the investment and fixed costs, and it will choose other "
         "investments. FlexTool 4 has no input that changes this. To get "
         "FlexTool 2's balance, multiply the investment and fixed costs "
-        "(invest_cost and fixed_cost of the units, connections and storage "
-        f"nodes) by {factor:.4g}; the reported investment and fixed costs are "
+        "(invest_cost and fixed_cost of the units and connections, "
+        f"invest_cost_energy and fixed_cost_energy of the storages) by {factor:.4g}; the reported investment and fixed costs are "
         f"then {factor:.4g} times FlexTool 2's.",
     )
 
