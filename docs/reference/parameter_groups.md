@@ -57,8 +57,8 @@ travel with the database: copies, the Spine Toolbox editor and the Excel export 
 The markers:
 
 - `storage_default_fix_nothing` — the default `storage_start_end_method` became *fix_nothing*. The notice names the
-  storage nodes without their own `storage_start_end_method` in models where some node has a `storage_state_start`
-  (before: fixed at the start; now: free). Setting `storage_start_end_method` on those nodes silences it.
+  storages without their own `storage_start_end_method` in models where some storage has a `storage_state_start`
+  (before: fixed at the start; now: free). Setting `storage_start_end_method` on those storages silences it.
 - `storage_fix_method_rewritten` — the upgrade rewrote `storage_start_end_method` values that had no value to fix
   at, and wrote *fix_start* on the nodes that used the old default with their own `storage_state_start` (results
   unchanged); the notice lists node, alternative, old method and what was written. Its value also lists the stored
@@ -77,7 +77,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Errors**
 
-- An *upper_limit* or *fixed* `unit__node__profile`, `node__profile` or `connection__profile` link whose `profile`
+- An *upper_limit* or *fixed* `unit__node__profile`, `storage__profile` or `connection__profile` link whose `profile`
   has no value in the scenario (it would hold the flow or the storage state at 0). The message names the link and
   the profile, and the alternatives that hold the profile's value when the scenario does not include them.
   A *lower_limit* link without a value is allowed (a floor of 0).
@@ -112,7 +112,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 
 **Warnings**
 
-- A `node__profile` or `connection__profile` link without a `profile_method` (the default *none* does not apply the
+- A `storage__profile` or `connection__profile` link without a `profile_method` (the default *none* does not apply the
   profile).
 - `availability` above 1.5, and a profile above 1.5 on an *upper_limit* / *fixed* unit link: values above 1.5 look
   like percentages (95 for 0.95). A capacity factor slightly above 1 (rounding, measured data) is not reported. The

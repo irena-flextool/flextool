@@ -30,6 +30,14 @@ the migration, are below).
   the window keeps it as `<stem>.v<version>.bak.xlsx`.
 - **Warning W-0304** (an `invest_method` on a node that is not a storage) is gone: a node has no `invest_method`
   now. New **W-0313**: a storage with no active node is left out.
+- **Workbook sheets of storages.** The Excel export has `storage_c`, `storage_p`, `storage_t`,
+  `storage_s_availability`, `storage_node`, `storage_profile_c`, `group_storage` and `storage_constraint_c`;
+  `node_profile_c`, `node_constraint_c` and `node_s_availability` are gone, and `node_c` / `node_p` keep only the
+  balance parameters. The storage parameters are documented on the new **Storages** reference page.
+- **Other tools follow the storage class.** The model builder writes a storage of the same name on each storage
+  node; the AI assistant explains storages (their inputs; their results are their node's until the storage result
+  tables come) and reads a storage's units from its node; the value-list repair tool and the W-0491 note find the
+  storage method defaults on `storage`.
 
 ## Unreleased
 

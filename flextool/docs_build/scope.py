@@ -15,6 +15,7 @@ USER_DOCS: tuple[str, ...] = (
     "reference/index.md",
     "reference/entities_and_time.md",
     "reference/nodes.md",
+    "reference/storages.md",
     "reference/units.md",
     "reference/connections.md",
     "reference/commodities.md",

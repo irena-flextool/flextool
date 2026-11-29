@@ -10,6 +10,7 @@ include docs/tutorial.md
 include docs/reference/index.md
 include docs/reference/entities_and_time.md
 include docs/reference/nodes.md
+include docs/reference/storages.md
 include docs/reference/units.md
 include docs/reference/connections.md
 include docs/reference/commodities.md

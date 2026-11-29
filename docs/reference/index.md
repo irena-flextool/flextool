@@ -3,7 +3,8 @@
 These pages list the entity classes of a FlexTool model and the parameters you can give them, one page per topic.
 
 - [Entities and time structure](entities_and_time.md) — the main entities, the timeline, periods, timesets, solves and the units of measure.
-- [Nodes](nodes.md) — balance and storage nodes: inflow, penalties, storage and investment parameters.
+- [Nodes](nodes.md) — balance nodes: inflow, penalties, unit of measure, energy margin.
+- [Storages](storages.md) — storages on their nodes: size, state methods, investment, retirement and lifetime.
 - [Units](units.md) — conversion units, their inputs and outputs, investment, retirement and profile limits.
 - [Connections](connections.md) — transfers between nodes, their transfer methods and investment parameters.
 - [Commodities](commodities.md) — fuels and other commodities bought or sold at a price.

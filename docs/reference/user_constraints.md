@@ -1,16 +1,16 @@
 # User constraints
 
-A user constraint is a linear row that you write yourself. It ties flows, storage states, units online and capacities of nodes, units and connections together, for example a fixed ratio between two capacities or a minimum share of a flow.
+A user constraint is a linear row that you write yourself. It ties flows, storage states, units online and capacities of storages, units and connections together, for example a fixed ratio between two capacities or a minimum share of a flow.
 
 ## The `constraint` entity
 
-- `constraint`: a user-defined linear constraint between flow, state, units-online and capacity variables on nodes, units and connections. The left-hand side is assembled by tagging the relevant entities with the matching coefficient parameter (`constraint_flow_coeff` on `unit__inputNode` / `unit__outputNode` / `connection__node`, `constraint_state_coeff` on `node`, `constraint_online_coeff` on `unit` / `connection`, `constraint_invested_capacity_coeff` / `constraint_in_construction_capacity_coeff` / `constraint_cumulative_pre_built_capacity_coeff` / `constraint_capacity_coeff` / `constraint_retired_capacity_coeff` on `node` / `unit` / `connection`); the constraint entity itself carries:
+- `constraint`: a user-defined linear constraint between flow, state, units-online and capacity variables on nodes, storages, units and connections. The left-hand side is assembled by tagging the relevant entities with the matching coefficient parameter (`constraint_flow_coeff` on `unit__inputNode` / `unit__outputNode` / `connection__node`, `constraint_state_coeff` on `node`, `constraint_online_coeff` on `unit` / `connection`, `constraint_invested_capacity_coeff` / `constraint_in_construction_capacity_coeff` / `constraint_cumulative_pre_built_capacity_coeff` / `constraint_capacity_coeff` / `constraint_retired_capacity_coeff` on `node` / `unit` / `connection`); the constraint entity itself carries:
 
     - `sense` - The sense of the constraint: `greater_than`, `less_than`, or `equal`.
     - `constant` - Right-hand side of the user constraint (default 0). A period map gives each period its own value; it must cover every period of the solve (a missing period is an error). Constant or period. For a *less_than* constraint `inf`, for a *greater_than* constraint `-inf`, means no constraint in that period (a constant: in no period); its rows are left out. An infinite constant of an *equal* constraint, or the opposite infinity, is an error. FlexTool warns about a finite *less_than* / *greater_than* constant of 1e15 or more: a number that large makes the solve numerically unstable.
     - `constraint_period_method` - `per_timestep` (default) or `period_total`: whether the constraint holds in each time step or once for the total of each period (see [Rows per period or per time step](#rows-per-period-or-per-time-step)).
 
-  Capacity terms, all in MW (MWh for storage nodes) and multiplied by the coefficient: *invested* (`constraint_invested_capacity_coeff`) is the capacity that comes online in the period, *in construction* (`constraint_in_construction_capacity_coeff`) the capacity decided but not yet operating, *retired* (`constraint_retired_capacity_coeff`) what is retired in it, *pre-built* (`constraint_cumulative_pre_built_capacity_coeff`) the capacity in service at the start of the period and *capacity* (`constraint_capacity_coeff`) the capacity in service in the period — the same capacity that limits the flows. Capacity = pre-built + invested − retired holds with or without a construction lead time; capacity in construction is not in *capacity*.
+  Capacity terms, all in MW (MWh for storages) and multiplied by the coefficient: *invested* (`constraint_invested_capacity_coeff`) is the capacity that comes online in the period, *in construction* (`constraint_in_construction_capacity_coeff`) the capacity decided but not yet operating, *retired* (`constraint_retired_capacity_coeff`) what is retired in it, *pre-built* (`constraint_cumulative_pre_built_capacity_coeff`) the capacity in service at the start of the period and *capacity* (`constraint_capacity_coeff`) the capacity in service in the period — the same capacity that limits the flows. Capacity = pre-built + invested − retired holds with or without a construction lead time; capacity in construction is not in *capacity*.
 
   *Online* (`constraint_online_coeff`) is the number of units online in each time step (of `virtual_unitsize`; without it, the largest `existing` capacity, else 1000 MW).
 
@@ -25,17 +25,17 @@ A user constraint is a linear row that you write yourself. It ties flows, storag
 | Parameter | Set on | Term it puts in the row | Unit of the variable |
 |---|---|---|---|
 | `constraint_flow_coeff` | `unit__inputNode`, `unit__outputNode`, `connection__node` | The flow between the unit or connection and the node, in each time step. For a connection, the flow in both directions (see below). | MW |
-| `constraint_state_coeff` | `node` (storage) | The storage state of the node, in each time step. | MWh |
+| `constraint_state_coeff` | `storage` | The state of the storage, in each time step. | MWh |
 | `constraint_online_coeff` | `unit`, `connection` (with online variables) | The number of units online, in each time step. One unit is `virtual_unitsize`; without it, the largest `existing` capacity, else 1000 MW. Whole numbers with *integer* or *integer_fix_in_uc*, continuous with *linear* or *linear_fix_in_uc*. | count of units |
-| `constraint_invested_capacity_coeff` | `node`, `unit`, `connection` | The capacity that comes online in the period. Without a construction lead time, this is the capacity invested in that period. | MW (MWh for a storage node) |
-| `constraint_in_construction_capacity_coeff` | `node`, `unit`, `connection` | The capacity in construction in the period: decided, but not yet online. It is zero without a construction lead time. | MW (MWh for a storage node) |
-| `constraint_retired_capacity_coeff` | `node`, `unit`, `connection` | The capacity retired in the period. | MW (MWh for a storage node) |
-| `constraint_cumulative_pre_built_capacity_coeff` | `node`, `unit`, `connection` | The capacity in service at the start of the period: existing capacity plus capacity that came online in earlier periods, minus earlier retirements. | MW (MWh for a storage node) |
-| `constraint_capacity_coeff` | `node`, `unit`, `connection` | The capacity in service in the period: existing plus investments still in service minus retirements. Capacity in construction is not included. | MW (MWh for a storage node) |
+| `constraint_invested_capacity_coeff` | `storage`, `unit`, `connection` | The capacity that comes online in the period. Without a construction lead time, this is the capacity invested in that period. | MW (MWh for a storage) |
+| `constraint_in_construction_capacity_coeff` | `storage`, `unit`, `connection` | The capacity in construction in the period: decided, but not yet online. It is zero without a construction lead time. | MW (MWh for a storage) |
+| `constraint_retired_capacity_coeff` | `storage`, `unit`, `connection` | The capacity retired in the period. | MW (MWh for a storage) |
+| `constraint_cumulative_pre_built_capacity_coeff` | `storage`, `unit`, `connection` | The capacity in service at the start of the period: existing capacity plus capacity that came online in earlier periods, minus earlier retirements. | MW (MWh for a storage) |
+| `constraint_capacity_coeff` | `storage`, `unit`, `connection` | The capacity in service in the period: existing plus investments still in service minus retirements. Capacity in construction is not included. | MW (MWh for a storage) |
 
 **Connections.** A `constraint_flow_coeff` on a `connection__node` counts the connection's flow in both directions with the same coefficient: the row reads coefficient × (forward flow + reverse flow), not the net flow. This holds for every `transfer_method`, also for `no_losses_no_variable_cost` and DC power-flow lines, which carry both directions in one variable. A *less_than* row with coefficient 1 and `constant` 30 therefore limits the line to 30 MW in either direction. A coefficient on either end of the connection gives the same term; on both ends, the two coefficients add up. On a line with no losses and no cost, a *greater_than* or *equal* row (or a negative coefficient in a *less_than* row) can therefore be met by sending the same amount both ways at once, with no net flow. For a limit on the net flow into a node, use a flow group (`max_instant_flow` / `min_instant_flow`, see [Flow groups](flow_groups.md)).
 
-The full descriptions are with each entity: [nodes](nodes.md#data-for-nodes), [units](units.md#investment-parameters-for-capacity-expansion), [unit flows](units.md#properties-of-unit-inputnode-and-unit-outputnode-entities) and [connections](connections.md#investment-parameters-for-connections).
+The full descriptions are with each entity: [storages](storages.md#investment-and-data-for-storages), [units](units.md#investment-parameters-for-capacity-expansion), [unit flows](units.md#properties-of-unit-inputnode-and-unit-outputnode-entities) and [connections](connections.md#investment-parameters-for-connections).
 
 ## Rows per period or per time step
 
@@ -70,7 +70,7 @@ The full descriptions are with each entity: [nodes](nodes.md#data-for-nodes), [u
 **Data.**
 
 - `constraint` *reservoir_6h*: `sense` *equal*, `constant` 0
-- `node` *reservoir*: `constraint_capacity_coeff` Map (*reservoir_6h* | 1)
+- `storage` *reservoir*: `constraint_capacity_coeff` Map (*reservoir_6h* | 1)
 - `unit` *turbine*: `constraint_capacity_coeff` Map (*reservoir_6h* | -6)
 
 **The row.** In each period: 1 × reservoir capacity (MWh) − 6 × turbine capacity (MW) = 0. The row has only capacity terms, so it is written once per period. It counts existing capacity, investments and retirements, so it holds for the whole capacity in service, not only for the new build. To tie only the new build, use `constraint_invested_capacity_coeff` instead.

@@ -3,7 +3,7 @@
 Small models read a general rule plus "Here invest_method is invest_total" backwards (failure analysis
 2026-11-12 §3.3: invest_max_period 250 taken as a binding cap under invest_total; "penalty is not used" under the
 default regular).  Each expected text is written from the user documentation (reference/units.md invest_method,
-reference/nodes.md inflow_method and penalty_method), not from the code.
+reference/nodes.md inflow_method and penalty_method, reference/storages.md), not from the code.
 """
 from __future__ import annotations
 

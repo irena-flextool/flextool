@@ -29,7 +29,7 @@ def test_a_parameter_name_finds_its_reference_entry(store: docs_store.DocsStore)
     ref = [h for h in hits if h["doc"] == "reference/nodes.md"]
     assert ref, hits
     assert "`penalty_up`" in ref[0]["snippet"] and len(ref[0]["snippet"]) <= docs_store.SNIPPET_MAX
-    assert ref[0]["anchor"] == "data-for-nodes"
+    assert ref[0]["anchor"] == "balance-penalties"
 
 
 def test_formulation_search_finds_an_expanded_name(store: docs_store.DocsStore) -> None:

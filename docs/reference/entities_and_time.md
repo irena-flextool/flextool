@@ -14,7 +14,9 @@ Entities with two or more dimensions:
 - `unit__inputNode` and `unit__outputNode`: defines the inputs, outputs and their properties for the conversion units
 - `connection__node__node`: defines which nodes a connection will connect
 - `unit__node__profile` and `connection__profile`: defines a profile limit (upper, lower or fixed) for an energy flow
-- `node__profile`: defines a profile limit (upper, lower, or fixed) for the storage state of the node
+- `storage__node`: links a storage to its balance node (see [Storages](storages.md))
+- `storage__profile`: defines a profile limit (upper, lower, or fixed) for the state of a storage
+- `group__storage`: puts a storage in a group's investment, retirement and cumulative capacity limits
 - `commodity__node`: defines if a node is a source or sink for a commodity
 - `reserve__upDown__unit__node` and `reserve__upDown__connection__node`: reserve capacity from a source to the target node
 

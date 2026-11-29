@@ -60,6 +60,7 @@ nav:
     - reference/index.md
     - 'Entities and time structure': reference/entities_and_time.md
     - 'Nodes': reference/nodes.md
+    - 'Storages': reference/storages.md
     - 'Units': reference/units.md
     - 'Connections': reference/connections.md
     - 'Commodities': reference/commodities.md
