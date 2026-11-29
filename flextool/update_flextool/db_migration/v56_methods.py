@@ -505,6 +505,12 @@ def _migrate_v56_add_profile_and_ramp_method_none(db, none_before: frozenset[str
         ("unit__inputNode",     "ramp_method"),
         ("unit__outputNode",    "ramp_method"),
     )
+    # A definition that a later step moved on (v85: node__profile.profile_method is storage__profile's) has its
+    # later default and values already.
+    moved = [(target, later) for target in targets if (later := _later_definition(db, 56, *target)) is not None]
+    for (cls, name), later in moved:
+        _already_applied(56, f"{cls}.{name} is {later[0]}.{later[1]}")
+    targets = tuple(target for target in targets if target not in dict(moved))
 
     done = {target for target in targets if _v56_backfilled(db, *target, "none", none_before)}
 

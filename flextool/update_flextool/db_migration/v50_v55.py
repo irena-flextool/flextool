@@ -8,6 +8,8 @@ from flextool.update_flextool.db_migration.common import (
     _attach_list_defaults,
     _commit_step,
     _detach_list_defaults,
+    _later_definition,
+    _pdef_or_none,
     _unless_renamed,
     add_value_list_manual,
     FlexToolMigrationError,
@@ -649,12 +651,12 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
             "created, then retry."
         )
 
-    parameter_definitions = db.mapped_table("parameter_definition")
-    param = db.item(
-        parameter_definitions,
-        entity_class_name="node",
-        name="storage_binding_method",
-    )
+    later = _later_definition(db, 53, "node", "storage_binding_method")
+    if later is not None:
+        # The definition moved on (v85: storage.storage_binding_method, which keeps the list).
+        _already_applied(53, f"node.storage_binding_method is {later[0]}.{later[1]}")
+        return
+    param = _pdef_or_none(db, "node", "storage_binding_method")
     if param is None:
         raise SpineDBAPIError(
             "v53 migration: parameter_definition "
@@ -1077,32 +1079,28 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
     # Mirror the Phase F rewrite of the schema-template description so
     # existing-DB migration emits the same in-DB help text as fresh-DB
     # seeding from spinedb_schema.json.
-    parameter_definitions = db.mapped_table("parameter_definition")
-    sbm_def = db.item(
-        parameter_definitions,
-        entity_class_name="node",
-        name="storage_binding_method",
-    )
-    if sbm_def is None:
-        raise SpineDBAPIError(
-            "v55 migration: parameter_definition "
-            "'node.storage_binding_method' not found.  v1 schema is "
-            "expected to define it; cannot refresh description."
+    # A definition a later step moved on (v85: storage.storage_binding_method) keeps its later description.
+    later = _later_definition(db, 55, "node", "storage_binding_method")
+    if later is not None:
+        _already_applied(55, f"node.storage_binding_method is {later[0]}.{later[1]}")
+    else:
+        sbm_def = _pdef_or_none(db, "node", "storage_binding_method")
+        if sbm_def is None:
+            raise SpineDBAPIError(
+                "v55 migration: parameter_definition "
+                "'node.storage_binding_method' not found.  v1 schema is "
+                "expected to define it; cannot refresh description."
+            )
+        db.update_parameter_definition(
+            id=sbm_def["id"],
+            description=_STORAGE_BINDING_METHOD_DESCRIPTION_V55,
         )
-    db.update_parameter_definition(
-        id=sbm_def["id"],
-        description=_STORAGE_BINDING_METHOD_DESCRIPTION_V55,
-    )
-    sbm_def_after = db.item(
-        parameter_definitions,
-        entity_class_name="node",
-        name="storage_binding_method",
-    )
-    if sbm_def_after["description"] != _STORAGE_BINDING_METHOD_DESCRIPTION_V55:
-        raise SpineDBAPIError(
-            "v55 migration: parameter_definition description refresh "
-            "did not take effect for node.storage_binding_method."
-        )
+        sbm_def_after = _pdef_or_none(db, "node", "storage_binding_method")
+        if sbm_def_after["description"] != _STORAGE_BINDING_METHOD_DESCRIPTION_V55:
+            raise SpineDBAPIError(
+                "v55 migration: parameter_definition description refresh "
+                "did not take effect for node.storage_binding_method."
+            )
 
     # ---- Step (e) verification: exact value_list membership ---------
     members_after = {

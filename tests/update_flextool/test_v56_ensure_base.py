@@ -97,8 +97,8 @@ def test_base_holds_the_v56_values(chain) -> None:
     with open_database_mapping(url_of(chain["end"])) as db:
         in_base = {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"]):
                    v["parsed_value"] for v in db.get_items("parameter_value") if v["alternative_name"] == "Base"}
+    # v85 drops the state profile of n_in (no storage node) with the class node__profile.
     assert in_base == {
-        ("node__profile", ("n_in", "p1"), "profile_method"): "none",
         ("connection__profile", ("c1", "p1"), "profile_method"): "none",
         ("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none",
         ("unit__inputNode", ("u1", "n_in"), "ramp_method"): "none",
@@ -116,7 +116,7 @@ def _resolved(path: Path, scenario: str) -> tuple[set, dict]:
         enabled = {tuple(e["entity_byname"]) for e in backend.find_entities(
             entity_class_name="reserve__upDown__unit__node")}
         methods = {(cls, tuple(v["entity_byname"])): v["parsed_value"]
-                   for cls in ("node__profile", "unit__node__profile")
+                   for cls in ("unit__node__profile",)
                    for v in backend.find_parameter_values(entity_class_name=cls,
                                                           parameter_definition_name="profile_method")}
     finally:
@@ -131,7 +131,7 @@ def test_each_scenario_keeps_the_older_behaviour_and_another_alternative_wins(ch
     path = copy_db(chain["end"], tmp_path / "db.sqlite")
     with open_database_mapping(url_of(path)) as db:
         val, typ = to_database("upper_limit")
-        db.add_parameter_value(entity_class_name="node__profile", entity_byname=("n_in", "p1"),
+        db.add_parameter_value(entity_class_name="unit__node__profile", entity_byname=("u1", "n_out", "p1"),
                                parameter_definition_name="profile_method", alternative_name="a1", value=val, type=typ)
         db.commit_session("a user value")
     expected = {
@@ -139,10 +139,9 @@ def test_each_scenario_keeps_the_older_behaviour_and_another_alternative_wins(ch
         "s2": ({PROVISION_ACTIVE}, "upper_limit"),
         "s_base": (set(), "none"),
     }
-    for scenario, (provisions, node_profile_method) in expected.items():
+    for scenario, (provisions, profile_method) in expected.items():
         assert _resolved(path, scenario) == (provisions, {
-            ("node__profile", ("n_in", "p1")): node_profile_method,
-            ("unit__node__profile", ("u1", "n_out", "p1")): "none"}), scenario
+            ("unit__node__profile", ("u1", "n_out", "p1")): profile_method}), scenario
     assert _resolved(path, "s_empty") == (set(), {})
 
 
