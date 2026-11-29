@@ -312,9 +312,13 @@ def test_spinedb_default_does_not_reach_stochastic_entity(tmp_path_factory) -> N
 
 def test_registry_matches_schema_rank_three() -> None:
     """The registry is exactly the schema's rank-3 parameters among PERIOD_TIME_PARAMS (the price ladder's rank 3
-    is a tier facet, not stochastic time)."""
-    schema = json.loads((REPO / "flextool" / "schemas" / "spinedb_schema.json").read_text())
-    rank3 = {(c, p) for c, p, kind, rank in schema["parameter_types"] if kind == "map" and rank == 3}
+    is a tier facet, not stochastic time), a storage parameter under the node name the storage view gives it (the
+    engine reads it there)."""
+    from flextool.engine.input._storage_view import NODE_PARAMETERS
+
+    schema = json.loads((REPO / "flextool" / "schemas" / "spinedb_schema.json").read_text(encoding="utf-8"))
+    rank3 = {("node", NODE_PARAMETERS[p]) if c == "storage" else (c, p)
+             for c, p, kind, rank in schema["parameter_types"] if kind == "map" and rank == 3}
     assert set(STOCHASTIC_TIME_PARAMS) == rank3 & PERIOD_TIME_PARAMS
 
 

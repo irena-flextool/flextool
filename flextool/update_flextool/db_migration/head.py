@@ -4,7 +4,9 @@ from typing import Callable
 from spinedb_api import from_database
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
-from flextool.update_flextool.db_migration.common import _pair_is
+from flextool.update_flextool.db_migration.common import _append_list_members, _pair_is, _replace_text_pairs
+from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
+from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
 from flextool.update_flextool.db_migration.v85 import (
     V85_METHOD_LIST,
     V85_METHODS,
@@ -134,3 +136,25 @@ def _refresh_head_schema(db) -> None:
     if FLEXTOOL_DB_VERSION == 85 and db.get_item("entity_class", name="node"):
         _v85_classes(db)
         _v85_definitions(db)
+
+
+def _refresh_v84_release(db) -> None:
+    """The 4.7.0 refresh, run on a database at 84 before step 85: the v82 definitions it lacks
+    (:func:`_v82_definitions_part`; an existing definition keeps its fields), the members v83 adds to the lists it
+    has (:data:`_V83_NEW_MEMBERS`), the v84 value list and definition it lacks
+    (:func:`v84_branching._v84_definitions_part`) and the current description in place of a superseded shipped one
+    (by text alone).  A file stamped 84 by a 4.7.0 pre-release build lacks some of them, and the walk from 84 runs
+    only step 85.  Removed with the other pre-release repairs by item 308 (4.9.0).  Idempotent."""
+    from flextool.update_flextool.db_migration.v84_branching import (
+        _v84_definitions_part,
+        _v84_dispatch_realization_texts,
+    )
+
+    _v82_definitions_part(db, update=False)
+    for name, members in _V83_NEW_MEMBERS.items():
+        if db.get_item("parameter_value_list", name=name):
+            _append_list_members(db, name, members)
+    _v84_definitions_part(db, update=False)
+    _replace_text_pairs(db, {**_v82_superseded_texts(), **_v83_superseded_texts()})
+    _replace_release_texts(db)
+    _replace_text_pairs(db, _v84_dispatch_realization_texts())

@@ -561,6 +561,23 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
 }
 
 
+def _storage_shapes() -> "dict[tuple[str, str], set[Shape]]":
+    """The ``storage`` parameters (data version 85): each takes the shapes of the node parameter the storage view
+    turns it into (``_storage_view.NODE_PARAMETERS``); the unit size is a constant and the existing count a
+    constant or a period map (the node's ``existing`` and ``virtual_unitsize`` have no entry: they are read
+    without the registry).  Checked by the storage view (``build_storage_view``) on the storage's values."""
+    from flextool.engine.input._storage_view import NODE_PARAMETERS
+
+    out = {("storage", s_name): set(PARAM_ALLOWED_SHAPES[("node", n_name)])
+           for s_name, n_name in NODE_PARAMETERS.items() if ("node", n_name) in PARAM_ALLOWED_SHAPES}
+    out[("storage", "unit_size_energy")] = {Shape.SCALAR}
+    out[("storage", "number_of_existing_storages")] = {Shape.SCALAR, Shape.MAP_PERIOD}
+    return out
+
+
+PARAM_ALLOWED_SHAPES.update(_storage_shapes())
+
+
 # ---------------------------------------------------------------------------
 # PERIOD_TIME_PARAMS — keys that admit a period/time Map shape
 # ---------------------------------------------------------------------------

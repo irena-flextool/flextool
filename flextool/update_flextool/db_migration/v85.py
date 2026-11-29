@@ -282,6 +282,19 @@ def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, 
     return u, n, changed
 
 
+def v85_activity(node_types: dict[str, str], node_active: dict[str, bool]) -> dict[str, bool]:
+    """The ``entity_alternative`` rows of the storage of one node: active in an alternative whose ``node_type`` is
+    storage, inactive in one whose ``node_type`` is another value or where the node itself is inactive (so the
+    storage is off wherever its node is, and a migrated database gets no W-0313).  An alternative where only the
+    node is switched on writes nothing (the storage follows ``node_type`` there).  *node_types*: ``{alternative:
+    node_type}``; *node_active*: the node's ``{alternative: active}``."""
+    rows = {alt: value == "storage" for alt, value in node_types.items()}
+    for alt, active in node_active.items():
+        if not active:
+            rows[alt] = False
+    return rows
+
+
 # --- the data -----------------------------------------------------------------------------------------------------
 
 def _by_alt(db, cls: str, name: str) -> dict[str, dict[str, object]]:
@@ -354,9 +367,11 @@ def _v85_storages(db) -> None:
         byname = (node,)
         db.add_entity(entity_class_name="storage", name=node)
         db.add_entity(entity_class_name="storage__node", entity_byname=(node, node))
-        for alt, pv in sorted(types[node].items()):
+        activity = v85_activity({a: pv["parsed_value"] for a, pv in types[node].items()},
+                                {a: v for (b, a), v in node_rows.items() if tuple(b) == byname})
+        for alt, active in sorted(activity.items()):
             db.add_entity_alternative(entity_class_name="storage", entity_byname=byname, alternative_name=alt,
-                                      active=pv["parsed_value"] == "storage")
+                                      active=active)
         for alt in storage_alts[node]:
             _add_value(db, "storage", byname, "storage_method", alt, V85_METHODS[0])
         for old, new in V85_MOVED.items():
@@ -369,6 +384,12 @@ def _v85_storages(db) -> None:
                 if _is_active(alts, node_default, node_rows, byname)
                 and (types[node][w]["parsed_value"] if (w := _v77_winner(
                     alts, {(None, a): True for a in types[node]}, None)) else default_type) == "storage"}
+        off = sorted(name for name, alts in scenarios.items()
+                     if (name in here) != _is_active(alts, False, {(byname, a): v for a, v in activity.items()},
+                                                     byname))
+        if off:
+            notes.append(f"  storage {node} in {_scenarios_text(off)}: active where it was not, or the reverse "
+                         "(node_type and the node's own activity sit in alternatives no single list reproduces)")
         u, n, changed = v85_sizes(vu, ex, storage_alts[node], here)
         for alt, value in sorted(u.items()):
             _add_value(db, "storage", byname, "unit_size_energy", alt, float(value))
@@ -381,8 +402,8 @@ def _v85_storages(db) -> None:
         print("v85: storage nodes became storages of the same name (storage_method node_is_the_storage, linked to "
               f"their node by storage__node): {', '.join(sorted(storage_alts))}")
     if notes:
-        print("v85: existing and virtual_unitsize sit in different alternatives, so unit_size_energy and "
-              "number_of_existing_storages cannot give every scenario its old size; check them for:")
+        print("v85: the alternatives of these storages cannot give every scenario its old size or activity; check "
+              "unit_size_energy, number_of_existing_storages and the storage's alternatives for:")
         for line in notes:
             print(line)
     dropped: dict[str, list[str]] = {}

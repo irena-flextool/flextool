@@ -135,3 +135,52 @@ def test_input_derivation_route_sees_the_same_view(reader_with_groups) -> None:
     assert types["battery"] == "storage"
     assert sizes == {"battery": 50.0}
     assert dict(view.storage_view.node_of) == dict(reader_with_groups.storage_view.node_of)
+
+
+def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tmp_path) -> None:
+    """W-0107 (a group capacity limit over members in different units): group g2 with cumulative_max_capacity over
+    the storage battery (``group__storage``; its node in t) and the unit wind_plant (output west, MWh) warns, as a
+    ``group__node`` membership of battery does."""
+    import logging
+    import shutil
+
+    import spinedb_api as api
+
+    from flextool.input_derivation._validators import validate_units_of_measure
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from tests._support.coded_warnings import capture_coded
+
+    src = Path(reader_with_groups.db_url.removeprefix("sqlite:///"))
+    dst = tmp_path / "g2.sqlite"
+    shutil.copy(src, dst)
+    url = f"sqlite:///{dst.as_posix()}"
+    with DatabaseMapping(url) as db:
+        db.add_item("entity", entity_class_name="group", name="g2")
+        db.add_item("entity", entity_class_name="group__storage", entity_byname=("g2", "battery"))
+        db.add_item("entity", entity_class_name="group__unit", entity_byname=("g2", "wind_plant"))
+        for cls, ent, name, value in (("group", "g2", "cumulative_max_capacity", 100.0),
+                                      ("node", "battery", "unit_of_measure", "t")):
+            raw, typ = api.to_database(value)
+            db.add_item("parameter_value", entity_class_name=cls, entity_byname=(ent,),
+                        parameter_definition_name=name, alternative_name="init", value=raw, type=typ)
+        db.commit_session("g2")
+    with open_database_mapping(url) as db:
+        db.fetch_all("entity")
+        db.fetch_all("parameter_value")
+        api.filters.scenario_filter.scenario_filter_from_dict(
+            db, api.filters.scenario_filter.scenario_filter_config("5weeks_battery_intraperiod_blocks"))
+        with capture_coded() as got:
+            validate_units_of_measure(StorageViewMapping(db), logging.getLogger("test"))
+    assert "g2" in got.names("W-0107")
+
+
+@pytest.mark.parametrize("name, path", [("unit_size_energy", ("period",)), ("number_of_existing_storages", ("time",))])
+def test_a_storage_value_of_the_wrong_shape_is_an_input_error(name, path) -> None:
+    """unit_size_energy takes a constant, number_of_existing_storages a constant or a period map (spec, schema):
+    a period map of the unit size or a time map of the count is named with the shapes it may take."""
+    with pytest.raises(FlexToolConfigError) as err:
+        _view(label_paths={name: {"s": path}})
+    text = str(err.value)
+    assert f"storage 's', parameter {name!r}" in text
+    assert "no unit_size_energy above 0" not in text

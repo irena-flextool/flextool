@@ -59,6 +59,15 @@ def test_investment_only_storage_gets_the_fallback_unit_size() -> None:
     assert u == {"base": 1000.0} and n == {} and changed == []
 
 
+def test_storage_is_off_where_its_node_is_off() -> None:
+    """Finding 3 of the review: node_type storage in A, the node switched off in B, balance in C: the storage is on
+    in A and off in B and C; an alternative where only the node is switched on writes nothing."""
+    from flextool.update_flextool.db_migration.v85 import v85_activity
+
+    assert v85_activity({"A": "storage", "C": "balance"}, {"A": True, "B": False, "D": True}) == {
+        "A": True, "B": False, "C": False}
+
+
 # --- the database step --------------------------------------------------------------------------------------------
 
 def _pv(db, cls, byname, name, alt, value) -> None:
@@ -156,7 +165,7 @@ def test_profiles_move_and_other_values_are_dropped(migrated: dict) -> None:
     out = migrated["out"]
     assert "node bal (existing)" in out
     assert "state profiles of nodes that are never storage nodes (they had no effect): bal/pr" in out
-    assert "existing and virtual_unitsize sit in different alternatives" not in out
+    assert "cannot give every scenario its old size or activity" not in out
 
 
 def test_node_loses_its_storage_parameters(migrated: dict) -> None:

@@ -13,6 +13,7 @@ from typing import Any
 
 from spinedb_api import to_database
 
+from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_view import (
     EXPLICIT_ONLY,
     GROUP_STORAGE_NODE,
@@ -82,6 +83,9 @@ class StorageViewMapping:
             links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="storage__node")],
             methods=methods, node_types=node_types,
             unit_sizes={pv["entity_byname"][0]: pv["parsed_value"] for pv in values("storage", "unit_size_energy")},
+            label_paths={name: {pv["entity_byname"][0]: tuple(SpineDbReader._index_name_path(pv["parsed_value"]))
+                                for pv in values("storage", name)}
+                         for cls, name in defs if cls == "storage"},
             warn=True)
         node_of = view.node_of
         # The storage parameters, on the node.

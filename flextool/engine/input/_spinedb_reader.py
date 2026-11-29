@@ -357,6 +357,9 @@ class SpineDbReader:
             methods=methods, node_types=node_types,
             unit_sizes={storage_name[eid]: v for eid, v in explicit(sid, "unit_size_energy").items()
                         if eid in storage_name},
+            label_paths={pname: {storage_name[eid]: tuple(self._index_name_path(v))
+                                 for eid, v in self._param_rows.get((sid, pdef["id"]), []) if eid in storage_name}
+                         for (cls_key, pname), pdef in self._pdef_by_class_name.items() if cls_key == sid},
             warn=False)
         self.storage_view = view
         node_of_eid = {eid: node_eid[view.node_of[name]] for eid, name in storage_name.items()

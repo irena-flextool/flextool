@@ -70,21 +70,35 @@ class StorageView:
 
 def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, str]], methods: Mapping[str, str],
                        node_types: Mapping[str, str], unit_sizes: Mapping[str, Any],
+                       label_paths: Mapping[str, Mapping[str, tuple]] | None = None,
                        warn: bool) -> StorageView:
     """The :class:`StorageView` of the active *storages*, their active ``storage__node`` *links* ``(storage,
     node)``, their resolved ``storage_method`` (*methods*), the resolved ``node_type`` of every node
-    (*node_types*) and their explicit ``unit_size_energy`` (*unit_sizes*).
+    (*node_types*), their explicit ``unit_size_energy`` (*unit_sizes*) and the raw ``index_name`` path of each
+    explicit storage value (*label_paths*: ``{parameter: {storage: path}}``, ``()`` for a constant).
 
     Raises :class:`FlexToolConfigError` (all errors in one message) for a storage linked to more than one node, a
-    storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, and a
-    storage without a ``unit_size_energy`` above 0.  A storage with no active node is left out with warning W-0313
+    storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, a
+    storage without a ``unit_size_energy`` above 0, and a storage value whose shape its ``PARAM_ALLOWED_SHAPES``
+    entry does not allow (the same message as the node and unit checks).  A storage with no active node is left out with warning W-0313
     when *warn* (the input derivation warns; the cascade reader, which reads the same scenario, does not)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 
+    from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, entity_label_path_error
+
+    errors: list[str] = []
+    misshaped: set[tuple[str, str]] = set()
+    for name, paths in sorted((label_paths or {}).items()):
+        if ("storage", name) not in PARAM_ALLOWED_SHAPES or not paths:
+            continue
+        for storage, path in sorted(paths.items()):
+            message = entity_label_path_error("storage", name, {(storage,): tuple(path)})
+            if message is not None:
+                errors.append(message)
+                misshaped.add((storage, name))
     linked: dict[str, list[str]] = {}
     for storage, node in links:
         linked.setdefault(storage, []).append(node)
-    errors: list[str] = []
     unlinked: list[str] = []
     node_of: dict[str, str] = {}
     for storage in sorted(set(storages)):
@@ -103,6 +117,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                           "needs a balance node.")
             continue
         size = unit_sizes.get(storage)
+        if (storage, "unit_size_energy") in misshaped:
+            continue
         if not isinstance(size, (int, float)) or isinstance(size, bool) or not size > 0.0:
             errors.append(f"storage {storage} has no unit_size_energy above 0 (the energy capacity of one unit, "
                           "MWh); give it one.")

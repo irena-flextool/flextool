@@ -1654,6 +1654,10 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
                if pv["type"] is not None}
+    # The storages' nodes in investment limits (the storage view's group__storage_node, from group__storage).
+    storage_members: dict[str, set[str]] = {}
+    for ent in db.find_entities(entity_class_name="group__storage_node"):
+        storage_members.setdefault(ent["entity_byname"][0], set()).add(ent["entity_byname"][1])
     for g in sorted(set(group_nodes) | set(power_groups) | limited):
         nodes = sorted(group_nodes.get(g, []))
         if mixed(nodes):
@@ -1665,7 +1669,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
                 g: f"{' and '.join(features)}; not in MWh: {_named_units(not_power, node_units)}"})
         if g in limited:
             capacity_units: dict[str, list[str]] = {}
-            for n in nodes:
+            for n in sorted(set(nodes) | storage_members.get(g, set())):
                 if node_types.get(n, default_node_type) == "storage":  # only storage nodes have capacity
                     capacity_units.setdefault(uom.node_unit(n, node_units), []).append(n)
             for cls, member in sorted(member_capacity.get(g, [])):

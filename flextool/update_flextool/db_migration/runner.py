@@ -26,6 +26,7 @@ from flextool.update_flextool.db_migration.head import (
     _head_schema_missing_ro,
     _migrate_v85_schema_batch,
     _refresh_head_schema,
+    _refresh_v84_release,
 )
 from flextool.update_flextool.db_migration.v01_v25 import (
     _migrate_v12,
@@ -549,6 +550,7 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
             elif next_version == 84:
                 _migrate_v84_schema_batch(db)
             elif next_version == 85:
+                _refresh_v84_release(db)
                 _migrate_v85_schema_batch(db)
             else:
                 print("Version invalid")

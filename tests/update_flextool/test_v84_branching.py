@@ -121,3 +121,23 @@ def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: 
         migrate_database(url)
     with DatabaseMapping(url) as db:
         assert _values(db, "invest_solve_branching_method") == written
+
+
+def test_a_database_at_84_without_the_v84_definition_gets_it(v83_db: Path, tmp_path: Path) -> None:
+    """A file stamped 84 without ``solve.invest_solve_branching_method`` (a 4.7.0 pre-release build) has it after the
+    migration to the current version (the 4.7.0 refresh runs before step 85)."""
+    dst = tmp_path / "db.sqlite"
+    shutil.copy(v83_db, dst)
+    url = f"sqlite:///{dst}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url, up_to=84)
+    with DatabaseMapping(url) as db:
+        (pdef,) = db.get_items("parameter_definition", entity_class_name="solve",
+                               name="invest_solve_branching_method")
+        db.remove_item("parameter_definition", pdef["id"])
+        db.commit_session("a database at 84 without the v84 definition")
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url)
+    with DatabaseMapping(url) as db:
+        assert db.get_items("parameter_definition", entity_class_name="solve", name="invest_solve_branching_method")
+
