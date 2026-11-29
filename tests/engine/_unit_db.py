@@ -51,14 +51,14 @@ def add_override_alternative(data: dict, alt: str, values: list, base_chain: lis
                              entities: list | None = None) -> str:
     """Append the override alternative ``alt`` to the Spine import data
     ``data`` (changed in place; no files): the alternative, ``entities``
-    (new ``node`` / ``unit`` / ``connection`` entities active in ``alt``),
+    (new ``node`` / ``storage`` / ``unit`` / ``connection`` entities active in ``alt``),
     the parameter ``values`` ``[class, entity, parameter, packed value]`` in
     ``alt``, and the scenario ``<alt>_test`` = ``base_chain`` + ``alt``.
     Returns the scenario name."""
     data["alternatives"].append([alt, ""])
     for ent in entities or []:
         data["entities"].append(ent)
-        if ent[0] in ("node", "unit", "connection"):
+        if ent[0] in ("node", "storage", "unit", "connection"):
             data["entity_alternatives"].append([ent[0], [ent[1]], alt, True])
     for cls, ent, param, val in values:
         data["parameter_values"].append([cls, ent, param, val, alt])

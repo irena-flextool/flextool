@@ -4,7 +4,7 @@ The input data is ``tests/fixtures/tests.json`` (through ``json_to_db``, migrate
 override alternatives of :data:`GROUNDING_OVERRIDES`, each appended by ``add_override_alternative`` (the scenario
 is ``<alternative>_test``):
 
-* ``h2_lookup`` -- a storage node ``h2_tank`` whose description gives its own units (never solved);
+* ``h2_lookup`` -- a storage ``h2_tank`` on its node ``h2_tank`` whose description gives its own units (never solved);
 * ``demand_update`` -- the failed-run case: the first build gives ``node west inflow`` the fixture's ``west``
   series as a ``time`` map and solves; the source is then rewritten with :data:`DEMAND_UPDATE_REWRITE` (inflow
   keyed by period) and the second run of the same scenario stops in the input checks before any solve, so its
@@ -90,9 +90,11 @@ class Override:
 H2_LOOKUP = Override(
     alt="h2_lookup",
     base_chain=("init", "west", "coal"),
-    entities=(("node", "h2_tank", "Hydrogen tank. Quantities in kg, flows in kg/h."),),
-    values=(("node", "h2_tank", "node_type", "storage"),
-            ("node", "h2_tank", "existing", 2000.0)),
+    entities=(("node", "h2_tank", "Hydrogen tank. Quantities in kg, flows in kg/h."),
+              ("storage", "h2_tank", None), ("storage__node", ["h2_tank", "h2_tank"], None)),
+    values=(("storage", "h2_tank", "storage_method", "node_is_the_storage"),
+            ("storage", "h2_tank", "unit_size_energy", 2000.0),
+            ("storage", "h2_tank", "number_of_existing_storages", 1.0)),
 )
 DEMAND_UPDATE = Override(
     alt="demand_update",
