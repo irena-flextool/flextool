@@ -16,7 +16,8 @@ the migration, are below).
   are `storage__profile`; `group__storage` puts a storage in a group's investment, retirement and cumulative
   capacity limits (a `group__node` membership of its node still counts there, once).
 - **Migration.** Each storage node becomes a storage of the same name with `storage_method` `node_is_the_storage`,
-  active in the alternatives where `node_type` was `storage`; `node_type` becomes `balance`. An `existing`
+  active in the alternatives where `node_type` was `storage` and inactive where it had another value or where
+  the node itself was switched off; `node_type` becomes `balance`. An `existing`
   without `virtual_unitsize` becomes `unit_size_energy` = its largest value and `number_of_existing_storages` its
   share of it (a period map stays a period map); with `virtual_unitsize` the two are the unit size and the count.
   Where `existing` and `virtual_unitsize` sit in alternatives that no single pair can reproduce in every scenario,
