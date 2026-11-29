@@ -1,0 +1,443 @@
+"""Data version 85 (FlexTool 4.8.0): storages get their own class.  Every node with ``node_type`` ``storage`` becomes
+a storage of the same name with ``storage_method`` ``node_is_the_storage``, linked to its node by ``storage__node``;
+the storage parameters move from ``node`` to ``storage``, ``node__profile`` becomes ``storage__profile`` and
+``existing`` / ``virtual_unitsize`` become ``unit_size_energy`` / ``number_of_existing_storages``, checked per
+scenario.  The step :func:`_migrate_v85_schema_batch` is run by ``db_migration``."""
+from __future__ import annotations
+
+import math
+
+from spinedb_api import Map, from_database, to_database
+
+from flextool.update_flextool.db_migration.common import (
+    _already_applied,
+    _attach_list_defaults,
+    _commit_step,
+    _detach_list_defaults,
+    _ensure_parameter_group,
+    _pdef_or_none,
+    _remove_items_bounded,
+)
+from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO, _scenario_alternatives, _v77_winner
+
+#: The node parameters that move to ``storage`` unchanged in meaning: ``{node name: storage name}``.
+V85_MOVED: dict[str, str] = {name: name for name in (
+    "age_at_model_start", "availability", "build_year", "constraint_capacity_coeff",
+    "constraint_cumulative_pre_built_capacity_coeff", "constraint_in_construction_capacity_coeff",
+    "constraint_invested_capacity_coeff", "constraint_retired_capacity_coeff", "constraint_state_coeff",
+    "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity", "cumulative_min_capacity",
+    "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period", "invest_max_total", "invest_method",
+    "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
+    "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
+    "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_binding_method",
+    "storage_nested_fix_method", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
+    "storage_state_reference_price", "storage_state_reference_value", "storage_state_start")}
+V85_MOVED.update({"invest_cost": "invest_cost_energy", "fixed_cost": "fixed_cost_energy"})
+#: The node parameters replaced by the storage's unit size and count.
+V85_SIZE_PARAMETERS: tuple[str, ...] = ("existing", "virtual_unitsize")
+#: The engine's unit size where neither ``virtual_unitsize`` nor a non-zero ``existing`` gives one
+#: (``engine/preprocess/params/_derived/_unitsize.UNITSIZE_DEFAULT``).
+V85_UNITSIZE_FALLBACK = 1000.0
+
+V85_METHOD_LIST = "storage_methods"
+V85_METHODS: tuple[str, ...] = ("node_is_the_storage",)
+
+#: ``(name, dimensions, description, display_icon, active_by_default)`` of the new classes.
+V85_CLASSES: tuple[tuple, ...] = (
+    ("storage", (), "A storage: its energy capacity, state, investment and retirement. Linked to one balance node "
+                    "by storage__node.", 280655732797997, False),
+    ("storage__node", ("storage", "node"), "The balance node of a storage (exactly one per storage).", None, True),
+    ("storage__profile", ("storage", "profile"), "A profile limit on the state of a storage.", 280798025740550,
+     True),
+    ("group__storage", ("group", "storage"), "Storages counted in the group's investment, retirement and "
+                                             "cumulative capacity limits (in MWh).", None, True),
+)
+
+_UNIT_SIZE_TEXT = (
+    "[MWh] Energy capacity of one unit of the storage (in the node's unit_of_measure). The existing capacity is "
+    "number_of_existing_storages x unit_size_energy; investments and retirements are continuous and their limits "
+    "are in MWh. Required, above 0. Constant.")
+_COUNT_TEXT = (
+    "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x "
+    "unit_size_energy. Default 0. Constant or period.")
+_METHOD_TEXT = (
+    "[choice] How the storage is modelled. node_is_the_storage (default): the node of storage__node holds the "
+    "storage state; the units and connections attached to that node charge and discharge it, and their "
+    "efficiencies carry the losses.")
+_NODE_TYPE_TEXT = (
+    "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint "
+    "(e.g. fuel imports); 'balance' = energy balance maintained every timestep (default; a storage is linked to a "
+    "balance node with storage__node); 'balance_within_period' = balance aggregated over the whole period (e.g. "
+    "an annual gas budget).")
+_OLD_NODE_TYPE_TEXT = (
+    "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint (e.g. "
+    "fuel imports, no storage); 'balance' = energy balance maintained every timestep (default); 'storage' = balance "
+    "plus a state variable (battery, reservoir); 'balance_within_period' = balance aggregated over the whole period "
+    "(e.g. an annual gas budget).")
+#: Words of the moved descriptions that named the node.
+_TEXT_EDITS: tuple[tuple[str, str], ...] = (
+    ("the node's storage capacity", "the storage capacity"),
+    ("when the node invests or retires", "when the storage invests or retires"),
+)
+
+
+def _v85_new_definitions() -> dict[tuple[str, str], dict]:
+    """The definitions v85 adds that have no node original (``storage_method`` defaults to its list member)."""
+    return {
+        ("storage", "storage_method"): {"parameter_type_list": ("str",), "parameter_value_list_name": V85_METHOD_LIST,
+                                        "parameter_group_name": "basics", "description": _METHOD_TEXT},
+        ("storage", "unit_size_energy"): {"parameter_type_list": ("float",), "parameter_group_name": "basics",
+                                          "description": _UNIT_SIZE_TEXT},
+        ("storage", "number_of_existing_storages"): {"parameter_type_list": ("float", "1d_map"),
+                                                     "parameter_group_name": "basics", "description": _COUNT_TEXT},
+    }
+
+
+def _v85_classes(db) -> None:
+    for name, dims, description, icon, by_default in V85_CLASSES:
+        if not db.get_item("entity_class", name=name):
+            db.add_entity_class(name=name, dimension_name_list=dims, description=description, display_icon=icon,
+                                active_by_default=by_default)
+
+
+def _moved_text(text: str | None) -> str | None:
+    if text is None:
+        return None
+    for old, new in _TEXT_EDITS:
+        text = text.replace(old, new)
+    return text
+
+
+def _v85_definitions(db) -> None:
+    """The ``storage_methods`` list and every ``storage`` / ``storage__profile`` definition that is missing: a moved
+    one copies its node original (default, list, types, group, description), a new one takes
+    :func:`_v85_new_definitions`.  An existing definition keeps its fields.  Idempotent."""
+    if not db.get_item("parameter_value_list", name=V85_METHOD_LIST):
+        db.add_parameter_value_list(name=V85_METHOD_LIST)
+    from flextool.update_flextool.db_migration.common import _append_list_members
+
+    _append_list_members(db, V85_METHOD_LIST, V85_METHODS)
+    _ensure_parameter_group(db, "basics", "6fa8c7", 10)
+    copies = [("node", old, "storage", new) for old, new in V85_MOVED.items()]
+    copies.append(("node__profile", "profile_method", "storage__profile", "profile_method"))
+    for old_cls, old, cls, new in copies:
+        if _pdef_or_none(db, cls, new) is not None:
+            continue
+        src = _pdef_or_none(db, old_cls, old)
+        if src is None:
+            continue
+        fields = {"parameter_type_list": tuple(src["parameter_type_list"] or ()),
+                  "description": _moved_text(src["description"])}
+        if src["parameter_group_name"]:
+            fields["parameter_group_name"] = src["parameter_group_name"]
+        if src["parameter_value_list_name"]:
+            fields["parameter_value_list_name"] = src["parameter_value_list_name"]
+        if src["default_value"] is not None:
+            # A list default is stored as a member reference: write it by value.
+            val, typ = to_database(from_database(src["default_value"], src["default_type"])
+                                   if src["default_type"] != "list_value_ref" else src["parsed_value"])
+            fields.update(default_value=val, default_type=typ)
+        db.add_parameter_definition(entity_class_name=cls, name=new, **fields)
+    for (cls, name), fields in _v85_new_definitions().items():
+        if _pdef_or_none(db, cls, name) is None:
+            extra = {}
+            if name == "storage_method":
+                extra["default_value"], extra["default_type"] = to_database(V85_METHODS[0])
+            if name == "number_of_existing_storages":
+                extra["default_value"], extra["default_type"] = to_database(0.0)
+            db.add_parameter_definition(entity_class_name=cls, name=name, **fields, **extra)
+
+
+# --- sizes ------------------------------------------------------------------------------------------------------
+
+def _values(v) -> list[float]:
+    return [float(x) for x in v.values] if isinstance(v, Map) else [float(v)]
+
+
+def _times(n, u: float):
+    """``n × u``: the engine's existing capacity of a count ``n`` (a scalar or a period Map) and a unit size."""
+    if isinstance(n, Map):
+        return Map(list(n.indexes), [float(x) * u for x in n.values], index_name=n.index_name)
+    return float(n) * u
+
+
+def _count_of(e: float, u: float) -> float:
+    """A float ``n`` with ``n × u == e`` exactly (``e / u`` or a neighbour of it); ``e / u`` when there is none."""
+    n = e / u
+    for cand in (n, math.nextafter(n, math.inf), math.nextafter(n, -math.inf)):
+        if cand * u == e:
+            return cand
+    return n
+
+
+def _capacity_form(e) -> tuple[float, object]:
+    """``(unit size, count)`` of an ``existing`` read as a capacity: the unit size is its largest value (the
+    fallback when that is 0), the count each value's share of it."""
+    u = max(_values(e))
+    if u == 0.0:
+        u = V85_UNITSIZE_FALLBACK
+    if isinstance(e, Map):
+        return u, Map(list(e.indexes), [_count_of(float(x), u) for x in e.values], index_name=e.index_name)
+    return u, _count_of(float(e), u)
+
+
+def _same(a, b) -> bool:
+    if isinstance(a, Map) or isinstance(b, Map):
+        return (isinstance(a, Map) and isinstance(b, Map) and list(map(str, a.indexes)) == list(map(str, b.indexes))
+                and [float(x) for x in a.values] == [float(x) for x in b.values])
+    return a == b
+
+
+def _old_size(scenario, vu: dict, ex: dict):
+    """``(unit size, existing capacity or None)`` of a storage node before v85 in a scenario (its alternatives)."""
+    v_alt, e_alt = _v77_winner(scenario, vu, None), _v77_winner(scenario, ex, None)
+    if v_alt is not None:
+        unit = vu[(None, v_alt)]
+        return unit, (_times(ex[(None, e_alt)], unit) if e_alt is not None else None)
+    if e_alt is not None:
+        u = max(_values(ex[(None, e_alt)]))
+        return (u if u != 0.0 else V85_UNITSIZE_FALLBACK), ex[(None, e_alt)]
+    return V85_UNITSIZE_FALLBACK, None
+
+
+def _new_size(scenario, u: dict, n: dict):
+    u_alt, n_alt = _v77_winner(scenario, u, None), _v77_winner(scenario, n, None)
+    unit = u[(None, u_alt)] if u_alt is not None else None
+    if n_alt is None:
+        return unit, None
+    count = n[(None, n_alt)]
+    return unit, (_times(count, unit) if unit is not None else count)
+
+
+def _keyed(table: dict) -> dict:
+    """``{(None, alternative): value}``: a per-alternative table in the keys :func:`_v77_winner` looks up."""
+    return {(None, a): v for a, v in table.items()}
+
+
+def v85_sizes(vu: dict, ex: dict, storage_alts: list[str], scenarios: dict[str, list[str]]):
+    """The unit sizes and counts of one storage node, per alternative.
+
+    *vu* and *ex*: ``{alternative: parsed value}`` of its ``virtual_unitsize`` (only those above 0: a smaller one is
+    ignored, as by the engine) and ``existing``.  *storage_alts*: the alternatives where its ``node_type`` is
+    storage.  *scenarios*: ``{scenario: [alternative, ...]}`` (lowest rank first) in which it is a storage.
+
+    Returns ``(u, n, changed)``: ``{alternative: unit_size_energy}``, ``{alternative: number_of_existing_storages}``
+    and ``[(scenario, (old unit size, old capacity), (new unit size, new capacity))]`` for each scenario whose LP
+    changes.  The rules: a ``virtual_unitsize`` is the unit size; an ``existing`` is a count where a
+    ``virtual_unitsize`` resolves with it in every scenario it wins, else a capacity (unit size its largest value,
+    count its share of it); a ``virtual_unitsize`` above a capacity-form ``existing`` also writes that ``existing``
+    as its count; where nothing gives a unit size, 1000 goes to the alternative that makes the node a storage."""
+    kvu, kex = _keyed(vu), _keyed(ex)
+    u: dict = dict(vu)
+    n: dict = {}
+    for alt, e in ex.items():
+        forms = {_v77_winner(s, kvu, None) is not None
+                 for s in scenarios.values() if _v77_winner(s, kex, None) == alt}
+        if alt in vu or forms == {True}:
+            n[alt] = e
+        else:
+            u_cap, n[alt] = _capacity_form(e)
+            u[alt] = u_cap
+    for alt in vu:
+        if alt in ex:
+            continue
+        below = set()
+        for s in scenarios.values():
+            if alt not in s or _v77_winner(s, kvu, None) != alt:
+                continue
+            e_win = _v77_winner(s, kex, None)
+            if e_win is not None and s.index(e_win) < s.index(alt) and not _same(n[e_win], ex[e_win]):
+                below.add(e_win)
+        if len(below) == 1:
+            n[alt] = ex[below.pop()]
+    for s in scenarios.values():
+        if _v77_winner(s, _keyed(u), None) is None:
+            t = _v77_winner(s, _keyed({a: True for a in storage_alts}), None)
+            if t is not None:
+                u.setdefault(t, V85_UNITSIZE_FALLBACK)
+    changed = []
+    for name, s in scenarios.items():
+        old, new = _old_size(s, kvu, kex), _new_size(s, _keyed(u), _keyed(n))
+        if not (_same(old[0], new[0]) and _same(old[1], new[1])):
+            changed.append((name, old, new))
+    return u, n, changed
+
+
+# --- the data -----------------------------------------------------------------------------------------------------
+
+def _by_alt(db, cls: str, name: str) -> dict[str, dict[str, object]]:
+    """``{entity: {alternative: parameter_value item}}`` of *cls*.*name* (empty without the definition)."""
+    if _pdef_or_none(db, cls, name) is None:
+        return {}
+    out: dict[str, dict] = {}
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        out.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = pv
+    return out
+
+
+def _active(db, cls: str) -> tuple[bool, dict]:
+    klass = db.get_item("entity_class", name=cls)
+    by_default = bool(klass["active_by_default"]) if klass else True
+    rows = {(ea["entity_byname"], ea["alternative_name"]): bool(ea["active"])
+            for ea in db.get_items("entity_alternative", entity_class_name=cls)}
+    return by_default, rows
+
+
+def _is_active(scenario, by_default: bool, rows: dict, byname: tuple) -> bool:
+    keyed = {(None, a): v for (b, a), v in rows.items() if tuple(b) == byname}
+    win = _v77_winner(scenario, keyed, None)
+    return keyed[(None, win)] if win is not None else by_default
+
+
+def _fmt(x) -> str:
+    if isinstance(x, Map):
+        return "{" + ", ".join(f"{i}: {v:g}" for i, v in zip(x.indexes, x.values)) + "}"
+    return "none" if x is None else f"{x:g}"
+
+
+def _scenarios_text(names) -> str:
+    names = list(names)
+    if names == [_V77_NO_SCENARIO]:
+        return "the database"
+    return f"scenario{'s' if len(names) > 1 else ''} {', '.join(names)}"
+
+
+def _add_value(db, cls: str, byname: tuple, name: str, alternative: str, parsed=None, *, pv=None) -> None:
+    if pv is not None:
+        val, typ = pv["value"], pv["type"]
+    else:
+        val, typ = to_database(parsed)
+    db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                           alternative_name=alternative, value=val, type=typ)
+
+
+def _v85_storages(db) -> None:
+    """Part 2 of v85: the storages, their values and profiles (see the module docstring).  Without the node
+    definition ``storage_binding_method`` (a rerun) nothing is done.  No commit."""
+    if _pdef_or_none(db, "node", "storage_binding_method") is None:
+        _already_applied(85, "node storage parameters already moved to storage")
+        return
+    types = _by_alt(db, "node", "node_type")
+    tdef = _pdef_or_none(db, "node", "node_type")
+    default_type = tdef["parsed_value"] if tdef is not None and tdef["default_value"] is not None else "balance"
+    storage_alts = {node: sorted(a for a, pv in alts.items() if pv["parsed_value"] == "storage")
+                    for node, alts in types.items()}
+    storage_alts = {node: alts for node, alts in storage_alts.items() if alts}
+    scenarios = _scenario_alternatives(db)
+    node_default, node_rows = _active(db, "node")
+    moved = {old: _by_alt(db, "node", old) for old in V85_MOVED}
+    vu_rows, ex_rows = _by_alt(db, "node", "virtual_unitsize"), _by_alt(db, "node", "existing")
+    if default_type == "storage":
+        print("v85: the default node_type was storage; it is now balance (a storage is its own entity). Nodes that "
+              "took the default are balance nodes now: give them a storage if they need one.")
+    notes: list[str] = []
+    for node in sorted(storage_alts):
+        byname = (node,)
+        db.add_entity(entity_class_name="storage", name=node)
+        db.add_entity(entity_class_name="storage__node", entity_byname=(node, node))
+        for alt, pv in sorted(types[node].items()):
+            db.add_entity_alternative(entity_class_name="storage", entity_byname=byname, alternative_name=alt,
+                                      active=pv["parsed_value"] == "storage")
+        for alt in storage_alts[node]:
+            _add_value(db, "storage", byname, "storage_method", alt, V85_METHODS[0])
+        for old, new in V85_MOVED.items():
+            for alt, pv in sorted(moved[old].get(node, {}).items()):
+                _add_value(db, "storage", byname, new, alt, pv=pv)
+        vu = {a: pv["parsed_value"] for a, pv in vu_rows.get(node, {}).items()
+              if isinstance(pv["parsed_value"], (int, float)) and pv["parsed_value"] > 0}
+        ex = {a: pv["parsed_value"] for a, pv in ex_rows.get(node, {}).items() if pv["parsed_value"] is not None}
+        here = {s: alts for s, alts in scenarios.items()
+                if _is_active(alts, node_default, node_rows, byname)
+                and (types[node][w]["parsed_value"] if (w := _v77_winner(
+                    alts, {(None, a): True for a in types[node]}, None)) else default_type) == "storage"}
+        u, n, changed = v85_sizes(vu, ex, storage_alts[node], here)
+        for alt, value in sorted(u.items()):
+            _add_value(db, "storage", byname, "unit_size_energy", alt, float(value))
+        for alt, value in sorted(n.items()):
+            _add_value(db, "storage", byname, "number_of_existing_storages", alt, value)
+        for scen, old, new in changed:
+            notes.append(f"  storage {node} in {_scenarios_text([scen])}: unit size {_fmt(old[0])} -> {_fmt(new[0])}, "
+                         f"existing capacity {_fmt(old[1])} -> {_fmt(new[1])}")
+    if storage_alts:
+        print("v85: storage nodes became storages of the same name (storage_method node_is_the_storage, linked to "
+              f"their node by storage__node): {', '.join(sorted(storage_alts))}")
+    if notes:
+        print("v85: existing and virtual_unitsize sit in different alternatives, so unit_size_energy and "
+              "number_of_existing_storages cannot give every scenario its old size; check them for:")
+        for line in notes:
+            print(line)
+    dropped: dict[str, list[str]] = {}
+    for old in (*V85_MOVED, *V85_SIZE_PARAMETERS):
+        rows = moved.get(old) or _by_alt(db, "node", old)
+        for node in rows:
+            if node not in storage_alts:
+                dropped.setdefault(node, []).append(old)
+    if dropped:
+        print("v85: removed the storage parameters of nodes that are never storage nodes (they could only change "
+              "group cumulative capacity limits and the fixed cost of existing capacity): "
+              + "; ".join(f"node {node} ({', '.join(names)})" for node, names in sorted(dropped.items())))
+    _v85_profiles(db, set(storage_alts))
+
+
+def _v85_profiles(db, storages: set[str]) -> None:
+    """``node__profile(X, p)`` of each storage node X becomes ``storage__profile(X, p)`` with its values and its
+    ``entity_alternative`` rows; those of other nodes are dropped (a state profile does nothing there)."""
+    if not db.get_item("entity_class", name="node__profile"):
+        return
+    actives: dict[tuple, list] = {}
+    for ea in db.get_items("entity_alternative", entity_class_name="node__profile"):
+        actives.setdefault(tuple(ea["entity_byname"]), []).append(ea)
+    dropped = []
+    for ent in db.get_items("entity", entity_class_name="node__profile"):
+        byname = tuple(ent["entity_byname"])
+        if byname[0] not in storages:
+            dropped.append("/".join(byname))
+            continue
+        db.add_entity(entity_class_name="storage__profile", entity_byname=byname)
+        for ea in actives.get(byname, ()):
+            db.add_entity_alternative(entity_class_name="storage__profile", entity_byname=byname,
+                                      alternative_name=ea["alternative_name"], active=bool(ea["active"]))
+    for pv in db.find_parameter_values(entity_class_name="node__profile"):
+        if pv["entity_byname"][0] in storages:
+            _add_value(db, "storage__profile", tuple(pv["entity_byname"]), pv["parameter_definition_name"],
+                       pv["alternative_name"], pv=pv)
+    if dropped:
+        print("v85: removed the state profiles of nodes that are never storage nodes (they had no effect): "
+              + ", ".join(sorted(dropped)))
+
+
+def _v85_node_cleanup(db) -> None:
+    """Part 3 of v85: ``node_type`` storage → balance (values and a default), the member ``storage`` removed, the
+    moved and replaced node definitions and the class ``node__profile`` removed with their values.  Idempotent."""
+    for pv in db.find_parameter_values(entity_class_name="node", parameter_definition_name="node_type") \
+            if _pdef_or_none(db, "node", "node_type") else ():
+        if pv["parsed_value"] == "storage":
+            val, typ = to_database("balance")
+            db.update_parameter_value(id=pv["id"], value=val, type=typ)
+    if db.get_item("parameter_value_list", name="node_type"):
+        pending = _detach_list_defaults(db, "node_type", {"storage": "balance"})
+        for lv in db.get_items("list_value", parameter_value_list_name="node_type"):
+            if lv["parsed_value"] == "storage":
+                db.remove_item("list_value", lv["id"])
+        _attach_list_defaults(db, pending)
+    tdef = _pdef_or_none(db, "node", "node_type")
+    if tdef is not None and (tdef["description"] or "") == _OLD_NODE_TYPE_TEXT:
+        db.update_parameter_definition(id=tdef["id"], description=_NODE_TYPE_TEXT)
+    ids = [pdef["id"] for name in (*V85_MOVED, *V85_SIZE_PARAMETERS)
+           if (pdef := _pdef_or_none(db, "node", name)) is not None]
+    _remove_items_bounded(db, "parameter_definition", ids, "v85: removed the node storage parameters")
+    klass = db.get_item("entity_class", name="node__profile")
+    if klass:
+        db.remove_item("entity_class", klass["id"])
+
+
+def _migrate_v85_schema_batch(db) -> None:
+    """All schema changes of database version 85 (v84 -> v85), in one step committed at the end; each part is
+    idempotent: the classes and definitions, the storages with their values and profiles, the node cleanup."""
+    if not db.get_item("entity_class", name="node"):
+        return
+    _v85_classes(db)
+    _v85_definitions(db)
+    _v85_storages(db)
+    _v85_node_cleanup(db)
+    _commit_step(db, "v85: storages get their own class (storage, storage__node, storage__profile, group__storage)")

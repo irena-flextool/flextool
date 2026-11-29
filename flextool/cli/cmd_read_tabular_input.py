@@ -41,7 +41,7 @@ def _ensure_target_db_exists(target_db_url: str) -> None:
 
     print(f"Target database does not exist. Initializing: {db_path}")
     initialize_database(str(json_template), db_path)
-    migrate_database(db_path)
+    migrate_database(db_path, keep_copy=False)
 
 
 def main():

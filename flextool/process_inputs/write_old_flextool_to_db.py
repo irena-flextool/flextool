@@ -4126,7 +4126,7 @@ def import_old_flextool_xlsm(
 
         if migrate:
             logger.info("Migrating %s to the current schema version", target_db_url)
-            migrate_database(target_db_url)
+            migrate_database(target_db_url, keep_copy=not initialised_here)
             if initialised_here or purge:
                 with open_database_mapping(target_db_url) as db:
                     report.markers_removed = sorted(

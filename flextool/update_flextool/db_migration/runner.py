@@ -24,7 +24,7 @@ from flextool.update_flextool.db_migration.common import (
 from flextool.update_flextool.db_migration.head import (
     _head_defaults_stale_ro,
     _head_schema_missing_ro,
-    _migrate_v84_schema_batch,
+    _migrate_v85_schema_batch,
     _refresh_head_schema,
 )
 from flextool.update_flextool.db_migration.v01_v25 import (
@@ -110,6 +110,7 @@ from flextool.update_flextool.db_migration.v80 import _migrate_v80_schema_batch
 from flextool.update_flextool.db_migration.v81 import _migrate_v81_schema_batch
 from flextool.update_flextool.db_migration.v82 import _migrate_v82_schema_batch
 from flextool.update_flextool.db_migration.v83 import _migrate_v83_schema_batch
+from flextool.update_flextool.db_migration.v84_branching import _migrate_v84_schema_batch
 
 
 def migrate_database(
@@ -120,6 +121,7 @@ def migrate_database(
     cancel_check: Callable[[], bool] | None = None,
     allow_frozen: bool = False,
     backup: bool = True,
+    keep_copy: bool = True,
 ):
     """Migrate a FlexTool database to a target schema version.
 
@@ -151,6 +153,9 @@ def migrate_database(
             already current is left unchanged.
         backup: Copy a local file aside and restore it on failure (the default).  ``False`` only for a caller that
             holds its own backup of the file for the whole migration (the window's upgrade).
+        keep_copy: Keep the pre-migration copy of a migration that crosses data version 85 as
+            ``<db>.v<old version>.bak`` (the default).  ``False`` for a file the caller has just built (an
+            import's own database, a repository tool's temporary file).
     """
     from flextool.update_flextool.frozen import FrozenCheckError, sqlite_path_from
     from flextool.update_flextool.migrate_before_run import migration_lock
@@ -199,7 +204,7 @@ def migrate_database(
         from flextool.update_flextool.migration_backup import restored_on_failure
 
         local = path is not None and path.is_file()
-        with restored_on_failure(path) if backup and local else contextlib.nullcontext():
+        with restored_on_failure(path, keep_copy=keep_copy) if backup and local else contextlib.nullcontext():
             if local:
                 # Before the first spinedb_api open: it reads a list default stored as text as None (item 279).
                 from flextool.update_flextool.list_default_repair import repair_list_defaults
@@ -543,6 +548,8 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
                 _migrate_v83_schema_batch(db)
             elif next_version == 84:
                 _migrate_v84_schema_batch(db)
+            elif next_version == 85:
+                _migrate_v85_schema_batch(db)
             else:
                 print("Version invalid")
             _stage_version(db, next_version)
@@ -618,7 +625,7 @@ def migrate_repository_database(database_path: str) -> None:
     a database built from those JSONs is new, so it must not carry markers
     (only upgraded user databases print behaviour-change notices).
     """
-    migrate_database(database_path)
+    migrate_database(database_path, keep_copy=False)
     url = database_path if "://" in database_path else sqlite_url_string(database_path)
     with open_database_mapping(url) as db:
         if remove_behaviour_change_markers(db):

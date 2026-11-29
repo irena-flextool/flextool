@@ -6,6 +6,9 @@ part way would leave a half-migrated file.  :func:`restored_on_failure` copies t
 copy back over the file in one atomic rename.  :func:`~flextool.update_flextool.db_migration.migrate_database` and the window's upgrade
 (:mod:`flextool.gui.db_version_check`) both use it.
 
+A migration that crosses :data:`KEPT_COPY_VERSION` (the storage class of 4.8.0: a user may go back to 4.7.x) keeps that
+copy on success as ``<db>.v<old version>.bak`` (:func:`keep_or_remove_backup`), never over an existing one.
+
 Whenever the copy cannot be put back (a failure or an interruption during the restore), it is kept and its path is
 printed with how to recover the original by hand.  A copy left from such a migration is never overwritten: a new
 migration of the file refuses to start until it is dealt with.
@@ -33,6 +36,10 @@ class MigrationBackupError(RuntimeError):
 
 class MigrationRestoreError(RuntimeError):
     """A migration failed and its database could not be restored from the pre-migration copy (which is kept)."""
+
+
+#: A migration from below this data version to it or above keeps the copy of the database it migrated.
+KEPT_COPY_VERSION = 85
 
 
 def backup_path(db_path: Path) -> Path:
@@ -148,6 +155,51 @@ def remove_backup(backup: Path) -> None:
         logger.debug("Could not remove migration backup %s", backup, exc_info=True)
 
 
+def kept_copy_path(db_path: Path, version: int) -> Path:
+    """The first free name of ``<db>.v<version>.bak``, ``<db>.v<version>.2.bak``, ``.3`` ...: the kept copy of
+    *db_path* at data version *version*; an existing copy is never overwritten."""
+    path = db_path.with_name(f"{db_path.name}.v{version}.bak")
+    n = 1
+    while path.exists():
+        n += 1
+        path = db_path.with_name(f"{db_path.name}.v{version}.{n}.bak")
+    return path
+
+
+def kept_workbook_path(xlsx_path: Path, version: int) -> Path:
+    """The first free name of ``<stem>.v<version>.bak<suffix>``, ``<stem>.v<version>.2.bak<suffix>`` ...: the kept
+    copy of a workbook at data version *version* that an update rewrites in place (the suffix stays last, so the
+    copy still opens in a spreadsheet program); an existing copy is never overwritten."""
+    path = xlsx_path.with_name(f"{xlsx_path.stem}.v{version}.bak{xlsx_path.suffix}")
+    n = 1
+    while path.exists():
+        n += 1
+        path = xlsx_path.with_name(f"{xlsx_path.stem}.v{version}.{n}.bak{xlsx_path.suffix}")
+    return path
+
+
+def keep_or_remove_backup(db_path: Path, backup: Path, version_before: int | None,
+                          version_after: int | None) -> Path | None:
+    """After a completed migration of *db_path* from *version_before* to *version_after*: when it crossed
+    :data:`KEPT_COPY_VERSION`, rename the pre-migration copy *backup* to :func:`kept_copy_path` (said on the console)
+    and return that path; otherwise delete the copy and return ``None``."""
+    if (version_before is not None and version_after is not None
+            and version_before < KEPT_COPY_VERSION <= version_after and backup.exists()):
+        kept = kept_copy_path(db_path, version_before)
+        try:
+            os.replace(backup, kept)
+        except OSError:
+            logger.error("Could not keep the pre-migration copy %s as %s", backup, kept, exc_info=True)
+            print(f"{db_path}: the copy of the database before the migration is {backup} (it could not be renamed "
+                  f"to {kept.name}); rename it before the next migration of the database.", flush=True)
+            return backup
+        print(f"{db_path}: a copy of the database before the migration (data version {version_before}) is kept "
+              f"as {kept} (FlexTool 4.7 can still open it).", flush=True)
+        return kept
+    remove_backup(backup)
+    return None
+
+
 def _report_kept_backup(db_path: Path, backup: Path) -> None:
     """Print where the original is, when the pre-migration copy is still there."""
     if backup.exists():
@@ -155,14 +207,19 @@ def _report_kept_backup(db_path: Path, backup: Path) -> None:
 
 
 @contextlib.contextmanager
-def restored_on_failure(db_path: Path) -> Iterator[None]:
+def restored_on_failure(db_path: Path, *, keep_copy: bool = True) -> Iterator[None]:
     """Run the body with a pre-migration copy of *db_path* (:func:`make_backup`): on any exception from the body, put
-    the copy back (:func:`restore_from_backup`) and re-raise, so the database is as it was found; else delete the copy.
+    the copy back (:func:`restore_from_backup`) and re-raise, so the database is as it was found; else keep the copy
+    when the migration crossed :data:`KEPT_COPY_VERSION` and *keep_copy* (:func:`keep_or_remove_backup`), or delete
+    it.  ``keep_copy=False`` is for a file the caller has just built (an import's own database).
 
     When the copy cannot be put back, it is kept, :func:`recovery_text` is printed and :class:`MigrationRestoreError`
     is raised from the original error.  An interruption during the restore also prints it (when the copy is still
     there) and propagates.
     """
+    from flextool.update_flextool.frozen import read_db_version_ro
+
+    version_before = read_db_version_ro(db_path) if keep_copy else None
     backup = make_backup(db_path)
     try:
         yield
@@ -181,4 +238,4 @@ def restored_on_failure(db_path: Path) -> Iterator[None]:
                 f"The migration of {db_path} failed and the database could not be restored. "
                 f"{recovery_text(db_path, backup)}") from exc
         raise
-    remove_backup(backup)
+    keep_or_remove_backup(db_path, backup, version_before, read_db_version_ro(db_path) if keep_copy else None)

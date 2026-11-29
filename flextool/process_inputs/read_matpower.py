@@ -261,7 +261,7 @@ def create_flextool_db_from_matpower(
 
     # Step 1: Initialize from template and migrate to latest schema
     initialize_database(template_json, db_path)
-    migrate_database(db_path)
+    migrate_database(db_path, keep_copy=False)
 
     url = sqlite_url_string(db_path)
 

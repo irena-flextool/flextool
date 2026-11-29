@@ -4348,11 +4348,19 @@ class MainWindow(tk.Tk):
                 mgr.append_stdout(job.job_id, "\nStep 2: Migrating database to current version...")
                 try:
                     from flextool.update_flextool.db_migration import migrate_database as _migrate
-                    _migrate(str(tmp_sqlite))
+                    _migrate(str(tmp_sqlite), keep_copy=False)
                     mgr.append_stdout(job.job_id, "Database migration completed.")
                 except Exception as mig_exc:
                     mgr.append_stdout(job.job_id, f"Database migration failed: {mig_exc}")
                     return
+
+                # The workbook is rewritten in place: a migration that crosses the version keeping a copy keeps
+                # the workbook as it was (FlexTool 4.7 can still read it).
+                from flextool.update_flextool.migration_backup import KEPT_COPY_VERSION, kept_workbook_path
+                if info.version is not None and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION:
+                    kept = kept_workbook_path(xlsx_path, info.version)
+                    _shutil.copy2(xlsx_path, kept)
+                    mgr.append_stdout(job.job_id, f"\nThe workbook before the update is kept as {kept.name}.")
 
                 # Step 3: export back to Excel
                 mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
@@ -4539,7 +4547,7 @@ class MainWindow(tk.Tk):
 
                     try:
                         from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path, progress_callback=_mig_progress)
+                        migrate_database(migrate_db_path, progress_callback=_mig_progress, keep_copy=False)
                         mgr.append_stdout(
                             job.job_id,
                             f"Schema migration complete "
@@ -4843,7 +4851,7 @@ class MainWindow(tk.Tk):
                     self.execution_mgr.append_stdout(job.job_id, "\nMigrating database...")
                     try:
                         from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path)
+                        migrate_database(migrate_db_path, keep_copy=False)
                         self.execution_mgr.append_stdout(job.job_id, "Migration completed.")
                     except Exception as exc:
                         self.execution_mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
