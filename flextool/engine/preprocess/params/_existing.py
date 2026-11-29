@@ -884,8 +884,8 @@ def nd_invest_set_lf(source: "InputSource",
                             ) -> pl.LazyFrame:
     """Lazy ``[n, d]`` — ``ed_invest_set`` partitioned to storage nodes (``nodeState``).
 
-    Node capacity is storage capacity (``state_unitsize``): a non-storage node with an
-    ``invest_method`` gets no variable (``validate_node_invest_without_storage`` warns).
+    Node capacity is storage capacity (``state_unitsize``): only a storage's node (the storage view gives it the
+    storage's ``invest_method``) gets a variable.
     """
     cls_lf = _entity_class_partition_lf(source)
     return (_storage_nodes_only(ed_invest_lf
@@ -916,8 +916,8 @@ def nd_divest_set_lf(source: "InputSource",
                             ) -> pl.LazyFrame:
     """Lazy ``[n, d]`` — ``ed_divest_set`` partitioned to storage nodes (``nodeState``).
 
-    Node capacity is storage capacity (``state_unitsize``): a non-storage node with an
-    ``invest_method`` gets no variable (``validate_node_invest_without_storage`` warns).
+    Node capacity is storage capacity (``state_unitsize``): only a storage's node (the storage view gives it the
+    storage's ``invest_method``) gets a variable.
     """
     cls_lf = _entity_class_partition_lf(source)
     return (_storage_nodes_only(ed_divest_lf

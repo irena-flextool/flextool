@@ -301,6 +301,128 @@ class SpineDbReader:
                     self._entity_by_id.pop(did, None)
 
             self._hide_startup_only_arcs()
+            self._apply_storage_view()
+
+    def _apply_storage_view(self) -> None:
+        """Project the ``storage`` class into the node vocabulary the engine reads (:mod:`._storage_view`).
+
+        The node gets ``node_type`` storage and, under its node names (:data:`~._storage_view.NODE_PARAMETERS`), the
+        storage's parameter definitions (their defaults; :data:`~._storage_view.EXPLICIT_ONLY` without one) and value
+        rows; ``storage__profile`` becomes the class ``node__profile`` and ``group__storage`` the class
+        ``group__storage_node``.  The view is kept as :attr:`storage_view`.  A database without the class (no
+        storages) gets an empty view.
+        """
+        from flextool.engine.input._storage_view import (
+            EXPLICIT_ONLY, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS, StorageView, build_storage_view,
+        )
+
+        sid = self._class_name_to_id.get("storage")
+        nid = self._class_name_to_id.get("node")
+        if sid is None or nid is None:
+            self.storage_view = StorageView()
+            return
+        ids = {"entity": max(self._entity_by_id, default=0), "pdef": max(
+            (p["id"] for p in self._pdef_by_class_name.values()), default=0),
+            "class": max(self._class_id_to_name, default=0)}
+
+        def next_id(kind: str) -> int:
+            ids[kind] += 1
+            return ids[kind]
+
+        def explicit(cls_id: int, name: str) -> dict[int, Any]:
+            pdef = self._pdef_by_class_name.get((cls_id, name))
+            return {} if pdef is None else dict(self._param_rows.get((cls_id, pdef["id"]), []))
+
+        def default(cls_id: int, name: str):
+            pdef = self._pdef_by_class_name.get((cls_id, name))
+            return None if pdef is None else pdef["default_value"]
+
+        def rows_of(cls_name: str) -> list[tuple[int, str, list[str] | None]]:
+            cid = self._class_name_to_id.get(cls_name)
+            return [] if cid is None else self._entities_by_class.get(cid, [])
+
+        storage_name = {eid: name for eid, name, _ in self._entities_by_class.get(sid, [])}
+        node_eid = {name: eid for eid, name, _ in self._entities_by_class.get(nid, [])}
+        node_type_default = default(nid, "node_type") or "balance"
+        node_types = {name: str(node_type_default) for name in node_eid}
+        node_types.update({self._entity_by_id[eid][1]: str(v) for eid, v in explicit(nid, "node_type").items()
+                           if eid in self._entity_by_id})
+        method_default = default(sid, "storage_method")
+        methods = {name: str(method_default) for name in storage_name.values() if method_default is not None}
+        methods.update({storage_name[eid]: str(v) for eid, v in explicit(sid, "storage_method").items()
+                        if eid in storage_name})
+        view = build_storage_view(
+            storages=storage_name.values(),
+            links=[tuple(el) for _, _, el in rows_of("storage__node") if el],
+            methods=methods, node_types=node_types,
+            unit_sizes={storage_name[eid]: v for eid, v in explicit(sid, "unit_size_energy").items()
+                        if eid in storage_name},
+            warn=False)
+        self.storage_view = view
+        node_of_eid = {eid: node_eid[view.node_of[name]] for eid, name in storage_name.items()
+                       if name in view.node_of}
+        # The storage parameters, on the node.
+        for s_name, n_name in NODE_PARAMETERS.items():
+            spdef = self._pdef_by_class_name.get((sid, s_name))
+            if spdef is None:
+                continue
+            npdef_id = next_id("pdef")
+            keep_default = n_name not in EXPLICIT_ONLY
+            self._pdef_by_class_name[(nid, n_name)] = {
+                "id": npdef_id, "name": n_name,
+                "default_value": spdef["default_value"] if keep_default else None,
+                "default_type": spdef["default_type"] if keep_default else None,
+                "value_list_id": spdef["value_list_id"]}
+            rows = [(node_of_eid[eid], v) for eid, v in self._param_rows.get((sid, spdef["id"]), [])
+                    if eid in node_of_eid]
+            if rows:
+                self._param_rows[(nid, npdef_id)] = rows
+        # node_type storage on the storages' nodes.
+        tpdef = self._pdef_by_class_name.get((nid, "node_type"))
+        if tpdef is not None and node_of_eid:
+            storage_eids = set(node_of_eid.values())
+            key = (nid, tpdef["id"])
+            self._param_rows[key] = ([(eid, v) for eid, v in self._param_rows.get(key, [])
+                                      if eid not in storage_eids]
+                                     + [(eid, "storage") for eid in sorted(storage_eids)])
+        # The profile links and the group memberships, as classes of their own.
+        storage_of_name = {name: node for name, node in view.node_of.items()}
+        for src, dst, dims in ((PROFILE_CLASS[0], PROFILE_CLASS[1], ["node", "profile"]),
+                               ("group__storage", GROUP_STORAGE_NODE, ["group", "node"])):
+            src_id = self._class_name_to_id.get(src)
+            cid = next_id("class")
+            self._class_name_to_id[dst] = cid
+            self._class_id_to_name[cid] = dst
+            self._class_dim_names[cid] = dims
+            ents: list[tuple[int, str, list[str]]] = []
+            eid_map: dict[int, int] = {}
+            for eid, _name, el in ([] if src_id is None else self._entities_by_class.get(src_id, [])):
+                if not el:
+                    continue
+                if src == PROFILE_CLASS[0]:
+                    node = storage_of_name.get(el[0])
+                    elements = None if node is None else [node, el[1]]
+                else:
+                    node = storage_of_name.get(el[1])
+                    elements = None if node is None else [el[0], node]
+                if elements is None:
+                    continue
+                new_eid = next_id("entity")
+                ents.append((new_eid, "__".join(elements), elements))
+                self._entity_by_id[new_eid] = (cid, "__".join(elements))
+                eid_map[eid] = new_eid
+            self._entities_by_class[cid] = ents
+            if src_id is None:
+                continue
+            for (cls_key, name), spdef in list(self._pdef_by_class_name.items()):
+                if cls_key != src_id:
+                    continue
+                npdef_id = next_id("pdef")
+                self._pdef_by_class_name[(cid, name)] = {**spdef, "id": npdef_id}
+                rows = [(eid_map[eid], v) for eid, v in self._param_rows.get((src_id, spdef["id"]), [])
+                        if eid in eid_map]
+                if rows:
+                    self._param_rows[(cid, npdef_id)] = rows
 
     #: The unit__inputNode parameters a hidden ``startup_only`` arc keeps (read through :meth:`startup_arcs` and
     #: ``params._direct.p_startup_energy_from_source``).

@@ -1,3 +1,35 @@
+## Release 4.8.0 (unreleased) — storages get their own class (data version 85)
+
+Data version 85. Results do not change: a migrated database solves the same model (the exceptions, printed by
+the migration, are below).
+
+### Behaviour changes — read before upgrading
+
+- **Storages are a class of their own.** A storage is now a `storage` entity linked to its balance node by
+  `storage__node`; its parameters (`availability`, `self_discharge_loss`, the `storage_*` state settings, the
+  investment, retirement, lifetime and cumulative capacity parameters, the `constraint_*_coeff` maps) are on the
+  storage, and `node` keeps only the balance (inflow, penalties, `unit_of_measure`, energy margin). `node_type` no
+  longer has `storage`. `invest_cost` and `fixed_cost` of a storage are `invest_cost_energy` and
+  `fixed_cost_energy`; `existing` and `virtual_unitsize` are replaced by `unit_size_energy` (the energy capacity
+  of one unit, required) and `number_of_existing_storages` (default 0). `storage_method` `node_is_the_storage` is
+  today's storage node: the units and connections attached to the node charge and discharge it. State profiles
+  are `storage__profile`; `group__storage` puts a storage in a group's investment, retirement and cumulative
+  capacity limits (a `group__node` membership of its node still counts there, once).
+- **Migration.** Each storage node becomes a storage of the same name with `storage_method` `node_is_the_storage`,
+  active in the alternatives where `node_type` was `storage`; `node_type` becomes `balance`. An `existing`
+  without `virtual_unitsize` becomes `unit_size_energy` = its largest value and `number_of_existing_storages` its
+  share of it (a period map stays a period map); with `virtual_unitsize` the two are the unit size and the count.
+  Where `existing` and `virtual_unitsize` sit in alternatives that no single pair can reproduce in every scenario,
+  the migration prints the storage and the scenarios whose size changes. Storage parameters of nodes that were
+  never storages are removed (printed): they changed nothing except group cumulative capacity limits and the fixed
+  cost of existing capacity.
+- **A migrated database keeps its original.** Migrating a database from data version 84 or older keeps the file as
+  it was as `<name>.v<version>.bak` beside it, e.g. `input.sqlite.v84.bak` (FlexTool 4.7 can still open it; an
+  existing copy is never overwritten, the next is `input.sqlite.v84.2.bak`). Updating an older Excel workbook in
+  the window keeps it as `<stem>.v<version>.bak.xlsx`.
+- **Warning W-0304** (an `invest_method` on a node that is not a storage) is gone: a node has no `invest_method`
+  now. New **W-0313**: a storage with no active node is left out.
+
 ## Unreleased
 
 ### Fixes

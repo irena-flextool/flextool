@@ -115,3 +115,39 @@ if __name__ == "__main__":
     else:
         print(usage)
         sys.exit(1)
+
+
+def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_storages=None,
+                 **parameters) -> tuple[list, list]:
+    """``(entities, values)`` of a ``node_is_the_storage`` storage named as its *node* (data version 85), in the
+    ``[class, name]`` / ``[class, name, parameter, value]`` row form of ``tools/lp_snapshot._overlay``: the storage,
+    its ``storage__node`` link, ``storage_method``, ``unit_size_energy``, ``number_of_existing_storages`` (when
+    given) and the other storage *parameters* (``storage_state_start=0.5``, ``invest_cost_energy=...``)."""
+    entities = [["storage", node], ["storage__node", [node, node]]]
+    values = [["storage", node, "storage_method", "node_is_the_storage"],
+              ["storage", node, "unit_size_energy", unit_size_energy]]
+    if number_of_existing_storages is not None:
+        values.append(["storage", node, "number_of_existing_storages", number_of_existing_storages])
+    values += [["storage", node, name, value] for name, value in parameters.items()]
+    return entities, values
+
+
+def add_storage(db, node: str, alternative: str, *, unit_size_energy: float, number_of_existing_storages=None,
+                **parameters) -> None:
+    """Add to the open ``DatabaseMapping`` *db* a ``node_is_the_storage`` storage on *node* (named as the node),
+    active in *alternative*, with the values of :func:`storage_rows` in *alternative* (Spine value objects, such as
+    ``Map``, are written as they are).  Commits nothing."""
+    from spinedb_api import to_database
+
+    entities, values = storage_rows(node, unit_size_energy=unit_size_energy,
+                                    number_of_existing_storages=number_of_existing_storages, **parameters)
+    for cls, name in entities:
+        byname = tuple(name) if isinstance(name, list) else (name,)
+        if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
+            db.add_item("entity", entity_class_name=cls, entity_byname=byname)
+    db.add_item("entity_alternative", entity_class_name="storage", entity_byname=(node,),
+                alternative_name=alternative, active=True)
+    for cls, name, parameter, value in values:
+        raw, typ = to_database(value)
+        db.add_item("parameter_value", entity_class_name=cls, entity_byname=(name,), parameter_definition_name=parameter,
+                    alternative_name=alternative, value=raw, type=typ)

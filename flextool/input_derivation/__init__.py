@@ -180,7 +180,6 @@ def run(
         validate_piecewise_linear_inputs,
         validate_connection_node_memberships,
         warn_node_connections,
-        validate_node_invest_without_storage,
         validate_units_of_measure,
         validate_connection_delay,
         validate_connection_startup,
@@ -228,6 +227,10 @@ def run(
     whole_db: dict = {}
 
     def _do(db) -> None:
+        # The storage view: the backend and the validators read the storages as the engine models them.
+        from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+
+        db = StorageViewMapping(db)
         # Step 1 — SpineDBBackend spec loops.
         backend = SpineDBBackend.__new__(SpineDBBackend)
         backend._db = db                              # type: ignore[attr-defined]
@@ -374,7 +377,6 @@ def run(
         validate_group_output_memberships(db, logger)
         validate_connection_node_memberships(db, logger)
         warn_node_connections(db)
-        validate_node_invest_without_storage(db, logger)
         validate_units_of_measure(db, logger)
 
     # Accept either a backend, a DatabaseMapping or a URL string.

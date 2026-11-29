@@ -68,7 +68,6 @@ __all__ = [
     "validate_group_output_memberships",
     "validate_connection_node_memberships",
     "warn_node_connections",
-    "validate_node_invest_without_storage",
     "validate_units_of_measure",
     "validate_connection_delay",
     "validate_unit_input_shares",
@@ -1535,26 +1534,6 @@ def warn_node_connections(db) -> None:
             run_warnings.warn("W-0302", node, details={node: f"node_type {node_type}"})
         elif node not in drained and node not in inflow_out:
             run_warnings.warn("W-0303", node, details={node: f"node_type {node_type}"})
-
-
-def validate_node_invest_without_storage(db, logger: logging.Logger) -> None:
-    """Warn when a node that is not a storage node has an ``invest_method`` that invests or retires.
-
-    Node investment and retirement are storage capacity (``state_unitsize``, MWh): only a node with
-    ``node_type`` ``storage`` gets ``v_invest_n`` / ``v_divest_n``.  An ``invest_method`` on a balance,
-    commodity or other node is ignored (no variable); this names the node so that a leftover method is
-    noticed.  ``db`` is scenario-filtered.
-    """
-    default_type = str(_definition_default(db, "node", "node_type") or "balance")
-    node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    for (name, *_rest), method in sorted(_str_values(db, "node", "invest_method").items()):
-        if method in _NO_INVEST and method in _NO_RETIRE:
-            continue
-        node_type = node_types.get(name, default_type)
-        if node_type == "storage":
-            continue
-        run_warnings.warn("W-0304", name, details={name: f"invest_method {method}, node_type {node_type}"})
-
 
 
 #: Group parameters that limit the capacity of the group's members as one sum (invest, retire, cumulative).

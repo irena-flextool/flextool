@@ -692,6 +692,22 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
 }
 
 
+def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
+    """The ``storage`` and ``storage__profile`` parameters (data version 85): each has the quantity of the node
+    parameter the storage view turns it into (``engine/input/_storage_view.NODE_PARAMETERS``), except the count
+    ``number_of_existing_storages`` (the node's ``existing`` is a capacity there) and the choice ``storage_method``."""
+    from flextool.engine.input._storage_view import NODE_PARAMETERS
+
+    out = {(s_name, "storage"): PARAMETER_TYPES[(n_name, "node")] for s_name, n_name in NODE_PARAMETERS.items()}
+    out[("number_of_existing_storages", "storage")] = QuantityType.DIMENSIONLESS
+    out[("storage_method", "storage")] = QuantityType.DIMENSIONLESS
+    out[("profile_method", "storage__profile")] = PARAMETER_TYPES[("profile_method", "node__profile")]
+    return out
+
+
+PARAMETER_TYPES.update(_storage_parameter_types())
+
+
 def lookup(parameter_name: str, entity_class: str) -> QuantityType:
     """Return the QuantityType for a (parameter_name, entity_class) key.
 

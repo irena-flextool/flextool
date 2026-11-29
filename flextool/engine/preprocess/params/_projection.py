@@ -1775,13 +1775,15 @@ def e_divest_total(source: "InputSource") -> pl.DataFrame:
 
 
 def group_entity(source: "InputSource") -> pl.DataFrame:
-    """Union of ``group__node``, ``group__unit``, ``group__connection``.
+    """Union of ``group__node``, ``group__unit``, ``group__connection`` and the storage view's
+    ``group__storage_node`` (a storage's node in the investment, retirement and cumulative limits of a group).
 
     Schema: ``[g, e]``.
     """
     parts: list[pl.LazyFrame] = []
     _enums = get_global_axis_enums()
     for cls, dim in (("group__node", "node"),
+                      ("group__storage_node", "node"),
                       ("group__unit", "unit"),
                       ("group__connection", "connection")):
         df = _try_entities(source, cls)

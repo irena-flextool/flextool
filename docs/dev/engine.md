@@ -173,6 +173,18 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | `SpineDbReader` | `_spinedb_reader.py` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
 
+**The storage view** (`input/_storage_view.py`, data version 85).  The `storage` class is not read below this
+point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
+`node_is_the_storage` storage S on node X gives X `node_type` storage and S's parameters under their node names
+(`unit_size_energy` → `virtual_unitsize`, `number_of_existing_storages` → `existing`, `invest_cost_energy` →
+`invest_cost`, …), `storage__profile(S, p)` becomes `node__profile(X, p)` and `group__storage(g, S)` becomes
+`group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
+`SpineDbReader` applies it to its caches (`_apply_storage_view`); `input_derivation.run` wraps its scenario-filtered
+mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend and the validators see the
+same.  `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
+`balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
+an active node.
+
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
 directories (the paths the provider keys are formed from), the second

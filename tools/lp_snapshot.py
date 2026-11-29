@@ -218,7 +218,16 @@ def _chain(data: dict, scenario: str) -> list[str]:
     return chain
 
 
-_ACTIVATED_CLASSES = ("node", "unit", "connection")
+_ACTIVATED_CLASSES = ("node", "unit", "connection", "storage")
+
+
+def _storage(node: str, **kwargs) -> tuple[list, list]:
+    """``tests/db_utils.storage_rows``: the entities and values of a ``node_is_the_storage`` storage on *node*
+    (``_overlay`` activates the storage in the override alternative)."""
+    sys.path.insert(0, str(TESTS_DIR))
+    from db_utils import storage_rows
+
+    return storage_rows(node, **kwargs)
 
 
 def _overlay(data: dict, *, name: str, base: str | list[str],
@@ -226,7 +235,7 @@ def _overlay(data: dict, *, name: str, base: str | list[str],
              param_defs: list = ()) -> dict:
     """Append override alternative ``name`` (entities, values) on top of
     the alternative chain of scenario ``base`` (or an explicit chain) and
-    register scenario ``name``.  New node/unit/connection entities are
+    register scenario ``name``.  New node/unit/connection/storage entities are
     activated in the override alternative."""
     chain = _chain(data, base) if isinstance(base, str) else list(base)
     data["alternatives"].append([name, ""])
@@ -313,7 +322,7 @@ def _patch_invest_limits(data: dict) -> dict:
                   ["group__node", ["cum_g", "battery"]]],
         param_defs=_OFF_SCHEMA_GROUP_PARAMS,
         values=(_invest_retire_values("unit", "coal_plant", 1.0)
-                + _invest_retire_values("node", "battery", 1.0)
+                + _invest_retire_values("storage", "battery", 1.0)
                 + _group_limit_values("inv_g")
                 + [["group", "cum_g", "invest_method", "cumulative_limits"],
                    ["group", "cum_g", "cumulative_max_capacity", 50000.0],
@@ -333,7 +342,7 @@ def _patch_cumulative_capacity(data: dict) -> dict:
         base="network_coal_wind_battery_invest_cumulative",
         values=[["unit", "coal_plant", "cumulative_min_capacity",
                  _per(510.0)],
-                ["node", "battery", "cumulative_min_capacity", _per(55.0)],
+                ["storage", "battery", "cumulative_min_capacity", _per(55.0)],
                 ["flowGroup", "to_west_node", "max_cumulative_flow",
                  _per(5000.0)],
                 ["flowGroup", "to_west_node", "min_cumulative_flow",
@@ -343,30 +352,29 @@ def _patch_cumulative_capacity(data: dict) -> dict:
 def _patch_stoch_invest_storage(data: dict) -> dict:
     """Recourse + non-anticipative invest window with an invest/divest
     storage node and a group with invest/retire limits."""
+    store = _storage("store", unit_size_energy=1.0, number_of_existing_storages=20.0)
     return _overlay(
         data, name="stoch_invest_storage", base="hedge_na_divest",
         param_defs=_OFF_SCHEMA_GROUP_PARAMS,
         entities=[["node", "store"], ["connection", "store_conn"],
                   ["connection__node__node", ["store_conn", "elec", "store"]],
                   ["group", "inv_g"], ["group__unit", ["inv_g", "base"]],
-                  ["group__node", ["inv_g", "store"]]],
-        values=[["node", "store", "node_type", "storage"],
-                ["node", "store", "existing", 20.0],
-                ["node", "store", "virtual_unitsize", 1.0],
-                ["node", "store", "invest_method", "invest_retire_total"],
+                  ["group__node", ["inv_g", "store"]], *store[0]],
+        values=[*store[1],
+                ["storage", "store", "invest_method", "invest_retire_total"],
                 # kept scalar: fixture stability
-                ["node", "store", "invest_cost", 1.0],
-                ["node", "store", "invest_max_total", 50.0],
-                ["node", "store", "retire_max_total", 10.0],
+                ["storage", "store", "invest_cost_energy", 1.0],
+                ["storage", "store", "invest_max_total", 50.0],
+                ["storage", "store", "retire_max_total", 10.0],
                 # c16a FA-12 (Q1): "base" is invest_retire_total too but never set its own
                 # retire_max_total; once "store" sets the column, a missing value here would
                 # read as 0 and raise.  Give it the same value explicitly (0 forbids divest,
                 # which is what the fixture already got implicitly before this fix -- keeps
                 # maxDivest_entity_total_path[base,*] byte-identical).
                 ["unit", "base", "retire_max_total", 0.0],
-                ["node", "store", "net_salvage_value", 0.5],
-                ["node", "store", "discount_rate", 0.05],
-                ["node", "store", "lifetime_technical", 1.0],
+                ["storage", "store", "net_salvage_value", 0.5],
+                ["storage", "store", "discount_rate", 0.05],
+                ["storage", "store", "lifetime_technical", 1.0],
                 ["node", "store", "penalty_up", 10000.0],
                 ["node", "store", "penalty_down", 10000.0],
                 ["connection", "store_conn", "existing", 50.0],
@@ -469,7 +477,7 @@ def _patch_invest_total_no_var(data: dict) -> dict:
                 ["unit", "x_unit", "invest_max_total", 10.0],
                 ["unit", "x_unit", "existing", 1.0],
                 ["unit", "x_unit", "construction_lead_time", 20.0],
-                ["node", "battery", "invest_min_total", 5.0]])
+                ["storage", "battery", "invest_min_total", 5.0]])
 
 
 _CHP_CHAIN = ["init", "west", "coal_chp", "heat"]
@@ -822,7 +830,7 @@ def _patch_profiles(data: dict) -> dict:
         entities=[["profile", "coal_floor"], ["profile", "ev_fix"],
                   ["unit__node__profile", ["coal_plant", "west",
                                            "coal_floor"]],
-                  ["node__profile", ["ev_battery", "ev_fix"]]],
+                  ["storage__profile", ["ev_battery", "ev_fix"]]],
         values=[["profile", "coal_floor", "profile", 0.1],
                 ["unit__node__profile", ["coal_plant", "west", "coal_floor"],
                  "profile_method", "lower_limit"],
@@ -831,7 +839,7 @@ def _patch_profiles(data: dict) -> dict:
                  "profile_method", "fixed"],
                 # between the EV state lower (<= 0.5) and upper (>= 0.6)
                 ["profile", "ev_fix", "profile", 0.55],
-                ["node__profile", ["ev_battery", "ev_fix"],
+                ["storage__profile", ["ev_battery", "ev_fix"],
                  "profile_method", "fixed"]])
 
 
@@ -965,7 +973,7 @@ def _patch_rk_storage_cycle(data: dict) -> dict:
     period1 in part, so its part in the roll cycles and closes per scope.  Today's LPs; the baseline of the
     realization rolls (each path closes its period part)."""
     return _rk_seam(data, "rk_storage_cycle",
-                    [["node", "hydro_reservoir", "storage_binding_method", "bind_within_period"]])
+                    [["storage", "hydro_reservoir", "storage_binding_method", "bind_within_period"]])
 
 
 def _patch_rk_blocks(data: dict) -> dict:
@@ -973,7 +981,7 @@ def _patch_rk_blocks(data: dict) -> dict:
     (horizon 96 h) holds the period whole, so its blocks loop; rolls 1-3 hold it in part and chain forward.  Today's
     LPs; the baseline of the realization rolls (the loop closes per path)."""
     return _rk_seam(data, "rk_blocks",
-                    [["node", "hydro_reservoir", "storage_binding_method", "bind_intraperiod_blocks"],
+                    [["storage", "hydro_reservoir", "storage_binding_method", "bind_intraperiod_blocks"],
                      ["timeset", "1week", "timeset_duration", _pmap({"t0001": 96.0}, "time")]])
 
 
@@ -1006,7 +1014,7 @@ def _patch_rk_jump1(data: dict) -> dict:
         branch[1]["data"] = [[at, {"type": "map", **_pmap({t: series[t] for t in steps[k:]}, "time")}]
                              for k, at in enumerate(steps)]
     return _rk_seam(data, "rk_jump1",
-                    [["node", "hydro_reservoir", "storage_binding_method", "bind_intraperiod_blocks"],
+                    [["storage", "hydro_reservoir", "storage_binding_method", "bind_intraperiod_blocks"],
                      ["timeset", "1week", "timeset_duration", _pmap({"t0001": 4.0}, "time")],
                      ["solve", _RK_WEEK, "rolling_solve_horizon", 2.0],
                      ["solve", _RK_WEEK, "rolling_solve_jump", 1.0],
@@ -1114,7 +1122,7 @@ def _nested(data: dict, name: str, method: str) -> dict:
                  36.0],
                 ["solve", "dispatch_fullYear_roll", "rolling_solve_jump",
                  24.0],
-                ["node", "battery", "storage_nested_fix_method", method]])
+                ["storage", "battery", "storage_nested_fix_method", method]])
 
 
 def _patch_nested_fix_quantity(data: dict) -> dict:
@@ -1161,7 +1169,7 @@ def _rp_multi_base(data: dict, name: str, methods: dict) -> dict:
              _rp_weights(bases, ("t0001", "t0025"))],
             ["timeset", "rp_y2040" + sfx, "representative_period_weights",
              _rp_weights(bases, ("t0049", "t0073"))],
-        ] + [["node", n, "storage_binding_method", m]
+        ] + [["storage", n, "storage_binding_method", m]
              for n, m in methods.items()])
 
 
@@ -1418,7 +1426,7 @@ def _agg_rp_values() -> list:
             ["timeset", "rpg", "timeset_duration", _pmap({"t0001": 24.0, "t0049": 24.0}, "time")],
             ["timeset", "rpg", "representative_period_weights", rpw],
             ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "rpg"})],
-            ["node", "battery", "storage_binding_method", "bind_within_period_blended_weights"]]
+            ["storage", "battery", "storage_binding_method", "bind_within_period_blended_weights"]]
 
 
 def _patch_agg_rp(data: dict) -> dict:
@@ -1459,9 +1467,10 @@ def _coarse_dc_values(storage: bool) -> tuple[list, list]:
             ["node", "bus_14", "inflow", _tmap([-14.9, -40.0, -14.9, -40.0])],
             ["group", "blk", "new_stepduration", 2.0]]
     if storage:
-        vals += [["node", "bus_14", "node_type", "storage"], ["node", "bus_14", "existing", 100.0],
-                 ["node", "bus_14", "storage_state_start", 0.5],
-                 ["node", "bus_14", "storage_start_end_method", "fix_start"]]
+        s_ents, s_vals = _storage("bus_14", unit_size_energy=100.0, number_of_existing_storages=1.0,
+                                  storage_state_start=0.5, storage_start_end_method="fix_start")
+        ents += s_ents
+        vals += s_vals
     return ents, vals
 
 
@@ -1551,7 +1560,7 @@ def _patch_bind_within_period_2p(data: dict) -> dict:
     """battery bind_within_period on two periods sharing the 5weeks timeset (five blocks per period, fix_start,
     use_reference_value): each period cycles on itself, blocks chain inside the period (item 124)."""
     return _overlay(data, name="bind_within_period_2p", base="wind_battery_invest",
-                    values=[["node", "battery", "storage_binding_method", "bind_within_period"]])
+                    values=[["storage", "battery", "storage_binding_method", "bind_within_period"]])
 
 
 def _patch_rp_downgrade_within_solve(data: dict) -> dict:
@@ -1563,7 +1572,7 @@ def _patch_rp_downgrade_within_solve(data: dict) -> dict:
         ["solve", "lh2_rp_invest" + sfx, "period_timeset",
          {"type": "map", "index_type": "str", "index_name": "period", "rank": 1,
           "data": [["y2030", "week168"], ["y2040", "week168"]]}]]
-        + [["node", n, "storage_binding_method", "bind_within_solve_blended_weights"]
+        + [["storage", n, "storage_binding_method", "bind_within_solve_blended_weights"]
            for n in ("lh2_A", "lh2_B", "lh2_C")])
 
 
@@ -1590,7 +1599,7 @@ def _rp_stoch(data: dict, name: str, period: str, step: str) -> dict:
                             # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
                             ["solve", _RP_SOLVE, "dispatch_realization_method", "within_solve"],
                             ["group", "rp_stoch_g", "include_stochastics", "yes"]]
-                    + [["node", n, "storage_binding_method", m] for n, m in _RP_METHODS_MIX.items()])
+                    + [["storage", n, "storage_binding_method", m] for n, m in _RP_METHODS_MIX.items()])
 
 
 def _patch_rp_stoch_midhorizon(data: dict) -> dict:
@@ -1613,11 +1622,16 @@ def _patch_rsd_storage_reserve(data: dict) -> dict:
                            ("unit", "coal_plant", "demand_node"),
                            ("unit", "gas_plant", "demand_node")],
                           reservation=200.0)
+    # The fixture's hydro_reservoir is a commodity node; its storage values (5000 MWh, start 0.5 fixed, reference
+    # value 0.5) become a storage in the override alternative.
+    hydro = _storage("hydro_reservoir", unit_size_energy=5000.0, number_of_existing_storages=1.0,
+                     storage_solve_horizon_method="use_reference_value", storage_start_end_method="fix_start",
+                     storage_state_reference_value=0.5, storage_state_start=0.5)
     return _overlay(
         data, name="rsd_storage_reserve", base="rolling_separate_dispatch",
-        entities=[["group", "res_g"], ["group__node", ["res_g", "demand_node"]]] + ents,
-        values=vals + [["node", "hydro_reservoir", "node_type", "storage"],
-                       ["unit", "gas_plant", "startup_method", "linear"]])
+        entities=[["group", "res_g"], ["group__node", ["res_g", "demand_node"]], *hydro[0]] + ents,
+        values=vals + hydro[1] + [["node", "hydro_reservoir", "node_type", "balance"],
+                                  ["unit", "gas_plant", "startup_method", "linear"]])
 
 
 def _patch_nested_rolling_storage_uc(data: dict) -> dict:
@@ -1633,7 +1647,7 @@ def _patch_nested_rolling_storage_uc(data: dict) -> dict:
                         ["solve", "storage_fullYear_6h", "rolling_solve_jump", 24.0],
                         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 24.0],
                         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 12.0],
-                        ["node", "battery", "storage_nested_fix_method", "fix_nothing"],
+                        ["storage", "battery", "storage_nested_fix_method", "fix_nothing"],
                         ["unit", "coal_plant", "startup_method", "linear"],
                         ["unit", "coal_plant", "min_load", 0.4],
                         ["unit", "coal_plant", "min_uptime", 8.0],
@@ -1646,9 +1660,9 @@ def _patch_storage_sequence_start_end(data: dict) -> dict:
     end 0.3): y2020 starts from fix_start, y2025-y2035 continue from the realised state, and the solves whose horizon
     holds the model's last step (y2030: p2030 + p2035, and y2035) have storage_state_end_binding at p2035's end."""
     return _overlay(data, name="storage_sequence_start_end", base="wind_battery_invest_lifetime_renew_4solve",
-                    values=[["node", "battery", "storage_binding_method", "bind_forward_only"],
-                            ["node", "battery", "storage_start_end_method", "fix_start_end"],
-                            ["node", "battery", "storage_state_end", 0.3]])
+                    values=[["storage", "battery", "storage_binding_method", "bind_forward_only"],
+                            ["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                            ["storage", "battery", "storage_state_end", 0.3]])
 
 
 def _patch_nested_fix_quantity_reference(data: dict) -> dict:
@@ -1656,7 +1670,7 @@ def _patch_nested_fix_quantity_reference(data: dict) -> dict:
     storage solve, so the reference value yields there; the invest and storage solves keep it."""
     data = _nested(data, "nested_fix_quantity_reference_base", "fix_quantity")
     return _overlay(data, name="nested_fix_quantity_reference", base="nested_fix_quantity_reference_base",
-                    values=[["node", "battery", "storage_solve_horizon_method", "use_reference_value"]])
+                    values=[["storage", "battery", "storage_solve_horizon_method", "use_reference_value"]])
 
 
 def _patch_storage_fix_start_end_blocks(data: dict) -> dict:
@@ -1664,8 +1678,8 @@ def _patch_storage_fix_start_end_blocks(data: dict) -> dict:
     is ignored, so the blocks chain forward from p2020 into p2025, the start is in the first block's balance and the
     end pin is on the last block of each period_last period."""
     return _overlay(data, name="storage_fix_start_end_blocks", base="5weeks_battery_intraperiod_blocks",
-                    values=[["node", "battery", "storage_start_end_method", "fix_start_end"],
-                            ["node", "battery", "storage_state_end", 0.3]])
+                    values=[["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                            ["storage", "battery", "storage_state_end", 0.3]])
 
 
 def _patch_storage_fix_start_end_within_solve(data: dict) -> dict:
@@ -1673,9 +1687,9 @@ def _patch_storage_fix_start_end_within_solve(data: dict) -> dict:
     0.3): the solve ignores the cyclic method (bind_forward_only), so y2020 starts from fix_start, the later solves
     continue from the realised state and y2030 / y2035 (whose horizons hold the model's last step) have the end pin."""
     return _overlay(data, name="storage_fix_start_end_within_solve", base="wind_battery_invest_lifetime_renew_4solve",
-                    values=[["node", "battery", "storage_binding_method", "bind_within_solve"],
-                            ["node", "battery", "storage_start_end_method", "fix_start_end"],
-                            ["node", "battery", "storage_state_end", 0.3]])
+                    values=[["storage", "battery", "storage_binding_method", "bind_within_solve"],
+                            ["storage", "battery", "storage_start_end_method", "fix_start_end"],
+                            ["storage", "battery", "storage_state_end", 0.3]])
 
 
 def _battery_no_invest_chain(data: dict) -> list[str]:
@@ -1685,23 +1699,26 @@ def _battery_no_invest_chain(data: dict) -> list[str]:
 
 
 def _patch_lp_mapex(data: dict) -> dict:
-    """The four-period investment solve with the battery's ``existing`` a period Map (60, 50, 35, 20 MWh) and no
-    ``virtual_unitsize``: the unit size is the Map's largest value and each period's count a share of it."""
+    """The four-period investment solve with the battery's existing capacity a period Map (60, 50, 35, 20 MWh):
+    unit size 60 MWh and counts 1, 5/6, 7/12 and 1/3 (each the float whose product with 60 is the capacity)."""
     return _overlay(data, name="lp_mapex", base=_battery_no_invest_chain(data),
-                    values=[["node", "battery", "existing",
-                             _pmap({"p2020": 60.0, "p2025": 50.0, "p2030": 35.0, "p2035": 20.0})]])
+                    values=[["storage", "battery", "unit_size_energy", 60.0],
+                            ["storage", "battery", "number_of_existing_storages",
+                             _pmap({"p2020": 1.0, "p2025": 50.0 / 60.0, "p2030": 35.0 / 60.0,
+                                    "p2035": 20.0 / 60.0})]])
 
 
 def _patch_lp_vu_alt(data: dict) -> dict:
-    """The battery's ``existing`` 50 (alternative ``battery``) read as a count by a ``virtual_unitsize`` 10 set in
-    a later alternative (capacity 500 MWh), with investment in units of 10 MWh."""
+    """The battery's 50 existing units (alternative ``battery``) of a unit size 10 MWh set in a later alternative
+    (capacity 500 MWh), with investment in units of 10 MWh."""
     return _overlay(data, name="lp_vu_alt", base=_battery_no_invest_chain(data),
-                    values=[["node", "battery", "virtual_unitsize", 10.0],
-                            ["node", "battery", "invest_method", "invest_total"],
-                            ["node", "battery", "invest_max_total", 200.0],
-                            ["node", "battery", "invest_cost", 200.0],
-                            ["node", "battery", "lifetime_technical", 10.0],
-                            ["node", "battery", "discount_rate", 0.05]])
+                    values=[["storage", "battery", "unit_size_energy", 10.0],
+                            ["storage", "battery", "number_of_existing_storages", 50.0],
+                            ["storage", "battery", "invest_method", "invest_total"],
+                            ["storage", "battery", "invest_max_total", 200.0],
+                            ["storage", "battery", "invest_cost_energy", 200.0],
+                            ["storage", "battery", "lifetime_technical", 10.0],
+                            ["storage", "battery", "discount_rate", 0.05]])
 
 
 def _patch_rolling_intraperiod_blocks(data: dict) -> dict:
@@ -2063,14 +2080,6 @@ def _patch_ladder_ann_depth2(data: dict) -> dict:
                     values=[["commodity", "coal", "price_ladder_annual", ladder]])
 
 
-def _patch_sd_silent(data: dict) -> dict:
-    """coal_wind_ev + west self_discharge_loss = {p2030: 0.1} with index ``x``: west has no storage, so this
-    value must change nothing, and ev_battery keeps its own self_discharge_loss (item 168).  Mirrors the
-    ``sd_silent`` case of tests/engine/test_silent_label_params.py."""
-    return _overlay(data, name="sd_silent", base="coal_wind_ev", values=[
-        ["node", "west", "self_discharge_loss", _pmap({"p2030": 0.1}, index_name="x")]])
-
-
 def _patch_timeline_default(data: dict) -> dict:
     """base with the 2day timeset's timeset_duration (alternative ``init``) removed: the scenario then has one
     timeline (y2020) and no ``timeset_duration`` anywhere, so the single-timeline default (item 171) must apply
@@ -2290,7 +2299,6 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "avail_silent": _patch_avail_silent,
     "varcost_silent": _patch_varcost_silent,
     "ladder_ann_depth2": _patch_ladder_ann_depth2,
-    "sd_silent": _patch_sd_silent,
     "timeline_default": _patch_timeline_default,
     "ladder_cum_silent": _patch_ladder_cum_silent,
     "co2_stoch_total": _patch_co2_stoch_total,
@@ -2515,7 +2523,6 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("avail_silent", _T),
     ("varcost_silent", _T),
     ("ladder_ann_depth2", _T),
-    ("sd_silent", _T),
     ("timeline_default", _T),
     ("ladder_cum_silent", _T),
     ("co2_stoch_total", _F + "stochastics.json"),

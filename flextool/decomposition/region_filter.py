@@ -388,6 +388,7 @@ def _build_column_specs() -> dict[str, list[tuple[int, str]]]:
 
     # Group-related: col 0 group, col 1 node/process.
     specs["group__node.csv"] = [(1, "node")]  # keep group; filter node
+    specs["group__storage_node.csv"] = [(1, "node")]  # the storages' nodes in investment limits
     specs["group__process.csv"] = [(1, "process")]
     specs["flowGroup__process__node.csv"] = [(1, "process"), (2, "node")]
 

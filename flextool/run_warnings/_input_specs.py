@@ -319,11 +319,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "only bring energy into it. Nothing takes energy out, so those flows stay at 0, or only the penalty slack "
        "(`penalty_down`) can absorb them.\n\n"
        "**How to fix:** add a unit or connection that takes from it, or give it a negative inflow."),
-    _w("W-0304", "non-storage node has an invest_method; it cannot invest",
-       "invest_method on a node that is not a storage node", _NODES,
-       "Node investment and retirement are storage capacity: only a node with `node_type: storage` can invest or "
-       "retire. The node's `invest_method` is ignored. The debug log gives the method and the node type.\n\n"
-       "**How to fix:** remove the `invest_method`, or make the node a storage node."),
     _w("W-0305", "node's unit_of_measure looks like a rate, not an amount",
        "unit_of_measure that names a rate", _UOM,
        "`unit_of_measure` is the amount unit (m3, MWh), not the rate (m3/h, MW); with a rate the flows would be "
@@ -370,6 +365,12 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "log lists the values and the closest periods.\n\n"
        "**How to fix:** rename the keys to periods of the model (or add the periods to "
        "`model.periods_available`)."),
+    _w("W-0313", "storage has no active node; it is left out",
+       "Storage without a node", _NODES,
+       "The storage is active in the scenario, but no `storage__node` links it to an active node (the link is "
+       "missing, or its node is not active in the scenario). The storage is not in the model.\n\n"
+       "**How to fix:** link the storage to its balance node with `storage__node`, or make the storage inactive "
+       "where its node is."),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
     _w("W-0400", "price ladder of the commodity cannot be read; skipped",

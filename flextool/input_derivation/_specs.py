@@ -39,6 +39,9 @@ _ENTITY_SPECS: list[EntitySpec] = [
     EntitySpec(["node", "unit", "connection"], "entity", "input/entity.csv"),
     EntitySpec(["group"], "group", "input/group.csv"),
     EntitySpec(["group__node"], "group,node", "input/group__node.csv"),
+    # The storages' memberships in investment, retirement and cumulative limits (the storage view's
+    # ``group__storage`` on the storage's node).
+    EntitySpec(["group__storage_node"], "group,node", "input/group__storage_node.csv"),
     EntitySpec(["group__unit", "group__connection"], "group,process", "input/group__process.csv"),
     EntitySpec(["flowGroup__unit__node", "flowGroup__connection__node"], "flowGroup,process,node",
                "input/flowGroup__process__node.csv"),

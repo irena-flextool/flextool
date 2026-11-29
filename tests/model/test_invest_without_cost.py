@@ -222,26 +222,6 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
     assert "invest_max_period 0" in lines[0]
 
 
-def test_f_non_storage_node_invest_method_gets_no_variable(tmp_path_factory) -> None:
-    """Node investment is storage capacity: the balance node ``west`` with ``invest_method`` ``invest_no_limit``
-    and no ``invest_cost`` gets no ``v_invest_n`` (before, a free degenerate column), and the validator names
-    it (W-0304).  Solved under ``FLEXTOOL_AUTOSCALE_STRICT=1`` (no scale gap for a node outside ``nodeState``)."""
-    from tests._support.coded_warnings import capture_coded
-
-    with capture_coded() as got:
-        steps = run(tmp_path_factory, *make_db(tmp_path_factory, alt="i218_f", base_chain=CHAIN, values=BASE + [
-            ["node", "west", "invest_method", _s("invest_no_limit")],
-        ]))
-    step = next(iter(steps.values()))
-    nd = step.flex_data.nd_invest_set
-    assert nd is None or "west" not in {str(n) for n in nd["n"].to_list()}
-    try:
-        assert utf8(step.solution.value("v_invest_n")).height == 0
-    except KeyError:
-        pass  # no v_invest_n variable at all
-    assert got.detail("W-0304", "west") == "invest_method invest_no_limit, node_type balance"
-
-
 @pytest.mark.parametrize(("method", "invested"), [("invest_period", 0.0), ("invest_total", 100.0)])
 def test_f_invest_max_period_zero_forbids_only_under_a_period_method(tmp_path_factory, method, invested) -> None:
     """``invest_max_period`` 0 forbids investment only under the *_period methods (``_INVEST_PERIOD_METHODS``):

@@ -155,12 +155,15 @@ def _ordered_union_pairs(
 def derive_group_entity(input_dir: Path,
                          *, provider: "object | None" = None,
                          ) -> pl.DataFrame:
-    """flextool.mod:287 — ``group_process ∪ group_node``."""
+    """flextool.mod:287 — ``group_process ∪ group_node``, with the storages' nodes of ``group__storage`` (the
+    storage view's ``group__storage_node``; a node in both counts once)."""
     gp = _read_csv(input_dir / "group__process.csv", ["group", "entity"],
                    provider=provider)
     gn = _read_csv(input_dir / "group__node.csv",    ["group", "entity"],
                    provider=provider)
-    return _ordered_union_pairs([gp, gn], ["group", "entity"])
+    gs = _read_csv(input_dir / "group__storage_node.csv", ["group", "entity"],
+                   provider=provider)
+    return _ordered_union_pairs([gp, gn, gs], ["group", "entity"])
 
 
 def derive_process_delayed__duration(input_dir: Path,
