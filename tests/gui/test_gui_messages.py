@@ -985,7 +985,7 @@ def test_a_file_flextool_cannot_read_gets_one_message_not_two(schema_db_url, tmp
 # -- W-0491 (P7b) ----------------------------------------------------------------------------------------------------
 LIST_DEFAULTS = MESSAGE_SPECS["list_defaults_lost"]
 _LOST = ["unit.conversion_method", "solve.solve_mode"]
-_STORAGE = "node.storage_start_end_method"
+_STORAGE = "storage.storage_start_end_method"
 
 
 def _w0491_project(tmp_path: Path, schema_db_url: str):
@@ -1022,7 +1022,7 @@ def test_w0491_message_for_the_original_only_and_capped(schema_db_url, tmp_path)
     center = _center(store, source)
     center.recompute("project_open")
     (msg,) = center.messages
-    empty = "node.storage_start_end_method\nsolve.solve_mode\nunit.conversion_method"
+    empty = "solve.solve_mode\nstorage.storage_start_end_method\nunit.conversion_method"
     assert (msg.spec, msg.subject_key, msg.subject_label, msg.instance) == (
         LIST_DEFAULTS, database_key(sources / "model.sqlite"), "model.sqlite",
         hashlib.sha1(empty.encode()).hexdigest()[:12])

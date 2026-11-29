@@ -8,7 +8,7 @@ output's folder) is ever written; the source is never opened for writing, and th
    message ``value_list_history.REPAIR_COMMIT`` in every run.  It restores the members missing from R's list with
    ``import_data`` (guarded: no existing member may change), writes each ``set:`` answer (``to_database(member)``,
    as the v77 step writes a list default, so a default is stored as a ``list_value_ref``), adds ``fix_start`` for a
-   storage node, removes the frozen marker (a repaired copy of a frozen database is not frozen; the label goes to
+   storage, removes the frozen marker (a repaired copy of a frozen database is not frozen; the label goes to
    the ``.txt`` side file), and writes each record that is due (``RECORD_KEY``, ``PART_B_RECORD_KEY``).
 2. Verify, read-only with ``sqlite3``: every ``set:`` reads its member as a ``list_value_ref`` with an ASCII-digit
    payload; every other suspect row and every row no suspect names is unchanged; R's list holds every shipped

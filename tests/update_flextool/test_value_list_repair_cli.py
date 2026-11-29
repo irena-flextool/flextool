@@ -12,10 +12,10 @@ Every database is a made-up copy of the schema database (``_value_list_cases``).
 - ``_restored``: as ``_hit`` without U2/U3, with ``not_allowed`` added back by hand (index 13, after the session)
   and the three defaults pointed to it: the defaults are the shipped default (no suspect), U1 is the only suspect
   and it is certain.
-- ``_lost`` (part B): ``unit.conversion_method``, ``solve.solve_mode`` and ``node.storage_start_end_method``
+- ``_lost`` (part B): ``unit.conversion_method``, ``solve.solve_mode`` and ``storage.storage_start_end_method``
   emptied by a migration step after the fingerprint (label "probably …"), one more reference default the bug could
-  not reach ("no sign"), storage node A (start before the v77 commit) and B (start after it): one block question
-  (results change: storage nodes), defaults first, then A and B.
+  not reach ("no sign"), storage A (start before the v77 commit) and B (start after it): one block question
+  (results change: storages), defaults first, then A and B.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ from tests.update_flextool._value_list_cases import (VERSION_PREFIX, add_commit,
                                                      make_lost_defaults, member_id, sql, write_items)
 
 ROOT = Path(__file__).resolve().parents[2]
-LOST = ["unit.conversion_method", "solve.solve_mode", "node.storage_start_end_method"]
+LOST = ["unit.conversion_method", "solve.solve_mode", "storage.storage_start_end_method"]
 
 
 def _hit(tmp_path, schema_db_url, name="hit.sqlite", after=True):
@@ -68,8 +68,8 @@ def _lost(tmp_path, schema_db_url, names=LOST):
     folder = tmp_path / "lost"
     folder.mkdir()
     return make_lost_defaults(folder, list(names) + [extra], schema_db=schema_db_url,
-                              before=[("node", "A", "storage_state_start", "base", 0.5)],
-                              after=[("node", "B", "storage_state_start", "base", 0.3)], scenarios={"s1": ["base"]})
+                              before=[("storage", "A", "storage_state_start", "base", 0.5)],
+                              after=[("storage", "B", "storage_state_start", "base", 0.3)], scenarios={"s1": ["base"]})
 
 
 class _Ask:
@@ -238,15 +238,15 @@ def _part_b_record(path: Path):
 
 def test_part_b(tmp_path, schema_db_url, capsys) -> None:
     """A part B-only file: no terminal → 3 (also with ``--accept-certain``: defaults and storage questions are never
-    certain); ``--dry-run`` prints the block.  The storage nodes make the block take the result-change closing,
+    certain); ``--dry-run`` prints the block.  The storages make the block take the result-change closing,
     listing A and B; Enter restores the four defaults and keeps both starts free, ``y`` → the part B record
     ``(set, kept, storage) == (4, 2, 0)``, and the report lists A and B to check."""
     case = _lost(tmp_path, schema_db_url)
     for extra in ([], ["--accept-certain"]):
         assert cli.main([str(case.path), *extra]) == 3
         assert capsys.readouterr().out.count("  sn:") == 2
-    a_line = "  node A [base] (scenarios: s1): an unaffected database fixes its start (fix_start); here it stays free"
-    b_line = "  node B [base] (scenarios: s1): start added after the upgrade; it stays free"
+    a_line = "  storage A [base] (scenarios: s1): an unaffected database fixes its start (fix_start); here it stays free"
+    b_line = "  storage B [base] (scenarios: s1): start added after the upgrade; it stays free"
     assert cli.main([str(case.path), "--dry-run"]) == 0
     assert a_line in capsys.readouterr().out
     ask = _Ask("", "y")
@@ -263,7 +263,7 @@ def test_part_b(tmp_path, schema_db_url, capsys) -> None:
 
 
 def test_part_b_without_storage_changes_no_result(tmp_path, schema_db_url, capsys) -> None:
-    """``_lost`` without ``node.storage_start_end_method``: no storage node, so the block says Enter changes no
+    """``_lost`` without ``storage.storage_start_end_method``: no storage, so the block says Enter changes no
     result and offers no ``e``; Enter, ``y`` → three defaults set."""
     case = _lost(tmp_path, schema_db_url, names=LOST[:2])
     ask = _Ask("", "y")

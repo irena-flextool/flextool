@@ -28,8 +28,8 @@ Evidence and suggestion (``label`` / ``suggestion``):
 - a carried group value or a ``renamed-back`` value in (C, H): no suggestion.
 
 :func:`groups` puts suspects with the same kind, class, label, suggestion, archive member and context signature
-(``invest_cost``, cumulative cap, inert alternative) in one similarity group.  The defaults and the storage
-nodes are asked first, in one block (:func:`defaults_block`, :func:`results_change`,
+(``invest_cost``, cumulative cap, inert alternative) in one similarity group.  The defaults and the storages
+are asked first, in one block (:func:`defaults_block`, :func:`results_change`,
 ``list_default_restore.block_lines``).
 
 TODO(v5.0.0): remove with W-0490 (see ``value_list_history``).
@@ -64,7 +64,7 @@ HAND_REASON = ("Suggested: keep, because it was changed by hand after the last u
 FLEXTOOL_DEFAULT = "not_allowed"
 #: How a prompt line names a method parameter default (no entity).
 DEFAULT_WHERE = " (method parameter default)"
-_INVEST_CLASSES = ("unit", "connection", "node", "group")
+_INVEST_CLASSES = ("unit", "connection", "storage", "group")
 _CAPS = ("cumulative_max_capacity", "cumulative_min_capacity")
 _LIMITS = ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total")
 _UNCAPPED = "invests and retires up to 1e6 MW"
@@ -120,7 +120,7 @@ class Context:
 @dataclass(frozen=True)
 class Suspect:
     """One item the user answers.  *item* is ``pv:<parameter_value id>``, ``def:<definition id>`` or (part B)
-    ``sn:<node entity id>:<alternative id>``; *current* the
+    ``sn:<storage entity id>:<alternative id>``; *current* the
     member its reference reads now in its own list *list_id* (``""``: no member); *suggestion* the pre-selected
     answer (``set:<member>``; ``keep`` for a part B default kept in an earlier repair or a part A default changed
     by hand) or ``None``; *reason* why (a method parameter default); *keep_text* what ``keep`` means."""
@@ -142,7 +142,7 @@ class Suspect:
     keep_text: str = ""
     archive: str | None = None  # the archive's member, translated (archive mode)
     archive_note: str = ""  # what the archive shows, for the prompt and the CSV ``archive`` column
-    part_b: bool = False  # an empty method parameter default or a storage node (``list_default_restore``)
+    part_b: bool = False  # an empty method parameter default or a storage (``list_default_restore``)
 
     @property
     def certain(self) -> bool:
@@ -161,12 +161,12 @@ def rely(n: int) -> str:
 
 
 def defaults_block(suspects) -> tuple[Suspect, ...]:
-    """The suspects of the one block question: every method parameter default and every storage node."""
+    """The suspects of the one block question: every method parameter default and every storage."""
     return tuple(s for s in suspects if s.kind in (DEFAULT, ldr.STORAGE_KIND))
 
 
 def results_change(block) -> bool:
-    """Whether Enter on the block changes results: a storage node is in it, or a part A default that Enter sets has
+    """Whether Enter on the block changes results: a storage is in it, or a part A default that Enter sets has
     an entity relying on it.  Part B restores never change results (the engine falls back to FlexTool's default)."""
     return any(s.kind == ldr.STORAGE_KIND for s in block) or any(
         s.kind == DEFAULT and not s.part_b and s.suggestion != "keep" and (s.context.relying or 0) > 0 for s in block)

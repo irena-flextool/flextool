@@ -255,7 +255,7 @@ def by_hand_refusal(a: Analysis) -> str:
 
 def all_suspects(a: Analysis) -> tuple:
     """Every suspect of the analysed snapshot in one list: part A (W-0490, ``value_list_suspects.suspects``), then
-    part B (``list_default_restore.part_b_suspects``: empty method parameter defaults and storage nodes).  No
+    part B (``list_default_restore.part_b_suspects``: empty method parameter defaults and storages).  No
     definition is in both: a part A default references R, a part B one is empty."""
     from flextool.update_flextool.list_default_restore import part_b_suspects
     from flextool.update_flextool.value_list_suspects import suspects

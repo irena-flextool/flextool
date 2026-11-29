@@ -11,7 +11,7 @@ Every database is a made-up copy of the schema database (``_value_list_cases``).
   ``cumulative_limits`` but not ``not_allowed``.
 - ``file_key`` = ``k<end_commit>-<session date 20240919>-<max commit id>``; without a W-0490 finding
   ``k0-00000000-<max commit id>``.  The max id is read here with raw SQL.
-- ``make_lost_defaults``: a storage node A with its own start written before the upgrade, no method, scenario
+- ``make_lost_defaults``: a storage A with its own start written before the upgrade, no method, scenario
   s1 = [base] → one storage suspect (``classify_storage_default``, see ``test_list_default_restore``); members
   allowed for it: ``fix_start`` only.
 """
@@ -29,7 +29,7 @@ from flextool.update_flextool import value_list_suspects as vs
 from tests.update_flextool._value_list_cases import (HIT_DATE, add_commit, clear_defaults, make_hit,
                                                      make_lost_defaults, sql, write_values)
 
-STORAGE = "node.storage_start_end_method"
+STORAGE = "storage.storage_start_end_method"
 LATER = "2025-01-10"
 
 
@@ -75,7 +75,7 @@ def test_round_trip_and_a_preselection_is_no_answer(tmp_path, schema_db_url) -> 
     case, a, found = _hit(tmp_path, schema_db_url)
     key = f"k{case.end_commit}-{HIT_DATE.replace('-', '')}-{_max_commit(a.path)}"
     assert va.file_key(a) == key
-    unit, conn, node = (_item(found, c) for c in ("unit", "connection", "node"))
+    unit, conn, node = (_item(found, c) for c in ("unit", "connection", "storage"))
     u1, u2, u3 = (_item(found, "unit", vs.VALUE, e) for e in ("001", "U2", "U3"))
     assert len(found) == 6
     # dry run: suggestions filled, every answer empty; nothing counts as answered
@@ -215,7 +215,7 @@ def test_all_keep_gives_a_record_one_skip_none(tmp_path, schema_db_url) -> None:
 
 def _lost(tmp_path, schema_db_url, name="lost.sqlite"):
     case = make_lost_defaults(tmp_path, ["unit.conversion_method", STORAGE], schema_db=schema_db_url, name=name,
-                              before=[("node", "A", "storage_state_start", "base", 0.5)],
+                              before=[("storage", "A", "storage_state_start", "base", 0.5)],
                               scenarios={"s1": ["base"]})
     a, found = _analyse(case.path, tmp_path, f"snap_{name}")
     by = {(s.kind, f"{s.cls}.{s.parameter}"): s.item for s in found}
@@ -232,7 +232,7 @@ def test_part_b_only_file(tmp_path, schema_db_url) -> None:
     va.write_answers(path, found, key)
     row = {r[0]: dict(zip(va.COLUMNS, r)) for r in _rows(path)[1:]}[node]
     assert (row["kind"], row["class"], row["parameter"], row["current"], row["answer"], row["suggestion"]) == (
-        "storage", "node", "storage_start_end_method", "", "", "")
+        "storage", "storage", "storage_start_end_method", "", "", "")
     s = next(x for x in found if x.item == node)
     allowed = va.choices(a, found)[node]
     assert allowed == ("fix_start",)
@@ -274,7 +274,7 @@ def test_rows_of_defaults_not_asked_give_a_warning(tmp_path, schema_db_url) -> N
     rows = _rows(path)
     (mode,) = sql(case.path, "SELECT pd.id FROM parameter_definition pd JOIN entity_class ec ON ec.id = "
                              "pd.entity_class_id WHERE ec.name = 'solve' AND pd.name = 'solve_mode'")[0]
-    _save(path, rows + [["sn:1:1", rows[1][1], "storage", "node", "storage_start_end_method", "A", "base", "",
+    _save(path, rows + [["sn:1:1", rows[1][1], "storage", "storage", "storage_start_end_method", "A", "base", "",
                          "keep"], [f"def:{mode}", rows[1][1], "default", "solve", "solve_mode", "", "", "",
                                    "set:single_solve"]])
     read = va.read_answers(path, a, found)
@@ -291,7 +291,7 @@ def test_rows_of_defaults_not_asked_give_a_warning(tmp_path, schema_db_url) -> N
 
 
 def test_storage_default_held_while_a_storage_question_is_open(tmp_path, schema_db_url) -> None:
-    """R2: the storage default answered ``set:`` but the storage node skipped → the default is not set, no part B
+    """R2: the storage default answered ``set:`` but the storage skipped → the default is not set, no part B
     record; the other default is set."""
     _, a, found, conv, default, node = _lost(tmp_path, schema_db_url)
     answers = {conv: va.Answer(va.SET, "constant_efficiency"), default: va.Answer(va.SET, "fix_nothing")}
@@ -323,7 +323,7 @@ def test_part_b_record_waits_for_empty_invest_defaults(tmp_path, schema_db_url) 
     the bug changed), part A has none.  So the part A record is due without an answer; the part B record waits for
     all four: three answered → none, the fourth (``keep``) too → the part B record."""
     case = make_hit(tmp_path, schema_db_url)
-    clear_defaults(case.path, ["unit.invest_method", "connection.invest_method", "node.invest_method",
+    clear_defaults(case.path, ["unit.invest_method", "connection.invest_method", "storage.invest_method",
                                "unit.conversion_method"], None)
     a, found = _analyse(case.path, tmp_path)
     assert all(s.part_b for s in found) and len(found) == 4

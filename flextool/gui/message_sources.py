@@ -68,7 +68,7 @@ class UpgradeResult:
     *before* / *after*: the data version read before and after (``None`` when it could not be read); *copy_of*:
     the frozen file's name when *path* is its upgraded copy; *messages*: those of ``check_and_upgrade_database``;
     *notices*: the behaviour-change ids whose markers the upgrade added; *undecided*: the units the upgrade could
-    not decide a ``minimum_time_method`` for; *undecided_nodes*: the storage nodes it could not decide a
+    not decide a ``minimum_time_method`` for; *undecided_nodes*: the storages it could not decide a
     ``storage_start_end_method`` for.
     """
     name: str
@@ -162,7 +162,7 @@ UNDECIDED_SHOWN = 10
 _UNDECIDED = ("Since the upgrade did not decide the minimum up/down methods for the following units, they are "
               "currently operated without those limits even though they have minimum up/down time parameter "
               "values. Please choose a method to activate the limits.")
-_UNDECIDED_NODES = ("The upgrade could not keep the results of the following nodes unchanged: their "
+_UNDECIDED_NODES = ("The upgrade could not keep the results of the following storages unchanged: their "
                     "storage_start_end_method fixes the storage state at the start or end, but in some scenarios "
                     "they have no storage_state_start or storage_state_end value. A run of such a scenario stops "
                     "with an error. Please add the missing value, or set storage_start_end_method so that it leaves "
@@ -235,19 +235,19 @@ def repair_tooltip(os_name: str = os.name) -> str:
 
 
 LIST_DEFAULTS_TITLE = "Method parameter defaults lost in an old upgrade"
-_STORAGE_DEFAULT = "node.storage_start_end_method"
+_STORAGE_DEFAULT = "storage.storage_start_end_method"
 
 
 def list_defaults_text(names: Iterable[str]) -> tuple[str, tuple[str, ...]]:
     """Title and paragraph of a ``list_defaults_lost`` message (W-0491) for the empty bug-reachable *names*: the
-    storage sentence only when ``node.storage_start_end_method`` is among them (the one default that can change
+    storage sentence only when ``storage.storage_start_end_method`` is among them (the one default that can change
     results)."""
     first = "An earlier upgrade left some method parameter defaults of this database empty."
     stays = "This message stays until the repair is recorded."
     if _STORAGE_DEFAULT in set(names):
         return LIST_DEFAULTS_TITLE, (
             f"{first} Results can differ only in storage start and end handling (storage_start_end_method). The "
-            "repair tool makes a repaired copy and lists those storage nodes to check: use \"Copy repair command\" "
+            "repair tool makes a repaired copy and lists those storages to check: use \"Copy repair command\" "
             f"and paste it into a terminal. {stays}",)
     return LIST_DEFAULTS_TITLE, (
         f"{first} Results do not change. The repair tool makes a repaired copy with FlexTool's defaults: use "

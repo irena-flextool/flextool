@@ -109,7 +109,7 @@ def test_current_database_rows_are_repaired_in_their_own_list(schema_db_url: str
     path = _copy_schema_db(schema_db_url, tmp_path)
     with open_database_mapping("sqlite:///" + str(path)) as db:
         db.add_entity(entity_class_name="node", name="n1")
-        value, typ = to_database("storage")
+        value, typ = to_database("balance")
         db.add_parameter_value(entity_class_name="node", entity_byname=("n1",), parameter_definition_name="node_type",
                                alternative_name="base", value=value, type=typ)
         db.commit_session("node n1")
@@ -164,7 +164,7 @@ def test_payload_shapes(schema_db_url: str, tmp_path: Path, capsys) -> None:
     _break_default(path, "unit", "startup_method", b"not json")
     no_list = _break_default(path, "unit", "invest_method", b'"invest_total"')
     _sql(path, "UPDATE parameter_definition SET parameter_value_list_id = NULL WHERE id = ?", (no_list,))
-    digits = _def_id(path, "node", "invest_method")
+    digits = _def_id(path, "storage", "invest_method")
     with contextlib.closing(sqlite3.connect(path)) as con:
         (digits_payload,) = con.execute("SELECT default_value FROM parameter_definition WHERE id = ?",
                                         (digits,)).fetchone()
@@ -196,7 +196,8 @@ def test_clean_current_database_is_not_touched(schema_db_url: str, tmp_path: Pat
 
 
 def test_older_database_default_reads_the_renamed_member(tmp_path: Path) -> None:
-    """v56 renames storage_nested_fix_method ``no`` to ``fix_nothing``; ``no`` is also a member of yes_no."""
+    """v56 renames storage_nested_fix_method ``no`` to ``fix_nothing``; ``no`` is also a member of yes_no.  v85
+    moves the definition, with its default, to ``storage``."""
     path = tmp_path / "db.sqlite"
     with contextlib.redirect_stdout(io.StringIO()):
         initialize_database(str(V25_TEMPLATE), str(path))
@@ -205,7 +206,7 @@ def test_older_database_default_reads_the_renamed_member(tmp_path: Path) -> None
     out = _migrate(path)
     assert "1 repaired, 0 left" in out
     with open_database_mapping("sqlite:///" + str(path)) as db:
-        pdef = db.get_item("parameter_definition", entity_class_name="node", name="storage_nested_fix_method")
+        pdef = db.get_item("parameter_definition", entity_class_name="storage", name="storage_nested_fix_method")
         assert from_database(pdef["default_value"], pdef["default_type"]) == "fix_nothing"
         version = db.get_item("parameter_definition", entity_class_name="model", name="version")
         assert from_database(version["default_value"], version["default_type"]) == FLEXTOOL_DB_VERSION
@@ -217,7 +218,7 @@ def test_v77_keeps_fix_start_for_a_storage_node_with_its_own_start(tmp_path: Pat
     ``classify_storage_default``: node ``store`` has no stored method and its own ``storage_state_start`` in
     ``base`` (in every scenario of the seed), fix_start fixes only the start, and an explicit fix_start under the
     new default fix_nothing starts it as before, so fix_start is written in ``base``; the default fixed something,
-    so ``storage_default_fix_nothing`` is ``"77"``."""
+    so ``storage_default_fix_nothing`` is ``"77"``.  v85 then moves the method to the storage ``store``."""
     path = tmp_path / "db.sqlite"
     with contextlib.redirect_stdout(io.StringIO()):
         url = json_to_db(SEED, path)
@@ -238,7 +239,8 @@ def test_v77_keeps_fix_start_for_a_storage_node_with_its_own_start(tmp_path: Pat
     assert "1 repaired, 0 left" in out
     with open_database_mapping(url) as db:
         methods = {(pv["entity_name"], pv["alternative_name"]): pv["parsed_value"] for pv in
-                   db.find_parameter_values(entity_class_name="node", parameter_definition_name="storage_start_end_method")}
+                   db.find_parameter_values(entity_class_name="storage",
+                                            parameter_definition_name="storage_start_end_method")}
         markers = {md["name"]: md["value"] for md in db.get_items("metadata")}
     assert methods == {("store", "base"): "fix_start"}
     assert json.loads(markers[MARKER + "storage_fix_method_rewritten"])["rewrites"] == [

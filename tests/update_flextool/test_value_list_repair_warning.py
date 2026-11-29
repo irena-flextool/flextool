@@ -42,7 +42,7 @@ def _repaired(tmp_path: Path, schema_db_url: str):
     output.parent.mkdir()
     a = vr.analyse(vr.snapshot(case.path, output.parent, name=output.name))
     found = vr.all_suspects(a)
-    assert sorted(s.cls for s in found) == ["connection", "node", "unit"]
+    assert sorted(s.cls for s in found) == ["connection", "storage", "unit"]
     plan = va.make_plan(a, found, {s.item: va.Answer(va.SET, "not_allowed") for s in found})
     w = vw.write_copy(a, plan, output, source=case.path)
     assert w.part_a_record

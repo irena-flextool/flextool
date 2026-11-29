@@ -64,7 +64,7 @@ def test_defaults_only_hit_gives_four_default_suspects(tmp_path, schema_db_url) 
     _, found = _suspects(case.path, tmp_path)
     assert sorted((s.kind, s.cls, s.current, s.suggestion, s.label, s.list_id) for s in found) == [
         ("default", cls, "cumulative_limits", "set:not_allowed", vs.SHIPPED, case.list_id)
-        for cls in ("connection", "group", "node", "unit")]
+        for cls in ("connection", "group", "storage", "unit")]
     assert all(s.reason == REASON and s.item.startswith("def:") and not s.certain for s in found)
 
 
@@ -77,7 +77,7 @@ def test_null_and_text_defaults(tmp_path, schema_db_url) -> None:
     from flextool.update_flextool import list_default_restore as ldr
 
     case = make_hit(tmp_path, schema_db_url)
-    for cls in ("connection", "node"):
+    for cls in ("connection", "storage"):
         sql(case.path, _DEFAULT, (None, None, cls))
     sql(case.path, _DEFAULT, (b'"cumulative_limits"', "list_value_ref", "unit"))
     a, found = _suspects(case.path, tmp_path)
@@ -85,7 +85,7 @@ def test_null_and_text_defaults(tmp_path, schema_db_url) -> None:
     assert [(s.cls, s.current, s.suggestion, s.keep_text, s.reason) for s in found] == [
         ("unit", "cumulative_limits", "set:not_allowed", "keep cumulative_limits", REASON)]
     assert sorted((s.cls, s.label, s.suggestion, s.part_b) for s in vr.all_suspects(a) if s.part_b) == [
-        ("connection", ldr.NO_SIGN, "set:not_allowed", True), ("node", ldr.NO_SIGN, "set:not_allowed", True)]
+        ("connection", ldr.NO_SIGN, "set:not_allowed", True), ("storage", ldr.NO_SIGN, "set:not_allowed", True)]
 
 
 def test_shipped_default_is_not_a_suspect_and_legacy_values_get_no_suggestion(tmp_path, schema_db_url) -> None:
@@ -96,10 +96,10 @@ def test_shipped_default_is_not_a_suspect_and_legacy_values_get_no_suggestion(tm
     case = make_hit(tmp_path, schema_db_url, legacy=True, before=[("unit", "U1", "base", LEGACY)])
     other = member_id(case.path, "invest_methods", "invest_total")
     sql(case.path, _DEFAULT, (str(other).encode(), "list_value_ref", "connection"))
-    sql(case.path, _DEFAULT, (str(case.r_id).encode(), "list_value_ref", "node"))
+    sql(case.path, _DEFAULT, (str(case.r_id).encode(), "list_value_ref", "storage"))
     _, found = _suspects(case.path, tmp_path)
     assert [(s.kind, s.cls, s.current, s.suggestion) for s in found] == [
-        ("default", "node", "cumulative_limits", "set:not_allowed"),
+        ("default", "storage", "cumulative_limits", "set:not_allowed"),
         ("value", "unit", "cumulative_limits", None)]
     assert found[1].label == vs.LEGACY
 

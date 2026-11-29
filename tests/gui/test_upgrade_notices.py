@@ -31,7 +31,7 @@ CLOSING = ("Each run names the affected entities in its Notes; delete a note's m
 UNDECIDED = ("Since the upgrade did not decide the minimum up/down methods for the following units, they are "
              "currently operated without those limits even though they have minimum up/down time parameter values. "
              "Please choose a method to activate the limits.")
-UNDECIDED_NODES = ("The upgrade could not keep the results of the following nodes unchanged: their "
+UNDECIDED_NODES = ("The upgrade could not keep the results of the following storages unchanged: their "
                    "storage_start_end_method fixes the storage state at the start or end, but in some scenarios they "
                    "have no storage_state_start or storage_state_end value. A run of such a scenario stops with an "
                    "error. Please add the missing value, or set storage_start_end_method so that it leaves that state "

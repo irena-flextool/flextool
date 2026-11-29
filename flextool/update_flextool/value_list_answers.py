@@ -23,7 +23,7 @@ Finnish locale saves ``;``), any other encoding refused ("save as CSV UTF-8").  
 **Plan** (:func:`make_plan`): what the write sets, keeps and skips, and whether each record is due.  It counts only
 explicit answers; a ``set:`` to the member the item reads already counts as ``keep`` (with a warning).  A record is
 due when every suspect of its part has ``keep`` or ``set:`` (no skip, no stale row, no missing answer).  While any
-storage question has no answer, the ``node.storage_start_end_method`` default is held back even if it is answered
+storage question has no answer, the ``storage.storage_start_end_method`` default is held back even if it is answered
 ``set:`` (it is what keeps those questions alive).
 
 Standard library and the tool's own modules only; no database is written here.

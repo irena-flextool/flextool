@@ -54,7 +54,10 @@ CONFLICT = "conflict"
 ARCHIVE_LEGACY = "archive: legacy member"
 NO_HISTORY_WARNING = ("the archive has no upgrade history, so its date cannot be checked: it is shown as evidence "
                       "only")
-_CLASSES = ("unit", "connection", "node", "group")
+_CLASSES = ("unit", "connection", "node", "storage", "group")
+#: An archive's class as the database at the current version calls it: data version 85 moved a storage node's
+#: ``invest_method`` to the storage of the same name (the tool analyses databases at the current version only).
+_CURRENT_CLASS = {"node": "storage"}
 #: The group member v77 renamed (``db_migration.v77._v77_group_invest_methods``).
 GROUP_RENAMES = {"not_allowed": "not_active"}
 
@@ -181,16 +184,17 @@ def _read(con: sqlite3.Connection, path: Path, a: vr.Analysis, version: int, com
     if a.lost is not None and a.lost not in invest:
         return Archive(path, REFUSED, f"its 'invest_methods' list does not hold '{a.lost}'")
     marks = ",".join("?" * len(_CLASSES))
-    values = tuple(ArchiveValue(*row[:8], _decode(row[8], row[9], members)) for row in con.execute(
+    values = tuple(ArchiveValue(*row[:5], _CURRENT_CLASS.get(row[5], row[5]), *row[6:8],
+                                _decode(row[8], row[9], members)) for row in con.execute(
         "SELECT pv.id, pv.commit_id, pv.entity_id, pv.alternative_id, pv.parameter_definition_id, ec.name, e.name, "
         "al.name, pv.value, pv.type FROM parameter_value pv JOIN parameter_definition pd ON pd.id = "
         "pv.parameter_definition_id JOIN entity_class ec ON ec.id = pd.entity_class_id JOIN entity e ON e.id = "
         "pv.entity_id JOIN alternative al ON al.id = pv.alternative_id WHERE pd.name = 'invest_method' AND "
         f"ec.name IN ({marks})", _CLASSES))
-    defaults = {cls: _decode(v, t, members) for cls, v, t in con.execute(
+    defaults = {_CURRENT_CLASS.get(cls, cls): _decode(v, t, members) for cls, v, t in con.execute(
         "SELECT ec.name, pd.default_value, pd.default_type FROM parameter_definition pd JOIN entity_class ec ON "
         f"ec.id = pd.entity_class_id WHERE pd.name = 'invest_method' AND ec.name IN ({marks})", _CLASSES)}
-    entities = frozenset(con.execute(
+    entities = frozenset((_CURRENT_CLASS.get(cls, cls), name) for cls, name in con.execute(
         f"SELECT ec.name, e.name FROM entity e JOIN entity_class ec ON ec.id = e.class_id WHERE ec.name IN ({marks})",
         _CLASSES))
     alternatives = frozenset(n for (n,) in con.execute("SELECT name FROM alternative"))

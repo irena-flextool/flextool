@@ -14,11 +14,11 @@ module finds them, with ``sqlite3`` only (read-only), in a snapshot at the curre
   or text the item-279 pre-pass left), and a short hash of them.  The repair record and the run note W-0491 use
   both;
 - :func:`part_b_suspects`: a default suspect for each empty method parameter default bound to its shipped list,
-  and a storage suspect for each node the version 77 upgrade would have given ``fix_start`` had the default been
-  readable (:func:`storage_suspects`).  A storage suspect has no pre-selected answer of its own; the block's Enter
-  keeps the start free and lists the node to check;
+  and a storage suspect for each storage the version 77 upgrade would have given ``fix_start`` had the default
+  been readable (:func:`storage_suspects`).  A storage suspect has no pre-selected answer of its own; the block's
+  Enter keeps the start free and lists the storage to check;
 - :func:`block_lines` / :func:`block_prompt`: the text of the tool's one question for all method parameter
-  defaults and storage nodes (part A ``invest_method`` defaults too), :func:`check_lines` the entities to check;
+  defaults and storages (part A ``invest_method`` defaults too), :func:`check_lines` the entities to check;
 - :func:`list_defaults_lost_ro` / :func:`note_at_run_start`: the run and GUI note W-0491, until the tool's part B
   record carries the hash of the current empty set.
 
@@ -42,8 +42,9 @@ FINGERPRINT = "Added cumulative investments and parameter value types"  # FlexTo
 FINGERPRINT_SINCE = "2024-08-28"
 VERSION_PREFIX = "Updated Flextool data structure to version "
 V77_PREFIX = "v77:"
-STORAGE = ("node", "storage_start_end_method")
-#: The shipped ``node.storage_start_end_method`` default before version 77 (the v77 rule's old default).
+#: The storage method definition (on ``storage`` since data version 85; the tool runs at the current version).
+STORAGE = ("storage", "storage_start_end_method")
+#: The shipped ``storage_start_end_method`` default before version 77 (the v77 rule's old default).
 OLD_STORAGE_DEFAULT = "fix_start"
 STORAGE_KIND = "storage"
 #: Part B's repair record (metadata key), separate from the W-0490 record.
@@ -89,8 +90,13 @@ def reference() -> dict[tuple[str, str], tuple[str, str]]:
 
 @functools.cache
 def bug_reachable() -> frozenset[tuple[str, str]]:
-    """The reference definitions that had a member default in the v25 template."""
-    return frozenset(reference().keys() & _definitions(_SCHEMAS / "pre_v26" / "flextool_template_v25.json").keys())
+    """The reference definitions that had a member default in the v25 template.  A node definition that data
+    version 85 moved to ``storage`` (same name, gone from ``node``, as ``storage_start_end_method``) is reached as
+    the storage's."""
+    ref = reference()
+    v25 = set(_definitions(_SCHEMAS / "pre_v26" / "flextool_template_v25.json"))
+    moved = {("storage", name) for cls, name in v25 if cls == "node" and ("node", name) not in ref}
+    return frozenset(ref.keys() & (v25 | moved))
 
 
 def _decode(payload):
@@ -225,7 +231,7 @@ def list_defaults_lost_ro(path: str | Path, *, strict: bool = False) -> LostDefa
 
 
 def note_order(names) -> list[str]:
-    """*names* as the note shows them: ``node.storage_start_end_method`` first (the one that can change results),
+    """*names* as the note shows them: ``storage.storage_start_end_method`` first (the one that can change results),
     the rest sorted."""
     return sorted(names, key=lambda n: (n != _STORAGE_NAME, n))
 
@@ -313,7 +319,7 @@ def _default_suspect(con, gap, commits):
 
 
 def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | None = None) -> list:
-    """One suspect ``sn:<entity id>:<alternative id>`` per ``(node, alternative)`` where the version 77 upgrade
+    """One suspect ``sn:<entity id>:<alternative id>`` per ``(storage, alternative)`` where the version 77 upgrade
     writes the old default ``fix_start`` (``db_migration.v77.classify_storage_default``, the exact v77 rule, on the
     snapshot opened read-only).  None when the snapshot has no v77 commit.  Raises
     :class:`~value_list_repair.RepairError` for an older SpineDB schema revision, before any spinedb_api open."""
@@ -333,7 +339,7 @@ def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | Non
 
             raise RepairError(schema_outdated_message())
         with open_database_mapping(f"sqlite:///{path.resolve().as_posix()}", upgrade=False) as db:
-            methods, starts, ends, scenario_alts, inactive = dbm._v77_storage_inputs(db)
+            methods, starts, ends, scenario_alts, inactive = dbm._v77_storage_inputs(db, STORAGE[0])
         writes = dbm.classify_storage_default(methods, starts, ends, scenario_alts, OLD_STORAGE_DEFAULT, inactive)
         list_id = con.execute(
             "SELECT pd.parameter_value_list_id FROM parameter_definition pd JOIN entity_class ec ON ec.id = "
@@ -343,21 +349,21 @@ def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | Non
                                      "ON s.id = sa.scenario_id ORDER BY s.name"):
             scenarios.setdefault(alt, []).append(name)
         out = []
-        for node, alternative in writes:
+        for storage, alternative in writes:
             entity_id, alt_id, commit = con.execute(
                 "SELECT e.id, a.id, pv.commit_id FROM entity e JOIN entity_class ec ON ec.id = e.class_id "
                 "JOIN alternative a ON a.name = ? LEFT JOIN parameter_value pv ON pv.entity_id = e.id AND "
                 "pv.alternative_id = a.id AND pv.parameter_definition_id = (SELECT pd.id FROM parameter_definition "
                 "pd WHERE pd.entity_class_id = ec.id AND pd.name = 'storage_state_start') "
-                "WHERE ec.name = 'node' AND e.name = ?", (alternative, node)).fetchone()
+                "WHERE ec.name = ? AND e.name = ?", (alternative, STORAGE[0], storage)).fetchone()
             date, comment = _when(commits, commit)
             if commit is None or commit < min(v77):
-                label, evidence = STORAGE_FIXED, ("an unaffected database keeps this node's start fixed (fix_start); "
-                                                  "this one leaves it free (results change)")
+                label, evidence = STORAGE_FIXED, ("an unaffected database keeps this storage's start fixed "
+                                                  "(fix_start); this one leaves it free (results change)")
             else:
                 label, evidence = STORAGE_LATER, "start value added after the upgrade; the upgrade never saw it"
             ctx = vs.Context(scenarios=tuple(scenarios.get(alt_id, ())), date=date, comment=comment, invest=False)
-            out.append(vs.Suspect(f"sn:{entity_id}:{alt_id}", STORAGE_KIND, *STORAGE, node, alternative, list_id, "",
+            out.append(vs.Suspect(f"sn:{entity_id}:{alt_id}", STORAGE_KIND, *STORAGE, storage, alternative, list_id, "",
                                   label, evidence, None, ctx, commit, reason=STORAGE_NOTE,
                                   keep_text="keep (the start stays free)", part_b=True))
     return out
@@ -428,7 +434,7 @@ def check_lines(defaults, storage, limit: int | None = CHECK_NAMES) -> list[str]
     for s in storage:
         why = ("an unaffected database fixes its start (fix_start); here it stays free" if s.label == STORAGE_FIXED
                else "start added after the upgrade; it stays free")
-        out.append(f"  node {s.entity} [{s.alternative}] (scenarios: {', '.join(s.context.scenarios) or 'none'}): "
+        out.append(f"  storage {s.entity} [{s.alternative}] (scenarios: {', '.join(s.context.scenarios) or 'none'}): "
                    f"{why}")
     return out
 
