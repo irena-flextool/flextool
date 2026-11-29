@@ -141,7 +141,10 @@ class TestBuildSheetSpecs:
         # Database version 77 added profile_c / profile_p (profile can be a constant or a period map) and constraint_sense_p
         # (constraint.constant can be a period map). The example database carries the schema's type lists, where
         # node.penalty_up / penalty_down also take 2- and 3-dimensional maps: node_s_penalty_up / node_s_penalty_down.
-        assert 55 <= count <= 69, f"Expected 55-69 sheets, got {count}"
+        # Database version 85: the storage class adds storage_c, storage_p, storage_t, storage_s_availability,
+        # storage_node, storage_profile_c, group_storage and storage_constraint_c; node_s_availability, node_profile_c
+        # and node_constraint_c go (69 + 8 - 3 = 74).
+        assert 55 <= count <= 74, f"Expected 55-74 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}
@@ -222,7 +225,7 @@ class TestScalarSiblingNoPeriodicDuplication:
     ) -> None:
         """Every periodic spec flags exactly the params shared with a constant
         sibling over the same entity classes — generically, with at least one
-        real overlap present in the example DB (e.g. node.existing)."""
+        real overlap present in the example DB (e.g. storage.number_of_existing_storages)."""
         const_params: dict[frozenset, set[str]] = {}
         for s in sheet_specs:
             if s.layout == "constant":
@@ -245,11 +248,11 @@ class TestScalarSiblingNoPeriodicDuplication:
             "regression no longer covers the original bug."
         )
 
-    def test_node_existing_is_a_constant_sibling_param(
+    def test_storage_count_is_a_constant_sibling_param(
         self, sheet_specs: list[SheetSpec]
     ) -> None:
-        spec = next(s for s in sheet_specs if s.sheet_name == "node_p")
-        assert "existing" in spec.scalar_params_on_constant_sibling
+        spec = next(s for s in sheet_specs if s.sheet_name == "storage_p")
+        assert "number_of_existing_storages" in spec.scalar_params_on_constant_sibling
 
     def test_no_scalar_only_rows_for_constant_sibling_params(
         self, exported_workbook: openpyxl.Workbook, sheet_specs: list[SheetSpec]

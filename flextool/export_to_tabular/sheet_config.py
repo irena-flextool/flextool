@@ -686,10 +686,11 @@ def build_sheet_specs(
             specs.append(spec)
 
         # Stochastic sheets: one per parameter
-        # Use _s when only one stochastic param, _s_paramname when multiple
+        # Use _s when only one stochastic param (unless sheet_order names its _s_paramname sheet), _s_paramname
+        # when multiple
         n_stoch = len(layout_params["stochastic"])
         for stoch_pname in layout_params["stochastic"]:
-            if n_stoch == 1:
+            if n_stoch == 1 and not _sheet_name_in_order(f"{display_name}_s_{stoch_pname}", sheet_order):
                 sheet_nm = f"{display_name}_s"
             else:
                 sheet_nm = f"{display_name}_s_{stoch_pname}"

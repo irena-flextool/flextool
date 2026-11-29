@@ -53,7 +53,7 @@ VALUES = [
                                                   "p2040": {"t01": 0.5, "t02": 0.55}})),
     ("unit", ("u1",), "efficiency_at_min_load", _period_time({"p2030": {"t01": 0.3, "t02": 0.35}})),
     ("connection", ("c_line",), "efficiency", _period_time({"p2030": {"t01": 0.9, "t02": 0.95}})),
-    ("node", ("n1",), "self_discharge_loss", _period_time({"p2030": {"t01": 0.01, "t02": 0.02}})),
+    ("storage", ("bat",), "self_discharge_loss", _period_time({"p2030": {"t01": 0.01, "t02": 0.02}})),
     ("unit", ("u1",), "invest_max_period", 250.0),
     ("unit", ("u1",), "startup_cost", _period({"p2030": 10.0, "p2040": 12.0})),
     ("node", ("n1",), "penalty_method", "off"),
@@ -71,7 +71,17 @@ VALUES = [
     # v79: the group inertia and non-synchronous limits take time and period + time maps.
     ("group", ("g_inertia",), "inertia_limit", _time({"t01": 200.0, "t02": 800.0})),
     ("group", ("g_inertia",), "non_synchronous_limit", _period_time({"p2030": {"t01": 0.2, "t02": 0.6}})),
+    # v85: a storage of its own class, on node n1.
+    ("storage", ("bat",), "storage_method", "node_is_the_storage"),
+    ("storage", ("bat",), "unit_size_energy", 100.0),
+    ("storage", ("bat",), "number_of_existing_storages", _period({"p2030": 1.0, "p2040": 0.6})),
+    ("storage", ("bat",), "storage_state_start", 0.5),
+    ("storage", ("bat",), "availability", _time({"t01": 0.9, "t02": 0.8})),
+    ("storage", ("bat",), "constraint_state_coeff", Map(["c1"], [2.0], index_name="constraint")),
+    ("storage__profile", ("bat", "p_const"), "profile_method", "upper_limit"),
 ]
+#: v85 links without parameters: (class, byname).
+LINKS = [("storage__node", ("bat", "n1")), ("group__storage", ("g_retire", "bat"))]
 
 
 @pytest.fixture(scope="module")
@@ -84,6 +94,10 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list,
         for cls, byname, _, _ in VALUES:
             if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
                 db.add_entity(entity_class_name=cls, entity_byname=byname)
+        for cls, byname in LINKS:
+            db.add_entity(entity_class_name=cls, entity_byname=byname)
+        db.add_entity_alternative(entity_class_name="storage", entity_byname=("bat",), alternative_name="base",
+                                  active=True)
         for cls, byname, name, value in VALUES:
             v, t = to_database(value)
             db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
@@ -106,6 +120,9 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list,
             result[(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"],
                     p["alternative_name"])] = from_database(p["value"], p["type"])
         markers = [(m["name"], m["value"]) for m in db.get_items("metadata")]
+        result["entities"] = {(e["entity_class_name"], tuple(e["entity_byname"])) for e in db.get_items("entity")}
+        result["active"] = {(a["entity_class_name"], tuple(a["entity_byname"]), a["alternative_name"]): a["active"]
+                            for a in db.get_items("entity_alternative")}
     return result, markers, str(xlsx)
 
 
@@ -179,3 +196,44 @@ def test_restored_markers_keep_one_item_per_name(tmp_path) -> None:
     merged = json.loads(values[rewritten])
     assert merged["rewrites"] == [["ev", "A", "fix_start", "fix_nothing"], ["bat", "B", "fix_end", "fix_nothing"]]
     assert merged["undecided"] == [["n", "C", "fix_start", ["S1", "S2"]]]
+
+
+def test_storage_links_and_activity_survive_workbook_round_trip(round_tripped) -> None:
+    result, _, _ = round_tripped
+    for link in LINKS:
+        assert link in result["entities"], link
+    assert result["active"][("storage", ("bat",), "base")] is True
+
+
+def _sheet_rows(ws) -> list[tuple]:
+    return [row for row in ws.iter_rows(values_only=True) if any(cell is not None for cell in row)]
+
+
+def test_storage_sheets_of_the_workbook(round_tripped) -> None:
+    """The storage has its own sheets: constants, periods, time series, its (period, time) availability, the
+    constraint coefficients by constraint, its profiles, its node and its groups; the node sheets of the storage
+    parameters before v85 (node_profile_c, node_constraint_c, node_s_availability) are gone, and storage_method
+    comes right after the entity existence column (as node_type on node_c)."""
+    import openpyxl
+
+    _, _, xlsx = round_tripped
+    wb = openpyxl.load_workbook(xlsx, read_only=True)
+    try:
+        names = set(wb.sheetnames)
+        for sheet in ("storage_c", "storage_p", "storage_t", "storage_constraint_c", "storage_profile_c",
+                      "storage_node", "group_storage"):
+            assert sheet in names, sheet
+        assert not names & {"node_profile_c", "node_constraint_c", "node_s_availability", "storage_s",
+                            "storage_profile", "storage_constraint"}
+        constant = _sheet_rows(wb["storage_c"])
+        header = next(row for row in constant if "storage_method" in row)
+        node_header = next(row for row in _sheet_rows(wb["node_c"]) if "node_type" in row)
+        assert header.index("storage_method") == node_header.index("node_type") == \
+            header.index("entity existence") + 1
+        coeff = _sheet_rows(wb["storage_constraint_c"])
+        assert any(row[1:3] == ("bat", "c1") and 2 in row[3:] for row in coeff), coeff
+        periodic = _sheet_rows(wb["storage_p"])
+        assert any("number_of_existing_storages" in row for row in periodic)
+        assert not any("constraint_state_coeff" in row for row in periodic)
+    finally:
+        wb.close()

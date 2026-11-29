@@ -2,6 +2,7 @@
 # Ensures roundtrip compatibility with the position-based importer.
 pre_entity_alternative_params:
   node: ["node_type"]
+  storage: ["storage_method"]
 
 # Index names of map parameters whose index is neither a period nor a time step (the v2 export writes them for
 # a map stored with Spine's default index name 'x'; a stored name of its own is kept).  Arrays get
@@ -60,8 +61,8 @@ unpack_map_params:
     source_classes: ["connection__node"]
     params: ["constraint_flow_coeff"]
     index_column: "constraint"
-  node_constraint:
-    source_classes: ["node"]
+  storage_constraint:
+    source_classes: ["storage"]
     params: ["constraint_invested_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
              "constraint_capacity_coeff", "constraint_retired_capacity_coeff",
              "constraint_in_construction_capacity_coeff", "constraint_state_coeff"]
@@ -157,7 +158,11 @@ sheet_order:
   - node_p
   - node_t
   - node_s_inflow
-  - node_s_availability
+  - storage_c
+  - storage_p
+  - storage_t
+  - storage_s_availability
+  - storage_node
   - commodity_c
   - commodity_p
   - commodity_node
@@ -178,7 +183,7 @@ sheet_order:
   - profile_p
   - profile_t
   - profile_s
-  - node_profile_c
+  - storage_profile_c
   - connection_profile_c
   - unit_node_profile_c
   - group_c
@@ -186,6 +191,7 @@ sheet_order:
   - group_connection
   - group_connection_node
   - group_node
+  - group_storage
   - group_unit
   - group_unit_node
   - reserve_connection_node_c
@@ -199,7 +205,7 @@ sheet_order:
   - constraint_sense_p
   - unit_node_constraint_c
   - connection_node_constraint_c
-  - node_constraint_c
+  - storage_constraint_c
   - unit_constraint_c
   - connection_constraint_c
   - connection_node
@@ -225,7 +231,8 @@ navigate_groups:
     color: "D5C2EE"
     rows:
       - [node_c, node_p, node_t, node_s_inflow]
-      - ["", "", "", node_s_availability]
+      - [storage_c, storage_p, storage_t, storage_s_availability]
+      - [storage_node]
       - [commodity_c, commodity_p]
       - [commodity_node]
       - [connection_c, connection_p, connection_t]
@@ -238,7 +245,7 @@ navigate_groups:
     color: "C5E0B4"
     rows:
       - [profile_c, profile_p, profile_t, profile_s]
-      - [node_profile_c]
+      - [storage_profile_c]
       - [connection_profile_c]
       - [unit_node_profile_c]
   - name: "Groups"
@@ -248,6 +255,7 @@ navigate_groups:
       - [group_connection]
       - [group_connection_node]
       - [group_node]
+      - [group_storage]
       - [group_unit]
       - [group_unit_node]
   - name: "Reserves"
@@ -262,7 +270,7 @@ navigate_groups:
       - [constraint_sense_c, constraint_sense_p]
       - [unit_node_constraint_c]
       - [connection_node_constraint_c]
-      - [node_constraint_c]
+      - [storage_constraint_c]
       - [unit_constraint_c]
       - [connection_constraint_c]
 
@@ -317,25 +325,26 @@ data_type_overrides:
 # usable on both _p and _t sheets.
 period_only_params:
   node:
+    - annual_flow
+    - peak_inflow
+  storage:
     - constraint_invested_capacity_coeff
     - constraint_cumulative_pre_built_capacity_coeff
     - constraint_capacity_coeff
     - constraint_retired_capacity_coeff
     - constraint_in_construction_capacity_coeff
     - constraint_state_coeff
-    - annual_flow
     - cumulative_max_capacity
     - cumulative_min_capacity
-    - existing
-    - fixed_cost
-    - invest_cost
+    - number_of_existing_storages
+    - fixed_cost_energy
+    - invest_cost_energy
     - invest_forced
     - invest_max_period
     - invest_min_period
     - lifetime_technical
     - payback_time
     - construction_lead_time
-    - peak_inflow
     - retire_max_period
     - retire_min_period
     - net_salvage_value
