@@ -55,17 +55,31 @@ EXPLICIT_ONLY: frozenset[str] = frozenset({"existing"})
 PROFILE_CLASS = ("storage__profile", "node__profile")
 #: The engine's class of the storages' group memberships (investment, retirement and cumulative limits only).
 GROUP_STORAGE_NODE = "group__storage_node"
+#: The engine's class ``(storage, node)`` of the node that holds each storage's state: the outputs report that
+#: node's state, capacity and costs under the storage's name (``process_outputs.out_storage``).
+STORAGE_STATE_NODE = "storage__state_node"
+#: The engine's class ``(storage, entity)`` of the internal parts of a built-in storage (its state node, connection
+#: or units, reserved names): the outputs hide them from the node, unit and connection tables.  None for
+#: ``node_is_the_storage``, whose node is the user's own.
+STORAGE_INTERNAL_ENTITY = "storage__internal_entity"
 
 
 @dataclass(frozen=True)
 class StorageView:
     """The storages of one scenario as the engine sees them.
 
-    ``node_of``: ``{storage: node}`` of the ``node_is_the_storage`` storages (their state is on that node)."""
+    ``node_of``: ``{storage: node}`` of the ``node_is_the_storage`` storages (their state is on that node).
+    ``internal_of``: ``{storage: its internal entities}`` of the built-in storages (none yet)."""
     node_of: Mapping[str, str] = field(default_factory=dict)
+    internal_of: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     def storage_nodes(self) -> set[str]:
         return set(self.node_of.values())
+
+    def state_node_of(self) -> dict[str, str]:
+        """``{storage: the node that holds its state}`` (:data:`STORAGE_STATE_NODE`): for ``node_is_the_storage``
+        its node."""
+        return dict(self.node_of)
 
 
 def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, str]], methods: Mapping[str, str],

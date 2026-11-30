@@ -309,11 +309,13 @@ class SpineDbReader:
         The node gets ``node_type`` storage and, under its node names (:data:`~._storage_view.NODE_PARAMETERS`), the
         storage's parameter definitions (their defaults; :data:`~._storage_view.EXPLICIT_ONLY` without one) and value
         rows; ``storage__profile`` becomes the class ``node__profile`` and ``group__storage`` the class
-        ``group__storage_node``.  The view is kept as :attr:`storage_view`.  A database without the class (no
+        ``group__storage_node``; each storage's state node is the class ``storage__state_node`` and its internal
+        entities ``storage__internal_entity`` (read by the outputs).  The view is kept as :attr:`storage_view`.  A database without the class (no
         storages) gets an empty view.
         """
         from flextool.engine.input._storage_view import (
-            EXPLICIT_ONLY, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS, StorageView, build_storage_view,
+            EXPLICIT_ONLY, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS, STORAGE_INTERNAL_ENTITY,
+            STORAGE_STATE_NODE, StorageView, build_storage_view,
         )
 
         sid = self._class_name_to_id.get("storage")
@@ -426,6 +428,21 @@ class SpineDbReader:
                         if eid in eid_map]
                 if rows:
                     self._param_rows[(cid, npdef_id)] = rows
+        # The state node and the internal entities of each storage, for the outputs (classes of their own).
+        for cls, dims, pairs in (
+                (STORAGE_STATE_NODE, ["storage", "node"], sorted(view.state_node_of().items())),
+                (STORAGE_INTERNAL_ENTITY, ["storage", "entity"],
+                 [(name, e) for name, parts in sorted(view.internal_of.items()) for e in parts])):
+            cid = next_id("class")
+            self._class_name_to_id[cls] = cid
+            self._class_id_to_name[cid] = cls
+            self._class_dim_names[cid] = dims
+            ents = []
+            for elements in pairs:
+                new_eid = next_id("entity")
+                ents.append((new_eid, "__".join(elements), list(elements)))
+                self._entity_by_id[new_eid] = (cid, "__".join(elements))
+            self._entities_by_class[cid] = ents
 
     #: The unit__inputNode parameters a hidden ``startup_only`` arc keeps (read through :meth:`startup_arcs` and
     #: ``params._direct.p_startup_energy_from_source``).

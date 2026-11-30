@@ -1378,6 +1378,29 @@ def nodeState(source: "InputSource") -> pl.DataFrame:
               .collect())
 
 
+def storage_state_node(source: "InputSource") -> pl.DataFrame:
+    """The node that holds each storage's state (the storage view's ``storage__state_node``), for the outputs:
+    they report the node's state, capacity and costs under the storage's name.  Schema: ``[storage, n]``."""
+    return _storage_pairs(source, "storage__state_node", "node", "n")
+
+
+def storage_internal_entity(source: "InputSource") -> pl.DataFrame:
+    """The internal entities of the built-in storages (the storage view's ``storage__internal_entity``), which the
+    outputs hide from the node, unit and connection tables.  Schema: ``[storage, e]``."""
+    return _storage_pairs(source, "storage__internal_entity", "entity", "e")
+
+
+def _storage_pairs(source: "InputSource", cls: str, dim: str, axis: str) -> pl.DataFrame:
+    """``[storage, <axis>]`` of the two-dimensional class *cls* (its second dimension *dim*), as text."""
+    df = _try_entities(source, cls)
+    if df is None:
+        return _empty({"storage": pl.Utf8, axis: pl.Utf8})
+    return (df.lazy()
+              .select(pl.col("storage").cast(pl.Utf8), pl.col(dim).cast(pl.Utf8).alias(axis))
+              .sort("storage", axis)
+              .collect())
+
+
 def storage_bind_filter(source: "InputSource", method: str) -> pl.DataFrame:
     """Filter ``node`` set by ``storage_binding_method``."""
     df = _try_param(source, "node", "storage_binding_method")
@@ -2054,6 +2077,8 @@ def commodity__tier_cum(source: "InputSource") -> pl.DataFrame:
 SIMPLE_PROJECTIONS: dict[str, callable] = {
     "nodeBalance": nodeBalance,
     "nodeState": nodeState,
+    "storage_state_node": storage_state_node,
+    "storage_internal_entity": storage_internal_entity,
     "process_unit": process_unit,
     "process_min_load_eff": process_min_load_eff,
     "process_online": process_online,
@@ -2146,6 +2171,8 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 
 # Set projections whose empty result means "no member" (field set to None), not "keep the seed".
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
+    # Complete reads of the storage view's classes (outputs only): no row means no storage.
+    "storage_state_node", "storage_internal_entity",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",
     "process_sink_nonSync",

@@ -191,6 +191,9 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     # ─── Storage ──────────────────────────────────────────────────────
     "nodeState": ("solve_data", "nodeState.csv", {"n": "node"}),
     "nodeStateBlock": ("solve_data", "nodeStateBlock.csv", {"n": "node"}),
+    # The storage view's classes (outputs only).
+    "storage_state_node": ("input", "storage__state_node.csv", {"storage": "storage", "n": "node"}),
+    "storage_internal_entity": ("input", "storage__internal_entity.csv", {"storage": "storage", "e": "entity"}),
     # ─── Variable cost ────────────────────────────────────────────────
     "p_pssdt_varCost": ("solve_data", "pdtProcess__source__sink__dt_varCost.csv",
                          {"p": "process", "d": "period", "t": "time",

@@ -487,6 +487,11 @@ class FlexData:
     nodeState: pl.DataFrame | None = None
     nodeState_dt: pl.DataFrame | None = None
     nodeState_first_dt: pl.DataFrame | None = None
+    # The storage view's storages, for the outputs only (the LP reads the node vocabulary): the node holding each
+    # storage's state, and the internal entities of the built-in storages (hidden from the node / unit /
+    # connection tables).  Text columns.
+    storage_state_node: pl.DataFrame | None = None       # (storage, n)
+    storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
     storage_bind_within_timeblock: pl.DataFrame | None = None
     storage_bind_forward_only: pl.DataFrame | None = None    # set: (n,)
     storage_bind_within_solve: pl.DataFrame | None = None    # set: (n,)
