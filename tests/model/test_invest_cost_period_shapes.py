@@ -132,13 +132,13 @@ def control_invest(tmp_path_factory) -> set[tuple[str, str]]:
 
 @pytest.mark.parametrize("values", [
     pytest.param([["unit", "coal_plant", "invest_cost", 1000.0],
-                  ["node", "battery", "invest_cost", _pmap({d: 500.0 for d in PERIODS})]],
+                  ["storage", "battery", "invest_cost_energy", _pmap({d: 500.0 for d in PERIODS})]],
                  id="scalar_unit_plus_period_map_node"),
     pytest.param([["unit", "coal_plant", "invest_cost", _pmap({d: 1000.0 for d in PERIODS})],
                   ["unit", "wind_plant", "invest_cost", 900.0]],
                  id="period_map_and_scalar_within_unit_class"),
     pytest.param([["unit", "coal_plant", "invest_cost", _pmap({d: 1000.0 for d in PERIODS}, "x")],
-                  ["node", "battery", "invest_cost", _pmap({d: 500.0 for d in PERIODS})]],
+                  ["storage", "battery", "invest_cost_energy", _pmap({d: 500.0 for d in PERIODS})]],
                  id="x_map_unit_plus_period_map_node"),
 ])
 def test_mixed_invest_cost_shapes_solve(tmp_path_factory, control_invest, values):
@@ -207,7 +207,7 @@ def test_period_map_restricted_to_solve_invest_periods(tmp_path_factory):
     baseline = _per_solve_invest(_solve(tmp_path_factory, "tests.json", _overlay([], base=MULTI)))
     maps = [
         ["unit", "wind_plant", "invest_cost", _pmap({d: 1000.0 for d in PERIODS})],
-        ["node", "battery", "invest_cost", _pmap({d: 200.0 for d in PERIODS})],
+        ["storage", "battery", "invest_cost_energy", _pmap({d: 200.0 for d in PERIODS})],
         ["connection", "battery_inverter", "invest_cost", _pmap({d: 0.0 for d in PERIODS})],
     ]
     mapped = _per_solve_invest(_solve(tmp_path_factory, "tests.json", _overlay(maps, base=MULTI)))
@@ -229,7 +229,7 @@ def _stoch_store(cost_map: dict[str, float]):
         lps = _lp_snapshot()
         data = lps._patch_stoch_invest_storage(data)
         for pv in data["parameter_values"]:
-            if pv[0] == "node" and pv[1] == "store" and pv[2] == "invest_cost":
+            if pv[0] == "storage" and pv[1] == "store" and pv[2] == "invest_cost_energy":
                 pv[3] = lps._pack(lps._pmap(cost_map))
         data["scenarios"].append(["custom", False, ""])
         for row in [r for r in data["scenario_alternatives"] if r[0] == "stoch_invest_storage"]:

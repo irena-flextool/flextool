@@ -13,7 +13,9 @@ from pathlib import Path
 import spinedb_api as api
 
 from flextool.input_derivation._validators import warn_node_connections
+from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import storage_rows
 from tests.engine._unit_db import PLANT_CHAIN, make_db, run
 
 
@@ -60,7 +62,7 @@ def _warnings(tmp_path: Path, schema_db_url: str, entities: list, values: list =
         api.filters.scenario_filter.scenario_filter_from_dict(
             db, api.filters.scenario_filter.scenario_filter_config("s"))
         with capture_coded() as got:
-            warn_node_connections(db)
+            warn_node_connections(StorageViewMapping(db))  # the storages as the run reads them (input_derivation)
     return [(call.code, name, call.details.get(name, "")) for call in got.calls for name in call.names]
 
 
@@ -97,12 +99,13 @@ def test_no_inflow_method_ignores_the_inflow(tmp_path, schema_db_url) -> None:
 def test_commodity_and_storage_nodes(tmp_path, schema_db_url) -> None:
     """(d) A commodity node has no balance: silent, empty or one-sided.  (e) A storage node is exempt from the
     one-sided check (its state is the other side), but an empty storage node is named."""
+    store, bare_store = (storage_rows(n, unit_size_energy=1000.0) for n in ("store", "bare_store"))
     entities = [["node", "coal"], ["node", "bare_coal"], ["node", "store"], ["node", "bare_store"],
                 ["unit", "charger"], ["unit__outputNode", ["charger", "store"]],
-                ["unit__inputNode", ["charger", "coal"]]]
+                ["unit__inputNode", ["charger", "coal"]], *store[0], *bare_store[0]]
     lines = _warnings(tmp_path, schema_db_url, entities, [
         ["node", "coal", "node_type", "commodity"], ["node", "bare_coal", "node_type", "commodity"],
-        ["node", "store", "node_type", "storage"], ["node", "bare_store", "node_type", "storage"]])
+        *store[1], *bare_store[1]])
     assert lines == [EMPTY(n="bare_store")]
 
 

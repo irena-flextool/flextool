@@ -20,7 +20,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import b64, make_db, utf8
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import b64, b64_auto, make_db, utf8
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURE = json.loads((REPO / "tests" / "fixtures" / "tests.json").read_text())
@@ -100,13 +101,12 @@ def test_availability_derates_firm_capacity_B(tmp_path_factory) -> None:
 # ─── C, dual input: storage-backed units ─────────────────────────────────
 
 
+_BAT_STORAGE = storage_rows("bat", unit_size_energy=100.0, number_of_existing_storages=1.0, pack=b64_auto,
+                            described=True, storage_start_end_method="fix_start", storage_state_start=0.0,
+                            storage_binding_method="bind_within_timeblock")
 BAT_ENTITIES = [["node", "bat", None], ["unit", "bat_out", None], ["unit__inputNode", ["bat_out", "bat"], None],
-                ["unit__outputNode", ["bat_out", "west"], None]]
-BAT_VALUES = [["node", "bat", "node_type", st("storage")], ["node", "bat", "existing", sc(100.0)],
-              ["node", "bat", "storage_start_end_method", st("fix_start")],
-              ["node", "bat", "storage_state_start", sc(0.0)],
-              ["node", "bat", "penalty_method", st("off")],
-              ["node", "bat", "storage_binding_method", st("bind_within_timeblock")],
+                ["unit__outputNode", ["bat_out", "west"], None], *_BAT_STORAGE[0]]
+BAT_VALUES = [*_BAT_STORAGE[1], ["node", "bat", "penalty_method", st("off")],
               ["unit", "bat_out", "existing", sc(200.0)], ["unit", "bat_out", "efficiency", sc(1.0)]]
 
 

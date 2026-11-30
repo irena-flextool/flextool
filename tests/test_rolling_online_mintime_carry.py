@@ -429,7 +429,7 @@ def nested_coarse_run(tmp_path_factory):
               v("solve", "storage_fullYear_6h", "rolling_solve_jump", 24.0),
               v("solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 24.0),
               v("solve", "dispatch_fullYear_roll", "rolling_solve_jump", 12.0),
-              v("node", "battery", "storage_nested_fix_method", "fix_nothing"),
+              v("storage", "battery", "storage_nested_fix_method", "fix_nothing"),
               v("unit", "coal_plant", "startup_method", "linear"),
               v("unit", "coal_plant", "min_load", 0.4),
               v("unit", "coal_plant", "min_uptime", 8.0),

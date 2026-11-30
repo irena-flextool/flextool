@@ -83,6 +83,7 @@ def _build(json_path: Path, work: Path) -> str:
 def _check(url: str, scenario: str) -> str:
     from flextool.input_derivation import _validators as v
     from flextool.spinedb_backend import SpineDBBackend
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     with api.DatabaseMapping(url) as db:
         db.fetch_all("entity")
@@ -91,6 +92,7 @@ def _check(url: str, scenario: str) -> str:
         whole = v.database_time_facts(db)
         api.filters.scenario_filter.scenario_filter_from_dict(
             db, api.filters.scenario_filter.scenario_filter_config(scenario))
+        db = StorageViewMapping(db)  # the storages as input_derivation.run reads them
         backend = SpineDBBackend.__new__(SpineDBBackend)
         backend._db = db
         backend._api = api

@@ -13,7 +13,9 @@ import pytest
 from spinedb_api import DatabaseMapping, to_database
 
 from flextool.input_derivation._validators import node_units_of_measure, validate_units_of_measure
+from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import storage_rows
 
 
 
@@ -38,7 +40,7 @@ def _warnings(url: str, caplog) -> list[str]:
     """The coded warnings of ``validate_units_of_measure``: ``<code> <name>: <details>`` per case."""
     logger = logging.getLogger("test_units_of_measure_validators")
     with capture_coded() as got, DatabaseMapping(url) as db:
-        validate_units_of_measure(db, logger)
+        validate_units_of_measure(StorageViewMapping(db), logger)  # the storages as the run reads them
     return [f"{call.code} {name}: {call.details.get(name, '')}" for call in got.calls for name in call.names]
 
 
@@ -204,6 +206,8 @@ def test_group_capacity_limit_counts_storage_nodes_only(tmp_path, schema_db_url,
     assert not any(w.startswith("W-0107") for w in found), found
     caplog.clear()
     (tmp_path / "storage").mkdir()
-    found = _uom(tmp_path / "storage", schema_db_url, caplog, entities,
-                 WATER + limit + [("node", ("water",), "node_type", "storage")])
+    s_entities, s_values = storage_rows("water", unit_size_energy=1000.0)
+    found = _uom(tmp_path / "storage", schema_db_url, caplog,
+                 entities + [(cls, tuple(name) if isinstance(name, list) else (name,)) for cls, name in s_entities],
+                 WATER + limit + [(cls, (name,), param, value) for cls, name, param, value in s_values])
     assert len(found) == 1 and found[0].startswith("W-0107 cap: ") and "water (m3)" in found[0], found

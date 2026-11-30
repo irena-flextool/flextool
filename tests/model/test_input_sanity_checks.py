@@ -18,7 +18,8 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import PLANT_CHAIN, b64, b64_auto, make_db, run
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 PREFIX = "Input values out of range:\n  "
@@ -41,7 +42,10 @@ def _validate(url: str, scenario: str) -> None:
     from flextool.input_derivation._validators import validate_basic_sanity
     from flextool.spinedb_backend import SpineDBBackend
 
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+
     with SpineDBBackend(url, scenario) as backend:
+        backend._db = StorageViewMapping(backend._db)  # the storages as the run reads them (input_derivation)
         validate_basic_sanity(backend)
 
 
@@ -226,10 +230,18 @@ def test_negative_existing_in_a_period_map_names_the_period(tmp_path_factory) ->
     assert got.detail("W-0223", "coal_plant") == "existing = -50 (alternative 'b170_anti_map', at p2020)"
 
 
+#: A storage on ``west`` (the node's storage existing is the storage's count, read through the storage view).
+_WEST_STORAGE = storage_rows("west", unit_size_energy=1.0, pack=b64_auto)
+
+
+def _west_storage(count: float) -> list:
+    return [*_WEST_STORAGE[1], ["storage", "west", "number_of_existing_storages", _f(count)]]
+
+
 def test_negative_existing_of_a_node_warns(tmp_path_factory) -> None:
     with capture_coded() as got:
-        _validate(*make_db(tmp_path_factory, alt="b170_node_neg", base_chain=PLANT_CHAIN,
-                           values=[["node", "west", "existing", _f(-10.0)]]))
+        _validate(*make_db(tmp_path_factory, alt="b170_node_neg", base_chain=PLANT_CHAIN, entities=_WEST_STORAGE[0],
+                           values=_west_storage(-10.0)))
     assert got.names("W-0223", cls="node") == ["west"]
     assert got.detail("W-0223", "west") == "existing = -10 (alternative 'b170_node_neg')"
 
@@ -245,7 +257,7 @@ def test_negative_existing_of_a_connection_warns(tmp_path_factory) -> None:
 def test_zero_existing_is_silent(tmp_path_factory) -> None:
     with capture_coded() as got:
         _validate(*make_db(tmp_path_factory, alt="b170_ex0", base_chain=PLANT_CHAIN, values=[
-            ["unit", "coal_plant", "existing", _f(0.0)], ["node", "west", "existing", _f(0.0)]]))
+            ["unit", "coal_plant", "existing", _f(0.0)], *_west_storage(0.0)], entities=_WEST_STORAGE[0]))
     assert "W-0223" not in got.codes()
 
 

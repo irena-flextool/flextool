@@ -622,7 +622,7 @@ _SWEEP_SCENARIOS = {
     "coal_min_load_wind": (["init", "west", "coal", "coal_min_load", "wind"], []),
     "network_coal_wind_reserve": (["init", "west", "coal", "wind", "network", "reserve"], []),
     "network_lossless": (["init", "west", "coal", "wind", "network", "reserve"], _LOSSLESS_NETWORK),
-    "wind_battery": (["init", "west", "wind", "battery"], [["node", "battery", "self_discharge_loss", _float(0.0)]]),
+    "wind_battery": (["init", "west", "wind", "battery"], [["storage", "battery", "self_discharge_loss", _float(0.0)]]),
     "coal_chp": (["init", "west", "coal_chp", "heat"], []),
 }
 

@@ -108,9 +108,9 @@ FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
 # min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3.
 CHAIN_B = ["init", "west", "coal", "wind", "network", "coal_min_load", "reserve", "battery"]
 SERIES_B = [
-    ("node", "battery", "availability", tm(0.9, 0.7), 0.8),
-    ("node", "battery", "self_discharge_loss", tm(0.01, 0.03), 0.02),
-    ("node", "battery", "storage_state_reference_value", tm(0.5, 0.7), 0.7),
+    ("storage", "battery", "availability", tm(0.9, 0.7), 0.8),
+    ("storage", "battery", "self_discharge_loss", tm(0.01, 0.03), 0.02),
+    ("storage", "battery", "storage_state_reference_value", tm(0.5, 0.7), 0.7),
     ("reserve__upDown__group", ["primary", "up", "electricity"], "reservation", tm(10.0, 30.0), 20.0),
     ("unit", "coal_plant", "efficiency_at_min_load", tm(0.3, 0.36), 1.0 / ((1 / 0.3 + 1 / 0.36) / 2)),
     ("connection", "west_east", "availability", tm(0.9, 0.7), 0.8),

@@ -2,7 +2,7 @@
 (#78).
 
 ``docs/how_to/stochastics.md``: "The tool recognizes a stochastic timeseries from the dimensions of the data" — a three-level
-map ``branch → analysis_time → time``.  For the parameters whose schema allows it (``node.availability``,
+map ``branch → analysis_time → time``.  For the parameters whose schema allows it (``storage.availability``,
 ``node.penalty_up`` / ``penalty_down``, ``unit.availability`` / ``efficiency`` / ``min_load``, the unit arcs'
 ``other_operational_cost``, ``reserve__upDown__group.reservation``):
 
@@ -30,7 +30,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import b64, is_realization, make_db, utf8
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import b64, b64_auto, is_realization, make_db, utf8
 from tests.model.test_balance_penalty_shapes import (
     BRANCH_PERIODS,
     BRANCHES,
@@ -53,6 +54,11 @@ COAL_OUT = ["coal_plant", "demand_node"]
 GAS_IN = ["gas_plant", "gas_market"]
 STOCH_UNIT = [["group__unit", ["add_stochastics", "coal_plant"], None]]
 STOCH_NODE = [["group__node", ["add_stochastics", "demand_node"], None]]
+#: The second entity of the storage availability: a storage on an isolated node (a balance node's availability
+#: is a storage parameter since data version 85).
+AVAIL_PROBE = storage_rows("avail_probe", unit_size_energy=1.0, number_of_existing_storages=1.0, pack=b64_auto,
+                           described=True)
+AVAIL_PROBE_ENTITIES = [["node", "avail_probe", None], *AVAIL_PROBE[0]]
 ROLLING_SEPARATE_DISPATCH_JSON = STOCHASTICS_JSON.parent / "rolling_separate_dispatch.json"
 
 
@@ -170,7 +176,7 @@ SINGLE_FIELDS = {
                              "solve_data/pdtProcess_source", ["process", "source"], "other_operational_cost", True),
     "p_pdt_varCost_sink": (["p", "sink"], tuple(COAL_OUT), None, 10.0, None,
                            "solve_data/pdtProcess_sink", ["process", "sink"], "other_operational_cost", True),
-    "p_node_availability": (["n"], ("hydro_reservoir",), ("demand_node",), 1.0, 0.5,
+    "p_node_availability": (["n"], ("hydro_reservoir",), ("avail_probe",), 1.0, 0.5,
                             "solve_data/pdtNode", ["node"], "availability", False),
     "p_penalty_up": (["n"], ("demand_node",), ("downriver",), 10000.0, 7000.0,
                      "solve_data/pdtNode", ["node"], "penalty_up", False),
@@ -188,8 +194,8 @@ def _single_values(labelled: bool, at: dict, timesteps: list[str]) -> list:
              ["unit__inputNode", COAL_IN, "other_operational_cost", r3(10.0)],
              ["unit__inputNode", GAS_IN, "other_operational_cost", _ptmap(5.0, timesteps)],
              ["unit__outputNode", COAL_OUT, "other_operational_cost", r3(10.0)],
-             ["node", "hydro_reservoir", "availability", r3(1.0)],
-             ["node", "demand_node", "availability", _ptmap(0.5, timesteps)],
+             ["storage", "hydro_reservoir", "availability", r3(1.0)],
+             *AVAIL_PROBE[1], ["storage", "avail_probe", "availability", _ptmap(0.5, timesteps)],
              ["node", "demand_node", "penalty_up", r3(10000.0)],
              ["node", "downriver", "penalty_up", _ptmap(7000.0, timesteps)]]
             + _reserve_values(r3(100.0), _ptmap(50.0, timesteps)))
@@ -197,7 +203,7 @@ def _single_values(labelled: bool, at: dict, timesteps: list[str]) -> list:
 
 def _single(tmp_path_factory, labelled: bool) -> dict:
     return _run(tmp_path_factory, SINGLE, _single_values(labelled, AT_SINGLE, T48),
-                STOCH_UNIT + STOCH_NODE + _reserve_entities(second=True))
+                STOCH_UNIT + STOCH_NODE + _reserve_entities(second=True) + AVAIL_PROBE_ENTITIES)
 
 
 def _assert_branch_values(cells: dict, ent: tuple, mult: float, periods=BRANCH_PERIODS) -> None:
