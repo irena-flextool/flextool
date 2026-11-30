@@ -21,6 +21,7 @@ from spinedb_api import from_database, to_database
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head as m
+from flextool.update_flextool.db_migration.v82 import _v82_superseded_texts
 from flextool.update_flextool import frozen as fz
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
@@ -105,7 +106,8 @@ def _migrate(url_or_path) -> str:
     return out.getvalue()
 
 
-def test_current_database_rows_are_repaired_in_their_own_list(schema_db_url: str, tmp_path: Path) -> None:
+def test_current_database_rows_are_repaired_in_their_own_list(schema_db_url: str, tmp_path: Path,
+                                                              monkeypatch) -> None:
     path = _copy_schema_db(schema_db_url, tmp_path)
     with open_database_mapping("sqlite:///" + str(path)) as db:
         db.add_entity(entity_class_name="node", name="n1")
@@ -121,9 +123,14 @@ def test_current_database_rows_are_repaired_in_their_own_list(schema_db_url: str
     _sql(path, "UPDATE parameter_value SET value = ? WHERE type = 'list_value_ref'", (b'"commodity"',))
     node_type = _def_id(path, "node", "node_type")
     # R2: the probe reads the text payloads without a ValueError.  It parses the default of every definition named in
-    # the superseded texts whose description is not the old text, so this definition must stay one of them.
-    assert ("unit", "lifetime_method") in m._head_superseded_texts()
-    assert not m._head_defaults_stale_ro(path)
+    # the superseded texts whose description is not the old text, so this definition must be one of them.  The
+    # current release (85) supersedes no text, and the probe then reads nothing: the superseded texts are those of
+    # the 4.7.0 release here (v82's, whose unit.lifetime_method text a database at 85 does not hold), for the probe
+    # alone.
+    with monkeypatch.context() as patch:
+        patch.setattr(m, "_head_superseded_texts", _v82_superseded_texts)
+        assert ("unit", "lifetime_method") in m._head_superseded_texts()
+        assert not m._head_defaults_stale_ro(path)
     assert list_defaults_repairable_ro(path)
 
     expected = _dump(path)

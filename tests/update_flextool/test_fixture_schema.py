@@ -184,16 +184,18 @@ def test_entity_of_a_fixture_only_class_raises() -> None:
 
 
 def test_value_outside_the_schema_value_list_raises() -> None:
-    data = _fixture(entities=[["node", "n1", None]],
-                    parameter_values=[["node", "n1", "storage_binding_method", _pack("bind_sideways", "str"),
+    """A value of a list-valued definition (``storage.storage_binding_method``, on ``node`` before data version 85)
+    outside its list."""
+    data = _fixture(entities=[["storage", "n1", None]],
+                    parameter_values=[["storage", "n1", "storage_binding_method", _pack("bind_sideways", "str"),
                                        "base"]])
     with pytest.raises(FixtureSchemaError, match="'bind_sideways': not in the value list"):
         sync_schema_sections(data, "packed")
 
 
 def test_value_in_the_schema_value_list_passes() -> None:
-    data = _fixture(entities=[["node", "n1", None]],
-                    parameter_values=[["node", "n1", "storage_binding_method", _pack("bind_forward_only", "str"),
+    data = _fixture(entities=[["storage", "n1", None]],
+                    parameter_values=[["storage", "n1", "storage_binding_method", _pack("bind_forward_only", "str"),
                                        "base"]])
     sync_schema_sections(data, "packed")
 
@@ -219,8 +221,8 @@ def test_data_sections_are_kept_byte_for_byte_and_in_order() -> None:
 
 
 def test_decoded_format_sync() -> None:
-    data = {"entities": [["node", "n1", None]], "alternatives": [["Base", ""]],
-            "parameter_values": [["node", "n1", "storage_binding_method", ['"bind_forward_only"', "str"], "Base"]]}
+    data = {"entities": [["storage", "n1", None]], "alternatives": [["Base", ""]],
+            "parameter_values": [["storage", "n1", "storage_binding_method", ['"bind_forward_only"', "str"], "Base"]]}
     data.update(schema_sections("decoded"))
     data["parameter_definitions"] = [r for r in data["parameter_definitions"] if r[:2] != ["node", "inflow"]]
     assert section_diffs(data, "decoded") == ["parameter_definitions: node/inflow: missing"]

@@ -10,7 +10,9 @@ Every database is built from a JSON template (the bundled v25 template, or the v
 migrated up to the version before the step; its definition default is then set to the old member and the database is
 migrated to the current version (the default reads the new member, which is in the list), and once more (nothing to
 migrate, nothing changes).  The v25 step is checked in one open mapping, as the migration runs it (a later update of
-the definition succeeds), and from a v24 database (the v2 template) through the whole chain.
+the definition succeeds), and from a v24 database (the v2 template) through the whole chain.  At the current version
+a node storage definition is a ``storage`` one (v85 moves it with its default): it is read there
+(``tests.db_utils.name_at_v85``).
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import v01_v25 as m
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
-from tests.db_utils import json_to_db
+from tests.db_utils import json_to_db, name_at_v85
 
 SEED = Path(__file__).resolve().parent / "data" / "v75_seed_stoch_two_period.json"
 V25_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v25.json")
@@ -86,10 +88,11 @@ def test_old_member_default_reads_the_new_member(tmp_path_factory, step, cls, na
     _set_default(url, cls, name, old)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
+    now = name_at_v85((cls, name))
     with DatabaseMapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
-        assert _default(db, cls, name) == new
-        assert new in _members(db, cls, name) and old not in _members(db, cls, name)
+        assert _default(db, *now) == new
+        assert new in _members(db, *now) and old not in _members(db, *now)
     after = _snapshot(url)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
@@ -127,7 +130,8 @@ def test_v25_renamed_storage_binding_default_through_the_whole_chain(tmp_path_fa
     _set_default(url, "node", "storage_binding_method", "bind_within_timeblock")
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
+    now = name_at_v85(("node", "storage_binding_method"))
     with DatabaseMapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
-        assert _default(db, "node", "storage_binding_method") == "bind_within_timeblock"
-        assert "bind_within_timeblock" in _members(db, "node", "storage_binding_method")
+        assert _default(db, *now) == "bind_within_timeblock"
+        assert "bind_within_timeblock" in _members(db, *now)

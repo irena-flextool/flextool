@@ -1,8 +1,11 @@
 """Data version 83, part 4 (item 278): descriptions replaced by text alone and the unused ``solver`` value list
 deleted (plan §3, §7 V4).
 
-Databases: the v82 schema (``v82_schema_db_url``: the bundled v25 template migrated to 82) and the current schema
-(``schema_db_url``, at 83), copied into ``tmp_path``.  Expected values: the texts of ``spinedb_schema.json`` (the
+Databases: the v82 schema (``v82_schema_db_url``: the bundled v25 template migrated to 82) and the v84 schema
+(``v84_schema_db_url``, the same migrated to 84), copied into ``tmp_path``.  A refresh of old texts in a database
+that already passed 83 is, since 85, the 4.7.0 refresh of a database stamped 84 (``head._refresh_v84_release``,
+before step 85): those tests start at 84 and migrate to the current version, where ``node.availability`` is
+``storage.availability`` (``tests.db_utils.name_at_v85``).  Expected values: the texts of ``spinedb_schema.json`` (the
 shipped schema the plan names as the target), and two texts written out here from the plan: the ``group.co2_method``
 member list with ``none`` in place of ``no_method`` (the member name since the list rename), and the
 ``virtual_unitsize`` sentence naming the ``startup_method`` members that commit whole units (owner decision D5).
@@ -18,6 +21,7 @@ from spinedb_api import DatabaseMapping, to_database
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner
 
+from tests.db_utils import name_at_v85
 from tests.update_flextool.test_v83_schema_batch import (
     _assert_second_refresh_commits_nothing, _copy, _definition, _migrate, _path, _raw, _shipped_texts, _values)
 
@@ -93,11 +97,11 @@ def test_co2_method_text_whatever_the_default(v82_schema_db_url: str, tmp_path: 
         assert pdef["parsed_value"] == (None if default == "null" else default)
 
 
-def test_old_texts_at_83_are_refreshed_once(schema_db_url: str, tmp_path: Path, monkeypatch) -> None:
-    """A database at 83 with old part-4 texts (``node.availability``; ``unit.virtual_unitsize``) is not current;
-    one open replaces both (the values are unchanged), and a second open is current, takes no lock and commits
-    nothing."""
-    url = _copy(schema_db_url, tmp_path)
+def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Path, monkeypatch) -> None:
+    """A database stamped 84 with old part-4 texts (``node.availability``; ``unit.virtual_unitsize``) is not
+    current; one open replaces both (the values are unchanged; the node one is ``storage.availability`` at the
+    current version), and a second open is current, takes no lock and commits nothing."""
+    url = _copy(v84_schema_db_url, tmp_path)
     with DatabaseMapping(url) as db:
         for (cls, name), text in ((("node", "availability"), OLD_NODE_AVAILABILITY),
                                   (("unit", "virtual_unitsize"), OLD_UNIT_SIZE)):
@@ -105,12 +109,14 @@ def test_old_texts_at_83_are_refreshed_once(schema_db_url: str, tmp_path: Path, 
         db.commit_session("old texts")
         values_before = _values(db)
     path = _path(url)
-    assert head._head_defaults_stale_ro(path)
+    # head._head_defaults_stale_ro is about the superseded texts of the current release (none at 85): at 84 the walk
+    # to the current version runs whatever the texts, so the precondition is the one it fed.
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     shipped = _shipped_texts()
     with DatabaseMapping(url) as db:
-        assert _definition(db, "node", "availability")["description"] == shipped[("node", "availability")]
+        moved = name_at_v85(("node", "availability"))
+        assert _definition(db, *moved)["description"] == shipped[moved]
         assert _definition(db, "unit", "virtual_unitsize")["description"] == NEW_UNIT_SIZE
     assert not head._head_defaults_stale_ro(path)
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
@@ -180,14 +186,16 @@ def test_release_text_edited_by_the_user_is_kept(v82_schema_db_url: str, tmp_pat
         assert _definition(db, "unit", "minimum_time_method")["description"] == edited
 
 
-def test_release_text_at_83_is_refreshed(schema_db_url: str, tmp_path: Path) -> None:
-    """A database at 83 holding an old release text (``unit.minimum_time_method``; ``connection.reactance`` with no
-    description) is not current; one open writes the shipped texts and it is current."""
-    url = _copy(schema_db_url, tmp_path)
+def test_release_text_at_83_is_refreshed(v84_schema_db_url: str, tmp_path: Path) -> None:
+    """A database stamped 84 holding an old release text (``unit.minimum_time_method``; ``connection.reactance``
+    with no description) is not current; one open writes the shipped texts and it is current."""
+    url = _copy(v84_schema_db_url, tmp_path)
     _write_texts(url, {("unit", "minimum_time_method"): RELEASE_OLD_TEXTS[("unit", "minimum_time_method")][0],
                        ("connection", "reactance"): ""})
     path = _path(url)
-    assert head._head_defaults_stale_ro(path)
+    # At 84 the precondition head._head_defaults_stale_ro fed (none at 85: the current release has no superseded
+    # texts): the database is not left as it is.
+    assert runner._current_version_ro(path, None) is None
     _migrate(url)
     shipped = _shipped_texts()
     with DatabaseMapping(url) as db:

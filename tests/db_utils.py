@@ -70,14 +70,29 @@ def names_before_v85() -> dict[tuple[str, str], tuple[str, str]]:
             if version == 85}
 
 
-def as_node_storage_data(data: dict) -> dict:
+def name_at_v85(key: tuple[str, str]) -> tuple[str, str]:
+    """The ``(class, name)`` at data version 85 of the definition *key* (its name before 85): the ``storage`` /
+    ``storage__profile`` one where v85 moved it (:func:`names_before_v85`), else *key*."""
+    return {old: new for new, old in names_before_v85().items()}.get(key, key)
+
+
+def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
+    """*text* of the definition *key* (its name before v85) as the v85 step writes it when it moves the definition to
+    ``storage`` (``v85._moved_text``: "the node's storage capacity" is "the storage capacity"); other texts as they
+    are.  The shipped text of a moved definition is the moved one."""
+    from flextool.update_flextool.db_migration.v85 import _moved_text
+
+    return _moved_text(text) if key in set(names_before_v85().values()) else text
+
+
+def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     """The fixture data *data* (data version 85, the JSON import form) in the vocabulary before data version 85, for
     the tests of earlier migration steps that stamp a fixture with an older version: each ``node_is_the_storage``
     storage becomes its node again (``node_type`` storage where the storage is active, its parameters back on the
     node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
     ``existing``), ``storage__profile`` becomes ``node__profile`` and ``group__storage`` becomes ``group__node``;
     the storage classes, ``storage_method`` and its list go.  The v85 migration turns the result back into *data*
-    (the size in the count form).  A new dict; *data* is not changed."""
+    (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data* is not changed."""
     import copy
 
     data = copy.deepcopy(data)
@@ -145,6 +160,10 @@ def as_node_storage_data(data: dict) -> dict:
     for node, alts in sorted(storage_alts.items()):
         values += [["node", node, "node_type", storage_type, alt] for alt in alts]
     data["parameter_values"] = values
+    if version is not None:
+        for row in data["parameter_definitions"]:
+            if row[:2] == ["model", "version"]:
+                row[2] = [base64.b64encode(json.dumps(float(version)).encode()).decode("ascii"), "float"]
     return data
 
 

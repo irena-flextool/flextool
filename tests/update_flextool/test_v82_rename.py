@@ -15,13 +15,20 @@ of 1 and a default of its own, 0.25, on ``inflation_offset_operations``.  Throug
 
 A database migrated to 81 by a development build (a superseded shipped ``payback_time`` description, a v81
 definition missing) reaches the same state.  Each part, the whole step and the refresh of a database at 82 commit
-nothing on a rerun; a version reset to 80 or 55 migrates to the same state.  An old definition that is back beside
+nothing on a rerun; a version reset to 80 or 55 migrates to the same state.  The step is checked where it ends,
+``up_to=82``: from 85 the node storage definitions are ``storage`` ones, and the shipped schema is read under their
+node names (``tests.db_utils.name_at_v85``, a moved text as v85 writes it).  An old definition that is back beside
 the new one (the user added a new name, a template was re-applied, old-named data was imported) gives its values to
 the new name where it has none, the ones it has are kept and printed, and the old definition goes.
+
+The refresh of superseded development texts ("a database at 82 with an earlier build's text gets the current one")
+is, since 85, the 4.7.0 refresh of a database stamped 84 before step 85 (``head._refresh_v84_release``): those tests
+start from the seed at 84 and migrate it to the current version.
 """
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -30,8 +37,10 @@ from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
-from flextool.update_flextool.db_migration import head, v81, v82
+from flextool.update_flextool.db_migration import head, runner, v81, v82
 from flextool.update_flextool.db_migration import migrate_database
+
+from tests.db_utils import as_v85_writes, name_at_v85
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
@@ -109,9 +118,14 @@ def renamed(tmp_path_factory) -> dict:
         db.commit_session("v80 discount settings")
     migrate_database(url, up_to=81)
     before = _state(url)
-    migrate_database(url)
-    clean = _seed(tmp_path_factory, "v82_clean", FLEXTOOL_DB_VERSION)
-    return {"url": url, "before": before, "after": _state(url), "clean": _state(clean)}
+    migrate_database(url, up_to=82)
+    clean = _seed(tmp_path_factory, "v82_clean", 82)
+    # The same database migrated on to the current version: the head refresh reruns on that one.
+    current = Path(url.removeprefix("sqlite:///")).with_name("current.sqlite")
+    shutil.copy2(url.removeprefix("sqlite:///"), current)
+    current_url = f"sqlite:///{current.as_posix()}"
+    migrate_database(current_url)
+    return {"url": url, "before": before, "after": _state(url), "clean": _state(clean), "current": current_url}
 
 
 def test_values_keep_their_bytes_under_the_new_names(renamed) -> None:
@@ -138,9 +152,11 @@ def test_definitions_keep_their_defaults_and_get_the_shipped_fields(renamed) -> 
 
 
 def test_descriptions_are_the_shipped_ones(renamed) -> None:
+    """At 82 each text is the v82 one; the shipped text is that text as v85 writes it where v85 moved the definition
+    to ``storage``."""
     after, shipped = renamed["after"]["defs"], _shipped()
     for key, text in v82._v82_texts().items():
-        assert after[key][0] == shipped[key] == text, key
+        assert after[key][0] == text and shipped[name_at_v85(key)] == as_v85_writes(key, text), key
     assert "discount_offset_investment - 1" in after[("unit", "discount_rate")][0]
     assert "social_discount_rate" in after[("node", "payback_time")][0]
 
@@ -175,7 +191,7 @@ def test_development_v81_database_reaches_the_same_state(tmp_path_factory, renam
         db.remove_item("parameter_definition",
                        db.get_item("parameter_definition", entity_class_name="node", name="build_year")["id"])
         db.commit_session("a development v81 database")
-    migrate_database(url)
+    migrate_database(url, up_to=82)
     assert _state(url) == renamed["after"]
 
 
@@ -201,9 +217,15 @@ def _no_commit(db, step, monkeypatch) -> None:
                                   "_v82_automatic_replacement_marker", "_migrate_v82_schema_batch",
                                   "_refresh_head_schema"])
 def test_rerun_commits_nothing(renamed, part, monkeypatch) -> None:
-    with DatabaseMapping(renamed["url"]) as db:
+    """The v82 parts rerun on the database at 82; the head refresh, which is about the current version, on the same
+    database migrated on to it."""
+    url = renamed["current" if part == "_refresh_head_schema" else "url"]
+    before = _state(url)
+    with DatabaseMapping(url) as db:
         _no_commit(db, getattr(head if part == "_refresh_head_schema" else v82, part), monkeypatch)
-    assert _state(renamed["url"]) == renamed["after"]
+    assert _state(url) == before
+    if part != "_refresh_head_schema":
+        assert before == renamed["after"]
 
 
 def _discount_part(state: dict) -> dict:
@@ -216,16 +238,16 @@ def _discount_part(state: dict) -> dict:
 @pytest.mark.parametrize("version", [80, 55])
 def test_version_reset_migrates_to_the_same_state(tmp_path_factory, renamed, version) -> None:
     """A run killed after the step committed, before the version was written, reruns from an earlier version.  From
-    80 (v81 and v82 again) the database ends as it was.  From 55, v56's default fixes find only the new names (a
+    80 (v81 and v82 again) the database ends as it was at 82.  From 55, v56's default fixes find only the new names (a
     silent no-op on them) and v82 finds no old name: the discount parameters end as they were (v56 and later steps
     rerun on the rest of the schema rewrite some defaults of their own, which is not v82's)."""
     url = _seed(tmp_path_factory, f"v82_reset_{version}", 80)
     with DatabaseMapping(url) as db:
         _plant(db)
         db.commit_session("v80 discount settings")
-    migrate_database(url)
+    migrate_database(url, up_to=82)
     _set_version(url, version)
-    migrate_database(url)
+    migrate_database(url, up_to=82)
     if version == 80:
         assert _state(url) == renamed["after"]
     else:
@@ -250,7 +272,7 @@ def test_old_definition_back_beside_the_new_one(tmp_path_factory, capsys, monkey
         db.commit_session("the new name added at 81")
         before = _values(db)
     capsys.readouterr()
-    migrate_database(url)
+    migrate_database(url, up_to=82)
     printed = capsys.readouterr().out
     assert ("v82: model social_discount_rate already had a value where inflation_rate had one; kept the "
             "social_discount_rate value, the inflation_rate value was not moved to social_discount_rate:\n"
@@ -276,34 +298,50 @@ def test_empty_old_definition_back_at_82_is_removed(tmp_path_factory, renamed) -
     with DatabaseMapping(url) as db:
         _plant(db)
         db.commit_session("v80 discount settings")
-    migrate_database(url)
+    migrate_database(url, up_to=82)
     with DatabaseMapping(url) as db:
         db.add_parameter_definition(entity_class_name="model", name="inflation_offset_investment",
                                     parameter_type_list=("float",))
         db.commit_session("an old definition re-added")
     _set_version(url, 81)
-    migrate_database(url)
+    migrate_database(url, up_to=82)
     assert _state(url) == renamed["after"]
 
 
+def _not_current(path: Path) -> None:
+    """The precondition of a refresh test on a database stamped 84: the database is not left as it is.  At the
+    current version that came from :func:`head._head_defaults_stale_ro` (the superseded texts of the current
+    release, none at 85); at 84 the walk to the current version runs, with :func:`head._refresh_v84_release`, so
+    :func:`runner._current_version_ro`, which the staleness probe fed, is ``None``."""
+    assert runner._current_version_ro(path, None) is None
+
+
+def _payback_texts(db) -> dict[str, str]:
+    """``{class: payback_time description}`` at the current version (node's on ``storage`` from 85)."""
+    return {cls: db.get_item("parameter_definition", entity_class_name=c, name=n)["description"]
+            for cls in ("unit", "connection", "node") for c, n in [name_at_v85((cls, "payback_time"))]}
+
+
 def test_head_refresh_writes_the_v82_text_for_a_superseded_pair(tmp_path_factory) -> None:
-    """A database at the current version whose ``payback_time`` still has the description a development build of
-    v82 shipped gets the v82 description (at 83 by text alone, :func:`db_migration.head._head_superseded_texts`)."""
-    url = _seed(tmp_path_factory, "v82_head_superseded", FLEXTOOL_DB_VERSION)
+    """A database stamped 84 whose ``payback_time`` still has the description a development build of v82 shipped gets
+    the v82 description (by text alone) on its way to the current version, where it is not stale."""
+    url = _seed(tmp_path_factory, "v82_head_superseded", 84)
     with DatabaseMapping(url) as db:
         for cls in ("unit", "connection", "node"):
             pdef = db.get_item("parameter_definition", entity_class_name=cls, name="payback_time")
             db.update_parameter_definition(id=pdef["id"], description=v82._v82_superseded()[(cls, "payback_time")][1])
         db.commit_session("a superseded payback_time text")
     path = Path(url.removeprefix("sqlite:///"))
-    assert head._head_defaults_stale_ro(path)
+    _not_current(path)
     migrate_database(url)
     with DatabaseMapping(url) as db:
-        for cls in ("unit", "connection", "node"):
-            text = db.get_item("parameter_definition", entity_class_name=cls, name="payback_time")["description"]
-            assert text == v82._v82_texts()[(cls, "payback_time")] == _shipped()[(cls, "payback_time")]
-            assert "inflation_rate" not in text
+        texts = _payback_texts(db)
+    for cls, text in texts.items():
+        key = (cls, "payback_time")
+        assert text == as_v85_writes(key, v82._v82_texts()[key]) == _shipped()[name_at_v85(key)]
+        assert "inflation_rate" not in text
     assert not head._head_defaults_stale_ro(path)
+    assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
 
 
 #: The ``discount_offset_operations`` description an earlier development build of v82 shipped (no 0-1 range).
@@ -315,16 +353,18 @@ _DEV_V82_OPERATIONS_TEXT = (
 
 @pytest.mark.parametrize("edited", [False, True])
 def test_head_refresh_replaces_the_superseded_operations_offset_text(tmp_path_factory, edited) -> None:
-    """A database at 82 with the discount_offset_operations description of an earlier development build (and the
-    shipped default 0.5) gets the current one, which gives the 0-1 range; a description the user edited is kept."""
-    url = _seed(tmp_path_factory, f"v82_ops_text_{edited}", FLEXTOOL_DB_VERSION)
+    """A database stamped 84 with the discount_offset_operations description of an earlier development build (and
+    the shipped default 0.5) gets the current one, which gives the 0-1 range; a description the user edited is kept.
+    At the current version it is not stale."""
+    url = _seed(tmp_path_factory, f"v82_ops_text_{edited}", 84)
     old = _DEV_V82_OPERATIONS_TEXT + (" My note." if edited else "")
     with DatabaseMapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="model", name="discount_offset_operations")
         db.update_parameter_definition(id=pdef["id"], description=old)
         db.commit_session("the operations offset text of a development build")
     path = Path(url.removeprefix("sqlite:///"))
-    assert head._head_defaults_stale_ro(path) is not edited
+    # Edited or not, a database at 84 is migrated (the edited text is told apart by the refresh, below).
+    _not_current(path)
     migrate_database(url)
     with DatabaseMapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="model", name="discount_offset_operations")
@@ -343,11 +383,11 @@ _REPLACEMENT_TEXTS = ("lifetime_method", "lifetime_technical", "invest_cost", "a
 
 @pytest.mark.parametrize("edited", [False, True])
 def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> None:
-    """A database at 82 made by a development build before v82 described the replacement of reinvest_automatic
-    capacity: its descriptions of these definitions are the v81 ones (payback_time the shipped v82 one), with the
-    shipped defaults.  It gets the current ones; a description the user edited (here unit.lifetime_method) is
-    kept."""
-    url = _seed(tmp_path_factory, f"v82_replacement_texts_{edited}", FLEXTOOL_DB_VERSION)
+    """A database made by a development build before v82 described the replacement of reinvest_automatic capacity,
+    stamped 84: its descriptions of these definitions are the v81 ones (payback_time the shipped v82 one), with the
+    shipped defaults.  It gets the current ones (a node one as v85 writes it on ``storage``); a description the user
+    edited (here unit.lifetime_method) is kept.  At the current version it is not stale."""
+    url = _seed(tmp_path_factory, f"v82_replacement_texts_{edited}", 84)
     old = {key: pair[1] for key, pair in v82._v82_superseded().items() if key[1] in _REPLACEMENT_TEXTS}
     assert len(old) == 3 * len(_REPLACEMENT_TEXTS)
     defaults = {key: pair[0] for key, pair in v82._v82_superseded().items() if key in old}
@@ -361,13 +401,15 @@ def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> 
                                            **fields)
         db.commit_session("a development build's texts and the shipped defaults")
     path = Path(url.removeprefix("sqlite:///"))
-    assert head._head_defaults_stale_ro(path)
+    _not_current(path)
     migrate_database(url)
     with DatabaseMapping(url) as db:
         for (cls, name), text in old.items():
-            got = db.get_item("parameter_definition", entity_class_name=cls, name=name)["description"]
+            now_cls, now_name = name_at_v85((cls, name))
+            got = db.get_item("parameter_definition", entity_class_name=now_cls, name=now_name)["description"]
             if edited and (cls, name) == ("unit", "lifetime_method"):
                 assert got == text + " My note."
             else:
-                assert got == v82._v82_texts()[(cls, name)] == _shipped()[(cls, name)] != text
+                assert (got == as_v85_writes((cls, name), v82._v82_texts()[(cls, name)])
+                        == _shipped()[(now_cls, now_name)] != as_v85_writes((cls, name), text))
     assert not head._head_defaults_stale_ro(path)

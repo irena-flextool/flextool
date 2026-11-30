@@ -32,9 +32,15 @@ briefly un-wiring the value_list constraint on
 the v55 value_list (which is what would otherwise exist after the full
 chain) does not contain them.  The v54 test file documents the same
 trick; we mirror its shape.
+
+The fixture (``tests/fixtures/stochastics.json``) is at data version 85, where ``storage_binding_method`` is a
+``storage`` definition: the tests load it in the node vocabulary before 85 (``db_utils.as_node_storage_data``),
+stamped 84, the last version with the node definition.  Like the v56 fixture before it, it is past 55, so the
+``up_to=54`` / ``up_to=55`` calls change nothing (see the note above the tests).
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -53,7 +59,7 @@ _TESTS_ROOT = Path(__file__).resolve().parent.parent
 if str(_TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(_TESTS_ROOT))
 
-from db_utils import json_to_db  # noqa: E402
+from db_utils import as_node_storage_data, json_to_db  # noqa: E402
 
 from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
@@ -102,6 +108,15 @@ _PASS_THROUGH_CASES: tuple[tuple[str, str], ...] = (
 # ---------------------------------------------------------------------
 
 
+def _fixture_db(db_path: Path) -> str:
+    """:data:`_BASE_FIXTURE` in the node vocabulary before data version 85, stamped 84 (module docstring), as a
+    database at *db_path*; returns its URL."""
+    data = as_node_storage_data(json.loads(_BASE_FIXTURE.read_text(encoding="utf-8")), version=84)
+    json_path = db_path.with_suffix(".json")
+    json_path.write_text(json.dumps(data), encoding="utf-8")
+    return json_to_db(json_path, db_path)
+
+
 def _stage_v54_db_with_planted_rows(
     db_path: Path,
     *,
@@ -122,7 +137,7 @@ def _stage_v54_db_with_planted_rows(
     either.  (v53 already wired the list; subsequent phases keep it
     wired.)  This mirrors the v54 test pattern.
     """
-    url = json_to_db(_BASE_FIXTURE, db_path)
+    url = _fixture_db(db_path)
     migrate_database(url, up_to=54)
 
     # Un-wire the value_list so we can plant legacy names.  v53 wired
@@ -359,7 +374,7 @@ def test_v55_no_rows_path(tmp_path: Path) -> None:
     must migrate cleanly: only the value_list refresh fires; the
     data-rewrite loop is a no-op and must not raise.
     """
-    url = json_to_db(_BASE_FIXTURE, tmp_path / "v55_no_rows.sqlite")
+    url = _fixture_db(tmp_path / "v55_no_rows.sqlite")
     migrate_database(url, up_to=54)
 
     # Sanity: there really are no rows at this point.  The
