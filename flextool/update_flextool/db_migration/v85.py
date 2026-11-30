@@ -2,7 +2,7 @@
 a storage of the same name with ``storage_method`` ``node_is_the_storage``, linked to its node by ``storage__node``;
 the storage parameters move from ``node`` to ``storage``, ``node__profile`` becomes ``storage__profile`` and
 ``existing`` / ``virtual_unitsize`` become ``unit_size_energy`` / ``number_of_existing_storages``, checked per
-scenario.  The step :func:`_migrate_v85_schema_batch` is run by ``db_migration``."""
+scenario.  The connection and group ``transfer_method`` value ``exact`` becomes ``exclusive_mip``.  The step :func:`_migrate_v85_schema_batch` is run by ``db_migration``."""
 from __future__ import annotations
 
 import json
@@ -563,6 +563,64 @@ def _v85_node_cleanup(db) -> None:
         db.remove_item("entity_class", klass["id"])
 
 
+#: ``{value list: (class, parameter)}`` of the lists whose member ``exact`` becomes ``exclusive_mip``.
+V85_TRANSFER_LISTS: dict[str, tuple[str, str]] = {"transfer_methods": ("connection", "transfer_method"),
+                                                   "transfer_methods_group": ("group", "transfer_method")}
+V85_TRANSFER_RENAME: dict[str, str] = {"exact": "exclusive_mip"}
+
+
+#: ``{(class, parameter): ((old text, new text), ...)}``: the parts of the shipped descriptions that name ``exact``.
+V85_TRANSFER_TEXTS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("connection", "transfer_method"): (
+        ("variable_cost_only, exact, unidirectional", "variable_cost_only, exclusive_mip, unidirectional"),
+        ("'regular'/'exact'/'variable_cost_only'", "'regular'/'exclusive_mip'/'variable_cost_only'"),
+        ("two-variable variants;", "two-variable variants (exclusive_mip: never both directions in one step, an "
+                                   "integer variable per step);")),
+    ("group", "transfer_method"): (("regular, exact, variable_cost_only", "regular, exclusive_mip, variable_cost_only"),),
+    ("solve", "reduce_unit_detail_method"): (("and exact connections behave as regular",
+                                              "and exclusive_mip connections behave as regular"),),
+}
+
+
+def _v85_transfer_texts(db) -> None:
+    """The descriptions of :data:`V85_TRANSFER_TEXTS` with ``exclusive_mip`` for ``exact`` (each part replaced where
+    the description has it, so an edited description keeps its other text).  Idempotent."""
+    for (cls, name), parts in V85_TRANSFER_TEXTS.items():
+        pdef = _pdef_or_none(db, cls, name)
+        if pdef is None:
+            continue
+        text = pdef["description"] or ""
+        new = text
+        for old, replacement in parts:
+            if old in new and replacement not in new:
+                new = new.replace(old, replacement)
+        if new != text:
+            db.update_parameter_definition(id=pdef["id"], description=new)
+
+
+def _v85_transfer_method_rename(db) -> None:
+    """The connection and group ``transfer_method`` member ``exact`` becomes ``exclusive_mip``, the name the built-in
+    storages' ``charge_discharge_method`` uses: the authored values first (while the old member exists), then the
+    list member in place (by id), the list defaults detached and re-attached around it.  Idempotent."""
+    old, new = next(iter(V85_TRANSFER_RENAME.items()))
+    new_raw, new_type = to_database(new)
+    for list_name, (cls, name) in V85_TRANSFER_LISTS.items():
+        if not db.get_item("parameter_value_list", name=list_name):
+            continue
+        for pv in list(db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)):
+            if pv["parsed_value"] == old:
+                db.update_item("parameter_value", id=pv["id"], value=new_raw, type=new_type)
+        members = {lv["parsed_value"]: lv for lv in db.find_list_values(parameter_value_list_name=list_name)}
+        if old not in members:
+            continue
+        if new in members:
+            db.remove_item("list_value", members[old]["id"])
+            continue
+        pending = _detach_list_defaults(db, list_name, V85_TRANSFER_RENAME)
+        db.update_item("list_value", id=members[old]["id"], value=new_raw, type=new_type)
+        _attach_list_defaults(db, pending)
+
+
 def _migrate_v85_schema_batch(db) -> None:
     """All schema changes of database version 85 (v84 -> v85), in one step committed at the end; each part is
     idempotent: the classes and definitions, the storages with their values and profiles, the node cleanup."""
@@ -573,4 +631,7 @@ def _migrate_v85_schema_batch(db) -> None:
     _v85_definitions(db)
     _v85_storages(db, rerun=rerun)
     _v85_node_cleanup(db)
-    _commit_step(db, "v85: storages get their own class (storage, storage__node, storage__profile, group__storage)")
+    _v85_transfer_method_rename(db)
+    _v85_transfer_texts(db)
+    _commit_step(db, "v85: storages get their own class (storage, storage__node, storage__profile, group__storage); "
+                     "transfer_method exact is exclusive_mip")

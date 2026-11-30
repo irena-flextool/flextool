@@ -142,7 +142,7 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 
 **`reduce_unit_detail_method`.** Each value leaves out the parts marked:
 
-| value | integer online, `exact` | ramps | min limits | online variables |
+| value | integer online, `exclusive_mip` | ramps | min limits | online variables |
 |---|---|---|---|---|
 | `none` (default) | | | | |
 | `integers` | continuous | | | those without a use left out |
@@ -155,7 +155,7 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 What each value removes:
 
 - `none` removes nothing.
-- `integers` removes: whole units online (they become continuous) and the `exact` connection method (those connections become *regular*).
+- `integers` removes: whole units online (they become continuous) and the `exclusive_mip` connection method (those connections become *regular*).
 - `integers_ramps` removes: what `integers` removes, and the ramp limits and ramp costs.
 - `integers_min_limits` removes: what `integers` removes, and min load, the `capacity_min_coeff` floors and the minimum up and down times. A `min_load_efficiency` unit more efficient at min load than at full load runs at its full-load efficiency.
 - `integers_ramps_min_limits` removes: what `integers` removes, the ramp limits and ramp costs, and the min limits.
@@ -170,7 +170,7 @@ The parts in detail:
 - **Integer units online.** Units and connections with `startup_method` *integer* or *integer_fix_in_uc* get continuous units online.
 
     The rows stay the same, so units online, start-ups and shut-downs can be fractional. A connection with
-    `transfer_method` *exact* behaves as *regular*: both directions keep their own flow and losses, only the binary
+    `transfer_method` *exclusive_mip* behaves as *regular*: both directions keep their own flow and losses, only the binary
     that blocks simultaneous flow in both directions goes. Without other integer variables the solve is an LP: node
     and reserve prices are LP duals, and `solver_mip_gap` no longer applies.
 
@@ -282,7 +282,7 @@ towards full load uses less fuel at part load than with its curve, a unit that i
 more; at full output the fuel is the same. CO2 limits read that fuel.
 
 **Across solves.** Every roll of a rolling solve uses the solve's levels. A nested solve uses its own levels, not
-its parent's. A Benders decomposition can split connections whose reserves, online variables or `exact` method
+its parent's. A Benders decomposition can split connections whose reserves, online variables or `exclusive_mip` method
 the solve leaves out.
 
 **Realization and continuing solves.** A realization solve (the dispatch of a stochastic solve's realized branch)

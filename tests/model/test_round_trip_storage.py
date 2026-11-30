@@ -414,7 +414,7 @@ TWINS = {
                         dict(energy=100.0, flow=22.5, storage_state_start=0.0)),
     "r1_exclusive": (_base(**R1_BASE), dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
                                             charge_discharge_method="exclusive_mip"),
-                     dict(energy=100.0, flow=22.5, transfer="exact", storage_state_start=0.0)),
+                     dict(energy=100.0, flow=22.5, transfer="exclusive_mip", storage_state_start=0.0)),
     "r2_charge_only": (_base(1, [10.0], peak=False),
                        dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
                             storage_state_start=1.0, charge_discharge_method="charge_only"),
@@ -437,7 +437,7 @@ TWINS = {
     "r2_exclusive": (_base(1, [10.0], peak=False),
                      dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
                           storage_state_start=1.0, charge_discharge_method="exclusive_mip"),
-                     dict(energy=100.0, flow=22.5, transfer="exact", storage_state_start=1.0)),
+                     dict(energy=100.0, flow=22.5, transfer="exclusive_mip", storage_state_start=1.0)),
     "r2_discharge_only": (_base(1, [10.0], peak=False),
                           dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
                                storage_state_start=1.0, charge_discharge_method="discharge_only"),
@@ -690,3 +690,44 @@ def test_a_tied_life_extension_extends_energy_and_flow_together(tmp_path_factory
     assert energy and set(energy) == set(flow)
     for key, value in energy.items():
         assert flow[key] == pytest.approx(value, abs=1e-9), key
+
+
+# ── R8: the signed-flow shortcut ─────────────────────────────────────────────────────────────────────────────────
+#
+# R1 with round_trip_efficiency 1 and no variable cost: the internal connection is one signed flow
+# (no_losses_no_variable_cost; |v| <= F, no combined-limit row, no binary).  t1: charge 22.5 (cheap 22.5); t2:
+# discharge 22.5, peak 80 - 22.5 = 57.5.  Cost 22.5 * 10 + 57.5 * 100 = 5975.  With other_operational_cost 2 the
+# storage keeps its two flows (the cost is paid on the discharge: 5975 + 45).
+
+
+def _net(step) -> list[float]:
+    flows = _flows(step)
+    fwd = flows.get(("S|flow", "elec", "S|state"), [0.0, 0.0])
+    back = flows.get(("S|flow", "S|state", "elec"), [0.0, 0.0])
+    return [a - b for a, b in zip(fwd[:2], back[:2])]
+
+
+def _one_var(step) -> bool:
+    frame = step.flex_data.process_source_sink_2way_1var
+    return frame is not None and "S|flow" in set(utf8(frame)["p"].to_list())
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("method", METHODS)
+def test_r8_a_loss_free_storage_without_variable_cost_has_one_signed_flow(tmp_path_factory, method) -> None:
+    step = _r1(tmp_path_factory, f"r8_{method}", round_trip_efficiency=1.0, charge_discharge_method=method)
+    assert _one_var(step)
+    combined = step.flex_data.storage_combined_limit
+    assert combined is None or combined.height == 0
+    assert _net(step) == pytest.approx([22.5, -22.5], abs=1e-6)
+    assert _flows(step)[("peak", "peak", "elec")][:2] == pytest.approx([0.0, 57.5], abs=1e-6)
+    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")) / 6225.0
+    assert _obj(step) == pytest.approx(k * 5975.0, rel=1e-9)
+
+
+@pytest.mark.solver
+def test_r8_a_variable_cost_keeps_two_flows(tmp_path_factory) -> None:
+    step = _r1(tmp_path_factory, "r8_cost", round_trip_efficiency=1.0, other_operational_cost=2.0)
+    assert not _one_var(step)
+    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")) / 6225.0
+    assert _obj(step) == pytest.approx(k * (5975.0 + 45.0), rel=1e-9)

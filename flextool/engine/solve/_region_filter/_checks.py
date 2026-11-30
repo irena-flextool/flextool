@@ -259,7 +259,7 @@ def _validate_feature_groups_in_one_region(
 def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
                                        region_master: pl.DataFrame,
                                        in_master: "frozenset[str] | set[str]" = frozenset()) -> None:
-    """Raise when a connection severed by the split has online variables, the exact transfer method or reserve.
+    """Raise when a connection severed by the split has online variables, the exclusive_mip transfer method or reserve.
 
     A severed connection is replaced by half-flows (other processes) in the regions, so its own rows are gone:
     its online status and direction switch would be free columns without flow rows, and its reserve (limited by
@@ -282,7 +282,7 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
             "of the line in one region, or take the nodes out of the dc_power_flow_with_angles group.")
     checks = (("a startup_method (online variables)",
                [getattr(data, "process_online_linear", None), getattr(data, "process_online_integer", None)]),
-              ("the exact transfer method", [getattr(data, "process_exact", None)]),
+              ("the exclusive_mip transfer method", [getattr(data, "process_exact", None)]),
               ("reserve", [getattr(data, "process_reserve_upDown_node_active", None)]))
     problems = []
     for what, frames in checks:
@@ -293,7 +293,7 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     if problems:
         raise FlexToolConfigError(
             "Benders decomposition: connection(s), or unit(s) with one input and one output, between regions (or "
-            "between a region and the master) cannot have online variables, the exact transfer method or reserve, "
+            "between a region and the master) cannot have online variables, the exclusive_mip transfer method or reserve, "
             "because the split replaces them with half-flows in each region: " + "; ".join(problems) + ".  Remove "
             "these from the connections or units, put both of their nodes in one region, or leave them out of the "
             "solve (reduce_system_detail_method "
@@ -366,7 +366,7 @@ def _warn_integer_region(region: str, rdata: FlexData) -> None:
                                 if f is not None and f.height > 0 for p in f.get_column("p").to_list()})
     if names:
         msg = (f"Benders: region {region} has integer variables (startup_method integer or integer_fix_in_uc, "
-               f"or exact transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
+               f"or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
                "subproblem, which are not valid for a mixed-integer subproblem; the decomposition may stop at a "
                "wrong solution. Set reduce_unit_detail_method = integers (or a level that contains it) on the solve "
                "to solve the regions as LPs, or use startup_method linear or linear_fix_in_uc and a non-exact "

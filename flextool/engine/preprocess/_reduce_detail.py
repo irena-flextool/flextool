@@ -801,7 +801,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "online": "online variables and start-up costs left out for {}",
     "integer_online": "integer units online made continuous for {}",
     "online_unused": "online variables left out (nothing in this solve uses them) for {}",
-    "exact": "exact connections behave as regular for {}",
+    "exact": "exclusive_mip connections behave as regular for {}",
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",

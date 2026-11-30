@@ -575,7 +575,7 @@ class TestGroupTransferMethodOverride:
                 ("connection__node__node", ("c12", "n1", "n2")),
             ],
             parameter_values=[
-                ("connection", "c12", "transfer_method", "exact"),
+                ("connection", "c12", "transfer_method", "exclusive_mip"),
                 ("group", "g", "transfer_method", "use_connection_transfer_methods"),
             ],
         )
@@ -794,7 +794,7 @@ class TestMethodsMapping:
 
     def test_all_dc_pf_relevant_mappings_exist(self) -> None:
         """All ct_methods that DC PF might use must have valid mappings."""
-        for ct in ["no_losses_no_variable_cost", "regular", "exact", "variable_cost_only"]:
+        for ct in ["no_losses_no_variable_cost", "regular", "exclusive_mip", "variable_cost_only"]:
             key = (ct, "no_startup", "fork_no")
             assert key in METHODS_MAPPING, f"Missing mapping for {key}"
 

@@ -31,7 +31,7 @@ pytestmark = pytest.mark.solver
 
 CHAIN = ["init", "west", "coal", "heat", "coal_chp", "coal_min_updowntime", "network"]
 ENTITIES = [["connection", "en_exact", None], ["connection__node__node", ["en_exact", "east", "north"], None]]
-SHAPES = [["connection", "en_exact", "transfer_method", b64("exact", "str")],
+SHAPES = [["connection", "en_exact", "transfer_method", b64("exclusive_mip", "str")],
           ["connection", "en_exact", "existing", b64(50.0, "float")],
           ["connection", "west_north", "transfer_method", b64("unidirectional", "str")],
           ["connection", "east_north", "transfer_method", b64("no_losses_no_variable_cost", "str")]]

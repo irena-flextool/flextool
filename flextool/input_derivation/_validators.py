@@ -973,7 +973,7 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
             if (n1 in nodes) == (n2 in nodes):
                 continue
             run_warnings.warn("W-0104", (conn, g), details={
-                (conn, g): "a DC power-flow line" if conn in dc_pf else "use transfer_method exact"})
+                (conn, g): "a DC power-flow line" if conn in dc_pf else "use transfer_method exclusive_mip"})
 
 
 def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:

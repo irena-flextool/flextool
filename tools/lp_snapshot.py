@@ -1831,21 +1831,21 @@ def _patch_conn_exact(data: dict) -> dict:
     """exact ll (efficiency 0.9) with a 50 MW surplus at lw and costly spill: it must not dissipate the
     surplus by flowing both ways at once."""
     return _overlay(data, name="conn_exact", base=_LL, values=[
-        ["connection", "ll", "transfer_method", "exact"], ["connection", "ll", "efficiency", 0.9],
+        ["connection", "ll", "transfer_method", "exclusive_mip"], ["connection", "ll", "efficiency", 0.9],
         ["node", "lw", "inflow", 50.0], ["node", "le", "inflow", 0.0]])
 
 
 def _patch_conn_exact_flow(data: dict) -> dict:
     """exact west_east in the plain network: the normal case."""
     return _overlay(data, name="conn_exact_flow", base=_NET,
-                    values=[["connection", "west_east", "transfer_method", "exact"]])
+                    values=[["connection", "west_east", "transfer_method", "exclusive_mip"]])
 
 
 def _patch_conn_exact_invest(data: dict) -> dict:
     """exact ll without existing capacity, investment allowed: the invested capacity flows both ways (one
     direction per step)."""
     return _overlay(data, name="conn_exact_invest", base=_LL, values=[
-        ["connection", "ll", "transfer_method", "exact"], ["connection", "ll", "efficiency", 0.95],
+        ["connection", "ll", "transfer_method", "exclusive_mip"], ["connection", "ll", "efficiency", 0.95],
         ["connection", "ll", "existing", 0.0], ["connection", "ll", "invest_method", "invest_no_limit"],
         ["connection", "ll", "invest_cost", 1.0], ["connection", "ll", "lifetime_technical", 20.0],
         ["connection", "ll", "discount_rate", 0.05],
@@ -1978,7 +1978,7 @@ def _patch_conn_reserve_exact(data: dict) -> dict:
     e1, v1 = _ll_reserve("ru", "up", "timeseries_only", [], reservation=50.0)
     e2, v2 = _ll_reserve("rd", "down", "timeseries_only", [], reservation=50.0)
     return _overlay(data, name="conn_reserve_exact", base=_LL, values=v1 + v2 + [
-        ["connection", "ll", "transfer_method", "exact"]], entities=_GW + e1 + e2)
+        ["connection", "ll", "transfer_method", "exclusive_mip"]], entities=_GW + e1 + e2)
 
 
 def _patch_conn_online_1var_mip(data: dict) -> dict:
@@ -2003,7 +2003,7 @@ def _patch_conn_group_override_uni(data: dict) -> dict:
 
 def _patch_conn_group_override_exact(data: dict) -> dict:
     """group transfer_method = exact over west, east: west_east gets the direction switch."""
-    return _group_override(data, "conn_group_override_exact", "exact")
+    return _group_override(data, "conn_group_override_exact", "exclusive_mip")
 
 
 def _patch_online_bin_lin(data: dict) -> dict:

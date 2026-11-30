@@ -1,4 +1,4 @@
-"""The ``exact`` transfer method: a connection flows in one direction per time step.
+"""The ``exclusive_mip`` transfer method (``exact`` before data version 85): a connection flows in one direction per time step.
 
 docs/how_to/basics.md: "*Exact* method does not allow flow in both directions at the same time, but it requires a binary
 variable".  The engine mapped ``exact`` to an online integer that capped both arcs (v_flow ≤ cap·v_online_integer)
@@ -54,7 +54,7 @@ def test_exact_no_simultaneous_flow(tmp_path_factory) -> None:
     line sends the 50 MW to le, where 45 MW is spilled (objective 3942 M, the ratio 45 / 7.78 of the spill).
     Before: the exact line behaved like the regular one."""
     regular = _solve(tmp_path_factory, "ex_reg", _dissipate("regular"))
-    exact = _solve(tmp_path_factory, "ex_exact", _dissipate("exact"))
+    exact = _solve(tmp_path_factory, "ex_exact", _dissipate("exclusive_mip"))
     assert regular.solution.obj == pytest.approx(681.3333333e6, rel=1e-6)
     assert exact.solution.obj == pytest.approx(3942.0e6, rel=1e-6)
     f = _flows(exact, "ll")
@@ -67,7 +67,7 @@ def test_exact_no_simultaneous_flow(tmp_path_factory) -> None:
 def test_exact_rows(tmp_path_factory) -> None:
     """The direction rows: ``v_flow[fwd] − Ū·y ≤ 0`` and ``v_flow[rev] + Ū·y ≤ Ū`` with Ū = 1 (existing capacity,
     units of unitsize), y binary; no online variables without a startup method (before: v_online_integer)."""
-    step = _solve(tmp_path_factory, "ex_rows", _dissipate("exact"))
+    step = _solve(tmp_path_factory, "ex_rows", _dissipate("exclusive_mip"))
     pb = build(step.flex_data)
     fwd = row_terms(pb, "maxFlow_exact_forward", "ll,lw,le,")
     rev = row_terms(pb, "maxFlow_exact_reverse", "ll,le,lw,")
@@ -91,7 +91,7 @@ def test_exact_rows(tmp_path_factory) -> None:
 
 
 def _invest(existing: float, extra: list) -> list:
-    return [["connection", "ll", "transfer_method", b64("exact", "str")],
+    return [["connection", "ll", "transfer_method", b64("exclusive_mip", "str")],
             ["connection", "ll", "existing", b64(existing, "float")],
             ["connection", "ll", "invest_method", b64("invest_total", "str")],
             ["connection", "ll", "invest_max_total", b64(100.0, "float")],
@@ -123,7 +123,7 @@ def test_exact_invested_capacity_both_directions(tmp_path_factory, existing, mw)
 def test_exact_with_online(tmp_path_factory) -> None:
     """B3: an exact connection with a linear startup method has both the online rows and the direction rows."""
     step = _solve(tmp_path_factory, "ex_online", [
-        ["connection", "west_east", "transfer_method", b64("exact", "str")],
+        ["connection", "west_east", "transfer_method", b64("exclusive_mip", "str")],
         ["connection", "west_east", "startup_method", b64("linear", "str")]], chain=NET)
     pb = build(step.flex_data)
     for fam in ("maxFlow_exact_forward", "maxFlow_exact_reverse", "maxFlow_online_linear"):
@@ -139,7 +139,7 @@ def test_process_exact_dump_writes_csv(tmp_path_factory) -> None:
     (c24 S1-8)."""
     from flextool.engine import run_chain_from_db
 
-    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exact"), base_chain=LL)
+    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exclusive_mip"), base_chain=LL)
     wf = tmp_path_factory.mktemp("ex_dump_wf")
     steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True)
     original = list(steps.values())[-1].flex_data
@@ -165,7 +165,7 @@ def test_exact_rolling(tmp_path_factory) -> None:
     (no inter-temporal link, nothing carried) and its solution never flows both ways."""
     steps = list(run(tmp_path_factory, *make_db(
         tmp_path_factory, alt="ex_roll",
-        values=[["connection", "west_east", "transfer_method", b64("exact", "str")],
+        values=[["connection", "west_east", "transfer_method", b64("exclusive_mip", "str")],
                 ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
                 ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")]],
         base_chain=["init", "west", "battery", "wind", "coal", "network", "fullYear",
@@ -189,7 +189,7 @@ def test_exact_stochastic(tmp_path_factory) -> None:
     vals = [["node", "north", "node_type", b64("balance", "str")], ["node", "north", "inflow", b64(-150.0, "float")],
             ["node", "north", "penalty_up", b64(5000.0, "float")],
             ["node", "north", "penalty_down", b64(5000.0, "float")],
-            ["connection", "dn_x", "transfer_method", b64("exact", "str")],
+            ["connection", "dn_x", "transfer_method", b64("exclusive_mip", "str")],
             ["connection", "dn_x", "existing", b64(200.0, "float")],
             ["connection", "dn_x", "efficiency", b64(0.9, "float")]]
     url, scen = make_db(tmp_path_factory, alt="ex_stoch", values=vals, base_chain=["base", "init", "system", "2day"],

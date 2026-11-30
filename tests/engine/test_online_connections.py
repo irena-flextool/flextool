@@ -271,7 +271,7 @@ _MIX_ENTS = [["connection", "en_exact", None], ["connection__node__node", ["en_e
 _MIX_VALS = (
     [["unit", "coal_chp", "startup_method", b64("integer_fix_in_uc", "str")],
      ["unit", "coal_chp", "startup_cost", b64(5.0, "float")],
-     ["connection", "en_exact", "transfer_method", b64("exact", "str")],
+     ["connection", "en_exact", "transfer_method", b64("exclusive_mip", "str")],
      ["connection", "en_exact", "existing", b64(50.0, "float")],
      ["connection", "west_north", "transfer_method", b64("unidirectional", "str")],
      ["connection", "east_north", "transfer_method", b64("no_losses_no_variable_cost", "str")]]
@@ -321,7 +321,7 @@ def test_methods_mapping_copies_equal() -> None:
         assert METHODS_MAPPING[("regular", st, "fork_no")] == "method_2way_2var_exclude"
         assert METHODS_MAPPING[("no_losses_no_variable_cost", st, "fork_no")] == "method_2way_1var_off"
         assert METHODS_MAPPING[("variable_cost_only", st, "fork_no")] == "method_2way_2var_off"
-        assert METHODS_MAPPING[("exact", st, "fork_no")] == "method_2way_2var_MIP_exclude"
+        assert METHODS_MAPPING[("exclusive_mip", st, "fork_no")] == "method_2way_2var_MIP_exclude"
 
 
 # ---------------------------------------------------------------------------

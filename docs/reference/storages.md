@@ -75,6 +75,12 @@ With a `round_trip_efficiency` that varies in time, the 100 MW stays and only th
       `reduce_unit_detail_method` *integers* relaxes it);
     - *charge_only*: no discharge (e.g. an EV fleet without vehicle-to-grid);
     - *discharge_only*: no charge (e.g. a reservoir with natural `inflow` and no pump).
+
+    A storage with `round_trip_efficiency` 1 and no variable cost (`other_operational_cost` absent or 0, or
+    `other_operational_cost_method` *none*) needs only one flow, positive when charging and negative when
+    discharging: FlexTool then uses one signed flow variable internally (as a *no_losses_no_variable_cost*
+    connection). *combined_limit*, *simultaneous_allowed* and *exclusive_mip* all mean the same for it (the flow
+    is within ± the flow capacity) and *exclusive_mip* needs no integer variable.
 - `availability_flow` - [-] share of the flow capacity usable in each step (e.g. the connected share of an EV
   fleet). Default 1. Constant, period, time or period+time.
 - `invest_cost_flow` [CUR/kW], `fixed_cost_flow` [CUR/kW/a] - costs of the flow capacity, beside

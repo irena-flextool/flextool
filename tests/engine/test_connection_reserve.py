@@ -278,7 +278,7 @@ def test_exact_connection_reserve(tmp_path_factory) -> None:
     le → lw: ``… + Ū·y ≤ Ū``; the down row's channel is the forward arc lw → le: ``… − Ū·y ≤ 0``."""
     eu, vu = _reserve("ru", "up", "gw", [("ll", "lw")], reservation=50.0)
     ed, vd = _reserve("rd", "down", "gw", [("ll", "lw")], reservation=50.0)
-    vals = vu + vd + [["connection", "ll", "transfer_method", b64("exact", "str")]]
+    vals = vu + vd + [["connection", "ll", "transfer_method", b64("exclusive_mip", "str")]]
     step = _steps(tmp_path_factory, "cr_d5", _group("gw", "lw") + eu + ed, vals)[-1]
     pb = build(step.flex_data)
     from tests.engine._lp_rows import row_bounds

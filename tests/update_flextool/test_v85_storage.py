@@ -105,6 +105,10 @@ def v84_db(tmp_path_factory) -> Path:
         _pv(db, "node", ("bat",), "invest_cost", "A", 200.0)
         _pv(db, "node", ("bat",), "storage_state_start", "A", 0.5)
         _pv(db, "node", ("bal",), "existing", "A", 5.0)
+        db.add_item("entity", entity_class_name="connection", name="ln")
+        db.add_item("entity", entity_class_name="group", name="g")
+        _pv(db, "connection", ("ln",), "transfer_method", "A", "exact")
+        _pv(db, "group", ("g",), "transfer_method", "A", "exact")
         for scen, alts in (("S1", ("A",)), ("S2", ("A", "B"))):
             db.add_item("scenario", name=scen)
             for rank, alt in enumerate(alts, start=1):
@@ -129,9 +133,11 @@ def migrated(v84_db: Path, tmp_path_factory) -> dict:
                   for ea in db.get_items("entity_alternative")}
         node_defs = {d["name"] for d in db.get_items("parameter_definition", entity_class_name="node")}
         members = {lv["parsed_value"] for lv in db.get_items("list_value", parameter_value_list_name="node_type")}
+        transfer = {name: {lv["parsed_value"] for lv in db.get_items("list_value", parameter_value_list_name=name)}
+                    for name in ("transfer_methods", "transfer_methods_group")}
         classes = {c["name"] for c in db.get_items("entity_class")}
     return {"path": dst, "url": url, "out": out.getvalue(), "values": values, "entities": entities,
-            "active": active, "node_defs": node_defs, "members": members, "classes": classes}
+            "active": active, "node_defs": node_defs, "members": members, "classes": classes, "transfer": transfer}
 
 
 def test_storage_node_becomes_a_storage(migrated: dict) -> None:
@@ -172,6 +178,15 @@ def test_node_loses_its_storage_parameters(migrated: dict) -> None:
     assert not migrated["node_defs"] & {"existing", "virtual_unitsize", "invest_cost", "storage_state_start",
                                         "availability", "constraint_state_coeff"}
     assert "storage" not in migrated["members"]
+
+
+def test_transfer_method_exact_is_exclusive_mip(migrated: dict) -> None:
+    """The connection and group transfer_method value exact is renamed exclusive_mip (list member and values)."""
+    v = migrated["values"]
+    assert v[("connection", ("ln",), "transfer_method", "A")] == "exclusive_mip"
+    assert v[("group", ("g",), "transfer_method", "A")] == "exclusive_mip"
+    for members in migrated["transfer"].values():
+        assert "exclusive_mip" in members and "exact" not in members
 
 
 def test_rerun_changes_nothing(migrated: dict) -> None:

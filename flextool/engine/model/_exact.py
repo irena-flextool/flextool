@@ -100,7 +100,7 @@ def add_variables(b: "_Build") -> None:
         return
     for f in EXACT:
         if getattr(d, f, None) is None:
-            raise ValueError(f"_exact: the exact transfer method is used but {f} is not populated (None).")
+            raise ValueError(f"_exact: the exclusive_mip transfer method is used but {f} is not populated (None).")
     arcs = exact_arcs(d)
     if arcs is None:
         return

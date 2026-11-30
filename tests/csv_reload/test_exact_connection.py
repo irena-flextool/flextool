@@ -1,4 +1,4 @@
-"""The ``exact`` transfer method's ``process_exact`` set survives a ``--csv-dump`` reload.
+"""The ``exclusive_mip`` transfer method (``exact`` before data version 85)'s ``process_exact`` set survives a ``--csv-dump`` reload.
 
 Moved from ``tests/engine/test_exact_connection.py`` (c24 S1-8): the CSV
 reload (``_csv_reload.load_from_dump``) derives ``process_exact`` from

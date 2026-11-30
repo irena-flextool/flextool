@@ -27,7 +27,9 @@ A ``round_trip`` storage S on node X becomes two internal entities with reserved
   ``penalty_method`` from the sign of the inflow (a slack only on the side the inflow needs);
 * connection ``S|flow`` X → ``S|state`` (``S|state`` → X for ``discharge_only``) charges and discharges it: efficiency
   √``round_trip_efficiency``, unit size the flow size, the ``*_flow`` costs, ``other_operational_cost``, the
-  lifecycle values of S and an ``invest_method`` without limits (the limits are the energy side's).
+  lifecycle values of S and an ``invest_method`` without limits (the limits are the energy side's).  A two-way
+  storage with ``round_trip_efficiency`` 1 and no variable cost gets one signed flow instead
+  (``no_losses_no_variable_cost``, :func:`_signed_flow`).
 
 A connection measures an arc at its receiving end, so the charge is measured into the storage and the discharge at
 the node (D46).  Three internal classes carry what the connection and node vocabulary cannot: the energy / flow
@@ -109,9 +111,14 @@ BUILT_IN_ENGINE_PARAMETERS: dict[str, tuple[str, str]] = {
 CONNECTION_LIFECYCLE: tuple[str, ...] = (
     "discount_rate", "payback_time", "lifetime_technical", "lifetime_method", "end_of_life_method",
     "construction_lead_time", "construction_lead_time_method", "age_at_model_start", "build_year")
+#: The connection's ``transfer_method`` of a loss-free storage without variable cost: one signed flow
+#: (:func:`_signed_flow`).
+SIGNED_FLOW = "no_losses_no_variable_cost"
+#: The ``charge_discharge_method`` values that charge and discharge (the signed-flow shortcut applies to them).
+TWO_WAY: frozenset[str] = frozenset({"combined_limit", "simultaneous_allowed", "exclusive_mip"})
 #: ``charge_discharge_method`` → the connection's ``transfer_method``.
 TRANSFER_METHOD: dict[str, str] = {
-    "combined_limit": "regular", "simultaneous_allowed": "regular", "exclusive_mip": "exact",
+    "combined_limit": "regular", "simultaneous_allowed": "regular", "exclusive_mip": "exclusive_mip",
     "charge_only": "unidirectional", "discharge_only": "unidirectional"}
 
 
@@ -214,6 +221,16 @@ def investment_tie(given: Mapping[str, Any]) -> tuple[bool, str]:
     return True, "no invest cost: one plant"
 
 
+def _signed_flow(method: str, rte: list[float], cost, cost_method: str) -> bool:
+    """Whether a ``round_trip`` storage's connection is one signed flow (:data:`SIGNED_FLOW`): a two-way
+    *method* (combined_limit, simultaneous_allowed, exclusive_mip all become |flow| <= capacity), a
+    ``round_trip_efficiency`` of 1 in every value (*rte*: its numbers) and no variable cost (*cost* absent or 0 in
+    every value, or *cost_method* none)."""
+    if method not in TWO_WAY or any(x != 1.0 for x in rte):
+        return False
+    return cost is None or cost_method == "none" or all(x == 0.0 for x in _leaves(cost))
+
+
 def _flow_invest_method(method: str | None) -> str | None:
     """The connection's ``invest_method`` for the storage's *method*: what it allows, without limits (the energy
     side's limits bind the storage)."""
@@ -255,8 +272,10 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     elements = (flow, state, node) if method == "discharge_only" else (flow, node, state)
     avail = value("availability_flow")
     avail = 1.0 if avail is None else avail
+    cost_method = str(value("other_operational_cost_method") or "discharge_only")
+    signed = _signed_flow(method, leaves, given.get("other_operational_cost"), cost_method)
     conn: dict[str, Any] = {"efficiency": eta, "virtual_unitsize": flow_ref, "availability": avail,
-                            "transfer_method": TRANSFER_METHOD[method],
+                            "transfer_method": SIGNED_FLOW if signed else TRANSFER_METHOD[method],
                             "is_DC": str(value("is_non_synchronous") or "no")}
     count = given.get("number_of_existing_storages")
     if count is not None:
@@ -274,7 +293,6 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
         # The extension is priced on the energy part (life_extension_cost per kWh); the flow follows it at no cost
         # of its own (storageExtendTie).
         conn["life_extension_cost"] = 0.0
-    cost_method = str(value("other_operational_cost_method") or "discharge_only")
     sinks = {"discharge_only": (node,), "charge_only": (state,), "both_directions": None, "none": ()}[cost_method]
     if given.get("other_operational_cost") is not None and cost_method != "none":
         conn["other_operational_cost"] = given["other_operational_cost"]
@@ -291,7 +309,7 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
             node_values[name] = value(name)
     return BuiltInStorage(
         storage=storage, node=node, state=state, flow=flow, elements=elements, unit_size_energy=energy,
-        flow_ref=flow_ref, tied=tied, tie_reason=why, combined_limit=method == "combined_limit",
+        flow_ref=flow_ref, tied=tied, tie_reason=why, combined_limit=method == "combined_limit" and not signed,
         node_values=node_values, connection_values=conn,
         cost_sinks=None if sinks is None or "other_operational_cost" not in conn else tuple(sinks))
 

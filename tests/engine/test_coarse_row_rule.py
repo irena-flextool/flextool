@@ -108,12 +108,12 @@ def _assert_equals_tied(coarse: dict, tied: dict) -> None:
 # ---------------------------------------------------------------------------
 # Exact connections: one direction per coarse step
 
-_EXACT = [["connection", "pipe_AB", "transfer_method", _s("exact")],
+_EXACT = [["connection", "pipe_AB", "transfer_method", _s("exclusive_mip")],
           ["solve", "lh2_week", "solver_mip_gap", _f(1e-9)]]
 
 
 def test_exact_connection_is_coarse_with_one_direction_per_day(tmp_path_factory) -> None:
-    """pipe_AB (lh2_A <-> lh2_B, both daily) with the exact transfer method is coarse: its direction switch has 7
+    """pipe_AB (lh2_A <-> lh2_B, both daily) with the exclusive_mip transfer method is coarse: its direction switch has 7
     columns (one per day), its direction rows are one averaged row per day (maxFlow_exact_{forward,reverse}_coarse:
     v_flow ≤ Ū_b · v_exact_forward[pipe_AB,d,b]) and none per hour; its flows have 7 columns per arc.  Before: an
     exact connection kept the solve's step (168 columns, 168 rows per direction)."""
