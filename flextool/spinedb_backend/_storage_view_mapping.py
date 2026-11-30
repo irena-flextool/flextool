@@ -32,6 +32,12 @@ class _Item(dict):
         self.mapped_item = SimpleNamespace(_parsed_value=None)
 
 
+def is_projected(item) -> bool:
+    """Whether *item* is one the storage view projected (a node row of a storage's value), not the database's own.
+    A check that reads both the ``storage`` rows and the node rows reports such an item already under its storage."""
+    return isinstance(item, _Item)
+
+
 def _matches(item, kwargs: dict) -> bool:
     return all(item.get(k) == v for k, v in kwargs.items())
 

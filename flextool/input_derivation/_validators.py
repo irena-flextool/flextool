@@ -55,6 +55,7 @@ from flextool.engine.preprocess.params._existing import DIVEST_NOT_ALLOWED, INVE
 from flextool import run_warnings
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR, METHOD_LP, METHOD_MIP
+from flextool.spinedb_backend._storage_view_mapping import is_projected
 
 
 __all__ = [
@@ -3214,6 +3215,8 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
     for (cls, par), takes_time in sorted(_period_axis_params().items()):
         for pv in _pv_rows(src, cls, par):
+            if is_projected(pv):
+                continue  # a storage's value on its node: checked (and named) as the storage's own row
             kind = pv["type"]
             entity = ", ".join(str(b) for b in pv["entity_byname"])
             where = f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}')"

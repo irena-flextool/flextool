@@ -194,6 +194,7 @@ def test_silent_map_keyed_by_no_period_stops_the_run(tmp_path_factory, patch, sc
         run_chain_from_db(url, scenario, work_folder=work / "w", warm=False)
     msg = str(err.value)
     assert "Map keys that are not periods of any solve in the database:\n  " + line in msg, msg
+    assert msg.count("parameter '") == 1, msg  # one value, one line (a storage's value is named once, as the storage)
     assert "\nIf a key is a period of data you keep for other models, add it to model.periods_available." in msg
     assert "time step of a timeline" not in msg, msg
     if hint is not None:
