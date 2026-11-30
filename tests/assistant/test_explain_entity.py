@@ -27,13 +27,13 @@ PERIODS3 = ["p2020", "p2025", "p2030"]
 NAN = np.nan
 
 
-def _capacity(folder: Path, scenario: str, rows: dict[str, list[tuple]]) -> None:
-    """unit_capacity_ed_p: per unit and period (existing, invested, in_construction, divested, total)."""
-    index = pd.MultiIndex.from_tuples([(u, p) for u in rows for p in PERIODS3], names=["unit", "period"])
+def _capacity(folder: Path, scenario: str, rows: dict[str, list[tuple]], cls: str = "unit") -> None:
+    """<cls>_capacity_ed_p: per entity and period (existing, invested, in_construction, divested, total)."""
+    index = pd.MultiIndex.from_tuples([(u, p) for u in rows for p in PERIODS3], names=[cls, "period"])
     frame = pd.DataFrame([cell for u in rows for cell in rows[u]], index=index,
                          columns=pd.Index(["existing", "invested", "in_construction", "divested", "total"],
                                           name="parameter"))
-    write_result(folder, "unit_capacity_ed_p", frame, scenario)
+    write_result(folder, f"{cls}_capacity_ed_p", frame, scenario)
 
 
 def _by_period(folder: Path, stem: str, scenario: str, data: dict[tuple, list[float]], names: list[str]) -> None:
@@ -87,6 +87,9 @@ def _all_tables(folder: Path) -> None:
     # method does not use it.  Divested 1000 = retire_max_total, which invest_total does not use either.
     _capacity(folder, "all", {"coal_plant": [(2000.0, 250.0, 0.0, 1000.0, 1250.0), (2000.0, 350.0, 0.0, NAN, 1600.0),
                                              (2000.0, 100.0, 0.0, NAN, 1700.0)]})
+    # The storage battery (invest_total, invest_max_total 800 in battery_invest) invests 300 + 300 + 200 = 800.
+    _capacity(folder, "all", {"battery": [(50.0, 300.0, 0.0, NAN, 350.0), (50.0, 300.0, 0.0, NAN, 650.0),
+                                          (50.0, 200.0, 0.0, NAN, 850.0)]}, cls="node")
 
 
 def _test_a_lot_tables(folder: Path) -> None:
@@ -312,6 +315,8 @@ def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(
     assert links["storage"]["entity"] == ["battery"]
     assert storage["storage_method"][1] == "node_is_the_storage"
     assert storage["unit_size_energy"][1::2] == [1.0, "battery_invest"]
+    # The node's capacity is the storage's: the hints read the storage's invest_method and limits.
+    assert any("equal to invest_max_total (800)" in h for h in out["hints"]), out["hints"]
 
     out = _call(ectx, entity="battery", entity_class="storage", run="all_1")
     assert out["entity_class"] == "storage"
@@ -320,6 +325,7 @@ def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(
     assert rows["unit_size_energy"][1::2] == [1.0, "battery_invest"]
     assert out["memberships"]["storage__node"] == [["battery", "battery"]]
     assert "node_slack_down_d_e" in out["not_in_run"]
+    assert any("equal to invest_max_total (800)" in h for h in out["hints"]), out["hints"]
 
 
 # ---------------------------------------------------------------------------------------------------------

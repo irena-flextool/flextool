@@ -232,10 +232,12 @@ class _Inputs:
         self.nodes = list(dict.fromkeys([*self.nodes, *inputs]))
 
     def _add_storage(self, db, view, storage: str) -> None:
-        """A node's storage as one of its links: the storage's own parameters, then its profile links and groups."""
+        """A node's storage as one of its links: the storage's own parameters, then its profile links and groups.
+        The node's capacity results are the storage's, so the investment hints read the storage's inputs."""
         if not view.active("storage", (storage,))[0]:
             return
         self.links.append(("storage", (storage,), _value_rows(db, view, "storage", (storage,))))
+        self.hint_inputs = _hint_inputs(db, view, "storage", (storage,))
         for rel in sorted(db.relationships_of("storage", storage), key=lambda r: (r.entity_class, r.byname)):
             if not view.active(rel.entity_class, rel.byname)[0]:
                 continue

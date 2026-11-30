@@ -113,13 +113,15 @@ def test_existing_with_and_without_a_virtual_unitsize(size, expected) -> None:
 
 
 @pytest.mark.parametrize(("size", "expected"), [
-    (50.0, "Here unit_size_energy is 50, so the existing capacity is number_of_existing_storages × 50 MWh."),
+    (50.0, "Here unit_size_energy is 50, so the existing capacity is number_of_existing_storages × 50, in the "
+           "storage's unit of measure."),
     (None, "Here unit_size_energy is not set: the storage needs one (above 0) to run."),
     (0.0, "Here unit_size_energy is 0: it must be above 0, so the storage stops the run."),
 ])
 def test_a_storage_counts_units_of_its_unit_size(size, expected) -> None:
-    """reference/storages.md: the existing capacity is number_of_existing_storages × unit_size_energy, and
-    unit_size_energy is required (above 0).  A node has no existing or storage parameters any more."""
+    """reference/storages.md: the existing capacity is number_of_existing_storages × unit_size_energy, in the node's
+    unit of measure, and unit_size_energy is required (above 0).  The note sees the storage's unit_size_energy (its
+    control), not the count, so it names the product, not its value.  A node has no existing or storage parameters any more."""
     assert _notes("storage", "number_of_existing_storages", size) == [expected]
     assert notes_for("node", "existing") == []
     assert notes_for("node", "storage_state_start") == []
