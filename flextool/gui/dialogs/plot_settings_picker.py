@@ -46,7 +46,7 @@ from flextool.sqlite_url import sqlite_url_string
 logger = logging.getLogger(__name__)
 
 # Entity classes, in the order they should appear as tabs.
-_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node")
+_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node", "storage")
 # Category subsections, in tab order.
 _CATEGORY_SECTIONS = ("costs", "capacity", "node_flows", "nodegroup_flows", "dispatch", "ramp_envelope")
 
@@ -1016,7 +1016,7 @@ class PlotSettingsPicker(tk.Toplevel):
         """Populate the left category selector and the right entity trees.
 
         Entity-class categories (nodeGroup / flowGroup / unit / connection /
-        node) are ALWAYS shown — even when empty — so it is visible that a
+        node / storage) are ALWAYS shown — even when empty — so it is visible that a
         class has no entities (the on-open discovery seeds any it can).  The
         scenarios category is ALWAYS shown too, and last.  Category
         subsections appear only when present.  The first category (nodeGroup)

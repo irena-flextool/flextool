@@ -248,9 +248,9 @@ def test_fetch_omits_empty_classes(tmp_path):
 
 def test_relevant_classes_match_schema_subsections():
     # The output buckets: group is split into nodeGroup/flowGroup; the rest
-    # map 1:1 to top-level SpineDB classes.
+    # map 1:1 to top-level SpineDB classes (storage since data version 85).
     assert set(RELEVANT_ENTITY_CLASSES) == {
-        "nodeGroup", "flowGroup", "unit", "connection", "node",
+        "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
     }
 
 

@@ -18,6 +18,17 @@ DIMENSION_RULES: dict[str, str] = {
     'z': 'years_represented weighted average and collapse (period row only)',
 }
 
+#: Result tables removed in 4.8.0 → the table that holds their results now (storage results moved to tables keyed by
+#: the storage, D4).  A plot setting that names one gets W-0407 and is not plotted; the setting is not rewritten.
+REMOVED_RESULT_TABLES: dict[str, str] = {
+    'node_state_dt_e': 'storage_state_dt_e',
+    'node_storage_usage_dt_e': 'storage_usage_dt_e',
+    'node_capacity_ed_p': 'storage_capacity_ed_p',
+    'node_cohort_capacity_ed_p': 'storage_cohort_capacity_ed_p',
+    'node_retirement_ed_p': 'storage_retirement_ed_p',
+    'dual_invest_effective_node_d_e': 'dual_invest_effective_storage_d_e',
+}
+
 # Field names for plot settings — used by _is_single_config() to detect config dicts.
 PLOT_FIELD_NAMES = {
     'plot_name', 'map_dimensions_for_plots', 'subplots_per_row', 'legend',
@@ -175,6 +186,9 @@ def flatten_new_format(plots: dict) -> dict:
 
     Already-flat entries (result_key → config dict without group/order)
     pass through unchanged for programmatic callers.
+
+    A result_key of :data:`REMOVED_RESULT_TABLES` gets W-0407, once per key in a run, naming the table that
+    replaces it; it stays in the output (the orchestrator finds no results for it and leaves it out of W-0406).
     """
     flat: dict = {}
     for key, value in plots.items():
@@ -196,4 +210,15 @@ def flatten_new_format(plots: dict) -> dict:
         else:
             # Already flat (result_key → config dict) — pass through
             flat[key] = value
+    _warn_removed(flat)
     return flat
+
+
+def _warn_removed(flat: dict) -> None:
+    """W-0407 for each key of *flat* that names a table of :data:`REMOVED_RESULT_TABLES`."""
+    removed = [key for key in flat if key in REMOVED_RESULT_TABLES]
+    if not removed:
+        return
+    from flextool import run_warnings
+    for key in removed:
+        run_warnings.warn("W-0407", key, per_run=True, table=REMOVED_RESULT_TABLES[key])

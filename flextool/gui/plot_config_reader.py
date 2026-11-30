@@ -21,7 +21,12 @@ GROUP_NAMES: dict[str, str] = {
     "7": "Nodes",
     "8": "Unit/Conn details",
     "9": "Extras",
+    "10": "Storages",
 }
+#: The order the groups are shown in.  Group numbers stay as they were (users' plot settings carry them), so a
+#: group added later can still be shown where it belongs: Storages (10) after Nodes (7).  A group not listed here
+#: (a user's own number) comes after these, by number.
+GROUP_DISPLAY_ORDER: tuple[str, ...] = ("0", "1", "2", "3", "4", "5", "6", "7", "10", "8", "9")
 
 
 @dataclass
@@ -194,7 +199,7 @@ def parse_plot_config(config_path: Path) -> PlotConfigData:
 
     Returns a :class:`PlotConfigData` with two attributes:
 
-    * ``groups`` — list of :class:`PlotGroup` objects sorted by group number.
+    * ``groups`` — list of :class:`PlotGroup` objects in :data:`GROUP_DISPLAY_ORDER`.
       Each group contains :class:`PlotEntry` objects sorted by entry number,
       and each entry contains :class:`PlotVariant` objects for available
       variant letters. Entries without ``map_dimensions_for_plots`` are
@@ -264,9 +269,16 @@ def parse_plot_config(config_path: Path) -> PlotConfigData:
             )
         group_map[group_num].entries.append(entry)
 
-    # Sort groups by number, entries by number within each group
-    groups = sorted(group_map.values(), key=lambda g: int(g.number))
+    # Groups in their display order, entries by number within each group
+    groups = sorted(group_map.values(), key=_display_rank)
     for group in groups:
         group.entries.sort(key=lambda e: [int(x) for x in e.number.split(".")])
 
     return PlotConfigData(groups=groups, default_durations=default_durations)
+
+
+def _display_rank(group: PlotGroup) -> tuple[int, int]:
+    """The place of *group* in the tree: its position in :data:`GROUP_DISPLAY_ORDER`, else after those by number."""
+    if group.number in GROUP_DISPLAY_ORDER:
+        return 0, GROUP_DISPLAY_ORDER.index(group.number)
+    return 1, int(group.number)

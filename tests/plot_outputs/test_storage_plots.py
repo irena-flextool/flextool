@@ -1,0 +1,156 @@
+"""The storage plots (ST-2b, D10, D11, D38): the Storages group of the result viewer, "Cost by storage" in Costs,
+W-0407 for a plot-settings file that names a removed node storage table, and the storage colour class.
+
+Expected values come from the spec (``specs/release_4.8.0/st2/spec.md``) and the shipped files, not from the
+output of the code: the Storages group is number 10, shown after Nodes (7) and before Unit/Conn details (8) and
+Extras (9); it holds the state, capacity and marginal investment value of the storages; the Capacities and Nodes
+groups no longer hold them.
+"""
+from __future__ import annotations
+
+import logging
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
+import yaml  # noqa: E402
+
+from flextool import run_warnings  # noqa: E402
+from flextool._resources import package_data_path  # noqa: E402
+
+_DEFAULT_PLOTS = package_data_path("schemas/default_plots.yaml")
+_STORAGE_KEYS = {"storage_state_dt_e", "storage_capacity_ed_p", "dual_invest_effective_storage_d_e"}
+
+
+@pytest.fixture
+def records(caplog):
+    """The ``flextool.warnings`` messages (INFO and up) of the test, in a fresh run."""
+    caplog.set_level(logging.INFO, logger=run_warnings.LOGGER_NAME)
+    run_warnings.start_run()
+    yield lambda: [r.getMessage() for r in caplog.records if r.name == run_warnings.LOGGER_NAME]
+    run_warnings.start_run()
+
+
+def _entries() -> dict:
+    return yaml.safe_load(_DEFAULT_PLOTS.read_text(encoding="utf-8"))["plots"]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The result viewer's tree
+
+
+def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
+    from flextool.gui.plot_config_reader import parse_plot_config
+
+    groups = parse_plot_config(_DEFAULT_PLOTS)
+    assert [g.number for g in groups] == ["0", "1", "2", "3", "4", "5", "6", "7", "10", "8", "9"]
+    storages = groups[8]
+    assert storages.name == "Storages"
+    assert [e.full_name for e in storages.entries] == [
+        "Storage state", "Storage capacity", "Storage marginal investment value"]
+    keys = {v.result_key for e in storages.entries for v in e.variants}
+    assert keys == _STORAGE_KEYS
+    # Capacities and Nodes keep no storage plot.
+    for group in groups:
+        if group.number != "10":
+            assert not {v.result_key for e in group.entries for v in e.variants} & _STORAGE_KEYS, group.name
+
+
+def test_cost_by_storage_is_in_costs_after_cost_by_node() -> None:
+    from flextool.gui.plot_config_reader import parse_plot_config
+
+    costs = next(g for g in parse_plot_config(_DEFAULT_PLOTS) if g.name == "Costs")
+    names = [e.full_name for e in costs.entries]
+    assert names[names.index("Cost by node") + 1] == "Cost by storage"
+    entry = _entries()["Cost by storage"]
+    assert set(entry) == {"group", "order", "cost_storage_annualized_d_ec", "cost_storage_discounted_d_ec"}
+    assert entry["cost_storage_discounted_d_ec"]["default"]["plot_name"] == "Cost by storage discounted"
+
+
+def test_the_storage_plots_colour_by_the_storage_class() -> None:
+    """The plots whose legend lists storages read the ``storage`` colours of the plot settings; the capacity plot
+    is coloured by the capacity categories, as the unit and connection capacity plots are."""
+    entries = _entries()
+    for entry, key in (("Storage state", "storage_state_dt_e"),
+                       ("Storage marginal investment value", "dual_invest_effective_storage_d_e")):
+        for setting in entries[entry][key].values():
+            assert setting["color_entity_class"] == "storage", (entry, setting)
+    for setting in entries["Storage capacity"]["storage_capacity_ed_p"].values():
+        assert setting["color_category"] == "capacity"
+    settings = yaml.safe_load(package_data_path("schemas/default_plot_settings.yaml").read_text(encoding="utf-8"))
+    assert "storage" in settings["entities"]
+
+
+def test_the_colour_seeding_reads_the_storages(tmp_path) -> None:
+    from spinedb_api import DatabaseMapping
+
+    from flextool.scenario_comparison.input_entity_colors import RELEVANT_ENTITY_CLASSES, fetch_entities_by_class
+
+    assert "storage" in RELEVANT_ENTITY_CLASSES
+    url = "sqlite:///" + (tmp_path / "in.sqlite").as_posix()
+    db = DatabaseMapping(url, create=True)
+    try:
+        for cls in ("node", "storage"):
+            db.add_entity_class(name=cls)
+        db.add_entity(entity_class_name="node", name="bat")
+        db.add_entity(entity_class_name="storage", name="bat_store")
+        db.commit_session("storage colours")
+    finally:
+        db.close()
+    assert fetch_entities_by_class(url) == {"node": ["bat"], "storage": ["bat_store"]}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# W-0407
+
+
+def _user_plots() -> dict:
+    """A user's plot settings from before 4.8.0: the node state plot and the unit capacity plot."""
+    return {
+        "My storage state": {"group": 7, "order": 0, "node_state_dt_e": {
+            "default": {"map_dimensions_for_plots": ["t_e", "t_l"]}}},
+        "My unit capacity": {"group": 4, "order": 0, "unit_capacity_ed_p": {
+            "default": {"plot_name": "Unit capacity", "map_dimensions_for_plots": ["d_e", "s_b"]}}},
+    }
+
+
+def test_a_removed_table_gets_one_w0407_naming_its_new_table(records) -> None:
+    from flextool.plot_outputs.config import flatten_new_format
+
+    flat = flatten_new_format(_user_plots())
+    flatten_new_format(_user_plots())
+    assert set(flat) == {"node_state_dt_e", "unit_capacity_ed_p"}   # the config itself is not rewritten (D11)
+    lines = [m for m in records() if "W-0407" in m]
+    assert len(lines) == 1, records()
+    assert "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]
+
+
+def test_a_removed_table_is_not_also_w0406_and_the_other_plots_are_drawn(records, tmp_path) -> None:
+    from flextool.plot_outputs.orchestrator import plot_dict_of_dataframes
+
+    capacity = pd.DataFrame([[100.0, 50.0]], index=pd.Index(["p2020"], name="period"),
+                            columns=pd.Index(["coal", "wind"], name="unit"))
+    plot_dict_of_dataframes({"unit_capacity_ed_p": capacity}, str(tmp_path), _user_plots(),
+                            active_settings=["default"])
+    messages = records()
+    assert [m for m in messages if "W-0407" in m]
+    assert not [m for m in messages if "W-0406" in m], messages
+    assert list(tmp_path.glob("*.png"))
+
+
+def test_the_shipped_plot_settings_name_no_removed_table() -> None:
+    from flextool.plot_outputs.config import REMOVED_RESULT_TABLES
+
+    named = {key for entry in _entries().values() if isinstance(entry, dict) for key in entry}
+    assert not named & set(REMOVED_RESULT_TABLES)
+    assert REMOVED_RESULT_TABLES == {
+        "node_state_dt_e": "storage_state_dt_e",
+        "node_storage_usage_dt_e": "storage_usage_dt_e",
+        "node_capacity_ed_p": "storage_capacity_ed_p",
+        "node_cohort_capacity_ed_p": "storage_cohort_capacity_ed_p",
+        "node_retirement_ed_p": "storage_retirement_ed_p",
+        "dual_invest_effective_node_d_e": "dual_invest_effective_storage_d_e",
+    }

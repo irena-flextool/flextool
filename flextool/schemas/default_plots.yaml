@@ -1208,33 +1208,57 @@ plots:
           legend: shared
           max_subplots_per_file: 2
           base_length: 8
-
-  # Capacities for units, nodes and connections
-  'Capacity nodes':
-    group: 4
-    order: 0
-    storage_capacity_ed_p:
+  'Cost by storage':
+    group: 3
+    order: 6
+    cost_storage_annualized_d_ec:
       default:
         variant: p
-        # Bars per entity, a panel per period, the capacity components (existing, invested,
-        # in_construction, divested, total) side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
-        xlabel: '{A}'
+        ylabel: M CUR/a
         skip_data_with_only_zeroes: true
-        axis_bounds: shared
-        value_label: dynamic
-        color_category: capacity
+        color_category: costs
         comparison_overrides:
-          map_dimensions_for_plots: [ed_sp, eb_gu]
-          max_subplots_per_file: 2
-          base_length: 4
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
+          max_subplots_per_file: 2
+          base_length: 8
+    cost_storage_discounted_d_ec:
+      default:
+        plot_name: 'Cost by storage discounted'
+        variant: p
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        ylabel: M CUR
+        skip_data_with_only_zeroes: true
+        color_category: costs
+        comparison_overrides:
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 8
+
+  # Capacities for units and connections
   'Capacity units':
     group: 4
-    order: 1
+    order: 0
     unit_capacity_ed_p:
       default:
         variant: p
@@ -1260,7 +1284,7 @@ plots:
           legend: shared
   'Capacity connections':
     group: 4
-    order: 2
+    order: 1
     connection_capacity_ed_p:
       default:
         variant: p
@@ -1280,26 +1304,9 @@ plots:
           legend: shared
           max_subplots_per_file: 2
           base_length: 4
-  'Node marginal investment value':
-    group: 4
-    order: 3
-    dual_invest_effective_storage_d_e:
-      default:
-        variant: p
-        map_dimensions_for_plots: [d_e, b_e]
-        color_entity_class: node
-        subplots_per_row: 2
-        max_items_per_plot: 40
-        max_subplots_per_file: 8
-        base_length: 4
-        skip_data_with_only_zeroes: false
-        xlabel: 'CUR/{kA}  (+ = more investment here would lower total cost)'
-        scenario_rule: g
-        comparison_overrides:
-          max_subplots_per_file: 2
   'Unit marginal investment value':
     group: 4
-    order: 4
+    order: 2
     dual_invest_effective_unit_d_e:
       default:
         variant: p
@@ -1316,7 +1323,7 @@ plots:
           max_subplots_per_file: 2
   'Connection marginal investment value':
     group: 4
-    order: 5
+    order: 3
     dual_invest_effective_connection_d_e:
       default:
         variant: p
@@ -1844,39 +1851,9 @@ plots:
           map_dimensions_for_plots: [sdt_se, mti_lu]
           legend: shared
           ylabel: 'Currency / {A}'
-  'Node state':
-    group: 7
-    order: 2
-    storage_state_dt_e:
-      default:
-        variant: h
-        map_dimensions_for_plots: [dt_e, tt_l]
-        color_entity_class: node
-        max_items_per_plot: 10
-        max_subplots_per_file: 6
-        ylabel: '{A}'
-        comparison_overrides:
-          map_dimensions_for_plots: [dt_se, tt_lu]
-          skip_data_with_only_zeroes: true
-          legend: shared
-      chunks:
-        plot_name: 'Node state weekly avg'
-        variant: w
-        map_dimensions_for_plots: [dt_e, ui_l]
-        color_entity_class: node
-        time_average_duration: 168
-        max_items_per_plot: 10
-        max_subplots_per_file: 6
-        ylabel: '{A}'
-
-  # Unit and connection (process) details
-        comparison_overrides:
-          map_dimensions_for_plots: [dt_se, ti_lu]
-          skip_data_with_only_zeroes: true
-          legend: shared
   'Node ramp envelope':
     group: 7
-    order: 3
+    order: 2
     node_ramp_envelope_dt_ep:
       debug:
         variant: h
@@ -1887,6 +1864,77 @@ plots:
         legend: all
         ylabel: '{R}, change toward the next step'
         scenario_rule: u
+
+  # Storages (shown after Nodes: plot_config_reader.GROUP_DISPLAY_ORDER)
+  'Storage state':
+    group: 10
+    order: 0
+    storage_state_dt_e:
+      default:
+        variant: h
+        map_dimensions_for_plots: [dt_e, tt_l]
+        color_entity_class: storage
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        ylabel: '{A}'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_se, tt_lu]
+          skip_data_with_only_zeroes: true
+          legend: shared
+      chunks:
+        plot_name: 'Storage state weekly avg'
+        variant: w
+        map_dimensions_for_plots: [dt_e, ui_l]
+        color_entity_class: storage
+        time_average_duration: 168
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        ylabel: '{A}'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_se, ti_lu]
+          skip_data_with_only_zeroes: true
+          legend: shared
+  'Storage capacity':
+    group: 10
+    order: 1
+    storage_capacity_ed_p:
+      default:
+        variant: p
+        # Bars per entity, a panel per period, the capacity components (existing, invested,
+        # in_construction, divested, total) side by side, coloured by categories.capacity.
+        map_dimensions_for_plots: [ed_p, bu_g]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        xlabel: '{A}'
+        skip_data_with_only_zeroes: true
+        axis_bounds: shared
+        value_label: dynamic
+        color_category: capacity
+        comparison_overrides:
+          map_dimensions_for_plots: [ed_sp, eb_gu]
+          max_subplots_per_file: 2
+          base_length: 4
+          legend: shared
+  'Storage marginal investment value':
+    group: 10
+    order: 2
+    dual_invest_effective_storage_d_e:
+      default:
+        variant: p
+        map_dimensions_for_plots: [d_e, b_e]
+        color_entity_class: storage
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        base_length: 4
+        skip_data_with_only_zeroes: false
+        xlabel: 'CUR/{kA}  (+ = more investment here would lower total cost)'
+        scenario_rule: g
+        comparison_overrides:
+          max_subplots_per_file: 2
+
+  # Unit and connection (process) details
   'Unit cf for inputs':
     group: 8
     order: 0

@@ -43,7 +43,7 @@ import yaml
 # into nodeGroup/flowGroup by membership upstream).  Legacy ``group`` is NOT
 # listed — old projects keep an inert ``entities.group`` section, never
 # written or pruned here.
-_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node")
+_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node", "storage")
 
 
 def dump_plot_settings(data: dict) -> str:

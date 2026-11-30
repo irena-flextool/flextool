@@ -53,7 +53,7 @@ _DISPATCH_AGGREGATOR_VALUES = frozenset({"dispatch_plots_only", "both"})
 # to.  v58 split: ``flowGroup`` is now its own top-level SpineDB class read
 # directly; ``nodeGroup`` is a ``group`` with ``group__node`` membership (see
 # :func:`fetch_entities_by_class`).  The rest map 1:1 to top-level classes.
-RELEVANT_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node")
+RELEVANT_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node", "storage")
 
 # SpineDB membership relationship class that makes a ``group`` a nodeGroup
 # (a collection of nodes — the dispatch subject).  A group with no
@@ -67,8 +67,8 @@ def fetch_entities_by_class(db_url: str) -> dict[str, list[str]]:
     """Open one input DB and return entity names grouped by plot entity class.
 
     Opens a single :class:`~spinedb_api.DatabaseMapping` (``create=False``),
-    reads ALL entity items in ONE pass (units / connections / nodes / groups /
-    flowGroups plus the ``group__node`` membership class), classifies each
+    reads ALL entity items in ONE pass (units / connections / nodes / storages /
+    groups / flowGroups plus the ``group__node`` membership class), classifies each
     ``group`` as a ``nodeGroup`` by its membership, reads ``flowGroup``
     directly, and closes the mapping.  Returns ``{class -> sorted unique
     names}`` for the classes in :data:`RELEVANT_ENTITY_CLASSES` that have at
@@ -89,6 +89,7 @@ def fetch_entities_by_class(db_url: str) -> dict[str, list[str]]:
     units: set[str] = set()
     connections: set[str] = set()
     nodes: set[str] = set()
+    storages: set[str] = set()
     flow_group_names: set[str] = set()
     node_group_names: set[str] = set()
 
@@ -106,6 +107,8 @@ def fetch_entities_by_class(db_url: str) -> dict[str, list[str]]:
                 connections.add(item["name"])
             elif cls == "node":
                 nodes.add(item["name"])
+            elif cls == "storage":
+                storages.add(item["name"])
             elif cls in _NODEGROUP_MEMBERSHIP_CLASSES:
                 byname = item.get("entity_byname")
                 if byname:
@@ -121,6 +124,7 @@ def fetch_entities_by_class(db_url: str) -> dict[str, list[str]]:
         "unit": sorted(units),
         "connection": sorted(connections),
         "node": sorted(nodes),
+        "storage": sorted(storages),
     }
     return {cls: names for cls, names in by_class.items() if names}
 

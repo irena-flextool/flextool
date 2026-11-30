@@ -291,9 +291,16 @@ entities:
   node:
     # Per-project node colors, keyed by node name (case-insensitive).
     # Entry order defines stacking order; an optional ``neg_color`` colors
-    # the negative side.  These colors apply to the node's state time-series
-    # plot ("Node state").  The node *balance* plot ("Node") stays
+    # the negative side.  These colors apply to the plots with a bar or line
+    # per node (e.g. "Loss of load (upward slack) total").  The node *balance*
+    # plot ("Node") stays
     # category-coloured (see categories.node_flows above), by design.
     # (Left empty here — fill in per project.)  Accepted formats, e.g.:
     #   <node_name>: "#4FC3F7"                                # bare color (both sides)
     #   <node_name>: { color: "#43A047", neg_color: "#2e7d32" } # distinct negative side
+  storage:
+    # Per-project storage colors, keyed by storage name (case-insensitive).
+    # Entry order defines stacking order.  These colors apply to the storage
+    # plots ("Storage state", "Storage marginal investment value").
+    # (Left empty here — fill in per project.)  Accepted formats, e.g.:
+    #   <storage_name>: "#43A047"

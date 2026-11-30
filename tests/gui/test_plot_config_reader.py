@@ -27,14 +27,17 @@ class TestParseDefaultPlots:
     def test_has_ten_groups(self, groups):
         assert len(groups) >= 10
 
-    def test_group_numbers_sequential(self, groups):
+    def test_group_numbers_in_display_order(self, groups):
+        """Groups keep their numbers; Storages (10, added in 4.8.0) is shown after Nodes (7)."""
         numbers = [g.number for g in groups]
-        assert numbers == [str(i) for i in range(len(numbers))]
+        assert numbers == ["0", "1", "2", "3", "4", "5", "6", "7", "10", "8", "9"]
 
     def test_group_names(self, groups):
         assert groups[0].name == "Infeasibilities"
         assert groups[3].name == "Costs"
-        assert groups[9].name == "Extras"
+        assert groups[7].name == "Nodes"
+        assert groups[8].name == "Storages"
+        assert groups[-1].name == "Extras"
 
     def test_entry_0_0_has_variants_d_and_t(self, groups):
         entry = None
@@ -149,3 +152,12 @@ class TestMissingFile:
         config_file.write_text("plots:\n")
         result = parse_plot_config(config_file)
         assert result == []
+
+
+def test_a_group_number_of_a_user_comes_after_the_shipped_groups(tmp_path):
+    """A user's own group number (not in the display order) is shown after the shipped groups, by number."""
+    entries = "".join(f"  'e{n}':\n    group: {n}\n    order: 0\n    k{n}_d_e:\n      default:\n"
+                      f"        map_dimensions_for_plots: [d_e, s_b]\n" for n in (12, 10, 11, 7))
+    path = tmp_path / "plots.yaml"
+    path.write_text("plots:\n" + entries, encoding="utf-8")
+    assert [g.number for g in parse_plot_config(path)] == ["7", "10", "11", "12"]

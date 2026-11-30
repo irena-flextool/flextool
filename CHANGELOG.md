@@ -54,6 +54,17 @@ the migration, are below).
   `cost_annualized`, `cost_discounted`). Result folders written by FlexTool 4.7 keep their old tables, and the 4.8
   plots do not read them: re-run with 4.8 to get the storage plots (the model is the same, so a re-run gives the
   same results).
+- **Storage plots are in a Storages group.** The result viewer has a new group **Storages** (number 10, shown
+  after Nodes) with *Storage state*, *Storage capacity* and *Storage marginal investment value*; these left the
+  Capacities and Nodes groups (*Capacity nodes*, *Node marginal investment value*, *Node state*), whose other
+  plots are renumbered within the group. *Cost by storage* (annualized and discounted) is new in Costs, after
+  *Cost by node*. The storage plots are coloured by the new `entities: storage:` section of `plot_settings.yaml`
+  (filled from the input databases like the other classes); a colour a project set for a storage node under
+  `node:` no longer applies to these plots. The plot image files are named after the new plots.
+- **New warning W-0407**: plot settings of your own that name a result table removed in 4.8.0 (`node_state_dt_e`,
+  `node_storage_usage_dt_e`, `node_capacity_ed_p`, the node cohort and retirement tables,
+  `dual_invest_effective_node_d_e`) name the table that replaces it; that plot is skipped and the plot settings
+  are not changed.
 
 ### Improvements
 
