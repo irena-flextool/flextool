@@ -68,10 +68,17 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from pathlib import Path
 
-from flextool.update_flextool.fixture_schema import schema_sections
-from flextool.update_flextool.test_fixtures import write_built_fixture
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from flextool.update_flextool.fixture_schema import schema_sections  # noqa: E402
+from flextool.update_flextool.test_fixtures import write_built_fixture  # noqa: E402
+from tests.db_utils import storage_rows  # noqa: E402
+from tests.engine._unit_db import b64_auto  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent
 
@@ -94,6 +101,14 @@ def _map(pairs: list[tuple[str, object]]) -> dict:
 def _nested(pairs: list[tuple[str, object]]) -> dict:
     return {"type": "map", "index_type": "str",
             "data": [[k, v] for k, v in pairs]}
+
+
+#: The storage of node ``resv`` (named as the node) in alternative ``storage``: 1000 MWh, start 50 %, each horizon
+#: ends at 50 %.
+RESV = storage_rows("resv", unit_size_energy=1000.0, number_of_existing_storages=1.0, pack=b64_auto,
+                    alternative="storage", described=True, storage_state_start=0.5,
+                    storage_start_end_method="fix_start", storage_solve_horizon_method="use_reference_value",
+                    storage_state_reference_value=0.5)
 
 
 def build() -> dict:
@@ -187,12 +202,14 @@ def build() -> dict:
         ["unit__inputNode", ["discharge", "resv"], None],
         ["unit__outputNode", ["discharge", "elec"], None],
         ["unit__node__profile", ["wind", "elec", "wprof"], None],
+        *RESV[0],
     ]
     spec["entity_alternatives"] = [
         ["node", ["elec"], "init", True],
         ["unit", ["base"], "init", True],
         ["unit", ["wind"], "init", True],
         ["node", ["resv"], "storage", True],
+        ["storage", ["resv"], "storage", True],
         ["unit", ["charge"], "storage", True],
         ["unit", ["discharge"], "storage", True],
     ]
@@ -365,23 +382,15 @@ def build() -> dict:
         ["solve", "stoch_2p_hedge", "realized_invest_periods",
          _pack({"value_type": "str", "data": ["p2035", "p2040"]}, "array"), "invest_none"],
         # ---- storage: a stochastic-group storage node (T-S) ------------
-        # ``resv`` is a storage node in ``stoch_g`` (via group__node), so
+        # ``resv`` (a node with its storage) is in ``stoch_g`` (via group__node), so
         # under recourse mid-horizon the dispatch NA net-charge pinning
         # (``non_anticipativity_storage_use``) fires on (p2040, p2040_low),
         # and the storage-continuity linkage couples the branch copy's
         # v_state to the shared pre-reveal trunk's end-state.  It is idle
         # (base+wind already meet demand) so the RP objective is unchanged;
         # this scenario is structural-only.
-        ["node", "resv", "node_type", _pack("storage", "str"), "storage"],
-        ["node", "resv", "existing", _pack(1000.0, "float"), "storage"],
-        ["node", "resv", "storage_state_start",
-         _pack(0.5, "float"), "storage"],
-        ["node", "resv", "storage_start_end_method",
-         _pack("fix_start", "str"), "storage"],
-        ["node", "resv", "storage_solve_horizon_method",
-         _pack("use_reference_value", "str"), "storage"],
-        ["node", "resv", "storage_state_reference_value",
-         _pack(0.5, "float"), "storage"],
+        ["node", "resv", "node_type", _pack("balance", "str"), "storage"],
+        *RESV[1],
         ["unit", "charge", "efficiency", _pack(1.0, "float"), "storage"],
         ["unit", "charge", "existing", _pack(100.0, "float"), "storage"],
         ["unit", "discharge", "efficiency", _pack(1.0, "float"), "storage"],

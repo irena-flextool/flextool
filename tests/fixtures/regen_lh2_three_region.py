@@ -69,7 +69,7 @@ REPO_ROOT = TESTS_DIR.parent
 if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
-from db_utils import db_to_json, json_to_db  # noqa: E402
+from db_utils import db_to_json, json_to_db, storage_rows  # noqa: E402
 
 from flextool.update_flextool.test_fixtures import migrate_fixture  # noqa: E402
 
@@ -685,10 +685,10 @@ def _build_rp_invest_overlay(
         # a configuration error in a solve on representative periods).
         for r in REGIONS:
             pv.append(
-                ("node", f"lh2_{r}", "storage_binding_method",
+                ("storage", f"lh2_{r}", "storage_binding_method",
                  "bind_within_period_blended_weights", alt_name))
             pv.append(
-                ("node", f"battery_{r}", "storage_binding_method",
+                ("storage", f"battery_{r}", "storage_binding_method",
                  "bind_within_timeblock", alt_name))
         # Region A: cheap per-day wind (full/low within each period) +
         # boosted supply chain.
@@ -850,25 +850,21 @@ def _build_payload(
             ("node", h2, "node_type", "balance", ALT),
             ("node", h2, "penalty_up", 5000.0, ALT),
             ("node", h2, "penalty_down", 5000.0, ALT),
-            ("node", lh2, "node_type", "storage", ALT),
-            ("node", lh2, "existing", 5000.0, ALT),
-            ("node", lh2, "storage_binding_method", "bind_within_solve", ALT),
-            ("node", lh2, "storage_start_end_method", "fix_start", ALT),
-            ("node", lh2, "storage_state_start", 0.5, ALT),
-            ("node", lh2, "storage_solve_horizon_method", "free", ALT),
-            ("node", lh2, "self_discharge_loss", 0.0, ALT),
+            ("node", lh2, "node_type", "balance", ALT),
             ("node", lh2, "penalty_up", 5000.0, ALT),
             ("node", lh2, "penalty_down", 5000.0, ALT),
-            ("node", battery, "node_type", "storage", ALT),
-            ("node", battery, "existing", 200.0, ALT),
-            ("node", battery, "storage_binding_method", "bind_within_solve", ALT),
-            ("node", battery, "storage_start_end_method", "fix_start", ALT),
-            ("node", battery, "storage_state_start", 0.5, ALT),
-            ("node", battery, "storage_solve_horizon_method", "free", ALT),
-            ("node", battery, "self_discharge_loss", 0.0001, ALT),
+            ("node", battery, "node_type", "balance", ALT),
             ("node", battery, "penalty_up", 3000.0, ALT),
             ("node", battery, "penalty_down", 3000.0, ALT),
         ])
+        # The storages of lh2 (5000 MWh) and battery (200 MWh), named as their nodes.
+        for node, size, loss in ((lh2, 5000.0, 0.0), (battery, 200.0, 0.0001)):
+            s_entities, s_values = storage_rows(
+                node, unit_size_energy=size, number_of_existing_storages=1.0, alternative=ALT,
+                storage_binding_method="bind_within_solve", storage_start_end_method="fix_start",
+                storage_state_start=0.5, storage_solve_horizon_method="free", self_discharge_loss=loss)
+            entities.extend((cls, name if isinstance(name, str) else tuple(name)) for cls, name in s_entities)
+            parameter_values.extend(tuple(row) for row in s_values)
 
         if lh2_daily_kw[r] > 0:
             parameter_values.append(
@@ -986,6 +982,8 @@ def _build_payload(
     for ent in entities:
         cl = ent[0]
         name = ent[1]
+        if cl == "storage__node":
+            continue  # active by default, as the data version 85 migration wrote these fixtures
         if isinstance(name, str):
             ent_byname: tuple = (name,)
         else:
@@ -1125,6 +1123,7 @@ def _prune_baseline_topology(url: str) -> None:
 
     keep_by_class: dict[str, set[str]] = {
         "node": keep_nodes,
+        "storage": {f"{kind}_{r}" for kind in ("lh2", "battery") for r in REGIONS},
         "unit": keep_units,
         "connection": keep_connections,
         "group": keep_groups,
@@ -1155,7 +1154,7 @@ def _prune_baseline_topology(url: str) -> None:
         for cl_def in [
             "commodity__node", "connection__node", "connection__profile",
             "group__connection", "group__node", "group__unit",
-            "node__profile", "unit__inputNode", "unit__outputNode",
+            "storage__profile", "unit__inputNode", "unit__outputNode",
             "connection__node__node", "group__connection__node",
             "group__unit__node", "reserve__upDown__group",
             "unit__node__profile", "reserve__upDown__connection__node",

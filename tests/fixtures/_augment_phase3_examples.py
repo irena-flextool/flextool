@@ -44,7 +44,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 
-from db_utils import db_to_json, json_to_db  # noqa: E402
+from db_utils import db_to_json, json_to_db, storage_rows  # noqa: E402
 
 from flextool.update_flextool.db_handle import open_database_mapping  # noqa: E402
 from spinedb_api import Array, Map, import_data  # noqa: E402
@@ -272,6 +272,11 @@ def _co2_trajectory_data() -> dict[str, list]:
 
 
 def _desalination_data() -> dict[str, list]:
+    # The storage of water (named as the node) in desal_water_storage: 15 000 m3, empty at the start.
+    water = storage_rows("water", unit_size_energy=15000.0, number_of_existing_storages=1.0,
+                         alternative="desal_water_storage", described=True,
+                         storage_binding_method="bind_within_timeblock", storage_start_end_method="fix_start",
+                         storage_state_start=0.0)
     alternatives = [
         ["desal_system",
          "Desalination how-to: constant 300 MW demand at west; a backpressure CHP bp_chp "
@@ -307,10 +312,14 @@ def _desalination_data() -> dict[str, list]:
         ["unit", "ro_desal", None],
         ["unit__inputNode", ["ro_desal", "west"], None],
         ["unit__outputNode", ["ro_desal", "water"], None],
+        *water[0],
     ]
     entity_alternatives = [
         ["node", ["desal_heat"], "desal_system", True],
         ["node", ["water"], "desal_system", True],
+        # The storage of water only in desal_water_storage (off where the node is on).
+        ["storage", ["water"], "desal_system", False],
+        ["storage", ["water"], "desal_water_storage", True],
         ["unit", ["bp_chp"], "desal_system", True],
         ["unit", ["med_desal"], "desal_system", True],
         ["unit", ["bp_chp"], "desal_extraction", False],
@@ -371,11 +380,8 @@ def _desalination_data() -> dict[str, list]:
         ["unit", "ro_desal", "discount_rate", 0.05, ro_alt],
         ["solve", DISPATCH_SOLVE, "invest_periods", _invest_periods(), ro_alt],
         # desal_water_storage
-        ["node", "water", "node_type", "storage", sto_alt],
-        ["node", "water", "existing", 15000.0, sto_alt],
-        ["node", "water", "storage_binding_method", "bind_within_timeblock", sto_alt],
-        ["node", "water", "storage_start_end_method", "fix_start", sto_alt],
-        ["node", "water", "storage_state_start", 0.0, sto_alt],
+        ["node", "water", "node_type", "balance", sto_alt],
+        *water[1],
         ["node", "water", "inflow", _time_map(water_demand), sto_alt],
     ]
     base = ["init", "west", "coal", sys_alt]
@@ -408,6 +414,9 @@ def _csp_field_yield() -> list[float]:
 
 
 def _csp_data() -> dict[str, list]:
+    # The heat storage csp_heat (named as the node) of the existing plant: 2500 MWh_th.
+    heat = storage_rows("csp_heat", unit_size_energy=2500.0, number_of_existing_storages=1.0,
+                        alternative="csp_plant", described=True, storage_binding_method="bind_within_timeblock")
     alternatives = [
         ["csp_system",
          "CSP how-to: constant 150 MW demand at west (coal_plant is the backup) and the "
@@ -442,10 +451,12 @@ def _csp_data() -> dict[str, list]:
         ["unit", "csp_backup_boiler", None],
         ["unit__inputNode", ["csp_backup_boiler", "natural_gas_market"], None],
         ["unit__outputNode", ["csp_backup_boiler", "csp_heat"], None],
+        *heat[0],
     ]
     entity_alternatives = [
         ["unit", ["csp_field"], "csp_plant", True],
         ["node", ["csp_heat"], "csp_plant", True],
+        ["storage", ["csp_heat"], "csp_plant", True],
         ["unit", ["csp_turbine"], "csp_plant", True],
         ["node", ["natural_gas_market"], "csp_gas_backup", True],
         ["unit", ["csp_backup_boiler"], "csp_gas_backup", True],
@@ -461,9 +472,8 @@ def _csp_data() -> dict[str, list]:
         ["unit", "csp_field", "existing", 500.0, plant_alt],
         ["unit__node__profile", ["csp_field", "csp_heat", "csp_field_yield"], "profile_method",
          "upper_limit", plant_alt],
-        ["node", "csp_heat", "node_type", "storage", plant_alt],
-        ["node", "csp_heat", "existing", 2500.0, plant_alt],
-        ["node", "csp_heat", "storage_binding_method", "bind_within_timeblock", plant_alt],
+        ["node", "csp_heat", "node_type", "balance", plant_alt],
+        *heat[1],
         ["node", "csp_heat", "penalty_up", 1000.0, plant_alt],
         ["node", "csp_heat", "penalty_down", 1000.0, plant_alt],
         ["unit", "csp_turbine", "conversion_method", "constant_efficiency", plant_alt],
@@ -478,7 +488,7 @@ def _csp_data() -> dict[str, list]:
         ["constraint", "csp_storage_hours", "constant", 0.0, fix_alt],
         ["unit", "csp_field", "constraint_capacity_coeff",
          _constraint_map("csp_solar_multiple", 1.0), fix_alt],
-        ["node", "csp_heat", "constraint_capacity_coeff",
+        ["storage", "csp_heat", "constraint_capacity_coeff",
          _constraint_map("csp_storage_hours", 1.0), fix_alt],
         ["unit", "csp_turbine", "constraint_capacity_coeff",
          Map(["csp_solar_multiple", "csp_storage_hours"], [-5.0, -25.0], index_name="constraint"),
@@ -493,16 +503,20 @@ def _csp_data() -> dict[str, list]:
     for cls, name, bound, cost in (
         ("unit", "csp_turbine", 100.0, 500.0),
         ("unit", "csp_field", 1000.0, 150.0),
-        ("node", "csp_heat", 5000.0, 15.0),
+        ("storage", "csp_heat", 5000.0, 15.0),
     ):
+        storage = cls == "storage"
         values += [
-            [cls, name, "existing", 0.0, inv_alt],
+            [cls, name, "number_of_existing_storages" if storage else "existing", 0.0, inv_alt],
             [cls, name, "invest_method", "invest_total", inv_alt],
             [cls, name, "invest_max_total", bound, inv_alt],
-            [cls, name, "invest_cost", cost, inv_alt],
+            [cls, name, "invest_cost_energy" if storage else "invest_cost", cost, inv_alt],
             [cls, name, "lifetime_technical", 25.0, inv_alt],
             [cls, name, "discount_rate", 0.07, inv_alt],
         ]
+    # No existing storage: the unit size of an investment, 1000 MWh_th (the size the data version 85 migration gives
+    # a storage without one).
+    values.append(["storage", "csp_heat", "unit_size_energy", 1000.0, inv_alt])
     base = ["init", "west", "coal", sys_alt]
     scenarios = {
         "csp_without": base,

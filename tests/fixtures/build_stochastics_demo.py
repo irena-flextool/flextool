@@ -26,9 +26,9 @@ look ahead into the next period.  One balance node ``elec`` (unserved / excess e
   start), ``minimum_time_method`` ``min_uptime``, ``min_uptime`` 8 h;
 * ``gas_peaker``: 350 MW on ``gas_supply`` (gas 28 EUR/MWh), ``min_load_efficiency``: 0.35 at full load, 0.3 at
   ``min_load`` 0.2, ``startup_method`` ``linear``, ``startup_cost`` 5 EUR/MW;
-* ``battery``: storage node, 400 MWh, ``self_discharge_loss`` 0.0005 per hour, start 50 % (``fix_start``), each
-  roll's horizon ends at 50 % (``use_reference_value``), in group ``rolling_stochastic``; ``battery_inverter``
-  connection elec - battery, 100 MW, efficiency 0.92, 0.5 EUR/MWh.
+* ``battery``: a node with its storage (400 MWh), ``self_discharge_loss`` 0.0005 per hour, start 50 %
+  (``fix_start``), each roll's horizon ends at 50 % (``use_reference_value``), in group ``rolling_stochastic``;
+  ``battery_inverter`` connection elec - battery, 100 MW, efficiency 0.92, 0.5 EUR/MWh.
 
 Wind (``wind_cf``, branch -> analysis time -> time): ``actual`` (``realized: yes``) is the actual series ``R(t)``,
 given at each roll start for the 24 h of its jump (the series do not overlap).  At every roll start ``a`` two
@@ -65,7 +65,9 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+from tests.db_utils import storage_rows  # noqa: E402
 from tests.engine._solve_copy_models import array, nested, pack, pmap  # noqa: E402
+from tests.engine._unit_db import b64_auto  # noqa: E402
 
 FIXTURE = REPO / "tests" / "fixtures" / "stochastics.json"
 
@@ -123,6 +125,13 @@ ALTERNATIVES = {
     "invest_then_dispatch": "The investment solve followed by a dispatch solve",
 }
 
+#: The storage of node ``battery`` (named as the node) in ``rolling_demo``: 400 MWh, self-discharge 0.0005 per
+#: hour, start 50 % (fix_start), each roll's horizon ends at 50 % (use_reference_value).
+BATTERY = storage_rows("battery", unit_size_energy=400.0, number_of_existing_storages=1.0, pack=b64_auto,
+                       alternative="rolling_demo", self_discharge_loss=0.0005, storage_start_end_method="fix_start",
+                       storage_state_start=0.5, storage_solve_horizon_method="use_reference_value",
+                       storage_state_reference_value=0.5)
+
 ROLL_ENTITIES = [
     ("timeline", "hourly"), ("solve", ROLL_SOLVE), ("group", "rolling_stochastic"),
     *(("timeset", f"roll_ts_{p}") for p in PERIODS),
@@ -136,6 +145,7 @@ ROLL_ENTITIES = [
     ("connection__node__node", ("battery_inverter", "elec", "battery")),
     ("unit__node__profile", ("wind_farm", "elec", "wind_cf")),
     ("group__unit", ("rolling_stochastic", "wind_farm")), ("group__node", ("rolling_stochastic", "battery")),
+    *((c, tuple(n) if isinstance(n, list) else n) for c, n in BATTERY[0]),
 ]
 INVEST_ENTITIES = [
     ("timeline", "invest_hours"), ("solve", "invest_plan"), ("solve", "invest_first"), ("solve", "dispatch_2030"),
@@ -289,13 +299,8 @@ def _rolling_values() -> list:
         r("unit", "gas_peaker", "efficiency_at_min_load", _f(0.3)),
         r("unit", "gas_peaker", "startup_method", _s("linear")),
         r("unit", "gas_peaker", "startup_cost", _f(5.0)),
-        r("node", "battery", "node_type", _s("storage")),
-        r("node", "battery", "existing", _f(400.0)),
-        r("node", "battery", "self_discharge_loss", _f(0.0005)),
-        r("node", "battery", "storage_start_end_method", _s("fix_start")),
-        r("node", "battery", "storage_state_start", _f(0.5)),
-        r("node", "battery", "storage_solve_horizon_method", _s("use_reference_value")),
-        r("node", "battery", "storage_state_reference_value", _f(0.5)),
+        r("node", "battery", "node_type", _s("balance")),
+        *BATTERY[1],
         r("connection", "battery_inverter", "existing", _f(100.0)),
         r("connection", "battery_inverter", "efficiency", _f(0.92)),
         r("connection", "battery_inverter", "transfer_method", _s("regular")),
@@ -429,7 +434,7 @@ def build(source: Path = FIXTURE) -> dict:
     spec["entities"] += [[c, list(n) if isinstance(n, tuple) else n, None] for c, n in ENTITIES]
     alternative_of = {**{n: "rolling_demo" for c, n in ROLL_ENTITIES}, **{n: "invest_demo" for c, n in INVEST_ENTITIES}}
     spec["entity_alternatives"] += [[c, [n], alternative_of[n], True] for c, n in ENTITIES
-                                    if c in ("node", "unit", "connection")]
+                                    if c in ("node", "storage", "unit", "connection")]
     # The user constraint of the other scenarios is active by default; left in, every example solve would note
     # that it has no variable there (W-0004).
     spec["entity_alternatives"] += [["constraint", ["hydro_divide"], a, False] for a in ("rolling_demo", "invest_demo")]

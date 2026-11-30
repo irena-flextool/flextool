@@ -29,8 +29,9 @@ realized branch (weight 2); ``up`` / ``low`` carry weight 1 each
   Total wind per branch = 60 MWh < demand 72 MWh, so a net 12 MWh must
   come from the investable ``base`` unit in EVERY branch (a shared,
   deterministic capacity floor).
-* node ``resv`` — storage in ``stoch_g`` (via ``group__node``), existing
-  1000 MWh, start fixed at 0.5 (500 MWh), reference end 0.5.  NO inflow
+* node ``resv`` — in ``stoch_g`` (via ``group__node``), with its storage
+  ``resv`` (one unit of 1000 MWh, ``node_type`` balance in ``stoch``),
+  start fixed at 0.5 (500 MWh), reference end 0.5.  NO inflow
   (deterministic) — so the ONLY driver of the storage state is the
   controllable charge/discharge, which is exactly what the storage NA
   family pins.  ``charge`` (elec->resv) and ``discharge`` (resv->elec) are
@@ -54,10 +55,17 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from pathlib import Path
 
-from flextool.update_flextool.fixture_schema import schema_sections
-from flextool.update_flextool.test_fixtures import write_built_fixture
+REPO = Path(__file__).resolve().parents[2]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+from flextool.update_flextool.fixture_schema import schema_sections  # noqa: E402
+from flextool.update_flextool.test_fixtures import write_built_fixture  # noqa: E402
+from tests.db_utils import storage_rows  # noqa: E402
+from tests.engine._unit_db import b64_auto  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent
 
@@ -80,6 +88,13 @@ def _map(pairs: list[tuple[str, object]]) -> dict:
 def _nested(pairs: list[tuple[str, object]]) -> dict:
     return {"type": "map", "index_type": "str",
             "data": [[k, v] for k, v in pairs]}
+
+
+#: The storage of node ``resv`` (named as the node): 1000 MWh, start 50 %, each horizon ends at 50 %.
+RESV = storage_rows("resv", unit_size_energy=1000.0, number_of_existing_storages=1.0, pack=b64_auto,
+                    alternative="stoch", described=True, storage_state_start=0.5,
+                    storage_start_end_method="fix_start", storage_solve_horizon_method="use_reference_value",
+                    storage_state_reference_value=0.5)
 
 
 def build() -> dict:
@@ -125,12 +140,14 @@ def build() -> dict:
         ["unit__inputNode", ["discharge", "resv"], None],
         ["unit__outputNode", ["discharge", "elec"], None],
         ["unit__node__profile", ["wind", "elec", "wprof"], None],
+        *RESV[0],
     ]
     spec["entity_alternatives"] = [
         ["node", ["elec"], "base", True],
         ["unit", ["base"], "base", True],
         ["unit", ["wind"], "base", True],
         ["node", ["resv"], "stoch", True],
+        ["storage", ["resv"], "stoch", True],
         ["unit", ["charge"], "stoch", True],
         ["unit", ["discharge"], "stoch", True],
     ]
@@ -225,16 +242,8 @@ def build() -> dict:
          _pack(stochastic_branches, "map"), "stoch"],
         ["solve", "stoch_2p_free", "dispatch_realization_method",
          _pack("within_solve", "str"), "stoch"],
-        ["node", "resv", "node_type", _pack("storage", "str"), "stoch"],
-        ["node", "resv", "existing", _pack(1000.0, "float"), "stoch"],
-        ["node", "resv", "storage_state_start",
-         _pack(0.5, "float"), "stoch"],
-        ["node", "resv", "storage_start_end_method",
-         _pack("fix_start", "str"), "stoch"],
-        ["node", "resv", "storage_solve_horizon_method",
-         _pack("use_reference_value", "str"), "stoch"],
-        ["node", "resv", "storage_state_reference_value",
-         _pack(0.5, "float"), "stoch"],
+        ["node", "resv", "node_type", _pack("balance", "str"), "stoch"],
+        *RESV[1],
         ["unit", "charge", "efficiency", _pack(1.0, "float"), "stoch"],
         ["unit", "charge", "existing", _pack(100.0, "float"), "stoch"],
         ["unit", "discharge", "efficiency", _pack(1.0, "float"), "stoch"],

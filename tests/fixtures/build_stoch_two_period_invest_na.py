@@ -22,7 +22,7 @@ with a new ``recourse_na`` scenario that:
     investments_after_reveal_period`` for ``2day_dispatch``;
   * gives the solve ``invest_periods`` / ``realized_invest_periods`` =
     ``[period1]`` so the invest axis fans across the period-1 branches;
-  * makes the stochastic-group storage node ``hydro_reservoir``
+  * makes the storage of the stochastic-group node ``hydro_reservoir``
     INVESTABLE (``invest_method = invest_total``), so its node-side
     objective annuity ``annu_n`` (the §9.1 #5 regression hook) is
     exercised and — under recourse — probability-weighted by
@@ -100,7 +100,7 @@ def build() -> dict:
     ]
 
     # Recourse opt-in + invest axis + an investable stochastic storage
-    # node.  ``hydro_reservoir`` is already a ``storage`` node in the
+    # node.  ``hydro_reservoir`` (a node with its storage) is already in the
     # ``add_stochastics`` group (system alternative), so making it
     # investable exercises the node-side ``annu_n`` under the fanned
     # invest axis while the storage NA keeps the leaves coupled.
@@ -116,15 +116,15 @@ def build() -> dict:
         ["solve", "2day_dispatch", "years_represented",
          _pack({"index_type": "str", "data": [["period1", 1.0]]}, "map"),
          "recourse_na"],
-        ["node", "hydro_reservoir", "invest_method",
+        ["storage", "hydro_reservoir", "invest_method",
          _pack("invest_total", "str"), "recourse_na"],
-        ["node", "hydro_reservoir", "invest_cost",
+        ["storage", "hydro_reservoir", "invest_cost_energy",
          _pack(1.0, "float"), "recourse_na"],
-        ["node", "hydro_reservoir", "discount_rate",
+        ["storage", "hydro_reservoir", "discount_rate",
          _pack(0.05, "float"), "recourse_na"],
-        ["node", "hydro_reservoir", "lifetime_technical",
+        ["storage", "hydro_reservoir", "lifetime_technical",
          _pack(1.0, "float"), "recourse_na"],
-        ["node", "hydro_reservoir", "invest_max_total",
+        ["storage", "hydro_reservoir", "invest_max_total",
          _pack(100000.0, "float"), "recourse_na"],
     ]
     return spec
