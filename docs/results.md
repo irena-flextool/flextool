@@ -294,6 +294,9 @@ These are period-level tables only — there are no per-timestep per-entity cost
 ## Energy balance in nodes
 
 - `node` entity `balance` parameter — [MWh] annualized period sum of all balance contributions: *From units*, *From connections*, *To units*, *To connections*, *Self discharge*, *Loss of load* (upward slack), *Excess load* (downward slack), *Inflow*
+- In a run with a built-in storage (`storage_method` *round_trip*) the node it charges from and discharges to has two
+  more categories: *From storages* (the discharge into the node) and *To storages* (the charging draw from the
+  node, negative). Its flows are not among *From / To connections*.
 - `node` entity `balance_t` parameter — [MW] same categories per timestep. *Self discharge* is the energy the storage lost in the step (the loss the optimisation used) divided by the step length; the loss of a coarse step (`new_stepduration` group) or of a `bind_intraperiod_blocks` block is spread evenly over its time steps.
 
 ## Storage results
@@ -310,6 +313,18 @@ table, so its results have nothing for that plot; the warning names the table th
 an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool](#results-of-an-earlier-flextool)).
 
 - `storage` entity `state_t` parameter — [MWh] stored energy of the storage at each timestep (`storage_state__dt`; the state of its node times the unit size, in storage MWh, not the scaled LP variable)
+- `storage` entity `flow_t` parameter — [MW] the flows of a built-in storage in each timestep (`storage_flow__dt`;
+  per period, scaled to a full year, in `storage_flow__d` [MWh]): *charge* into the storage, *discharge* into its
+  node (both measured where they arrive, as the flow size is), *charge_loss* and *discharge_loss* (what the losses
+  take on each way: the energy drawn less the flow) and *self_discharge*. A *node_is_the_storage* storage has none:
+  its flows are those of your own units and connections.
+- `storage` entity `flow_capacity` parameter — [MW] the flow capacity of a built-in storage by period
+  (`storage_flow_capacity__d`): *existing*, *invested*, *in_construction*, *divested*, *total*.
+- `slack__upward__storage__dt` / `slack__downward__storage__dt` (and `__d`, MWh scaled to a full year; tables
+  `storage_slack_{up,down}_{dt,d}_e`) — [MW] negative `inflow` of a built-in storage left unserved and positive
+  `inflow` spilled. A *node_is_the_storage* storage's slack is its node's (`slack__upward__node_state__dt`, …).
+- The costs of a built-in storage's flow part (`invest_cost_flow`, `fixed_cost_flow`, `other_operational_cost`) are
+  in its rows of `cost_storage_*`, added to the energy part's in each category.
 - `storage_usage__dt.csv` (table `storage_usage_dt_e`, not in the results database) — [MWh] net use of each storage with `storage_nested_fix_method` *fix_usage* in each realised step: the flows out of its node minus the flows into it, times the step duration (the quantity an upper-level *fix_usage* caps)
 
 ## Unit online and startup
@@ -360,7 +375,7 @@ For VRE units (units that use an `upper_limit` profile) the model also reports c
 
 `group` entities with `print_dispatch = yes` produce a multi-column dispatch table over the group:
 
-- `group` entity `sum_flow_t` parameter — [MWh/step] dispatch decomposed by `(type, item)` where `type` is one of: *slack* (upward/downward), *from_unit*, *from_unitGroup*, *to_unit*, *to_unitGroup*, *from_connection*, *from_connectionGroup*, *to_connection*, *to_connectionGroup*, *inflow*, *internal_losses* (units/connections/storages)
+- `group` entity `sum_flow_t` parameter — [MWh/step] dispatch decomposed by `(type, item)` where `type` is one of: *slack* (upward/downward), *from_unit*, *from_unitGroup*, *to_unit*, *to_unitGroup*, *from_connection*, *from_connectionGroup*, *to_connection*, *to_connectionGroup*, *from_storage* / *to_storage* (a built-in storage, under its name), *inflow*, *internal_losses* (units/connections/storages)
 - `group` entity `sum_flow_annualized` parameter — [MWh] same decomposition, annualized period totals
 - `group` entity `ramp_envelope_t` parameter — [MW] the room of the group's flows to change toward the next step, next to the net-load ramp (see [Ramp envelope](#ramp-envelope))
 

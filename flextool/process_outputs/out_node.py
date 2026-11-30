@@ -2,6 +2,7 @@ import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
 from flextool.process_outputs.calc_capacity_flows import startup_draw_by_node
+from flextool.process_outputs.out_storage import built_in_flows_dt, built_in_storage_nodes, storage_flows
 
 # Storage node is surfaced in the node balance/price outputs only if it is
 # wired to more than this many distinct processes.  A battery (one inverter,
@@ -40,6 +41,13 @@ def node_summary(par, s, v, r, debug):
     results = []
 
     categories = ['From units', 'From connections', 'Loss of load', 'To units', 'To connections', 'Self discharge', 'Excess load', 'Inflow']
+    # A built-in storage's flows at its node are its own categories (present only in a run with one); its internal
+    # connection is not among the connections.
+    storage_connections = pd.Index(storage_flows(s).get_level_values("connection"), name="process")
+    connections = s.process_connection.difference(storage_connections)
+    if len(storage_connections):
+        categories = ['From units', 'From connections', 'From storages', 'Loss of load', 'To units',
+                      'To connections', 'To storages', 'Self discharge', 'Excess load', 'Inflow']
 
     balanced_nodes = s.node_balance.union(s.node_balance_period)
     if debug:
@@ -64,7 +72,7 @@ def node_summary(par, s, v, r, debug):
     node_dt[from_units_cols] = from_units[from_units_cols.get_level_values('node')]
 
     # From connections
-    from_connections = r.flow_dt[s.process_connection.join(r.flow_dt.columns).join(nodes_sink, how='inner')].T.groupby('sink').sum().T
+    from_connections = r.flow_dt[connections.join(r.flow_dt.columns).join(nodes_sink, how='inner')].T.groupby('sink').sum().T
     from_connections_cols = node_dt.columns[
                         node_dt.columns.get_level_values('node').isin(from_connections.columns)
                         & node_dt.columns.get_level_values('category').isin(['From connections'])]
@@ -93,11 +101,21 @@ def node_summary(par, s, v, r, debug):
     node_dt[to_units_cols] = to_units[to_units_cols.get_level_values('node')]
 
     # To connections (negative)
-    to_connections = -r.flow_dt[s.process_connection.join(r.flow_dt.columns).join(nodes_source, how='inner')].T.groupby('source').sum().T
+    to_connections = -r.flow_dt[connections.join(r.flow_dt.columns).join(nodes_source, how='inner')].T.groupby('source').sum().T
     to_connections_cols = node_dt.columns[
                         node_dt.columns.get_level_values('node').isin(to_connections.columns)
                         & node_dt.columns.get_level_values('category').isin(['To connections'])]
     node_dt[to_connections_cols] = to_connections[to_connections_cols.get_level_values('node')]
+
+    # Built-in storages: the discharge into the node, the charging draw from it (negative)
+    if len(storage_connections):
+        node_of = built_in_storage_nodes(s)
+        for storage, f in built_in_flows_dt(s, r).items():
+            node = node_of[storage]
+            if node in set(nodes):
+                for category, series in (('From storages', f['into_node']), ('To storages', -f['from_node'])):
+                    node_dt[(node, category)] = node_dt[(node, category)].fillna(0.0).add(
+                        series.reindex(node_dt.index, fill_value=0.0))
 
     # Self discharge (negative)
     self_discharge = -r.self_discharge_loss_dt[r.self_discharge_loss_dt.columns.intersection(s.node_self_discharge.intersection(nodes))]

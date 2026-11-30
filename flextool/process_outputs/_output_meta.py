@@ -573,6 +573,12 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "node_inflow__dt": ENERGY_PERSTEP,
     "storage_state_dt_e": STORAGE_STATE,
     "storage_usage_dt_e": ENERGY_PERSTEP,
+    "storage_flow_dt_ep": RATE,
+    "storage_flow_d_ep": ENERGY_ANNUAL,
+    "storage_slack_up_dt_e": RATE,
+    "storage_slack_down_dt_e": RATE,
+    "storage_slack_up_d_e": ENERGY_ANNUAL,
+    "storage_slack_down_d_e": ENERGY_ANNUAL,
     # VRE shares + curtailment/potential.  NOTE: the *_d_ee curtailment and
     # potential are SUM-ONLY over the sample (per_period), NOT annualized —
     # unlike unit_outputNode_d_ee (see Task #4 / Stage-1 finding).
@@ -599,6 +605,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "unit_capacity_ed_p": CAPACITY_MW,
     "connection_capacity_ed_p": CAPACITY_MW,
     "storage_capacity_ed_p": CAPACITY_MWH,
+    "storage_flow_capacity_ed_p": CAPACITY_MW,
     "unit_cohort_capacity_ed_p": COHORT_CAPACITY_MW,
     "connection_cohort_capacity_ed_p": COHORT_CAPACITY_MW,
     "storage_cohort_capacity_ed_p": COHORT_CAPACITY_MWH,
@@ -713,6 +720,9 @@ DOCS_ANCHOR: dict[str, str] = {
     "cost_connection_discounted_d_ec": "results.html#cost-by-entity",
     "cost_node_discounted_d_ec": "results.html#cost-by-entity",
     "cost_storage_discounted_d_ec": "results.html#cost-by-entity",
+    **{key: "results.html#storage-results" for key in (
+        "storage_flow_dt_ep", "storage_flow_d_ep", "storage_flow_capacity_ed_p", "storage_slack_up_dt_e",
+        "storage_slack_down_dt_e", "storage_slack_up_d_e", "storage_slack_down_d_e")},
 }
 
 
@@ -879,6 +889,17 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                            "mean of the two step durations), the divisor of the ramp histogram's rate; empty "
                            "where the ramp envelope row is empty.",
     "storage_state_dt_e": "Stored energy of each storage at each time step.",
+    "storage_flow_dt_ep": "Flows of each built-in storage in each time step: the charge into the storage, the "
+                          "discharge into its node, what the losses take on each way (the draw less the flow) and "
+                          "the self discharge.",
+    "storage_flow_d_ep": "Flows of each built-in storage summed over the period and scaled to a full year: charge, "
+                         "discharge, the losses each way and the self discharge.",
+    "storage_slack_up_dt_e": "Negative inflow of each built-in storage left unserved in each time step.",
+    "storage_slack_down_dt_e": "Positive inflow of each built-in storage spilled in each time step.",
+    "storage_slack_up_d_e": "Negative inflow of each built-in storage left unserved, summed over the period and "
+                            "scaled to a full year.",
+    "storage_slack_down_d_e": "Positive inflow of each built-in storage spilled, summed over the period and scaled "
+                              "to a full year.",
     "storage_usage_dt_e": "Net use of each storage with storage_nested_fix_method fix_usage in each realised time "
                           "step: the flows out of its node minus the flows into it, times the step duration (the "
                           "quantity an upper-level fix_usage caps).",
@@ -951,6 +972,9 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                           "and the total in service.",
     "connection_capacity_ed_p": "Capacity of each connection in each period: existing, invested, in construction, "
                                 "divested and the total in service.",
+    "storage_flow_capacity_ed_p": "Flow capacity of each built-in storage in each period (charge into the storage, "
+                                  "discharge into its node): existing, invested, in construction, divested and "
+                                  "total.",
     "storage_capacity_ed_p": "Energy capacity of each storage in each period: existing, invested, in "
                              "construction, divested and the total in service.",
     "unit_cohort_capacity_ed_p": "Capacity of each cohort of each unit (the existing capacity, each investment, "
@@ -1086,6 +1110,12 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "transition_hours_dt": OutputDims(_DT, ("param",), kinds=_PARAM_QUANTITY),
     "node_d_ep": OutputDims(_D, ("node", "category"), "node_dt_ep", _NODE_CATEGORY),
     "storage_state_dt_e": OutputDims(_DT, ("storage",)),
+    "storage_flow_dt_ep": OutputDims(_DT, ("storage", "parameter"), "storage_flow_d_ep", _PARAMETER_QUANTITY),
+    "storage_flow_d_ep": OutputDims(_D, ("storage", "parameter"), "storage_flow_dt_ep", _PARAMETER_QUANTITY),
+    "storage_slack_up_dt_e": OutputDims(_DT, ("storage",), "storage_slack_up_d_e"),
+    "storage_slack_down_dt_e": OutputDims(_DT, ("storage",), "storage_slack_down_d_e"),
+    "storage_slack_up_d_e": OutputDims(_D, ("storage",), "storage_slack_up_dt_e"),
+    "storage_slack_down_d_e": OutputDims(_D, ("storage",), "storage_slack_down_dt_e"),
     "storage_usage_dt_e": OutputDims(_DT, ("storage",)),
     "node_inflow__dt": OutputDims(_DT, ("node",)),
     "node_prices_dt_e": OutputDims(("solve", "period", "time"), ("node",)),
@@ -1127,6 +1157,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "unit_capacity_ed_p": OutputDims(("unit", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "connection_capacity_ed_p": OutputDims(("connection", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "storage_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
+    "storage_flow_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     **{f"{c}_cohort_capacity_ed_p": OutputDims((c, *_COHORT_PARTS, "period"), ("parameter",),
                                                kinds=_COHORT_KINDS + _PARAMETER_QUANTITY)
        for c in ("unit", "connection", "storage")},
@@ -1637,6 +1668,12 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "node_d_ep": UnitSource("node", _U.NODE),
     "storage_state_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_usage_dt_e": UnitSource("storage", _U.STORAGE),
+    "storage_flow_dt_ep": UnitSource("storage", _U.STORAGE),
+    "storage_flow_d_ep": UnitSource("storage", _U.STORAGE),
+    "storage_slack_up_dt_e": UnitSource("storage", _U.STORAGE),
+    "storage_slack_down_dt_e": UnitSource("storage", _U.STORAGE),
+    "storage_slack_up_d_e": UnitSource("storage", _U.STORAGE),
+    "storage_slack_down_d_e": UnitSource("storage", _U.STORAGE),
     "node_inflow__dt": UnitSource("node", _U.NODE),
     "node_prices_dt_e": UnitSource("node", _U.NODE),
     "node_slack_up_dt_e": UnitSource("node", _U.NODE),
@@ -1661,6 +1698,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "unit_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
     "storage_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
+    "storage_flow_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
     "unit_cohort_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_cohort_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
     "storage_cohort_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),

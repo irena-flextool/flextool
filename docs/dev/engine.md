@@ -196,8 +196,12 @@ reader, `StorageViewMapping` into the input derivation) becomes an internal node
 parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` / `regular` / `off` from
 the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for `discharge_only`):
 efficiency √`round_trip_efficiency`, `virtual_unitsize` `unit_size_flow` (measured at the output of each arc,
-D46), `transfer_method` from `charge_discharge_method`, the `*_flow`
-costs, the lifecycle and an `invest_method` without limits.  Three more internal classes reach the model through
+D46), `transfer_method` from `charge_discharge_method` (`no_losses_no_variable_cost`, one signed flow, for a two-way
+storage with `round_trip_efficiency` 1 and no variable cost: `_signed_flow`), the `*_flow`
+costs, the lifecycle and an `invest_method` without limits.  The outputs report the connection under S
+(`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow part of `cost_storage_*`, *From / To
+storages* in `node_dt_ep`, `from_storage` / `to_storage` in `nodeGroup_flows_*`) and the state node's slack as
+`storage_slack_*`.  Three more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
 and flow when they are invested together, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
 `combinedFlowLimit` in `core/_flows.py`) and `connection__cost_sink` (`connection_cost_sink`: the arcs
@@ -268,7 +272,7 @@ lives in its own module, exposing the parts of the interface it needs —
 reserve headroom), `_reserve`, `_group_slack` (capacity margin, inertia,
 non-synchronous share), `_cumulative_invest` (investment floors and
 group / cumulative / flow-group limits), `_commodity_ladder`,
-`_dc_power_flow`, `_exact` (direction switch of `exact` connections),
+`_dc_power_flow`, `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
 Small helpers shared by these live in `_common`. `_capacity` builds the

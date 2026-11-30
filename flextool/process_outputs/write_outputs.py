@@ -46,7 +46,13 @@ from flextool.process_outputs.out_ancillary import (
     slack_variables, input_sets, dc_power_flow,
     co2_duals, capacity_margin, reserve_requirement,
 )
-from flextool.process_outputs.out_capacity import cohort_capacity, connection_capacity, storage_capacity, unit_capacity
+from flextool.process_outputs.out_capacity import (
+    cohort_capacity,
+    connection_capacity,
+    storage_capacity,
+    storage_flow_capacity,
+    unit_capacity,
+)
 from flextool.process_outputs.out_costs import (
     generic, cost_summaries, cost_breakdown_by_entity, CO2, realized_leaf_periods, shown_lines,
 )
@@ -64,7 +70,13 @@ from flextool.process_outputs.out_group import (
 from flextool.process_outputs.out_node import (
     node_summary, node_additional_results, node_ramp_envelope,
 )
-from flextool.process_outputs.out_storage import hide_internal_entities, storage_state, storage_usage
+from flextool.process_outputs.out_storage import (
+    hide_internal_entities,
+    storage_flow,
+    storage_slack,
+    storage_state,
+    storage_usage,
+)
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
     read_parameters_multi,
@@ -737,6 +749,8 @@ ALL_OUTPUTS = [
     node_summary,
     node_additional_results,
     storage_state,
+    storage_flow,
+    storage_slack,
     investment_duals,
     inertia_results,
     slack_variables,
@@ -745,6 +759,7 @@ ALL_OUTPUTS = [
     unit_capacity,
     connection_capacity,
     storage_capacity,
+    storage_flow_capacity,
     cohort_capacity,
     nodeGroup_indicators,
     nodeGroup_VRE_share,

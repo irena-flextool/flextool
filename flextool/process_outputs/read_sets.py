@@ -351,10 +351,11 @@ def _node_types(flex_data: "FlexData") -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _storage_sets(flex_data: "FlexData", node_state: pd.Index) -> tuple[pd.MultiIndex, pd.Index]:
-    """``(storage, node)`` of the node that holds each storage's state, cut to the state nodes of the solve, and
-    the internal entities of the built-in storages (``FlexData.storage_state_node`` /
-    ``storage_internal_entity``, the storage view's classes).
+def _storage_sets(flex_data: "FlexData", node_state: pd.Index,
+                  connections: pd.Index) -> tuple[pd.MultiIndex, pd.Index, pd.MultiIndex]:
+    """``(storage, node)`` of the node that holds each storage's state, cut to the state nodes of the solve, the
+    internal entities of the built-in storages and ``(storage, connection)`` of their internal connections (among
+    *connections*) (``FlexData.storage_state_node`` / ``storage_internal_entity``, the storage view's classes).
 
     A state node that no storage claims reports under its own name: only a source below the storage view (the
     in-memory test reader, which writes the node vocabulary) has such nodes."""
@@ -369,8 +370,14 @@ def _storage_sets(flex_data: "FlexData", node_state: pd.Index) -> tuple[pd.Multi
     state_node = pd.MultiIndex.from_tuples(sorted(pairs), names=["storage", "node"]) if pairs else (
         pd.MultiIndex.from_arrays([[], []], names=["storage", "node"]))
     internal = getattr(flex_data, "storage_internal_entity", None)
-    names = sorted({str(e) for e in internal["e"].to_list()}) if internal is not None and internal.height else []
-    return state_node, pd.Index(names, name="entity", dtype="object")
+    rows = ([(str(st), str(e)) for st, e in internal.select("storage", "e").iter_rows()]
+            if internal is not None and internal.height else [])
+    names = sorted({e for _, e in rows})
+    in_connections = {str(c) for c in connections}
+    flows = sorted((st, e) for st, e in rows if e in in_connections)
+    flow_index = (pd.MultiIndex.from_tuples(flows, names=["storage", "connection"]) if flows
+                  else pd.MultiIndex.from_arrays([[], []], names=["storage", "connection"]))
+    return state_node, pd.Index(names, name="entity", dtype="object"), flow_index
 
 
 def read_sets(
@@ -1011,7 +1018,8 @@ def read_sets(
     s.node_state = pd.Index(
         [n for n, t in node_types.items() if t == "storage"], name="node",
     )
-    s.storage_state_node, s.storage_internal = _storage_sets(flex_data, s.node_state)
+    s.storage_state_node, s.storage_internal, s.storage_flow = _storage_sets(flex_data, s.node_state,
+                                                                             s.process_connection)
     s.node_balance = pd.Index(
         [n for n, t in node_types.items() if t in ("balance", "storage")],
         name="node",

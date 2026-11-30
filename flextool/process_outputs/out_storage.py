@@ -9,11 +9,18 @@ entities of the built-in storages (``s.storage_internal``) are hidden from every
 import numpy as np
 import pandas as pd
 
+from flextool.process_outputs._annualize import annualize_dt_to_d
+
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
 ENTITY_LEVELS = ("node", "unit", "connection", "process", "source", "sink", "entity", "node_other")
 #: The tables that keep the engine vocabulary, internal entities included (debug only).
 ENGINE_NAMED_TABLES = frozenset({"entity_annuity_d_p"})
+
+
+#: The columns of ``storage_flow_*_ep`` (a built-in storage's flows): the charge into the storage, the discharge into
+#: its node, what the losses take on each way (the draw less the flow) and the self discharge.
+FLOW_PARAMETERS = ("charge", "discharge", "charge_loss", "discharge_loss", "self_discharge")
 
 
 def storage_of_node(s) -> dict[str, str]:
@@ -22,10 +29,22 @@ def storage_of_node(s) -> dict[str, str]:
     return dict(zip(pairs.get_level_values("node"), pairs.get_level_values("storage")))
 
 
+def storage_flows(s) -> pd.MultiIndex:
+    """``(storage, connection)`` of the built-in storages' internal connections (empty without one)."""
+    flows = getattr(s, "storage_flow", None)
+    return flows if flows is not None else pd.MultiIndex.from_arrays([[], []], names=["storage", "connection"])
+
+
+def storage_of_entity(s) -> dict[str, str]:
+    """``{state node or internal connection: storage}``: the engine entities whose results a storage reports."""
+    flows = storage_flows(s)
+    return {**storage_of_node(s), **dict(zip(flows.get_level_values("connection"), flows.get_level_values("storage")))}
+
+
 def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
-    """*index* with its *level* (state nodes; a name or a position) re-keyed to the storages that hold their
-    state, named ``storage``."""
-    names = storage_of_node(s)
+    """*index* with its *level* (state nodes or internal connections; a name or a position) re-keyed to their
+    storages, named ``storage``."""
+    names = storage_of_entity(s)
     if isinstance(index, pd.MultiIndex):
         position = level if isinstance(level, int) else index.names.index(level)
         arrays = [index.get_level_values(i) for i in range(index.nlevels)]
@@ -49,6 +68,115 @@ def storage_usage(par, s, v, r, debug):
     usage = r.storage_usage_dt.copy()
     usage.columns = by_storage(usage.columns, s)
     return [(usage, 'storage_usage_dt_e')]
+
+
+def _ends(s) -> tuple[dict[str, str], dict[str, str]]:
+    """``({connection: first node}, {connection: second node})`` (``s.process_source`` / ``process_sink``)."""
+    return (dict(zip(s.process_source.get_level_values(0), s.process_source.get_level_values(1))),
+            dict(zip(s.process_sink.get_level_values(0), s.process_sink.get_level_values(1))))
+
+
+def built_in_storage_nodes(s) -> dict[str, str]:
+    """``{storage: the node it charges from and discharges to}`` of the built-in storages (the other end of its
+    internal connection than its state node)."""
+    state = {storage: node for node, storage in storage_of_node(s).items()}
+    first, second = _ends(s)
+    return {storage: second[p] if first[p] == state[storage] else first[p] for storage, p in storage_flows(s)}
+
+
+def _arc(flow: pd.DataFrame, key: tuple) -> pd.Series:
+    """The flow column *key* (``(process, source, sink)``, MW), 0 where the arc has none."""
+    return flow[key] if key in flow.columns else pd.Series(0.0, index=flow.index)
+
+
+def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
+    """``{storage: {into_storage, into_node, from_node, from_storage: MW per realised step}}`` of the built-in
+    storages, from their internal connections' flows (``r.flow_dt``).  A connection is measured where it delivers
+    (D46), so *into_storage* is the charge and *into_node* the discharge; the draws are the flows at the sending
+    end.  A signed-flow connection (``method_2way_1var_off``) carries both directions in one value, positive from
+    its first node to its second; it has no losses."""
+    flow = r.flow_dt
+    state = {storage: node for node, storage in storage_of_node(s).items()}
+    left, right = _ends(s)
+    node_of = built_in_storage_nodes(s)
+    one_var = {str(p) for p, m in s.process_method if m == "method_2way_1var_off"}
+    out: dict[str, dict[str, pd.Series]] = {}
+    for storage, p in storage_flows(s):
+        n, first, second, node = state[storage], left[p], right[p], node_of[storage]
+        if p in one_var:
+            signed = _arc(flow, (p, first, p))
+            forward, backward = signed.clip(lower=0.0), (-signed).clip(lower=0.0)
+            into_n, into_x = (forward, backward) if second == n else (backward, forward)
+            out[storage] = {"into_storage": into_n, "into_node": into_x, "from_node": into_n,
+                            "from_storage": into_x}
+            continue
+        out[storage] = {"into_storage": _arc(flow, (p, p, n)).clip(lower=0.0),
+                        "into_node": _arc(flow, (p, p, node)).clip(lower=0.0),
+                        "from_node": _arc(flow, (p, node, p)).clip(lower=0.0),
+                        "from_storage": _arc(flow, (p, n, p)).clip(lower=0.0)}
+    return out
+
+
+def storage_flow(par, s, v, r, debug):
+    """The flows of each built-in storage (``storage_flow_dt_ep``, MW; ``storage_flow_d_ep``, MWh a year, annualised
+    as the node balance): :data:`FLOW_PARAMETERS`.  ``node_is_the_storage`` storages have none (their flows are
+    the user's own units and connections)."""
+    parts = built_in_flows_dt(s, r)
+    if not parts:
+        return []
+    state = {storage: node for node, storage in storage_of_node(s).items()}
+    columns = {}
+    for storage, f in parts.items():
+        node = state[storage]
+        self_discharge = (r.self_discharge_loss_dt[node] if node in r.self_discharge_loss_dt.columns
+                          else pd.Series(0.0, index=r.flow_dt.index))
+        values = {"charge": f["into_storage"], "discharge": f["into_node"],
+                  "charge_loss": f["from_node"] - f["into_storage"],
+                  "discharge_loss": f["from_storage"] - f["into_node"],
+                  "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0)}
+        for parameter in FLOW_PARAMETERS:
+            columns[(storage, parameter)] = values[parameter]
+    dt = pd.DataFrame(columns, index=r.flow_dt.index)
+    dt.columns = pd.MultiIndex.from_tuples(list(columns), names=["storage", "parameter"])
+    dt = dt.reindex(s.dt_realize_dispatch).fillna(0.0)
+    d = annualize_dt_to_d(dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration,
+                          div_level=1)
+    return [(dt, 'storage_flow_dt_ep'), (d, 'storage_flow_d_ep')]
+
+
+def storage_slack(par, s, v, r, debug):
+    """The slack of each built-in storage's state (its ``inflow`` spilled or left unserved): the internal state
+    node's balance slack, by storage (``storage_slack_{up,down}_{dt,d}_e``; MW, MWh a year).  A
+    ``node_is_the_storage`` storage's slack is its node's, in the node slack tables."""
+    built_in = set(storage_flows(s).get_level_values("storage"))
+    nodes = [n for n, storage in storage_of_node(s).items() if storage in built_in]
+    results = []
+    for direction, slack in (("up", v.q_state_up), ("down", v.q_state_down)):
+        columns = [n for n in nodes if n in slack.columns]
+        if not columns:
+            continue
+        dt = slack[columns].mul(par.node_capacity_for_scaling[columns], axis=1).clip(lower=0)
+        dt.columns = by_storage(pd.Index(columns, name="node"), s)
+        d = annualize_dt_to_d(dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration,
+                              div_level=1)
+        results += [(dt, f'storage_slack_{direction}_dt_e'), (d, f'storage_slack_{direction}_d_e')]
+    return results
+
+
+#: ``nodeGroup_flows`` type of a connection flow → the type of the same flow of a built-in storage.
+GROUP_FLOW_TYPES = {"from_connection": "from_storage", "to_connection": "to_storage"}
+
+
+def storage_group_columns(columns: pd.MultiIndex, s) -> pd.MultiIndex:
+    """The ``(group, type, item)`` columns of ``nodeGroup_flows_*_gpe`` with a built-in storage's internal
+    connection (item) shown as the storage: type ``from_storage`` / ``to_storage``, item the storage's name."""
+    flows = storage_flows(s)
+    if len(flows) == 0 or len(columns) == 0:
+        return columns
+    names = dict(zip(flows.get_level_values("connection"), flows.get_level_values("storage")))
+    tuples = [(g, GROUP_FLOW_TYPES[kind], names[item]) if kind in GROUP_FLOW_TYPES and item in names
+              else (g, kind, item) for g, kind, item in columns]
+    return pd.MultiIndex.from_tuples(tuples, names=columns.names)
 
 
 def hide_internal_entities(results: dict, s) -> None:

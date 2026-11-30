@@ -1,7 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
-from flextool.process_outputs.out_storage import by_storage
+from flextool.process_outputs.out_storage import by_storage, storage_flows
 
 
 def shown_lines(lines: pd.DataFrame) -> list[str]:
@@ -212,11 +212,14 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
     # invest/fixed frames (already per-entity) are sliced the same way.
     # The node table holds the node-balance slack penalties only; the costs of a storage (its state node's
     # investment, retirement and fixed-cost lines) are in the storage table, under the storage's name.
+    # A built-in storage's internal connection (its flow part) reports in the storage table, summed with its state
+    # node in each line.
+    storage_connections = list(storage_flows(s).get_level_values('connection'))
     entity_specs = (
         ('unit', list(s.process_unit), 'unit'),
-        ('connection', list(s.process_connection), 'connection'),
+        ('connection', [c for c in s.process_connection if c not in set(storage_connections)], 'connection'),
         ('node', [], 'node'),
-        ('storage', list(s.node_state), 'storage'),
+        ('storage', list(s.node_state) + storage_connections, 'storage'),
     )
 
     def _slice_cols(frame, entities):
@@ -350,6 +353,7 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
             df.index = df.index.set_names(['period', level_name])
             if kind == 'storage':
                 df.index = by_storage(df.index, s, level='storage')
+                df = df.fillna(0.0).groupby(level=['period', 'storage'], sort=False).sum()
             df = df.fillna(0.0).sort_index()
             key = f'cost_{kind}_{flavour}_d_ec'
             results.append((df, key))

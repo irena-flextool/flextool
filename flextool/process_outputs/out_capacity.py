@@ -1,7 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
-from flextool.process_outputs.out_storage import by_storage, storage_of_node
+from flextool.process_outputs.out_storage import by_storage, storage_flows, storage_of_node
 
 
 def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
@@ -130,6 +130,22 @@ def unit_capacity(par, s, v, r, debug):
 
 def connection_capacity(par, s, v, r, debug):
     """Connection capacity by period"""
+    return _connection_capacity(par, s, v, r, list(s.process_connection)), 'connection_capacity_ed_p'
+
+
+def storage_flow_capacity(par, s, v, r, debug):
+    """Flow capacity of each built-in storage by period (MW): its internal connection's capacity, keyed by the
+    storage (:func:`flextool.process_outputs.out_storage.by_storage`)."""
+    flows = storage_flows(s)
+    if len(flows) == 0:
+        return []
+    results = _connection_capacity(par, s, v, r, list(flows.get_level_values("connection")))
+    results.index = by_storage(results.index, s, level=0)
+    return [(results, 'storage_flow_capacity_ed_p')]
+
+
+def _connection_capacity(par, s, v, r, connections: list) -> pd.DataFrame:
+    """``(connection, period)`` × existing, invested, in_construction, divested, total of *connections*."""
 
     # Get all periods and filter to process_connection entities.
     # See unit_capacity above for the deterministic-period-order rationale.
@@ -140,7 +156,6 @@ def connection_capacity(par, s, v, r, debug):
         ))
     else:
         periods = sorted(set(s.d_realize_dispatch_or_invest))
-    connections = list(s.process_connection)
 
     # Create base dataframe with all combinations (connection, period order)
     index = pd.MultiIndex.from_product([connections, periods], names=['connection', 'period'])
@@ -171,9 +186,7 @@ def connection_capacity(par, s, v, r, debug):
     results['total'] = r.entity_all_capacity[connections].unstack()
 
     # Reorder columns
-    results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-
-    return results, 'connection_capacity_ed_p'
+    return results[['existing', 'invested', 'in_construction', 'divested', 'total']]
 
 
 def storage_capacity(par, s, v, r, debug):

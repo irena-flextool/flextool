@@ -73,6 +73,9 @@ the migration, are below).
   `flextool-scenario-results` stop with that error, and the AI assistant does not read them. Run the scenarios
   again. A patch release keeps the format, so 4.8.x reads 4.8.0 results.
 
+- **Connection `transfer_method` *exact* is now *exclusive_mip*** (also in a group's `transfer_method`), the name the
+  built-in storages use for the same rule (never both directions in one step). Databases are converted when they
+  are opened; results do not change.
 - **New storages default to the built-in `round_trip` method.** A storage without a `storage_method` value is now a
   `round_trip` storage (see below). Migrated databases are not affected: the migration writes
   `node_is_the_storage` on every storage it creates. A storage you add yourself and that should be charged by your
@@ -94,8 +97,13 @@ the migration, are below).
   invested and retired together and priced by the flow costs; with it, the flow is invested and retired on its own
   only when it has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). Not yet available for a built-in storage: reserves, flow profiles, flow terms in user
   constraints, the capacity margin and a node in a group with stochastics, `new_stepduration` or decomposition
-  (an error); the storage's charge and discharge flows are in the objective but not yet in their own result table.
-  See the Storages reference page.
+  (an error). See the Storages reference page.
+- **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
+  losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
+  `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance
+  (`node__dt`) shows it as *From storages* / *To storages*, a node group's dispatch as *from_storage* /
+  *to_storage* under the storage's name. A storage with `round_trip_efficiency` 1 and no variable cost uses one
+  signed flow variable internally (smaller model, no integer variable for *exclusive_mip*).
 
 ### Improvements
 

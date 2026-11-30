@@ -112,6 +112,13 @@ class TimeSeriesResults:
     storage_capacity_ed_p: pd.DataFrame | None = None
     storage_cohort_capacity_ed_p: pd.DataFrame | None = None
     storage_retirement_ed_p: pd.DataFrame | None = None
+    storage_flow_dt_ep: pd.DataFrame | None = None
+    storage_flow_d_ep: pd.DataFrame | None = None
+    storage_flow_capacity_ed_p: pd.DataFrame | None = None
+    storage_slack_up_dt_e: pd.DataFrame | None = None
+    storage_slack_down_dt_e: pd.DataFrame | None = None
+    storage_slack_up_d_e: pd.DataFrame | None = None
+    storage_slack_down_d_e: pd.DataFrame | None = None
 
     # --- NodeGroup outputs ---
     nodeGroup_flows_d_gpe: pd.DataFrame | None = None

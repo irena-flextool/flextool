@@ -563,6 +563,22 @@
       null
     ],
     [
+      "storage",
+      "flow_t",
+      null,
+      null,
+      "flows of a built-in storage in each timestep: 'charge' - into the storage, 'discharge' - into its node, 'charge_loss' / 'discharge_loss' - what the losses take on each way (the draw less the flow), 'self_discharge'.",
+      null
+    ],
+    [
+      "storage",
+      "flow_capacity",
+      null,
+      null,
+      "flow capacity of a built-in storage (charge into the storage, discharge into its node): 'existing', 'invested', 'in_construction', 'divested' and 'total', as in capacity.",
+      null
+    ],
+    [
       "unit",
       "CO2_annualized",
       null,

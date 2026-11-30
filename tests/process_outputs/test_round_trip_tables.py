@@ -1,0 +1,150 @@
+"""Results of a built-in ``round_trip`` storage (ST-3b): its flow, flow-capacity, slack and cost tables, under the
+storage's name, and its flows in the node and group tables; its internal entities appear in no table.
+
+Models (``tests/model/test_round_trip_storage.py``'s builders, on ``tests/fixtures/tests.json`` alternative
+``init``): node ``elec``, unit ``cheap`` (10 CUR/MWh, available in t1 only), unit ``peak`` (100 CUR/MWh); storage
+``S`` on ``elec``, ``round_trip_efficiency`` 0.81 (0.9 each way), E 100 MWh, F 22.5 MW, one existing unit, empty
+at the start.
+
+R1 (two 1-h steps, elec [0, -80]) with ``fixed_cost_energy`` 2 CUR/kWh/a, ``fixed_cost_flow`` 1 CUR/kW/a and
+``other_operational_cost`` 2 CUR/MWh on the discharge (the flows stay R1's: the discharge is worth 100 at the peak);
+group ``g`` (``print_dispatch`` yes) holds ``elec``:
+- t1: charge 22.5 into the storage, drawing 22.5 / 0.9 = 25 from elec (charge loss 2.5); t2: the storage gives
+  20.25 at elec, drawing 22.5 (discharge loss 2.25).  No self discharge.
+- flow capacity: 1 × 22.5 = 22.5 MW existing and in total.
+- node elec: From storages [0, 20.25], To storages [-25, 0]; no connection flows.
+- group g: from_storage S [0, 20.25] MWh, to_storage S [-25, 0] MWh.
+- costs (annualized, M CUR/a): fixed cost pre-existing = (100 MWh × 2 + 22.5 MW × 1) × 1000 / 1e6 = 0.2225, one
+  row for S (energy and flow); other operational > 0, the 40.5 CUR of the discharge.
+R5 (``discharge_only``, F 5, full, inflow +10 per step, ``penalty_down`` 1): it spills 10 − 5 / 0.9 = 4.444 per step:
+``storage_slack_down_dt_e[S]`` = 4.444, 4.444.
+"""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from tests.engine._unit_db import RunCache, b64, write_run_outputs
+from tests.model.test_round_trip_storage import R1_BASE, R1_SIZES, _base, _round_trip, _tmap
+
+_RUNS = RunCache()
+_OUT: dict[str, object] = {}
+STEPS = ["t0001", "t0002"]
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _free_runs():
+    yield
+    _RUNS.clear()
+    _OUT.clear()
+
+
+def _outputs(tmp_path_factory, name: str, base, part, extra_entities=(), extra_values=()):
+    if name not in _OUT:
+        steps, wf, scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1] + list(extra_values),
+                                    base_chain=["init"], entities=base[0] + part[0] + list(extra_entities))
+        out = tmp_path_factory.mktemp(f"{name}_out")
+        url = "sqlite:///" + (out / "results.sqlite").as_posix()
+        _OUT[name] = write_run_outputs(steps, wf, scen, out, write_methods=("parquet", "spinedb"),
+                                       results_db_url=url)
+        _OUT[f"{name}_url"] = url
+    return _OUT[name]
+
+
+def _r1(tmp_path_factory):
+    group = [["group", "g", None], ["group__node", ["g", "elec"], None]]
+    return _outputs(tmp_path_factory, "rt_r1", _base(**R1_BASE),
+                    _round_trip(number_of_existing_storages=1.0, **R1_SIZES, fixed_cost_energy=2.0,
+                                fixed_cost_flow=1.0, other_operational_cost=2.0),
+                    group, [["group", "g", "print_dispatch", b64("yes", "str")]])
+
+
+def _table(folder, name: str) -> pd.DataFrame:
+    from flextool.lean_parquet import read_lean_parquet
+
+    df = read_lean_parquet(folder / f"{name}.parquet")
+    return df.droplevel(0, axis=1) if df.columns.nlevels > 1 and df.columns.names[0] == "scenario" else df
+
+
+def _steps(series: pd.Series) -> list[float]:
+    return [float(series.xs(t, level="time").iloc[0]) for t in STEPS]
+
+
+@pytest.mark.solver
+def test_storage_flow_tables(tmp_path_factory) -> None:
+    folder = _r1(tmp_path_factory)
+    flows = _table(folder, "storage_flow_dt_ep")
+    assert sorted(set(flows.columns.get_level_values("storage"))) == ["S"]
+    expected = {"charge": [22.5, 0.0], "discharge": [0.0, 20.25], "charge_loss": [2.5, 0.0],
+                "discharge_loss": [0.0, 2.25], "self_discharge": [0.0, 0.0]}
+    for parameter, values in expected.items():
+        assert _steps(flows[("S", parameter)]) == pytest.approx(values, abs=1e-6), parameter
+    period = _table(folder, "storage_flow_d_ep")
+    ratio = float(period[("S", "charge")].iloc[0]) / float(period[("S", "discharge")].iloc[0])
+    assert ratio == pytest.approx(22.5 / 20.25, rel=1e-9)
+    capacity = _table(folder, "storage_flow_capacity_ed_p")
+    row = capacity.xs("S", level="storage").iloc[0]
+    assert (row["existing"], row["total"]) == pytest.approx((22.5, 22.5))
+
+
+@pytest.mark.solver
+def test_node_and_group_tables_show_the_storage(tmp_path_factory) -> None:
+    folder = _r1(tmp_path_factory)
+    node = _table(folder, "node_dt_ep")
+    assert _steps(node[("elec", "From storages")]) == pytest.approx([0.0, 20.25], abs=1e-6)
+    assert _steps(node[("elec", "To storages")]) == pytest.approx([-25.0, 0.0], abs=1e-6)
+    assert _steps(node[("elec", "From connections")]) == pytest.approx([0.0, 0.0], abs=1e-9)
+    assert _steps(node[("elec", "To connections")]) == pytest.approx([0.0, 0.0], abs=1e-9)
+    group = _table(folder, "nodeGroup_flows_dt_gpe")
+    assert _steps(group[("g", "from_storage", "S")]) == pytest.approx([0.0, 20.25], abs=1e-6)
+    assert _steps(group[("g", "to_storage", "S")]) == pytest.approx([-25.0, 0.0], abs=1e-6)
+
+
+@pytest.mark.solver
+def test_storage_costs_include_the_flow_part(tmp_path_factory) -> None:
+    folder = _r1(tmp_path_factory)
+    costs = _table(folder, "cost_storage_annualized_d_ec")
+    assert costs.index.get_level_values("storage").unique().tolist() == ["S"]
+    row = costs.xs("S", level="storage").iloc[0]
+    assert float(row["fixed cost pre-existing"]) == pytest.approx(0.2225, rel=1e-9)
+    assert float(row["other operational"]) > 0.0
+    total = _table(folder, "costs_dt_p")
+    column = [c for c in total.columns if (c[-1] if isinstance(c, tuple) else c) == "other operational"]
+    assert float(total[column].to_numpy().sum()) == pytest.approx(25.0 * 10.0 + 59.75 * 100.0 + 40.5, rel=1e-9)
+
+
+@pytest.mark.solver
+def test_no_internal_entity_in_any_table(tmp_path_factory) -> None:
+    from flextool.lean_parquet import read_lean_parquet
+
+    folder = _r1(tmp_path_factory)
+    for path in sorted(folder.glob("*.parquet")):
+        df = read_lean_parquet(path)
+        labels = {str(x) for axis in (df.index, df.columns) for level in range(axis.nlevels)
+                  for x in axis.get_level_values(level)}
+        assert not {x for x in labels if "|" in x and x.startswith("S|")}, path.name
+
+
+@pytest.mark.solver
+def test_storage_slack_tables(tmp_path_factory) -> None:
+    folder = _outputs(tmp_path_factory, "rt_r5", _base(2, [-20.0, -20.0]),
+                      _round_trip(unit_size_energy=100.0, unit_size_flow=5.0, number_of_existing_storages=1.0,
+                                  storage_state_start=1.0, charge_discharge_method="discharge_only",
+                                  inflow=_tmap([10.0, 10.0]), penalty_down=1.0))
+    down = _table(folder, "storage_slack_down_dt_e")
+    assert list(down.columns) == ["S"]
+    assert _steps(down["S"]) == pytest.approx([10.0 - 5.0 / 0.9] * 2, abs=1e-6)
+    assert float(_table(folder, "storage_slack_down_d_e")["S"].iloc[0]) > 0.0
+
+
+@pytest.mark.solver
+def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    _r1(tmp_path_factory)
+    with open_database_mapping(_OUT["rt_r1_url"]) as db:
+        for name in ("flow_t", "flow_capacity"):
+            values = db.find_parameter_values(entity_class_name="storage", parameter_definition_name=name)
+            assert [v["entity_byname"] for v in values] == [("S",)], name
+        names = {e["name"] for cls in ("node", "connection") for e in db.find_entities(entity_class_name=cls)}
+        assert not {n for n in names if n.startswith("S|")}

@@ -245,6 +245,8 @@ _NODEGROUP_TYPE_TO_ENTITY_CLASS: dict[str, str] = {
     "to_unit": "unit",
     "from_connection": "connection",
     "to_connection": "connection",
+    "from_storage": "storage",
+    "to_storage": "storage",
 }
 
 # Stacking band order for ``nodegroup_flows`` types (supply types first,
@@ -259,9 +261,11 @@ _NODEGROUP_TYPE_ORDER: tuple[str, ...] = (
     "from_unit",
     "from_connectionGroup",
     "from_connection",
+    "from_storage",
     "inflow",
     "slack",
     "internal_losses",
+    "to_storage",
     "to_connection",
     "to_connectionGroup",
     "to_unit",

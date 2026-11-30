@@ -119,10 +119,12 @@ categories:
     # Supply side (positive contributions to the node)
     From units:         '#2ca02c'   # green — generation delivered to node
     From connections:   '#17a2b8'   # teal — imports from neighbouring nodes
+    From storages:      '#43a047'   # bright green — discharge of the node's built-in storages
     Inflow:             '#7dd87a'   # light green — exogenous inflow (wind, hydro)
     # Draw side (negative contributions to the node)
     To units:           '#1f77b4'   # strong blue — consumption / storage charge
     To connections:     '#5b8fbf'   # steel blue — exports to neighbouring nodes
+    To storages:        '#2e7d32'   # dark green — charging of the node's built-in storages
     Self discharge:     '#808080'   # gray — storage self-discharge loss
     # Slacks (infeasibility; red family matches costs-category slacks)
     Loss of load:       '#d62728'   # strong red — upward slack (unmet demand)

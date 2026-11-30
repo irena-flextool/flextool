@@ -84,6 +84,7 @@ INVESTMENT_PERIOD_TABLES: frozenset[str] = frozenset({
     "unit_capacity_ed_p",
     "connection_capacity_ed_p",
     "storage_capacity_ed_p",
+    "storage_flow_capacity_ed_p",
     "unit_cohort_capacity_ed_p",
     "connection_cohort_capacity_ed_p",
     "storage_cohort_capacity_ed_p",
