@@ -756,6 +756,36 @@ def test_an_entity_gone_from_changed_inputs_is_explained_from_the_results(explai
     assert "No entity named" in _refused(make_context(project), entity="gone_unit", run="multi_year_1")
 
 
+@pytest.mark.parametrize("inputs", ["changed", "unreadable"])
+def test_a_storage_on_its_own_node_resolves_to_the_node_from_the_results(explain_project: Path, tmp_path: Path,
+                                                                        inputs: str) -> None:
+    """A storage on its own node (the migrated shape) whose name the input data no longer has (changed after the
+    run) or that cannot be read at all: the results have the name in the node tables (slack) and in the storage
+    tables (capacity), and the name is the node, which shows the storage's results, as with readable inputs.
+    The capacity row is the frame written here: existing 50, total 50 in each period."""
+    import os
+    import time
+
+    project = make_project(tmp_path / "p", explain_project / "input_sources" / "tests.sqlite")
+
+    def tables(folder: Path) -> None:
+        _capacity(folder, "multi_year", {"gone_bat": [(50.0, NAN, 0.0, NAN, 50.0)] * 3}, cls="storage")
+        _by_period(folder, "node_slack_up_d_e", "multi_year", {("gone_bat",): [0.0, 0.0, 0.0]}, ["node"])
+        _by_period(folder, "node_slack_down_d_e", "multi_year", {("gone_bat",): [0.0, 0.0, 0.0]}, ["node"])
+
+    record_run(project, "multi_year_1", "multi_year", succeed_writing(tables))
+    db = project / "input_sources" / "tests.sqlite"
+    if inputs == "changed":
+        later = time.time() + 3600
+        os.utime(db, (later, later))
+    else:
+        db.write_bytes(b"not a database")
+    out = _call(make_context(project), entity="gone_bat", run="multi_year_1")
+    assert out["entity_class"] == "node"
+    assert out["capacity"]["table"] == "storage_capacity_ed_p"
+    assert out["capacity"]["rows"][0] == ["p2020", 50.0, None, None, 0.0, 50.0]
+
+
 def test_one_scan_of_the_runs_per_call(ectx, monkeypatch) -> None:
     from flextool.assistant.results import _runs
 

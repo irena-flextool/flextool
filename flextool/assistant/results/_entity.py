@@ -7,8 +7,8 @@ hints the two give together (item 209).
 ``invest_method`` and ``existing`` always shown (``"default"`` / ``"not set"`` when no alternative sets them), the
 parameters of its flow and profile links (:data:`LINK_CLASSES`) and the names of its other memberships (groups,
 reserves, flowGroups).  A node lists only its own links (groups, its storage with the storage's parameters and
-profiles), not the units and connections that feed it.  A storage's results are its node's (the storage result
-tables come in a later release).
+profiles), not the units and connections that feed it.  A storage's results are the ``storage_*`` tables under
+the storage's name; a node shows those of its storage too.
 
 **Results** are read per period, each block naming its table and unit: capacity (existing, invested, divested,
 in construction, total, never summed over periods), the flows per connected node (never summed over nodes; the

@@ -713,8 +713,9 @@ Other tools keep their results short so that a project with many runs fits the a
   scenario as `get_entity` does (`invest_method` and `existing` also when no alternative sets them: `default` or
   `not set`; for a storage `number_of_existing_storages` and `unit_size_energy`), its flow and profile links with
   their parameters and its group, reserve and flowGroup memberships (a node lists its storage with the storage's
-  parameters; a name that is both a node and its own storage is explained as the node, and `entity_class`
-  `storage` explains the storage, whose results are its node's);
+  parameters; a name that is both a node and its own storage is explained as the node, also when the input data
+  can no longer be read, and `entity_class` `storage` explains the storage, whose results are the `storage_*`
+  tables under its name);
   then, per period and each with its table and unit: its capacity (existing, invested, divested, in construction,
   total; never added up over periods), its flows to and from each connected node (annualized; never added up over
   nodes), capacity factor, curtailment (VRE units), storage state, the prices at its nodes (mean, minimum and maximum

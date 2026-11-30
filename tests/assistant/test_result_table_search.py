@@ -49,8 +49,8 @@ def _stems(query: str, n: int = 8) -> list[str]:
     ("capacity factor", ["connection_cf_d_e", "unit_inputs_cf_d_ee", "unit_outputs_cf_d_ee"]),
     ("unit cost", ["cost_unit_annualized_d_ec", "cost_unit_discounted_d_ec"]),
     # Asking for duals: no penalty.
-    ("dual", ["dual_invest_effective_storage_d_e", "dual_invest_effective_connection_d_e",
-              "dual_invest_effective_unit_d_e"]),
+    ("dual", ["dual_invest_effective_connection_d_e", "dual_invest_effective_unit_d_e",
+              "dual_invest_effective_storage_d_e"]),
     ("marginal value of investment", ["dual_invest_effective_connection_d_e", "dual_invest_effective_unit_d_e",
                                       "dual_invest_effective_storage_d_e"]),
     # No-regression pins: no synonym, no preference, no dual table near the top.

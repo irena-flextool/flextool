@@ -114,7 +114,7 @@ def _entity_class(rr: _runs.ResolvedRun, db, source: str, name: str, wanted: str
     """The entity's class: the one given, else the only one of unit, connection, node and storage that has the
     name (in the input data, or in the run's results when the input data cannot be read).  A node and a storage
     of the same name (a storage on its own node, as the migration names them) are the node, which shows its
-    storage's inputs and results too."""
+    storage's inputs and results too; so are a node and a storage of the same name in the results."""
     if db is not None:
         found = [cls for cls in _entity.INPUT_CLASSES if db.entity_by_name(cls, name) is not None]
         if wanted is None and found == ["node", "storage"] and db.entity("storage__node", (name, name)) is not None:
@@ -132,7 +132,7 @@ def _entity_class(rr: _runs.ResolvedRun, db, source: str, name: str, wanted: str
         if rr.entry.get("stale_vs_input"):
             # The input data changed after the run and no longer has the entity: the run's results tell its
             # class (the "input data changed" note of run_inputs says the inputs are the current data's).
-            in_results = _entity.classes_in_results(rr.folder, name)
+            in_results = _node_first(_entity.classes_in_results(rr.folder, name))
             if len(in_results) == 1:
                 return in_results[0]
             if in_results:
@@ -145,12 +145,18 @@ def _entity_class(rr: _runs.ResolvedRun, db, source: str, name: str, wanted: str
         raise ToolError("entity_not_found", entity=name, source=source, similar=similar_text(name, everything))
     if wanted is not None:
         return wanted
-    found = _entity.classes_in_results(rr.folder, name)
+    found = _node_first(_entity.classes_in_results(rr.folder, name))
     if len(found) == 1:
         return found[0]
     if found:
         raise ToolError("explain_several_classes", entity=name, names=found, source=source)
     raise ToolError("explain_not_in_results", run=rr.folder.name, entity=name)
+
+
+def _node_first(found: list[str]) -> list[str]:
+    """The classes of a name in the run's results, a node and a storage of the same name (a storage on its own
+    node) as the node alone."""
+    return ["node"] if found == ["node", "storage"] else found
 
 
 def _value_rows(db, view, cls: str, byname: tuple[str, ...]) -> list[tuple[str, Any, str | None, str]]:
@@ -302,7 +308,13 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
     # A storage's results are the storage_* tables, under its name; a node with a storage shows them too.
     result_cls, result_name = cls, name
     blocks, missing, large = _entity.read_results(rr.folder, result_cls, result_name)
-    storage = inputs.storage if inputs is not None and cls == "node" else None
+    storage = None
+    if cls == "node":
+        # Without the node in the input data, a storage of its name in the results is the one on it.
+        if inputs is not None:
+            storage = inputs.storage
+        elif "storage" in _entity.classes_in_results(rr.folder, name):
+            storage = name
     if storage is not None:
         own, own_missing, own_large = _entity.read_results(rr.folder, "storage", storage)
         if "costs" in own:
@@ -423,7 +435,8 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
 TOOLS = [
     make_tool(
         name="explain_entity", title="One entity's inputs and results in one run",
-        description=("One unit, connection, node or storage in one run (a storage's results are its node's): its inputs in the run's scenario, and per period "
+        description=("One unit, connection, node or storage in one run (a storage's results are under its own name; a "
+                     "node with a storage of the same name shows both): its inputs in the run's scenario, and per period "
                      "with table and unit its capacity (existing, invested, divested, total), flows per connected "
                      "node, capacity factor, curtailment, storage state, prices at its nodes (mean, min, max), "
                      "non-zero discounted costs and investment value; hints name the input a result is consistent "
