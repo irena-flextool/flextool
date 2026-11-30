@@ -580,6 +580,7 @@ def _storage_shapes() -> "dict[tuple[str, str], set[Shape]]":
     for part in ("flow", "charge", "discharge"):
         out[("storage", f"unit_size_{part}")] = {Shape.SCALAR}
         out[("storage", f"fixed_cost_{part}")] = {Shape.SCALAR, Shape.MAP_PERIOD}
+    out[("storage", "unit_conversion")] = {Shape.SCALAR}
     return out
 
 

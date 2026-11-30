@@ -112,6 +112,14 @@ the migration, are below).
   `invest_cost_energy` the storage is one plant; with it, a machine with its own invest cost is invested and retired
   on its own (note W-0314 names each part), and *combined_limit* is then left out (note W-0316: the storage behaves
   as *simultaneous_allowed*). See the Storages reference page.
+- **A built-in storage in its own unit of measure.** A *round_trip* or *separate* storage takes its own
+  `unit_of_measure` (e.g. kg of hydrogen on an electricity node in MWh) and `unit_conversion` (node units per
+  storage unit, e.g. 0.0333 MWh/kg; lossless, default 1). Its energy size, inflow, limits and per-unit prices are in
+  the storage's unit; the efficiencies stay dimensionless losses. *separate*: `unit_size_charge` is in the
+  storage's unit, `unit_size_discharge` in the node's (a 1 kg/h electrolyser with `charge_efficiency` 0.7 draws
+  47.6 kW; a 16.7 kW fuel cell with `discharge_efficiency` 0.5 takes 1 kg/h). A different unit without
+  `unit_conversion` is warning W-0317; on a *node_is_the_storage* storage `unit_conversion`, or a `unit_of_measure`
+  other than its node's, is an error. See the Storages reference page.
 - **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance

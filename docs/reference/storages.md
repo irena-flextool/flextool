@@ -31,8 +31,8 @@ applies to both built-in methods).
 
 ## Size of the storage
 
-- `unit_size_energy` - [MWh] Energy capacity of one unit of the storage (in the node's unit of measure). Required,
-  above 0. Constant.
+- `unit_size_energy` - [MWh] Energy capacity of one unit of the storage (in the storage's unit of measure: see
+  [Unit of measure of a built-in storage](#unit-of-measure-of-a-built-in-storage)). Required, above 0. Constant.
 - `number_of_existing_storages` - [count] Number of existing units: the existing capacity is
   `number_of_existing_storages` × `unit_size_energy`. Default 0. Constant or period. Investments and retirements are
   continuous, in units of `unit_size_energy`; their limits and costs are per MWh (kWh).
@@ -215,6 +215,38 @@ charging and discharging at once only loses energy, so the model rarely does it,
 
 **Groups** as for round_trip: the storage goes with its node where a group places its nodes in the model's
 structure (stochastics, coarse step, decomposition region); the two machines are in no group of their own.
+
+## Unit of measure of a built-in storage
+
+A *round_trip* or *separate* storage may be measured in its own unit, for example a hydrogen tank in kg on an
+electricity node in MWh:
+
+- `unit_of_measure` - [text] the unit of the storage's amounts (default: its node's). A label, as on a node.
+- `unit_conversion` - [node unit per storage unit] how many node units one storage unit is, e.g. 0.0333 MWh/kg
+  (the lower heating value of hydrogen, 33.3 kWh/kg). Lossless: the efficiencies stay dimensionless losses. Needed
+  only when the units differ; default 1. Above 0, constant. A storage whose `unit_of_measure` differs from its
+  node's without a `unit_conversion` gets warning W-0317 (one storage unit is then one node unit).
+
+In the storage's unit are `unit_size_energy`, `inflow`, the investment, retirement and cumulative limits, the
+storage state and the per-kWh costs (per 0.001 of the storage's unit); `penalty_up`, `penalty_down`,
+`storage_state_reference_price` and `other_operational_cost` are per storage unit. The flow sizes are measured
+where they arrive (see the sizes above):
+
+- *round_trip*: `unit_size_flow` is in the storage's unit per hour, as the charge into the storage and as the
+  discharge into the node (that is `unit_size_flow` × `unit_conversion` node units); `invest_cost_flow` and
+  `fixed_cost_flow` are per kW (0.001) of the storage's unit per hour.
+- *separate*: `unit_size_charge` and its costs are in the storage's unit, `unit_size_discharge` and its costs in the
+  node's. Charging c storage units draws c × `unit_conversion` / `charge_efficiency` from the node; discharging d
+  node units takes d / (`discharge_efficiency` × `unit_conversion`) from the storage.
+
+For example, a hydrogen storage of 10 kg on an electricity node, `unit_conversion` 0.0333 MWh/kg,
+`charge_efficiency` 0.7 and `discharge_efficiency` 0.5: an electrolyser of `unit_size_charge` 1 kg/h draws
+0.0333 / 0.7 = 0.0476 MW (47.6 kW) from the node; a fuel cell of `unit_size_discharge` 0.0167 MW (16.7 kW) takes
+0.0167 / (0.5 × 0.0333) = 1 kg/h from the storage.
+
+A group's investment, retirement and cumulative capacity limits (`group__storage`) count a *round_trip* storage in
+its node's unit and a *separate* storage in its own unit. A *node_is_the_storage* storage is in its node's unit: a
+`unit_conversion`, or a `unit_of_measure` other than its node's, is an error.
 
 ## Investment and data for storages
 

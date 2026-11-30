@@ -29,7 +29,7 @@ from flextool.engine.input._param_shapes import (
     Shape,
     shape_rank,
 )
-from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
+from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS, takes_stochastic_time
 
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
@@ -81,7 +81,7 @@ def test_schema_types_match_engine_shapes(key: tuple[str, str]) -> None:
     schema_key = _schema_key(key)
     assert schema_key in DEFINITIONS, f"{key[0]}.{key[1]} is read by the engine but has no schema definition"
     expected = {_type_name(s) for s in PARAM_ALLOWED_SHAPES[key]}
-    if _engine_key(key) in STOCHASTIC_TIME_PARAMS:
+    if (takes_stochastic_time(key[1]) if key[0] == "storage" else _engine_key(key) in STOCHASTIC_TIME_PARAMS):
         expected.add("3d_map")
     assert SCHEMA_TYPES.get(schema_key, set()) == expected
 

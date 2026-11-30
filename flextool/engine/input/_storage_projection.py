@@ -29,6 +29,7 @@ def apply_storage_view(reader) -> None:
         STORAGE_COMBINED_LIMIT, STORAGE_EXCLUSIVE, STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE,
         StorageView,
         build_storage_view,
+        to_state_unit,
     )
 
     sid = reader._class_name_to_id.get("storage")
@@ -104,7 +105,10 @@ def apply_storage_view(reader) -> None:
         label_paths={pname: {name: tuple(reader._index_name_path(v)) for name, v in by.items()}
                      for pname, by in values.items()},
         values=values, defaults={pname: pdef["default_value"] for pname, pdef in storage_pdefs.items()},
-        entity_names=user_names, warn=False)
+        entity_names=user_names,
+        node_units={reader._entity_by_id[eid][1]: v for eid, v in explicit(nid, "unit_of_measure").items()
+                    if eid in reader._entity_by_id},
+        warn=False)
     reader.storage_view = view
     # The internal entities of the built-in storages (connection or units, with their arcs), with their own values.
     for part in view.built_in.values():
@@ -132,8 +136,9 @@ def apply_storage_view(reader) -> None:
             "default_value": spdef["default_value"] if keep_default else None,
             "default_type": spdef["default_type"] if keep_default else None,
             "value_list_id": spdef["value_list_id"]}
-        rows = [(node_of_eid[eid], v) for eid, v in reader._param_rows.get((sid, spdef["id"]), [])
-                if eid in node_of_eid]
+        rows = [(node_of_eid[eid], v if storage_name[eid] not in view.built_in else to_state_unit(
+                    s_name, v, view.built_in[storage_name[eid]].state_conversion))
+                for eid, v in reader._param_rows.get((sid, spdef["id"]), []) if eid in node_of_eid]
         if rows:
             reader._param_rows[(nid, npdef_id)] = rows
     for part in view.built_in.values():

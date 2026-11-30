@@ -23,6 +23,7 @@ from flextool.engine.input._storage_view import (
     STORAGE_STATE_NODE,
     StorageView,
     build_storage_view,
+    to_state_unit,
 )
 
 
@@ -99,7 +100,9 @@ class StorageViewMapping:
                                 for pv in values("storage", name)}
                          for cls, name in defs if cls == "storage"},
             values=explicit, defaults={name: default("storage", name) for cls, name in defs if cls == "storage"},
-            entity_names=user_names, warn=True)
+            entity_names=user_names,
+            node_units={pv["entity_byname"][0]: pv["parsed_value"] for pv in values("node", "unit_of_measure")},
+            warn=True)
         # The internal entities of the built-in storages, with their own values.
         node_ids = {name: item["id"] for name, item in node_items.items()}
         for part in view.built_in.values():
@@ -147,7 +150,12 @@ class StorageViewMapping:
                 node = node_of.get(pv["entity_byname"][0])
                 if node is None:
                     continue
-                self._values.append(self._value("node", (node,), n_name, pv, node_ids[node]))
+                part = view.built_in.get(pv["entity_byname"][0])
+                converted = (pv["parsed_value"] if part is None else
+                             to_state_unit(s_name, pv["parsed_value"], part.state_conversion))
+                self._values.append(self._value("node", (node,), n_name, pv, node_ids[node])
+                                    if converted is pv["parsed_value"]
+                                    else self._new_value(defs, "node", (node,), n_name, converted, node_ids[node]))
         # node_type storage on the storages' nodes.
         if ("node", "node_type") in defs:
             alternatives = {pv["entity_byname"][0]: pv["alternative_name"] for pv in values("node", "node_type")}

@@ -707,6 +707,9 @@ def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
     out.update({(name, "storage"): PARAMETER_TYPES[(par, cls)]
                 for name, (cls, par) in BUILT_IN_ENGINE_PARAMETERS.items()})
     out[("other_operational_cost_method", "storage")] = QuantityType.DIMENSIONLESS
+    # A label, and a ratio of two units of measure (the view converts the storage's values with it).
+    out[("unit_of_measure", "storage")] = QuantityType.DIMENSIONLESS
+    out[("unit_conversion", "storage")] = QuantityType.DIMENSIONLESS
     return out
 
 
@@ -780,6 +783,8 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     ("small_number_threshold", "model"): "[unit of each LP coefficient]",
     # An energy per capacity started (MWh/MW = h, typed DURATION): the unit says what it is per.
     ("startup_energy", "unit__inputNode"): "[MWh per MW started]",
+    # The ratio of a storage's unit of measure to its node's (e.g. MWh/kg).
+    ("unit_conversion", "storage"): "[node unit per storage unit]",
 }
 
 

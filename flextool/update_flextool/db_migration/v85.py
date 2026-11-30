@@ -59,9 +59,9 @@ V85_CLASSES: tuple[tuple, ...] = (
 )
 
 _UNIT_SIZE_TEXT = (
-    "[MWh] Energy capacity of one unit of the storage (in the node's unit_of_measure). The existing capacity is "
-    "number_of_existing_storages x unit_size_energy; investments and retirements are continuous and their limits "
-    "are in MWh. Required, above 0. Constant.")
+    "[MWh] Energy capacity of one unit of the storage (in the storage's unit_of_measure, else its node's). The "
+    "existing capacity is number_of_existing_storages x unit_size_energy; investments and retirements are "
+    "continuous and their limits are in MWh. Required, above 0. Constant.")
 _COUNT_TEXT = (
     "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x "
     "unit_size_energy. Default 0. Constant or period.")
@@ -148,6 +148,15 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
     ("is_non_synchronous", ("str",), "network", "no", "yes_no",
      "[yes/no] Whether the discharge counts as non-synchronous in the non-synchronous limit of the groups of the "
      "storage's node (built-in). Default no."),
+    ("unit_of_measure", ("str",), "basics", None, None,
+     "[text] Unit of measure of the storage's amounts, e.g. kg (default: its node's). A label: the built-in storage's "
+     "energy size, state, inflow and limits are in this unit, its flows into the storage in this unit per hour, "
+     "its prices and penalties per this unit (per-kWh costs per 0.001 of it); unit_conversion converts to the "
+     "node's unit. A node_is_the_storage storage is in its node's unit: a different unit is an error."),
+    ("unit_conversion", ("float",), "basics", None, None,
+     "[node unit per storage unit] e.g. 0.0333 MWh/kg for a hydrogen storage on an electricity node (built-in). "
+     "Lossless: one storage unit is this many node units; the efficiencies stay dimensionless losses. Needed only "
+     "when unit_of_measure differs from the node's. Default 1. Above 0. Constant."),
 )
 _NODE_TYPE_TEXT = (
     "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint "

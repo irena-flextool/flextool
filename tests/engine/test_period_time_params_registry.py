@@ -30,7 +30,8 @@ _BUILT_IN_DUAL_2D = {("storage", p) for p in (
 _BUILT_IN_PERIOD_ONLY = {("storage", p) for p in (
     "invest_cost_flow", "invest_cost_charge", "invest_cost_discharge",
     "fixed_cost_flow", "fixed_cost_charge", "fixed_cost_discharge")}
-_BUILT_IN_EXCLUDED = {("storage", p) for p in ("unit_size_flow", "unit_size_charge", "unit_size_discharge")}
+_BUILT_IN_EXCLUDED = {("storage", p) for p in ("unit_size_flow", "unit_size_charge", "unit_size_discharge",
+                                                  "unit_conversion")}
 _STORAGE_DUAL_2D = {("storage", p) for p in (
     "availability", "self_discharge_loss", "storage_state_reference_value")} | _BUILT_IN_DUAL_2D
 _STORAGE_PERIOD_ONLY = {("storage", p) for p in (

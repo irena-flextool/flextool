@@ -36,6 +36,15 @@ A built-in storage S on node X becomes internal entities with reserved names (:f
   limits; ``other_operational_cost`` on the output arc of each paying unit.  ``charge_only`` / ``discharge_only``
   build one of them.
 
+A built-in storage may be in its own ``unit_of_measure`` (e.g. kg on an electricity node in MWh) with
+``unit_conversion`` c (node units per storage unit, lossless, default 1; D26, D49):
+
+* ``separate``: ``S|state`` is in the storage's unit and the units carry c: ``S|charge`` has efficiency η_c / c
+  (storage units out per node unit in), ``S|discharge`` η_d · c (node units out per storage unit in);
+* ``round_trip``: ``S|state`` is in the node's unit (one connection has one efficiency for both directions, so it
+  cannot convert): the storage's amounts are × c and its prices per storage unit ÷ c (:data:`ROUND_TRIP_CONVERTED`,
+  :func:`to_state_unit`), on the state node and on the connection; the outputs divide them back.
+
 For each ``group__node(g, X)``, ``group__follow_node(g, S|state)`` (:data:`GROUP_FOLLOW_NODE`): the state node
 is in X's stochastic branches, coarse step and decomposition region, and in no other role of g.
 
@@ -121,8 +130,22 @@ SEPARATE_PARAMETERS: tuple[str, ...] = (
 #: The parameters of the built-in methods only (an explicit value on a ``node_is_the_storage`` storage is an error).
 BUILT_IN_PARAMETERS: tuple[str, ...] = (
     "round_trip_efficiency", "charge_discharge_method", "availability_flow", "other_operational_cost",
-    "other_operational_cost_method", "inflow", "penalty_up", "penalty_down", "is_non_synchronous",
+    "other_operational_cost_method", "inflow", "penalty_up", "penalty_down", "is_non_synchronous", "unit_conversion",
     *ROUND_TRIP_PARAMETERS, *SEPARATE_PARAMETERS)
+#: ``{storage parameter: power of unit_conversion}`` of a ``round_trip`` storage in its own unit of measure: its state
+#: node is in the node's unit, so its amounts are × c (1) and its prices per storage unit ÷ c (-1).  Shares, counts,
+#: years, choices and efficiencies are unchanged.
+ROUND_TRIP_CONVERTED: dict[str, int] = {
+    **{name: 1 for name in (
+        "unit_size_energy", "unit_size_flow", "inflow", "invest_forced", "invest_max_period", "invest_max_total",
+        "invest_min_period", "invest_min_total", "retire_max_period", "retire_max_total", "retire_min_period",
+        "retire_min_total", "cumulative_max_capacity", "cumulative_min_capacity")},
+    **{name: -1 for name in (
+        "invest_cost_energy", "fixed_cost_energy", "invest_cost_flow", "fixed_cost_flow", "life_extension_cost",
+        "net_salvage_value", "other_operational_cost", "penalty_up", "penalty_down", "storage_state_reference_price",
+        "constraint_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
+        "constraint_in_construction_capacity_coeff", "constraint_invested_capacity_coeff",
+        "constraint_retired_capacity_coeff", "constraint_state_coeff")}}
 #: ``{built-in storage parameter: (engine class, parameter)}``: the value the engine reads it as (on the internal
 #: connection, units or state node; shapes, quantity types and time aggregation follow that parameter).
 #: ``round_trip_efficiency`` becomes the connection's efficiency through a square root.
@@ -188,7 +211,9 @@ class BuiltInStorage:
     out (:func:`combined_limit_applies`); ``exclusive``: the two units of an ``exclusive_mip`` ``separate`` storage;
     ``cost_sinks``: ``(connection, node)`` rows of :data:`CONNECTION_COST_SINK`; ``cost_unpaid``: the variable cost
     is only on a direction the storage does not have (W-0315); ``invest_method``: the processes' ``invest_method``.
-    ``unit_size_energy``: the energy size (MWh)."""
+    ``unit_size_energy``: the energy size in the state node's unit.  ``state_conversion``: the factor c the storage's
+    own values take on the state node (:func:`to_state_unit`): its ``unit_conversion`` for ``round_trip``, 1 for
+    ``separate`` (whose units carry it)."""
     storage: str
     node: str
     state: str
@@ -205,6 +230,7 @@ class BuiltInStorage:
     cost_sinks: tuple[tuple[str, str], ...]
     cost_unpaid: bool
     invest_method: str | None
+    state_conversion: float = 1.0
 
     @property
     def combined_pair(self) -> tuple[str, str] | None:
@@ -261,6 +287,24 @@ def _apply(value, fn):
     if isinstance(value, Map):
         return Map(list(value.indexes), [_apply(v, fn) for v in value.values], index_name=value.index_name)
     return fn(float(value))
+
+
+def takes_stochastic_time(name: str) -> bool:
+    """Whether the storage parameter *name* takes a stochastic-time map: one the state node reads as a node parameter
+    that takes it (availability, inflow, penalties).  The built-in units' and connection's own parameters do not (they
+    are in no ``include_stochastics`` group)."""
+    from flextool.engine.input._param_shapes import STOCHASTIC_TIME_PARAMS
+
+    return ("node", NODE_PARAMETERS.get(name, name)) in STOCHASTIC_TIME_PARAMS
+
+
+def to_state_unit(name: str, value, conversion: float):
+    """The storage parameter *name*'s *value* in its state node's unit: × or ÷ *conversion*
+    (:data:`ROUND_TRIP_CONVERTED`; a ``BuiltInStorage.state_conversion``), else unchanged."""
+    power = ROUND_TRIP_CONVERTED.get(name)
+    if conversion == 1.0 or power is None or value is None or isinstance(value, str):
+        return value
+    return _apply(value, (lambda x: x * conversion) if power > 0 else (lambda x: x / conversion))
 
 
 def investment_tie(given: Mapping[str, Any], part: str = "flow", others: tuple[str, ...] = ()) -> tuple[bool, str]:
@@ -358,10 +402,18 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
             "node_values": node_values}
 
 
-def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str]) -> BuiltInStorage | None:
+def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str],
+                conversion: float = 1.0) -> BuiltInStorage | None:
     """The internal parts of the ``round_trip`` storage *storage* on *node*; *given*: its explicit values, *value*:
-    ``name -> resolved value`` (explicit, else the storage default).  Appends to *errors* and returns ``None`` on an
-    input error."""
+    ``name -> resolved value`` (explicit, else the storage default), both in the storage's unit; *conversion*: its
+    ``unit_conversion`` (the parts are in the node's unit, :func:`to_state_unit`).  Appends to *errors* and returns
+    ``None`` on an input error."""
+    raw_value = value
+    given = {name: to_state_unit(name, v, conversion) for name, v in given.items()}
+
+    def value(name: str):
+        return to_state_unit(name, raw_value(name), conversion)
+
     sizes = {k: given.get(k) for k in ("unit_size_energy", "unit_size_flow")}
     bad = [k for k, v in sizes.items() if not _is_number(v) or not v > 0.0]
     if bad:
@@ -417,12 +469,15 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
         tied=(flow,) if tied else (), ties=(("flow", tied, why),),
         combined=(flow,) if method == "combined_limit" and not signed else (), combined_dropped=False, exclusive=(),
         cost_sinks=sinks,
-        cost_unpaid=shared["cost_unpaid"], invest_method=shared["invest_method"])
+        cost_unpaid=shared["cost_unpaid"], invest_method=shared["invest_method"], state_conversion=conversion)
 
 
-def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str]) -> BuiltInStorage | None:
+def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str],
+              conversion: float = 1.0) -> BuiltInStorage | None:
     """The internal parts of the ``separate`` storage *storage* on *node* (as :func:`_round_trip`): a charging unit
-    and a discharging unit, each measured at its output (D46)."""
+    and a discharging unit, each measured at its output (D46); the state is in the storage's unit and the units'
+    efficiencies carry its *conversion* (η_c / c storage units per node unit, η_d · c node units per storage
+    unit)."""
     shared = _shared(storage, given, value, errors)
     if shared is None:
         return None
@@ -457,6 +512,8 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
             errors.append(f"storage {storage}: {name} must be in (0, 1] in every period and step.")
             return None
         eta[p] = 1.0 if source is None else (own if own is not None else _apply(rte, math.sqrt))
+        if conversion != 1.0:
+            eta[p] = _apply(eta[p], (lambda x: x / conversion) if p == "charge" else (lambda x: x * conversion))
     ties = tuple((p, *investment_tie(given, p, tuple(o for o in ("charge", "discharge") if o != p))) for p in parts)
     if any(not tied for _p, tied, _why in ties) and given.get("life_extension_years") is not None:
         errors.append(f"storage {storage}: life_extension_years extends the whole storage, so its energy, charge and "
@@ -510,30 +567,33 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                        label_paths: Mapping[str, Mapping[str, tuple]] | None = None,
                        values: Mapping[str, Mapping[str, Any]] | None = None,
                        defaults: Mapping[str, Any] | None = None, entity_names: Iterable[str] = (),
-                       warn: bool) -> StorageView:
+                       node_units: Mapping[str, Any] | None = None, warn: bool) -> StorageView:
     """The :class:`StorageView` of the active *storages*, their active ``storage__node`` *links* ``(storage,
     node)``, their resolved ``storage_method`` (*methods*), the resolved ``node_type`` of every node
     (*node_types*), their explicit ``unit_size_energy`` (*unit_sizes*), the raw ``index_name`` path of each
     explicit storage value (*label_paths*: ``{parameter: {storage: path}}``, ``()`` for a constant), the explicit
     storage values (*values*: ``{parameter: {storage: parsed value}}``), the storage definitions' defaults
-    (*defaults*) and the names of the user's nodes, units and connections (*entity_names*, for the reserved names).
+    (*defaults*), the names of the user's nodes, units and connections (*entity_names*, for the reserved names) and
+    the explicit ``unit_of_measure`` of the nodes (*node_units*; none: MWh).
 
     Raises :class:`FlexToolConfigError` (all errors in one message) for a storage linked to more than one node, a
     storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, a
     ``node_is_the_storage`` storage without a ``unit_size_energy`` above 0 or with a built-in parameter, a built-in
     storage whose sizes or efficiencies are not valid (:func:`_round_trip`, :func:`_separate`), that has a parameter
-    of the other built-in method or whose internal name a user entity has,
+    of the other built-in method or whose internal name a user entity has, a ``unit_conversion`` not above 0, a
+    ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's (D56),
     and a storage value whose shape its ``PARAM_ALLOWED_SHAPES`` entry does not allow (the same message as the node
     and unit checks; a map deeper than period × time of a stochastic-time parameter is left to the reader's
     stochastic-time check).  A storage with no active node is left out with warning W-0313 when *warn* (the input
     derivation warns; the cascade reader, which reads the same scenario, does not); so is note W-0314 (how a
-    built-in storage invests), warning W-0315 (a cost on a direction the storage does not have) and note W-0316 (a
-    combined_limit left out)."""
+    built-in storage invests), warning W-0315 (a cost on a direction the storage does not have), note W-0316 (a
+    combined_limit left out) and warning W-0317 (a built-in storage in another unit than its node's without a
+    ``unit_conversion``)."""
+    from flextool import units_of_measure as uom
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     from flextool.engine.input._param_shapes import (
         PARAM_ALLOWED_SHAPES,
-        STOCHASTIC_TIME_PARAMS,
         entity_label_path_error,
     )
 
@@ -545,7 +605,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     for name, paths in sorted((label_paths or {}).items()):
         if ("storage", name) not in PARAM_ALLOWED_SHAPES or not paths:
             continue
-        stochastic = ("node", NODE_PARAMETERS.get(name, name)) in STOCHASTIC_TIME_PARAMS
+        stochastic = takes_stochastic_time(name)
         for storage, path in sorted(paths.items()):
             if stochastic and len(path) > 2:
                 continue  # a stochastic-time map: the reader checks its labels on the node (stochastic_time_entities)
@@ -557,6 +617,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     for storage, node in links:
         linked.setdefault(storage, []).append(node)
     unlinked: list[str] = []
+    unconverted: list[str] = []
+    node_units = node_units or {}
     node_of: dict[str, str] = {}
     built_in: dict[str, BuiltInStorage] = {}
     for storage in sorted(set(storages)):
@@ -579,7 +641,17 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
             continue
         given = {name: by[storage] for name, by in values.items() if storage in by}
         method = methods.get(storage, NODE_IS_THE_STORAGE)
+        own_unit = given.get("unit_of_measure")
+        node_unit = uom.normalise(node_units.get(node))
+        other_unit = own_unit is not None and uom.normalise(own_unit) != node_unit
         if method in (ROUND_TRIP, SEPARATE):
+            conversion = given.get("unit_conversion")
+            if conversion is not None and (not _is_number(conversion) or not conversion > 0.0):
+                errors.append(f"storage {storage}: unit_conversion must be above 0 (units of node {node} per unit of "
+                              "the storage).")
+                continue
+            if conversion is None and other_unit:
+                unconverted.append(storage)
             internal = ((flow_connection_name(storage),) if method == ROUND_TRIP
                         else (charge_unit_name(storage), discharge_unit_name(storage)))
             for name in (state_node_name(storage), *internal):
@@ -594,7 +666,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 continue
             build = _round_trip if method == ROUND_TRIP else _separate
             part = build(storage, node, {**given, "unit_size_energy": unit_sizes.get(storage)}, lambda n: (
-                given[n] if n in given else defaults.get(n)), errors)
+                given[n] if n in given else defaults.get(n)), errors, 1.0 if conversion is None else float(conversion))
             if part is not None:
                 built_in[storage] = part
             continue
@@ -606,6 +678,11 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
             errors.append(f"storage {storage} is node_is_the_storage, which takes no {', '.join(extra)} (they belong "
                           "to the built-in storage methods; its node's units and connections charge and discharge "
                           "it).")
+            continue
+        if other_unit:
+            errors.append(f"storage {storage} has unit_of_measure {uom.normalise(own_unit)}, but its node {node} is in "
+                          f"{node_unit}: a node_is_the_storage storage is in its node's unit (set unit_of_measure on "
+                          "the node, or remove it from the storage).")
             continue
         size = unit_sizes.get(storage)
         if not _is_number(size) or not size > 0.0:
@@ -638,4 +715,6 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 run_warnings.warn("W-0315", storage)
             if part.combined_dropped:
                 run_warnings.note("W-0316", [storage])
+        for storage in unconverted:
+            run_warnings.warn("W-0317", storage)
     return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())))
