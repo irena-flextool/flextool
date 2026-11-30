@@ -30,15 +30,26 @@ def storage_of_node(s) -> dict[str, str]:
 
 
 def storage_flows(s) -> pd.MultiIndex:
-    """``(storage, connection)`` of the built-in storages' internal connections (empty without one)."""
+    """``(storage, process)`` of the built-in storages' internal connection (``round_trip``) or units
+    (``separate``) (empty without one)."""
     flows = getattr(s, "storage_flow", None)
-    return flows if flows is not None else pd.MultiIndex.from_arrays([[], []], names=["storage", "connection"])
+    return flows if flows is not None else pd.MultiIndex.from_arrays([[], []], names=["storage", "process"])
 
 
 def storage_of_entity(s) -> dict[str, str]:
-    """``{state node or internal connection: storage}``: the engine entities whose results a storage reports."""
+    """``{state node or internal process: storage}``: the engine entities whose results a storage reports."""
     flows = storage_flows(s)
-    return {**storage_of_node(s), **dict(zip(flows.get_level_values("connection"), flows.get_level_values("storage")))}
+    return {**storage_of_node(s), **dict(zip(flows.get_level_values("process"), flows.get_level_values("storage")))}
+
+
+def flow_parts(s) -> dict[str, str]:
+    """``{internal process: part}`` of the built-in storages' flow parts: ``flow`` for a ``round_trip`` storage's
+    connection, ``charge`` for a ``separate`` storage's unit into its state node, ``discharge`` for the other."""
+    state = {storage: node for node, storage in storage_of_node(s).items()}
+    connections = set(s.process_connection)
+    into = set(zip(s.process_sink.get_level_values(0), s.process_sink.get_level_values(1)))
+    return {p: "flow" if p in connections else "charge" if (p, state[storage]) in into else "discharge"
+            for storage, p in storage_flows(s)}
 
 
 def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
@@ -78,7 +89,7 @@ def _ends(s) -> tuple[dict[str, str], dict[str, str]]:
 
 def built_in_storage_nodes(s) -> dict[str, str]:
     """``{storage: the node it charges from and discharges to}`` of the built-in storages (the other end of its
-    internal connection than its state node)."""
+    internal connection or units than its state node)."""
     state = {storage: node for node, storage in storage_of_node(s).items()}
     first, second = _ends(s)
     return {storage: second[p] if first[p] == state[storage] else first[p] for storage, p in storage_flows(s)}
@@ -91,7 +102,8 @@ def _arc(flow: pd.DataFrame, key: tuple) -> pd.Series:
 
 def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
     """``{storage: {into_storage, into_node, from_node, from_storage: MW per realised step}}`` of the built-in
-    storages, from their internal connections' flows (``r.flow_dt``).  A connection is measured where it delivers
+    storages, from the flows of their internal connection or units (``r.flow_dt``; a unit's arcs are its input
+    ``(p, node, p)`` and its output ``(p, p, node)``, as a connection's).  A process is measured where it delivers
     (D46), so *into_storage* is the charge and *into_node* the discharge; the draws are the flows at the sending
     end.  A signed-flow connection (``method_2way_1var_off``) carries both directions in one value, positive from
     its first node to its second; it has no losses."""
@@ -107,13 +119,16 @@ def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
             signed = _arc(flow, (p, first, p))
             forward, backward = signed.clip(lower=0.0), (-signed).clip(lower=0.0)
             into_n, into_x = (forward, backward) if second == n else (backward, forward)
-            out[storage] = {"into_storage": into_n, "into_node": into_x, "from_node": into_n,
-                            "from_storage": into_x}
-            continue
-        out[storage] = {"into_storage": _arc(flow, (p, p, n)).clip(lower=0.0),
-                        "into_node": _arc(flow, (p, p, node)).clip(lower=0.0),
-                        "from_node": _arc(flow, (p, node, p)).clip(lower=0.0),
-                        "from_storage": _arc(flow, (p, n, p)).clip(lower=0.0)}
+            parts = {"into_storage": into_n, "into_node": into_x, "from_node": into_n, "from_storage": into_x}
+        else:
+            parts = {"into_storage": _arc(flow, (p, p, n)).clip(lower=0.0),
+                     "into_node": _arc(flow, (p, p, node)).clip(lower=0.0),
+                     "from_node": _arc(flow, (p, node, p)).clip(lower=0.0),
+                     "from_storage": _arc(flow, (p, n, p)).clip(lower=0.0)}
+        if storage in out:
+            # A separate storage: its charging and discharging units add up.
+            parts = {key: out[storage][key].add(series, fill_value=0.0) for key, series in parts.items()}
+        out[storage] = parts
     return out
 
 
@@ -163,21 +178,21 @@ def storage_slack(par, s, v, r, debug):
     return results
 
 
-#: ``nodeGroup_flows`` types of a connection's flows (the flow into a group node, the draw from it).
-GROUP_CONNECTION_TYPES = ("from_connection", "to_connection")
+#: ``nodeGroup_flows`` types of a connection's or unit's flows (the flow into a group node, the draw from it).
+GROUP_PROCESS_TYPES = ("from_connection", "to_connection", "from_unit", "to_unit")
 
 
 def storage_group_flows(frame: pd.DataFrame, s, r, step_duration) -> pd.DataFrame:
     """``nodeGroup_flows_dt_gpe`` (*frame*, MWh per step, columns ``(group, type, item)``) with each built-in
-    storage's internal connection shown as the storage: its connection columns replaced by ``from_storage`` (the
+    storage's internal connection or units shown as the storage: their columns replaced by ``from_storage`` (the
     discharge into the group's node) and ``to_storage`` (the charging draw from it, negative), item the storage's
     name, from :func:`built_in_flows_dt` (a signed-flow connection has one column for both directions)."""
     flows = storage_flows(s)
     if len(flows) == 0 or frame.shape[1] == 0:
         return frame
-    names = dict(zip(flows.get_level_values("connection"), flows.get_level_values("storage")))
+    names = dict(zip(flows.get_level_values("process"), flows.get_level_values("storage")))
     columns = frame.columns
-    hit = [c for c in columns if c[1] in GROUP_CONNECTION_TYPES and c[2] in names]
+    hit = [c for c in columns if c[1] in GROUP_PROCESS_TYPES and c[2] in names]
     if not hit:
         return frame
     groups = sorted({(g, names[item]) for g, _kind, item in hit})

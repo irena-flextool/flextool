@@ -1,7 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
-from flextool.process_outputs.out_storage import by_storage, storage_flows, storage_of_node
+from flextool.process_outputs.out_storage import by_storage, flow_parts, storage_flows, storage_of_node
 
 
 def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
@@ -69,9 +69,37 @@ def _with_built_divested(divested: pd.Series, par, v, members, names) -> pd.Seri
 
 def unit_capacity(par, s, v, r, debug):
     """Unit capacity by period"""
+    return _process_capacity(par, s, v, r, list(s.process_unit), 'unit'), 'unit_capacity_ed_p'
 
-    # Get all periods and filter to process_unit entities.  Sort
-    # periods deterministically: the nested cascade unions
+
+def connection_capacity(par, s, v, r, debug):
+    """Connection capacity by period"""
+    return _process_capacity(par, s, v, r, list(s.process_connection), 'connection'), 'connection_capacity_ed_p'
+
+
+def storage_flow_capacity(par, s, v, r, debug):
+    """Flow capacity of each built-in storage by period (MW): the capacity of its internal connection (part
+    ``flow``) or of its charging and discharging units (parts ``charge`` and ``discharge``), keyed by the storage
+    (:func:`flextool.process_outputs.out_storage.by_storage`)."""
+    flows = storage_flows(s)
+    if len(flows) == 0:
+        return []
+    processes = list(flows.get_level_values("process"))
+    results = _process_capacity(par, s, v, r, processes, 'process')
+    parts = flow_parts(s)
+    index = results.index
+    results.index = pd.MultiIndex.from_arrays(
+        [by_storage(index, s, level=0).get_level_values(0),
+         pd.Index([parts[p] for p in index.get_level_values(0)], dtype=object),
+         index.get_level_values(1)], names=['storage', 'part', 'period'])
+    return [(results.sort_index(), 'storage_flow_capacity_ed_p')]
+
+
+def _process_capacity(par, s, v, r, processes: list, level: str) -> pd.DataFrame:
+    """``(<level>, period)`` × existing, invested, in_construction, divested, total of the units or connections
+    *processes*."""
+
+    # Get all periods.  Sort periods deterministically: the nested cascade unions
     # ``d_realize_dispatch_or_invest`` across rolls and the invest
     # parent step's invest_periods come from a Polars ``.unique()``
     # call whose row order is hash-partitioned and unstable across
@@ -85,107 +113,41 @@ def unit_capacity(par, s, v, r, debug):
         ))
     else:
         periods = sorted(set(s.d_realize_dispatch_or_invest))
-    processes = list(s.process_unit)
 
-    # Create base dataframe with all combinations (unit, period order)
-    index = pd.MultiIndex.from_product([processes, periods], names=['unit', 'period'])
+    # Create base dataframe with all combinations (process, period order)
+    index = pd.MultiIndex.from_product([processes, periods], names=[level, 'period'])
     results = pd.DataFrame(index=index)
     results.columns.name = 'parameter'
 
-    # Existing capacity - filter to process_unit only.  Uses
-    # ``par.entity_pre_existing`` (the static pre-invest baseline), NOT
-    # ``entity_all_existing`` (the cumulative chain-sum).  On a multi-
-    # solve handoff (e.g. an invest solve feeding a dispatch solve) the
-    # handoff folds the prior solve's ``v_invest`` into
-    # ``entity_all_existing``; reading that here would misreport newly
-    # invested capacity under "existing" in the dispatch solve.  The
+    # Existing capacity.  Uses ``par.entity_pre_existing`` (the static
+    # pre-invest baseline), NOT ``entity_all_existing`` (the cumulative
+    # chain-sum).  On a multi-solve handoff (e.g. an invest solve feeding
+    # a dispatch solve) the handoff folds the prior solve's ``v_invest``
+    # into ``entity_all_existing``; reading that here would misreport
+    # newly invested capacity under "existing" in the dispatch solve.  The
     # invested capacity is reported in the ``invested`` column (this
-    # solve's / roll's ``v_invest``) and the ``total`` column carries
-    # the cumulative sum; ``existing`` stays at the original baseline,
-    # before retirements (also those of earlier solves): they are the
+    # solve's / roll's ``v_invest``) and the ``total`` column carries the
+    # cumulative sum; ``existing`` stays at the original baseline, before
+    # retirements (also those of earlier solves): they are the
     # ``divested`` column of their period.
-    existing = par.entity_pre_existing[processes].unstack()
-    results['existing'] = existing
+    results['existing'] = par.entity_pre_existing[processes].unstack()
 
     # Capacity coming online (invested) and in construction
-    results['invested'], results['in_construction'] = _invest_columns(par, s, v, s.process_unit)
-
-    # Divested capacity - default to None, overwrite if data exists
-    results['divested'] = pd.Series(dtype=float)
-    divest = _realized_divest(v)
-    if not divest.empty and len(divest.columns) > 0:
-        ed_unit_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(s.process_unit)]
-        unstacked_divest = divest.unstack()
-        ed_unit_divest = ed_unit_divest.intersection(unstacked_divest.index)
-        unit_divest = ed_unit_divest.get_level_values('entity').unique()
-        results['divested'] = unstacked_divest[ed_unit_divest] * par.entity_unitsize[unit_divest]
-    results['divested'] = _with_built_divested(results['divested'], par, v, s.process_unit, results.index.names)
-
-    # Total capacity - filter to process_unit only
-    total = r.entity_all_capacity[processes].unstack()
-    results['total'] = total
-    results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-    return results, 'unit_capacity_ed_p'
-
-
-def connection_capacity(par, s, v, r, debug):
-    """Connection capacity by period"""
-    return _connection_capacity(par, s, v, r, list(s.process_connection)), 'connection_capacity_ed_p'
-
-
-def storage_flow_capacity(par, s, v, r, debug):
-    """Flow capacity of each built-in storage by period (MW): its internal connection's capacity, keyed by the
-    storage (:func:`flextool.process_outputs.out_storage.by_storage`)."""
-    flows = storage_flows(s)
-    if len(flows) == 0:
-        return []
-    results = _connection_capacity(par, s, v, r, list(flows.get_level_values("connection")))
-    results.index = by_storage(results.index, s, level=0)
-    return [(results, 'storage_flow_capacity_ed_p')]
-
-
-def _connection_capacity(par, s, v, r, connections: list) -> pd.DataFrame:
-    """``(connection, period)`` × existing, invested, in_construction, divested, total of *connections*."""
-
-    # Get all periods and filter to process_connection entities.
-    # See unit_capacity above for the deterministic-period-order rationale.
-    if hasattr(s.d_realize_dispatch_or_invest, 'get_level_values') \
-            and 'period' in (s.d_realize_dispatch_or_invest.names or []):
-        periods = sorted(set(
-            s.d_realize_dispatch_or_invest.get_level_values('period')
-        ))
-    else:
-        periods = sorted(set(s.d_realize_dispatch_or_invest))
-
-    # Create base dataframe with all combinations (connection, period order)
-    index = pd.MultiIndex.from_product([connections, periods], names=['connection', 'period'])
-    results = pd.DataFrame(index=index)
-    results.columns.name = 'parameter'
-
-    # Existing capacity - filter to process_connection only.  Uses
-    # ``entity_pre_existing`` (pre-invest baseline); see unit_capacity
-    # above for why carried-forward invest must not land here.
-    existing = par.entity_pre_existing[connections].unstack()
-    results['existing'] = existing
-
-    # Capacity coming online (invested) and in construction
-    results['invested'], results['in_construction'] = _invest_columns(par, s, v, s.process_connection)
+    results['invested'], results['in_construction'] = _invest_columns(par, s, v, processes)
 
     # Divested capacity - default to empty, overwrite if data exists
     results['divested'] = pd.Series(dtype=float)
     divest = _realized_divest(v)
     if not divest.empty and len(divest.columns) > 0:
-        ed_conn_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(s.process_connection)]
+        ed_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(processes)]
         unstacked_divest = divest.unstack()
-        ed_conn_divest = ed_conn_divest.intersection(unstacked_divest.index)
-        conn_divest = ed_conn_divest.get_level_values('entity').unique()
-        results['divested'] = unstacked_divest[ed_conn_divest] * par.entity_unitsize[conn_divest]  # was: results['invested']
-    results['divested'] = _with_built_divested(results['divested'], par, v, s.process_connection, results.index.names)
+        ed_divest = ed_divest.intersection(unstacked_divest.index)
+        divested = ed_divest.get_level_values('entity').unique()
+        results['divested'] = unstacked_divest[ed_divest] * par.entity_unitsize[divested]
+    results['divested'] = _with_built_divested(results['divested'], par, v, processes, results.index.names)
 
-    # Total capacity - filter to process_connection only
-    results['total'] = r.entity_all_capacity[connections].unstack()
-
-    # Reorder columns
+    # Total capacity
+    results['total'] = r.entity_all_capacity[processes].unstack()
     return results[['existing', 'invested', 'in_construction', 'divested', 'total']]
 
 

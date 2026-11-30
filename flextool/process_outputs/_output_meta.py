@@ -972,9 +972,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                           "and the total in service.",
     "connection_capacity_ed_p": "Capacity of each connection in each period: existing, invested, in construction, "
                                 "divested and the total in service.",
-    "storage_flow_capacity_ed_p": "Flow capacity of each built-in storage in each period (charge into the storage, "
-                                  "discharge into its node): existing, invested, in construction, divested and "
-                                  "total.",
+    "storage_flow_capacity_ed_p": "Flow capacity of each built-in storage in each period, by part (flow: the "
+                                  "round_trip flow size, charge into the storage and discharge into its node; "
+                                  "charge and discharge: the two machines of a separate storage): existing, "
+                                  "invested, in construction, divested and total.",
     "storage_capacity_ed_p": "Energy capacity of each storage in each period: existing, invested, in "
                              "construction, divested and the total in service.",
     "unit_cohort_capacity_ed_p": "Capacity of each cohort of each unit (the existing capacity, each investment, "
@@ -1157,7 +1158,8 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "unit_capacity_ed_p": OutputDims(("unit", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "connection_capacity_ed_p": OutputDims(("connection", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "storage_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
-    "storage_flow_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
+    "storage_flow_capacity_ed_p": OutputDims(("storage", "part", "period"), ("parameter",),
+                                             kinds=(("part", "part"), *_PARAMETER_QUANTITY)),
     **{f"{c}_cohort_capacity_ed_p": OutputDims((c, *_COHORT_PARTS, "period"), ("parameter",),
                                                kinds=_COHORT_KINDS + _PARAMETER_QUANTITY)
        for c in ("unit", "connection", "storage")},

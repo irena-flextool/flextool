@@ -1236,10 +1236,11 @@ def _serialize_total_series(series, spec):
 
 def _serialize_entity_index(df, spec, s, solve_name, *, table_name=None):
     """Serialize an entity-in-index frame (capacity / indicator): index is
-    ``(entity[, period[, time]])`` and columns are categories.
+    ``(entity[, part][, period[, time]])`` and columns are categories.
 
     Emits ``(ec, (entity,), Map(category -> [solve ->] period [-> time]))``
-    per entity, dropping all-empty cells / categories."""
+    per entity, dropping all-empty cells / categories.  A ``part`` level (of a
+    built-in storage's flow capacity) goes into the category: ``<part>__<category>``."""
     ec = spec["ec"]
     has_time = spec["has_time"]
     entity_level = spec["entity_index"]
@@ -1251,6 +1252,9 @@ def _serialize_entity_index(df, spec, s, solve_name, *, table_name=None):
     result: list[tuple] = []
     for entity, sub in df.groupby(level=entity_level, sort=False):
         sub = sub.droplevel(entity_level)
+        if "part" in (sub.index.names or []):
+            sub = sub.unstack("part")
+            sub.columns = sub.columns.reorder_levels([*range(1, sub.columns.nlevels), 0])
         sub = _ensure_solve_level(sub, s, has_time, table_name=table_name)
         cat_keys: list[str] = []
         cat_vals: list = []

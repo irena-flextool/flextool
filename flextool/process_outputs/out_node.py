@@ -42,10 +42,11 @@ def node_summary(par, s, v, r, debug):
 
     categories = ['From units', 'From connections', 'Loss of load', 'To units', 'To connections', 'Self discharge', 'Excess load', 'Inflow']
     # A built-in storage's flows at its node are its own categories (present only in a run with one); its internal
-    # connection is not among the connections.
-    storage_connections = pd.Index(storage_flows(s).get_level_values("connection"), name="process")
-    connections = s.process_connection.difference(storage_connections)
-    if len(storage_connections):
+    # connection or units are not among the connections and units.
+    storage_processes = pd.Index(storage_flows(s).get_level_values("process"), name="process")
+    connections = s.process_connection.difference(storage_processes)
+    units = s.process_unit.difference(storage_processes)
+    if len(storage_processes):
         categories = ['From units', 'From connections', 'From storages', 'Loss of load', 'To units',
                       'To connections', 'To storages', 'Self discharge', 'Excess load', 'Inflow']
 
@@ -65,7 +66,7 @@ def node_summary(par, s, v, r, debug):
     node_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_product([nodes, categories], names=['node', 'category']), dtype=float)
 
     # From units
-    from_units = r.flow_dt[s.process_unit.join(r.flow_dt.columns).join(nodes_sink, how='inner')].T.groupby('sink').sum().T
+    from_units = r.flow_dt[units.join(r.flow_dt.columns).join(nodes_sink, how='inner')].T.groupby('sink').sum().T
     from_units_cols = node_dt.columns[
                         node_dt.columns.get_level_values('node').isin(from_units.columns)
                         & node_dt.columns.get_level_values('category').isin(['From units'])]
@@ -89,7 +90,7 @@ def node_summary(par, s, v, r, debug):
     node_dt[upward_slack_cols] = upward_slack_data[upward_slack_cols.get_level_values('node')]
 
     # To units (negative)
-    to_units = -r.flow_dt[s.process_unit.join(r.flow_dt.columns).join(nodes_source, how='inner')].T.groupby('source').sum().T
+    to_units = -r.flow_dt[units.join(r.flow_dt.columns).join(nodes_source, how='inner')].T.groupby('source').sum().T
     # The start-up input that units take from the node (startup_input_method), as in nodeBalance_eq.
     draw = startup_draw_by_node(r)
     draw = draw[draw.columns.intersection(nodes)] if len(draw.columns) else draw
@@ -108,7 +109,7 @@ def node_summary(par, s, v, r, debug):
     node_dt[to_connections_cols] = to_connections[to_connections_cols.get_level_values('node')]
 
     # Built-in storages: the discharge into the node, the charging draw from it (negative)
-    if len(storage_connections):
+    if len(storage_processes):
         node_of = built_in_storage_nodes(s)
         for storage, f in built_in_flows_dt(s, r).items():
             node = node_of[storage]
