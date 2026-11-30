@@ -1,0 +1,5 @@
+solve,period,storage,investment,replacement,extension,retirement,salvage,investment pre-existing,fixed cost pre-existing,fixed cost invested
+dispatch_fullYear_roll,p2020,battery,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+dispatch_fullYear_roll,p2025,battery,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+dispatch_fullYear_roll,p2030,battery,0.0,0.0,0.0,0.0,0.0,2.2471,0.0,0.0
+dispatch_fullYear_roll,p2035,battery,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0

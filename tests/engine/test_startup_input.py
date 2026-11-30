@@ -39,7 +39,9 @@ import pytest
 from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_terms
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8
+from tests.engine._unit_db import (
+    FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8, write_run_outputs,
+)
 
 pytestmark = pytest.mark.solver
 
@@ -138,26 +140,11 @@ _TABLES: dict[str, Path] = {}
 def _table(tmp_path_factory, alt: str, values: list, entities: list, name: str):
     """The output table ``name`` (pandas, the scenario column level dropped) of the run: written once per run with
     the default output settings into a folder of its own (the cached work folder is only read)."""
-    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.lean_parquet import read_lean_parquet
-    from flextool.process_outputs.write_outputs import write_outputs
 
     steps, wf, scen = _steps(tmp_path_factory, alt, values, entities)
     if alt not in _TABLES:
-        out = tmp_path_factory.mktemp(f"{alt}_out")
-        last = list(steps.values())[-1]
-        cwd = os.getcwd()
-        try:
-            os.chdir(out)
-            write_outputs(scenario_name=scen, output_location=str(out), subdir=scen,
-                          output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
-                          write_methods=["parquet"], fallback_output_location=str(out),
-                          raw_output_dir=str(wf / "output_raw"), solution=last.solution, solve_name=last.solve_name,
-                          flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-                          solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()])
-        finally:
-            os.chdir(cwd)
-        _TABLES[alt] = next(out.rglob("output_parquet")) / scen
+        _TABLES[alt] = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
     df = read_lean_parquet(_TABLES[alt] / f"{name}.parquet")
     return df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df
 
@@ -311,12 +298,12 @@ def _csp_values() -> list:
 
 
 def test_csp_turbine_starts_on_tank_heat(tmp_path_factory) -> None:
-    """The start-up of 20 MW takes 10 MWh of heat at t0002 (unit_startup_energy_dt_ee): node_state_dt_e (MWh)
+    """The start-up of 20 MW takes 10 MWh of heat at t0002 (unit_startup_energy_dt_ee): storage_state_dt_e (MWh)
     400, 340, 290, 290; the tank's input reported in unit_inputNode_dt_ee (negated, MW = MWh in 1 h) is the flow
     plus the draw, 60 MWh at t0002 and 50 at t0003."""
     step = _step(tmp_path_factory, "su_csp", _csp_values(), _csp_entities())
     assert _var(step, "v_startup_linear", "turb") == pytest.approx([0.0, 0.4, 0.0, 0.0], abs=1e-9)
-    state = _table(tmp_path_factory, "su_csp", _csp_values(), _csp_entities(), "node_state_dt_e")
+    state = _table(tmp_path_factory, "su_csp", _csp_values(), _csp_entities(), "storage_state_dt_e")
     assert _per_step(state, "tank") == pytest.approx([400.0, 340.0, 290.0, 290.0], abs=1e-6)
     energy = _table(tmp_path_factory, "su_csp", _csp_values(), _csp_entities(), "unit_startup_energy_dt_ee")
     assert _per_step(energy, ("turb", "tank")) == pytest.approx([0.0, 10.0, 0.0, 0.0], abs=1e-9)

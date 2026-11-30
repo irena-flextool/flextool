@@ -380,7 +380,7 @@ def write_overview_tables(folder: Path, scenario: str) -> None:
     capacity("connection_capacity_ed_p", "connection",
              {name: [(100.0 * k, 0.0, 0.0, nan, 100.0 * k)] * 3
               for k, name in enumerate(OVERVIEW_CONNECTION_NAMES, start=1)})
-    capacity("node_capacity_ed_p", "node", {
+    capacity("storage_capacity_ed_p", "storage", {
         "pumped_hydro_reservoir_03": [(1000.0, 0.0, 0.0, nan, 1000.0)] * 3,
         "battery_storage_west_01": [(0.0, nan, 0.0, nan, 0.0), (0.0, 0.0, 0.0, nan, 0.0),
                                     (0.0, 455.5, 0.0, nan, 455.5)],

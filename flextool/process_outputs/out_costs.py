@@ -1,6 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
+from flextool.process_outputs.out_storage import by_storage
 
 
 def shown_lines(lines: pd.DataFrame) -> list[str]:
@@ -180,17 +181,19 @@ def cost_summaries(par, s, v, r, debug):
 
 
 def cost_breakdown_by_entity(par, s, v, r, debug):
-    """Per-entity cost break-down at the PERIOD level (unit / connection / node).
+    """Per-entity cost break-down at the PERIOD level (unit / connection / node / storage).
 
     Purely additive over the existing per-entity intermediates in
     ``calc_costs.py``.  Each table mirrors ``cost_summaries`` arithmetic
     EXACTLY, only collapsed per-entity instead of system-wide, so summing a
     per-entity table over its entities reconciles against the system summary
-    (``annualized_costs_d_p`` / ``costs_discounted_d_p``).  Six tables: unit,
-    connection, node — in annualized (M CUR/a) and discounted (M CUR) flavours.
+    (``annualized_costs_d_p`` / ``costs_discounted_d_p``).  Eight tables: unit,
+    connection, node (its balance slack penalties), storage (its state node's
+    other costs, under the storage's name) — in annualized (M CUR/a) and
+    discounted (M CUR) flavours.
 
     Index = (period, entity) MultiIndex with the entity level named
-    'unit'/'connection'/'node'; columns = single level named 'category'.
+    'unit'/'connection'/'node'/'storage'; columns = single level named 'category'.
     PERIOD-LEVEL ONLY — no per-timestep tables (this deliberately avoids the
     CSV writer's positional solve-injection on dt-indexed frames).
 
@@ -207,10 +210,13 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
     # Entity sets for the three entity types.  Operational/startup/fuel/co2
     # process frames are sliced to the processes of the relevant type; the
     # invest/fixed frames (already per-entity) are sliced the same way.
+    # The node table holds the node-balance slack penalties only; the costs of a storage (its state node's
+    # investment, retirement and fixed-cost lines) are in the storage table, under the storage's name.
     entity_specs = (
         ('unit', list(s.process_unit), 'unit'),
         ('connection', list(s.process_connection), 'connection'),
-        ('node', list(s.node_state), 'node'),
+        ('node', [], 'node'),
+        ('storage', list(s.node_state), 'storage'),
     )
 
     def _slice_cols(frame, entities):
@@ -342,6 +348,8 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
             # After future_stack the entity level is the last index level;
             # name the (period, entity) levels explicitly.
             df.index = df.index.set_names(['period', level_name])
+            if kind == 'storage':
+                df.index = by_storage(df.index, s, level='storage')
             df = df.fillna(0.0).sort_index()
             key = f'cost_{kind}_{flavour}_d_ec'
             results.append((df, key))

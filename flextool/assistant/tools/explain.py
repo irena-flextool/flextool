@@ -114,7 +114,7 @@ def _entity_class(rr: _runs.ResolvedRun, db, source: str, name: str, wanted: str
     """The entity's class: the one given, else the only one of unit, connection, node and storage that has the
     name (in the input data, or in the run's results when the input data cannot be read).  A node and a storage
     of the same name (a storage on its own node, as the migration names them) are the node, which shows its
-    storage."""
+    storage's inputs and results too."""
     if db is not None:
         found = [cls for cls in _entity.INPUT_CLASSES if db.entity_by_name(cls, name) is not None]
         if wanted is None and found == ["node", "storage"] and db.entity("storage__node", (name, name)) is not None:
@@ -205,6 +205,8 @@ class _Inputs:
         self.memberships: dict[str, list[list[str]]] = {}
         self.groups: list[str] = []
         self.nodes: list[str] = []
+        #: The storage on a node (its results are shown with the node's).
+        self.storage: str | None = None
         inputs: list[str] = []
         for rel in sorted(db.relationships_of(cls, name), key=lambda r: (r.entity_class, r.byname)):
             if not view.active(rel.entity_class, rel.byname)[0]:
@@ -233,9 +235,11 @@ class _Inputs:
 
     def _add_storage(self, db, view, storage: str) -> None:
         """A node's storage as one of its links: the storage's own parameters, then its profile links and groups.
-        The node's capacity results are the storage's, so the investment hints read the storage's inputs."""
+        The storage's results are shown with the node's (:attr:`storage`), so the investment hints read the
+        storage's inputs."""
         if not view.active("storage", (storage,))[0]:
             return
+        self.storage = storage
         self.links.append(("storage", (storage,), _value_rows(db, view, "storage", (storage,))))
         self.hint_inputs = _hint_inputs(db, view, "storage", (storage,))
         for rel in sorted(db.relationships_of("storage", storage), key=lambda r: (r.entity_class, r.byname)):
@@ -295,12 +299,18 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
         inactive = not active
         inputs = _Inputs(db, view, cls, name)
 
-    # A storage's results are its node's (storage__node); the storage keeps its own name and inputs.
+    # A storage's results are the storage_* tables, under its name; a node with a storage shows them too.
     result_cls, result_name = cls, name
-    if cls == "storage":
-        result_cls = "node"
-        result_name = inputs.nodes[0] if inputs is not None and inputs.nodes else name
     blocks, missing, large = _entity.read_results(rr.folder, result_cls, result_name)
+    storage = inputs.storage if inputs is not None and cls == "node" else None
+    if storage is not None:
+        own, own_missing, own_large = _entity.read_results(rr.folder, "storage", storage)
+        if "costs" in own:
+            own["costs"]["note"] = _entity.TEXTS["costs_note"].format(table=_entity.ANNUALIZED_COSTS["storage"])
+            own["storage_costs"] = own.pop("costs")
+        blocks.update(own)
+        missing += own_missing
+        large += own_large
     if inactive:
         # First of the notes.  Whether the entity is part of the scenario comes from the current input data: the
         # "no capacity, flows or results" part only when the run has none of its results either.
@@ -331,6 +341,8 @@ def explain_entity(ctx: AssistantContext, args: dict) -> Fit:
     if too_large:
         notes.append(_entity.TEXTS["too_large"])
     related = _entity.related_tables(rr.folder, result_cls)
+    if storage is not None:
+        related += _entity.related_tables(rr.folder, "storage")
 
     units = [b.get("unit") for b in blocks.values() if b.get("unit")]
     units += [row[-1] for b in blocks.values() if "unit" in b.get("columns", []) for row in b["rows"] if row[-1]]

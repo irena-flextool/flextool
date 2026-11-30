@@ -225,8 +225,9 @@ if __name__ == "__main__":
 
 
 def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_storages=None, pack=None,
-                 alternative: str | None = None, described: bool = False, **parameters) -> tuple[list, list]:
-    """``(entities, values)`` of a ``node_is_the_storage`` storage named as its *node* (data version 85), in the
+                 alternative: str | None = None, described: bool = False, storage: str | None = None,
+                 **parameters) -> tuple[list, list]:
+    """``(entities, values)`` of a ``node_is_the_storage`` storage named as its *node* (or *storage*; data version 85), in the
     ``[class, name]`` / ``[class, name, parameter, value]`` row form of ``tools/lp_snapshot._overlay``: the storage,
     its ``storage__node`` link, ``storage_method``, ``unit_size_energy``, ``number_of_existing_storages`` (when
     given) and the other storage *parameters* (``storage_state_start=0.5``, ``invest_cost_energy=...``).
@@ -234,7 +235,8 @@ def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_stora
     The other row forms of the tests: *pack* packs each value that is not packed already (a list), as the JSON
     fixtures store them (``[base64, type]``); *alternative* is appended to each value row (``[class, name,
     parameter, value, alternative]``); *described* adds the ``None`` description to each entity row."""
-    entities = [["storage", node], ["storage__node", [node, node]]]
+    storage = node if storage is None else storage
+    entities = [["storage", storage], ["storage__node", [storage, node]]]
     raw = [("storage_method", "node_is_the_storage"), ("unit_size_energy", unit_size_energy)]
     if number_of_existing_storages is not None:
         raw.append(("number_of_existing_storages", number_of_existing_storages))
@@ -243,7 +245,7 @@ def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_stora
     for name, value in raw:
         if pack is not None and not isinstance(value, list):
             value = pack(value)
-        values.append(["storage", node, name, value] + ([alternative] if alternative is not None else []))
+        values.append(["storage", storage, name, value] + ([alternative] if alternative is not None else []))
     if described:
         entities = [[*e, None] for e in entities]
     return entities, values

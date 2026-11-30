@@ -1748,3 +1748,24 @@ compared as text, timestamps stripped).
   now lists the annuity step (16 820 838 994 → 16 820 528 381) before the storage steps.
 
 **Decision** (agent, pending owner review): accept.
+
+## 2026-11-30 — storage result tables (ST-2a, D4): 14 `node_state__dt.csv`, 3 `node_capacity__d.csv`, 26 `cost_node_*__d.csv`
+
+**Mechanism.** Storage results move from node-keyed tables to `storage_*` tables keyed by the storage name. The LP
+and every number are unchanged; only the table a number is in changes.
+
+**Files.**
+- `node_state__dt.csv` → `storage_state__dt.csv` (14 scenarios) and `node_capacity__d.csv` →
+  `storage_capacity__d.csv` (3 csp scenarios): renamed with `git mv`. In every scenario the storage sits on a node of the
+  same name (the v85 migration names it so), so the state file is byte-identical; the capacity file's first header
+  cell `node` becomes `storage`.
+- `cost_node_{annualized,discounted}__d.csv` (13 scenarios each): split by hand from the old file, not re-run. The
+  storage set of each scenario was read from the input fixture (`tests.json`, the storage view of the scenario). The
+  node file keeps `solve, period, node` and the two slack-penalty columns of every row. A new
+  `cost_storage_*__d.csv` (6 scenarios with storages: the battery ones and `test_a_lot`) takes the storage rows'
+  other columns, with the first header cell `storage`. A non-storage row's other columns were all 0 (checked by the split).
+- `tests/scenarios.yaml` names the new files.
+
+Check: the 46 `test_scenario` cases of the affected scenarios pass.
+
+**Decision** (lead, D38): accept.

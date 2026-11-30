@@ -1,5 +1,7 @@
 import pandas as pd
 
+from flextool.process_outputs.out_storage import by_storage
+
 
 def connection(par, s, v, r, debug):
     """Connection flow for periods and time"""
@@ -76,7 +78,7 @@ def reserves(par, s, v, r, debug):
 
 
 def investment_duals(par, s, v, r, debug):
-    """Additional node results: prices, state, and slacks"""
+    """The effective investment dual of each unit, connection and storage (by its state node)."""
     results = []
 
     # Synthesized effective investment dual per entity type.
@@ -87,13 +89,16 @@ def investment_duals(par, s, v, r, debug):
     if not combined.empty:
         units = [c for c in combined.columns if c in s.process_unit]
         connections = [c for c in combined.columns if c in s.process_connection]
-        nodes = [c for c in combined.columns if c in s.node]
+        # Only a storage's state node is invested in among the nodes: its value is reported under the storage.
+        nodes = [c for c in combined.columns if c in s.node_state]
         if units:
             results.append((combined[units], 'dual_invest_effective_unit_d_e'))
         if connections:
             results.append((combined[connections], 'dual_invest_effective_connection_d_e'))
         if nodes:
-            results.append((combined[nodes], 'dual_invest_effective_node_d_e'))
+            storages = combined[nodes]
+            storages.columns = by_storage(storages.columns, s, level=storages.columns.name)
+            results.append((storages, 'dual_invest_effective_storage_d_e'))
 
     return results
 

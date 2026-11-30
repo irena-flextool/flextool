@@ -321,13 +321,13 @@ del _key, _producer, _note
 for _key, _producer, _note in (
     ("unit_capacity_ed_p",        "out_capacity.unit_capacity",       "Per-(unit, period) capacity decomposition."),
     ("connection_capacity_ed_p",  "out_capacity.connection_capacity", "Per-(connection, period) capacity decomposition."),
-    ("node_capacity_ed_p",        "out_capacity.node_capacity",       "Per-(node, period) capacity decomposition; only for nodeState nodes."),
+    ("storage_capacity_ed_p",     "out_capacity.storage_capacity",    "Per-(storage, period) energy capacity decomposition."),
     ("unit_cohort_capacity_ed_p", "out_capacity.cohort_capacity",     "Per-(unit, cohort, period) capacity in service; only with a cohort table."),
     ("connection_cohort_capacity_ed_p", "out_capacity.cohort_capacity", "Per-(connection, cohort, period) capacity in service."),
-    ("node_cohort_capacity_ed_p", "out_capacity.cohort_capacity",     "Per-(node, cohort, period) storage capacity in service."),
+    ("storage_cohort_capacity_ed_p", "out_capacity.cohort_capacity",  "Per-(storage, cohort, period) energy capacity in service."),
     ("unit_retirement_ed_p",      "out_capacity.cohort_capacity",     "Per-(unit, period) capacity leaving service, by cause."),
     ("connection_retirement_ed_p", "out_capacity.cohort_capacity",    "Per-(connection, period) capacity leaving service, by cause."),
-    ("node_retirement_ed_p",      "out_capacity.cohort_capacity",     "Per-(node, period) storage capacity leaving service, by cause."),
+    ("storage_retirement_ed_p",   "out_capacity.cohort_capacity",     "Per-(storage, period) energy capacity leaving service, by cause."),
 ):
     REGISTRY[_key] = _proc(
         _key, note=_note, producer=f"flextool.process_outputs.{_producer}",
@@ -338,9 +338,9 @@ del _key, _producer, _note
 for _key, _producer, _note in (
     ("node_dt_ep",                 "out_node.node_summary",            "Per-(period,time) node balance."),
     ("node_d_ep",                  "out_node.node_summary",            "Per-period aggregated node balance."),
-    ("node_state_dt_e",            "out_node.node_additional_results", "Per-(period,time) node state."),
+    ("storage_state_dt_e",         "out_storage.storage_state",        "Per-(period,time) storage state."),
     ("node_inflow__dt",            "out_node.node_additional_results", "Per-(period,time) node inflow."),
-    ("node_storage_usage_dt_e",    "out_node.node_storage_usage",      "Per-(period,time) net use of the fix_usage storage nodes."),
+    ("storage_usage_dt_e",         "out_storage.storage_usage",        "Per-(period,time) net use of the fix_usage storages."),
     ("node_prices_dt_e",           "out_node.node_additional_results", "Per-(period,time) node price (dual_node_balance)."),
     ("node_slack_up_dt_e",         "out_ancillary.slack_variables",    "Per-(period,time) node up-slack."),
     ("node_slack_down_dt_e",       "out_ancillary.slack_variables",    "Per-(period,time) node down-slack."),
@@ -424,7 +424,7 @@ del _key, _producer, _note
 for _key, _producer, _note in (
     ("dual_invest_effective_unit_d_e",        "out_ancillary.investment_duals", "Effective investment dual for units."),
     ("dual_invest_effective_connection_d_e",  "out_ancillary.investment_duals", "Effective investment dual for connections."),
-    ("dual_invest_effective_node_d_e",        "out_ancillary.investment_duals", "Effective investment dual for nodes."),
+    ("dual_invest_effective_storage_d_e",     "out_ancillary.investment_duals", "Effective investment dual for storages."),
 ):
     REGISTRY[_key] = _proc(
         _key, note=_note, producer=f"flextool.process_outputs.{_producer}",

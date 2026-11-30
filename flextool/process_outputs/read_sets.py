@@ -351,6 +351,28 @@ def _node_types(flex_data: "FlexData") -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _storage_sets(flex_data: "FlexData", node_state: pd.Index) -> tuple[pd.MultiIndex, pd.Index]:
+    """``(storage, node)`` of the node that holds each storage's state, cut to the state nodes of the solve, and
+    the internal entities of the built-in storages (``FlexData.storage_state_node`` /
+    ``storage_internal_entity``, the storage view's classes).
+
+    A state node that no storage claims reports under its own name: only a source below the storage view (the
+    in-memory test reader, which writes the node vocabulary) has such nodes."""
+    pairs: list[tuple[str, str]] = []
+    frame = getattr(flex_data, "storage_state_node", None)
+    if frame is not None and frame.height > 0:
+        pairs = [(str(st), str(n)) for st, n in frame.select("storage", "n").iter_rows()]
+    in_solve = {str(n) for n in node_state}
+    pairs = [(st, n) for st, n in pairs if n in in_solve]
+    claimed = {n for _, n in pairs}
+    pairs += [(str(n), str(n)) for n in node_state if str(n) not in claimed]
+    state_node = pd.MultiIndex.from_tuples(sorted(pairs), names=["storage", "node"]) if pairs else (
+        pd.MultiIndex.from_arrays([[], []], names=["storage", "node"]))
+    internal = getattr(flex_data, "storage_internal_entity", None)
+    names = sorted({str(e) for e in internal["e"].to_list()}) if internal is not None and internal.height else []
+    return state_node, pd.Index(names, name="entity", dtype="object")
+
+
 def read_sets(
     flex_data: "FlexData",
     solution: "Solution",
@@ -989,6 +1011,7 @@ def read_sets(
     s.node_state = pd.Index(
         [n for n, t in node_types.items() if t == "storage"], name="node",
     )
+    s.storage_state_node, s.storage_internal = _storage_sets(flex_data, s.node_state)
     s.node_balance = pd.Index(
         [n for n, t in node_types.items() if t in ("balance", "storage")],
         name="node",

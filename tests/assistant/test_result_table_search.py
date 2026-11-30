@@ -15,7 +15,7 @@ import pytest
 from flextool.assistant.registry import call_tool
 from flextool.assistant.results import _catalog
 
-CAPACITY = ["unit_capacity_ed_p", "connection_capacity_ed_p", "node_capacity_ed_p"]
+CAPACITY = ["unit_capacity_ed_p", "connection_capacity_ed_p", "storage_capacity_ed_p"]
 SYSTEM_COSTS = ["annualized_costs_d_p", "costs_discounted_p_", "costs_discounted_d_p", "costs_dt_p"]
 UNSERVED = ["node_slack_up_d_e", "node_slack_up_dt_e", "node_d_ep"]
 
@@ -34,7 +34,7 @@ def _stems(query: str, n: int = 8) -> list[str]:
     ("capacity", CAPACITY),
     # Another word of the question that names a table of the group puts it first.
     ("connection capacity", ["connection_capacity_ed_p"]),
-    ("storage capacity", ["node_capacity_ed_p"]),
+    ("storage capacity", ["storage_capacity_ed_p"]),
     ("unserved energy", UNSERVED),
     ("loss of load", UNSERVED),
     ("not served demand", UNSERVED),
@@ -49,10 +49,10 @@ def _stems(query: str, n: int = 8) -> list[str]:
     ("capacity factor", ["connection_cf_d_e", "unit_inputs_cf_d_ee", "unit_outputs_cf_d_ee"]),
     ("unit cost", ["cost_unit_annualized_d_ec", "cost_unit_discounted_d_ec"]),
     # Asking for duals: no penalty.
-    ("dual", ["dual_invest_effective_connection_d_e", "dual_invest_effective_unit_d_e",
-              "dual_invest_effective_node_d_e"]),
+    ("dual", ["dual_invest_effective_storage_d_e", "dual_invest_effective_connection_d_e",
+              "dual_invest_effective_unit_d_e"]),
     ("marginal value of investment", ["dual_invest_effective_connection_d_e", "dual_invest_effective_unit_d_e",
-                                      "dual_invest_effective_node_d_e"]),
+                                      "dual_invest_effective_storage_d_e"]),
     # No-regression pins: no synonym, no preference, no dual table near the top.
     ("nodal energy price", ["node_prices_dt_e"]),
     ("co2 price", ["co2_price_period_d_g", "co2_price_total_d_g"]),

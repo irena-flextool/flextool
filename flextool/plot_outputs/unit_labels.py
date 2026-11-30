@@ -76,6 +76,7 @@ def merged_context(ctx):
         group_nodes=united("group_nodes"),
         connection_nodes=united("connection_nodes"),
         flowgroup_nodes=united("flowgroup_nodes"),
+        storage_nodes=united("storage_nodes"),
     )
 
 

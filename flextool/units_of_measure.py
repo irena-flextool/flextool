@@ -284,6 +284,8 @@ class UnitSourceKind(Enum):
     GROUP_MEMBERS = "group_members"
     #: The level value is a flowGroup: the nodes of its arcs.
     FLOWGROUP_ARCS = "flowgroup_arcs"
+    #: The level value is a storage: the node that holds its state.
+    STORAGE = "storage"
 
 
 class UnitSource(NamedTuple):

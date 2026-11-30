@@ -124,18 +124,18 @@ PREFERRED: tuple[Preferred, ...] = (
     Preferred(("unserved", "not served", "loss of load", "lost load", "shortage"),
               ("node_slack_up_d_e", "node_slack_up_dt_e", "node_d_ep")),
     Preferred(("fuel", "fuels"), ("costs_dt_p", "annualized_costs_d_p")),
-    Preferred(("retirement",), ("unit_retirement_ed_p", "connection_retirement_ed_p", "node_retirement_ed_p"),
+    Preferred(("retirement",), ("unit_retirement_ed_p", "connection_retirement_ed_p", "storage_retirement_ed_p"),
               unless=("cost", "costs", "salvage")),
     Preferred(("cohort",), ("unit_cohort_capacity_ed_p", "connection_cohort_capacity_ed_p",
-                            "node_cohort_capacity_ed_p")),
-    Preferred(("capacity",), ("unit_capacity_ed_p", "connection_capacity_ed_p", "node_capacity_ed_p"),
+                            "storage_cohort_capacity_ed_p")),
+    Preferred(("capacity",), ("unit_capacity_ed_p", "connection_capacity_ed_p", "storage_capacity_ed_p"),
               unless=("margin", "factor", "factors", "cf", "slack", "share", "dual", "marginal", "shadow")),
     Preferred(("cost", "costs", "objective"),
               ("annualized_costs_d_p", "costs_discounted_p_", "costs_discounted_d_p", "costs_dt_p"),
               unless=_ENTITY_WORDS + ("co2", "price", "prices", "fuel", "fuels")),
 )
-#: Words of a question that name the table a preference puts first ("storage capacity": the node's table).
-_NAME_WORDS = {"storage": "node", "storages": "node"}
+#: Words of a question that name the table a preference puts first ("storage capacity": the storage table).
+_NAME_WORDS = {"storages": "storage"}
 #: The factor on a dual table's score unless the question asks for one: the marginal values of investment rank
 #: above the capacity tables on "invest" otherwise.  "value" is not one of the words ("value of lost load").
 DUAL_FACTOR = 0.5

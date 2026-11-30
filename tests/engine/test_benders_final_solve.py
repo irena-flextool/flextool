@@ -60,9 +60,9 @@ INVEST_SOLVE = "lh2_invest"
 
 #: Tables compared value by value (numeric columns, rows keyed by their text columns).
 COST_TABLES = ("costs_discounted.csv", "summary_solve.csv", "annualized_costs__d.csv", "costs_discounted__d.csv")
-CAPACITY_TABLES = ("unit_capacity__d.csv", "connection_capacity__d.csv", "node_capacity__d.csv")
+CAPACITY_TABLES = ("unit_capacity__d.csv", "connection_capacity__d.csv", "storage_capacity__d.csv")
 INVEST_MARGINAL = ("connection_invest_marginal__d.csv", "unit_invest_marginal__d.csv",
-                   "node_invest_marginal__d.csv")
+                   "storage_invest_marginal__d.csv")
 
 
 def _none(solve: str) -> list:

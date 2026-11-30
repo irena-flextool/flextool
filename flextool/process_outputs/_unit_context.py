@@ -99,4 +99,5 @@ def unit_context_from(s, par=None, provider=None) -> UnitContext:
         group_nodes=_members(getattr(s, "group_node", None), node_level=1),
         connection_nodes={c: tuple(nodes) for c, nodes in connection_nodes.items()},
         flowgroup_nodes=_members(getattr(s, "group_process_node", None), node_level=2),
+        storage_nodes={st: (n,) for st, n in _pairs(getattr(s, "storage_state_node", None))},
     )

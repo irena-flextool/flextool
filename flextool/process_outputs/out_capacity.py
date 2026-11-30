@@ -1,6 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
+from flextool.process_outputs.out_storage import by_storage, storage_of_node
 
 
 def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
@@ -175,8 +176,9 @@ def connection_capacity(par, s, v, r, debug):
     return results, 'connection_capacity_ed_p'
 
 
-def node_capacity(par, s, v, r, debug):
-    """Node capacity by period"""
+def storage_capacity(par, s, v, r, debug):
+    """Energy capacity of each storage by period (MWh): its state node's capacity, keyed by the storage
+    (:func:`flextool.process_outputs.out_storage.by_storage`)."""
 
     # Get all periods and filter to node_state entities.
     # See unit_capacity above for the deterministic-period-order rationale.
@@ -224,13 +226,15 @@ def node_capacity(par, s, v, r, debug):
         results['total'] = pd.Series(dtype=float)
 
     results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-    return results, 'node_capacity_ed_p'
+    # The first level is the state node (its name may be lost to the column assignments above).
+    results.index = by_storage(results.index, s, level=0)
+    return results, 'storage_capacity_ed_p'
 
 
 #: The columns of the retirement tables: the capacity leaving service at the start of a period, by cause.
 RETIREMENT_CAUSES = ("end_of_life", "economic", "replaced", "extended")
 _COHORT_ROWS = ("cohort", "kind", "period_online", "period_end_of_life", "period")
-_CLASSES = (("unit", "process_unit"), ("connection", "process_connection"), ("node", "node_state"))
+_CLASSES = (("unit", "process_unit"), ("connection", "process_connection"), ("storage", "node_state"))
 
 
 def _realized_periods(s) -> list[str]:
@@ -289,7 +293,7 @@ def retirement_causes(cohorts, periods: list[str]):
 
 
 def cohort_capacity(par, s, v, r, debug):
-    """Capacity by cohort and retirements by cause, per class (unit / connection / node):
+    """Capacity by cohort and retirements by cause, per class (unit / connection / storage, by its state node):
 
     * ``<class>_cohort_capacity_ed_p`` — rows (entity, cohort, kind, period_online, period_end_of_life, period), one
       column ``capacity``: each cohort's capacity in service in the period
@@ -308,17 +312,21 @@ def cohort_capacity(par, s, v, r, debug):
     rows = frame.filter(pl.col("d").is_in(periods))
     causes = retirement_causes(frame, periods)
     results = []
+    storages = storage_of_node(s)
     for name, members in _CLASSES:
         entities = [str(e) for e in getattr(s, members)]
+        # A storage's capacity is its state node's, under the storage's name.
+        names = pl.col("e").replace(storages) if name == "storage" else pl.col("e")
         cap = (rows.filter(pl.col("e").is_in(entities))
-                   .select(pl.col("e").alias(name), "cohort", "kind", pl.col("d_on").alias("period_online"),
+                   .select(names.alias(name), "cohort", "kind", pl.col("d_on").alias("period_online"),
                            pl.col("d_eol").fill_null("").alias("period_end_of_life"), pl.col("d").alias("period"),
                            "capacity")
                    .to_pandas())
         cap = cap.set_index([name, *_COHORT_ROWS])
         cap.columns.name = 'parameter'
         results.append((cap, f'{name}_cohort_capacity_ed_p'))
-        gone = causes.filter(pl.col("e").is_in(entities)).rename({"e": name, "d": "period"}).to_pandas()
+        gone = (causes.filter(pl.col("e").is_in(entities)).with_columns(names.alias("e"))
+                      .rename({"e": name, "d": "period"}).to_pandas())
         gone = gone.set_index([name, 'period'])
         gone.columns.name = 'cause'
         results.append((gone, f'{name}_retirement_ed_p'))

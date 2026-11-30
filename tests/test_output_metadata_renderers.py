@@ -133,11 +133,11 @@ def test_spine_merge_injects_authoritative_units():
     assert desc[("unit", "CO2_annualized")].startswith("[t/a] ")   # was [MtCO2]
     assert desc[("group", "CO2_annualized")].startswith("[t/a] ")  # was [Mt]
     assert desc[("unit", "invest_marginal")].startswith("[CUR/kW] ")
-    assert desc[("node", "invest_marginal")].startswith("[CUR/kWh] ")
+    assert desc[("storage", "invest_marginal")].startswith("[CUR/kWh] ")
     assert desc[("unit", "startup_cumulative")].startswith("[units/a] ")
     assert desc[("model", "cost_annualized")].startswith("[M CUR/a] ")
     # prose preserved (capacity categories, cost breakdown)
-    assert "existing" in desc[("node", "capacity")]
+    assert "existing" in desc[("storage", "capacity")]
     assert "categor" in desc[("model", "cost_annualized")].lower() \
         or "investment" in desc[("model", "cost_annualized")].lower()
     # capacity factors are ratios: "[per unit]", the hand-written prose kept

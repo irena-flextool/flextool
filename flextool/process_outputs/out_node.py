@@ -160,7 +160,7 @@ def node_summary(par, s, v, r, debug):
 
 
 def node_additional_results(par, s, v, r, debug):
-    """Additional node results: prices, state, and slacks"""
+    """Additional node results: prices and slacks"""
     results = []
 
     # 1. Nodal prices — the per-(d,t) nodal-balance dual.  Per-step balance
@@ -183,11 +183,7 @@ def node_additional_results(par, s, v, r, debug):
         v.dual_node_balance.columns)
     results.append((v.dual_node_balance[price_nodes], 'node_prices_dt_e'))
 
-    # 2. Node state
-    node_state = v.state.mul(par.entity_unitsize[s.node_state], level="node")
-    results.append((node_state, 'node_state_dt_e'))
-
-    # 3. Node upward slack (MW at timestep; multiply by step_duration for MWh period)
+    # 2. Node upward slack (a storage's state is in storage_state_dt_e, out_storage) (MW at timestep; multiply by step_duration for MWh period)
     upward_slack = v.q_state_up.mul(par.node_capacity_for_scaling[s.node_balance.union(s.node_balance_period)], level=0).clip(lower=0)
     results.append((upward_slack, 'node_slack_up_dt_e'))
     upward_slack_d = annualize_dt_to_d(
@@ -195,7 +191,7 @@ def node_additional_results(par, s, v, r, debug):
         par.step_duration, div_level=1)
     results.append((upward_slack_d, 'node_slack_up_d_e'))
 
-    # 4. Node downward slack (MW at timestep; multiply by step_duration for MWh period)
+    # 3. Node downward slack (MW at timestep; multiply by step_duration for MWh period)
     downward_slack = v.q_state_down.mul(par.node_capacity_for_scaling[s.node_balance.union(s.node_balance_period)], level=0).clip(lower=0)
     results.append((downward_slack, 'node_slack_down_dt_e'))
     downward_slack_d = annualize_dt_to_d(
@@ -204,12 +200,6 @@ def node_additional_results(par, s, v, r, debug):
     results.append((downward_slack_d, 'node_slack_down_d_e'))
 
     return results
-
-
-def node_storage_usage(par, s, v, r, debug):
-    """Net use of each storage node with storage_nested_fix_method fix_usage in each realised step (MWh: the flows
-    out of the node minus the flows into it, times the step duration), the quantity an upper-level fix_usage caps."""
-    return [(r.storage_usage_dt, 'node_storage_usage_dt_e')]
 
 
 def node_ramp_envelope(par, s, v, r, debug):

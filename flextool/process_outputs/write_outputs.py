@@ -46,7 +46,7 @@ from flextool.process_outputs.out_ancillary import (
     slack_variables, input_sets, dc_power_flow,
     co2_duals, capacity_margin, reserve_requirement,
 )
-from flextool.process_outputs.out_capacity import cohort_capacity, connection_capacity, node_capacity, unit_capacity
+from flextool.process_outputs.out_capacity import cohort_capacity, connection_capacity, storage_capacity, unit_capacity
 from flextool.process_outputs.out_costs import (
     generic, cost_summaries, cost_breakdown_by_entity, CO2, realized_leaf_periods, shown_lines,
 )
@@ -62,8 +62,9 @@ from flextool.process_outputs.out_group import (
     nodeGroup_total_inflow, nodeGroup_flows, nodeGroup_ramp_envelope,
 )
 from flextool.process_outputs.out_node import (
-    node_summary, node_additional_results, node_ramp_envelope, node_storage_usage,
+    node_summary, node_additional_results, node_ramp_envelope,
 )
+from flextool.process_outputs.out_storage import hide_internal_entities, storage_state, storage_usage
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
     read_parameters_multi,
@@ -735,6 +736,7 @@ ALL_OUTPUTS = [
     unit_startup_energy,
     node_summary,
     node_additional_results,
+    storage_state,
     investment_duals,
     inertia_results,
     slack_variables,
@@ -742,7 +744,7 @@ ALL_OUTPUTS = [
     reserve_requirement,
     unit_capacity,
     connection_capacity,
-    node_capacity,
+    storage_capacity,
     cohort_capacity,
     nodeGroup_indicators,
     nodeGroup_VRE_share,
@@ -762,7 +764,7 @@ ALL_OUTPUTS = [
     unit_ramps,
     node_ramp_envelope,
     nodeGroup_ramp_envelope,
-    node_storage_usage,
+    storage_usage,
     dc_power_flow,
 ]
 
@@ -1183,6 +1185,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
+        hide_internal_entities(all_results, s)
         results = all_results
         start = log_time("Formatted for output", start, timing_recorder)
 

@@ -262,7 +262,7 @@ COHORT_CAPACITY_MW = Transform(
 COHORT_CAPACITY_MWH = Transform(
     "MWh", Semantics.LEVEL,
     "Storage capacity of one cohort in service in the period (a stock).",
-    description="Storage capacity of each cohort of a storage node in each period it is in service, net of its "
+    description="Storage capacity of each cohort of a storage in each period it is in service, net of its "
                 "retirements so far (see the unit table).",
     algebra="capacity[c,d] = size[c,d] − retired so far[c,d]",
     template="{A}",
@@ -537,9 +537,11 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "cost_unit_annualized_d_ec": COST_ENTITY_ANNUAL,
     "cost_connection_annualized_d_ec": COST_ENTITY_ANNUAL,
     "cost_node_annualized_d_ec": COST_ENTITY_ANNUAL,
+    "cost_storage_annualized_d_ec": COST_ENTITY_ANNUAL,
     "cost_unit_discounted_d_ec": COST_ENTITY_DISCOUNTED,
     "cost_connection_discounted_d_ec": COST_ENTITY_DISCOUNTED,
     "cost_node_discounted_d_ec": COST_ENTITY_DISCOUNTED,
+    "cost_storage_discounted_d_ec": COST_ENTITY_DISCOUNTED,
     # Unit / connection flows
     "unit_outputNode_dt_ee": RATE,
     "unit_inputNode_dt_ee": RATE,
@@ -569,8 +571,8 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "nodeGroup_flows_dt_g": ENERGY_PERSTEP,
     "nodeGroup_flows_dt_gpe": ENERGY_PERSTEP,
     "node_inflow__dt": ENERGY_PERSTEP,
-    "node_state_dt_e": STORAGE_STATE,
-    "node_storage_usage_dt_e": ENERGY_PERSTEP,
+    "storage_state_dt_e": STORAGE_STATE,
+    "storage_usage_dt_e": ENERGY_PERSTEP,
     # VRE shares + curtailment/potential.  NOTE: the *_d_ee curtailment and
     # potential are SUM-ONLY over the sample (per_period), NOT annualized —
     # unlike unit_outputNode_d_ee (see Task #4 / Stage-1 finding).
@@ -596,13 +598,13 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     # Capacity (a stock, not a flow)
     "unit_capacity_ed_p": CAPACITY_MW,
     "connection_capacity_ed_p": CAPACITY_MW,
-    "node_capacity_ed_p": CAPACITY_MWH,
+    "storage_capacity_ed_p": CAPACITY_MWH,
     "unit_cohort_capacity_ed_p": COHORT_CAPACITY_MW,
     "connection_cohort_capacity_ed_p": COHORT_CAPACITY_MW,
-    "node_cohort_capacity_ed_p": COHORT_CAPACITY_MWH,
+    "storage_cohort_capacity_ed_p": COHORT_CAPACITY_MWH,
     "unit_retirement_ed_p": RETIRED_CAPACITY_MW,
     "connection_retirement_ed_p": RETIRED_CAPACITY_MW,
-    "node_retirement_ed_p": RETIRED_CAPACITY_MWH,
+    "storage_retirement_ed_p": RETIRED_CAPACITY_MWH,
     # Costs / factors
     "costs_discounted_p_": MONEY_DISCOUNTED,
     "discountFactors_d_p": FACTOR,
@@ -621,7 +623,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "co2_price_total_d_g": PRICE_CO2,
     "dual_invest_effective_unit_d_e": DUAL_INVEST_KW,
     "dual_invest_effective_connection_d_e": DUAL_INVEST_KW,
-    "dual_invest_effective_node_d_e": DUAL_INVEST_KWH,
+    "dual_invest_effective_storage_d_e": DUAL_INVEST_KWH,
     # Inertia (MW·s) + reserve provision + online counts
     "nodeGroup_inertia_dt_g": INERTIA,
     "nodeGroup_unit_node_inertia_dt_gee": INERTIA,
@@ -700,15 +702,17 @@ FORMULA_OVERRIDE: dict[tuple[str, str], str] = {
 
 DOCS_ANCHOR: dict[str, str] = {
     **{f"{c}_{t}_ed_p": "results.html#capacity-by-cohort-and-retirements"
-       for c in ("unit", "connection", "node") for t in ("cohort_capacity", "retirement")},
+       for c in ("unit", "connection", "storage") for t in ("cohort_capacity", "retirement")},
     "annualized_costs_d_p": "results.html#costs",
     "costs_dt_p": "results.html#costs",
     "cost_unit_annualized_d_ec": "results.html#cost-by-entity",
     "cost_connection_annualized_d_ec": "results.html#cost-by-entity",
     "cost_node_annualized_d_ec": "results.html#cost-by-entity",
+    "cost_storage_annualized_d_ec": "results.html#cost-by-entity",
     "cost_unit_discounted_d_ec": "results.html#cost-by-entity",
     "cost_connection_discounted_d_ec": "results.html#cost-by-entity",
     "cost_node_discounted_d_ec": "results.html#cost-by-entity",
+    "cost_storage_discounted_d_ec": "results.html#cost-by-entity",
 }
 
 
@@ -716,7 +720,7 @@ DOCS_ANCHOR: dict[str, str] = {
 TIME_LIKE_LEVELS: tuple[str, ...] = ("period", "time", "solve")
 #: Levels whose values are distinct things of one quantity: adding across them gives a total.
 ENTITY_LEVELS: frozenset[str] = frozenset(
-    {"unit", "node", "connection", "process", "entity", "sink", "source", "commodity"}
+    {"unit", "node", "connection", "storage", "process", "entity", "sink", "source", "commodity"}
 )
 #: Levels whose values can share members (a node or a process is in several groups): adding across them can
 #: count a member more than once.
@@ -807,14 +811,18 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                             "categories in the period the event happens.",
     "costs_discounted_p_": "Discounted cost by cost category, totalled over all periods of the run.",
     "cost_unit_annualized_d_ec": "Annualized cost of each unit and period by cost category; summed over units, "
-                                 "connections and nodes it gives the system annualized costs.",
+                                 "connections, nodes and storages it gives the system annualized costs.",
     "cost_connection_annualized_d_ec": "Annualized cost of each connection and period by cost category.",
-    "cost_node_annualized_d_ec": "Annualized cost of each node and period by cost category (the investment-type "
-                                 "cost lines of its storage, fixed costs, balance slack penalties).",
+    "cost_node_annualized_d_ec": "Annualized cost of each node and period by cost category: its balance slack "
+                                 "penalties.",
+    "cost_storage_annualized_d_ec": "Annualized cost of each storage and period by cost category: its "
+                                    "investment-type cost lines and fixed costs.",
     "cost_unit_discounted_d_ec": "Discounted cost of each unit and period by cost category; summed over units, "
-                                 "connections and nodes it gives the system discounted costs.",
+                                 "connections, nodes and storages it gives the system discounted costs.",
     "cost_connection_discounted_d_ec": "Discounted cost of each connection and period by cost category.",
-    "cost_node_discounted_d_ec": "Discounted cost of each node and period by cost category.",
+    "cost_node_discounted_d_ec": "Discounted cost of each node and period by cost category (its balance slack "
+                                 "penalties).",
+    "cost_storage_discounted_d_ec": "Discounted cost of each storage and period by cost category.",
     "discountFactors_d_p": "Operations and investment discount factors of each period (written only in a debug "
                            "run).",
     "entity_annuity_d_p": "Discounted investment cost per MW of the capacity of each unit, connection and storage "
@@ -870,10 +878,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "transition_hours_dt": "Length of the transition from each realized time step to the next realized step (the "
                            "mean of the two step durations), the divisor of the ramp histogram's rate; empty "
                            "where the ramp envelope row is empty.",
-    "node_state_dt_e": "Stored energy of each storage node at each time step.",
-    "node_storage_usage_dt_e": "Net use of each storage node with storage_nested_fix_method fix_usage in each "
-                               "realised time step: the flows out of the node minus the flows into it, times the "
-                               "step duration (the quantity an upper-level fix_usage caps).",
+    "storage_state_dt_e": "Stored energy of each storage at each time step.",
+    "storage_usage_dt_e": "Net use of each storage with storage_nested_fix_method fix_usage in each realised time "
+                          "step: the flows out of its node minus the flows into it, times the step duration (the "
+                          "quantity an upper-level fix_usage caps).",
     "node_inflow__dt": "Inflow of each node in each time step as given to the model (demand is negative).",
     "node_prices_dt_e": "Price of energy at each balanced node and time step: the cost of one more unit of demand "
                         "there (the dual of the node balance), in the price base of the cost inputs.",
@@ -943,28 +951,28 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                           "and the total in service.",
     "connection_capacity_ed_p": "Capacity of each connection in each period: existing, invested, in construction, "
                                 "divested and the total in service.",
-    "node_capacity_ed_p": "Storage capacity of each storage node in each period: existing, invested, in "
-                          "construction, divested and the total in service.",
+    "storage_capacity_ed_p": "Energy capacity of each storage in each period: existing, invested, in "
+                             "construction, divested and the total in service.",
     "unit_cohort_capacity_ed_p": "Capacity of each cohort of each unit (the existing capacity, each investment, "
                                  "each replacement plant, each life extension) in each period it is in service.",
     "connection_cohort_capacity_ed_p": "Capacity of each cohort of each connection in each period it is in "
                                        "service.",
-    "node_cohort_capacity_ed_p": "Storage capacity of each cohort of each storage node in each period it is in "
-                                 "service.",
+    "storage_cohort_capacity_ed_p": "Energy capacity of each cohort of each storage in each period it is in "
+                                    "service.",
     "unit_retirement_ed_p": "Capacity of each unit leaving service at the start of each period, by cause: end of "
                             "life, economic retirement, replaced, extended.",
     "connection_retirement_ed_p": "Capacity of each connection leaving service at the start of each period, by "
                                   "cause.",
-    "node_retirement_ed_p": "Storage capacity of each storage node leaving service at the start of each period, by "
-                            "cause.",
+    "storage_retirement_ed_p": "Energy capacity of each storage leaving service at the start of each period, by "
+                               "cause.",
     "dual_invest_effective_unit_d_e": "Marginal value of one more unit of capacity of each investable unit in "
                                       "each period (positive: more capacity would lower the cost).",
     "dual_invest_effective_connection_d_e": "Marginal value of one more unit of capacity of each investable "
                                             "connection in each period (positive: more capacity would lower the "
                                             "cost).",
-    "dual_invest_effective_node_d_e": "Marginal value of one more unit of storage capacity of each investable "
-                                      "storage node in each period (positive: more capacity would lower the "
-                                      "cost).",
+    "dual_invest_effective_storage_d_e": "Marginal value of one more unit of energy capacity of each "
+                                         "investable storage in each period (positive: more capacity would lower "
+                                         "the cost).",
     # Prices of constraints
     "co2_price_period_d_g": "Shadow price of the per-period CO2 cap of each group, in the currency of the period "
                             "(positive when the cap binds).",
@@ -1044,9 +1052,11 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "cost_unit_annualized_d_ec": OutputDims(("period", "unit"), ("category",), kinds=_CATEGORY_PART),
     "cost_connection_annualized_d_ec": OutputDims(("period", "connection"), ("category",), kinds=_CATEGORY_PART),
     "cost_node_annualized_d_ec": OutputDims(("period", "node"), ("category",), kinds=_CATEGORY_PART),
+    "cost_storage_annualized_d_ec": OutputDims(("period", "storage"), ("category",), kinds=_CATEGORY_PART),
     "cost_unit_discounted_d_ec": OutputDims(("period", "unit"), ("category",), kinds=_CATEGORY_PART),
     "cost_connection_discounted_d_ec": OutputDims(("period", "connection"), ("category",), kinds=_CATEGORY_PART),
     "cost_node_discounted_d_ec": OutputDims(("period", "node"), ("category",), kinds=_CATEGORY_PART),
+    "cost_storage_discounted_d_ec": OutputDims(("period", "storage"), ("category",), kinds=_CATEGORY_PART),
     "discountFactors_d_p": OutputDims(_D, ("param",), kinds=_PARAM_QUANTITY),
     "entity_annuity_d_p": OutputDims(("solve", "period"), ("entity",)),
     "years_represented__d": OutputDims(_D, ("param",), kinds=_PARAM_QUANTITY),
@@ -1075,8 +1085,8 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "timestep_hours_dt": OutputDims(_DT, ("param",), kinds=_PARAM_QUANTITY),
     "transition_hours_dt": OutputDims(_DT, ("param",), kinds=_PARAM_QUANTITY),
     "node_d_ep": OutputDims(_D, ("node", "category"), "node_dt_ep", _NODE_CATEGORY),
-    "node_state_dt_e": OutputDims(_DT, ("node",)),
-    "node_storage_usage_dt_e": OutputDims(_DT, ("node",)),
+    "storage_state_dt_e": OutputDims(_DT, ("storage",)),
+    "storage_usage_dt_e": OutputDims(_DT, ("storage",)),
     "node_inflow__dt": OutputDims(_DT, ("node",)),
     "node_prices_dt_e": OutputDims(("solve", "period", "time"), ("node",)),
     "node_slack_up_dt_e": OutputDims(_DT, ("node",), "node_slack_up_d_e"),
@@ -1116,15 +1126,15 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "connection_startup_d_e": OutputDims(_D, ("process",)),
     "unit_capacity_ed_p": OutputDims(("unit", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "connection_capacity_ed_p": OutputDims(("connection", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
-    "node_capacity_ed_p": OutputDims(("node", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
+    "storage_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     **{f"{c}_cohort_capacity_ed_p": OutputDims((c, *_COHORT_PARTS, "period"), ("parameter",),
                                                kinds=_COHORT_KINDS + _PARAMETER_QUANTITY)
-       for c in ("unit", "connection", "node")},
+       for c in ("unit", "connection", "storage")},
     **{f"{c}_retirement_ed_p": OutputDims((c, "period"), ("cause",), kinds=(("cause", "part"),))
-       for c in ("unit", "connection", "node")},
+       for c in ("unit", "connection", "storage")},
     "dual_invest_effective_unit_d_e": OutputDims(_D, ("entity",)),
     "dual_invest_effective_connection_d_e": OutputDims(_D, ("entity",)),
-    "dual_invest_effective_node_d_e": OutputDims(_D, ("entity",)),
+    "dual_invest_effective_storage_d_e": OutputDims(_D, ("storage",)),
     "co2_price_period_d_g": OutputDims(_D, ("group",)),
     "co2_price_total_d_g": OutputDims(_D, ("group",)),
     "reserve_prices_dt_ppg": OutputDims(("solve", "period", "time"), ("reserve", "updown", "node_group"),
@@ -1453,7 +1463,8 @@ class UnitContext:
     (its output nodes with a non-zero ``conversion_flow_coeff``, in arc order, else its input nodes),
     ``shared_capacity`` names the units whose outputs share the capacity
     (:func:`flextool.units_of_measure.shares_capacity`), ``connection_nodes`` maps a connection to its two ends,
-    ``group_nodes`` a nodeGroup to its member nodes and ``flowgroup_nodes`` a flowGroup to the nodes of its arcs.
+    ``group_nodes`` a nodeGroup to its member nodes, ``flowgroup_nodes`` a flowGroup to the nodes of its arcs and
+    ``storage_nodes`` a storage to the node that holds its state.
     :data:`UNIT_SOURCE` says which of them a table's unit comes from.  A context without ``node_units`` gives
     the default units, except that ``entity_annuity_d_p`` tells its storage nodes (CUR per amount, ``CUR/MWh``)
     from its units and connections (CUR per rate, ``CUR/MW``) whenever the context knows the units and
@@ -1467,6 +1478,7 @@ class UnitContext:
     group_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     connection_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     flowgroup_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    storage_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     footer: "FooterUnits | None" = field(default=None, compare=False)
 
     @property
@@ -1486,6 +1498,7 @@ class UnitContext:
             "connection_nodes": nodes(self.connection_nodes),
             "group_nodes": nodes(self.group_nodes),
             "flowgroup_nodes": nodes(self.flowgroup_nodes),
+            "storage_nodes": nodes(self.storage_nodes),
         }
 
     @classmethod
@@ -1500,6 +1513,7 @@ class UnitContext:
             group_nodes=nodes("group_nodes"),
             connection_nodes=nodes("connection_nodes"),
             flowgroup_nodes=nodes("flowgroup_nodes"),
+            storage_nodes=nodes("storage_nodes"),
         )
 
 
@@ -1621,8 +1635,8 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "node_ramp_envelope_dt_ep": UnitSource("node", _U.NODE),
     "nodeGroup_ramp_envelope_dt_gp": UnitSource("group", _U.GROUP_MEMBERS),
     "node_d_ep": UnitSource("node", _U.NODE),
-    "node_state_dt_e": UnitSource("node", _U.NODE),
-    "node_storage_usage_dt_e": UnitSource("node", _U.NODE),
+    "storage_state_dt_e": UnitSource("storage", _U.STORAGE),
+    "storage_usage_dt_e": UnitSource("storage", _U.STORAGE),
     "node_inflow__dt": UnitSource("node", _U.NODE),
     "node_prices_dt_e": UnitSource("node", _U.NODE),
     "node_slack_up_dt_e": UnitSource("node", _U.NODE),
@@ -1646,16 +1660,16 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "unit_startup_energy_d_ee": UnitSource("node", _U.NODE),
     "unit_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
-    "node_capacity_ed_p": UnitSource("node", _U.NODE, row=True),
+    "storage_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
     "unit_cohort_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_cohort_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
-    "node_cohort_capacity_ed_p": UnitSource("node", _U.NODE, row=True),
+    "storage_cohort_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
     "unit_retirement_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_retirement_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
-    "node_retirement_ed_p": UnitSource("node", _U.NODE, row=True),
+    "storage_retirement_ed_p": UnitSource("storage", _U.STORAGE, row=True),
     "dual_invest_effective_unit_d_e": UnitSource("entity", _U.CAPACITY_SIDE),
     "dual_invest_effective_connection_d_e": UnitSource("entity", _U.CONNECTION_ENDS),
-    "dual_invest_effective_node_d_e": UnitSource("entity", _U.NODE),
+    "dual_invest_effective_storage_d_e": UnitSource("storage", _U.STORAGE),
     "flowGroup_gd_p": UnitSource("group", _U.FLOWGROUP_ARCS, row=True),
     "flowGroup_gd_t": UnitSource("group", _U.FLOWGROUP_ARCS, row=True),
 }
@@ -1778,6 +1792,11 @@ def entity_label(template: str, kind: UnitSourceKind, value, ctx: UnitContext, *
     if kind is _U.CAPACITY_SIDE:
         return uom.capacity_units(template, ctx.capacity_nodes.get(name, ()), units,
                                   shared=name in ctx.shared_capacity)
+    if kind is _U.STORAGE:
+        # A storage takes the unit of the node that holds its state (a storage the context does not know: its name
+        # is its node's, the in-memory vocabulary).
+        nodes = ctx.storage_nodes.get(name, (name,))
+        return uom.fill(template, uom.node_unit(nodes[0], units))
     nodes = {_U.CONNECTION_ENDS: ctx.connection_nodes, _U.GROUP_MEMBERS: ctx.group_nodes,
              _U.FLOWGROUP_ARCS: ctx.flowgroup_nodes}[kind].get(name, ())
     return uom.fill(template, uom.units_of(nodes, units))

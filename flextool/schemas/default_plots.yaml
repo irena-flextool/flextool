@@ -1213,7 +1213,7 @@ plots:
   'Capacity nodes':
     group: 4
     order: 0
-    node_capacity_ed_p:
+    storage_capacity_ed_p:
       default:
         variant: p
         # Bars per entity, a panel per period, the capacity components (existing, invested,
@@ -1283,7 +1283,7 @@ plots:
   'Node marginal investment value':
     group: 4
     order: 3
-    dual_invest_effective_node_d_e:
+    dual_invest_effective_storage_d_e:
       default:
         variant: p
         map_dimensions_for_plots: [d_e, b_e]
@@ -1847,7 +1847,7 @@ plots:
   'Node state':
     group: 7
     order: 2
-    node_state_dt_e:
+    storage_state_dt_e:
       default:
         variant: h
         map_dimensions_for_plots: [dt_e, tt_l]
@@ -2369,12 +2369,14 @@ rename:
   cost_unit_annualized_d_ec: [cost_unit_annualized__d, true]
   cost_connection_annualized_d_ec: [cost_connection_annualized__d, true]
   cost_node_annualized_d_ec: [cost_node_annualized__d, true]
+  cost_storage_annualized_d_ec: [cost_storage_annualized__d, true]
   cost_unit_discounted_d_ec: [cost_unit_discounted__d, true]
   cost_connection_discounted_d_ec: [cost_connection_discounted__d, true]
   cost_node_discounted_d_ec: [cost_node_discounted__d, true]
+  cost_storage_discounted_d_ec: [cost_storage_discounted__d, true]
   discountFactors_d_p: [discount_factors__d, true]
   dual_invest_effective_connection_d_e: [connection_invest_marginal__d, true]
-  dual_invest_effective_node_d_e: [node_invest_marginal__d, true]
+  dual_invest_effective_storage_d_e: [storage_invest_marginal__d, true]
   dual_invest_effective_unit_d_e: [unit_invest_marginal__d, true]
   entity_annuity_d_p: [entity_annuity, true]
   nodeGroup_unit_node_inertia_dt_gee: [group__unit__node_inertia__dt, true]
@@ -2401,12 +2403,12 @@ rename:
   node_ramp_envelope_dt_ep: [node_ramp_envelope__dt, true]
   timestep_hours_dt: [timestep_hours__dt, false]
   transition_hours_dt: [transition_hours__dt, false]
-  node_capacity_ed_p: [node_capacity__d, true]
-  node_cohort_capacity_ed_p: [node_cohort_capacity__d, true]
-  node_retirement_ed_p: [node_retirement__d, true]
   node_prices_dt_e: [node_prices__dt, true]
-  node_state_dt_e: [node_state__dt, true]
-  node_storage_usage_dt_e: [node_storage_usage__dt, true]
+  storage_capacity_ed_p: [storage_capacity__d, true]
+  storage_cohort_capacity_ed_p: [storage_cohort_capacity__d, true]
+  storage_retirement_ed_p: [storage_retirement__d, true]
+  storage_state_dt_e: [storage_state__dt, true]
+  storage_usage_dt_e: [storage_usage__dt, true]
   process_co2_d_eee: [process__d_co2, true]
   years_represented__d: [years_represented__d, false]
   period_share_of_year__d: [period_share_of_year__d, false]

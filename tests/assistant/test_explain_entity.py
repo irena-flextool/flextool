@@ -89,7 +89,7 @@ def _all_tables(folder: Path) -> None:
                                              (2000.0, 100.0, 0.0, NAN, 1700.0)]})
     # The storage battery (invest_total, invest_max_total 800 in battery_invest) invests 300 + 300 + 200 = 800.
     _capacity(folder, "all", {"battery": [(50.0, 300.0, 0.0, NAN, 350.0), (50.0, 300.0, 0.0, NAN, 650.0),
-                                          (50.0, 200.0, 0.0, NAN, 850.0)]}, cls="node")
+                                          (50.0, 200.0, 0.0, NAN, 850.0)]}, cls="storage")
 
 
 def _test_a_lot_tables(folder: Path) -> None:
@@ -306,8 +306,9 @@ def test_a_plain_node_has_prices_slacks_and_no_feeders(ectx) -> None:
 def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(ectx) -> None:
     """Scenario all: battery is a storage on its own node battery (storage__node), the alternative battery_invest
     (ranked last) gives unit_size_energy 1 and number_of_existing_storages 50, battery storage_method
-    node_is_the_storage.  The name is the node's (which lists its storage with the storage's parameters); asked
-    as a storage, the inputs are the storage's, its node a membership, and its results its node's."""
+    node_is_the_storage.  The name is the node's (which lists its storage with the storage's parameters and shows
+    the storage's results with the node's); asked as a storage, the inputs are the storage's, its node a
+    membership, and its results the storage_* tables (not the node's)."""
     out = _call(ectx, entity="battery", run="all_1")
     assert out["entity_class"] == "node"
     links = {link["entity_class"]: link for link in out["links"]}
@@ -315,7 +316,8 @@ def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(
     assert links["storage"]["entity"] == ["battery"]
     assert storage["storage_method"][1] == "node_is_the_storage"
     assert storage["unit_size_energy"][1::2] == [1.0, "battery_invest"]
-    # The node's capacity is the storage's: the hints read the storage's invest_method and limits.
+    # The storage's capacity is shown with its node's results: the hints read the storage's invest_method and limits.
+    assert out["capacity"]["table"] == "storage_capacity_ed_p"
     assert any("equal to invest_max_total (800)" in h for h in out["hints"]), out["hints"]
 
     out = _call(ectx, entity="battery", entity_class="storage", run="all_1")
@@ -324,7 +326,7 @@ def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(
     assert rows["number_of_existing_storages"][1::2] == [50.0, "battery_invest"]
     assert rows["unit_size_energy"][1::2] == [1.0, "battery_invest"]
     assert out["memberships"]["storage__node"] == [["battery", "battery"]]
-    assert "node_slack_down_d_e" in out["not_in_run"]
+    assert "storage_state_dt_e" in out["not_in_run"] and "node_slack_down_d_e" not in out["not_in_run"]
     assert any("equal to invest_max_total (800)" in h for h in out["hints"]), out["hints"]
 
 

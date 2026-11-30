@@ -35,10 +35,10 @@ from flextool.assistant.results import _query
 from flextool.assistant.unit_wording import scaled, shown_unit
 from flextool.lean_parquet import to_long
 
-#: The classes with result tables of their own.
-CLASSES = ("unit", "connection", "node")
-#: The classes explain_entity explains: a storage's results are those of its node (storage__node).
-INPUT_CLASSES = (*CLASSES, "storage")
+#: The classes with result tables of their own (a storage's are the storage_* tables, under its name).
+CLASSES = ("unit", "connection", "node", "storage")
+#: The classes explain_entity explains.
+INPUT_CLASSES = CLASSES
 #: The link classes whose parameters are inputs of the entity (the others are listed by name only).
 LINK_CLASSES = ("unit__inputNode", "unit__outputNode", "unit__node__profile", "connection__node__node",
                 "storage__profile", "connection__profile")
@@ -150,14 +150,17 @@ BLOCKS: dict[str, tuple[Block, ...]] = {
         Block("slack_up", "node_slack_up_d_e", "node"),
         Block("slack_down", "node_slack_down_d_e", "node"),
         Block("costs", "cost_node_discounted_d_ec", "node", "costs"),
-        Block("capacity", "node_capacity_ed_p", "node", "capacity", optional=True),
-        Block("storage_state", "node_state_dt_e", "node", "steps", optional=True),
-        Block("investment_value", "dual_invest_effective_node_d_e", "entity", optional=True),
+    ),
+    "storage": (
+        Block("capacity", "storage_capacity_ed_p", "storage", "capacity"),
+        Block("storage_state", "storage_state_dt_e", "storage", "steps"),
+        Block("costs", "cost_storage_discounted_d_ec", "storage", "costs", optional=True),
+        Block("investment_value", "dual_invest_effective_storage_d_e", "storage", optional=True),
     ),
 }
 PRICES_TABLE = "node_prices_dt_e"
 ANNUALIZED_COSTS = {"unit": "cost_unit_annualized_d_ec", "connection": "cost_connection_annualized_d_ec",
-                    "node": "cost_node_annualized_d_ec"}
+                    "node": "cost_node_annualized_d_ec", "storage": "cost_storage_annualized_d_ec"}
 #: The tables with time steps a further question about the entity reads (listed when the run has them).
 RELATED_TABLES = {
     "unit": ("unit_outputNode_dt_ee", "unit_inputNode_dt_ee", "unit_online_dt_e",
@@ -166,6 +169,7 @@ RELATED_TABLES = {
                    "connection_losses_dt_eee", "cost_connection_annualized_d_ec"),
     "node": ("node_d_ep", "node_dt_ep", "node_prices_dt_e", "node_slack_up_dt_e", "node_slack_down_dt_e",
              "cost_node_annualized_d_ec"),
+    "storage": ("storage_state_dt_e", "storage_usage_dt_e", "cost_storage_annualized_d_ec"),
 }
 CAPACITY_PARTS = ("existing", "invested", "divested", "in_construction", "total")
 #: The blocks whose values add up to "annualized" (the annualized_note).
@@ -406,7 +410,7 @@ READERS = {"series": read_series, "capacity": read_capacity, "costs": read_costs
 
 
 def classes_in_results(folder: Path, name: str) -> list[str]:
-    """The classes (unit, connection, node) whose result tables of the run have *name*: the entity's class when
+    """The classes (unit, connection, node, storage) whose result tables of the run have *name*: the entity's class when
     the input data cannot be read."""
     import polars as pl
 

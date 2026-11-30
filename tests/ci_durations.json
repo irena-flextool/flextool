@@ -490,6 +490,7 @@
  "tests/perturbation/test_perturb_penalty_up_scales_slack_cascade.py": 3.4,
  "tests/perturbation/test_perturb_startup_cost_scales_starts_term_cascade.py": 4.3,
  "tests/perturbation/test_perturb_step_duration_scales_dispatch_cascade.py": 4.6,
+ "tests/process_outputs/test_storage_tables.py": 12.5,
  "tests/spinedb_backend/test_axis_contract.py": 0.1,
  "tests/spinedb_backend/test_axis_enums.py": 8.3,
  "tests/spinedb_backend/test_backend_cast.py": 4.9,

@@ -9,7 +9,7 @@ every category (``commodity_sales`` is negative), ``penalty_cost`` the categorie
 slack penalties), and ``largest_cost`` is the category with the largest positive value; the overview's cost split
 lists the non-zero categories by signed value, largest first (critique m3).
 
-**Capacity** comes from ``unit_ / connection_ / node_capacity_ed_p``, whose ``existing`` and ``total`` are amounts
+**Capacity** comes from ``unit_ / connection_ / storage_capacity_ed_p``, whose ``existing`` and ``total`` are amounts
 per period (a stock): they are never added up over periods (critique M4).  A row is ``[entity, existing in the
 first period, invested summed over the periods (filled cells only: an empty cell is a period with no investment
 decision), total in the last period]``, with ``divested`` (summed) and ``in_construction`` (last period) only when
@@ -36,7 +36,7 @@ from flextool.lean_parquet import to_long
 COSTS_TABLE = "costs_discounted_p_"
 #: The capacity tables of the overview: (key, table, the level that names the entity).
 CAPACITY_TABLES = (("unit", "unit_capacity_ed_p", "unit"), ("connection", "connection_capacity_ed_p", "connection"),
-                   ("storage", "node_capacity_ed_p", "node"))
+                   ("storage", "storage_capacity_ed_p", "storage"))
 SLACK_MIN = 1e-6
 #: The columns of a capacity class's rows; a class with divested or in-construction capacity gives its own.
 CAPACITY_COLUMNS = ["entity", "existing", "invested", "total"]

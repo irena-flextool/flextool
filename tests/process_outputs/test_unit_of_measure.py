@@ -84,7 +84,10 @@ def test_node_level_columns() -> None:
     assert _units("unit_outputNode_dt_ee", cols) == ["m3/h", "MW", "MW_th"]
     assert _units("unit_outputNode_d_ee", cols) == ["m3/a", "MWh/a", "MWh_th/a"]
     nodes = pd.Index(["water", "elec"], name="node")
-    assert _units("node_state_dt_e", nodes) == ["m3", "MWh"]
+    # A storage takes its state node's unit (a storage named like its node: the context's storage map is empty).
+    assert _units("storage_state_dt_e", pd.Index(["water", "elec"], name="storage")) == ["m3", "MWh"]
+    assert _units("storage_state_dt_e", pd.Index(["tank"], name="storage"),
+                  ctx=UnitContext(node_units=CTX.node_units, storage_nodes={"tank": ("water",)})) == ["m3"]
     assert _units("node_inflow__dt", nodes) == ["m3", "MWh"]
     assert _units("node_prices_dt_e", nodes) == ["CUR/m3", "CUR/MWh"]
     # Without level names the declared position is used, also below a comparison's scenario level.
@@ -139,8 +142,8 @@ def test_capacity_rows_and_mixed_column_rows() -> None:
                 "7. Annualized inflow": MIXED}}
     conn = pd.MultiIndex.from_tuples([("pipe", "p1"), ("line", "p1")], names=["connection", "period"])
     assert row_units("connection_capacity_ed_p", conn, cols, CTX)["pipe"]["total"] == MIXED
-    nodes = pd.MultiIndex.from_tuples([("water", "p1")], names=["node", "period"])
-    assert row_units("node_capacity_ed_p", nodes, cols, CTX) == {"water": {"existing": "m3", "total": "m3"}}
+    nodes = pd.MultiIndex.from_tuples([("water", "p1")], names=["storage", "period"])
+    assert row_units("storage_capacity_ed_p", nodes, cols, CTX) == {"water": {"existing": "m3", "total": "m3"}}
     fg = pd.MultiIndex.from_tuples([("fg", "p1")], names=["group", "period"])
     assert row_units("flowGroup_gd_p", fg, pd.Index(["cumulative_flow", "average_flow"], name="parameter"),
                      CTX) == {"fg": {"cumulative_flow": MIXED, "average_flow": MIXED}}
@@ -152,7 +155,7 @@ def test_annuity_and_duals_by_class() -> None:
     assert _units("entity_annuity_d_p", cols) == ["CUR/(m3/h)", "CUR/m3", MIXED, "CUR/MW", "CUR/MWh"]
     assert _units("dual_invest_effective_unit_d_e", pd.Index(["desal", "chp"], name="entity")) == [
         "CUR/(0.001 m3/h)", "CUR/(kW + kW_th)"]
-    assert _units("dual_invest_effective_node_d_e", pd.Index(["water", "heat"], name="entity")) == [
+    assert _units("dual_invest_effective_storage_d_e", pd.Index(["water", "heat"], name="storage")) == [
         "CUR/(0.001 m3)", "CUR/kWh_th"]
 
 
@@ -263,7 +266,7 @@ def test_footer_units_follow_the_nodes(case) -> None:
     assert out[str(("bp_chp", "desal_heat"))] == "MW_th"
     assert _footer_units(case, "unit_inputNode_dt_ee")[str(("med_desal", "desal_heat"))] == "MW_th"
     assert _footer_units(case, "unit_outputNode_d_ee")[str(("med_desal", "water"))] == "m3/a"
-    assert _footer_units(case, "node_state_dt_e") == {"water": "m3"}
+    assert _footer_units(case, "storage_state_dt_e") == {"water": "m3"}
     assert _footer_units(case, "node_inflow__dt")["water"] == "m3"
     prices = _footer_units(case, "node_prices_dt_e")
     # The case writes no price column for the water storage; the m3 price is in the pure test.
@@ -277,7 +280,7 @@ def test_capacity_rows_in_footer_csv_and_excel(case) -> None:
     assert rows["coal_plant"]["total"] == "MW"
     # The back-pressure CHP shares its capacity between its outputs (owner decision S1).
     assert sorted(rows["bp_chp"]["total"].split(" + ")) == ["MW", "MW_th"]
-    assert read_lean_parquet_row_units(case["parquet"] / "node_capacity_ed_p.parquet")["water"]["total"] == "m3"
+    assert read_lean_parquet_row_units(case["parquet"] / "storage_capacity_ed_p.parquet")["water"]["total"] == "m3"
     group_rows = read_lean_parquet_row_units(case["parquet"] / "nodeGroup_gdt_p.parquet")
     assert group_rows["electricity"]["1. Loss of load"] == MIXED
     assert group_rows["electricity"]["6. Curtailed VRE of potential VRE"] == ""
@@ -333,7 +336,7 @@ def test_rerun_with_mwh_nodes_deletes_the_context(case) -> None:
     without parquet output."""
     work, pq_dir = case["work"], case["parquet"]
     assert (pq_dir / UNIT_CONTEXT_FILE).exists()
-    single = ("node_state_dt_e", "node_state__dt", "None", "None", "None", "None")
+    single = ("storage_state_dt_e", "storage_state__dt", "None", "None", "None", "None")
     _solve_and_write(case["url"], DEFAULT_SCENARIO, work, case["solver"], subdir=SCENARIO,
                      write_methods=["parquet"], single_result=single)
     assert not (pq_dir / UNIT_CONTEXT_FILE).exists()
@@ -357,14 +360,14 @@ def test_comparison_keeps_each_scenarios_units(tmp_path) -> None:
     ctx = comparison_unit_context({"A_1": "x", "B": "y"}, [a, b])
     assert set(ctx) == {"A_1", "B"} and ctx["B"].is_default
     assert unit_differences([], comparison_unit_context({"B": "y"}, [b])) == []
-    cols = pd.MultiIndex.from_tuples([("A_1", "water"), ("B", "water")], names=["scenario", "node"])
+    cols = pd.MultiIndex.from_tuples([("A_1", "water"), ("B", "water")], names=["scenario", "storage"])
     df = pd.DataFrame([[1.0, 2.0]], columns=cols, index=pd.MultiIndex.from_tuples([("p1", "t1")],
                                                                                   names=["period", "time"]))
-    assert [m.unit for m in resolve_columns("node_state_dt_e", df.columns, ctx=ctx)] == ["m3", "MWh"]
-    notes = unit_differences([("node_state__dt", "node_state_dt_e", df)], ctx)
-    assert len(notes) == 1 and "node_state_dt_e" in notes[0] and "water" in notes[0]
+    assert [m.unit for m in resolve_columns("storage_state_dt_e", df.columns, ctx=ctx)] == ["m3", "MWh"]
+    notes = unit_differences([("storage_state__dt", "storage_state_dt_e", df)], ctx)
+    assert len(notes) == 1 and "storage_state_dt_e" in notes[0] and "water" in notes[0]
     path = tmp_path / "cmp.xlsx"
-    write_excel_with_metadata(path, [("node_state__dt", "node_state_dt_e", df)], ctx=ctx)
+    write_excel_with_metadata(path, [("storage_state__dt", "storage_state_dt_e", df)], ctx=ctx)
     units_row = next(r for r in openpyxl.load_workbook(path)["Units"].iter_rows(min_row=2, values_only=True))
     assert units_row[2] == "MWh; m3 (by column)"
 
@@ -403,13 +406,13 @@ def test_comparison_parquets_carry_units(tmp_path) -> None:
     a, b = tmp_path / "A_1", tmp_path / "B"
     meta.write_unit_context(str(a), UnitContext(node_units={"water": "m3"}))
     b.mkdir()
-    cols = pd.MultiIndex.from_tuples([("A_1", "water"), ("B", "water")], names=["scenario", "node"])
+    cols = pd.MultiIndex.from_tuples([("A_1", "water"), ("B", "water")], names=["scenario", "storage"])
     df = pd.DataFrame([[1.0, 2.0]], columns=cols, index=pd.MultiIndex.from_tuples([("p1", "t1")],
                                                                                   names=["period", "time"]))
-    col_meta, rows = comparison_column_units("node_state_dt_e", df, comparison_unit_context(
+    col_meta, rows = comparison_column_units("storage_state_dt_e", df, comparison_unit_context(
         {"A_1": "x", "B": "y"}, [a, b]))
     assert rows is None
-    path = tmp_path / "node_state_dt_e.parquet"
+    path = tmp_path / "storage_state_dt_e.parquet"
     write_lean_parquet(df, path, column_metadata=col_meta)
     written = read_lean_parquet_column_meta(path)
     assert written[str(("A_1", "water"))]["unit"] == "m3"
@@ -431,4 +434,4 @@ def test_plot_plans_follow_the_nodes(case) -> None:
     flows = load_plot_plan(plans, "unit_outputNode_dt_ee", "default")
     assert {"m3/h", "MWh/h", "MWh_th/h"} <= labels(flows)
     assert MIXED in labels(load_plot_plan(plans, "nodeGroup_flows_dt_g", "default"))
-    assert "m3" in labels(load_plot_plan(plans, "node_state_dt_e", "default"))
+    assert "m3" in labels(load_plot_plan(plans, "storage_state_dt_e", "default"))

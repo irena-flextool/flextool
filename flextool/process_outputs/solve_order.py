@@ -83,16 +83,16 @@ _ROLL_SUFFIX = re.compile(r"_roll_\d+$")
 INVESTMENT_PERIOD_TABLES: frozenset[str] = frozenset({
     "unit_capacity_ed_p",
     "connection_capacity_ed_p",
-    "node_capacity_ed_p",
+    "storage_capacity_ed_p",
     "unit_cohort_capacity_ed_p",
     "connection_cohort_capacity_ed_p",
-    "node_cohort_capacity_ed_p",
+    "storage_cohort_capacity_ed_p",
     "unit_retirement_ed_p",
     "connection_retirement_ed_p",
-    "node_retirement_ed_p",
+    "storage_retirement_ed_p",
     "dual_invest_effective_unit_d_e",
     "dual_invest_effective_connection_d_e",
-    "dual_invest_effective_node_d_e",
+    "dual_invest_effective_storage_d_e",
     "nodeGroup_slack_capacity_margin_d_g",
 })
 

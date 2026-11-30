@@ -103,15 +103,15 @@ class TimeSeriesResults:
     transition_hours_dt: pd.DataFrame | None = None
     node_inflow__dt: pd.DataFrame | None = None
     node_prices_dt_e: pd.DataFrame | None = None
-    node_state_dt_e: pd.DataFrame | None = None
-    node_storage_usage_dt_e: pd.DataFrame | None = None
     node_slack_up_dt_e: pd.DataFrame | None = None
     node_slack_up_d_e: pd.DataFrame | None = None
     node_slack_down_dt_e: pd.DataFrame | None = None
     node_slack_down_d_e: pd.DataFrame | None = None
-    node_capacity_ed_p: pd.DataFrame | None = None
-    node_cohort_capacity_ed_p: pd.DataFrame | None = None
-    node_retirement_ed_p: pd.DataFrame | None = None
+    storage_state_dt_e: pd.DataFrame | None = None
+    storage_usage_dt_e: pd.DataFrame | None = None
+    storage_capacity_ed_p: pd.DataFrame | None = None
+    storage_cohort_capacity_ed_p: pd.DataFrame | None = None
+    storage_retirement_ed_p: pd.DataFrame | None = None
 
     # --- NodeGroup outputs ---
     nodeGroup_flows_d_gpe: pd.DataFrame | None = None
@@ -149,13 +149,15 @@ class TimeSeriesResults:
     discountFactors_d_p: pd.DataFrame | None = None      # debug runs only
     entity_annuity_d_p: pd.DataFrame | None = None       # debug runs only
 
-    # --- Per-entity cost break-down (unit/connection/node, period level) ---
+    # --- Per-entity cost break-down (unit/connection/node/storage, period level) ---
     cost_unit_annualized_d_ec: pd.DataFrame | None = None
     cost_connection_annualized_d_ec: pd.DataFrame | None = None
     cost_node_annualized_d_ec: pd.DataFrame | None = None
+    cost_storage_annualized_d_ec: pd.DataFrame | None = None
     cost_unit_discounted_d_ec: pd.DataFrame | None = None
     cost_connection_discounted_d_ec: pd.DataFrame | None = None
     cost_node_discounted_d_ec: pd.DataFrame | None = None
+    cost_storage_discounted_d_ec: pd.DataFrame | None = None
 
     # --- CO2 and process outputs ---
     CO2__: pd.DataFrame | None = None
@@ -174,7 +176,7 @@ class TimeSeriesResults:
     reserve_prices_dt_ppg: pd.DataFrame | None = None
     years_represented__d: pd.DataFrame | None = None
     period_share_of_year__d: pd.DataFrame | None = None
-    dual_invest_effective_node_d_e: pd.DataFrame | None = None
+    dual_invest_effective_storage_d_e: pd.DataFrame | None = None
     dual_invest_effective_unit_d_e: pd.DataFrame | None = None
     dual_invest_effective_connection_d_e: pd.DataFrame | None = None
 
