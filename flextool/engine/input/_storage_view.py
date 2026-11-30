@@ -545,8 +545,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     for name, paths in sorted((label_paths or {}).items()):
         if ("storage", name) not in PARAM_ALLOWED_SHAPES or not paths:
             continue
-        stochastic = (("node", NODE_PARAMETERS.get(name, name)) in STOCHASTIC_TIME_PARAMS
-                      or BUILT_IN_ENGINE_PARAMETERS.get(name) in STOCHASTIC_TIME_PARAMS)
+        stochastic = ("node", NODE_PARAMETERS.get(name, name)) in STOCHASTIC_TIME_PARAMS
         for storage, path in sorted(paths.items()):
             if stochastic and len(path) > 2:
                 continue  # a stochastic-time map: the reader checks its labels on the node (stochastic_time_entities)

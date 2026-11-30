@@ -15,6 +15,9 @@ k from H1's known cost and check the other cases relative to it.
 """
 from __future__ import annotations
 
+import dataclasses
+
+import polars as pl
 import pytest
 
 from tests.engine._unit_db import RunCache, b64, b64_auto, utf8
@@ -387,6 +390,12 @@ def test_coarse_step_twin(tmp_path_factory) -> None:
     union = set(utf8(structural_group_node(a.flex_data)).select("g", "n").iter_rows())
     assert ("g_co", "S|state") in union
     assert "S|state" not in set(utf8(a.flex_data.group_node)["n"].to_list())
+    # The internal units are in no group set (group_entity, group_process_node, ...).
+    for field in (f for f in dataclasses.fields(a.flex_data) if f.name.startswith("group")):
+        frame = getattr(a.flex_data, field.name)
+        if isinstance(frame, pl.DataFrame) and frame.height:
+            labels = {x for column in utf8(frame).select(pl.col(pl.Utf8)).iter_columns() for x in column}
+            assert not labels & {"S|charge", "S|discharge"}, field.name
 
 
 # ── the view: guards, ties, the internal parts (a pure function) ────────────────────────────────────────────────
@@ -398,14 +407,15 @@ def _spine_time_map(values: list[float]):
     return Map([STEPS[i] for i in range(len(values))], list(values), index_name="time")
 
 
-def _view(warn: bool = False, method: str = "separate", entity_names=(), **params):
+def _view(warn: bool = False, method: str = "separate", entity_names=(), label_paths=None, **params):
     from flextool.engine.input._storage_view import build_storage_view
 
     params = {"unit_size_energy": 100.0, **params}
     values = {name: {"S": v} for name, v in params.items() if v is not None}
     return build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": method},
                               node_types={"elec": "balance"}, unit_sizes=values.get("unit_size_energy", {}),
-                              values=values, defaults={}, entity_names=set(entity_names), warn=warn)
+                              values=values, defaults={}, entity_names=set(entity_names), warn=warn,
+                              label_paths=label_paths)
 
 
 @pytest.mark.parametrize(("params", "match"), [
@@ -429,6 +439,17 @@ def test_guards(params, match) -> None:
 
     with pytest.raises(FlexToolConfigError, match=match):
         _view(**params)
+
+
+@pytest.mark.parametrize("name", ["charge_efficiency", "discharge_efficiency"])
+def test_a_stochastic_time_efficiency_is_an_error(name) -> None:
+    """The efficiencies take a constant, period, time or period+time value (as ``round_trip_efficiency``): the
+    internal units are in no ``include_stochastics`` group, so a stochastic-time map is refused by its shape."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError, match=f"storage 'S', parameter {name!r}"):
+        _view(unit_size_charge=20.0, unit_size_discharge=15.0,
+              label_paths={name: {"S": ("branch", "analysis_time", "time")}})
 
 
 def test_a_separate_parameter_on_round_trip_is_an_error() -> None:

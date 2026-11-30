@@ -5521,7 +5521,7 @@
         null
       ],
       null,
-      "[-] e.g. 0.8. Share of the energy drawn from the node that reaches the storage when charging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time, period+time or stochastic time.",
+      "[-] e.g. 0.8. Share of the energy drawn from the node that reaches the storage when charging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or period+time.",
       "basics"
     ],
     [
@@ -5642,7 +5642,7 @@
         null
       ],
       null,
-      "[-] e.g. 0.75. Share of the energy taken from the storage that reaches the node when discharging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time, period+time or stochastic time.",
+      "[-] e.g. 0.75. Share of the energy taken from the storage that reaches the node when discharging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or period+time.",
       "basics"
     ],
     [
@@ -8495,12 +8495,6 @@
     ],
     [
       "storage",
-      "charge_efficiency",
-      "map",
-      3
-    ],
-    [
-      "storage",
       "constraint_capacity_coeff",
       "map",
       1
@@ -8594,12 +8588,6 @@
       "discharge_efficiency",
       "map",
       2
-    ],
-    [
-      "storage",
-      "discharge_efficiency",
-      "map",
-      3
     ],
     [
       "storage",

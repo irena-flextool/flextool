@@ -86,14 +86,14 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
      "largest charge into the storage and the largest discharge into the node. Charging at full power draws "
      "unit_size_flow / sqrt(round_trip_efficiency) from the node, discharging takes as much more from the storage. "
      "Required for round_trip, above 0. Constant."),
-    ("charge_efficiency", ("float", "1d_map", "2d_map", "3d_map"), "basics", None, None,
+    ("charge_efficiency", ("float", "1d_map", "2d_map"), "basics", None, None,
      "[-] e.g. 0.8. Share of the energy drawn from the node that reaches the storage when charging (separate). "
-     "Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time, "
-     "period+time or stochastic time."),
-    ("discharge_efficiency", ("float", "1d_map", "2d_map", "3d_map"), "basics", None, None,
+     "Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or "
+     "period+time."),
+    ("discharge_efficiency", ("float", "1d_map", "2d_map"), "basics", None, None,
      "[-] e.g. 0.75. Share of the energy taken from the storage that reaches the node when discharging (separate). "
-     "Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time, "
-     "period+time or stochastic time."),
+     "Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or "
+     "period+time."),
     ("unit_size_charge", ("float",), "basics", None, None,
      "[MW] Charging capacity of one unit of the storage (separate), measured into the storage: charging at full "
      "power draws unit_size_charge / charge_efficiency from the node. Required for separate unless "
