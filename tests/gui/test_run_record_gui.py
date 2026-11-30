@@ -405,7 +405,7 @@ def _run_folder(project: Path, subdir: str, *, state: str | None, parquet_state:
             "heartbeat_at": datetime.now().astimezone().isoformat(timespec="seconds"),
             "error": {"type": "FlexToolSolveError", "message": "solve for y2030 is infeasible"}
             if state == "failed" else None,
-            "outputs": {"parquet_state": parquet_state},
+            "outputs": {"parquet_state": parquet_state, "results_format": 2},
         })
     return folder
 

@@ -20,7 +20,7 @@ DIMENSION_RULES: dict[str, str] = {
 
 #: Result tables removed in 4.8.0 → the table that holds their results now (storage results moved to tables keyed by
 #: the storage, D4).  A plot setting that names one gets W-0407 (no longer written, the replacing table named); the
-#: setting is not rewritten, and results written by an older FlexTool still plot from it.
+#: setting is not rewritten.  Results written by an earlier FlexTool are not plotted (``run_record.RESULTS_FORMAT``).
 REMOVED_RESULT_TABLES: dict[str, str] = {
     'node_state_dt_e': 'storage_state_dt_e',
     'node_storage_usage_dt_e': 'storage_usage_dt_e',
@@ -189,8 +189,8 @@ def flatten_new_format(plots: dict) -> dict:
     pass through unchanged for programmatic callers.
 
     A result_key of :data:`REMOVED_RESULT_TABLES` gets W-0407, once per key in a run (in the GUI, a session),
-    naming the table that replaces it.  It stays in the output: results of this FlexTool have no such table (the
-    orchestrator leaves it out of W-0406), and results written by an older one are plotted from it.
+    naming the table that replaces it.  It stays in the output (the config is not rewritten); results of this
+    FlexTool have no such table, and the orchestrator leaves it out of W-0406.
     """
     flat: dict = {}
     for key, value in plots.items():

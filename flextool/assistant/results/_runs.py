@@ -471,6 +471,8 @@ def resolve_run(ctx: AssistantContext, run: str, all_runs: list[Run] | None = No
             raise ToolError("run_unreadable", run=run)
         if code == "malformed":
             raise ToolError("run_malformed", run=run)
+        if code == "earlier_version":
+            raise ToolError("run_earlier_version", run=run, reason=run_record.unusable_reason(status))
         if code == "no_parquet":
             methods = ((status or {}).get("output") or {}).get("write_methods") or []
             raise ToolError("run_no_parquet", run=run, methods=list(methods) or ["none"])

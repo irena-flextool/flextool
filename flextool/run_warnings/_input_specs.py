@@ -437,9 +437,9 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "
        "(`node_state_dt_e` is `storage_state_dt_e`, `node_capacity_ed_p` is `storage_capacity_ed_p`, "
        "`dual_invest_effective_node_d_e` is `dual_invest_effective_storage_d_e`, and so on). Your plot settings "
-       "still name an old table. This FlexTool no longer writes it, so results of this version have nothing for "
-       "that plot; results written by an older FlexTool still have the table and are plotted from it. The plot "
-       "settings file is not changed.\n\n"
+       "still name an old table. This FlexTool no longer writes it, so its results have nothing for that plot "
+       "(results written by an earlier FlexTool are not plotted at all: re-run the scenario). The plot settings "
+       "file is not changed.\n\n"
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).

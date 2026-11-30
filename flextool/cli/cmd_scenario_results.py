@@ -284,28 +284,33 @@ def main() -> None:
     plot_dir_is_default = args.plot_dir is None
     plot_dir = 'output_plot_comparisons' if plot_dir_is_default else args.plot_dir
 
-    orchestrator.run(
-        db_url=db_url,
-        parquet_subdir=parquet_subdir,
-        plot_dir=plot_dir,
-        output_config_path=output_config_path,
-        active_configs=active_configs,
-        plot_rows=plot_rows,
-        write_to_xlsx=write_to_xlsx,
-        write_dispatch_xlsx=write_dispatch_xlsx,
-        write_to_ods=write_to_ods,
-        show_plots=show_plots,
-        dispatch_plots=do_dispatch,
-        plot_file_format=plot_file_format,
-        scenario_folders=pre_built_folders,
-        excel_dir=args.excel_dir,
-        shared_legend=shared_legend,
-        only_first_file=args.only_first_file_per_plot,
-        write_plot_data=args.write_plot_data,
-        comparison_parquet_dir=args.comparison_parquet_dir,
-        debug=args.debug != 'off',
-        plot_dir_is_default=plot_dir_is_default,
-    )
+    from flextool.run_record import EarlierResultsError
+    try:
+        orchestrator.run(
+            db_url=db_url,
+            parquet_subdir=parquet_subdir,
+            plot_dir=plot_dir,
+            output_config_path=output_config_path,
+            active_configs=active_configs,
+            plot_rows=plot_rows,
+            write_to_xlsx=write_to_xlsx,
+            write_dispatch_xlsx=write_dispatch_xlsx,
+            write_to_ods=write_to_ods,
+            show_plots=show_plots,
+            dispatch_plots=do_dispatch,
+            plot_file_format=plot_file_format,
+            scenario_folders=pre_built_folders,
+            excel_dir=args.excel_dir,
+            shared_legend=shared_legend,
+            only_first_file=args.only_first_file_per_plot,
+            write_plot_data=args.write_plot_data,
+            comparison_parquet_dir=args.comparison_parquet_dir,
+            debug=args.debug != 'off',
+            plot_dir_is_default=plot_dir_is_default,
+        )
+    except EarlierResultsError as exc:
+        logging.error("%s", exc)
+        sys.exit(1)
 
 
 def cli():

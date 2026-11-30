@@ -31,6 +31,7 @@ For stochastic models the parquets carry only the **realised / committed** resul
 
 With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon/` holds a **raw LP dump**: one parquet per LP variable and constraint, named as in the model (`v_flow.parquet`, `v_invest_p.parquet`, `nodeBalance_eq.parquet`, …), with every row of every solve — realized and unrealized (forecast branches, rolling look-ahead) alike — appended over the solves and rolls. Columns: the LP index columns (`p`, `n`, `d`, `t`, …), `solve`, `roll`, `realized` (`true` for the rows that also reach the normal results; empty for a variable or constraint without a period index), and `value` + `reduced_cost` for a variable or `dual` for a constraint. The values are raw solver values: primal values per unitsize as in the LP, duals and reduced costs only divided by `scale_the_objective` (HiGHS sign convention, probability and time weights included, empty for a MIP solve) — no unitsize, price or cost conversion. A solve decomposed with Benders is dumped from its final solve (the whole model with the Benders investments fixed, see [Results of a Benders solve](#results-of-a-benders-solve)); with `--benders-final-solve off` it is not dumped, and a warning says so. The dump keeps every constraint's index until the solve's outputs are written, so it raises peak memory on large models.
 
+- [Results of an earlier FlexTool](#results-of-an-earlier-flextool)
 - [Units in the files](#units-in-the-files)
 - [Costs](#costs)
 - [Cost by entity](#cost-by-entity)
@@ -52,6 +53,19 @@ With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon
 - [Slack and penalty values](#slack-and-penalty-values)
 - [Results of a Benders solve](#results-of-a-benders-solve)
 - [Plotted data as CSV](#plotted-data-as-csv)
+
+## Results of an earlier FlexTool
+
+FlexTool plots, compares and reads (in the AI assistant) only results written in its own results format. The run
+status file of a result folder (`_run_status.json`) records the format as `outputs.results_format`; FlexTool 4.8.0
+writes format 2, and results of earlier versions (which record none) are format 1. The format changes only when the
+result tables change, so a patch release reads the results of the release before it. Results of an earlier format
+are refused with "FlexTool cannot plot results from an earlier FlexTool version", naming the FlexTool that wrote
+them and this one: in the FlexTool window their row cannot be checked for plots or comparison (the tooltip says
+why), `flextool-write-outputs --read-parquet-dir` and `flextool-scenario-results` stop with that error, and the AI
+assistant does not read them. Run the scenario again to get results this FlexTool can use. A result folder without
+a run status file (written before FlexTool 4.3, or by a Python call that records no run) is offered as before, since
+nothing says which FlexTool wrote it.
 
 ## Units in the files
 
@@ -293,7 +307,7 @@ marginal investment value* take their colours from the `entities: storage:` sect
 capacity:` and `costs:`), as the unit and connection plots are. Plot settings of your own that still name an old
 node table (`node_state_dt_e`, `node_capacity_ed_p`, …) give warning W-0407: this FlexTool no longer writes that
 table, so its results have nothing for that plot; the warning names the table that replaces it. Results written by
-an older FlexTool still have the old table and are plotted from it.
+an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool](#results-of-an-earlier-flextool)).
 
 - `storage` entity `state_t` parameter — [MWh] stored energy of the storage at each timestep (`storage_state__dt`; the state of its node times the unit size, in storage MWh, not the scaled LP variable)
 - `storage_usage__dt.csv` (table `storage_usage_dt_e`, not in the results database) — [MWh] net use of each storage with `storage_nested_fix_method` *fix_usage* in each realised step: the flows out of its node minus the flows into it, times the step duration (the quantity an upper-level *fix_usage* caps)

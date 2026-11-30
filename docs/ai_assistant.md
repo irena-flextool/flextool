@@ -758,7 +758,8 @@ Other tools keep their results short so that a project with many runs fits the a
   without its new requirements. Run "Update FlexTool", or `pip install -e .` in a source checkout.
 - **The agent says a run's results are not used.** The tools read results only from a scenario whose latest run
   succeeded; files left in the folder by an earlier run are not used. The agent can read the run log to help get
-  the scenario to run.
+  the scenario to run. Results written by an earlier FlexTool version are not read either (see [Results of an
+  earlier FlexTool](results.md#results-of-an-earlier-flextool)): run the scenario again.
 - **A spreadsheet input source is "not converted".** The tools read a spreadsheet through the database FlexTool
   makes from it when one of its scenarios runs. Run (or convert) a scenario of it first.
 - **"No key found for …"** (chat). Set the service's environment variable, or store the key with

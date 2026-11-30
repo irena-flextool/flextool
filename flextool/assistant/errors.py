@@ -112,6 +112,7 @@ MESSAGES: dict[str, str] = {
                    "belong to an earlier run. Read the run log (get_run_log) and get the scenario to run successfully first."),
     "run_no_parquet": ("The latest run of {run} wrote no result files to read (its write methods: {methods}). Run "
                        "it with parquet output."),
+    "run_earlier_version": "The results of {run} cannot be read: {reason}.",
     "run_unreadable": ("The run record of {run} could not be read right now (it may be being written). Ask again in "
                        "a moment; if it stays so, read its run log (get_run_log)."),
     "run_malformed": ("The run record of {run} is damaged, so FlexTool cannot say whether its latest run succeeded. "

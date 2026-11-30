@@ -40,6 +40,7 @@ from flextool.run_warnings import CASES_ATTR as _CASES_ATTR
 from flextool.run_warnings import CODE_ATTR as _CODE_ATTR
 from flextool.run_record._owner import (
     ABANDONED_STATE,
+    RESULTS_FORMAT,
     RUN_LOG_FILE,
     RUN_STATUS_FILE,
     STATUS_SCHEMA,
@@ -817,8 +818,9 @@ class RunRecorder:
         self._set_outputs(parquet_state="partial", previous=None, reason=None)
 
     def outputs_written(self, by: str = "run") -> None:
-        """The parquet files of this run are complete."""
-        self._set_outputs(parquet_state="written", written_at=now_iso(), by=by, reason=None)
+        """The parquet files of this run are complete, in this FlexTool's results format."""
+        self._set_outputs(parquet_state="written", written_at=now_iso(), by=by, reason=None,
+                          results_format=RESULTS_FORMAT)
 
     @_flushing
     def outputs_skipped(self, reason: str) -> None:

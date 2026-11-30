@@ -493,6 +493,7 @@
  "tests/perturbation/test_perturb_step_duration_scales_dispatch_cascade.py": 4.6,
  "tests/plot_outputs/test_storage_plots.py": 2.0,
  "tests/process_outputs/test_storage_tables.py": 12.5,
+ "tests/run_record/test_earlier_results.py": 1.0,
  "tests/spinedb_backend/test_axis_contract.py": 0.1,
  "tests/spinedb_backend/test_axis_enums.py": 8.3,
  "tests/spinedb_backend/test_backend_cast.py": 4.9,

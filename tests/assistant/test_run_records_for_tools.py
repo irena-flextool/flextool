@@ -567,7 +567,7 @@ def _finish_as_succeeded(folder: Path) -> None:
     status["state"] = "succeeded"
     status["finished_at"] = run_record.now_iso()
     status["outputs"] = {**(status.get("outputs") or {}), "parquet_state": "written",
-                         "written_at": run_record.now_iso()}
+                         "written_at": run_record.now_iso(), "results_format": run_record.RESULTS_FORMAT}
     write_status_atomic(folder, status)
     _runs.clear_cache()
 
@@ -1060,3 +1060,20 @@ def test_the_comparison_note_names_at_most_ten_members_without_a_record(tmp_path
     note = _runs.comparison_state(make_context(project))["note"]
     assert note == (f"The comparison files cannot be matched to their runs: {', '.join(names[:10])} and 2 more have "
                     "no run record. The tools use each scenario's own results instead.")
+
+
+def test_a_run_of_an_earlier_flextool_is_refused(tmp_path: Path, tests_db: Path) -> None:
+    """A 4.7.2 record (no results format): not usable, code earlier_version, and its results are not read."""
+    project = _project_with(tmp_path, tests_db, ("old_1", succeed))
+    folder = project / "output_parquet" / "old_1"
+    status = read_status_file(folder)
+    status["versions"]["flextool"] = "4.7.2"
+    del status["outputs"]["results_format"]
+    write_status_atomic(folder, status)
+    ctx = make_context(project)
+    entry = _listed(ctx)["old_1"]
+    assert (entry["results_usable"], entry["unusable_code"]) == (False, "earlier_version")
+    assert _resolve_message(ctx, "old_1") == message(
+        "run_earlier_version", run="old_1",
+        reason=("FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool 4.7.2, this "
+                f"is FlexTool {_installed()}; re-run the scenario"))

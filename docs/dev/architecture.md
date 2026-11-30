@@ -900,8 +900,13 @@ The supervisor is a top-level module that never imports `flextool` (that imports
 `env_check.py` by path, so `_owner.py` stays stdlib-only with no relative imports.
 
 **Whether a folder's results may be offered** is one pure rule, `run_record.results_usable(status)` (with
-`unusable_reason`): no record (a folder from before run records) → usable; otherwise only `succeeded` with
-`parquet_state == "written"`. Every consumer calls it and none restates it:
+`unusable_reason` / `unusable_code`): no record (a folder from before run records) → usable; otherwise only
+`succeeded` with `parquet_state == "written"` and `outputs.results_format` at least `run_record.RESULTS_FORMAT`
+(stamped whenever `parquet_state` becomes `written`; a record without it is format 1, every release before 4.8.0;
+code `earlier_version`, "FlexTool cannot plot results from an earlier FlexTool version" naming both versions).
+Bump `RESULTS_FORMAT` (and add its first release to `RESULTS_FORMAT_RELEASES`) when result tables change so that
+older results cannot be plotted; never for a change readers take in their stride. Every consumer calls it and none
+restates it:
 
 - the GUI executed list (`ExecutedScenarioManager.scan_executed` → `ExecutedScenarioInfo.status` /
   `run_state` / `checkable`): a row that is not usable shows its state in the check column (✗ / … / –) with a
@@ -910,7 +915,10 @@ The supervisor is a top-level module that never imports `flextool` (that imports
   written its record;
 - the result viewer (`ResultViewer._scan_scenarios` drops such folders after the ordering merge) and the
   comparison (`OutputActionManager._build_comparison_cmd`; after a batch `ExecutionManager._run_post_execution`
-  leaves out folders whose latest job failed). A new reader of run folders calls it too.
+  leaves out folders whose latest job failed). A new reader of run folders calls it too;
+- a reader given a folder rather than offered one — `write_outputs(read_parquet_dir=True)` and
+  `scenario_comparison.run` — calls `run_record.refuse_earlier_results(folder)` (`EarlierResultsError`; the CLIs
+  log it and exit 1).
 
 `ExecutionManager` also starts at most one job per output folder at a time (`_pick_next_pending`).
 

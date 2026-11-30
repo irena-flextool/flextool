@@ -65,8 +65,13 @@ the migration, are below).
 - **New warning W-0407**: plot settings of your own that name a result table removed in 4.8.0 (`node_state_dt_e`,
   `node_storage_usage_dt_e`, `node_capacity_ed_p`, the node cohort and retirement tables,
   `dual_invest_effective_node_d_e`) say that this FlexTool no longer writes the table, so its results have
-  nothing for that plot, and name the table that replaces it. Results written by an older FlexTool still have the
-  old table and are plotted from it. The plot settings are not changed.
+  nothing for that plot, and name the table that replaces it. The plot settings are not changed.
+- **Results of an earlier FlexTool are not plotted.** A result folder's run status file now records its results
+  format (`outputs.results_format`, 2 in 4.8.0). Results written by FlexTool 4.7 or earlier are refused with
+  "FlexTool cannot plot results from an earlier FlexTool version", naming both versions: the FlexTool window does
+  not offer them for plots or comparison, `flextool-write-outputs --read-parquet-dir` and
+  `flextool-scenario-results` stop with that error, and the AI assistant does not read them. Run the scenarios
+  again. A patch release keeps the format, so 4.8.x reads 4.8.0 results.
 
 - **New storages default to the built-in `round_trip` method.** A storage without a `storage_method` value is now a
   `round_trip` storage (see below). Migrated databases are not affected: the migration writes

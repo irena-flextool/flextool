@@ -937,7 +937,8 @@ def _note_parquet(parquet_dir: str, *, written: bool) -> None:
 
     During an engine run the active recorder takes it.  Without one (``flextool-write-outputs`` rewriting the
     outputs of an earlier run) an existing ``_run_status.json`` gets ``outputs.parquet_state = partial`` while
-    the files are rewritten, then ``written`` with ``outputs.by = write_outputs`` and a new ``written_at`` (so a
+    the files are rewritten, then ``written`` with ``outputs.by = write_outputs``, this FlexTool's
+    ``results_format`` and a new ``written_at`` (so a
     comparison built from the old files, or during the rewrite, is not taken as this folder's results).  A run
     whose recorder stopped (another run took the folder over) leaves the file alone: it is the other run's record.
     """
@@ -956,7 +957,7 @@ def _note_parquet(parquet_dir: str, *, written: bool) -> None:
     outputs = dict(status.get("outputs") or {})
     if written:
         outputs.update(parquet_state="written", by="write_outputs", written_at=run_record.now_iso(),
-                       previous=None, reason=None)
+                       previous=None, reason=None, results_format=run_record.RESULTS_FORMAT)
     else:
         outputs.update(parquet_state="partial", previous=None, reason=None)
     status["outputs"] = outputs
@@ -1106,6 +1107,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     summary_text = None
     # If results already exist as parquet files, read them
     if read_parquet_dir:
+        # Results of an earlier FlexTool are not read (its tables differ): EarlierResultsError.
+        run_record.refuse_earlier_results(parquet_dir)
         from flextool.plot_outputs.format_helpers import TIMELINE_BREAKS_FILE, load_timeline_breaks
         break_index = load_timeline_breaks(parquet_dir)
         results = {}
