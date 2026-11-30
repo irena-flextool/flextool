@@ -155,7 +155,7 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     # Capacity-margin periods: constant within one solve's rolls; a height change forces a cold rebuild.
     "period_invest",
-    "group_node", "process_unit",
+    "group_node", "group_follow_node", "process_unit",
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
     # Reserves.

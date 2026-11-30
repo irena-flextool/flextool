@@ -22,7 +22,7 @@ from flextool.representative_periods.netload import (
     build_netload_matrix,
     demand_match_default_caps,
 )
-from flextool.representative_periods._built_in_storages import built_in_storage_inflows
+from flextool.representative_periods._built_in_storages import built_in_storages
 from flextool.representative_periods.netload_inputs import read_netload_inputs
 from flextool.representative_periods.weights import compute_weight_matrix
 
@@ -62,8 +62,8 @@ def _read_time_series(
     raw_inflows = params_to_dict(
         db=db, cl="node", par="inflow", mode=DictMode.DICT
     )
-    # A built-in storage's inflow, under its state node's name (built_in_storage_inflows).
-    raw_inflows.update(built_in_storage_inflows(db)[0])
+    # A built-in storage's inflow, under its state node's name (built_in_storages).
+    raw_inflows.update(built_in_storages(db).inflows)
     profiles: dict[str, list[tuple[str, float]]] = {
         k: v for k, v in raw_profiles.items() if isinstance(v, list)
     }
@@ -124,7 +124,7 @@ def _read_region_maps(
 
     # region -> set of member node names
     region_node_sets: dict[str, set[str]] = {r: set() for r in region_groups}
-    state_nodes_of = built_in_storage_inflows(db)[1]
+    state_nodes_of = built_in_storages(db).state_nodes_of
     for item in db.get_entity_items(entity_class_name="group__node"):
         group_name, node_name = item["element_name_list"]
         if group_name in wanted:
@@ -185,6 +185,7 @@ def _build_clustering_matrix(
     inflows: dict[str, list[tuple[str, float]]],
     timestep_keys: list[str],
     period_length: int,
+    labels: dict[str, str] | None = None,
 ) -> tuple[np.ndarray, int]:
     """Build the clustering matrix from time series data.
 
@@ -225,7 +226,8 @@ def _build_clustering_matrix(
     for name, data in profiles.items():
         combined_ts[f"profile:{name}"] = data
     for name, data in inflows.items():
-        combined_ts[f"inflow:{name}"] = data
+        # A built-in storage's inflow is named by its storage (labels, from built_in_storages).
+        combined_ts[f"inflow of {labels[name]}" if labels and name in labels else f"inflow:{name}"] = data
 
     for ts_name, ts_data in combined_ts.items():
         # Build a lookup from key to value
@@ -573,6 +575,7 @@ def preprocess_representative_periods(
         db.fetch_all("parameter_value")
 
         profiles, inflows, demand_scalars = _read_time_series(db)
+        storage_labels = built_in_storages(db).labels
         print(
             f"  Found {len(profiles)} profiles, {len(inflows)} node inflows, "
             f"{len(demand_scalars)} scalar demand level(s)"
@@ -649,7 +652,7 @@ def preprocess_representative_periods(
         )
     else:
         C, n_base_periods = _build_clustering_matrix(
-            profiles, inflows, timestep_keys, period_length
+            profiles, inflows, timestep_keys, period_length, labels=storage_labels
         )
 
     # ------------------------------------------------------------------

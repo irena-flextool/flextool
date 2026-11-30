@@ -401,7 +401,8 @@ def _eq_storage_state_fan_start(b: _Build) -> None:
     # carried state it is free, so each forecast of a fan in the first period could pick its own start level from
     # what it later sees.  The fan has only forecasts (no realized member), so this row is what makes their start
     # the same.  A fix_start or carried node starts every root from the same value already (_fix_start_terms,
-    # the roll carry).  For a node of an include_stochastics group, non_anticipativity_storage_state_first may tie
+    # the roll carry).  For a node of an include_stochastics group (or a built-in storage's state node whose node is
+    # in one: structural_group_node), non_anticipativity_storage_state_first may tie
     # the first step of a root to its reference forecast already (a tie window shorter than the root period):
     # those pairs are left out, read from that row's domain.  Solve (1) of separate_dispatch (the uc_only role,
     # _non_anticipativity.na_role) has no such rows: every root pair of a free start is tied here.

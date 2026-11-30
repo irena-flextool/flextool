@@ -21,8 +21,9 @@ out with a warning (W-0313). Databases of FlexTool 4.7 and older are converted w
 node becomes a storage of the same name on that node (see the CHANGELOG of 4.8.0).
 
 `storage__profile` limits the state with a profile and `group__storage` puts a storage in a group's investment,
-retirement and cumulative capacity limits (in MWh; see [Groups](groups.md)). Other group roles (capacity margin,
-non-synchronous limits, stochastics, `new_stepduration`) follow the storage's node and its `group__node`.
+retirement and cumulative capacity limits (in MWh; see [Groups](groups.md)). Other group roles come from the
+`group__node` of the storage's node: a *node_is_the_storage* storage is its node, and a built-in storage goes with
+its node where noted below ("Groups" under [Built-in storage: round_trip](#built-in-storage-round_trip)).
 
 ## Size of the storage
 

@@ -59,3 +59,34 @@ def _filter_param(p: Param | None, col: str,
         return p
     new_frame = p.frame.filter(_is_in_keep(col, keep))
     return Param(p.dims, new_frame, name=p.name)
+
+
+#: The storage view's internal frames of the built-in storages: ``(field, (column, kind))`` with kind ``n`` (node)
+#: or ``p`` (process).  A side of the split (a region, the master) keeps a built-in storage's rows where it keeps
+#: the storage's state node: the state node is in its node's region or in the master with it
+#: (``group_follow_node``), and the storage's connection joins the two.
+STORAGE_VIEW_FIELDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+    ("group_follow_node", (("n", "n"),)),
+    ("storage_tie", (("p", "p"), ("n", "n"))),
+    ("storage_combined_limit", (("p", "p"),)),
+    ("connection_cost_sink", (("p", "p"),)),
+)
+
+
+def filter_storage_view_fields(new, src, keep_nodes: set[str]) -> None:
+    """Set the :data:`STORAGE_VIEW_FIELDS` of *new* to *src*'s rows of the nodes in *keep_nodes* and of the
+    processes whose arcs have both ends there.  (A process in no region is kept in every region whatever its
+    nodes, so the region's process set does not say where a built-in storage is.)"""
+    pss = src.process_source_sink
+    procs: set[str] = set()
+    if pss is not None and pss.height > 0:
+        ends = pss.select(pl.col("p").cast(pl.Utf8), pl.col("source").cast(pl.Utf8), pl.col("sink").cast(pl.Utf8))
+        outside = set(ends.filter(~pl.col("source").is_in(list(keep_nodes)) | ~pl.col("sink").is_in(list(keep_nodes)))
+                      ["p"].to_list())
+        procs = set(ends["p"].to_list()) - outside
+    keep = {"n": keep_nodes, "p": procs}
+    for name, cols in STORAGE_VIEW_FIELDS:
+        frame = getattr(src, name, None)
+        for col, kind in cols:
+            frame = _filter_frame(frame, col, keep[kind])
+        setattr(new, name, frame)

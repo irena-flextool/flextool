@@ -281,7 +281,8 @@ def add_dispatch_constraints(b: "_Build") -> None:
     #              − Σ_{(p,s,n) ∈ twoway1var_arcs} v_flow_back[p,s,n,d,t] · unitsize[p] · Δt[d,t]
     #              + Σ_{(p,n,k) ∈ twoway1var_arcs} v_flow_back[p,n,k,d,t] · unitsize[p] · Δt[d,t]
     #              − Σ_{(p,n) ∈ startup_to_balance} v_startup[p,d,t] · startup_energy[p,n,d] · unitsize[p]
-    #   ∀ n ∈ nodes of groupStochastic ∩ nodeBalance, (d,b) ∈ forecast star, (d,t) ∈ tied steps
+    #   ∀ n ∈ nodes of groupStochastic (structural_group_node: a built-in storage's state node with its node)
+    #     ∩ nodeBalance, (d,b) ∈ forecast star, (d,t) ∈ tied steps
     #   section only for p ∈ process_min_load_eff (v_online = v_online_linear or v_online_integer)
     #   role full only (na_role; not in solve (1) of separate_dispatch)
     # The net flow into a stochastic node is the same in every forecast over the tied steps: exactly the flow
@@ -321,7 +322,7 @@ def add_dispatch_constraints(b: "_Build") -> None:
     # ─── EQ. ─── non_anticipativity_storage_state_first ──────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t_first(d)] − v_state[n,b,t_first(d)] = 0
-    #   ∀ n ∈ nodes of groupStochastic, (d,b) ∈ forecast star, t_first(d) = first tied step of d,
+    #   ∀ n ∈ nodes of groupStochastic (structural_group_node), (d,b) ∈ forecast star, t_first(d) = first tied step of d,
     #     only where the tied steps of d are fewer than the v_state steps of (n,d); role full only (na_role)
     # The net-charge tie above fixes the shape of the state over the tied
     # steps but leaves a constant offset between forecasts; this row removes
@@ -346,7 +347,7 @@ def add_dispatch_constraints(b: "_Build") -> None:
     # ─── EQ. ─── non_anticipativity_rp_block_start ───────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state_rp_start[n,d,t] − v_state_rp_start[n,b,t] = 0
-    #   ∀ n ∈ nodes of groupStochastic ∩ nodeState_rp, (d,b) ∈ forecast star, (d,t) ∈ tied steps,
+    #   ∀ n ∈ nodes of groupStochastic (structural_group_node) ∩ nodeState_rp, (d,b) ∈ forecast star, (d,t) ∈ tied steps,
     #     (d,t) and (b,t) ∈ rp_block_first, (n,d,b,t) ∉ the rows of non_anticipativity_storage_state_first;
     #     role full only (na_role)
     # A representative block starts from a free level; inside the tie window it

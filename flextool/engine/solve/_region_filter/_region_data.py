@@ -17,7 +17,12 @@ from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._pdt_join import compute_pss_dt
 
 from flextool.engine.solve._region_filter._regions import HalfFlow
-from flextool.engine.solve._region_filter._frames import _filter_frame, _filter_param, _is_in_keep
+from flextool.engine.solve._region_filter._frames import (
+    _filter_frame,
+    _filter_param,
+    _is_in_keep,
+    filter_storage_view_fields,
+)
 from flextool.engine.solve._region_filter._master_side import (
     _ENTITY_LIMIT_FIELDS,
     _GROUP_LIMIT_PARAM_FIELDS,
@@ -303,6 +308,7 @@ def _build_region_data(
         new.group_node = src.group_node.filter(
             _is_in_keep("n", keep_nodes)
         )
+    filter_storage_view_fields(new, src, keep_nodes)
     # ---- Investment / retirement limits: this region's entities and groups only (item 286) ----
     # The region keeps the capacity columns (unitsize) of its own entities only, so another region's entity floor
     # would be a row with an empty left-hand side (0 >= the floor: infeasible) and its maximum an empty row.  A

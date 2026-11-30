@@ -45,6 +45,8 @@ _ENTITY_SPECS: list[EntitySpec] = [
     # A built-in storage's state node in the groups of its node, read only by the structural group roles
     # (stochastic branches, the coarse step, the decomposition region; the storage view's ``group__follow_node``).
     EntitySpec(["group__follow_node"], "group,node", "input/group__follow_node.csv"),
+    # The node that holds each storage's state (messages name a built-in storage's internal node by its storage).
+    EntitySpec(["storage__state_node"], "storage,node", "input/storage__state_node.csv"),
     EntitySpec(["group__unit", "group__connection"], "group,process", "input/group__process.csv"),
     EntitySpec(["flowGroup__unit__node", "flowGroup__connection__node"], "flowGroup,process,node",
                "input/flowGroup__process__node.csv"),

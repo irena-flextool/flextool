@@ -13,7 +13,12 @@ from flextool.engine.preprocess._reduce_detail import STARTUP_FIELDS
 from flextool.engine.input._axis_enums import get_global_axis_enums, schema_dtype
 
 from flextool.engine.solve._region_filter._regions import load_region_membership
-from flextool.engine.solve._region_filter._frames import _filter_frame, _filter_param, _is_in_keep
+from flextool.engine.solve._region_filter._frames import (
+    _filter_frame,
+    _filter_param,
+    _is_in_keep,
+    filter_storage_view_fields,
+)
 from flextool.engine.solve._region_filter._arcs import _classify_arcs, _master_local_procs, master_units
 from flextool.engine.solve._region_filter._master_side import (
     _ENTITY_LIMIT_FIELDS,
@@ -639,5 +644,7 @@ def master_network_data(
     # Every master flow keeps the solve's step: the regions pin the master's half-flows per fine step.
     new.processCoarse = None
     new.process_coarse_step = None
+    # The built-in storages of the master-hosted nodes (none on the plain path): their state nodes and connections.
+    filter_storage_view_fields(new, data, master_set)
 
     return new

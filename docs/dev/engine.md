@@ -1417,6 +1417,9 @@ realized branch contributes to `realized_time_lists`,
 
 Behaviours to know:
 
+- **Stochastic nodes** are the nodes of the `include_stochastics` groups plus the built-in storages' state nodes
+  that follow their node there (`group_follow_node`, read through `flex_data.structural_group_node`; see the
+  storage view above): their storage use, first state and fan start are tied across forecasts.
 - **Zero-weight branches**: excluded from `new_active_time_list` but
   still appear in `solve_branch__time_branch_lists` under certain
   three-way conditions on `branch != period` and the realized flag.

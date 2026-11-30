@@ -29,6 +29,7 @@ from flextool.engine.preprocess._provider_io import (
 )
 from flextool.engine.preprocess.emit._base_steps import read_new_step_base_steps
 from flextool.engine.preprocess.emit._pdt_lookup import (
+    built_in_state_labels,
     stochastic_members,
     _anchor_fan_members,
     _check_pbt_branch_coverage,
@@ -159,13 +160,17 @@ def _check_stochastic_inflow(pbt_inflow: dict[tuple[str, str, str, str], float],
     if not keyed:
         return
     anchor_members = _anchor_fan_members(solve_data_dir / "period__branch.csv", provider=provider)
+    # A built-in storage's inflow is on its internal state node: the messages name the storage (D16).
+    labels = built_in_state_labels(provider)
     _check_ungrouped_reads_have_realized_branch(keyed, 1, stoch_node, anchor_members, tb_for_d, ts_for_d,
-                                                fan_for_d=fan_for_d, kind="node")
-    _check_pbt_branch_coverage(keyed, 1, anchor_members, tb_for_d, ts_for_d, fan_for_d, kind="node")
+                                                fan_for_d=fan_for_d, kind="node", labels=labels)
+    _check_pbt_branch_coverage(keyed, 1, anchor_members, tb_for_d, ts_for_d, fan_for_d, kind="node",
+                               labels=labels)
     _check_pre_reveal_reads_have_forecast(keyed, 1, stoch_node, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
-                                          solve_data_dir, provider=provider, kind="node", steps=steps)
+                                          solve_data_dir, provider=provider, kind="node", steps=steps,
+                                          labels=labels)
     _check_forecast_covers_horizon(keyed, 1, stoch_node, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
-                                          solve_data_dir, provider=provider, kind="node")
+                                          solve_data_dir, provider=provider, kind="node", labels=labels)
 
 
 def _check_profile_roll_coverage(pbt_profile: dict[tuple[str, str, str, str], float],

@@ -69,6 +69,23 @@ from flextool.engine.preprocess._provider_io import _provider_key
 # ---------------------------------------------------------------------------
 
 
+def built_in_state_labels(provider) -> dict[str, str]:
+    """``{state node: storage}`` of the built-in storages (``input/storage__state_node``: a storage whose state
+    node is its reserved internal node, not its own node)."""
+    from flextool.engine.input._storage_view import state_node_name
+
+    df = provider.get(_provider_key(Path("input") / "storage__state_node.csv")) if provider is not None else None
+    if df is None:
+        return {}
+    out: dict[str, str] = {}
+    for row in df.iter_rows():
+        if len(row) >= 2:
+            storage, node = _cell_str(row[0]), _cell_str(row[1])
+            if storage and node == state_node_name(storage):
+                out[node] = storage
+    return out
+
+
 def stochastic_members(group_entity_csv: Path, group_stochastic_csv: Path, *, provider) -> set[str]:
     """The entities of ``group_entity_csv`` (``group__<entity>.csv``) in a group of ``group_stochastic_csv``.  For
     nodes, ``group__node.csv`` also takes ``group__follow_node.csv``: a built-in storage's state node is stochastic
@@ -501,7 +518,11 @@ def _anchor_fan_members(period_branch_csv: Path,
 
 # The entity kinds of the stochastic-time input checks below (``kind=``): how a message names the entity
 # and how the user puts it in a group with ``include_stochastics``.
-def _subject(kind: str, ent: tuple) -> str:
+def _subject(kind: str, ent: tuple, labels: "dict[str, str] | None" = None) -> str:
+    """How a message names entity *ent* of *kind*; *labels* (``{state node: storage}``) names a built-in storage's
+    internal state node by its storage (D16)."""
+    if kind == "node" and labels and ent[0] in labels:
+        return f"storage '{labels[ent[0]]}'"
     if kind == "reserve":
         reserve, up_down, group = ent
         return f"reserve '{reserve}' ({up_down}) of group '{group}'"
@@ -531,6 +552,18 @@ _GROUP_FIX = {
 }
 
 
+def _not_grouped(kind: str, ent: tuple, labels: "dict[str, str] | None") -> str:
+    if kind == "node" and labels and ent[0] in labels:
+        return "The storage's node is not in a group with include_stochastics"
+    return _NOT_GROUPED[kind]
+
+
+def _group_fix(kind: str, ent: tuple, labels: "dict[str, str] | None") -> str:
+    if kind == "node" and labels and ent[0] in labels:
+        return f"Add the node of storage '{labels[ent[0]]}' to a group that has include_stochastics"
+    return _GROUP_FIX[kind](ent)
+
+
 def _check_pbt_branch_coverage(
     pbt: dict[tuple, float],
     n_ent: int,
@@ -540,6 +573,7 @@ def _check_pbt_branch_coverage(
     fan_for_d: "dict[str, list[str]] | None" = None,
     *,
     kind: str,
+    labels: "dict[str, str] | None" = None,
 ) -> None:
     """Raise when a pbt entity/param authors SOME of a reveal cohort's active branches but not ALL
     of them -- the engine must never silently fall back to the class default for a branch an entity
@@ -579,7 +613,7 @@ def _check_pbt_branch_coverage(
         if branches & tokens and branches < tokens:
             missing = sorted(tokens - branches)
             raise FlexToolConfigError(
-                f"{_subject(kind, ent)}, parameter '{param}': the forecasts that start at time step '{ts}' "
+                f"{_subject(kind, ent, labels)}, parameter '{param}': the forecasts that start at time step '{ts}' "
                 f"have values for {sorted(branches & tokens)} but are missing {missing}.  Give a value for "
                 "every forecast of the solve, or for none of them: FlexTool does not fill a missing forecast "
                 "with the default value.  Check which alternative of the scenario gives this value."
@@ -597,6 +631,7 @@ def _check_ungrouped_reads_have_realized_branch(
     member_pos: int = 0,
     fan_for_d: "dict[str, list[str]] | None" = None,
     kind: str,
+    labels: "dict[str, str] | None" = None,
 ) -> None:
     """Raise when an entity outside every ``include_stochastics`` group authors a stochastic-time value
     that a forecasts-only fan of this solve would read.
@@ -625,10 +660,10 @@ def _check_ungrouped_reads_have_realized_branch(
         if ungrouped:
             ent, param = ungrouped[0]
             raise FlexToolConfigError(
-                f"{_subject(kind, ent)}, parameter '{param}': the value has forecasts, and the solve reads it "
-                f"in the forecasts that start in period '{anchor}'.  {_NOT_GROUPED[kind]}, so every forecast "
+                f"{_subject(kind, ent, labels)}, parameter '{param}': the value has forecasts, and the solve reads it "
+                f"in the forecasts that start in period '{anchor}'.  {_not_grouped(kind, ent, labels)}, so every forecast "
                 "reads the value of the forecast marked realized: yes, but no forecast of this solve is marked "
-                f"realized: yes.  {_GROUP_FIX[kind](ent)} (then each forecast reads its own value), mark one "
+                f"realized: yes.  {_group_fix(kind, ent, labels)} (then each forecast reads its own value), mark one "
                 f"forecast realized: yes in the solve's stochastic_branches, or give '{param}' a value without "
                 "forecasts.  Check which alternative of the scenario gives this value."
             )
@@ -657,6 +692,7 @@ def _check_forecast_covers_horizon(
     provider: "object | None" = None,
     member_pos: int = 0,
     kind: str,
+    labels: "dict[str, str] | None" = None,
 ) -> None:
     """Raise when a period from the fan's period on would read a value that the forecast made at the fan start does
     not give (owner decisions 2026-11-12, item 228; 2026-11-13, item 255; 2026-11-25, item 307).
@@ -745,7 +781,7 @@ def _check_forecast_covers_horizon(
                                                                 for ts in tier))
         period_names = ", ".join(f"'{d}'" for d in periods_hit)
         raise FlexToolConfigError(
-            f"{_subject(kind, ent)}, parameter '{param}': {solve_name} branches into its forecasts at time step "
+            f"{_subject(kind, ent, labels)}, parameter '{param}': {solve_name} branches into its forecasts at time step "
             f"{fan_steps} and reads the forecasts made then over its whole horizon, but those forecasts have no "
             f"value at time step{'s' if len(steps) > 1 else ''} {shown} (period{'s' if len(periods_hit) > 1 else ''} "
             f"{period_names}).  Only the forecasts made later, at "
@@ -763,7 +799,7 @@ def _check_forecast_covers_horizon(
     names = ", ".join(f"'{tb}'" for tb in branches)
     at = f"'{steps[0]}'" if len(steps) == 1 else f"'{steps[0]}' and {len(steps) - 1} more up to '{steps[-1]}'"
     raise FlexToolConfigError(
-        f"{_subject(kind, ent)}, parameter '{param}': {solve_name} (time steps '{first}' to '{last}') branches into "
+        f"{_subject(kind, ent, labels)}, parameter '{param}': {solve_name} (time steps '{first}' to '{last}') branches into "
         f"its forecasts at time step {made} and reads the forecasts made then over its whole horizon, but "
         f"forecast {names} made at analysis_time {made} has no value at time step{'s' if len(steps) > 1 else ''} "
         f"{at} (period '{d}').  FlexTool does not fill a forecast with the default value or with the series of "
@@ -786,6 +822,7 @@ def _check_pre_reveal_reads_have_forecast(
     provider: "object | None" = None,
     member_pos: int = 0,
     kind: str,
+    labels: "dict[str, str] | None" = None,
     steps: "Iterable[tuple[str, str]] | None" = None,
 ) -> None:
     """Raise when a period before the reveal of this solve or roll would read a stochastic-time value that the
@@ -852,7 +889,7 @@ def _check_pre_reveal_reads_have_forecast(
                     if len(grid[d]) > _UNCOVERED_SHOWN:
                         shown += f" and {len(grid[d]) - _UNCOVERED_SHOWN} more"
                     raise FlexToolConfigError(
-                        f"{_subject(kind, ent)}, parameter '{param}': the value has forecasts, and {solve_name} "
+                        f"{_subject(kind, ent, labels)}, parameter '{param}': the value has forecasts, and {solve_name} "
                         f"reads it in period '{d}' (time step{'s' if len(grid[d]) > 1 else ''} {shown}), before "
                         "its forecasts branch out.  No forecast of the solve is "
                         "marked realized: yes, so there is no series to read before the forecasts branch out; "
@@ -881,7 +918,7 @@ def _check_pre_reveal_reads_have_forecast(
     if flat:
         made = ", ".join(f"'{ts}'" for ts in dict.fromkeys(ts for d in periods for ts in tiers[d]))
         raise FlexToolConfigError(
-            f"{_subject(kind, ent)}, parameter '{param}': {solve_name} has stochastic_branches and "
+            f"{_subject(kind, ent, labels)}, parameter '{param}': {solve_name} has stochastic_branches and "
             "dispatch_realization_method deterministic, or realizes a jump of a rolling within_solve or "
             "separate_dispatch solve, so it reads the value of the realized: yes branch "
             f"({branches}) as one timeline.  No realized series covers time step{'s' if len(steps_shown) > 1 else ''} "
@@ -908,7 +945,7 @@ def _check_pre_reveal_reads_have_forecast(
             "solve or roll reads only the forecast made at its start."
         )
     raise FlexToolConfigError(
-        f"{_subject(kind, ent)}, parameter '{param}': {solve_name} starts at time step '{start}', and before its "
+        f"{_subject(kind, ent, labels)}, parameter '{param}': {solve_name} starts at time step '{start}', and before its "
         f"forecasts branch out every period reads the forecast made then (analysis_time '{start}', branch "
         f"{branches}).  That forecast has no value at time step{'s' if len(steps_shown) > 1 else ''} {shown} "
         f"(period{'s' if len(periods) > 1 else ''} {period_names}), and FlexTool does not use a forecast made "
@@ -1122,8 +1159,9 @@ class PdtLookup:
                        for d in dict.fromkeys([*self._ts_for_d, *self._fan_for_d])}
         anchor_members = _anchor_fan_members(period_branch_csv, provider=provider)
         kind = "node" if Path(group_entity_csv).name == "group__node.csv" else "process"
+        labels = built_in_state_labels(provider) if kind == "node" else None
         _check_pbt_branch_coverage(self._pbt, 1, anchor_members, self._tb_for_d, self._ts_for_d,
-                                   self._fan_for_d, kind=kind)
+                                   self._fan_for_d, kind=kind, labels=labels)
         self._pd = inherit_pd_branch_periods(self._pd, self._pe_for_d, key_cols=["e", "param", "d"],
                                              period_pos=2, periods=list(self._ts_for_d))
         self._pdt = inherit_pd_branch_periods(self._pdt, self._pe_for_d, key_cols=["e", "param", "d", "t"],
@@ -1131,13 +1169,13 @@ class PdtLookup:
         self._stoch_entity: set[str] = stochastic_members(group_entity_csv, group_stochastic_csv, provider=provider)
         _check_ungrouped_reads_have_realized_branch(self._pbt, 1, self._stoch_entity, anchor_members,
                                                     self._tb_for_d, self._ts_for_d, fan_for_d=self._fan_for_d,
-                                                    kind=kind)
+                                                    kind=kind, labels=labels)
         _check_pre_reveal_reads_have_forecast(self._pbt, 1, self._stoch_entity, self._tb_for_d, self._ts_for_d,
                                               self._pe_for_d, self._fan_for_d, Path(period_time_first_csv).parent,
-                                              provider=provider, kind=kind)
+                                              provider=provider, kind=kind, labels=labels)
         _check_forecast_covers_horizon(self._pbt, 1, self._stoch_entity, self._tb_for_d, self._ts_for_d,
                                               self._pe_for_d, self._fan_for_d, Path(period_time_first_csv).parent,
-                                              provider=provider, kind=kind)
+                                              provider=provider, kind=kind, labels=labels)
         self._param_def1 = param_def1
         self._time_first = time_first_priority
         self._class_defaults = class_default_values or {}

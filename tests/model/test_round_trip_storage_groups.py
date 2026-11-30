@@ -125,31 +125,88 @@ def test_c1_twin(tmp_path_factory) -> None:
 
 # ── G1: memberships ──────────────────────────────────────────────────────────────────────────────────────────────
 #
-# S on elec; elec is in g_co (new_stepduration), g_plain (no role) and g_inv, and group__storage(g_inv, S).
-# Expected: S|state follows elec into every group of elec (group_follow_node), and it is in g_co's block; it is in
-# no group_node row (the roles that read group_node: non-synchronous, capacity margin, inertia, CO2, reserves, the
-# transfer_method override); group_entity(g_inv) holds S|state once (group__storage, not the follow row).
+# S on elec (is_non_synchronous); elec is in g_co (new_stepduration), g_st (include_stochastics), g_ns (a
+# non-synchronous limit), g_cm (a capacity margin), g_res (an upward reserve that peak provides), g_inv and
+# group__storage(g_inv, S).  Expected: S|state follows elec into every group of elec (group_follow_node) and the
+# structural readers see it (the stochastic nodes, g_co's block); the other readers do not: S|state is in no
+# group_node row, not in the reserve groups' nodes nor the capacity-margin nodes, and S|flow is not inside g_ns (it
+# would be, with S|state in g_ns, and so drop out of the limit; G2 shows the effect); group_entity(g_inv) holds
+# S|state once (group__storage, not the follow row).
+
+G1_GROUPS = ["g_co", "g_st", "g_ns", "g_cm", "g_res", "g_inv"]
 
 
 def test_g1_memberships(tmp_path_factory) -> None:
+    from flextool.engine.model import _group_slack, _reserve
+    from flextool.engine.model._non_anticipativity import _stochastic_nodes
     from flextool.engine.preprocess.flex_data import structural_group_node
 
-    base = _base(**C1_BASE)
-    part = _storage("elec")
-    entities = (base[0] + CO_GROUP[0] + part[0]
-                + [["group", "g_plain", None], ["group__node", ["g_plain", "elec"], None],
-                   ["group", "g_inv", None], ["group__node", ["g_inv", "elec"], None],
-                   ["group__storage", ["g_inv", "S"], None]])
-    steps = _run(tmp_path_factory, "st3c_g1", entities, base[1] + CO_GROUP[1] + part[1], ["init"])
+    base = _base(**C1_BASE, invest=True)
+    part = _storage("elec", is_non_synchronous="yes")
+    res_key = ["rs", "up", "g_res"]
+    entities = (base[0] + part[0] + [["group", g, None] for g in G1_GROUPS]
+                + [["group__node", [g, "elec"], None] for g in G1_GROUPS]
+                + [["group__storage", ["g_inv", "S"], None], ["reserve", "rs", None], ["upDown", "up", None],
+                   ["reserve__upDown__group", res_key, None],
+                   ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], None]])
+    values = (base[1] + part[1]
+              + [["group", "g_co", "new_stepduration", b64(2.0, "float")],
+                 ["group", "g_st", "include_stochastics", b64("yes", "str")],
+                 ["group", "g_ns", "has_non_synchronous", b64("yes", "str")],
+                 ["group", "g_ns", "non_synchronous_limit", b64(1.0, "float")],
+                 ["group", "g_ns", "penalty_non_synchronous", b64(10000.0, "float")],
+                 ["group", "g_cm", "capacity_margin_method", b64("absolute", "str")],
+                 ["group", "g_cm", "capacity_margin_absolute", b64(0.0, "float")],
+                 ["group", "g_cm", "penalty_capacity_margin", b64(1000.0, "float")],
+                 ["reserve__upDown__group", res_key, "reserve_method", b64("timeseries_only", "str")],
+                 ["reserve__upDown__group", res_key, "reservation", b64(1.0, "float")],
+                 ["reserve__upDown__group", res_key, "penalty_reserve", b64(1000.0, "float")],
+                 ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "is_enabled", b64("yes", "str")],
+                 ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "max_share", b64(1.0, "float")],
+                 ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "reliability", b64(1.0, "float")]])
+    steps = _run(tmp_path_factory, "st3c_g1", entities, values, ["init"])
     fd = list(steps.values())[-1].flex_data
     follow = set(utf8(fd.group_follow_node).select("g", "n").iter_rows())
-    assert follow == {("g_co", "S|state"), ("g_plain", "S|state"), ("g_inv", "S|state")}
-    assert "S|state" not in set(utf8(fd.group_node)["n"].to_list())
+    assert follow == {(g, "S|state") for g in G1_GROUPS}
+    # The structural readers.
     union = set(utf8(structural_group_node(fd)).select("g", "n").iter_rows())
-    assert {("g_co", "S|state"), ("g_co", "elec")} <= union
+    assert {("g_co", "S|state"), ("g_st", "S|state"), ("g_co", "elec")} <= union
+    assert "S|state" in set(utf8(_stochastic_nodes(fd))["n"].to_list())
+    assert fd.block_layout.node_block["S|state"] == "g_co"
+    # The other readers.
+    assert "S|state" not in set(utf8(fd.group_node)["n"].to_list())
+    assert "S|state" not in set(utf8(_reserve._group_nodes(fd))["n"].to_list())
+    assert set(utf8(_group_slack.capacity_margin_nodes(fd)).select("g", "n").iter_rows()) == {("g_cm", "elec")}
+    inside = fd.process_group_inside_nonSync
+    assert inside is None or "S|flow" not in set(utf8(inside)["p"].to_list())
     ge = utf8(fd.group_entity).filter((pl.col("g") == "g_inv") & (pl.col("e") == "S|state"))
     assert ge.height == 1
-    assert fd.block_layout.node_block["S|state"] == "g_co"
+
+
+# ── G2: the non-synchronous limit counts the storage's discharge (S|state does not follow into g_ns) ─────────────
+#
+# R1 (2 steps; elec inflow [0, -80], cheap only in t1, peak 100) with S is_non_synchronous and elec in g_ns with
+# non_synchronous_limit 0.2 (penalty 10 000).  In t2 the non-synchronous infeed, S's discharge d at elec, is at most
+# 0.2 x the group's supply, the 80 of demand (S charges nothing in t2): d <= 16.  S stores 16 / 0.9 = 17.78 MWh,
+# drawn 16 / 0.81 = 19.75 from cheap; peak 64.  Cost 19.75 * 10 + 64 * 100 = 6597.53 (x k); without the storage
+# 80 * 100 = 8000 (x k).  Were S|state in g_ns, S|flow would be inside the group and the discharge unlimited:
+# d = 20.25 and 6225 (x k).
+
+NS_GROUP = ([["group", "g_ns", None], ["group__node", ["g_ns", "elec"], None]],
+            [["group", "g_ns", "has_non_synchronous", b64("yes", "str")],
+             ["group", "g_ns", "non_synchronous_limit", b64(0.2, "float")],
+             ["group", "g_ns", "penalty_non_synchronous", b64(10000.0, "float")]])
+
+
+def test_g2_the_non_synchronous_limit_counts_the_discharge(tmp_path_factory) -> None:
+    base = _base(2, [0.0, -80.0], cheap_avail=[1.0, 0.0])
+    none = list(_run(tmp_path_factory, "st3c_g2_none", base[0] + NS_GROUP[0], base[1] + NS_GROUP[1],
+                     ["init"]).values())[-1]
+    part = _storage("elec", is_non_synchronous="yes")
+    step = list(_run(tmp_path_factory, "st3c_g2", base[0] + NS_GROUP[0] + part[0], base[1] + NS_GROUP[1] + part[1],
+                     ["init"]).values())[-1]
+    assert _obj(step) / _obj(none) == pytest.approx((16.0 / 0.81 * 10.0 + 6400.0) / 8000.0, rel=1e-9)
+    assert _flows(step)[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 16.0], abs=1e-7)
 
 
 # ── S1: stochastic ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -213,6 +270,25 @@ def test_s1_storage_use_is_tied_across_forecasts(tmp_path_factory) -> None:
     assert by_t["spread"].max() == pytest.approx(0.0, abs=1e-9)
 
 
+def test_s1_ungrouped_stochastic_storage_inflow_names_the_storage(tmp_path_factory) -> None:
+    """S1's forecasts-only fan with a stochastic storage inflow but elec in no include_stochastics group: the
+    error names storage S (never its internal node) and says to put the storage's node in such a group (D16)."""
+    from flextool.engine import run_chain_from_db
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    from tests.engine._unit_db import make_db
+
+    base = _base(2, [0.0, -10.0], cheap_avail=[1.0, 0.0])
+    part = _storage("elec", inflow=_branch_map({"up": [2.0, 2.0], "down": [4.0, 4.0]}), penalty_down=1.0)
+    group_values = [v for v in ST_GROUP[1] if v[1] != "g_st"]
+    url, scen = make_db(tmp_path_factory, alt="st3c_s1_ungrouped", values=base[1] + group_values + part[1],
+                        base_chain=["init"], entities=base[0] + part[0])
+    with pytest.raises(FlexToolConfigError) as err:
+        run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("st3c_s1_ungrouped_w"))
+    text = str(err.value)
+    assert "storage 'S'" in text and "Add the node of storage 'S' to a group that has include_stochastics" in text
+    assert "S|state" not in text
+
+
 @pytest.mark.parametrize("inflow", [False, True])
 def test_s1_twin(tmp_path_factory, inflow) -> None:
     _assert_twins(_s1(tmp_path_factory, "built_in", inflow), _s1(tmp_path_factory, "twin", inflow))
@@ -247,19 +323,47 @@ def _benders(tmp_path_factory, which: str, *, master_hosted: bool, invest: bool 
     return run(tmp_path_factory, url, scen)
 
 
+def _storage_rows(data) -> dict[str, set]:
+    """The rows of the storage view's frames in one build's data that name S's parts."""
+    out = {}
+    for name, cols in (("group_follow_node", ("g", "n")), ("storage_tie", ("p", "n")),
+                       ("storage_combined_limit", ("storage", "p")), ("connection_cost_sink", ("p", "n"))):
+        frame = getattr(data, name, None)
+        out[name] = set() if frame is None else {tuple(r) for r in utf8(frame).select(*cols).iter_rows()}
+    return out
+
+
 @pytest.mark.parametrize("master_hosted", [False, True])
 def test_b_region_membership(tmp_path_factory, master_hosted) -> None:
+    """B1: rB in region_B: S|state is a node of region_B, S|flow (both ends there) one of its processes and no
+    half-flow, and only region_B's data holds S's follow row and combined limit.  B2: rB master-hosted: S|state is
+    master-hosted, and only the master's data holds S's combined limit (no follow row: rB is in no group)."""
+    from flextool.engine.solve._region_filter import master_network_data, split
     from flextool.engine.solve._region_filter._regions import compute_master_hosted_nodes, load_region_membership
 
     steps = _benders(tmp_path_factory, "built_in", master_hosted=master_hosted)
     fd = list(steps.values())[-1].flex_data
     regions = ["region_A", "region_C"] if master_hosted else ["region_A", "region_B"]
     membership = load_region_membership(fd, regions)
+    hosted = frozenset(compute_master_hosted_nodes(fd, membership)) if master_hosted else frozenset()
+    splits = split(fd, regions=regions, region_membership=membership, benders_uncap_cross_region=True,
+                   master_hosted_nodes=hosted)
+    master = master_network_data(fd, regions, region_membership=membership, master_hosted_nodes=hosted)
+    assert not [h for h in (h for sp in splits for h in sp.half_flows) if h.original_p == "S|flow"]
+    combined = {("S", "S|flow")}
+    rows = {sp.region: _storage_rows(sp.data) for sp in splits}
     if master_hosted:
-        assert "S|state" in compute_master_hosted_nodes(fd, membership)
+        assert "S|state" in hosted
+        assert _storage_rows(master)["storage_combined_limit"] == combined
+        assert all(not r["storage_combined_limit"] for r in rows.values())
     else:
         assert membership["region_B"]["nodes"] == {"rB", "S|state"}
-        assert "S|state" not in compute_master_hosted_nodes(fd, membership)
+        assert "S|flow" in set(utf8(next(sp.data for sp in splits if sp.region == "region_B")
+                                    .process_source_sink)["p"].to_list())
+        assert rows["region_B"]["group_follow_node"] == {("region_B", "S|state")}
+        assert rows["region_B"]["storage_combined_limit"] == combined
+        assert rows["region_A"] == {k: set() for k in rows["region_A"]}
+        assert _storage_rows(master) == {k: set() for k in rows["region_A"]}
 
 
 @pytest.mark.parametrize("master_hosted", [False, True])
@@ -433,6 +537,7 @@ def test_representative_period_selection_counts_the_storage_inflow(tmp_path_fact
     b_net, b_in, b_reg = _selection_inputs(tmp_path_factory, "twin", flagged)
     expected = [("t0001", 5.0), ("t0002", 7.0)]
     assert [tuple(x) for x in a_net.demand_ts["S|state"]][:2] == expected
+    assert a_net.labels == {"S|state": "storage 'S'"}
     assert a_net.demand_ts["S|state"] == b_net.demand_ts["bat"]
     assert a_in["S|state"] == b_in["bat"]
     swap = {"S|state": "bat"}
