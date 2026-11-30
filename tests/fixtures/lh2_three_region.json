@@ -3958,6 +3958,13 @@
       ]
     ],
     [
+      "storage_methods",
+      [
+        "InNlcGFyYXRlIg==",
+        "str"
+      ]
+    ],
+    [
       "storage_nested_fix_method",
       [
         "ImZpeF9ub3RoaW5nIg==",
@@ -6001,7 +6008,7 @@
         "float"
       ],
       null,
-      "[-] e.g. 0.9 means 90%. Share of the flow capacity usable for charging and discharging (round_trip). Constant, period, time or period+time.",
+      "[-] e.g. 0.9 means 90%. Share of the flow capacity usable for charging and discharging (built-in). Constant, period, time or period+time.",
       "basics"
     ],
     [
@@ -6023,8 +6030,19 @@
         "str"
       ],
       "charge_discharge_methods",
-      "[choice] How charging and discharging share the flow capacity (round_trip). combined_limit (default): charge + discharge at most the flow capacity; simultaneous_allowed: each up to the flow capacity (charging and discharging at once can burn energy through the losses); exclusive_mip: never both in one step (an integer variable per step); charge_only; discharge_only.",
+      "[choice] How charging and discharging share the flow capacity (built-in). combined_limit (default): charge / its capacity + discharge / its capacity at most 1; simultaneous_allowed: each up to its capacity (charging and discharging at once can burn energy through the losses); exclusive_mip: never both in one step (an integer variable per step); charge_only; discharge_only.",
       "storage"
+    ],
+    [
+      "storage",
+      "charge_efficiency",
+      [
+        null,
+        null
+      ],
+      null,
+      "[-] e.g. 0.8. Share of the energy drawn from the node that reaches the storage when charging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time, period+time or stochastic time.",
+      "basics"
     ],
     [
       "storage",
@@ -6138,6 +6156,17 @@
     ],
     [
       "storage",
+      "discharge_efficiency",
+      [
+        null,
+        null
+      ],
+      null,
+      "[-] e.g. 0.75. Share of the energy taken from the storage that reaches the node when discharging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time, period+time or stochastic time.",
+      "basics"
+    ],
+    [
+      "storage",
       "discount_rate",
       [
         "MC4wNQ==",
@@ -6157,6 +6186,28 @@
       "end_of_life_methods",
       "[choice] How the end of life of storage capacity (start of operation plus lifetime_technical; existing storage capacity: lifetime_technical minus its age, from the model start) is rounded to a period start. closest_seam (default): the nearer start, a tie goes to the later one. next_seam: the start at or after it (operates to the end of the period its life ends in; the rounding of FlexTool 4.5 and earlier). previous_seam: the start at or before it (gone for that whole period; for capacity-adequacy studies, which must not count capacity past its life). The yearly investment cost is paid for each year in service. An end of life after the model horizon keeps the storage capacity to the end. Used with every lifetime_method (with reinvest_automatic it sets when each plant is replaced).",
       "retirement"
+    ],
+    [
+      "storage",
+      "fixed_cost_charge",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/kW/a] Annual fixed cost of the charging capacity (separate). Constant or period.",
+      "investment"
+    ],
+    [
+      "storage",
+      "fixed_cost_discharge",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/kW/a] Annual fixed cost of the discharging capacity (separate). Constant or period.",
+      "investment"
     ],
     [
       "storage",
@@ -6188,8 +6239,30 @@
         null
       ],
       null,
-      "[MWh] per time step. Energy flowing into the storage itself in each time step (round_trip; e.g. natural inflow to a reservoir; negative is outflow). A storage with positive inflow can spill it (penalty_down), one with negative inflow can leave it unserved (penalty_up); a storage without inflow has neither. Constant, time or stochastic time.",
+      "[MWh] per time step. Energy flowing into the storage itself in each time step (built-in; e.g. natural inflow to a reservoir; negative is outflow). A storage with positive inflow can spill it (penalty_down), one with negative inflow can leave it unserved (penalty_up); a storage without inflow has neither. Constant, time or stochastic time.",
       "basics"
+    ],
+    [
+      "storage",
+      "invest_cost_charge",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/kW] Overnight investment cost of new charging capacity (separate), per kW into the storage. With invest_cost_energy, the charging capacity is invested on its own; without invest_cost_energy, the storage is one plant. Constant or period.",
+      "investment"
+    ],
+    [
+      "storage",
+      "invest_cost_discharge",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/kW] Overnight investment cost of new discharging capacity (separate), per kW into the node. With invest_cost_energy, the discharging capacity is invested on its own; without invest_cost_energy, the storage is one plant. Constant or period.",
+      "investment"
     ],
     [
       "storage",
@@ -6287,7 +6360,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Whether the discharge counts as non-synchronous in the non-synchronous limit of the groups of the storage's node (round_trip). Default no.",
+      "[yes/no] Whether the discharge counts as non-synchronous in the non-synchronous limit of the groups of the storage's node (built-in). Default no.",
       "network"
     ],
     [
@@ -6364,7 +6437,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Variable cost of the flows other_operational_cost_method names (round_trip): charge measured into the storage, discharge at the node. Constant, period, time or period+time.",
+      "[CUR/MWh] Variable cost of the flows other_operational_cost_method names (built-in): charge measured into the storage, discharge at the node. Constant, period, time or period+time.",
       "basics"
     ],
     [
@@ -6375,7 +6448,7 @@
         "str"
       ],
       "other_operational_cost_methods",
-      "[choice] Which flows pay other_operational_cost (round_trip): discharge_only (default), charge_only, both_directions or none.",
+      "[choice] Which flows pay other_operational_cost (built-in): discharge_only (default), charge_only, both_directions or none.",
       "basics"
     ],
     [
@@ -6397,7 +6470,7 @@
         "float"
       ],
       null,
-      "[CUR/MWh] Cost of spilling the storage's positive inflow (round_trip). Constant, period, time, period+time, or stochastic time.",
+      "[CUR/MWh] Cost of spilling the storage's positive inflow (built-in). Constant, period, time, period+time, or stochastic time.",
       "basics"
     ],
     [
@@ -6408,7 +6481,7 @@
         "float"
       ],
       null,
-      "[CUR/MWh] Cost of the storage's negative inflow left unserved (round_trip). Constant, period, time, period+time, or stochastic time.",
+      "[CUR/MWh] Cost of the storage's negative inflow left unserved (built-in). Constant, period, time, period+time, or stochastic time.",
       "basics"
     ],
     [
@@ -6463,7 +6536,7 @@
         "float"
       ],
       null,
-      "[-] e.g. 0.81. Share of the energy charged from the node that comes back to the node (round_trip): the square root of it is lost on the way in and the square root on the way out. Above 0, at most 1. Constant, period, time or period+time.",
+      "[-] e.g. 0.81. Share of the energy charged from the node that comes back to the node (built-in): the square root of it is lost on the way in and the square root on the way out. With separate, give it or charge_efficiency and discharge_efficiency, not both. Above 0, at most 1. Constant, period, time or period+time.",
       "basics"
     ],
     [
@@ -6496,7 +6569,7 @@
         "str"
       ],
       "storage_methods",
-      "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own flow capacity unit_size_flow. node_is_the_storage: the node of storage__node holds the storage state; the units and connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).",
+      "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own flow capacity unit_size_flow. separate: FlexTool charges the storage through a charging unit (unit_size_charge, charge_efficiency) and discharges it through a discharging unit (unit_size_discharge, discharge_efficiency), each with its own costs. node_is_the_storage: the node of storage__node holds the storage state; the units and connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).",
       "basics"
     ],
     [
@@ -6575,6 +6648,28 @@
       null,
       "[-] 0-1, share of the storage capacity. Storage state at the start of the first solve, as a share of the storage capacity. Needed by fix_start and fix_start_end. Constant.",
       "storage"
+    ],
+    [
+      "storage",
+      "unit_size_charge",
+      [
+        null,
+        null
+      ],
+      null,
+      "[MW] Charging capacity of one unit of the storage (separate), measured into the storage: charging at full power draws unit_size_charge / charge_efficiency from the node. Required for separate unless charge_discharge_method is discharge_only, above 0. Constant.",
+      "basics"
+    ],
+    [
+      "storage",
+      "unit_size_discharge",
+      [
+        null,
+        null
+      ],
+      null,
+      "[MW] Discharging capacity of one unit of the storage (separate), measured into the node: discharging at full power takes unit_size_discharge / discharge_efficiency from the storage. Required for separate unless charge_discharge_method is charge_only, above 0. Constant.",
+      "basics"
     ],
     [
       "storage",
@@ -8902,6 +8997,30 @@
     ],
     [
       "storage",
+      "charge_efficiency",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "charge_efficiency",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "charge_efficiency",
+      "map",
+      2
+    ],
+    [
+      "storage",
+      "charge_efficiency",
+      "map",
+      3
+    ],
+    [
+      "storage",
       "constraint_capacity_coeff",
       "map",
       1
@@ -8980,6 +9099,30 @@
     ],
     [
       "storage",
+      "discharge_efficiency",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "discharge_efficiency",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "discharge_efficiency",
+      "map",
+      2
+    ],
+    [
+      "storage",
+      "discharge_efficiency",
+      "map",
+      3
+    ],
+    [
+      "storage",
       "discount_rate",
       "float",
       0
@@ -8995,6 +9138,30 @@
       "end_of_life_method",
       "str",
       0
+    ],
+    [
+      "storage",
+      "fixed_cost_charge",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "fixed_cost_charge",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "fixed_cost_discharge",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "fixed_cost_discharge",
+      "map",
+      1
     ],
     [
       "storage",
@@ -9037,6 +9204,30 @@
       "inflow",
       "map",
       3
+    ],
+    [
+      "storage",
+      "invest_cost_charge",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "invest_cost_charge",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "invest_cost_discharge",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "invest_cost_discharge",
+      "map",
+      1
     ],
     [
       "storage",
@@ -9413,6 +9604,18 @@
     [
       "storage",
       "storage_state_start",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "unit_size_charge",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "unit_size_discharge",
       "float",
       0
     ],
