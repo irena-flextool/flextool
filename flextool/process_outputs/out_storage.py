@@ -12,6 +12,8 @@ import pandas as pd
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
 ENTITY_LEVELS = ("node", "unit", "connection", "process", "source", "sink", "entity", "node_other")
+#: The tables that keep the engine vocabulary, internal entities included (debug only).
+ENGINE_NAMED_TABLES = frozenset({"entity_annuity_d_p"})
 
 
 def storage_of_node(s) -> dict[str, str]:
@@ -50,19 +52,21 @@ def storage_usage(par, s, v, r, debug):
 
 
 def hide_internal_entities(results: dict, s) -> None:
-    """Drop, in place, the rows and columns of the result tables (not the ``storage_*`` ones) whose entity levels
-    (:data:`ENTITY_LEVELS`) hold an internal entity of a built-in storage (``s.storage_internal``)."""
+    """Drop, in place, the rows and columns of the result tables, and the members of the index-valued sets, whose
+    entity levels (:data:`ENTITY_LEVELS`, by level name) hold an internal entity of a built-in storage
+    (``s.storage_internal``).  The ``storage_*`` tables and :data:`ENGINE_NAMED_TABLES` are not filtered."""
     internal = set(getattr(s, "storage_internal", ()))
     if not internal:
         return
     for name, frame in list(results.items()):
-        if name.startswith("storage_") or not isinstance(frame, (pd.DataFrame, pd.Series)):
+        if name.startswith("storage_") or name in ENGINE_NAMED_TABLES:
             continue
-        keep_rows = _visible(frame.index, internal)
         if isinstance(frame, pd.DataFrame):
-            results[name] = frame.loc[keep_rows, _visible(frame.columns, internal)]
-        else:
-            results[name] = frame.loc[keep_rows]
+            results[name] = frame.loc[_visible(frame.index, internal), _visible(frame.columns, internal)]
+        elif isinstance(frame, pd.Series):
+            results[name] = frame.loc[_visible(frame.index, internal)]
+        elif isinstance(frame, pd.Index):
+            results[name] = frame[_visible(frame, internal)]
 
 
 def _visible(index: pd.Index, internal: set[str]):
