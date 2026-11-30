@@ -639,6 +639,13 @@ def _build_pssdt_varCost_alwaysProcess(
     rec_src: list[str] = []
     rec_snk: list[str] = []
     rec_v: list[float] = []
+    # A built-in storage's connection pays ``other_operational_cost`` only on the arcs into its paying nodes
+    # (``connection_cost_sink``; the objective's ``_paying_arcs`` in ``params/_direct.py``).
+    paying: dict[str, set[str]] = {}
+    cost_sinks = getattr(flex_data, "connection_cost_sink", None)
+    if cost_sinks is not None and cost_sinks.height > 0:
+        for p, n in cost_sinks.select("p", "n").iter_rows():
+            paying.setdefault(str(p), set()).add(str(n))
     for (p, src, snk) in always_rows:
         # Track whether this tuple ever has a non-zero value — drop if
         # universally zero (matches the CSV writer's filter).
@@ -655,7 +662,8 @@ def _build_pssdt_varCost_alwaysProcess(
             # in process_source ∪ process_sink (matches
             # ``_derive_varCost_pair`` ``if always: ... if (p, snk) in
             # proc_snk or (p, snk) in proc_src``).
-            if (p, snk) in proc_snk_pairs or (p, snk) in proc_src_pairs:
+            if ((p, snk) in proc_snk_pairs or (p, snk) in proc_src_pairs) and (
+                    p not in paying or snk in paying[p]):
                 v += proc_ooc(p, d, t)
             if v != 0.0:
                 any_nonzero = True

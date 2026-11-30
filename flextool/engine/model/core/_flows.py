@@ -37,14 +37,17 @@ def _without_no_limit_rows(over: pl.DataFrame, rhs: "Param | None") -> pl.DataFr
 
 def _combined_limit_arcs(b: _Build, over: pl.DataFrame) -> pl.DataFrame | None:
     """The rows of *over* (maxFlow's) on the charge arcs of the ``combined_limit`` connections of built-in storages
-    (``storage_combined_limit``; the charge arc ends at the storage's state node, in ``nodeState``); None without."""
+    (``storage_combined_limit``): the arc of each such connection into its own storage's state node
+    (``storage_state_node``); None without."""
     combined = getattr(b.d, "storage_combined_limit", None)
-    state = getattr(b.d, "nodeState", None)
+    state = getattr(b.d, "storage_state_node", None)
     if not _has_rows(combined) or not _has_rows(state) or over.height == 0:
         return None
-    names = set(combined["p"].cast(pl.Utf8).to_list())
-    states = set(state["n"].cast(pl.Utf8).to_list())
-    rows = over.filter(pl.col("p").cast(pl.Utf8).is_in(list(names)) & pl.col("sink").cast(pl.Utf8).is_in(list(states)))
+    pairs = (combined.select(pl.col("storage").cast(pl.Utf8), pl.col("p").cast(pl.Utf8).alias("__p"))
+             .join(state.select(pl.col("storage").cast(pl.Utf8), pl.col("n").cast(pl.Utf8).alias("__k")),
+                   on="storage", how="inner").select("__p", "__k").unique())
+    rows = (over.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("sink").cast(pl.Utf8).alias("__k"))
+            .join(pairs, on=["__p", "__k"], how="semi").drop("__p", "__k"))
     return rows if rows.height > 0 else None
 
 
@@ -116,7 +119,7 @@ def _eq_max_flow(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_flow[p,s,k,d,t] + v_flow[p,k,s,d,t]
     #   − M·invested[p,d] + M·retired[p,d]  ≤  M · existing_count[p,d]
-    #   ∀ (p,s,k,d,t) ∈ pss_dt, p ∈ storage_combined_limit, k the storage's state node (the charge arc)
+    #   ∀ (p,s,k,d,t) ∈ pss_dt, (S,p) ∈ storage_combined_limit, (S,k) ∈ storage_state_node (the charge arc)
     #   M, invested, retired, existing_count as in maxFlow
     # A built-in storage with charge_discharge_method combined_limit: charge (measured into the storage) plus
     # discharge (measured at the node) share the flow capacity, so the storage cannot charge and discharge at once

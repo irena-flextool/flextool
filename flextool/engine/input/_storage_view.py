@@ -104,7 +104,8 @@ BUILT_IN_ENGINE_PARAMETERS: dict[str, tuple[str, str]] = {
     "charge_discharge_method": ("connection", "transfer_method"), "is_non_synchronous": ("connection", "is_DC"),
     "inflow": ("node", "inflow"), "penalty_up": ("node", "penalty_up"), "penalty_down": ("node", "penalty_down")}
 #: The lifecycle parameters of a built-in storage that its connection copies (the plant has one lifecycle, §7).
-#: ``life_extension_years`` only when energy and flow are tied: an extension extends the whole plant.
+#: ``life_extension_years`` only when energy and flow are tied: an extension extends the whole plant (the connection
+#: gets ``life_extension_cost`` 0: the energy part's cost prices the extension).
 CONNECTION_LIFECYCLE: tuple[str, ...] = (
     "discount_rate", "payback_time", "lifetime_technical", "lifetime_method", "end_of_life_method",
     "construction_lead_time", "construction_lead_time_method", "age_at_model_start", "build_year")
@@ -269,6 +270,10 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     for name in CONNECTION_LIFECYCLE + (("life_extension_years",) if tied else ()):
         if value(name) is not None:
             conn[name] = value(name)
+    if "life_extension_years" in conn:
+        # The extension is priced on the energy part (life_extension_cost per kWh); the flow follows it at no cost
+        # of its own (storageExtendTie).
+        conn["life_extension_cost"] = 0.0
     cost_method = str(value("other_operational_cost_method") or "discharge_only")
     sinks = {"discharge_only": (node,), "charge_only": (state,), "both_directions": None, "none": ()}[cost_method]
     if given.get("other_operational_cost") is not None and cost_method != "none":
