@@ -39,6 +39,15 @@ class PlanningNote:
 
 
 @dataclass(frozen=True)
+class NewerDatabase:
+    """A sqlite source whose FlexTool data *version* is newer than this FlexTool: the GUI warns about it once."""
+
+    name: str
+    path: Path
+    version: int
+
+
+@dataclass(frozen=True)
 class FrozenMigration:
     """A frozen sqlite source older than this FlexTool: the user chooses how to migrate it."""
 
@@ -98,6 +107,10 @@ class InputSourceManager:
         self._check_cache: dict[tuple[str, Path], tuple[tuple[int, int], Any]] = {}
         # The notes of the latest plan_db_migrations (replaced at each plan; the message list reads them).
         self.planning_notes: list[PlanningNote] = []
+        # The sources newer than this FlexTool in the latest plan_db_migrations, and those warned about this
+        # session by (resolved path, version).
+        self.newer_databases: list[NewerDatabase] = []
+        self._newer_warned: set[tuple[Path, int]] = set()
         # SHA-256 of frozen files by (path, size, mtime), for the migrated-copy check.
         self._sha_cache: dict[tuple[Path, int, int], str] = {}
 
@@ -699,7 +712,15 @@ class InputSourceManager:
                 continue
             candidates.append((ext_name, abs_path, True))
 
+        from flextool.update_flextool.frozen import read_db_version_ro
+
+        newer_databases: list[NewerDatabase] = []
         for name, path, external in candidates:
+            version = read_db_version_ro(path)
+            if version is not None and version > target_version:
+                # Never migrated (frozen or not); the caller warns about it.
+                newer_databases.append(NewerDatabase(name, path, version))
+                continue
             try:
                 frozen = self._frozen_needing_migration(path, target_version)
             except FrozenCheckError as exc:
@@ -742,7 +763,14 @@ class InputSourceManager:
         for note in planning_notes:
             logger.info("%s: not migrated: %s", note.name, note.text)
         self.planning_notes = list(planning_notes)
+        self.newer_databases = newer_databases
         return internal_to_migrate, external_to_migrate, frozen_to_migrate, planning_notes
+
+    def newer_to_warn(self) -> list[NewerDatabase]:
+        """The newer databases of the latest plan not yet warned about this session; they count as warned now."""
+        fresh = [db for db in self.newer_databases if (db.path.resolve(), db.version) not in self._newer_warned]
+        self._newer_warned.update((db.path.resolve(), db.version) for db in fresh)
+        return fresh
 
     # ── Frozen sources ────────────────────────────────────────────────
 

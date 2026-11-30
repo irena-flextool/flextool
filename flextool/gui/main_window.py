@@ -3337,6 +3337,23 @@ class MainWindow(tk.Tk):
         post_upgrades(getattr(controller, "center", None), results, run_id)
         return failure_lines(results, cancelled=dialog.cancel_requested), copy_errors
 
+    def _warn_newer_databases(self) -> None:
+        """One warning box for the input databases newer than this FlexTool that were not warned about this session
+        (the latest migration plan found them; they are left as they are)."""
+        from flextool.engine.input._db_reader import newer_version_message
+        from flextool.gui.dialogs import message_box
+
+        newer = self.input_source_mgr.newer_to_warn()
+        if not newer:
+            return
+        title = ("This database is newer than this FlexTool" if len(newer) == 1
+                 else "These databases are newer than this FlexTool")
+        message_box.tell(
+            self, title,
+            *(newer_version_message(db.version, subject=db.name) for db in newer),
+            kind="warning",
+        )
+
     def _refresh_input_sources(self, trigger: str = "other") -> None:
         """Re-scan input sources and repopulate the treeview; *trigger* (``"project_open"`` / ``"refresh"`` /
         ``"other"``) is what the message list's auto-show goes by (``MessageCenter.recompute``)."""
@@ -3365,6 +3382,7 @@ class MainWindow(tk.Tk):
                 else "They stay outside the project and were not upgraded.",
                 kind="error", docs=_DOCS_MIGRATION,
             )
+        self._warn_newer_databases()
         sources = self.input_source_mgr.refresh()
 
         # Clear input sources tree

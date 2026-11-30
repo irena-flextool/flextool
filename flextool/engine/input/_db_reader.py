@@ -54,9 +54,17 @@ def check_version(db: api.DatabaseMapping, logger: logging.Logger) -> None:
             "(The FlexTool window migrates its input sources when it refreshes them, and Spine Toolbox runs the "
             "'Migrate database' tool before FlexTool.)"
         )
-    raise FlexToolConfigError(
-        f"The input database is at FlexTool data version {shown}, newer than this FlexTool (version "
-        f"{FLEXTOOL_DB_VERSION}). Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."
+    raise FlexToolConfigError(newer_version_message(found))
+
+
+def newer_version_message(found: float, subject: str = "The input database") -> str:
+    """The sentence for a database at data version *found*, newer than this FlexTool (the run error, the GUI box)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+
+    shown = int(found) if float(found).is_integer() else found
+    return (
+        f"{subject} is at FlexTool data version {shown}, newer than this FlexTool (version {FLEXTOOL_DB_VERSION}). "
+        "Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."
     )
 
 

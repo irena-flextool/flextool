@@ -456,6 +456,60 @@ def test_a_newer_database_is_left_alone_and_the_engine_asks_for_an_update(tmp_pa
             check_version(mapping, logging.getLogger(__name__))
 
 
+def test_plan_lists_newer_databases_and_warns_once_per_database_and_version(tmp_path: Path,
+                                                                            old_db_template: Path,
+                                                                            current_db_template: Path) -> None:
+    from flextool.gui.input_sources import NewerDatabase
+
+    mgr = _project(tmp_path / "project")
+    _copy(old_db_template, mgr.input_dir, "old.sqlite")
+    _copy(current_db_template, mgr.input_dir, "current.sqlite")
+    newer = _copy(current_db_template, mgr.input_dir, "newer.sqlite")
+    _set_version(newer, FLEXTOOL_DB_VERSION + 1)
+    _mark_frozen(newer, FLEXTOOL_DB_VERSION + 1)
+    external = _copy(current_db_template, tmp_path / "elsewhere", "ext.sqlite")
+    _set_version(external, FLEXTOOL_DB_VERSION + 2)
+    mgr.settings.external_refs["ext.sqlite"] = str(external)
+
+    internal_list, external_list, frozen_list, _notes = mgr.plan_db_migrations()
+    assert [name for name, _path in internal_list] == ["old.sqlite"]
+    assert external_list == [] and frozen_list == []
+    expected = [NewerDatabase("newer.sqlite", newer, FLEXTOOL_DB_VERSION + 1),
+                NewerDatabase("ext.sqlite", external.resolve(), FLEXTOOL_DB_VERSION + 2)]
+    assert mgr.newer_databases == expected
+    assert mgr.newer_to_warn() == expected
+    mgr.plan_db_migrations()
+    assert mgr.newer_to_warn() == []
+    # A file that becomes newer still is warned about again.
+    _set_version(newer, FLEXTOOL_DB_VERSION + 3)
+    mgr.plan_db_migrations()
+    assert mgr.newer_to_warn() == [NewerDatabase("newer.sqlite", newer, FLEXTOOL_DB_VERSION + 3)]
+
+
+def test_the_newer_database_box_names_both_versions_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from flextool.gui.dialogs import message_box
+    from flextool.gui.input_sources import NewerDatabase
+    from flextool.gui.main_window import MainWindow
+
+    shown: list[tuple] = []
+    monkeypatch.setattr(message_box, "tell", lambda parent, title, *paragraphs, **kwargs: shown.append(
+        (title, paragraphs, kwargs)))
+    mgr = InputSourceManager.__new__(InputSourceManager)
+    newer = FLEXTOOL_DB_VERSION + 1
+    mgr.newer_databases = [NewerDatabase("newer.sqlite", Path("newer.sqlite"), newer)]
+    mgr._newer_warned = set()
+    host = SimpleNamespace(input_source_mgr=mgr)
+    MainWindow._warn_newer_databases(host)
+    MainWindow._warn_newer_databases(host)
+    assert shown == [("This database is newer than this FlexTool",
+                      (f"newer.sqlite is at FlexTool data version {newer}, newer than this FlexTool "
+                       f"(version {FLEXTOOL_DB_VERSION}). "
+                       "Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it.",),
+                      {"kind": "warning"})]
+
+
 def test_allow_frozen_leaves_a_current_frozen_database_unchanged(tmp_path: Path,
                                                                 current_db_template: Path) -> None:
     db = _copy(current_db_template, tmp_path)

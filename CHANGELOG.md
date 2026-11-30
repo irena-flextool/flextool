@@ -55,6 +55,13 @@ the migration, are below).
   plots do not read them: re-run with 4.8 to get the storage plots (the model is the same, so a re-run gives the
   same results).
 
+### Improvements
+
+- **The FlexTool window warns about an input database newer than this FlexTool.** Opening a project or refreshing
+  its input sources shows a warning that names the database, its data version and this FlexTool's version, and
+  says to update FlexTool (once per database in a session). Before, the newer database was listed silently and
+  only its run failed. The database is left as it is and the other sources load as before.
+
 ## Unreleased
 
 ### Fixes
