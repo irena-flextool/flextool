@@ -34,7 +34,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   vq_reserve[r,ud,g,d,t]               reserve shortfall, fraction of the requirement scale   [_reserve]
   v_reserve_total[r,ud,g,d,t]          total reserve of a group with n-1 rows, MW             [_reserve]
   v_flow_back[p,source,sink,d,t]       reverse flow of 2-way 1-var and DC arcs; × unitsize = MW
-  v_exact_forward[p,d,t]               exact connection set to its forward direction, binary   [_exact]
+  v_exact_forward[p,d,t]               exact connection forward / exclusive_mip storage       [_exact]
+                                       charging (on its charging unit), binary
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
                                        (units online, start-ups, reserves, directions, angles and the inertia /
                                        non-synchronous slacks of coarse entities: one column per coarse step)

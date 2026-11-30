@@ -344,7 +344,9 @@ class _Build:
     # The rows R of ramp_change_eq (_ramp_cost_rows; _ramp_rows columns), built once at declare time.
     ramp_cost_rows: pl.DataFrame | None = None
     v_exact_forward: Var | None = None
-    exact_arcs: pl.DataFrame | None = None       # (p, source, sink, forward) of the exact connections
+    # (switch, p, source, sink, forward): the exact connections' arcs and the exclusive_mip storage units' arcs, each
+    # with the process whose v_exact_forward switches it.  Not for the connection reserve rows (_exact.exact_arcs).
+    exact_arcs: pl.DataFrame | None = None
     v_reserve: Var | None = None
     vq_reserve: Var | None = None
     v_reserve_total: Var | None = None
