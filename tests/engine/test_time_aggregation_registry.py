@@ -12,7 +12,9 @@ original step).  Every time series takes one value per new step by its parameter
 
 The registry is complete (every schema map parameter is a time series with a kind, or listed as not one), the CSV
 frames of the provider and the DB-direct broadcast use the same function (the same bits), and the broadcast refuses
-a parameter without a kind while steps are active.  Values worked out by hand in each docstring.
+a parameter without a kind while steps are active.  The registries are in the engine's vocabulary: a ``storage``
+parameter is read as the node parameter the storage view writes, so it is classified under that node key (and a node
+key that is neither a node parameter of the schema nor written by the view is stale).  Values worked out by hand in each docstring.
 """
 from __future__ import annotations
 
@@ -40,6 +42,7 @@ from flextool.engine.input._solve_step_aggregation import (
     combine,
     deactivate_solve_step_aggregation,
 )
+from flextool.engine.input._storage_view import NODE_PARAMETERS
 from flextool.engine.input._timeline import _CSV_SERIES, _aggregate_csv_series, csv_series_kind
 
 REPO = Path(__file__).resolve().parents[2]
@@ -47,14 +50,25 @@ SCHEMA = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 _TIME_SHAPES = {Shape.MAP_TIME, Shape.MAP_PERIOD_TIME, Shape.MAP_TIME_PERIOD}
 
 
+def _engine_key(key: tuple[str, str]) -> tuple[str, str]:
+    """The key the engine reads *key* under: a ``storage`` parameter reaches the engine as the node parameter the
+    storage view writes (``_storage_view.NODE_PARAMETERS``), so the registries are keyed by that node parameter."""
+    cls, par = key
+    if cls == "storage" and par in NODE_PARAMETERS:
+        return ("node", NODE_PARAMETERS[par])
+    return key
+
+
 def _schema_maps() -> set[tuple[str, str]]:
-    data = json.loads(SCHEMA.read_text())
-    return {(c, p) for c, p, t, _rank in data["parameter_types"] if t == "map"}
+    """The schema's map parameters, in the engine's vocabulary (:func:`_engine_key`)."""
+    data = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    return {_engine_key((c, p)) for c, p, t, _rank in data["parameter_types"] if t == "map"}
 
 
 def _schema_params() -> set[tuple[str, str]]:
-    data = json.loads(SCHEMA.read_text())
-    return {(r[0], r[1]) for r in data["parameter_definitions"]}
+    """The schema's parameters, in the engine's vocabulary (:func:`_engine_key`)."""
+    data = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    return {_engine_key((r[0], r[1])) for r in data["parameter_definitions"]}
 
 
 # ---------------------------------------------------------------------------
@@ -73,7 +87,7 @@ def test_every_schema_map_is_classified_once() -> None:
 def test_every_time_shaped_parameter_has_a_kind() -> None:
     """(b) Every PARAM_ALLOWED_SHAPES key that takes a time or period + time map, and every STOCHASTIC_TIME_PARAMS
     key, has a kind."""
-    timed = {k for k, shapes in PARAM_ALLOWED_SHAPES.items() if _TIME_SHAPES & set(shapes)}
+    timed = {_engine_key(k) for k, shapes in PARAM_ALLOWED_SHAPES.items() if _TIME_SHAPES & set(shapes)}
     assert timed - set(TIME_AGGREGATION) == set()
     assert set(STOCHASTIC_TIME_PARAMS) - set(TIME_AGGREGATION) == set()
 
