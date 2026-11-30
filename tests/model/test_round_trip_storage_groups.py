@@ -222,22 +222,28 @@ def test_s1_twin(tmp_path_factory, inflow) -> None:
 #
 # The two-region toy (tests/engine/_benders_two_region.py) with S on rB.  B1: rB in region_B, so S|state is one of
 # region_B's nodes and S|flow (both ends there) one of its processes.  B2: rB master-hosted, so S|state is
-# master-hosted with it.  B3: in B2 with only invest_cost_flow S is tied (D48): the master builds the tie, so S|flow's
-# and S|state's investments are equal counts.
+# master-hosted with it.  B3: S on the master-hosted rB, tied (only invest_cost_flow, D48), worth investing in; see
+# test_b3_tied_storage_on_a_master_hosted_node.
 
 
 def _benders(tmp_path_factory, which: str, *, master_hosted: bool, invest: bool = False):
     from tests.engine import _benders_two_region as two_region
     from tests.engine._unit_db import run
 
-    if which == "built_in":
-        extra = dict(invest_cost_flow=1.0, invest_method="invest_no_limit", lifetime_technical=20.0) if invest else {}
-        ents, vals = _storage("rB", **extra)
+    extra_ents, extra_vals = [], []
+    if which == "built_in" and invest:
+        ents, vals = _storage("rB", unit_size_energy=4000.0, unit_size_flow=400.0, number_of_existing_storages=0.0,
+                              invest_cost_flow=1.0, invest_method="invest_no_limit", lifetime_technical=20.0)
+        extra_ents = [["unit", "genD", None], ["unit__outputNode", ["genD", "rB"], None]]
+        extra_vals = [["unit", "genD", "existing", b64(1000.0, "float")],
+                      ["unit", "genD", "availability", _tmap([1.0] * 12 + [0.0] * 36)]]
+    elif which == "built_in":
+        ents, vals = _storage("rB")
     else:
         ents, vals = _twin("rB", [] if master_hosted else ["region_B"])
     tag = f"st3c_b_{which}_{'mh' if master_hosted else 'reg'}{'_inv' if invest else ''}"
     url, scen = two_region.build(tmp_path_factory, transfer_method="regular", master_hosted_rB=master_hosted,
-                                 alt=tag, extra_entities=ents, extra_values=vals)
+                                 alt=tag, extra_entities=ents + extra_ents, extra_values=vals + extra_vals)
     return run(tmp_path_factory, url, scen)
 
 
@@ -263,14 +269,45 @@ def test_b_twin(tmp_path_factory, master_hosted) -> None:
     _assert_twins(a, b, rel=1e-6, abs_=1e-5)
 
 
-def test_b3_tied_storage_on_a_master_hosted_node(tmp_path_factory) -> None:
+def test_b3_tied_storage_on_a_master_hosted_node(tmp_path_factory, monkeypatch) -> None:
+    """The master-hosted toy (rB in no region; rA in region_A, rC in region_C) plus unit genD -> rB (1000 MW, free,
+    available in hours 1-12 only) and S on rB: no existing storage, E0 = 4000 MWh and F0 = 400 MW per unit,
+    invest_cost_flow 1 CUR/kW and no invest_cost_energy, so energy and flow are one count k (D48).
+
+    rB must export 100 MW to rA in hours 1-24 (rA needs 200, genA has 100) and cover 100 MW of its own 200 in hours
+    25-48 (the link brings genA's 100).  genD covers hours 1-12; the other 36 h of 100 MW come from S or from genB
+    (100 CUR/kW).  S: 3600 MWh at the node, 3600 / 0.9 = 4000 MWh from the storage, so k·4000 >= 4000; the charge of
+    4000 MWh into the storage in 12 h is 333.33 MW <= k·400, and the discharge 100 MW too.  Per MW of genB displaced
+    S costs 4 CUR/kW (k = 1 buys 400 MW of flow for 100 MW of service) against genB's 100, so k = 1 and genB invests
+    nothing.  The energy binds: the flow alone would need 333.33 / 400 = 0.8333 units, so a count of 1 on S|flow is
+    the tie, which the Benders master must hold for its incumbent (the final solve pins both counts to it)."""
+    import flextool.engine.model._storage_ties as storage_ties
+
+    built: list[int] = []
+    real = storage_ties._tie
+
+    def recording(b, name, var_p, var_n, keys):
+        if name == "storageInvestTie" and var_p is not None and var_n is not None:
+            built.append(var_p.frame.filter(pl.col("p").cast(pl.Utf8) == "S|flow").height)
+        return real(b, name, var_p, var_n, keys)
+
+    monkeypatch.setattr(storage_ties, "_tie", recording)
     steps = _benders(tmp_path_factory, "built_in", master_hosted=True, invest=True)
     step = list(steps.values())[-1]
+    assert step.is_benders
+    # The tie row over S's investment is built twice: in the Benders master (which holds rB, S and the invest
+    # columns) and in the final solve; no region builds S's investment.
+    assert built == [1, 1]
     p = _value(step, "v_invest_p", p="S|flow")
     n = _value(step, "v_invest_n", n="S|state")
-    assert len(p) == len(n) == 1                      # both parts invest in p2020, in the same build as the tie
-    p, n = p[0], n[0]
-    assert p == pytest.approx(n, abs=1e-7)
+    assert len(p) == len(n) == 1                      # both parts invest in p2020
+    assert n[0] == pytest.approx(1.0, abs=1e-6)       # 4000 MWh
+    assert p[0] == pytest.approx(1.0, abs=1e-6)       # 400 MW: tied to the energy, not the 0.8333 the flow needs
+    assert sum(_value(step, "v_invest_p", p="genB")) == pytest.approx(0.0, abs=1e-6)
+    flows = _flows(step)
+    # 4000 MWh charged in hours 1-12 (how it spreads over them is free) and 3600 MWh discharged at rB in 13-48.
+    assert sum(flows[("S|flow", "rB", "S|state")]) == pytest.approx(4000.0, rel=1e-6)
+    assert sum(flows[("S|flow", "S|state", "rB")]) == pytest.approx(3600.0, rel=1e-6)
 
 
 # ── rolling, nested and representative periods (state options keyed by the internal node's name) ───────────────
