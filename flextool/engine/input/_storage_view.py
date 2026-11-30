@@ -80,18 +80,27 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     Raises :class:`FlexToolConfigError` (all errors in one message) for a storage linked to more than one node, a
     storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, a
     storage without a ``unit_size_energy`` above 0, and a storage value whose shape its ``PARAM_ALLOWED_SHAPES``
-    entry does not allow (the same message as the node and unit checks).  A storage with no active node is left out with warning W-0313
-    when *warn* (the input derivation warns; the cascade reader, which reads the same scenario, does not)."""
+    entry does not allow (the same message as the node and unit checks; a map deeper than period × time of a
+    stochastic-time parameter, ``availability``, is left to the reader's stochastic-time check).  A storage with no
+    active node is left out with warning W-0313 when *warn* (the input derivation warns; the cascade reader, which
+    reads the same scenario, does not)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, entity_label_path_error
+    from flextool.engine.input._param_shapes import (
+        PARAM_ALLOWED_SHAPES,
+        STOCHASTIC_TIME_PARAMS,
+        entity_label_path_error,
+    )
 
     errors: list[str] = []
     misshaped: set[tuple[str, str]] = set()
     for name, paths in sorted((label_paths or {}).items()):
         if ("storage", name) not in PARAM_ALLOWED_SHAPES or not paths:
             continue
+        stochastic = ("node", NODE_PARAMETERS.get(name, name)) in STOCHASTIC_TIME_PARAMS
         for storage, path in sorted(paths.items()):
+            if stochastic and len(path) > 2:
+                continue  # a stochastic-time map: the reader checks its labels on the node (stochastic_time_entities)
             message = entity_label_path_error("storage", name, {(storage,): tuple(path)})
             if message is not None:
                 errors.append(message)
