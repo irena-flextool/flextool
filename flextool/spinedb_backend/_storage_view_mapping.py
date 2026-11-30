@@ -15,11 +15,13 @@ from spinedb_api import to_database
 
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_view import (
+    CONNECTION_PROFILE_SINK,
     EXPLICIT_ONLY,
     GROUP_FOLLOW_NODE,
     GROUP_STORAGE_NODE,
     NODE_PARAMETERS,
     PROFILE_CLASS,
+    PROFILE_TARGET,
     STORAGE_STATE_NODE,
     StorageView,
     build_storage_view,
@@ -91,6 +93,15 @@ class StorageViewMapping:
                     for cls, name in defs if cls == "storage"}
         user_names = {e["name"] for cls in ("node", "unit", "connection") for e in db.find_entities(
             entity_class_name=cls)}
+        # The storage__profile links with their resolved target and method (the view decides where each one goes).
+        profiles = ([tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=PROFILE_CLASS[0])]
+                    if db.find_entity_classes(name=PROFILE_CLASS[0]) else [])
+
+        def resolved(name: str, fallback: str) -> dict[tuple, str]:
+            given = {tuple(pv["entity_byname"]): pv["parsed_value"] for pv in values(PROFILE_CLASS[0], name)}
+            return {link: str(given.get(link, default(PROFILE_CLASS[0], name)) or fallback) for link in profiles}
+
+        targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "none")
         view = build_storage_view(
             storages=storages,
             links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="storage__node")],
@@ -102,6 +113,7 @@ class StorageViewMapping:
             values=explicit, defaults={name: default("storage", name) for cls, name in defs if cls == "storage"},
             entity_names=user_names,
             node_units={pv["entity_byname"][0]: pv["parsed_value"] for pv in values("node", "unit_of_measure")},
+            profile_links={link: (targets[link], profile_methods[link]) for link in profiles},
             warn=True)
         # The internal entities of the built-in storages, with their own values.
         node_ids = {name: item["id"] for name, item in node_items.items()}
@@ -168,15 +180,33 @@ class StorageViewMapping:
                     parameter_definition_id=defs[("node", "node_type")]["id"],
                     alternative_name=alternatives.get(node), value=raw, type=typ, parsed_value="storage",
                     id=("storage_view", "node_type", node)))
-        # The profile links and the group memberships, as classes of their own.
+        # A charge or discharge profile on the internal unit or connection with its resolved profile_method, and the
+        # arc it is kept to (connection__profile_sink).
+        for link in profiles:
+            cls, byname, method, sink = view.profile_links.get(link, (PROFILE_CLASS[1], None, None, None))
+            if cls == PROFILE_CLASS[1]:
+                continue
+            self._entities.append(_Item(id=("storage_view", cls, byname), name="__".join(byname),
+                                        entity_class_name=cls, entity_byname=byname, element_name_list=byname))
+            self._values.append(self._new_value(defs, cls, byname, "profile_method", method,
+                                                ("storage_view", cls, byname)))
+            if sink is not None:
+                sunk = (byname[0], sink, byname[1])
+                self._entities.append(_Item(id=("storage_view", CONNECTION_PROFILE_SINK, sunk), name="__".join(sunk),
+                                            entity_class_name=CONNECTION_PROFILE_SINK, entity_byname=sunk,
+                                            element_name_list=sunk))
+        # The state profile links and the group memberships, as classes of their own.
         for src, dst in (PROFILE_CLASS, ("group__storage", GROUP_STORAGE_NODE)):
             if not db.find_entity_classes(name=src):
                 continue
             renamed: dict[tuple, tuple] = {}
             for ent in db.find_entities(entity_class_name=src):
                 a, b = ent["entity_byname"]
-                byname = ((node_of[a], b) if a in node_of else None) if src == PROFILE_CLASS[0] else \
-                    ((a, node_of[b]) if b in node_of else None)
+                if src == PROFILE_CLASS[0]:
+                    link = view.profile_links.get((a, b))
+                    byname = link[1] if link is not None and link[0] == PROFILE_CLASS[1] else None
+                else:
+                    byname = (a, node_of[b]) if b in node_of else None
                 if byname is None:
                     continue
                 renamed[tuple(ent["entity_byname"])] = byname
@@ -184,7 +214,7 @@ class StorageViewMapping:
                                             entity_class_name=dst, entity_byname=byname,
                                             element_name_list=byname))
             for (cls, name), spdef in defs.items():
-                if cls != src:
+                if cls != src or name == PROFILE_TARGET:
                     continue
                 self._definitions.append(_Item({k: spdef[k] for k in (
                     "default_value", "default_type", "parsed_value", "parameter_value_list_name", "list_value_id",

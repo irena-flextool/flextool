@@ -95,7 +95,8 @@ def _eq_user_constraints(b: _Build) -> None:
     # at either end lands on both its arcs, so a two-variable connection counts by coef·(forward + reverse).  A
     # one-variable two-way arc (no_losses_no_variable_cost, DC power flow; signed flow = v_flow − v_flow_back) gives
     # its reverse flow v_flow_back the same coefficient: the same row for every transfer method
-    # (_user_constraint_flow_terms).
+    # (_user_constraint_flow_terms).  A round_trip storage's connection (connection__coeff_sink) takes only the
+    # coefficient of (p, k): its charge (into S|state) and its discharge (into its node) are counted apart.
     # The online term counts the units online (of unitsize) in each step; whole units with startup_method integer
     # or integer_fix_in_uc, continuous with linear or linear_fix_in_uc.  v_online is the variable of the process's
     # UC class (v_online_linear / v_online_integer).

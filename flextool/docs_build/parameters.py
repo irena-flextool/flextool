@@ -120,7 +120,8 @@ CLASS_HELP: dict[str, str] = {
     "group__storage": "Makes a storage a member of a group (its investment, retirement and cumulative capacity "
                       "limits, in MWh).",
     "storage__node": "The balance node of a storage (exactly one per storage).",
-    "storage__profile": "Applies a profile as a limit on the state of a storage.",
+    "storage__profile": "Applies a profile as a limit on the state of a storage, or on the charge or the discharge "
+                        "of a built-in storage.",
     "unit__inputNode": "An input of a unit: the node it takes energy or fuel from, and the properties of that "
                        "flow (costs, coefficients, ramping).",
     "unit__outputNode": "An output of a unit: the node it delivers to, and the properties of that flow (costs, "

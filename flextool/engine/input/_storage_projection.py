@@ -16,17 +16,19 @@ def apply_storage_view(reader) -> None:
     built-in storage) gets ``node_type`` storage and, under its node names (:data:`~._storage_view.NODE_PARAMETERS`),
     the storage's parameter definitions (their defaults; :data:`~._storage_view.EXPLICIT_ONLY` without one) and
     value rows; a built-in storage's internal node, connection or units are added as entities with their own values;
-    ``storage__profile`` becomes the class ``node__profile`` and ``group__storage`` the class
+    a state ``storage__profile`` becomes the class ``node__profile`` and a charge or discharge one the internal unit's
+    or connection's profile (with ``connection__profile_sink``), ``group__storage`` the class
     ``group__storage_node``; each storage's state node is the class ``storage__state_node``, its internal entities
     ``storage__internal_entity`` (read by the outputs), a built-in storage's state node in the groups of its node
     the class ``group__follow_node`` (read by the structural group roles), and a built-in storage's investment tie, combined limit,
-    exclusive units and cost arcs the classes ``storage__tie``, ``storage__combined_limit``, ``storage__exclusive``
-    and ``connection__cost_sink`` (read by the model).  The view is kept as :attr:`storage_view`.  A database without the class (no storages) gets an
+    exclusive units, cost arcs and coefficient arcs the classes ``storage__tie``, ``storage__combined_limit``,
+    ``storage__exclusive``, ``connection__cost_sink`` and ``connection__coeff_sink`` (read by the model).  The view is kept as :attr:`storage_view`.  A database without the class (no storages) gets an
     empty view.
     """
     from flextool.engine.input._storage_view import (
-        CONNECTION_COST_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS,
-        STORAGE_COMBINED_LIMIT, STORAGE_EXCLUSIVE, STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE,
+        CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_PROFILE_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE,
+        GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_TARGET, STORAGE_COMBINED_LIMIT, STORAGE_EXCLUSIVE,
+        STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE,
         StorageView,
         build_storage_view,
         to_state_unit,
@@ -97,6 +99,16 @@ def apply_storage_view(reader) -> None:
     values = {pname: {storage_name[eid]: v for eid, v in reader._param_rows.get((sid, pdef["id"]), [])
                       if eid in storage_name} for pname, pdef in storage_pdefs.items()}
     user_names = {name for cls in ("node", "unit", "connection") for _e, name, _el in rows_of(cls)}
+    # The storage__profile links with their resolved target and method (the view decides where each one goes).
+    profile_id = reader._class_name_to_id.get(PROFILE_CLASS[0])
+    profile_rows = {eid: tuple(el) for eid, _n, el in rows_of(PROFILE_CLASS[0]) if el}
+
+    def resolved(name: str, fallback: str) -> dict[int, str]:
+        own_default = None if profile_id is None else default(profile_id, name)
+        given = {} if profile_id is None else explicit(profile_id, name)
+        return {eid: str(given.get(eid, own_default) or fallback) for eid in profile_rows}
+
+    targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "none")
     view = build_storage_view(
         storages=storage_name.values(),
         links=[tuple(el) for _, _, el in rows_of("storage__node") if el],
@@ -108,6 +120,7 @@ def apply_storage_view(reader) -> None:
         entity_names=user_names,
         node_units={reader._entity_by_id[eid][1]: v for eid, v in explicit(nid, "unit_of_measure").items()
                     if eid in reader._entity_by_id},
+        profile_links={el: (targets[eid], profile_methods[eid]) for eid, el in profile_rows.items()},
         warn=False)
     reader.storage_view = view
     # The internal entities of the built-in storages (connection or units, with their arcs), with their own values.
@@ -152,25 +165,44 @@ def apply_storage_view(reader) -> None:
         reader._param_rows[key] = ([(eid, v) for eid, v in reader._param_rows.get(key, [])
                                   if eid not in storage_eids]
                                  + [(eid, "storage") for eid in sorted(storage_eids)])
-    # The profile links and the group memberships, as classes of their own.
-    for src, dst, dims in ((PROFILE_CLASS[0], PROFILE_CLASS[1], ["node", "profile"]),
-                           ("group__storage", GROUP_STORAGE_NODE, ["group", "node"])):
-        src_id = reader._class_name_to_id.get(src)
-        cid = add_class(dst, dims)
-        eid_map: dict[int, int] = {}
-        for eid, _name, el in ([] if src_id is None else reader._entities_by_class.get(src_id, [])):
-            if not el:
-                continue
-            if src == PROFILE_CLASS[0]:
-                node = state_of.get(el[0])
-                elements = None if node is None else (node, el[1])
-            else:
-                node = state_of.get(el[1])
-                elements = None if node is None else (el[0], node)
-            if elements is not None:
-                eid_map[eid] = add_entity(cid, elements)
-        if src_id is None:
+    # The profile links: a state profile as node__profile (the storage__profile values, defaults included); a charge
+    # or discharge profile on the internal unit or connection with its resolved profile_method, and the arc it is kept
+    # to (connection__profile_sink).
+    node_profile_id = add_class(PROFILE_CLASS[1], ["node", "profile"])
+    sink_id = add_class(CONNECTION_PROFILE_SINK, ["connection", "node", "profile"])
+    state_links: dict[int, int] = {}
+    for eid, el in profile_rows.items():
+        link = view.profile_links.get(el)
+        if link is None:
             continue
+        cls, elements, method, sink = link
+        if cls == PROFILE_CLASS[1]:
+            state_links[eid] = add_entity(node_profile_id, elements)
+            continue
+        cid = reader._class_name_to_id.get(cls)
+        if cid is None:
+            raise KeyError(f"a built-in storage's profile needs the class {cls}")
+        add_value(cid, "profile_method", add_entity(cid, elements), method)
+        if sink is not None:
+            add_entity(sink_id, (elements[0], sink, elements[1]))
+    if profile_id is not None:
+        spdef = reader._pdef_by_class_name.get((profile_id, "profile_method"))
+        if spdef is not None:
+            npdef_id = next_id("pdef")
+            reader._pdef_by_class_name[(node_profile_id, "profile_method")] = {**spdef, "id": npdef_id}
+            rows = [(state_links[eid], v) for eid, v in reader._param_rows.get((profile_id, spdef["id"]), [])
+                    if eid in state_links]
+            if rows:
+                reader._param_rows[(node_profile_id, npdef_id)] = rows
+    # The group memberships, as a class of its own.
+    src_id = reader._class_name_to_id.get("group__storage")
+    cid = add_class(GROUP_STORAGE_NODE, ["group", "node"])
+    eid_map: dict[int, int] = {}
+    for eid, _name, el in ([] if src_id is None else reader._entities_by_class.get(src_id, [])):
+        node = state_of.get(el[1]) if el else None
+        if node is not None:
+            eid_map[eid] = add_entity(cid, (el[0], node))
+    if src_id is not None:
         for (cls_key, name), spdef in list(reader._pdef_by_class_name.items()):
             if cls_key != src_id:
                 continue
@@ -196,7 +228,8 @@ def apply_storage_view(reader) -> None:
             (STORAGE_TIE, ["process", "node"], [(p, b.state) for b in built for p in b.tied]),
             (STORAGE_COMBINED_LIMIT, ["storage", "process"], [(b.storage, p) for b in built for p in b.combined]),
             (STORAGE_EXCLUSIVE, ["storage", "process"], [(b.storage, p) for b in built for p in b.exclusive]),
-            (CONNECTION_COST_SINK, ["connection", "node"], [pair for b in built for pair in b.cost_sinks])):
+            (CONNECTION_COST_SINK, ["connection", "node"], [pair for b in built for pair in b.cost_sinks]),
+            (CONNECTION_COEFF_SINK, ["connection"], [(b.processes[0],) for b in built if b.coeff_sink])):
         cid = add_class(cls, dims)
         for elements in pairs:
             add_entity(cid, tuple(elements))

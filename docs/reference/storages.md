@@ -23,7 +23,8 @@ of `node_type` *commodity* or *balance_within_period*, a storage linked to more 
 out with a warning (W-0313). Databases of FlexTool 4.7 and older are converted when they are opened: each storage
 node becomes a storage of the same name on that node (see the CHANGELOG of 4.8.0).
 
-`storage__profile` limits the state with a profile and `group__storage` puts a storage in a group's investment,
+`storage__profile` limits the state with a profile (or a built-in storage's charge or discharge, `profile_target`)
+and `group__storage` puts a storage in a group's investment,
 retirement and cumulative capacity limits (in MWh; see [Groups](groups.md)). Other group roles come from the
 `group__node` of the storage's node: a *node_is_the_storage* storage is its node, and a built-in storage goes with
 its node where noted below ("Groups" under [Built-in storage: round_trip](#built-in-storage-round_trip), which
@@ -131,7 +132,9 @@ of its own. One lifecycle (lifetime, discount rate, lead time, age) covers the w
 `life_extension_years` needs energy and flow invested together.
 
 **Groups.** The storage counts in the non-synchronous limits of its node's groups (with `is_non_synchronous`).
-It provides no reserves and has no capacity-margin term of its own yet (a later release). `group__storage` puts
+It provides no reserves yet (a later release). In the capacity margin of its node's groups it counts by its flows,
+as a storage node behind a unit or a connection does: its discharge into the node helps cover the demand and its
+charging draw adds to it; its capacity does not count (it can only discharge what it holds). `group__storage` puts
 it in investment limits. Where a group places its nodes in the model's structure, the storage goes with its node:
 in a group with `include_stochastics` its storage use is tied across the forecasts like that of a storage node in the
 group (and a stochastic `inflow` is read per forecast), in a group with `new_stepduration` its state and its charge
@@ -291,7 +294,10 @@ its node's unit and a *separate* storage in its own unit. A *node_is_the_storage
 - `constraint_capacity_coeff` - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service in each period on the left side of the user constraint (existing plus investments still in service minus retirements). Coefficient per MWh. Capacity in construction is not included. See [User constraints](user_constraints.md).
 - `constraint_retired_capacity_coeff` - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity retired in each period on the left side of the user constraint. Coefficient per MWh. See [User constraints](user_constraints.md).
 - `constraint_in_construction_capacity_coeff` - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in construction in each period on the left side of the user constraint. Capacity is in construction from the period of the investment decision until it comes online. It is zero without a construction lead time. Coefficient per MWh. See [User constraints](user_constraints.md).
-- `storage__profile` with `profile_method` - limits the storage state with a profile (*upper_limit*, *lower_limit*, *fixed*; the profile is a share of the storage capacity). The default is *none*: the profile is not applied, and FlexTool warns about a link without a `profile_method`. An *upper_limit* or *fixed* link to a profile without a value in the scenario stops the run with an error (it would hold the storage state at 0). See [units constrained by profiles](units.md#units-constrained-by-profiles).
+- `constraint_charge_coeff` - (built-in) A map of coefficients (Index: constraint name, value: coefficient) placing the charge on the left side of a user-defined `constraint`: the charge measured into the storage, in the storage's unit of measure per hour. See [User constraints](user_constraints.md).
+- `constraint_discharge_coeff` - (built-in) A map of coefficients (Index: constraint name, value: coefficient) placing the discharge on the left side of a user-defined `constraint`: the discharge measured at the node. See [User constraints](user_constraints.md).
+- `storage__profile` with `profile_method` - limits the storage with a profile (*upper_limit*, *lower_limit*, *fixed*). The default is *none*: the profile is not applied, and FlexTool warns about a link without a `profile_method`. An *upper_limit* or *fixed* link to a profile without a value in the scenario stops the run with an error (it would hold the storage state or flow at 0). See [units constrained by profiles](units.md#units-constrained-by-profiles).
+- `storage__profile` with `profile_target` - what the profile limits: *state* (default; a share of the storage capacity, scaled by `availability`), *charge* (built-in; the charge measured into the storage, a share of the charging capacity × `availability_flow`) or *discharge* (built-in; the discharge measured at the node, a share of the discharging capacity × `availability_flow`). A *round_trip* storage's charge and discharge share one flow capacity (`unit_size_flow`), a *separate* storage's are `unit_size_charge` and `unit_size_discharge`. One link has one target: to limit the charge and the discharge of a storage, link it to two profiles. A *charge* or *discharge* target on a *node_is_the_storage* storage (its node's units and connections carry the profiles), or on a direction the storage does not have (*charge_only*, *discharge_only*), stops the run with an error.
 
 ## Storage state methods
 

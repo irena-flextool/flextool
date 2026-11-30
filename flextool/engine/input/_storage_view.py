@@ -16,7 +16,7 @@ A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage_
 * each storage parameter on X under its node name (:data:`NODE_PARAMETERS`), with the same parsed value (Map index
   names kept, so the shape checks are unchanged): ``unit_size_energy`` is the node's ``virtual_unitsize`` and
   ``number_of_existing_storages`` its ``existing`` (a count, explicit values only);
-* ``storage__profile(S, p)`` → ``node__profile(X, p)``;
+* ``storage__profile(S, p)`` (``profile_target`` state) → ``node__profile(X, p)``;
 * ``group__storage(g, S)`` → ``group__storage_node(g, X)``: X counted in g's investment, retirement and cumulative
   capacity limits (``group_entity``), once even when ``group__node(g, X)`` also exists.
 
@@ -35,6 +35,14 @@ A built-in storage S on node X becomes internal entities with reserved names (:f
   ``unit_size_discharge``, the ``*_discharge`` costs), each with the lifecycle of S and an ``invest_method`` without
   limits; ``other_operational_cost`` on the output arc of each paying unit.  ``charge_only`` / ``discharge_only``
   build one of them.
+
+A built-in storage's charge and discharge (measured into the storage and at the node, D46) take profiles and user
+constraint coefficients on its internal parts: a ``storage__profile`` link with ``profile_target`` charge or
+discharge becomes ``unit__node__profile`` on the unit's output arc (``separate``), or ``connection__profile`` kept
+to the arc into ``S|state`` or X by :data:`CONNECTION_PROFILE_SINK` (``round_trip``; :attr:`StorageView.profile_links`);
+``constraint_charge_coeff`` / ``constraint_discharge_coeff`` become the ``constraint_flow_coeff`` of that output arc,
+or of ``connection__node(S|flow, S|state)`` / ``(S|flow, X)`` with :data:`CONNECTION_COEFF_SINK`.  Either turns off
+the signed-flow shortcut (it has no arc of its own for each direction).
 
 A built-in storage may be in its own ``unit_of_measure`` (e.g. kg on an electricity node in MWh) with
 ``unit_conversion`` c (node units per storage unit, lossless, default 1; D26, D49):
@@ -92,6 +100,19 @@ NODE_PARAMETERS.update({"invest_cost_energy": "invest_cost", "fixed_cost_energy"
 EXPLICIT_ONLY: frozenset[str] = frozenset({"existing"})
 #: ``(storage class, its parameter)`` → ``(engine class, its parameter)`` of the profile links.
 PROFILE_CLASS = ("storage__profile", "node__profile")
+#: The ``storage__profile`` parameter that says what the link limits (:data:`PROFILE_TARGETS`); the view reads it, the
+#: engine never does.
+PROFILE_TARGET = "profile_target"
+#: What a ``storage__profile`` link may limit: the state (every method), the charge or the discharge (built-in).
+PROFILE_TARGETS: tuple[str, ...] = ("state", "charge", "discharge")
+#: The engine's class ``(connection, node, profile)``: the ``connection__profile(connection, profile)`` acts only on the
+#: arcs of the connection into *node* (a ``round_trip`` storage's charge or discharge profile); a connection profile
+#: without a row acts on every arc (``emit/_arc_unions``, ``params/_projection._profile_method_arc``).
+CONNECTION_PROFILE_SINK = "connection__profile_sink"
+#: The engine's class ``(connection)``: a ``connection__node(connection, node)`` ``constraint_flow_coeff`` of the
+#: connection lands only on its arcs into *node* (a ``round_trip`` storage's charge or discharge coefficient); for
+#: another connection it lands on both arcs (``params/_derived/_process_flows.p_flow_constraint_coef_from_source``).
+CONNECTION_COEFF_SINK = "connection__coeff_sink"
 #: The engine's class of the storages' group memberships (investment, retirement and cumulative limits only).
 GROUP_STORAGE_NODE = "group__storage_node"
 #: The engine's class ``(group, node)`` that puts a built-in storage's state node in each group of its node, read only
@@ -131,7 +152,7 @@ SEPARATE_PARAMETERS: tuple[str, ...] = (
 BUILT_IN_PARAMETERS: tuple[str, ...] = (
     "round_trip_efficiency", "charge_discharge_method", "availability_flow", "other_operational_cost",
     "other_operational_cost_method", "inflow", "penalty_up", "penalty_down", "is_non_synchronous", "unit_conversion",
-    *ROUND_TRIP_PARAMETERS, *SEPARATE_PARAMETERS)
+    "constraint_charge_coeff", "constraint_discharge_coeff", *ROUND_TRIP_PARAMETERS, *SEPARATE_PARAMETERS)
 #: ``{storage parameter: power of unit_conversion}`` of a ``round_trip`` storage in its own unit of measure: its state
 #: node is in the node's unit, so its amounts are × c (1) and its prices per storage unit ÷ c (-1).  Shares, counts,
 #: years, choices and efficiencies are unchanged.
@@ -145,7 +166,7 @@ ROUND_TRIP_CONVERTED: dict[str, int] = {
         "net_salvage_value", "other_operational_cost", "penalty_up", "penalty_down", "storage_state_reference_price",
         "constraint_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
         "constraint_in_construction_capacity_coeff", "constraint_invested_capacity_coeff",
-        "constraint_retired_capacity_coeff", "constraint_state_coeff")}}
+        "constraint_retired_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff")}}
 #: ``{built-in storage parameter: (engine class, parameter)}``: the value the engine reads it as (on the internal
 #: connection, units or state node; shapes, quantity types and time aggregation follow that parameter).
 #: ``round_trip_efficiency`` becomes the connection's efficiency through a square root.
@@ -157,7 +178,9 @@ BUILT_IN_ENGINE_PARAMETERS: dict[str, tuple[str, str]] = {
     "inflow": ("node", "inflow"), "penalty_up": ("node", "penalty_up"), "penalty_down": ("node", "penalty_down"),
     **{f"{name}_{part}": ("unit", engine) for part in ("charge", "discharge") for name, engine in (
         ("unit_size", "virtual_unitsize"), ("invest_cost", "invest_cost"), ("fixed_cost", "fixed_cost"))},
-    "charge_efficiency": ("unit", "efficiency"), "discharge_efficiency": ("unit", "efficiency")}
+    "charge_efficiency": ("unit", "efficiency"), "discharge_efficiency": ("unit", "efficiency"),
+    "constraint_charge_coeff": ("unit__outputNode", "constraint_flow_coeff"),
+    "constraint_discharge_coeff": ("unit__outputNode", "constraint_flow_coeff")}
 #: The lifecycle parameters of a built-in storage that its connection or units copy (the plant has one lifecycle,
 #: §7).  ``life_extension_years`` only when every part is tied: an extension extends the whole plant (the flow parts
 #: get ``life_extension_cost`` 0: the energy part's cost prices the extension).
@@ -211,6 +234,8 @@ class BuiltInStorage:
     out (:func:`combined_limit_applies`); ``exclusive``: the two units of an ``exclusive_mip`` ``separate`` storage;
     ``cost_sinks``: ``(connection, node)`` rows of :data:`CONNECTION_COST_SINK`; ``cost_unpaid``: the variable cost
     is only on a direction the storage does not have (W-0315); ``invest_method``: the processes' ``invest_method``.
+    ``directions``: the flows it has (``charge``, ``discharge``); ``coeff_sink``: its connection's
+    ``constraint_flow_coeff`` lands only on the arc into each node (:data:`CONNECTION_COEFF_SINK`).
     ``unit_size_energy``: the energy size in the state node's unit.  ``state_conversion``: the factor c the storage's
     own values take on the state node (:func:`to_state_unit`): its ``unit_conversion`` for ``round_trip``, 1 for
     ``separate`` (whose units carry it)."""
@@ -230,7 +255,22 @@ class BuiltInStorage:
     cost_sinks: tuple[tuple[str, str], ...]
     cost_unpaid: bool
     invest_method: str | None
+    directions: frozenset[str] = frozenset({"charge", "discharge"})
+    coeff_sink: bool = False
     state_conversion: float = 1.0
+
+    def profile_link(self, target: str, profile: str) -> tuple[str, tuple[str, ...], str | None]:
+        """``(engine class, its elements, the node the arcs end in or None)`` of a ``storage__profile`` link with
+        *profile_target* *target* (a direction the storage has; the state otherwise): the charge measured into the
+        storage, the discharge at the node (D46).  A ``round_trip`` storage's one connection takes the profile on
+        the arc into that node only (:data:`CONNECTION_PROFILE_SINK`)."""
+        if target == "state":
+            return ("node__profile", (self.state, profile), None)
+        sink = self.state if target == "charge" else self.node
+        if len(self.processes) == 1 and self.processes[0] == flow_connection_name(self.storage):
+            return ("connection__profile", (self.processes[0], profile), sink)
+        unit = charge_unit_name(self.storage) if target == "charge" else discharge_unit_name(self.storage)
+        return ("unit__node__profile", (unit, sink, profile), None)
 
     @property
     def combined_pair(self) -> tuple[str, str] | None:
@@ -245,9 +285,13 @@ class StorageView:
     """The storages of one scenario as the engine sees them.
 
     ``node_of``: ``{storage: node}`` of the ``node_is_the_storage`` storages (their state is on that node).
-    ``built_in``: ``{storage: its internal parts}`` of the built-in storages."""
+    ``built_in``: ``{storage: its internal parts}`` of the built-in storages.  ``profile_links``: ``{(storage,
+    profile): (engine class, its elements, profile_method, sink node or None)}`` of the ``storage__profile`` links
+    of these storages (:meth:`BuiltInStorage.profile_link`)."""
     node_of: Mapping[str, str] = field(default_factory=dict)
     built_in: Mapping[str, BuiltInStorage] = field(default_factory=dict)
+    profile_links: Mapping[tuple[str, str], tuple[str, tuple[str, ...], str, str | None]] = field(
+        default_factory=dict)
 
     @property
     def internal_of(self) -> dict[str, tuple[str, ...]]:
@@ -380,6 +424,13 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
     if method not in DIRECTIONS:
         errors.append(f"storage {storage} has charge_discharge_method {method}, which this FlexTool does not know.")
         return None
+    lacking = [f"constraint_{p}_coeff" for p in ("charge", "discharge")
+               if p not in DIRECTIONS[method] and given.get(f"constraint_{p}_coeff") is not None]
+    if lacking:
+        errors.append(f"storage {storage} is {method}, which has no "
+                      f"{'charge' if 'charge' not in DIRECTIONS[method] else 'discharge'}: remove "
+                      f"{', '.join(lacking)}.")
+        return None
     cost_method = str(value("other_operational_cost_method") or "discharge_only")
     paying = PAYING[cost_method] & DIRECTIONS[method]
     cost_given = given.get("other_operational_cost") is not None and cost_method != "none"
@@ -403,11 +454,11 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
 
 
 def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str],
-                conversion: float = 1.0) -> BuiltInStorage | None:
+                conversion: float = 1.0, flow_profiles: bool = False) -> BuiltInStorage | None:
     """The internal parts of the ``round_trip`` storage *storage* on *node*; *given*: its explicit values, *value*:
     ``name -> resolved value`` (explicit, else the storage default), both in the storage's unit; *conversion*: its
-    ``unit_conversion`` (the parts are in the node's unit, :func:`to_state_unit`).  Appends to *errors* and returns
-    ``None`` on an input error."""
+    ``unit_conversion`` (the parts are in the node's unit, :func:`to_state_unit`); *flow_profiles*: a profile limits
+    its charge or discharge.  Appends to *errors* and returns ``None`` on an input error."""
     raw_value = value
     given = {name: to_state_unit(name, v, conversion) for name, v in given.items()}
 
@@ -437,7 +488,11 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     method = shared["method"]
     state, flow = state_node_name(storage), flow_connection_name(storage)
     elements = (flow, state, node) if method == "discharge_only" else (flow, node, state)
-    signed = _signed_flow(method, leaves, given.get("other_operational_cost"), shared["cost_method"])
+    coeffs = {p: given.get(f"constraint_{p}_coeff") for p in ("charge", "discharge")
+              if given.get(f"constraint_{p}_coeff") is not None}
+    # A profile or a coefficient on one direction needs that direction's own arc.
+    signed = (not flow_profiles and not coeffs
+              and _signed_flow(method, leaves, given.get("other_operational_cost"), shared["cost_method"]))
     conn: dict[str, Any] = {"efficiency": _apply(rte, math.sqrt), "virtual_unitsize": float(sizes["unit_size_flow"]),
                             "availability": shared["availability"],
                             "transfer_method": SIGNED_FLOW if signed else TRANSFER_METHOD[method],
@@ -461,15 +516,21 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
         conn["other_operational_cost"] = given["other_operational_cost"]
         if shared["cost_method"] != "both_directions":
             sinks = ((flow, {"discharge_only": node, "charge_only": state}[shared["cost_method"]]),)
+    # A coefficient of the charge on the connection's end at the state node, of the discharge on its end at the node;
+    # each lands only on the arc into that end (CONNECTION_COEFF_SINK).
+    ends = {p: (flow, state if p == "charge" else node) for p in coeffs}
     return BuiltInStorage(
         storage=storage, node=node, state=state, processes=(flow,),
-        entities=(("connection", (flow,)), ("connection__node__node", elements)),
-        values=tuple(("connection", (flow,), name, v) for name, v in conn.items()),
+        entities=(("connection", (flow,)), ("connection__node__node", elements),
+                  *(("connection__node", ends[p]) for p in coeffs)),
+        values=(*(("connection", (flow,), name, v) for name, v in conn.items()),
+                *(("connection__node", ends[p], "constraint_flow_coeff", v) for p, v in coeffs.items())),
         node_values=shared["node_values"], unit_size_energy=float(sizes["unit_size_energy"]),
         tied=(flow,) if tied else (), ties=(("flow", tied, why),),
         combined=(flow,) if method == "combined_limit" and not signed else (), combined_dropped=False, exclusive=(),
         cost_sinks=sinks,
-        cost_unpaid=shared["cost_unpaid"], invest_method=shared["invest_method"], state_conversion=conversion)
+        cost_unpaid=shared["cost_unpaid"], invest_method=shared["invest_method"], directions=DIRECTIONS[method],
+        coeff_sink=bool(coeffs), state_conversion=conversion)
 
 
 def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str],
@@ -549,6 +610,8 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
         if p == "discharge":
             values.append(("unit__outputNode", (unit, sink), "is_non_synchronous",
                            str(value("is_non_synchronous") or "no")))
+        if given.get(f"constraint_{p}_coeff") is not None:
+            values.append(("unit__outputNode", (unit, sink), "constraint_flow_coeff", given[f"constraint_{p}_coeff"]))
     processes = tuple(names[p] for p in parts)
     two = len(processes) == 2
     combined = two and method == "combined_limit"
@@ -559,7 +622,7 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
         tied=tuple(names[p] for p, tied, _why in ties if tied), ties=ties,
         combined=processes if kept else (), combined_dropped=combined and not kept,
         exclusive=processes if two and method == "exclusive_mip" else (), cost_sinks=(),
-        cost_unpaid=shared["cost_unpaid"], invest_method=shared["invest_method"])
+        cost_unpaid=shared["cost_unpaid"], invest_method=shared["invest_method"], directions=DIRECTIONS[method])
 
 
 def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, str]], methods: Mapping[str, str],
@@ -567,21 +630,27 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                        label_paths: Mapping[str, Mapping[str, tuple]] | None = None,
                        values: Mapping[str, Mapping[str, Any]] | None = None,
                        defaults: Mapping[str, Any] | None = None, entity_names: Iterable[str] = (),
-                       node_units: Mapping[str, Any] | None = None, warn: bool) -> StorageView:
+                       node_units: Mapping[str, Any] | None = None,
+                       profile_links: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+                       warn: bool) -> StorageView:
     """The :class:`StorageView` of the active *storages*, their active ``storage__node`` *links* ``(storage,
     node)``, their resolved ``storage_method`` (*methods*), the resolved ``node_type`` of every node
     (*node_types*), their explicit ``unit_size_energy`` (*unit_sizes*), the raw ``index_name`` path of each
     explicit storage value (*label_paths*: ``{parameter: {storage: path}}``, ``()`` for a constant), the explicit
     storage values (*values*: ``{parameter: {storage: parsed value}}``), the storage definitions' defaults
-    (*defaults*), the names of the user's nodes, units and connections (*entity_names*, for the reserved names) and
-    the explicit ``unit_of_measure`` of the nodes (*node_units*; none: MWh).
+    (*defaults*), the names of the user's nodes, units and connections (*entity_names*, for the reserved names),
+    the explicit ``unit_of_measure`` of the nodes (*node_units*; none: MWh) and the active ``storage__profile``
+    links with their resolved ``profile_target`` and ``profile_method`` (*profile_links*: ``{(storage, profile):
+    (target, method)}``).
 
     Raises :class:`FlexToolConfigError` (all errors in one message) for a storage linked to more than one node, a
     storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, a
     ``node_is_the_storage`` storage without a ``unit_size_energy`` above 0 or with a built-in parameter, a built-in
     storage whose sizes or efficiencies are not valid (:func:`_round_trip`, :func:`_separate`), that has a parameter
     of the other built-in method or whose internal name a user entity has, a ``unit_conversion`` not above 0, a
-    ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's (D56),
+    ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's (D56), a ``storage__profile`` link
+    whose ``profile_target`` is unknown, is the charge or discharge of a ``node_is_the_storage`` storage or is a
+    direction the storage does not have, a charge or discharge coefficient of a direction the storage does not have,
     and a storage value whose shape its ``PARAM_ALLOWED_SHAPES`` entry does not allow (the same message as the node
     and unit checks; a map deeper than period × time of a stochastic-time parameter is left to the reader's
     stochastic-time check).  A storage with no active node is left out with warning W-0313 when *warn* (the input
@@ -599,6 +668,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
 
     values = values or {}
     defaults = defaults or {}
+    profile_links = profile_links or {}
+    flow_profiles = {storage for (storage, _f), (target, _m) in profile_links.items() if target != "state"}
     taken = set(entity_names)
     errors: list[str] = []
     misshaped: set[tuple[str, str]] = set()
@@ -665,8 +736,10 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                               f"storage_method {SEPARATE if method == ROUND_TRIP else ROUND_TRIP}).")
                 continue
             build = _round_trip if method == ROUND_TRIP else _separate
+            extra = {"flow_profiles": storage in flow_profiles} if method == ROUND_TRIP else {}
             part = build(storage, node, {**given, "unit_size_energy": unit_sizes.get(storage)}, lambda n: (
-                given[n] if n in given else defaults.get(n)), errors, 1.0 if conversion is None else float(conversion))
+                given[n] if n in given else defaults.get(n)), errors, 1.0 if conversion is None else float(conversion),
+                **extra)
             if part is not None:
                 built_in[storage] = part
             continue
@@ -690,6 +763,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                           "MWh); give it one.")
             continue
         node_of[storage] = node
+    links = _profile_links(profile_links, node_of, built_in, errors)
     by_node: dict[str, list[str]] = {}
     for storage, node in node_of.items():
         by_node.setdefault(node, []).append(storage)
@@ -717,4 +791,38 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 run_warnings.note("W-0316", [storage])
         for storage in unconverted:
             run_warnings.warn("W-0317", storage)
-    return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())))
+    return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())),
+                       profile_links=links)
+
+
+def _profile_links(profile_links: Mapping[tuple[str, str], tuple[str, str]], node_of: Mapping[str, str],
+                   built_in: Mapping[str, BuiltInStorage], errors: list[str]
+                   ) -> dict[tuple[str, str], tuple[str, tuple[str, ...], str, str | None]]:
+    """``{(storage, profile): (engine class, its elements, profile_method, sink node or None)}`` of the
+    ``storage__profile`` links of the storages in the view (:attr:`StorageView.profile_links`); appends the errors
+    of a link whose target the storage cannot take."""
+    out: dict[tuple[str, str], tuple[str, tuple[str, ...], str, str | None]] = {}
+    for (storage, profile), (target, method) in sorted(profile_links.items()):
+        shown = f"storage__profile ({storage}, {profile})"
+        if target not in PROFILE_TARGETS:
+            errors.append(f"{shown} has profile_target {target}, which this FlexTool does not know.")
+            continue
+        if storage in node_of:
+            if target != "state":
+                errors.append(f"{shown} has profile_target {target}, but storage {storage} is node_is_the_storage: "
+                              "the units and connections of its node charge and discharge it (give them the "
+                              "profile).")
+                continue
+            out[(storage, profile)] = ("node__profile", (node_of[storage], profile), method, None)
+            continue
+        part = built_in.get(storage)
+        if part is None:
+            continue
+        if target != "state" and target not in part.directions:
+            kind = "charge_only" if "charge" in part.directions else "discharge_only"
+            errors.append(f"{shown} has profile_target {target}, but storage {storage} is {kind} (it does not "
+                          f"{target}).")
+            continue
+        cls, elements, sink = part.profile_link(target, profile)
+        out[(storage, profile)] = (cls, elements, method, sink)
+    return out

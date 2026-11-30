@@ -1150,7 +1150,7 @@ def process_profile_upper(source: "InputSource") -> pl.DataFrame:
     Schema: ``[p, source, sink, profile]``.  Each row is keyed by
     ``(p, source, sink, profile)``.  Built as the union of the
     ``unit__node__profile`` (for unit-side arcs) and
-    ``connection__node__profile`` (for connection-side arcs)
+    ``connection__profile`` (for connection-side arcs)
     relationships filtered by method.
 
     For ``unit__node__profile`` the node is either the source (input
@@ -1177,8 +1177,9 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
     For each ``(unit, node, profile)`` row with the requested method,
     emit two rows when the (unit, node) is a unit__inputNode (sink=unit,
     source=node) and one row per unit__outputNode (sink=node,
-    source=unit).  Connection profile-method rows are mapped via
-    connection__node__node similarly.
+    source=unit).  A connection profile-method row maps to every arc of
+    the connection, or to its arcs into the node of its
+    ``connection__profile_sink`` row.
     """
     out_schema = {"p": pl.Utf8, "source": pl.Utf8,
                    "sink": pl.Utf8, "f": pl.Utf8}
@@ -1230,35 +1231,22 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
                 out_pf.join(collapsed.lazy(), on=["p", "sink"], how="inner")
                       .select("p", "source", "sink", "f"))
 
-    # Connection profile rows (rare in current fixtures but covered for
-    # completeness).  connection__node__profile: (connection, node, profile).
-    cnp = _try_param(source, "connection__node__profile", "profile_method")
-    if cnp is not None:
-        cnp_lz = (cnp.lazy()
-                    .filter(pl.col("value") == method)
-                    .select("connection", "node",
-                             alias_to_axis("profile", "f")))
-        cnn = _try_entities(source, "connection__node__node")
-        if cnn is not None:
-            cnn_lz = cnn.lazy()
-            parts.append(
-                cnp_lz.join(cnn_lz, left_on=["connection", "node"],
-                             right_on=["connection", "node_1"], how="inner")
-                       .select(
-                           alias_to_axis("connection", "p"),
-                           alias_to_axis("node", "source"),
-                           alias_to_axis("node_2", "sink"),
-                           "f",
-                       ))
-            parts.append(
-                cnp_lz.join(cnn_lz, left_on=["connection", "node"],
-                             right_on=["connection", "node_2"], how="inner")
-                       .select(
-                           alias_to_axis("connection", "p"),
-                           alias_to_axis("node_1", "source"),
-                           alias_to_axis("node", "sink"),
-                           "f",
-                       ))
+    # Connection profiles: connection__profile (connection, profile) on every arc of the connection, or only on the
+    # arcs into the node of its connection__profile_sink row (a round_trip storage's charge or discharge profile).
+    cp = _try_param(source, "connection__profile", "profile_method")
+    if cp is not None:
+        arcs = (cp.lazy()
+                  .filter(pl.col("value") == method)
+                  .select(alias_to_axis("connection", "p"), alias_to_axis("profile", "f"))
+                  .join(process_source_sink_collapsed(source).lazy(), on="p", how="inner"))
+        sinks = _try_entities(source, "connection__profile_sink")
+        if sinks is not None and sinks.height > 0:
+            sinks = sinks.lazy().select(alias_to_axis("connection", "p"), pl.col("node").cast(pl.Utf8).alias("__n"),
+                                        alias_to_axis("profile", "f"))
+            arcs = (arcs.join(sinks, on=["p", "f"], how="left")
+                        .filter(pl.col("__n").is_null() | (pl.col("__n") == pl.col("sink").cast(pl.Utf8)))
+                        .drop("__n"))
+        parts.append(arcs.select("p", "source", "sink", "f"))
 
     if not parts:
         return _empty(out_schema)
@@ -2191,7 +2179,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     # land on the output-side branch (``source=unit, sink=node``) which
     # matches the ``no_source_arcs`` partition of
     # :func:`process_source_sink_canonical`.  Connection-side profiles
-    # are covered via ``connection__node__profile`` × ``connection__node__node``.
+    # are covered via ``connection__profile`` × the connection's arcs.
     # Without this wiring on the fast path the wind upper-limit cap is
     # absent → the LP satisfies demand from unconstrained wind → coal
     # flow stays at 0 → obj=0 (Δ.28's gap diagnosis).

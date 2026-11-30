@@ -1,7 +1,7 @@
 ## Release 4.8.0 (unreleased) — storages get their own class (data version 85)
 
 Data version 85. Results do not change: a migrated database solves the same model (the exceptions, printed by
-the migration, are below).
+the migration, are below), except where a connection profile meets unit profiles (fixed, see below).
 
 ### Behaviour changes — read before upgrading
 
@@ -84,6 +84,10 @@ the migration, are below).
   `round_trip` storage (see below). Migrated databases are not affected: the migration writes
   `node_is_the_storage` on every storage it creates. A storage you add yourself and that should be charged by your
   own units or connections needs `storage_method` `node_is_the_storage`.
+- **A connection profile now holds in a model that also has unit profiles.** A `connection__profile` limit was
+  dropped whenever any `unit__node__profile` was in the model (for example a wind profile), so the connection's
+  flow was not limited by it. It now limits both directions of the connection, as the docs say. Results change for
+  such models.
 
 ### New features
 
@@ -99,8 +103,7 @@ the migration, are below).
   `other_operational_cost_method` (which directions pay it), `inflow` with `penalty_down` (spill, default 0) and `penalty_up` (default 10000) — a storage
   has a slack only on the side its inflow needs — and `is_non_synchronous`. Without `invest_cost_energy` energy and flow are one plant,
   invested and retired together and priced by the flow costs; with it, the flow is invested and retired on its own
-  only when it has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). Not yet available for a built-in storage: reserves, flow profiles, flow terms in user
-  constraints and the capacity margin. On a node in a group with stochastics, `new_stepduration` or a decomposition
+  only when it has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). Not yet available for a built-in storage: reserves. On a node in a group with stochastics, `new_stepduration` or a decomposition
   region the storage goes with its node (tied across forecasts, the coarse step, the node's region); the group's other
   roles see only the node. Its `inflow` counts in the representative-period selection as a storage node's would.
   See the Storages reference page.
@@ -133,6 +136,14 @@ the migration, are below).
   *to_storage* under the storage's name; `results.sqlite` has the storage parameters `flow_t`, `flow_capacity`,
   `slack_up_t` and `slack_down_t`. A *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
   cost uses one signed flow variable internally (a smaller model, the same results).
+
+- **Profiles and user constraints on a built-in storage's charge and discharge.** `storage__profile` gets
+  `profile_target`: *state* (the default, as before), *charge* (measured into the storage) or *discharge* (measured
+  at the node), each a share of that flow capacity × `availability_flow`. New storage parameters
+  `constraint_charge_coeff` and `constraint_discharge_coeff` put the charge and the discharge in user constraints
+  (the charge in the storage's unit of measure per hour). In the capacity margin a built-in storage counts by its
+  flows, as a storage node behind a unit or a connection: its discharge helps cover the demand, its charging adds to
+  it. See the Storages reference page.
 
 ### Improvements
 

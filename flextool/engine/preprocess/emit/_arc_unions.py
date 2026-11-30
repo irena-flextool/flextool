@@ -301,7 +301,9 @@ def derive_process_source_sink_profile_method_connection(
     provider: "object | None" = None,
 ) -> pl.DataFrame:
     """``process_source_sink × profile × profile_method`` filtered by
-    ``(p, profile, method) in process__profile__profile_method``.
+    ``(p, profile, method) in process__profile__profile_method``; a
+    ``(p, profile)`` of ``connection__profile_sink`` (a round_trip storage's
+    charge or discharge profile) keeps only the arcs into its node.
     """
     triples = _read_n_col_rows(
         solve_data_dir / "process_source_sink.csv",
@@ -313,6 +315,8 @@ def derive_process_source_sink_profile_method_connection(
         ["process", "profile", "profile_method"],
         provider=provider,
     )
+    sink_of = {(p, f): n for p, n, f in _read_n_col_rows(
+        input_dir / "connection__profile_sink.csv", ["process", "node", "profile"], provider=provider)}
     fm_for_p: dict[str, list[tuple[str, str]]] = {}
     for p, f, m in pp_pm:
         fm_for_p.setdefault(p, []).append((f, m))
@@ -320,7 +324,8 @@ def derive_process_source_sink_profile_method_connection(
     rows: list[tuple[str, str, str, str, str]] = []
     for p, src, sink in triples:
         for f, m in fm_for_p.get(p, ()):
-            rows.append((p, src, sink, f, m))
+            if sink_of.get((p, f), sink) == sink:
+                rows.append((p, src, sink, f, m))
     return pl.DataFrame(
         {
             "process":        [r[0] for r in rows],

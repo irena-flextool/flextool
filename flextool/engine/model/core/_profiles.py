@@ -21,7 +21,9 @@ def _eq_profiles(b: _Build) -> None:
     #   + profile[f,d,t]·av[p,d,t]·retired[p,d]
     #   ≤ / ≥ / =  profile[f,d,t] · av[p,d,t] · existing_count[p,d]
     #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower,fixed}, (d,t) ∈ dt
-    # Bounds a flow by a profile times the built capacity, in units of unitsize.  av = availability, 1 for
+    # Bounds a flow by a profile times the built capacity, in units of unitsize.  A connection profile is on every arc
+    # of the connection, except a round_trip storage's charge or discharge profile: only the arc into S|state or into
+    # its node (connection__profile_sink).  av = availability, 1 for
     # processes without availability data.  The upper limit adds the reserve that raises the arc's flow
     # (up at the sink; down at a unit's source), the lower limit subtracts the reserve that lowers it (down
     # at the sink; up at a unit's source); a source-side reserve is converted to the arc's flow by φ (1

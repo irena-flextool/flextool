@@ -65,7 +65,8 @@ unpack_map_params:
     source_classes: ["storage"]
     params: ["constraint_invested_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
              "constraint_capacity_coeff", "constraint_retired_capacity_coeff",
-             "constraint_in_construction_capacity_coeff", "constraint_state_coeff"]
+             "constraint_in_construction_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff",
+             "constraint_discharge_coeff"]
     index_column: "constraint"
   unit_constraint:
     source_classes: ["unit"]

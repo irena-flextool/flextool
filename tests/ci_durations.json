@@ -488,6 +488,7 @@
  "tests/model/test_separate_storage.py": 240.0,
  "tests/model/test_stochastic_time_params.py": 237.1,
  "tests/model/test_storage_divest_history.py": 14.4,
+ "tests/model/test_storage_flow_links.py": 240.0,
  "tests/model/test_storage_unit_conversion.py": 60.0,
  "tests/perturbation/test_perturb_co2_price_scales_co2_term_cascade.py": 4.6,
  "tests/perturbation/test_perturb_inflation_op_scales_all_dispatch_costs_cascade.py": 4.1,

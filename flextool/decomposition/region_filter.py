@@ -402,6 +402,8 @@ def _build_column_specs() -> dict[str, list[tuple[int, str]]]:
     specs["group__node.csv"] = [(1, "node")]  # keep group; filter node
     specs["group__storage_node.csv"] = [(1, "node")]  # the storages' nodes in investment limits
     specs["group__follow_node.csv"] = [(1, "node")]  # the built-in storages' state nodes in their nodes' groups
+    # A round_trip storage's charge or discharge profile: col 0 its connection, col 1 the node of the arc.
+    specs["connection__profile_sink.csv"] = [(0, "process"), (1, "node")]
     specs["group__process.csv"] = [(1, "process")]
     specs["flowGroup__process__node.csv"] = [(1, "process"), (2, "node")]
 

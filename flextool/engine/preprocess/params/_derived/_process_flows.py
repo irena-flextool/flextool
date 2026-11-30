@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _enums, _read_active_solve, _try_param
+from flextool.engine.preprocess.params._derived._scope import _enums, _read_active_solve, _try_entities, _try_param
 from flextool.engine.preprocess.params._derived._unitsize import _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._process_method import (
     _classify_process_method,
@@ -99,7 +99,9 @@ def p_flow_constraint_coef_from_source(source: "InputSource",
       1. Pull unit__inputNode / unit__outputNode /
          connection__node.constraint_flow_coeff.  Each row carries
          ``(process, node, constraint, coef)``.
-      2. Inner-join with pss on (p, n=source) → source-leg rows.
+      2. Inner-join with pss on (p, n=source) → source-leg rows, except for
+         the connections of ``connection__coeff_sink`` (a round_trip
+         storage's: each coefficient counts only the flow into its node).
       3. Inner-join with pss on (p, n=sink) → sink-leg rows.
       4. Concat + group_by(p, source, sink, cn).sum.
 
@@ -147,6 +149,10 @@ def p_flow_constraint_coef_from_source(source: "InputSource",
         .join(coef_e, left_on=["p", "source"], right_on=["p", "n"],
                 how="inner")
         .select("p", "source", "sink", "cn", "coef"))
+    sink_only = _try_entities(source, "connection__coeff_sink")
+    if sink_only is not None:
+        names = sink_only.get_column("connection").cast(pl.Utf8).to_list()
+        src_match = src_match.filter(~pl.col("p").cast(pl.Utf8).is_in(names))
     sink_match = (pss.lazy()
         .join(coef_e, left_on=["p", "sink"], right_on=["p", "n"],
                 how="inner")
@@ -618,6 +624,18 @@ def apply_derived_b(
     if pss_frame is not None and pss_frame.height > 0:
         flex_data.p_flow_constraint_coef = p_flow_constraint_coef_from_source(
             source, pss_frame)
+        idx = getattr(flex_data, "flow_constraint_idx", None)
+        if (idx is not None and flex_data.p_flow_constraint_coef is not None
+                and _try_entities(source, "connection__coeff_sink") is not None):
+            # The index read from the input CSV puts a connection's coefficient on both its arcs; a round_trip
+            # storage's connection keeps only the arcs into each coefficient's node (the Param's rows).
+            keys = ["p", "source", "sink", "cn"]
+            rows = flex_data.p_flow_constraint_coef.frame.lazy().select(
+                *(pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in keys)).collect()
+            flex_data.flow_constraint_idx = (
+                idx.with_columns(*(pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in keys))
+                .join(rows, on=[f"__{k}" for k in keys], how="semi", maintain_order="left")
+                .drop(*(f"__{k}" for k in keys)))
 
     # ─── §3.3.4 p_slope ────────────────────────────────────────────────
     # Δ.12b: unconditional when (dt, classified) are non-empty.
