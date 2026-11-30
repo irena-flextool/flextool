@@ -42,6 +42,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool import value_list_history as vlh
 from flextool.update_flextool import value_list_repair as vr
 from flextool.update_flextool import value_list_suspects as vs
@@ -55,9 +56,9 @@ ARCHIVE_LEGACY = "archive: legacy member"
 NO_HISTORY_WARNING = ("the archive has no upgrade history, so its date cannot be checked: it is shown as evidence "
                       "only")
 _CLASSES = ("unit", "connection", "node", "storage", "group")
-#: An archive's class as the database at the current version calls it: data version 85 moved a storage node's
-#: ``invest_method`` to the storage of the same name (the tool analyses databases at the current version only).
-_CURRENT_CLASS = {"node": "storage"}
+#: An archive's class as a database at data version 85 or later calls it: v85 moved a storage node's
+#: ``invest_method`` to the storage of the same name.
+_V85_CLASS = {"node": "storage"}
 #: The group member v77 renamed (``db_migration.v77._v77_group_invest_methods``).
 GROUP_RENAMES = {"not_allowed": "not_active"}
 
@@ -184,17 +185,18 @@ def _read(con: sqlite3.Connection, path: Path, a: vr.Analysis, version: int, com
     if a.lost is not None and a.lost not in invest:
         return Archive(path, REFUSED, f"its 'invest_methods' list does not hold '{a.lost}'")
     marks = ",".join("?" * len(_CLASSES))
-    values = tuple(ArchiveValue(*row[:5], _CURRENT_CLASS.get(row[5], row[5]), *row[6:8],
+    renamed = _V85_CLASS if (a.version or 0) >= 85 else {}
+    values = tuple(ArchiveValue(*row[:5], renamed.get(row[5], row[5]), *row[6:8],
                                 _decode(row[8], row[9], members)) for row in con.execute(
         "SELECT pv.id, pv.commit_id, pv.entity_id, pv.alternative_id, pv.parameter_definition_id, ec.name, e.name, "
         "al.name, pv.value, pv.type FROM parameter_value pv JOIN parameter_definition pd ON pd.id = "
         "pv.parameter_definition_id JOIN entity_class ec ON ec.id = pd.entity_class_id JOIN entity e ON e.id = "
         "pv.entity_id JOIN alternative al ON al.id = pv.alternative_id WHERE pd.name = 'invest_method' AND "
         f"ec.name IN ({marks})", _CLASSES))
-    defaults = {_CURRENT_CLASS.get(cls, cls): _decode(v, t, members) for cls, v, t in con.execute(
+    defaults = {renamed.get(cls, cls): _decode(v, t, members) for cls, v, t in con.execute(
         "SELECT ec.name, pd.default_value, pd.default_type FROM parameter_definition pd JOIN entity_class ec ON "
         f"ec.id = pd.entity_class_id WHERE pd.name = 'invest_method' AND ec.name IN ({marks})", _CLASSES)}
-    entities = frozenset((_CURRENT_CLASS.get(cls, cls), name) for cls, name in con.execute(
+    entities = frozenset((renamed.get(cls, cls), name) for cls, name in con.execute(
         f"SELECT ec.name, e.name FROM entity e JOIN entity_class ec ON ec.id = e.class_id WHERE ec.name IN ({marks})",
         _CLASSES))
     alternatives = frozenset(n for (n,) in con.execute("SELECT name FROM alternative"))
@@ -214,16 +216,17 @@ def apply_archive(a: vr.Analysis, suspects, archive: Archive) -> tuple[vs.Suspec
     with contextlib.closing(_connect_ro(a.path)) as con:
         rows = {i: rest for i, *rest in con.execute(
             "SELECT id, commit_id, entity_id, alternative_id, parameter_definition_id FROM parameter_value")}
+        origins = ldr.moved_value_origins(con)
         own: dict[int, set[str | None]] = {}
         for list_id, value in con.execute("SELECT parameter_value_list_id, value FROM list_value"):
             own.setdefault(list_id, set()).add(vr._text(value))
     own.setdefault(a.list_id, set()).update({*a.restore, a.lost})
     by_id = {v.id: v for v in archive.values} if archive.same_lineage else {}
     by_name = {(v.cls, v.entity, v.alternative): v for v in archive.values}
-    return tuple(_one(s, a, archive, rows, own, by_id, by_name) for s in suspects)
+    return tuple(_one(s, a, archive, rows, own, by_id, by_name, origins) for s in suspects)
 
 
-def _one(s: vs.Suspect, a: vr.Analysis, archive: Archive, rows, own, by_id, by_name) -> vs.Suspect:
+def _one(s: vs.Suspect, a: vr.Analysis, archive: Archive, rows, own, by_id, by_name, origins=None) -> vs.Suspect:
     if s.part_b or s.kind not in (vs.VALUE, vs.DEFAULT, vs.CARRIED):
         return s
     if s.kind == vs.DEFAULT:
@@ -232,9 +235,17 @@ def _one(s: vs.Suspect, a: vr.Analysis, archive: Archive, rows, own, by_id, by_n
         return dataclasses.replace(s, archive=old, archive_note=note)
     pv_id = int(s.item.split(":")[1])
     commit, *ids = rows.get(pv_id, (None, None, None, None))
-    same = by_id.get(pv_id) if s.kind == vs.VALUE else None
-    if same is not None and [same.entity_id, same.alternative_id, same.definition_id] != ids:
-        same = None  # the id is now another entity's value: name evidence only (R4)
+    origin = (origins or {}).get((s.entity, s.parameter, s.alternative)) if s.cls == "storage" else None
+    if origin is not None:
+        # Data version 85 copied the node row to the storage: the archive holds the node row, by its old id.
+        pv_id, commit = origin
+        same = by_id.get(pv_id) if s.kind == vs.VALUE else None
+        if same is not None and (same.cls, same.entity, same.alternative) != (s.cls, s.entity, s.alternative):
+            same = None
+    else:
+        same = by_id.get(pv_id) if s.kind == vs.VALUE else None
+        if same is not None and [same.entity_id, same.alternative_id, same.definition_id] != ids:
+            same = None  # the id is now another entity's value: name evidence only (R4)
     match = same or by_name.get((s.cls, s.entity, s.alternative))
     if match is None:
         if (s.cls, s.entity) not in archive.entities or s.alternative not in archive.alternatives:

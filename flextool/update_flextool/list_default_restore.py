@@ -49,6 +49,11 @@ OLD_STORAGE_DEFAULT = "fix_start"
 STORAGE_KIND = "storage"
 #: Part B's repair record (metadata key), separate from the W-0490 record.
 PART_B_RECORD_KEY = "flextool_list_default_repair"
+#: The metadata key where data version 85 records, for the node values it copied to ``storage``, the id and the
+#: commit of the node row (:func:`moved_value_origins`): the repair tool judges a value by when the user set it, not
+#: by the date of the copy.  Only the parameters the tool reads (:data:`V85_ORIGIN_PARAMETERS`).
+V85_ORIGINS_KEY = "flextool_v85_value_origins"
+V85_ORIGIN_PARAMETERS = ("storage_state_start", "invest_method")
 
 PROBABLY = "probably emptied by a Spine library bug (spinedb_api 0.31.0–0.32.2, databases upgraded 2024–2026)"
 NO_SIGN = "empty; no sign of the bug"
@@ -144,6 +149,21 @@ def empty_hash(names) -> str:
     return hashlib.sha1("\n".join(names).encode("utf-8")).hexdigest()[:12]
 
 
+def _before_v85(name: str) -> str:
+    """A ``class.parameter`` name as a database before data version 85 called it: v85 moved the node storage
+    definitions, with their (empty) defaults, to ``storage`` under the same names (``storage_method`` is new)."""
+    cls, _, parameter = name.partition(".")
+    return f"node.{parameter}" if cls == "storage" and parameter != "storage_method" else name
+
+
+def record_covers(record: "PartBRecord | None", empty) -> bool:
+    """Whether the part B *record* carries the hash of the empty set *empty* (sorted ``class.parameter`` names),
+    also when the repair ran before data version 85 and recorded the storage defaults under their node names."""
+    if record is None:
+        return False
+    return record.empty in (empty_hash(empty), empty_hash(sorted(_before_v85(n) for n in empty)))
+
+
 class PartBRecord(NamedTuple):
     """A valid part B repair record and the id and date of the commit that wrote it (a ``NamedTuple``: a
     dataclass needs the module in ``sys.modules``, which a file loaded on its own is not)."""
@@ -220,9 +240,7 @@ def list_defaults_lost_ro(path: str | Path, *, strict: bool = False) -> LostDefa
             names = tuple(n for n in empty if tuple(n.split(".", 1)) in bug_reachable())
             if not names:
                 return None
-            digest = empty_hash(empty)
-            record = parse_part_b_record(con)
-            return None if record is not None and record.empty == digest else LostDefaults(names, digest)
+            return None if record_covers(parse_part_b_record(con), empty) else LostDefaults(names, empty_hash(empty))
     except (sqlite3.Error, OSError) as exc:
         logger.debug("list defaults of %s not checked: %s", path, exc)
         if strict:
@@ -252,6 +270,20 @@ def note_at_run_start(db_url: str) -> None:
 
 def _commits(con: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     return {i: (str(d or "")[:10], c or "") for i, d, c in con.execute('SELECT id, date, comment FROM "commit"')}
+
+
+def moved_value_origins(con: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """``{(storage, parameter, alternative): (node row id, node row commit)}`` of the values data version 85 copied
+    from a node to its storage (:data:`V85_ORIGINS_KEY`); empty for a database without the record."""
+    row = con.execute("SELECT value FROM metadata WHERE name = ?", (V85_ORIGINS_KEY,)).fetchone()
+    if row is None:
+        return {}
+    try:
+        rows = json.loads(row[0])
+    except (TypeError, ValueError):
+        return {}
+    return {(entity, parameter, alternative): (old_id, commit) for entity, parameter, alternative, old_id, commit
+            in rows}
 
 
 def has_fingerprint(commits: dict[int, tuple[str, str]]) -> bool:
@@ -348,6 +380,7 @@ def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | Non
         for alt, name in con.execute("SELECT sa.alternative_id, s.name FROM scenario_alternative sa JOIN scenario s "
                                      "ON s.id = sa.scenario_id ORDER BY s.name"):
             scenarios.setdefault(alt, []).append(name)
+        origins = moved_value_origins(con)
         out = []
         for storage, alternative in writes:
             entity_id, alt_id, commit = con.execute(
@@ -356,6 +389,8 @@ def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | Non
                 "pv.alternative_id = a.id AND pv.parameter_definition_id = (SELECT pd.id FROM parameter_definition "
                 "pd WHERE pd.entity_class_id = ec.id AND pd.name = 'storage_state_start') "
                 "WHERE ec.name = ? AND e.name = ?", (alternative, STORAGE[0], storage)).fetchone()
+            # A value v85 copied from the node: judged by the node row's commit.
+            commit = origins.get((storage, "storage_state_start", alternative), (None, commit))[1]
             date, comment = _when(commits, commit)
             if commit is None or commit < min(v77):
                 label, evidence = STORAGE_FIXED, ("an unaffected database keeps this storage's start fixed "

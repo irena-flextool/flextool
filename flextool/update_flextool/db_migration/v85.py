@@ -5,6 +5,7 @@ the storage parameters move from ``node`` to ``storage``, ``node__profile`` beco
 scenario.  The step :func:`_migrate_v85_schema_batch` is run by ``db_migration``."""
 from __future__ import annotations
 
+import json
 import math
 
 from spinedb_api import Map, from_database, to_database
@@ -19,6 +20,7 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _remove_items_bounded,
 )
+from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
 from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO, _scenario_alternatives, _v77_winner
 
 #: The node parameters replaced by the storage's unit size and count.
@@ -103,8 +105,6 @@ def _moved_text(text: str | None) -> str | None:
 def _shipped_definition(cls: str, name: str) -> dict | None:
     """The fields of definition *cls*.*name* in the shipped schema (``schemas/spinedb_schema.json``), for a database
     at 85 that lacks it; ``None`` when the schema has no such definition."""
-    import json
-
     from flextool._resources import package_data_path
 
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
@@ -363,6 +363,12 @@ def _v85_storages(db) -> None:
         print("v85: the default node_type was storage; it is now balance (a storage is its own entity). Nodes that "
               "took the default are balance nodes now: give them a storage if they need one.")
     notes: list[str] = []
+    # The node rows' database ids and commits, for the repair tool (spinedb_api ids are TempIds resolved to them).
+    origins = [[node, V85_MOVED[old], alt, getattr(pv["id"], "db_id", pv["id"]),
+                getattr(pv["commit_id"], "db_id", pv["commit_id"])] for old in V85_ORIGIN_PARAMETERS
+               for node in sorted(storage_alts) for alt, pv in sorted(moved[old].get(node, {}).items())]
+    if origins:
+        db.add_item("metadata", name=V85_ORIGINS_KEY, value=json.dumps(origins))
     for node in sorted(storage_alts):
         byname = (node,)
         db.add_entity(entity_class_name="storage", name=node)

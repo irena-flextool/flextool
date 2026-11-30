@@ -64,7 +64,9 @@ HAND_REASON = ("Suggested: keep, because it was changed by hand after the last u
 FLEXTOOL_DEFAULT = "not_allowed"
 #: How a prompt line names a method parameter default (no entity).
 DEFAULT_WHERE = " (method parameter default)"
-_INVEST_CLASSES = ("unit", "connection", "storage", "group")
+_INVEST_CLASSES = ("unit", "connection", "node", "storage", "group")  # node: a database before version 85
+#: The investment cost of each investment class (a storage's is ``invest_cost_energy``).
+_COSTS = ("invest_cost", "invest_cost_energy")
 _CAPS = ("cumulative_max_capacity", "cumulative_min_capacity")
 _LIMITS = ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total")
 _UNCAPPED = "invests and retires up to 1e6 MW"
@@ -255,7 +257,7 @@ class _Reader:
             "SELECT id, parameter_value_list_id, value FROM list_value")}
         self.lists = dict(con.execute("SELECT id, name FROM parameter_value_list"))
         self.params: dict[int, set[str]] = {}
-        names = ("invest_cost", "invest_method", *_CAPS, *_LIMITS)
+        names = (*_COSTS, "invest_method", *_CAPS, *_LIMITS)
         for entity, name in con.execute(
                 "SELECT pv.entity_id, pd.name FROM parameter_value pv JOIN parameter_definition pd ON pd.id = "
                 f"pv.parameter_definition_id WHERE pd.name IN ({','.join('?' * len(names))})", names):
@@ -264,6 +266,7 @@ class _Reader:
         for alt, name in con.execute("SELECT sa.alternative_id, s.name FROM scenario_alternative sa JOIN scenario s "
                                      "ON s.id = sa.scenario_id ORDER BY s.name"):
             self.scenarios.setdefault(alt, []).append(name)
+        self.origins = ldr.moved_value_origins(con)
         self.overwrite = overwrite_commit(a)
         self.overwrite_date = self.commits.get(self.overwrite, ("?", ""))[0]
 
@@ -279,7 +282,7 @@ class _Reader:
     def _context(self, entity: int, alternative: int, commit, current: str) -> Context:
         names = self.params.get(entity, set())
         date, comment = self._when(commit)
-        return Context(invest_cost="invest_cost" in names, cap=bool(names & set(_CAPS)),
+        return Context(invest_cost=bool(names & set(_COSTS)), cap=bool(names & set(_CAPS)),
                        limits=tuple(n for n in _LIMITS if n in names),
                        scenarios=tuple(self.scenarios.get(alternative, ())), date=date, comment=comment,
                        uncapped=current == vlh.APPENDED[22])
@@ -314,7 +317,7 @@ class _Reader:
         relying = relying_entities(self.con, class_id, def_id)
         date, comment = self._when(commit)
         ctx = Context(relying=len(relying), date=date, comment=comment, uncapped=current == vlh.APPENDED[22],
-                      relying_cost=sum("invest_cost" in self.params.get(e, ()) for e, _, _ in relying),
+                      relying_cost=sum(bool(self.params.get(e, set()) & set(_COSTS)) for e, _, _ in relying),
                       relying_cap=sum(c for _, _, c in relying), relying_names=tuple((n, c) for _, n, c in relying))
         evidence = f"the method parameter default reads {current}; FlexTool's default is {FLEXTOOL_DEFAULT}"
         if ldr.changed_by_hand(commit, self.commits):
@@ -340,6 +343,8 @@ class _Reader:
         a, r = self.a, self.a.r
         if _ref(payload) != r.id:
             return None
+        # A value data version 85 copied from a node to its storage: judged by when it was set on the node.
+        commit = self.origins.get((entity, param, alt), (None, commit))[1]
         before = vr._older(commit, self.overwrite)
         if a.state == vr.RENAMED_BACK:
             if before or commit is None or commit >= a.h:

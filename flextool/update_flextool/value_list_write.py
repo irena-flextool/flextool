@@ -113,7 +113,7 @@ def previous_repair(a: vr.Analysis, suspects) -> Previous:
                   f"repaired on {rec.date} ({rec.value['set']} set, {rec.value['kept']} kept)")
     with contextlib.closing(_connect_ro(a.path)) as con:
         rec_b = ldr.parse_part_b_record(con)
-        same = rec_b is not None and rec_b.empty == ldr.empty_hash(ldr.empty_shipped_defaults(con))
+        same = ldr.record_covers(rec_b, ldr.empty_shipped_defaults(con))
     part_b = (f"defaults restored on {rec_b.date} ({rec_b.set} set, {rec_b.kept} kept)"
               if same and a.version == FLEXTOOL_DB_VERSION else "")
     left, kept = [], []

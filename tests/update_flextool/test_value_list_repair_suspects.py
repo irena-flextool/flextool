@@ -195,3 +195,56 @@ def test_no_suspects_without_a_hit(tmp_path, schema_db_url) -> None:
     case = make_hit(tmp_path, schema_db_url, overwrite=False, after=[("unit", "U2", "base", "cumulative_limits")])
     a, found = _suspects(case.path, tmp_path)
     assert (a.state, found) == (vr.NOT_HIT, ())
+
+
+def test_a_node_value_copied_to_its_storage_keeps_its_evidence(tmp_path, v84_schema_db_url) -> None:
+    """A hit at data version 84 whose storage node ``bat`` and unit ``u1`` have ``invest_method`` not_allowed
+    written before the session (they reference R): both certain, set:not_allowed.  The upgrade to 85 copies bat's
+    value to the storage bat with the copy's commit and a new row id; the evidence is still the node row's: certain,
+    and an archive taken before the session matches the node row by its id and commit."""
+    import contextlib
+    import io
+    import shutil
+
+    from flextool.update_flextool.db_migration import migrate_database
+    from tests.update_flextool._value_list_cases import write_items
+
+    schema = tmp_path / "v84.sqlite"
+    shutil.copy2(v84_schema_db_url.removeprefix("sqlite:///"), schema)
+    write_items(schema, [("node", "bat", "node_type", "base", "storage")])
+    archive = tmp_path / "old.sqlite"
+    case = make_hit(tmp_path, schema, archive=archive,
+                    before=[("node", "bat", "base", "not_allowed"), ("unit", "u1", "base", "not_allowed")])
+    _, found = _suspects(case.path, tmp_path / "at84")
+    certain = {(s.cls, s.entity, s.label, s.suggestion) for s in found if s.kind == vs.VALUE}
+    assert certain == {("node", "bat", vs.CERTAIN, "set:not_allowed"), ("unit", "u1", vs.CERTAIN, "set:not_allowed")}
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(f"sqlite:///{case.path}")
+    _, found = _suspects(case.path, tmp_path / "at85")
+    certain = {(s.cls, s.entity, s.label, s.suggestion) for s in found if s.kind == vs.VALUE}
+    assert certain == {("storage", "bat", vs.CERTAIN, "set:not_allowed"),
+                       ("unit", "u1", vs.CERTAIN, "set:not_allowed")}
+    from flextool.update_flextool import value_list_archive as va
+
+    folder = tmp_path / "archived"
+    folder.mkdir()
+    a = vr.analyse(vr.snapshot(case.path, folder))
+    ar = va.read_archive(archive, a)
+    matched = {(s.cls, s.entity): (s.label, s.archive_note) for s in va.apply_archive(a, vs.suspects(a), ar)
+               if s.kind == vs.VALUE}
+    assert (ar.status, ar.same_lineage) == (va.ACCEPTED, True)
+    assert matched[("storage", "bat")] == matched[("unit", "u1")] == (
+        vs.CERTAIN_ARCHIVE, "your old copy has this row with the same commit: it was not_allowed")
+
+
+def test_a_storage_investment_cost_counts_as_invest_cost(tmp_path, schema_db_url) -> None:
+    """A storage's investment cost is ``invest_cost_energy``: its value suspect has an investment cost in its
+    context, as a unit with ``invest_cost``; a storage without one has none."""
+    from tests.update_flextool._value_list_cases import write_items
+
+    case = make_hit(tmp_path, schema_db_url, before=[("storage", "bat", "base", "not_allowed"),
+                                                     ("storage", "free", "base", "not_allowed")])
+    write_items(case.path, [("storage", "bat", "invest_cost_energy", "base", 300.0)])
+    _, found = _suspects(case.path, tmp_path)
+    cost = {s.entity: s.context.invest_cost for s in found if s.kind == vs.VALUE}
+    assert cost == {"bat": True, "free": False}
