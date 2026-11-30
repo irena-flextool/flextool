@@ -48,8 +48,9 @@ def _data(free_start: bool) -> dict:
     data = lps._patch_rsd_storage_reserve(json.loads(FIXTURE.read_text(encoding="utf-8")))
     if free_start:
         free = ("storage_start_end_method", "storage_solve_horizon_method")
-        data["parameter_values"] = [r for r in data["parameter_values"]
-                                    if not (r[:2] == ["node", "hydro_reservoir"] and r[2] in free)]
+        kept = [r for r in data["parameter_values"] if not (r[:2] == ["storage", "hydro_reservoir"] and r[2] in free)]
+        assert len(data["parameter_values"]) - len(kept) == len(free)  # the patch's two storage rows are gone
+        data["parameter_values"] = kept
     return data
 
 

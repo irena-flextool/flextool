@@ -8,6 +8,11 @@ time values (rank 3) are read from the solve's emit fold, not by the shape
 resolver, so ``3d_map`` belongs to a parameter iff it is in
 ``STOCHASTIC_TIME_PARAMS`` or has a 3-D facet shape.
 
+The engine lists are in the engine's vocabulary: a ``storage`` parameter is read as the node parameter the storage
+view writes (``_storage_view.NODE_PARAMETERS``).  So a registry ``node`` key without a node definition is checked
+against the schema types of the ``storage`` parameter the view turns into it (a node key that is neither stays an
+error), and a ``storage`` key is stochastic-time iff its node key is.
+
 Every definition must also carry a type list.
 """
 from __future__ import annotations
@@ -24,6 +29,7 @@ from flextool.engine.input._param_shapes import (
     Shape,
     shape_rank,
 )
+from flextool.engine.input._storage_view import NODE_PARAMETERS
 
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
@@ -48,15 +54,33 @@ def _schema_types() -> tuple[dict[tuple[str, str], set[str]], set[tuple[str, str
 
 
 SCHEMA_TYPES, DEFINITIONS = _schema_types()
+#: ``{node parameter: the storage parameter the storage view writes it from}``.
+_STORAGE_OF_NODE = {n_name: s_name for s_name, n_name in NODE_PARAMETERS.items()}
+
+
+def _schema_key(key: tuple[str, str]) -> tuple[str, str]:
+    """The schema definition behind the engine's *key*: a ``node`` key with no node definition that the storage view
+    writes is defined on ``storage``; any other key is its own."""
+    if key[0] == "node" and key not in DEFINITIONS and key[1] in _STORAGE_OF_NODE:
+        return ("storage", _STORAGE_OF_NODE[key[1]])
+    return key
+
+
+def _engine_key(key: tuple[str, str]) -> tuple[str, str]:
+    """The key the engine reads *key* under: a ``storage`` parameter as the node parameter the storage view writes."""
+    if key[0] == "storage" and key[1] in NODE_PARAMETERS:
+        return ("node", NODE_PARAMETERS[key[1]])
+    return key
 
 
 @pytest.mark.parametrize("key", sorted(PARAM_ALLOWED_SHAPES), ids=lambda k: f"{k[0]}.{k[1]}")
 def test_schema_types_match_engine_shapes(key: tuple[str, str]) -> None:
-    assert key in DEFINITIONS, f"{key[0]}.{key[1]} is read by the engine but has no schema definition"
+    schema_key = _schema_key(key)
+    assert schema_key in DEFINITIONS, f"{key[0]}.{key[1]} is read by the engine but has no schema definition"
     expected = {_type_name(s) for s in PARAM_ALLOWED_SHAPES[key]}
-    if key in STOCHASTIC_TIME_PARAMS:
+    if _engine_key(key) in STOCHASTIC_TIME_PARAMS:
         expected.add("3d_map")
-    assert SCHEMA_TYPES.get(key, set()) == expected
+    assert SCHEMA_TYPES.get(schema_key, set()) == expected
 
 
 def test_every_definition_has_a_type_list() -> None:
