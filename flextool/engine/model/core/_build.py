@@ -11,6 +11,7 @@ from flextool.engine.model import _period_rows
 from flextool.engine.model import _reserve
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
+from flextool.engine.model import _storage_ties
 from flextool.engine.model import _unit_floors
 from flextool.engine.preprocess._step_relations import check_step_relations
 from flextool.engine.solve import _objective_options
@@ -135,6 +136,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_retired_existing,
         _retire_built.add_constraints,
         _extend.add_constraints,
+        _storage_ties.add_constraints,
         _eq_conversion,
         _eq_conversion_piecewise,
         _eq_min_input_share,

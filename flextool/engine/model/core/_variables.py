@@ -65,12 +65,18 @@ def _declare_variables(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # vq_state_up[n,d,t], vq_state_down[n,d,t] ≥ 0
     #   ∀ n ∈ nodeBalance ∪ nodeBalancePeriod, (d,t) ∈ dt
+    #   (vq_state_up: n ∉ nodeBalance_penalty_up_off; vq_state_down: n ∉ nodeBalance_penalty_down_off)
     # Balance slack in MW (shortfall / surplus); enters the balance times
     # step_duration and is penalised in the objective.  Nodes with
     # penalty_method = off have none, so their balance is a hard equality.
+    # The internal state node of a built-in storage has one only on the side
+    # its inflow needs (penalty_method up_only / down_only).
     slack_idx = _balance_slack_index(b)
-    b.vq_state_up = m.add_var("vq_state_up", ("n", "d", "t"), slack_idx, lower=0.0)
-    b.vq_state_down = m.add_var("vq_state_down", ("n", "d", "t"), slack_idx, lower=0.0)
+    b.vq_state_up = m.add_var("vq_state_up", ("n", "d", "t"),
+                              _without_nodes(slack_idx, getattr(d, "nodeBalance_penalty_up_off", None)), lower=0.0)
+    b.vq_state_down = m.add_var("vq_state_down", ("n", "d", "t"),
+                                _without_nodes(slack_idx, getattr(d, "nodeBalance_penalty_down_off", None)),
+                                lower=0.0)
 
     # ─── VAR. ─── v_state ────────────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -163,14 +169,17 @@ def _balance_slack_index(b: _Build) -> pl.DataFrame:
                 period_dt = period_dt.with_columns(
                     pl.col(col).cast(ref_schema[col], strict=False))
         idx = pl.concat([b.nodeBalance_dt, period_dt]).unique()
-    penalty_off = getattr(d, "nodeBalance_penalty_off", None)
-    if _has_rows(penalty_off):
-        off_n = penalty_off.select("n")
-        if off_n.schema["n"] != idx.schema["n"]:
-            off_n = off_n.with_columns(
-                pl.col("n").cast(idx.schema["n"], strict=False))
-        idx = idx.join(off_n, on="n", how="anti")
-    return idx
+    return _without_nodes(idx, getattr(d, "nodeBalance_penalty_off", None))
+
+
+def _without_nodes(idx: pl.DataFrame, nodes: pl.DataFrame | None) -> pl.DataFrame:
+    """*idx* without the rows of the nodes in *nodes* (a set ``(n,)``; None or empty: *idx* itself)."""
+    if not _has_rows(nodes):
+        return idx
+    off_n = nodes.select("n")
+    if off_n.schema["n"] != idx.schema["n"]:
+        off_n = off_n.with_columns(pl.col("n").cast(idx.schema["n"], strict=False))
+    return idx.join(off_n, on="n", how="anti")
 
 
 # ---------------------------------------------------------------------------

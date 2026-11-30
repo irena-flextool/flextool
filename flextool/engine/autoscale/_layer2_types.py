@@ -312,6 +312,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "maxFlow_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     "maxFlow_negCap_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     "maxFlow_back_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    # Charge + discharge of a built-in storage with combined_limit share its flow capacity (fine and coarse rows).
+    # flextool/engine/model/core/_flows.py _eq_max_flow
+    "combinedFlowLimit": CstrFamily(QuantityType.DIMENSIONLESS),
+    "combinedFlowLimit_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     # Direction switch of exact connections, flextool/engine/model/_exact.py.  Explicit: the "maxFlow" prefix
     # would otherwise resolve them silently.
     "maxFlow_exact_forward": CstrFamily(QuantityType.DIMENSIONLESS),
@@ -372,6 +376,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/_retire_built.py add_constraints: the units retired so far, a count (RHS 0)
     "divestedBuilt_p": CstrFamily(QuantityType.DIMENSIONLESS),
     "divestedBuilt_n": CstrFamily(QuantityType.DIMENSIONLESS),
+    # Energy and flow of a built-in storage invested / retired / extended together: equal counts.
+    # flextool/engine/model/_storage_ties.py
+    "storageInvestTie": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storageDivestTie": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storageDivestBuiltTie": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storageExtendTie": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_extend.py add_constraints: a cohort extends at most what it has in service at its end
     # of life (MW / MWh); the extended units in service, a count (RHS 0)
     "maxExtend_cohort_p": CstrFamily(QuantityType.POWER),

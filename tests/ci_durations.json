@@ -483,6 +483,7 @@
  "tests/model/test_online_without_min_load.py": 389.0,
  "tests/model/test_other_operational_cost_shapes.py": 162.1,
  "tests/model/test_rolling_period_maps.py": 308.6,
+ "tests/model/test_round_trip_storage.py": 240.0,
  "tests/model/test_stochastic_time_params.py": 237.1,
  "tests/model/test_storage_divest_history.py": 14.4,
  "tests/perturbation/test_perturb_co2_price_scales_co2_term_cascade.py": 4.6,

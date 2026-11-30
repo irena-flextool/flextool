@@ -2215,6 +2215,18 @@ def _varcost_side(param: "Param | None", keys: tuple[str, ...], pss: pl.DataFram
     return df.join(dt, on=["d", "t"], how="semi")
 
 
+def _paying_arcs(rows: pl.DataFrame, sinks: pl.DataFrame) -> pl.DataFrame:
+    """*rows* (``[p, source, sink, ...]``) without the arcs of a connection of *sinks* (``connection_cost_sink``,
+    text ``[p, n]``) whose sink is not one of that connection's paying nodes: a built-in storage pays its
+    ``other_operational_cost`` only on the directions its ``other_operational_cost_method`` names."""
+    text = rows.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("sink").cast(pl.Utf8).alias("__k"))
+    listed = text.join(sinks.select(pl.col("p").cast(pl.Utf8).alias("__p")).unique(), on="__p", how="semi")
+    paying = listed.join(sinks.select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("n").cast(pl.Utf8).alias("__k")),
+                         on=["__p", "__k"], how="semi")
+    others = text.join(sinks.select(pl.col("p").cast(pl.Utf8).alias("__p")).unique(), on="__p", how="anti")
+    return pl.concat([others, paying]).drop("__p", "__k")
+
+
 def drop_one_variable_connection_cost(flex_data: object) -> list[str]:
     """Drop ``p_pdt_varCost_process`` (``connection.other_operational_cost``) of the one-variable connections.
 
@@ -2247,7 +2259,8 @@ def apply_varcost_params(flex_data: object) -> list[str]:
 
         pssdt_varCost_eff_unit_source = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, src[p,s,d,t] exists}
         pssdt_varCost_eff_unit_sink   = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, snk[p,k,d,t] exists}
-        pssdt_varCost_eff_connection  = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, proc[p,d,t] exists}
+        pssdt_varCost_eff_connection  = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, proc[p,d,t] exists,
+                                         p ∉ connection_cost_sink or (p,k) ∈ connection_cost_sink}
         p_pssdt_varCost[p,s,k,d,t]    = src[p,s,d,t] + snk[p,k,d,t] + proc[p,d,t]     (a missing side adds 0)
                                         ∀ (p,s,k) ∈ process_source_sink; rows with value ≠ 0
         pssdt_varCost_noEff           = {(p,s,k,d,t) ∈ keys(p_pssdt_varCost) : (p,s,k) ∈ process_source_sink_noEff}
@@ -2294,8 +2307,13 @@ def apply_varcost_params(flex_data: object) -> list[str]:
                                        for c in mismatched)
         return frame
 
+    sinks = getattr(flex_data, "connection_cost_sink", None)
+
     def _on(base: pl.DataFrame, part: pl.DataFrame, on: tuple[str, ...]) -> pl.DataFrame:
-        return base.join(part, on=list(on), how="inner").select(*_PSSDT_KEYS, "value")
+        rows = base.join(part, on=list(on), how="inner").select(*_PSSDT_KEYS, "value")
+        if on == ("p",) and sinks is not None and sinks.height > 0:
+            rows = _paying_arcs(rows, sinks)
+        return rows
 
     eff = _keys(getattr(flex_data, "process_source_sink_eff", None))
     summed_parts: list[pl.DataFrame] = []

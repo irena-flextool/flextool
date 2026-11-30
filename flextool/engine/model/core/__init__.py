@@ -50,6 +50,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       nodeBalancePeriod_eq; node_balance_fix_quantity_eq_lower; node_storage_usage_fix_le;
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
   Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
+                      combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
                       dc_reference_angle_eq, dc_flow_eq [_dc_power_flow]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,
                       conversion_piecewise, minInputShare and profile_flow_* — are written once per coarse step as
@@ -62,7 +63,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       ramp_{sink,source}_{up,down}_constraint; ramp_change_eq (ramp cost)
   Investment          max{Invest,Divest}_var_bound[_n], _entity_period_{p,n}, _entity_total[_path][_n];
                       maxRetired_existing_{p,n}; divestedBuilt_{p,n}, maxDivest_cohort_{p,n} [_retire_built];
-                      extendedCapacity_{p,n}, maxExtend_cohort_{p,n} [_extend]
+                      extendedCapacity_{p,n}, maxExtend_cohort_{p,n} [_extend];
+                      storage{Invest,Divest,DivestBuilt,Extend}Tie (built-in storages) [_storage_ties]
   Conversion          conversion_indirect (delayed inputs from [_delay]); conversion_piecewise (part-load curves of
                       piecewise_linear units); minInputShare
   Emissions & user    co2_max_period, co2_max_total; process_constraint_{equal,less_than,greater_than}[_period]

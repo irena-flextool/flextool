@@ -338,7 +338,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         block_layout = BlockLayout.load_from_solve_data(sd, provider=provider)
 
         dt, step_dur, tsw, infl, psh = _load_time(sd, provider=provider)
-        nb, nbp, nb_dt, inflow, pen_up, pen_dn, penalty_off = _load_node(sd, dt, provider=provider)
+        nb, nbp, nb_dt, inflow, pen_up, pen_dn, penalty_off, penalty_up_off, penalty_down_off = _load_node(sd, dt, provider=provider)
         _load_mem("load_node_end", "load_flextool: time + node loaded")
 
         proc = _load_process_topology(inp, sd, dt,
@@ -557,6 +557,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             nodeBalance = nb,
             nodeBalancePeriod = nbp,
             nodeBalance_penalty_off = penalty_off,
+            nodeBalance_penalty_up_off = penalty_up_off,
+            nodeBalance_penalty_down_off = penalty_down_off,
             nodeBalance_dt = nb_dt,
             p_inflow = inflow,
             p_inflow_unmargined = _load_inflow_unmargined(sd, provider=provider),

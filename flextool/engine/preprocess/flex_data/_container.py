@@ -88,6 +88,10 @@ class FlexData:
     # balance is a hard equality.  ``None`` (default) or empty means every
     # balance node keeps its slack (byte-identical legacy behaviour).
     nodeBalance_penalty_off: pl.DataFrame | None = None  # set: (n,)
+    # One-sided slack (penalty_method up_only / down_only, written by the storage view for the internal state node
+    # of a built-in storage): the nodes without an upward (``_up_off``) or a downward (``_down_off``) slack.
+    nodeBalance_penalty_up_off: pl.DataFrame | None = None    # set: (n,)
+    nodeBalance_penalty_down_off: pl.DataFrame | None = None  # set: (n,)
 
     # Model-wide small-coefficient cutoff (``model.small_number_threshold``).
     # Any LP constraint-matrix coefficient or RHS term with
@@ -492,6 +496,12 @@ class FlexData:
     # connection tables).  Text columns.
     storage_state_node: pl.DataFrame | None = None       # (storage, n)
     storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
+    # The built-in storages' internal connection p and state node n invested and retired together, their
+    # combined_limit connections and the arcs that pay a connection's variable cost (model/_storage_ties.py,
+    # params/_direct.apply_varcost_params).  Text columns.
+    storage_tie: pl.DataFrame | None = None             # (p, n)
+    storage_combined_limit: pl.DataFrame | None = None  # (storage, p)
+    connection_cost_sink: pl.DataFrame | None = None    # (p, n)
     storage_bind_within_timeblock: pl.DataFrame | None = None
     storage_bind_forward_only: pl.DataFrame | None = None    # set: (n,)
     storage_bind_within_solve: pl.DataFrame | None = None    # set: (n,)

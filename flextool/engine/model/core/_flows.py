@@ -4,7 +4,7 @@ import polars as pl
 from polar_high import Sum, Where, Param
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _online
-from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _utf8_keys
+from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _utf8_keys, _var_view
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model.core._context import _Build
 
@@ -33,6 +33,19 @@ def _without_no_limit_rows(over: pl.DataFrame, rhs: "Param | None") -> pl.DataFr
             .join(_utf8_keys(inf.lazy().select(keys), keys).select([f"_{k}" for k in keys]).unique(),
                   on=[f"_{k}" for k in keys], how="anti")
             .select(over.columns).collect())
+
+
+def _combined_limit_arcs(b: _Build, over: pl.DataFrame) -> pl.DataFrame | None:
+    """The rows of *over* (maxFlow's) on the charge arcs of the ``combined_limit`` connections of built-in storages
+    (``storage_combined_limit``; the charge arc ends at the storage's state node, in ``nodeState``); None without."""
+    combined = getattr(b.d, "storage_combined_limit", None)
+    state = getattr(b.d, "nodeState", None)
+    if not _has_rows(combined) or not _has_rows(state) or over.height == 0:
+        return None
+    names = set(combined["p"].cast(pl.Utf8).to_list())
+    states = set(state["n"].cast(pl.Utf8).to_list())
+    rows = over.filter(pl.col("p").cast(pl.Utf8).is_in(list(names)) & pl.col("sink").cast(pl.Utf8).is_in(list(states)))
+    return rows if rows.height > 0 else None
 
 
 def _eq_max_flow(b: _Build) -> None:
@@ -96,6 +109,30 @@ def _eq_max_flow(b: _Build) -> None:
             over      = over,
             sense     = "<=",
             lhs_terms = lhs,
+            rhs_terms = {"upper": b.flow_upper_rhs},
+        )
+
+    # ─── EQ. ─── combinedFlowLimit ───────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_flow[p,s,k,d,t] + v_flow[p,k,s,d,t]
+    #   − M·invested[p,d] + M·retired[p,d]  ≤  M · existing_count[p,d]
+    #   ∀ (p,s,k,d,t) ∈ pss_dt, p ∈ storage_combined_limit, k the storage's state node (the charge arc)
+    #   M, invested, retired, existing_count as in maxFlow
+    # A built-in storage with charge_discharge_method combined_limit: charge (measured into the storage) plus
+    # discharge (measured at the node) share the flow capacity, so the storage cannot charge and discharge at once
+    # at full power to burn energy through its losses.  The arcs' own maxFlow rows stay (implied).
+    combined = _combined_limit_arcs(b, over)
+    if combined is not None:
+        reverse = _var_view(b.v_flow, "__reverse", {"source": "sink", "sink": "source"})
+        lhs_c: dict = {"flow": b.v_flow, "flow_reverse": reverse}
+        for key in ("divest", "invest_neg"):
+            if key in lhs:
+                lhs_c[key] = lhs[key]
+        _coarse_flows.add_cstr(
+            b, "combinedFlowLimit",
+            over      = combined,
+            sense     = "<=",
+            lhs_terms = lhs_c,
             rhs_terms = {"upper": b.flow_upper_rhs},
         )
 

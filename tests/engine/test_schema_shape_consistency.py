@@ -29,7 +29,7 @@ from flextool.engine.input._param_shapes import (
     Shape,
     shape_rank,
 )
-from flextool.engine.input._storage_view import NODE_PARAMETERS
+from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
 
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
@@ -67,9 +67,12 @@ def _schema_key(key: tuple[str, str]) -> tuple[str, str]:
 
 
 def _engine_key(key: tuple[str, str]) -> tuple[str, str]:
-    """The key the engine reads *key* under: a ``storage`` parameter as the node parameter the storage view writes."""
+    """The key the engine reads *key* under: a ``storage`` parameter as the node parameter the storage view writes,
+    a built-in storage's own parameter as the connection or node parameter it becomes."""
     if key[0] == "storage" and key[1] in NODE_PARAMETERS:
         return ("node", NODE_PARAMETERS[key[1]])
+    if key[0] == "storage" and key[1] in BUILT_IN_ENGINE_PARAMETERS:
+        return BUILT_IN_ENGINE_PARAMETERS[key[1]]
     return key
 
 

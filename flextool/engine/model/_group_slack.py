@@ -645,7 +645,8 @@ def capacity_margin_storage_slack_nodes(d) -> pl.DataFrame | None:
     if not parts:
         return None
     balance = _names(getattr(d, "nodeBalance", None), "n")
-    off = _names(getattr(d, "nodeBalance_penalty_off", None), "n")
+    off = (_names(getattr(d, "nodeBalance_penalty_off", None), "n")
+           + _names(getattr(d, "nodeBalance_penalty_up_off", None), "n"))
     out = (pl.concat(parts).unique()
            .filter(pl.col("n").is_in(balance) & ~pl.col("n").is_in(off))
            .sort("g", "n"))

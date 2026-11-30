@@ -84,16 +84,35 @@ class StorageViewMapping:
         methods = {name: str(method_default) for name in storages if method_default is not None}
         methods.update({pv["entity_byname"][0]: str(pv["parsed_value"])
                         for pv in values("storage", "storage_method")})
+        explicit = {name: {pv["entity_byname"][0]: pv["parsed_value"] for pv in values("storage", name)}
+                    for cls, name in defs if cls == "storage"}
+        user_names = {e["name"] for cls in ("node", "unit", "connection") for e in db.find_entities(
+            entity_class_name=cls)}
         view = build_storage_view(
             storages=storages,
             links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="storage__node")],
             methods=methods, node_types=node_types,
-            unit_sizes={pv["entity_byname"][0]: pv["parsed_value"] for pv in values("storage", "unit_size_energy")},
+            unit_sizes=explicit.get("unit_size_energy", {}),
             label_paths={name: {pv["entity_byname"][0]: tuple(SpineDbReader._index_name_path(pv["parsed_value"]))
                                 for pv in values("storage", name)}
                          for cls, name in defs if cls == "storage"},
-            warn=True)
-        node_of = view.node_of
+            values=explicit, defaults={name: default("storage", name) for cls, name in defs if cls == "storage"},
+            entity_names=user_names, warn=True)
+        # The internal entities of the built-in storages, with their own values.
+        node_ids = {name: item["id"] for name, item in node_items.items()}
+        for part in view.built_in.values():
+            node_ids[part.state] = ("storage_view", "node", part.state)
+            for cls, byname in (("node", (part.state,)), ("connection", (part.flow,)),
+                                ("connection__node__node", part.elements)):
+                self._entities.append(_Item(id=("storage_view", cls, byname), name="__".join(byname),
+                                            entity_class_name=cls, entity_byname=byname, element_name_list=byname
+                                            if len(byname) > 1 else ()))
+            for name, value in part.connection_values.items():
+                self._values.append(self._new_value(defs, "connection", (part.flow,), name, value,
+                                                    ("storage_view", "connection", (part.flow,))))
+            for name, value in part.node_values.items():
+                self._values.append(self._new_value(defs, "node", (part.state,), name, value, node_ids[part.state]))
+        node_of = view.state_node_of()
         # The storage parameters, on the node.
         for s_name, n_name in NODE_PARAMETERS.items():
             spdef = defs.get(("storage", s_name))
@@ -112,7 +131,7 @@ class StorageViewMapping:
                 node = node_of.get(pv["entity_byname"][0])
                 if node is None:
                     continue
-                self._values.append(self._value("node", (node,), n_name, pv, node_items[node]["id"]))
+                self._values.append(self._value("node", (node,), n_name, pv, node_ids[node]))
         # node_type storage on the storages' nodes.
         if ("node", "node_type") in defs:
             alternatives = {pv["entity_byname"][0]: pv["alternative_name"] for pv in values("node", "node_type")}
@@ -121,7 +140,7 @@ class StorageViewMapping:
                 self._replaced.add(("node", (node,), "node_type"))
                 self._values.append(_Item(
                     entity_class_name="node", entity_byname=(node,), entity_name=node,
-                    entity_id=node_items[node]["id"], parameter_definition_name="node_type",
+                    entity_id=node_ids[node], parameter_definition_name="node_type",
                     parameter_definition_id=defs[("node", "node_type")]["id"],
                     alternative_name=alternatives.get(node), value=raw, type=typ, parsed_value="storage",
                     id=("storage_view", "node_type", node)))
@@ -152,6 +171,21 @@ class StorageViewMapping:
                     if byname is not None:
                         self._values.append(self._value(dst, byname, name, pv, ("storage_view", dst, byname)))
         return view
+
+    def _new_value(self, defs: dict, cls: str, byname: tuple, name: str, parsed, entity_id) -> _Item:
+        """A projected value item of a value the view computed (*parsed*), in the scenario's alternative."""
+        if (cls, name) in defs:
+            pdef_id = defs[(cls, name)]["id"]
+        elif cls == "node" and name in NODE_PARAMETERS.values():
+            pdef_id = ("storage_view", "node", name)  # a definition the view projects (below)
+        else:
+            raise KeyError(f"the storage view writes {cls}.{name}, which the database does not define")
+        raw, typ = to_database(parsed)
+        return _Item(entity_class_name=cls, entity_byname=byname, entity_name="__".join(byname),
+                     entity_id=entity_id, parameter_definition_name=name,
+                     parameter_definition_id=pdef_id,
+                     alternative_name=None, value=raw, type=typ,
+                     parsed_value=parsed, id=("storage_view", cls, byname, name))
 
     @staticmethod
     def _value(cls: str, byname: tuple, name: str, pv, entity_id) -> _Item:

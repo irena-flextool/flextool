@@ -565,13 +565,20 @@ def _storage_shapes() -> "dict[tuple[str, str], set[Shape]]":
     """The ``storage`` parameters (data version 85): each takes the shapes of the node parameter the storage view
     turns it into (``_storage_view.NODE_PARAMETERS``); the unit size is a constant and the existing count a
     constant or a period map (the node's ``existing`` and ``virtual_unitsize`` have no entry: they are read
-    without the registry).  Checked by the storage view (``build_storage_view``) on the storage's values."""
-    from flextool.engine.input._storage_view import NODE_PARAMETERS
+    without the registry); a built-in storage's own parameter takes the shapes of the connection or node parameter
+    it becomes (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``).  Checked by the storage view (``build_storage_view``)
+    on the storage's values."""
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
 
     out = {("storage", s_name): set(PARAM_ALLOWED_SHAPES[("node", n_name)])
            for s_name, n_name in NODE_PARAMETERS.items() if ("node", n_name) in PARAM_ALLOWED_SHAPES}
     out[("storage", "unit_size_energy")] = {Shape.SCALAR}
     out[("storage", "number_of_existing_storages")] = {Shape.SCALAR, Shape.MAP_PERIOD}
+    # The built-in storages' own parameters: the shapes of the connection or node parameter they become.
+    out.update({("storage", name): set(PARAM_ALLOWED_SHAPES[engine])
+                for name, engine in BUILT_IN_ENGINE_PARAMETERS.items() if engine in PARAM_ALLOWED_SHAPES})
+    out[("storage", "unit_size_flow")] = {Shape.SCALAR}
+    out[("storage", "fixed_cost_flow")] = {Shape.SCALAR, Shape.MAP_PERIOD}
     return out
 
 

@@ -49,6 +49,8 @@ _INVEST_NAMES = (
     "non_anticipativity_divest_built_n", "non_anticipativity_divest_built_p",
     "non_anticipativity_divest_n", "non_anticipativity_divest_p",
     "non_anticipativity_invest_n", "non_anticipativity_invest_p",
+    # the energy / flow ties of built-in storages (model/_storage_ties.py)
+    "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",
     # rows of invest and capacity terms only (core._user_constraints._eq_user_constraints)
     "process_constraint_equal_period", "process_constraint_less_than_period",
     "process_constraint_greater_than_period",
@@ -73,7 +75,7 @@ PERIOD_ROW_KINDS: dict[str, str] = {
 # name fails the pins (tests/engine/realization_roll/test_period_row_registry.py, registry_gaps) until it is added
 # here or to PERIOD_ROW_KINDS.
 REVIEWED_STEP_LEVEL = frozenset({
-    "capacityMargin", "capacityMargin_coarse", "co2_max_total", "co2_max_total_path", "connection_reserve_down",
+    "capacityMargin", "capacityMargin_coarse", "co2_max_total", "combinedFlowLimit", "combinedFlowLimit_coarse", "co2_max_total_path", "connection_reserve_down",
     "connection_reserve_down_coarse", "connection_reserve_down_exact", "connection_reserve_down_exact_coarse",
     "connection_reserve_down_online_integer", "connection_reserve_down_online_integer_coarse",
     "connection_reserve_down_online_linear", "connection_reserve_down_online_linear_coarse", "connection_reserve_up",

@@ -371,6 +371,22 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "missing, or its node is not active in the scenario). The storage is not in the model.\n\n"
        "**How to fix:** link the storage to its balance node with `storage__node`, or make the storage inactive "
        "where its node is."),
+    _w("W-0314", "storage energy and flow capacity: {how}",
+       "How a built-in storage invests", _NODES,
+       "A built-in storage (`round_trip`) that may invest or retire has an energy capacity and a flow capacity. "
+       "They are invested and retired together (one decision, in the ratio of the unit sizes) when `duration` "
+       "is given, or when at most one of `invest_cost_energy` and `invest_cost_flow` is given. With both costs "
+       "and no `duration` they are invested separately, and each can be retired on its own. The investment and "
+       "retirement limits count the energy capacity (MWh).\n\n"
+       "**How to fix:** nothing if that is what you want; otherwise give or remove `duration` or one of the "
+       "invest costs.", severity=NOTE),
+    _w("W-0315", "storage pays other_operational_cost on a flow it does not have",
+       "Operational cost on a missing direction", _NODES,
+       "A built-in storage has `other_operational_cost`, but `other_operational_cost_method` puts it only on a "
+       "direction its `charge_discharge_method` (`charge_only` or `discharge_only`) leaves out, so the cost is "
+       "never paid.\n\n"
+       "**How to fix:** set `other_operational_cost_method` to the direction the storage has, or remove the "
+       "cost."),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
     _w("W-0400", "price ladder of the commodity cannot be read; skipped",

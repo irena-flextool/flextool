@@ -1390,6 +1390,36 @@ def storage_internal_entity(source: "InputSource") -> pl.DataFrame:
     return _storage_pairs(source, "storage__internal_entity", "entity", "e")
 
 
+def storage_tie(source: "InputSource") -> pl.DataFrame:
+    """The internal connection and state node of each built-in storage whose energy and flow capacities are invested
+    and retired together (the storage view's ``storage__tie``; ``model/_storage_ties.py``).  Schema: ``[p, n]``."""
+    return _internal_pairs(source, "storage__tie", ("connection", "p"), ("node", "n"))
+
+
+def storage_combined_limit(source: "InputSource") -> pl.DataFrame:
+    """The internal connection of each built-in storage with ``charge_discharge_method`` ``combined_limit`` (the
+    storage view's ``storage__combined_limit``; ``model/_storage_ties.py``).  Schema: ``[storage, p]``."""
+    return _internal_pairs(source, "storage__combined_limit", ("storage", "storage"), ("connection", "p"))
+
+
+def connection_cost_sink(source: "InputSource") -> pl.DataFrame:
+    """``(p, n)``: the arcs of connection p into node n pay its ``other_operational_cost``; a connection without a
+    row pays it on every arc (the storage view's ``connection__cost_sink``; ``params/_direct.apply_varcost_params``).
+    Schema: ``[p, n]``."""
+    return _internal_pairs(source, "connection__cost_sink", ("connection", "p"), ("node", "n"))
+
+
+def _internal_pairs(source: "InputSource", cls: str, first: tuple[str, str], second: tuple[str, str]) -> pl.DataFrame:
+    """``[a, b]`` (text) of the two-dimensional internal class *cls*: its dimensions ``(dimension, column)``."""
+    df = _try_entities(source, cls)
+    if df is None:
+        return _empty({first[1]: pl.Utf8, second[1]: pl.Utf8})
+    return (df.lazy()
+              .select(pl.col(first[0]).cast(pl.Utf8).alias(first[1]), pl.col(second[0]).cast(pl.Utf8).alias(second[1]))
+              .sort(first[1], second[1])
+              .collect())
+
+
 def _storage_pairs(source: "InputSource", cls: str, dim: str, axis: str) -> pl.DataFrame:
     """``[storage, <axis>]`` of the two-dimensional class *cls* (its second dimension *dim*), as text."""
     df = _try_entities(source, cls)
@@ -2079,6 +2109,9 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "nodeState": nodeState,
     "storage_state_node": storage_state_node,
     "storage_internal_entity": storage_internal_entity,
+    "storage_tie": storage_tie,
+    "storage_combined_limit": storage_combined_limit,
+    "connection_cost_sink": connection_cost_sink,
     "process_unit": process_unit,
     "process_min_load_eff": process_min_load_eff,
     "process_online": process_online,
@@ -2172,7 +2205,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 # Set projections whose empty result means "no member" (field set to None), not "keep the seed".
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # Complete reads of the storage view's classes (outputs only): no row means no storage.
-    "storage_state_node", "storage_internal_entity",
+    "storage_state_node", "storage_internal_entity", "storage_tie", "storage_combined_limit", "connection_cost_sink",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",
     "process_sink_nonSync",
