@@ -154,3 +154,48 @@ def test_the_shipped_plot_settings_name_no_removed_table() -> None:
         "node_retirement_ed_p": "storage_retirement_ed_p",
         "dual_invest_effective_node_d_e": "dual_invest_effective_storage_d_e",
     }
+
+
+def _user_plots_file(tmp_path):
+    """The user's plot settings of :func:`_user_plots` as a file (the node state plot with a comparison rule)."""
+    plots = _user_plots()
+    plots["My storage state"]["node_state_dt_e"]["default"]["scenario_rule"] = "l"
+    path = tmp_path / "my_plots.yaml"
+    path.write_text(yaml.safe_dump({"plots": plots}), encoding="utf-8")
+    return path
+
+
+def test_the_result_viewer_reads_its_plot_settings_through_the_w0407_check(records, tmp_path) -> None:
+    """The viewer's config loader (single and comparison modes share it) passes the user's file through
+    flatten_new_format: loading any of its plots gives the W-0407 of the removed table."""
+    from types import SimpleNamespace
+
+    from flextool.gui.result_viewer import ResultViewer
+
+    viewer = SimpleNamespace(_yaml_cache={})
+    config = ResultViewer._load_plot_config_from(viewer, _user_plots_file(tmp_path), "unit_capacity_ed_p", "default")
+    assert config is not None and config.plot_name == "Unit capacity"
+    lines = [m for m in records() if "W-0407" in m]
+    assert len(lines) == 1 and "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]
+
+
+def test_the_scenario_comparison_reads_its_plot_settings_through_the_w0407_check(records, tmp_path) -> None:
+    """The comparison run (the CLI and GUI comparison path) flattens the user's file with the W-0407 check."""
+    from flextool.lean_parquet import write_lean_parquet
+    from flextool.scenario_comparison.db_reader import build_scenario_folders_from_dir
+    from flextool.scenario_comparison.orchestrator import run
+
+    base = tmp_path / "output_parquet"
+    for scenario, coal in (("A", 100.0), ("B", 120.0)):
+        (base / scenario).mkdir(parents=True)
+        capacity = pd.DataFrame([[coal]], index=pd.Index(["p2020"], name="period"),
+                                columns=pd.Index(["coal"], name="unit"))
+        write_lean_parquet(pd.concat({scenario: capacity}, axis=1, names=["scenario"]),
+                           base / scenario / "unit_capacity_ed_p.parquet")
+    folders = build_scenario_folders_from_dir(base, ["A", "B"])
+    run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"),
+        output_config_path=str(_user_plots_file(tmp_path)), active_configs=["default"], plot_rows=[0, 167],
+        write_to_xlsx=False, write_dispatch_xlsx=False, write_to_ods=False, show_plots=False,
+        dispatch_plots=False, scenario_folders=folders)
+    lines = [m for m in records() if "W-0407" in m]
+    assert len(lines) == 1 and "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]

@@ -216,12 +216,12 @@ from the start of the run with the solve's own factors over the solve's own peri
 
 ## Cost by entity
 
-The system [Costs](#costs) above are also broken down **per entity at the period level**, so you can see which unit, connection or node drives each cost category. Six result tables are produced — one for each entity type (`unit`, `connection`, `node`) in each of two flavours:
+The system [Costs](#costs) above are also broken down **per entity at the period level**, so you can see which unit, connection or node drives each cost category. Eight result tables are produced — one for each entity type (`unit`, `connection`, `node`, `storage`) in each of two flavours:
 
 - *annualized* — M[CUR/a], scaled to a full year of operation (the same basis as `cost_annualized`)
 - *discounted* — M[CUR], net present value over the horizon (the same basis as `cost_discounted_total`)
 
-Each table is indexed by `(period, entity)` — the entity level is named after its type (`unit`, `connection` or `node`) — and carries one column per cost `category`:
+Each table is indexed by `(period, entity)` — the entity level is named after its type (`unit`, `connection`, `node` or `storage`) — and carries one column per cost `category`:
 
 - `unit` entity `cost_annualized` / `cost_discounted` parameters — per-unit cost break-down
 - `connection` entity `cost_annualized` / `cost_discounted` parameters — per-connection cost break-down
@@ -287,10 +287,13 @@ These are period-level tables only — there are no per-timestep per-entity cost
 Storage results are keyed by the storage's name (a storage on a node of another name reports under its own name;
 a migrated database names each storage as its node). The node tables keep the node's balance: its flows, self
 discharge, prices and slacks. In the result viewer the storage plots (state, capacity and marginal investment
-value) are in the **Storages** group, after Nodes, and *Cost by storage* is in Costs; their colours are the
-`entities: storage:` section of the project's `plot_settings.yaml`. Plot settings of your own that still name an
-old node table (`node_state_dt_e`, `node_capacity_ed_p`, …) give warning W-0407, which names the new table; that
-plot is skipped and the others are drawn.
+value) are in the **Storages** group, after Nodes, and *Cost by storage* is in Costs. *Storage state* and *Storage
+marginal investment value* take their colours from the `entities: storage:` section of the project's
+`plot_settings.yaml`; *Storage capacity* and *Cost by storage* are coloured by their categories (`categories:
+capacity:` and `costs:`), as the unit and connection plots are. Plot settings of your own that still name an old
+node table (`node_state_dt_e`, `node_capacity_ed_p`, …) give warning W-0407: this FlexTool no longer writes that
+table, so its results have nothing for that plot; the warning names the table that replaces it. Results written by
+an older FlexTool still have the old table and are plotted from it.
 
 - `storage` entity `state_t` parameter — [MWh] stored energy of the storage at each timestep (`storage_state__dt`; the state of its node times the unit size, in storage MWh, not the scaled LP variable)
 - `storage_usage__dt.csv` (table `storage_usage_dt_e`, not in the results database) — [MWh] net use of each storage with `storage_nested_fix_method` *fix_usage* in each realised step: the flows out of its node minus the flows into it, times the step duration (the quantity an upper-level *fix_usage* caps)

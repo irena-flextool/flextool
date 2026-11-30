@@ -415,13 +415,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "a feature the model does not have), so those plots are skipped.\n\n"
        "**How to fix:** nothing, or remove the plots from the plot settings.",
        severity=NOTE),
-    _w("W-0407", "plot settings name a table removed in 4.8.0, now {table}; not plotted",
+    _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "
        "(`node_state_dt_e` is `storage_state_dt_e`, `node_capacity_ed_p` is `storage_capacity_ed_p`, "
        "`dual_invest_effective_node_d_e` is `dual_invest_effective_storage_d_e`, and so on). Your plot settings "
-       "still name an old table, so that plot is skipped; the other plots are drawn. The plot settings file is "
-       "not changed.\n\n"
+       "still name an old table. This FlexTool no longer writes it, so results of this version have nothing for "
+       "that plot; results written by an older FlexTool still have the table and are plotted from it. The plot "
+       "settings file is not changed.\n\n"
        "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).

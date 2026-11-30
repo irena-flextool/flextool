@@ -164,14 +164,14 @@ class _RecolorViewer(ResultViewer):
 
 
 class _Variant:
-    result_key = "node_state_dt_e"
+    result_key = "storage_state_dt_e"
     sub_config = "default"
-    full_name = "Node state"
+    full_name = "Storage state"
 
 
-def _write_template(path, entities_node):
+def _write_template(path, entities_storage):
     path.write_text(
-        yaml.safe_dump({"entities": {"node": entities_node}}, sort_keys=False)
+        yaml.safe_dump({"entities": {"storage": entities_storage}}, sort_keys=False)
     )
 
 
@@ -195,7 +195,7 @@ def _collect_fill_colors(fig):
 
 
 def _make_project(tmp_path, *, legacy_plan, empty_initial):
-    """Build a project dir with a node-state parquet + a pre-computed disk
+    """Build a project dir with a storage-state parquet + a pre-computed disk
     plan.  ``legacy_plan`` strips the color hints from the saved plan json
     (simulating a pre-stage-3.4 on-disk plan).  ``empty_initial`` leaves the
     project ``plot_settings.yaml`` with no entity colors at compute time."""
@@ -212,15 +212,15 @@ def _make_project(tmp_path, *, legacy_plan, empty_initial):
     df = pd.DataFrame(
         rng.random((24, len(nodes))) * 50.0,
         index=index,
-        columns=pd.MultiIndex.from_arrays([list(nodes)], names=["node"]),
+        columns=pd.MultiIndex.from_arrays([list(nodes)], names=["storage"]),
     )
 
     # Parquet as the viewer reads it: 'scenario' as the top column level.
     disk_df = df.copy()
     disk_df.columns = pd.MultiIndex.from_tuples(
-        [(SCEN, n) for n in nodes], names=["scenario", "node"]
+        [(SCEN, n) for n in nodes], names=["scenario", "storage"]
     )
-    disk_df.to_parquet(pdir / "node_state_dt_e.parquet")
+    disk_df.to_parquet(pdir / "storage_state_dt_e.parquet")
 
     settings_path = proj / "plot_settings.yaml"
     if empty_initial:
@@ -232,24 +232,24 @@ def _make_project(tmp_path, *, legacy_plan, empty_initial):
         )
 
     plot_cfg = {
-        "node_state_dt_e": {
-            "plot_name": "Node state",
+        "storage_state_dt_e": {
+            "plot_name": "Storage state",
             "map_dimensions_for_plots": ["t_e", "t_s"],
             "legend": "shared",
-            "color_entity_class": "node",
+            "color_entity_class": "storage",
         }
     }
 
     ct._clear_cache()
     plan_dir = pdir / "plot_plans"
     compute_plot_plans_for_result(
-        df, "node_state_dt_e", plot_cfg, plan_dir,
+        df, "storage_state_dt_e", plot_cfg, plan_dir,
         plot_rows=(0, 24), color_path=settings_path,
     )
-    assert (plan_dir / "node_state_dt_e__default_plan.json").is_file()
+    assert (plan_dir / "storage_state_dt_e__default_plan.json").is_file()
 
     if legacy_plan:
-        jp = plan_dir / "node_state_dt_e__default_plan.json"
+        jp = plan_dir / "storage_state_dt_e__default_plan.json"
         meta = json.loads(jp.read_text())
         meta.pop("color_category", None)
         meta.pop("color_entity_class", None)

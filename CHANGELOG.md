@@ -58,13 +58,15 @@ the migration, are below).
   after Nodes) with *Storage state*, *Storage capacity* and *Storage marginal investment value*; these left the
   Capacities and Nodes groups (*Capacity nodes*, *Node marginal investment value*, *Node state*), whose other
   plots are renumbered within the group. *Cost by storage* (annualized and discounted) is new in Costs, after
-  *Cost by node*. The storage plots are coloured by the new `entities: storage:` section of `plot_settings.yaml`
-  (filled from the input databases like the other classes); a colour a project set for a storage node under
-  `node:` no longer applies to these plots. The plot image files are named after the new plots.
+  *Cost by node*. *Storage state* and *Storage marginal investment value* are coloured by the new `entities:
+  storage:` section of `plot_settings.yaml` (filled from the input databases like the other classes); a colour a
+  project set for a storage node under `node:` no longer applies to them. *Storage capacity* and *Cost by
+  storage* are coloured by their categories, as the unit and connection plots are. The plot image files are named after the new plots.
 - **New warning W-0407**: plot settings of your own that name a result table removed in 4.8.0 (`node_state_dt_e`,
   `node_storage_usage_dt_e`, `node_capacity_ed_p`, the node cohort and retirement tables,
-  `dual_invest_effective_node_d_e`) name the table that replaces it; that plot is skipped and the plot settings
-  are not changed.
+  `dual_invest_effective_node_d_e`) say that this FlexTool no longer writes the table, so its results have
+  nothing for that plot, and name the table that replaces it. Results written by an older FlexTool still have the
+  old table and are plotted from it. The plot settings are not changed.
 
 ### Improvements
 
