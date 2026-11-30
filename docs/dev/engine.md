@@ -184,6 +184,13 @@ mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the ba
 same.  `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
 `balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
 an active node.
+The view also projects two internal classes that only the outputs read: `storage__state_node(S, n)` (the node that
+holds S's state; for `node_is_the_storage`, its own node) and `storage__internal_entity(S, e)` (the internal
+entities of a built-in storage; none for `node_is_the_storage`).  The projections fill the FlexData fields
+`storage_state_node` and `storage_internal_entity` (both in the CSV dump), and `read_sets` turns them into
+`s.storage_state_node` and `s.storage_internal`: the `storage_*` writers re-key their node-keyed calculations to the
+storage through the first (`out_storage.by_storage`), and `out_storage.hide_internal_entities` drops the second
+from every other result table.  The LP reads neither.
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's

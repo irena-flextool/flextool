@@ -344,7 +344,7 @@ In the examples.sqlite, the solve entities can carry solver options in the `solv
 | Turbine output | `unit__outputNode__d` (*csp_turbine*, *west*) | 576 700 MWh_e/a (3160 × 182.5) |
 | Capacity factor | `unit_cf__outputNode__d` (*csp_turbine*, *west*) | 3160 / (100 × 48) = 65.8 % |
 | Tank cycles | the decreases of `storage_state__dt` (*csp_heat*) summed, divided by the tank capacity | at least 1 in the 48 h (the 2500 MWh_th stored on the clear day: day 1 must store ≥ 2500 MWh_th because the turbine can take only 3000 of the 5500 used) |
-| Plant cost | the *investment* columns of `cost_unit_annualized__d` (*csp_field*, *csp_turbine*) and *storage investment* of `cost_node_annualized__d` (*csp_heat*) | 6.0148 + 4.0098 + 3.0074 = 13.032 M CUR/a |
+| Plant cost | the *investment* columns of `cost_unit_annualized__d` (*csp_field*, *csp_turbine*) and the *investment* column of `cost_storage_annualized__d` (*csp_heat*) | 6.0148 + 4.0098 + 3.0074 = 13.032 M CUR/a |
 | Levelised cost | plant cost / turbine output | 13.032 M / 576 700 = 22.6 CUR/MWh |
 | Average price received | Σ turbine flow × `node_prices__dt` (*west*) / Σ turbine flow | 50 CUR/MWh (coal sets the price in every hour) |
 
