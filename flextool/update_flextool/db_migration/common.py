@@ -290,10 +290,34 @@ def _list_members(db, names) -> dict:
     return members
 
 
+def _renamed_later_members(db, lists) -> list:
+    """*lists* without the members that a later step renames (v81 ``V81_LIST_MEMBER_RENAMES``, v85
+    ``V85_TRANSFER_RENAME``) where the list already has the new name: a step rerun over later content (a database
+    stamped older than its content) does not bring the old name back, which would move the members after it to the
+    end of the list when the later step removes it again."""
+    from flextool.update_flextool.db_migration.v81 import V81_LIST_MEMBER_RENAMES
+    from flextool.update_flextool.db_migration.v85 import V85_TRANSFER_LISTS, V85_TRANSFER_RENAME
+
+    renames = {**V81_LIST_MEMBER_RENAMES, **{name: V85_TRANSFER_RENAME for name in V85_TRANSFER_LISTS}}
+    present: dict[str, set] = {}
+
+    def later(name: str, member) -> bool:
+        new = renames.get(name, {}).get(member) if isinstance(member, str) else None
+        if new is None:
+            return False
+        if name not in present:
+            present[name] = {lv["parsed_value"] for lv in db.get_items("list_value", parameter_value_list_name=name)}
+        return new in present[name]
+
+    return [row for row in lists if not later(row[0], row[1])]
+
+
 def _import_value_lists_checked(db, lists):
     """``import_data`` of the value lists *lists* with a post-condition guard: an import adds members, it never
     rewrites one.  spinedb_api 0.31-0.34 could overwrite a list's first member here (and every default and value
-    that used it), see value_list_history."""
+    that used it), see value_list_history.  A member a later step renames is left out where the list has its new
+    name (:func:`_renamed_later_members`)."""
+    lists = _renamed_later_members(db, lists)
     before = _list_members(db, dict.fromkeys(name for name, *_ in lists))
     num_log = import_data(db, parameter_value_lists=lists)
     after = _list_members(db, dict.fromkeys(name for name, *_ in lists))
