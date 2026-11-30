@@ -36,6 +36,25 @@ def folder_results_usable(folder: Path) -> bool:
     return run_record.results_usable(run_record.read_status_file(folder, strict=True))
 
 
+#: The result folders whose later-FlexTool warning was shown in this session (:func:`later_results_warnings`).
+_later_results_warned: set[Path] = set()
+
+
+def later_results_warnings(folders: list[Path]) -> list[str]:
+    """``"<folder name>: <warning>"`` (``run_record.later_version_warning``) of each folder in *folders* whose
+    results a later FlexTool wrote and whose warning this session has not shown yet; each is shown once."""
+    found: list[str] = []
+    for folder in folders:
+        key = folder.resolve()
+        if key in _later_results_warned:
+            continue
+        warning = run_record.later_version_warning(run_record.read_status_file(folder))
+        if warning is not None:
+            _later_results_warned.add(key)
+            found.append(f"{folder.name}: {warning}")
+    return found
+
+
 def scenario_workbooks(
     project_path: Path, subdir: str, scenario_name: str, bare_owners: dict[str, int],
 ) -> list[Path]:

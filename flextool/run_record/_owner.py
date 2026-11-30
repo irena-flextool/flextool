@@ -17,7 +17,8 @@ imported only inside the package; the supervisor passes its own loader (:func:`s
   one that is damaged or has the wrong shape (``{"state": "malformed"}``);
 * :func:`results_usable` / :func:`unusable_reason` / :func:`unusable_code`, the one rule the GUI and the
   assistant share for whether a folder's results may be offered (also :data:`RESULTS_FORMAT`: results of an earlier
-  FlexTool are not), and :func:`refuse_earlier_results` for the readers that are given a folder.
+  FlexTool are not; :func:`later_version_warning` for those of a later one, which are), and
+  :func:`check_results_format` for the readers that are given a folder.
 """
 from __future__ import annotations
 
@@ -1286,17 +1287,40 @@ def results_usable(status: Mapping[str, Any] | None) -> bool:
             and _results_format(outputs) >= RESULTS_FORMAT)
 
 
-def refuse_earlier_results(folder: Path | str) -> None:
-    """Raise :class:`EarlierResultsError` (``"<folder name>: <reason>"``) when the run record of *folder* says its
-    results were written by an earlier FlexTool.  For a reader that reads a folder it was given (a replot, a
-    comparison from the terminal) rather than one the GUI or the assistant offered through :func:`results_usable`;
-    a folder without a readable record passes."""
+def later_version_warning(status: Mapping[str, Any] | None) -> str | None:
+    """The warning for a well-formed ``succeeded`` record whose written parquet is of a results format after
+    :data:`RESULTS_FORMAT` (results of a later FlexTool, still offered: :func:`results_usable` says yes), naming
+    the FlexTool that wrote them (its ``versions.flextool`` and format) and this one; ``None`` otherwise.  Pure."""
+    if status is None or not well_formed(status):
+        return None
+    outputs = status.get("outputs") or {}
+    if status.get("state") != "succeeded" or outputs.get("parquet_state") != "written":
+        return None
+    found = _results_format(outputs)
+    if found <= RESULTS_FORMAT:
+        return None
+    writer = (status.get("versions") or {}).get("flextool")
+    written_by = (f"FlexTool {writer}, results format {found}" if isinstance(writer, str) and writer
+                  else f"results format {found}")
+    return (f"These results were written by a later FlexTool ({written_by}; this is FlexTool "
+            f"{_installed_version()}, results format {RESULTS_FORMAT}): FlexTool shows them as far as it can, and "
+            "some plots or tables may be missing or wrong; update FlexTool to see them fully")
+
+
+def check_results_format(folder: Path | str) -> str | None:
+    """The results-format check of a reader given *folder* (a replot, a comparison from the terminal) rather than
+    offered it by the GUI or the assistant through :func:`results_usable`: raise :class:`EarlierResultsError`
+    (``"<folder name>: <reason>"``) when its run record says an earlier FlexTool wrote the results; return
+    ``"<folder name>: <warning>"`` (:func:`later_version_warning`) for the caller to show when a later one did;
+    ``None`` otherwise, also for a folder without a readable record."""
     status = read_status_file(folder)
     if status is None or not well_formed(status):
-        return
+        return None
     reason = _earlier_version_reason(status)
     if reason is not None:
         raise EarlierResultsError(f"{Path(folder).name}: {reason}")
+    warning = later_version_warning(status)
+    return f"{Path(folder).name}: {warning}" if warning is not None else None
 
 
 def unusable_reason(status: Mapping[str, Any] | None) -> str | None:
@@ -1378,6 +1402,8 @@ def unusable_code(status: Mapping[str, Any] | None, effective: str | None = None
 
 __all__ = [
     "EarlierResultsError",
+    "check_results_format",
+    "later_version_warning",
     "ExpectedRun",
     "LOG_HEAD_BYTES",
     "LOG_TAIL_BYTES_DEFAULT",
@@ -1412,7 +1438,6 @@ __all__ = [
     "read_status_settled",
     "read_stop_reason",
     "record_run_without_marker",
-    "refuse_earlier_results",
     "RESULTS_FORMAT",
     "RESULTS_FORMAT_RELEASES",
     "results_usable",

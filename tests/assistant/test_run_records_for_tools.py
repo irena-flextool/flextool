@@ -1077,3 +1077,20 @@ def test_a_run_of_an_earlier_flextool_is_refused(tmp_path: Path, tests_db: Path)
         "run_earlier_version", run="old_1",
         reason=("FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool 4.7.2, this "
                 f"is FlexTool {_installed()}; re-run the scenario"))
+
+
+def test_a_run_of_a_later_flextool_is_read_with_a_warning(tmp_path: Path, tests_db: Path) -> None:
+    """A record of a later results format: usable, and every read of it carries the warning naming both versions."""
+    project = _project_with(tmp_path, tests_db, ("new_1", succeed))
+    folder = project / "output_parquet" / "new_1"
+    status = read_status_file(folder)
+    status["versions"]["flextool"] = "4.9.0"
+    status["outputs"]["results_format"] = run_record.RESULTS_FORMAT + 1
+    write_status_atomic(folder, status)
+    ctx = make_context(project)
+    entry = _listed(ctx)["new_1"]
+    warning = (f"These results were written by a later FlexTool (FlexTool 4.9.0, results format 3; this is "
+               f"FlexTool {_installed()}, results format 2): FlexTool shows them as far as it can, and some plots "
+               "or tables may be missing or wrong; update FlexTool to see them fully")
+    assert (entry["results_usable"], entry["results_warning"]) == (True, warning)
+    assert _runs.resolve_run(ctx, "new_1").run_notes == [warning]

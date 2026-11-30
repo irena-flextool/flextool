@@ -13,7 +13,7 @@ from flextool.run_record import (
     EarlierResultsError,
     RunRecorder,
     read_status_file,
-    refuse_earlier_results,
+    check_results_format,
     results_usable,
     unusable_code,
     unusable_reason,
@@ -121,14 +121,14 @@ def _old_results_folder(base: Path, name: str) -> Path:
     return folder
 
 
-def test_refuse_earlier_results_names_the_folder(tmp_path: Path) -> None:
+def test_check_results_format_names_the_folder(tmp_path: Path) -> None:
     folder = _old_results_folder(tmp_path, "base")
     with pytest.raises(EarlierResultsError) as info:
-        refuse_earlier_results(folder)
+        check_results_format(folder)
     assert str(info.value).startswith(f"base: {REFUSAL}: written by FlexTool 4.7.2")
     write_status_atomic(folder, _record("4.8.0", results_format=2))
-    refuse_earlier_results(folder)
-    refuse_earlier_results(tmp_path / "no_record")
+    assert check_results_format(folder) is None
+    assert check_results_format(tmp_path / "no_record") is None
 
 
 def test_replotting_an_old_folder_is_refused(tmp_path: Path, monkeypatch) -> None:

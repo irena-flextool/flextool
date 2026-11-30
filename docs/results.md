@@ -67,6 +67,14 @@ assistant does not read them. Run the scenario again to get results this FlexToo
 a run status file (written before FlexTool 4.3, or by a Python call that records no run) is offered as before, since
 nothing says which FlexTool wrote it.
 
+Results written by a later FlexTool (a higher results format, for example a folder from a newer FlexTool opened in
+an older one) are not refused: FlexTool shows them as far as it can, after a warning that names the FlexTool that
+wrote them and this one. Some plots or tables may then be missing or wrong; update FlexTool to see them fully. The
+result viewer shows the warning in a dialog once per result folder in a session (a comparison started from the
+FlexTool window shows it in the comparison's output), `flextool-write-outputs --read-parquet-dir` and
+`flextool-scenario-results` print it as a warning line, and the AI assistant adds it as a note to every result it
+reads from such a folder.
+
 ## Units in the files
 
 The unit of measure of every value column is written with the results; it follows the convention of [Units of measure](reference/entities_and_time.md#units-of-measure) (a column without a unit, such as a share, says `per unit`).

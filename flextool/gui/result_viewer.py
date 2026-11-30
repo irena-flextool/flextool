@@ -763,10 +763,11 @@ class ResultViewer(tk.Toplevel):
         parquet is still there.  It is dropped after the ordering merge, so
         it keeps its place in ``executed_scenario_order`` for when a run
         succeeds again.  This matters with nothing checked, when every
-        folder on disk is listed.
+        folder on disk is listed.  Results written by a later FlexTool are
+        listed after a warning dialog, once per folder in a session.
         """
         from flextool.gui.scenario_key import resolve_source_number, format_key
-        from flextool.gui.scenario_lists import folder_results_usable
+        from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
         parquet_dir = self._project_path / "output_parquet"
         if not parquet_dir.is_dir():
             return []
@@ -799,7 +800,13 @@ class ResultViewer(tk.Toplevel):
                     exc_info=True,
                 )
 
-        return [s for s in resolved if folder_results_usable(parquet_dir / s)]
+        usable = [s for s in resolved if folder_results_usable(parquet_dir / s)]
+        warnings = later_results_warnings([parquet_dir / s for s in usable])
+        if warnings:
+            from flextool.gui.dialogs import message_box
+            message_box.tell(self, "Results of a later FlexTool", *warnings, kind="warning",
+                             docs="results.md#results-of-an-earlier-flextool")
+        return usable
 
     def _populate_scenarios(self) -> None:
         """Populate the scenario listbox."""

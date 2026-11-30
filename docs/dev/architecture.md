@@ -917,8 +917,13 @@ restates it:
   comparison (`OutputActionManager._build_comparison_cmd`; after a batch `ExecutionManager._run_post_execution`
   leaves out folders whose latest job failed). A new reader of run folders calls it too;
 - a reader given a folder rather than offered one — `write_outputs(read_parquet_dir=True)` and
-  `scenario_comparison.run` — calls `run_record.refuse_earlier_results(folder)` (`EarlierResultsError`; the CLIs
-  log it and exit 1).
+  `scenario_comparison.run` — calls `run_record.check_results_format(folder)` (`EarlierResultsError`; the CLIs
+  log it and exit 1) and logs the warning it returns for a later format.
+
+Results of a later format (`outputs.results_format` above `RESULTS_FORMAT`) are usable, with the warning
+`run_record.later_version_warning(status)` naming both versions: the result viewer shows it in a dialog once per
+folder in a session (`scenario_lists.later_results_warnings`), the assistant's run entry carries it as
+`results_warning` and `run_notes` adds it to every result read, and the two readers above log it.
 
 `ExecutionManager` also starts at most one job per output folder at a time (`_pick_next_pending`).
 

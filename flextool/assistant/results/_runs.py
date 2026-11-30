@@ -359,6 +359,7 @@ def _run(ctx: AssistantContext, folder: Path, settings, sources: list[project.So
         "stale_vs_input": _input_changed(ctx, status, source) if status else None,
         "results_usable": usable,
         "unusable_code": code,
+        "results_warning": run_record.later_version_warning(status),
         "error": None,
     }
     if entry["flextool_version"] and installed:
@@ -483,13 +484,16 @@ def resolve_run(ctx: AssistantContext, run: str, all_runs: list[Run] | None = No
 
 def run_notes(found: Run) -> list[str]:
     """The notes a result read from *found* carries: no run record (:data:`NO_RECORD_NOTE`, always first), an
-    input changed after the run, another FlexTool version."""
+    input changed after the run, results of a later FlexTool (``run_record.later_version_warning``), else another
+    FlexTool version."""
     notes: list[str] = []
     if found.entry.get("note"):
         notes.append(found.entry["note"])
     if found.entry["stale_vs_input"]:
         notes.append("The input data changed after this run; the results are from the earlier data.")
-    if found.entry["other_flextool_version"]:
+    if found.entry.get("results_warning"):
+        notes.append(found.entry["results_warning"])
+    elif found.entry["other_flextool_version"]:
         notes.append(f"This run was made with FlexTool {found.entry['flextool_version']}; this is FlexTool "
                      f"{_flextool_version()}.")
     return notes

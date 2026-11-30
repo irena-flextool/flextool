@@ -1122,8 +1122,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     summary_text = None
     # If results already exist as parquet files, read them
     if read_parquet_dir:
-        # Results of an earlier FlexTool are not read (its tables differ): EarlierResultsError.
-        run_record.refuse_earlier_results(parquet_dir)
+        # Results of an earlier FlexTool are not read (its tables differ): EarlierResultsError.  Those of a later
+        # one are read as far as they can be, after a warning naming both versions.
+        later = run_record.check_results_format(parquet_dir)
+        if later is not None:
+            logging.warning("%s", later)
         from flextool.plot_outputs.format_helpers import TIMELINE_BREAKS_FILE, load_timeline_breaks
         break_index = load_timeline_breaks(parquet_dir)
         results = {}

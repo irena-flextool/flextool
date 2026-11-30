@@ -71,7 +71,11 @@ the migration, are below).
   "FlexTool cannot plot results from an earlier FlexTool version", naming both versions: the FlexTool window does
   not offer them for plots or comparison, `flextool-write-outputs --read-parquet-dir` and
   `flextool-scenario-results` stop with that error, and the AI assistant does not read them. Run the scenarios
-  again. A patch release keeps the format, so 4.8.x reads 4.8.0 results.
+  again. A patch release keeps the format, so 4.8.x reads 4.8.0 results. Results written by a later FlexTool (a
+  higher results format) are still shown as far as this FlexTool can, after a warning naming both versions: a
+  dialog in the result viewer (once per result folder in a session), a warning line from
+  `flextool-write-outputs --read-parquet-dir` and `flextool-scenario-results`, and a note on every result the AI
+  assistant reads from them.
 
 - **Connection `transfer_method` *exact* is now *exclusive_mip*** (also in a group's `transfer_method`), the name the
   built-in storages use for the same rule (never both directions in one step). Databases are converted when they

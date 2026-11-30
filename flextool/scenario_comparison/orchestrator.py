@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -322,10 +323,13 @@ def run(
             raise ValueError("Either db_url or scenario_folders must be provided")
         print(f"Reading scenario information from {db_url}...")
         scenario_folders = read_scenario_folders(db_url)
-    # Results of an earlier FlexTool are not compared (EarlierResultsError naming the first such folder).
-    from flextool.run_record import refuse_earlier_results
+    # Results of an earlier FlexTool are not compared (EarlierResultsError naming the first such folder); those of a
+    # later one are, after a warning naming both versions.
+    from flextool.run_record import check_results_format
     for member in _member_dirs(scenario_folders, parquet_subdir).values():
-        refuse_earlier_results(member)
+        later = check_results_format(member)
+        if later is not None:
+            logging.warning("%s", later)
     members_before = (comparison_members(_member_dirs(scenario_folders, parquet_subdir))
                       if comparison_parquet_dir else [])
     scenario_folders, results = get_scenario_results(
