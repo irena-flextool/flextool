@@ -254,6 +254,21 @@ def node_units_from_rows(rows: Iterable[tuple[str, object]]) -> dict[str, str]:
     return out
 
 
+#: The provider frame of the storages' explicit ``unit_of_measure`` (columns ``storage``, ``unit_of_measure``).
+STORAGE_UNITS_FRAME = "input/storage__unit_of_measure"
+
+
+def read_storage_units(provider) -> dict[str, str]:
+    """``{storage: amount unit}`` of the storages with an explicit ``unit_of_measure`` (a built-in storage's own
+    unit), from the provider frame :data:`STORAGE_UNITS_FRAME`; empty without one."""
+    if provider is None or not provider.has(STORAGE_UNITS_FRAME):
+        return {}
+    frame = provider.get(STORAGE_UNITS_FRAME)
+    if frame is None or frame.height == 0 or not {"storage", "unit_of_measure"} <= set(frame.columns):
+        return {}
+    return {str(st): normalise(u) for st, u in frame.select("storage", "unit_of_measure").iter_rows()}
+
+
 def read_node_units(provider) -> dict[str, str]:
     """``{node: amount unit}`` of the nodes with a non-default ``unit_of_measure``, from the provider frame
     :data:`NODE_UNITS_FRAME` (columns ``node``, ``unit_of_measure``).
@@ -284,7 +299,8 @@ class UnitSourceKind(Enum):
     GROUP_MEMBERS = "group_members"
     #: The level value is a flowGroup: the nodes of its arcs.
     FLOWGROUP_ARCS = "flowgroup_arcs"
-    #: The level value is a storage: the node that holds its state.
+    #: The level value is a storage: its own ``unit_of_measure``, else its node's; with a side level
+    #: (:attr:`UnitSource.side`) a quantity measured at the node (:data:`NODE_SIDE`) takes the node's.
     STORAGE = "storage"
 
 
@@ -296,6 +312,27 @@ class UnitSource(NamedTuple):
     level: str
     kind: UnitSourceKind
     row: bool = False
+    #: A second level whose value says where a storage quantity is measured (``parameter`` of the flow tables,
+    #: ``part`` of the flow capacity): the unit's key is then ``<level value> / <side value>`` (:func:`side_key`).
+    side: "str | None" = None
+
+
+#: The separator of a storage quantity's unit key (:func:`side_key`).
+SIDE_SEPARATOR = " / "
+#: The storage quantities measured at the storage's node, in the node's unit (D57): the discharge into the node,
+#: the charge loss (drawn from the node) and the discharging capacity.  Every other one is in the storage's unit.
+NODE_SIDE = frozenset({"discharge", "charge_loss"})
+
+
+def side_key(value, side=None) -> str:
+    """The unit key of the level value *value* measured at *side* (``None``: the value alone)."""
+    return str(value) if side is None else f"{value}{SIDE_SEPARATOR}{side}"
+
+
+def split_side_key(key) -> "tuple[str, str | None]":
+    """``(value, side)`` of a :func:`side_key` (side ``None`` without one)."""
+    value, sep, side = str(key).partition(SIDE_SEPARATOR)
+    return (value, side) if sep else (value, None)
 
 
 def startup_energy_unit(input_amount: str, capacity_rate: str) -> str:

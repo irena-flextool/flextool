@@ -1021,6 +1021,10 @@ def read_sets(
     )
     s.storage_state_node, s.storage_internal, s.storage_flow = _storage_sets(
         flex_data, s.node_state, s.process_unit.union(s.process_connection))
+    conversion = getattr(flex_data, "storage_unit_conversion", None)
+    # {storage: unit_conversion} of the storages that give one (node units per storage unit).
+    s.storage_conversion = ({str(st): float(c) for st, c in conversion.select("storage", "value").iter_rows()}
+                            if conversion is not None and conversion.height else {})
     s.node_balance = pd.Index(
         [n for n, t in node_types.items() if t in ("balance", "storage")],
         name="node",

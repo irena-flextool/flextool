@@ -77,6 +77,7 @@ def merged_context(ctx):
         connection_nodes=united("connection_nodes"),
         flowgroup_nodes=united("flowgroup_nodes"),
         storage_nodes=united("storage_nodes"),
+        storage_units=united("storage_units"),
     )
 
 
@@ -116,6 +117,8 @@ class AxisLabeler:
     #: The level is summed, averaged or stacked in the drawn value.
     summed: bool
     fixed: Mapping[str, str] = field(default_factory=dict)
+    #: The level that says where a storage quantity is measured (:attr:`UnitSource.side`), ``None`` without one.
+    side: str | None = None
 
     @classmethod
     def build(cls, result_key: str | None, ctx, df: pd.DataFrame, cfg) -> "AxisLabeler | None":
@@ -145,7 +148,7 @@ class AxisLabeler:
             columns = df.columns.to_frame(index=False).astype(str)
             columns.columns = [str(c) for c in columns.columns]
         return cls(result_key, merged, source.level, source.kind, columns, tuple(values or ()),
-                   summed=role in _COLLAPSING_RULES or role == _STACKING_RULE)
+                   summed=role in _COLLAPSING_RULES or role == _STACKING_RULE, side=source.side)
 
     def for_file_member(self, file_member, file_level_names) -> "AxisLabeler":
         """This labeler for the file of *file_member* (its values on the levels *file_level_names*)."""
@@ -170,6 +173,17 @@ class AxisLabeler:
                 mask &= frame[name] == value
         return tuple(dict.fromkeys(frame.loc[mask, self.level])) if self.level in frame.columns else self.values
 
+    def _sides(self, known: Mapping[str, str], df_sub: pd.DataFrame) -> tuple[str, ...]:
+        """The values of the side level in one subplot (all the data's when the subplot sums over it)."""
+        if self.side in known:
+            return (known[self.side],)
+        found = _level_values(df_sub.columns, self.side)
+        if found is None:
+            found = _level_values(df_sub.index, self.side)
+        if found is None and self.columns is not None and self.side in self.columns.columns:
+            found = list(dict.fromkeys(self.columns[self.side]))
+        return tuple(found) if found else ("",)
+
     def subplot_label(self, template, df_sub: pd.DataFrame, sub: Mapping[str, str]):
         """The label *template* filled for one subplot: its data *df_sub* and the values *sub* of the levels the
         subplot (and the file) took away."""
@@ -183,6 +197,8 @@ class AxisLabeler:
             if found is None:
                 found = _level_values(df_sub.index, self.level)
             values = found if found is not None else self._collapsed_values(known)
+        if self.side is not None:
+            values = [uom.side_key(v, side) for v in values for side in self._sides(known, df_sub)]
         labels = list(dict.fromkeys(self._label_of(template, v) for v in values))
         if not labels:
             return uom.fill(template, uom.DEFAULT_A)

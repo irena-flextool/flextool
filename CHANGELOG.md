@@ -123,7 +123,9 @@ the migration, are below).
   storage's unit, `unit_size_discharge` in the node's (a 1 kg/h electrolyser with `charge_efficiency` 0.7 draws
   47.6 kW; a 16.7 kW fuel cell with `discharge_efficiency` 0.5 takes 1 kg/h). A different unit without
   `unit_conversion` is warning W-0317; on a *node_is_the_storage* storage `unit_conversion`, or a `unit_of_measure`
-  other than its node's, is an error. See the Storages reference page.
+  other than its node's, is an error. Its results are in the unit where each is measured (state, charge,
+  capacities at the storage in the storage's unit; discharge, discharging capacity and charge loss in the node's),
+  labelled per column; `results.sqlite` gets the storage's `unit_of_measure`. See the Storages reference page.
 - **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance

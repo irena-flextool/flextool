@@ -9,7 +9,8 @@ with :func:`flextool.assistant.unit_wording.shown_unit`.
 A node can set ``unit_of_measure`` (m3, t, MWh_th; default MWh). With *nodes* (a :class:`NodeTopology` of the
 scenario) the MWh / MW / kWh / kW of a bracket are rewritten for the nodes the parameter is about
 (:func:`node_sources`): the amount tokens (MWh, kWh) to the node's unit A, the rate tokens (MW, kW) to its rate R
-(m3 -> m3/h) or the kilo forms. A storage's amounts are in the unit of its node (``storage__node``). Each token has
+(m3 -> m3/h) or the kilo forms. A storage's amounts are in its own ``unit_of_measure``, else its node's
+(``storage__node``); its discharging machine's size and costs in its node's (D57). Each token has
 its own source (critique M8): ``unit__inputNode.startup_energy`` ``[MWh per MW started]`` takes MWh from the input
 node and MW from the unit's capacity side. Nodes of different units give ``Mixed units of measure!`` and the reason
 names them. The power features (reserves, inertia, non-synchronous share, capacity margin, ``MWs``, ``MVA``) are
@@ -146,6 +147,7 @@ class NodeTopology:
     group_members: dict[str, tuple[tuple[str, str], ...]]  # group -> (class, member) of group__node/unit/...
     flowgroup_nodes: dict[str, tuple[str, ...]]  # flowGroup -> the nodes of its arcs
     storage_nodes: dict[str, tuple[str, ...]] = field(default_factory=dict)  # storage -> its node (storage__node)
+    storage_units: dict[str, str] = field(default_factory=dict)  # storage -> its own unit_of_measure (explicit)
 
     def capacity_side(self, unit: str) -> tuple[str, ...]:
         """A unit's capacity-side nodes: its outputs, else its inputs."""
@@ -165,7 +167,10 @@ def node_topology(view) -> NodeTopology:
     node_units = uom.node_units_from_rows(
         (byname[0], item.parsed()) for byname in db.entities.get("node", {})
         if view.active("node", byname)[0] and (item := view.value("node", byname, "unit_of_measure")) is not None)
-    if not node_units:
+    storage_units = {byname[0]: uom.normalise(item.parsed()) for byname in db.entities.get("storage", {})
+                     if view.active("storage", byname)[0]
+                     and (item := view.value("storage", byname, "unit_of_measure")) is not None}
+    if not node_units and not storage_units:
         return NodeTopology({}, {}, {}, {}, {}, {}, {}, {})
 
     def pairs(cls: str, first: int = 0, second: int = 1) -> dict[str, tuple[str, ...]]:
@@ -193,7 +198,7 @@ def node_topology(view) -> NodeTopology:
     return NodeTopology(node_units, pairs("unit__outputNode"), pairs("unit__inputNode"),
                         {k: tuple(v) for k, v in ends.items()}, pairs("commodity__node"),
                         {k: tuple(v) for k, v in members.items()}, {k: tuple(v) for k, v in flow.items()},
-                        pairs("storage__node"))
+                        pairs("storage__node"), storage_units)
 
 
 @dataclass(frozen=True)
@@ -204,6 +209,16 @@ class _Source:
     nodes: tuple[str, ...]
     what: str
     capacity: bool = False
+    #: A unit of its own instead of the nodes' (a built-in storage's ``unit_of_measure``).
+    unit: str | None = None
+
+    def unit_in(self, node_units: dict[str, str]) -> str:
+        return self.unit or uom.units_of(self.nodes, node_units)
+
+
+#: The storage parameters measured at the storage's node, in the node's unit (D46, D57): the discharging machine's
+#: size and costs.  The others of a storage with its own ``unit_of_measure`` are in the storage's unit.
+_STORAGE_NODE_SIDE = frozenset({"unit_size_discharge", "invest_cost_discharge", "fixed_cost_discharge"})
 
 
 def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
@@ -217,7 +232,11 @@ def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
         src = _Source((name,), f"node {name}")
         return src, src
     if entity_class == "storage":
-        src = _Source(nodes.storage_nodes.get(name, ()), f"the node of storage {name}")
+        own = nodes.storage_units.get(name)
+        if own is not None and parameter not in _STORAGE_NODE_SIDE and parameter != "unit_conversion":
+            src = _Source((), f"storage {name}", unit=own)
+        else:
+            src = _Source(nodes.storage_nodes.get(name, ()), f"the node of storage {name}")
         return src, src
     if entity_class in ("unit__inputNode", "unit__outputNode", "connection__node") and len(byname) >= 2:
         arc = _Source((byname[1],), f"node {byname[1]}")
@@ -269,10 +288,11 @@ def follow_nodes(info: UnitInfo, entity_class: str, parameter: str, byname: tupl
         return info
     amount, rate = sources
     units = nodes.node_units
-    if all(uom.is_default(uom.node_unit(n, units)) for n in amount.nodes + rate.nodes):
+    if (all(uom.is_default(uom.node_unit(n, units)) for n in amount.nodes + rate.nodes)
+            and all(src.unit is None or uom.is_default(src.unit) for src in (amount, rate))):
         return info
-    a_unit = uom.units_of(amount.nodes, units)
-    r_unit = uom.units_of(rate.nodes, units)
+    a_unit = amount.unit_in(units)
+    r_unit = rate.unit_in(units)
     used = {m.group(1) for m in _TOKEN.finditer(unit)}
     # One quantity over nodes of different units has no unit.  A unit's capacity over outputs in different units
     # is not mixed: it is shared or capped per output (owner decision S1, capacity_units).
@@ -301,7 +321,8 @@ def follow_nodes(info: UnitInfo, entity_class: str, parameter: str, byname: tupl
         text = text[:-len(" or other unit")]
     shown = sorted({n for n in amount.nodes + rate.nodes if not uom.is_default(uom.node_unit(n, units))})
     reason = "set by the unit_of_measure of " + ", ".join(
-        f"node {n} ({uom.node_unit(n, units)})" for n in shown)
+        [f"node {n} ({uom.node_unit(n, units)})" for n in shown]
+        + list(dict.fromkeys(f"{src.what} ({src.unit})" for src in (amount, rate) if src.unit is not None)))
     if info.reason:
         reason = f"{info.reason}; {reason}"
     return UnitInfo(text, reason, node_set=True)

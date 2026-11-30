@@ -680,6 +680,12 @@ NODE_UNIT_DESCRIPTION = (
     "descriptions are those of an MWh node.")
 
 
+STORAGE_UNIT_DESCRIPTION = (
+    "[text] The storage's own unit_of_measure from the input data (default: its node's). Its state, capacity, "
+    "slacks, charge, charging capacity, self discharge and discharge loss are in this unit; its discharge, "
+    "discharging capacity and charge loss in its node's.")
+
+
 def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tuple]]:
     """``(parameter_definitions, parameter_values)`` of the ``node.unit_of_measure`` values of a run whose
     :class:`~flextool.process_outputs._output_meta.UnitContext` has nodes that are not MWh (both empty
@@ -691,6 +697,11 @@ def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tupl
     definitions = [("node", NODE_UNIT_PARAMETER, uom.DEFAULT_A, None, NODE_UNIT_DESCRIPTION)]
     values = [("node", (node,), NODE_UNIT_PARAMETER, unit, alternative_name)
               for node, unit in sorted(unit_ctx.node_units.items())]
+    if unit_ctx.storage_units:
+        # A built-in storage's own unit: its state, capacity and the quantities measured at the storage (D57).
+        definitions.append(("storage", NODE_UNIT_PARAMETER, None, None, STORAGE_UNIT_DESCRIPTION))
+        values += [("storage", (storage,), NODE_UNIT_PARAMETER, unit, alternative_name)
+                   for storage, unit in sorted(unit_ctx.storage_units.items())]
     return definitions, values
 
 

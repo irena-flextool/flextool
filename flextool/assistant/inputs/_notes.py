@@ -228,12 +228,13 @@ def traps() -> dict[tuple[str, str], tuple[Trap, ...]]:
     # (a2) a storage's existing capacity is a count of units of unit_size_energy
     add(("storage", "number_of_existing_storages"), Trap(
         "A number of units, not a capacity: the existing capacity is number_of_existing_storages × "
-        "unit_size_energy, in the storage's unit of measure (its node's unit_of_measure, default MWh).",
+        "unit_size_energy, in the storage's unit of measure (its own unit_of_measure, else its node's; default "
+        "MWh).",
         control="unit_size_energy",
         conclude=_storage_count_conclusion))
     add(("storage", "unit_size_energy"), Trap(
-        "The energy capacity of one unit in the storage's unit of measure (its node's unit_of_measure, default "
-        "MWh), required and above 0. The existing capacity is number_of_existing_storages × unit_size_energy; "
+        "The energy capacity of one unit in the storage's unit of measure (its own unit_of_measure, else its "
+        "node's; default MWh), required and above 0. The existing capacity is number_of_existing_storages × unit_size_energy; "
         "investment and retirement limits are in the same unit."))
     # (b) a connection's capacity limits the delivered flow
     for param in ("existing", "efficiency"):

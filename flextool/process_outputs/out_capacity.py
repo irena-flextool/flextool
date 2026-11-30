@@ -1,7 +1,13 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
-from flextool.process_outputs.out_storage import by_storage, flow_parts, storage_flows, storage_of_node
+from flextool.process_outputs.out_storage import (
+    by_storage,
+    flow_parts,
+    storage_flows,
+    storage_of_node,
+    to_storage_unit,
+)
 
 
 def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
@@ -92,7 +98,8 @@ def storage_flow_capacity(par, s, v, r, debug):
         [by_storage(index, s, level=0).get_level_values(0),
          pd.Index([parts[p] for p in index.get_level_values(0)], dtype=object),
          index.get_level_values(1)], names=['storage', 'part', 'period'])
-    return [(results.sort_index(), 'storage_flow_capacity_ed_p')]
+    # A round_trip storage's flow part is in its node's unit in the model; unit_size_flow is in the storage's.
+    return [(to_storage_unit(results, s, axis="index").sort_index(), 'storage_flow_capacity_ed_p')]
 
 
 def _process_capacity(par, s, v, r, processes: list, level: str) -> pd.DataFrame:
@@ -203,7 +210,7 @@ def storage_capacity(par, s, v, r, debug):
     results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
     # The first level is the state node (its name may be lost to the column assignments above).
     results.index = by_storage(results.index, s, level=0)
-    return results, 'storage_capacity_ed_p'
+    return to_storage_unit(results, s, axis="index"), 'storage_capacity_ed_p'
 
 
 #: The columns of the retirement tables: the capacity leaving service at the start of a period, by cause.
@@ -299,10 +306,14 @@ def cohort_capacity(par, s, v, r, debug):
                    .to_pandas())
         cap = cap.set_index([name, *_COHORT_ROWS])
         cap.columns.name = 'parameter'
+        if name == "storage":
+            cap = to_storage_unit(cap, s, axis="index")
         results.append((cap, f'{name}_cohort_capacity_ed_p'))
         gone = (causes.filter(pl.col("e").is_in(entities)).with_columns(names.alias("e"))
                       .rename({"e": name, "d": "period"}).to_pandas())
         gone = gone.set_index([name, 'period'])
         gone.columns.name = 'cause'
+        if name == "storage":
+            gone = to_storage_unit(gone, s, axis="index")
         results.append((gone, f'{name}_retirement_ed_p'))
     return results

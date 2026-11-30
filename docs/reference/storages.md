@@ -244,6 +244,12 @@ For example, a hydrogen storage of 10 kg on an electricity node, `unit_conversio
 0.0333 / 0.7 = 0.0476 MW (47.6 kW) from the node; a fuel cell of `unit_size_discharge` 0.0167 MW (16.7 kW) takes
 0.0167 / (0.5 × 0.0333) = 1 kg/h from the storage.
 
+**Results** are in the unit where each quantity is measured: the state, the energy capacity, the slacks, the
+*charge*, the *self_discharge*, the charging capacity (and the *round_trip* flow capacity) and the *discharge_loss*
+(taken from the storage) in the storage's unit; the *discharge*, the discharging capacity and the *charge_loss*
+(drawn from the node) in the node's unit. The column and row labels (and `units.csv`) say which; the node's
+*From storages* / *To storages* are in the node's unit.
+
 A group's investment, retirement and cumulative capacity limits (`group__storage`) count a *round_trip* storage in
 its node's unit and a *separate* storage in its own unit. A *node_is_the_storage* storage is in its node's unit: a
 `unit_conversion`, or a `unit_of_measure` other than its node's, is an error.

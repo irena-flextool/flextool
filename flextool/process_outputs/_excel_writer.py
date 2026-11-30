@@ -25,7 +25,6 @@ import pandas as pd
 from flextool.process_outputs._output_meta import (
     OUTPUT_DESCRIPTION,
     SCENARIO_LEVEL,
-    UNIT_SOURCE,
     ColumnMeta,
     _scenario_level,
     Semantics,
@@ -33,6 +32,7 @@ from flextool.process_outputs._output_meta import (
     output_metadata_rows,
     resolve_columns,
     row_unit_label,
+    row_keys,
     row_units,
     summarise_units,
 )
@@ -133,7 +133,7 @@ def _row_unit_columns(raw_key: str, df: pd.DataFrame, ctx) -> list[tuple[tuple, 
     by_row = row_units(raw_key, df.index, df.columns, ctx)
     if not by_row:
         return []
-    entities = [str(v) for v in df.index.get_level_values(UNIT_SOURCE[raw_key].level)]
+    entities = row_keys(raw_key, df.index)
     nlevels = df.columns.nlevels
     names = list(df.columns.names)
     scen_pos = names.index(SCENARIO_LEVEL) if SCENARIO_LEVEL in names else None

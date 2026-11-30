@@ -1,5 +1,12 @@
 """Storage results: the ``storage_*`` tables, keyed by storage name.
 
+A built-in storage in its own unit of measure (``unit_conversion`` c, node units per storage unit) reports each
+quantity in the unit where it is measured (D57): the state, the energy capacity, the slacks, the charge and the
+self discharge in the storage's unit; the discharge into its node in the node's unit; each loss in the unit of what
+was drawn (the charge loss in the node's, the discharge loss in the storage's).  A ``round_trip`` storage's state node
+is in its node's unit in the model (D49), so its state-side results are divided back by c
+(:func:`state_conversions`).
+
 The engine models a storage through the node that holds its state (``nodeState``; for ``node_is_the_storage`` the
 storage's own node), so the calculations stay in the node vocabulary and the tables are re-keyed once, here, from
 that node to the storage (``s.storage_state_node``, from the storage view's ``storage__state_node``).  The internal
@@ -52,6 +59,34 @@ def flow_parts(s) -> dict[str, str]:
             for storage, p in storage_flows(s)}
 
 
+def unit_conversions(s) -> dict[str, float]:
+    """``{storage: unit_conversion}`` (node units per storage unit; 1 for a storage without one)."""
+    given = getattr(s, "storage_conversion", None) or {}
+    return {storage: float(given.get(storage, 1.0)) for storage in storage_of_node(s).values()}
+
+
+def state_conversions(s) -> dict[str, float]:
+    """``{storage: k}``: the model's state-side amounts of the storage are k times its own units (its
+    ``unit_conversion`` for a ``round_trip`` storage, whose state node is in its node's unit; 1 otherwise)."""
+    parts = flow_parts(s)
+    round_trip = {storage for storage, p in storage_flows(s) if parts[p] == "flow"}
+    return {storage: (c if storage in round_trip else 1.0) for storage, c in unit_conversions(s).items()}
+
+
+def to_storage_unit(frame, s, *, axis: str = "columns", level: str = "storage", inverse: bool = False):
+    """*frame* with each storage's values (its *level* on the *axis*, ``columns`` or ``index``) in the storage's
+    unit: divided by its :func:`state_conversions` factor (multiplied with *inverse*: a value per state-side unit).
+    Unchanged when no storage converts."""
+    factors = {storage: k for storage, k in state_conversions(s).items() if k != 1.0}
+    if not factors:
+        return frame
+    index = frame.columns if axis == "columns" else frame.index
+    labels = index.get_level_values(level) if isinstance(index, pd.MultiIndex) else index
+    k = np.array([factors.get(str(x), 1.0) for x in labels])
+    return frame.mul(k, axis=1 if axis == "columns" else 0) if inverse else \
+        frame.div(k, axis=1 if axis == "columns" else 0)
+
+
 def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
     """*index* with its *level* (state nodes or internal connections; a name or a position) re-keyed to their
     storages, named ``storage``."""
@@ -70,7 +105,7 @@ def storage_state(par, s, v, r, debug):
     """The stored energy of each storage at each step (MWh): its state node's ``v_state`` × unit size."""
     state = v.state.mul(par.entity_unitsize[s.node_state], level="node")
     state.columns = by_storage(state.columns, s)
-    return [(state, 'storage_state_dt_e')]
+    return [(to_storage_unit(state, s), 'storage_state_dt_e')]
 
 
 def storage_usage(par, s, v, r, debug):
@@ -78,7 +113,7 @@ def storage_usage(par, s, v, r, debug):
     of its node minus the flows into it, times the step duration), the quantity an upper-level fix_usage caps."""
     usage = r.storage_usage_dt.copy()
     usage.columns = by_storage(usage.columns, s)
-    return [(usage, 'storage_usage_dt_e')]
+    return [(to_storage_unit(usage, s), 'storage_usage_dt_e')]
 
 
 def _ends(s) -> tuple[dict[str, str], dict[str, str]]:
@@ -140,15 +175,18 @@ def storage_flow(par, s, v, r, debug):
     if not parts:
         return []
     state = {storage: node for node, storage in storage_of_node(s).items()}
+    conversion, k_of = unit_conversions(s), state_conversions(s)
     columns = {}
     for storage, f in parts.items():
-        node = state[storage]
+        node, c, k = state[storage], conversion[storage], k_of[storage]
         self_discharge = (r.self_discharge_loss_dt[node] if node in r.self_discharge_loss_dt.columns
                           else pd.Series(0.0, index=r.flow_dt.index))
-        values = {"charge": f["into_storage"], "discharge": f["into_node"],
-                  "charge_loss": f["from_node"] - f["into_storage"],
-                  "discharge_loss": f["from_storage"] - f["into_node"],
-                  "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0)}
+        # The state side is in k × the storage's units, the node side in the node's (D57: each where measured).
+        charge = f["into_storage"] / k
+        values = {"charge": charge, "discharge": f["into_node"],
+                  "charge_loss": f["from_node"] - charge * c,
+                  "discharge_loss": f["from_storage"] / k - f["into_node"] / c,
+                  "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0) / k}
         for parameter in FLOW_PARAMETERS:
             columns[(storage, parameter)] = values[parameter]
     dt = pd.DataFrame(columns, index=r.flow_dt.index)
@@ -172,6 +210,7 @@ def storage_slack(par, s, v, r, debug):
             continue
         dt = slack[columns].mul(par.node_capacity_for_scaling[columns], axis=1).clip(lower=0)
         dt.columns = by_storage(pd.Index(columns, name="node"), s)
+        dt = to_storage_unit(dt, s)
         d = annualize_dt_to_d(dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration,
                               div_level=1)
         results += [(dt, f'storage_slack_{direction}_dt_e'), (d, f'storage_slack_{direction}_d_e')]

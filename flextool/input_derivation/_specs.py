@@ -330,6 +330,14 @@ _PARAMETER_SPECS: list[dict] = [
         "filter_in_type": ["str"],
     },
     {
+        # A built-in storage's own unit (a label; its results are in it where measured at the storage): read by
+        # process_outputs (flextool.units_of_measure.read_storage_units), never by the engine.
+        "cl_pars": [("storage", "unit_of_measure")],
+        "header": "storage,unit_of_measure",
+        "filename": "input/storage__unit_of_measure.csv",
+        "filter_in_type": ["str"],
+    },
+    {
         "cl_pars": [("node", "penalty_down"), ("node", "penalty_up"), ("node", "self_discharge_loss"),
                     ("node", "availability"), ("node", "storage_state_reference_value")],
         "header": "node,nodeParam,time,pt_node",

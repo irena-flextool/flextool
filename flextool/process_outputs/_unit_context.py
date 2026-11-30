@@ -99,5 +99,17 @@ def unit_context_from(s, par=None, provider=None) -> UnitContext:
         group_nodes=_members(getattr(s, "group_node", None), node_level=1),
         connection_nodes={c: tuple(nodes) for c, nodes in connection_nodes.items()},
         flowgroup_nodes=_members(getattr(s, "group_process_node", None), node_level=2),
-        storage_nodes={st: (n,) for st, n in _pairs(getattr(s, "storage_state_node", None))},
+        storage_nodes=_storage_nodes(s),
+        storage_units=uom.read_storage_units(provider),
     )
+
+
+def _storage_nodes(s) -> dict[str, tuple[str]]:
+    """``{storage: (its node,)}``: the node a built-in storage charges from and discharges to, the node that holds
+    the state of a ``node_is_the_storage`` storage."""
+    from flextool.process_outputs.out_storage import built_in_storage_nodes
+
+    out = {st: (n,) for st, n in _pairs(getattr(s, "storage_state_node", None))}
+    if getattr(s, "storage_flow", None) is not None and len(s.storage_flow):
+        out.update({st: (n,) for st, n in built_in_storage_nodes(s).items()})
+    return out

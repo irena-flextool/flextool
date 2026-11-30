@@ -1384,6 +1384,18 @@ def storage_state_node(source: "InputSource") -> pl.DataFrame:
     return _storage_pairs(source, "storage__state_node", "node", "n")
 
 
+def storage_unit_conversion(source: "InputSource") -> pl.DataFrame:
+    """The explicit ``unit_conversion`` of the storages (node units per storage unit), for the outputs: they report a
+    built-in storage's quantities in the unit where each is measured (D57).  Schema: ``[storage, value]``."""
+    df = _try_param(source, "storage", "unit_conversion")
+    if df is None:
+        return _empty({"storage": pl.Utf8, "value": pl.Float64})
+    return (df.lazy()
+              .select(pl.col("name").cast(pl.Utf8).alias("storage"), pl.col("value").cast(pl.Float64))
+              .sort("storage")
+              .collect())
+
+
 def storage_internal_entity(source: "InputSource") -> pl.DataFrame:
     """The internal entities of the built-in storages (the storage view's ``storage__internal_entity``), which the
     outputs hide from the node, unit and connection tables.  Schema: ``[storage, e]``."""
@@ -2126,6 +2138,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "nodeState": nodeState,
     "storage_state_node": storage_state_node,
     "storage_internal_entity": storage_internal_entity,
+    "storage_unit_conversion": storage_unit_conversion,
     "storage_tie": storage_tie,
     "storage_combined_limit": storage_combined_limit,
     "storage_exclusive": storage_exclusive,
@@ -2224,7 +2237,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 # Set projections whose empty result means "no member" (field set to None), not "keep the seed".
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # Complete reads of the storage view's classes (outputs only): no row means no storage.
-    "storage_state_node", "storage_internal_entity", "storage_tie", "storage_combined_limit", "storage_exclusive",
+    "storage_state_node", "storage_internal_entity", "storage_unit_conversion", "storage_tie", "storage_combined_limit", "storage_exclusive",
     "connection_cost_sink", "group_follow_node",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",

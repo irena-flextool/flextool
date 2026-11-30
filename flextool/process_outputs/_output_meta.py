@@ -1496,8 +1496,9 @@ class UnitContext:
     (its output nodes with a non-zero ``conversion_flow_coeff``, in arc order, else its input nodes),
     ``shared_capacity`` names the units whose outputs share the capacity
     (:func:`flextool.units_of_measure.shares_capacity`), ``connection_nodes`` maps a connection to its two ends,
-    ``group_nodes`` a nodeGroup to its member nodes, ``flowgroup_nodes`` a flowGroup to the nodes of its arcs and
-    ``storage_nodes`` a storage to the node that holds its state.
+    ``group_nodes`` a nodeGroup to its member nodes, ``flowgroup_nodes`` a flowGroup to the nodes of its arcs,
+    ``storage_nodes`` a storage to its node (``storage__node``) and ``storage_units`` a storage to its own
+    ``unit_of_measure`` (the explicit ones; a storage without one is in its node's unit).
     :data:`UNIT_SOURCE` says which of them a table's unit comes from.  A context without ``node_units`` gives
     the default units, except that ``entity_annuity_d_p`` tells its storage nodes (CUR per amount, ``CUR/MWh``)
     from its units and connections (CUR per rate, ``CUR/MW``) whenever the context knows the units and
@@ -1512,12 +1513,13 @@ class UnitContext:
     connection_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     flowgroup_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     storage_nodes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    storage_units: Mapping[str, str] = field(default_factory=dict)
     footer: "FooterUnits | None" = field(default=None, compare=False)
 
     @property
     def is_default(self) -> bool:
-        """Whether every node is MWh (the units are then exactly the transforms' default units)."""
-        return not self.node_units
+        """Whether every node and storage is MWh (the units are then exactly the transforms' default units)."""
+        return not self.node_units and not any(not uom.is_default(u) for u in self.storage_units.values())
 
     def to_json(self) -> dict:
         """The context as the JSON object of :data:`UNIT_CONTEXT_FILE` (sorted, so the file is deterministic)."""
@@ -1532,6 +1534,7 @@ class UnitContext:
             "group_nodes": nodes(self.group_nodes),
             "flowgroup_nodes": nodes(self.flowgroup_nodes),
             "storage_nodes": nodes(self.storage_nodes),
+            "storage_units": {k: self.storage_units[k] for k in sorted(self.storage_units)},
         }
 
     @classmethod
@@ -1547,6 +1550,7 @@ class UnitContext:
             connection_nodes=nodes("connection_nodes"),
             flowgroup_nodes=nodes("flowgroup_nodes"),
             storage_nodes=nodes("storage_nodes"),
+            storage_units={str(k): str(v) for k, v in (data.get("storage_units") or {}).items()},
         )
 
 
@@ -1670,8 +1674,8 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "node_d_ep": UnitSource("node", _U.NODE),
     "storage_state_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_usage_dt_e": UnitSource("storage", _U.STORAGE),
-    "storage_flow_dt_ep": UnitSource("storage", _U.STORAGE),
-    "storage_flow_d_ep": UnitSource("storage", _U.STORAGE),
+    "storage_flow_dt_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
+    "storage_flow_d_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
     "storage_slack_up_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_slack_down_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_slack_up_d_e": UnitSource("storage", _U.STORAGE),
@@ -1700,7 +1704,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "unit_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
     "storage_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
-    "storage_flow_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
+    "storage_flow_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True, side="part"),
     "unit_cohort_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_cohort_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
     "storage_cohort_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
@@ -1833,10 +1837,13 @@ def entity_label(template: str, kind: UnitSourceKind, value, ctx: UnitContext, *
         return uom.capacity_units(template, ctx.capacity_nodes.get(name, ()), units,
                                   shared=name in ctx.shared_capacity)
     if kind is _U.STORAGE:
-        # A storage takes the unit of the node that holds its state (a storage the context does not know: its name
-        # is its node's, the in-memory vocabulary).
-        nodes = ctx.storage_nodes.get(name, (name,))
-        return uom.fill(template, uom.node_unit(nodes[0], units))
+        # A storage takes its own unit, else its node's (a storage the context does not know: its name is its
+        # node's, the in-memory vocabulary); a quantity measured at the node takes the node's (D57).
+        storage, side = uom.split_side_key(name)
+        node_unit = uom.node_unit(ctx.storage_nodes.get(storage, (storage,))[0], units)
+        if side in uom.NODE_SIDE:
+            return uom.fill(template, node_unit)
+        return uom.fill(template, ctx.storage_units.get(storage) or node_unit)
     nodes = {_U.CONNECTION_ENDS: ctx.connection_nodes, _U.GROUP_MEMBERS: ctx.group_nodes,
              _U.FLOWGROUP_ARCS: ctx.flowgroup_nodes}[kind].get(name, ())
     return uom.fill(template, uom.units_of(nodes, units))
@@ -1896,14 +1903,26 @@ def _column_transforms(output_key: str, columns, level_names=None):
     return out, names
 
 
-def _row_entities(index, level: str) -> list | None:
-    """The distinct values of the row level *level* of *index*, in first-seen order (``None`` when *index* has
-    no such level)."""
+def row_keys(output_key: str, index) -> list[str] | None:
+    """The unit key of each row of *index* for the row-keyed table *output_key*: its :data:`UNIT_SOURCE` level's
+    value, with the side level's value when the source has one (:func:`flextool.units_of_measure.side_key`);
+    ``None`` when *index* lacks a level.  The keys of :func:`row_units`."""
+    source = UNIT_SOURCE.get(output_key)
     names = list(getattr(index, "names", None) or [])
-    if level not in names:
+    if source is None or source.level not in names or (source.side is not None and source.side not in names):
         return None
-    values = index.get_level_values(level) if hasattr(index, "get_level_values") else index
-    return list(dict.fromkeys(str(v) for v in values))
+
+    def values(level):
+        return index.get_level_values(level) if hasattr(index, "get_level_values") else index
+    if source.side is None:
+        return [str(v) for v in values(source.level)]
+    return [uom.side_key(v, side) for v, side in zip(values(source.level), values(source.side))]
+
+
+def _row_entities(output_key: str, index) -> list | None:
+    """The distinct :func:`row_keys` of *index*, in first-seen order (``None`` without them)."""
+    keys = row_keys(output_key, index)
+    return None if keys is None else list(dict.fromkeys(keys))
 
 
 def row_units(output_key: str, index, columns, ctx=None, *, level_names=None) -> "dict[str, dict[str, str]] | None":
@@ -1920,7 +1939,7 @@ def row_units(output_key: str, index, columns, ctx=None, *, level_names=None) ->
         return None
     if not _any_node_units(ctx) and not _any_footer_rows(ctx, output_key):
         return None
-    entities = _row_entities(index, source.level)
+    entities = _row_entities(output_key, index)
     if entities is None:
         return None
     cols, names = _column_transforms(output_key, columns, level_names)
@@ -1999,7 +2018,10 @@ def resolve_columns(
             unit = written
         elif source is not None and not source.row and _follows_nodes(output_key, tf, c):
             pos = _level_position(output_key, source.level, len(label), names)
-            unit = _unit_of(tf, c, output_key, label[pos] if pos is not None else None)
+            side = (_level_position(output_key, source.side, len(label), names) if source.side is not None
+                    else None)
+            value = None if pos is None else uom.side_key(label[pos], None if side is None else label[side])
+            unit = _unit_of(tf, c, output_key, value)
         else:
             unit = tf.unit
         out.append(ColumnMeta(
