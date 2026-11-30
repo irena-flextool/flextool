@@ -80,7 +80,6 @@ __all__ = [
     "DatabaseTimeFacts",
     "validate_profile_links",
     "validate_zero_conversion_coeff",
-    "validate_built_in_storage_groups",
     "validate_basic_sanity",
     "warn_profiles_as_percent",
     "value_alternatives",
@@ -2300,39 +2299,6 @@ def _max_flow_unconstrained(db) -> float:
             return max(vals)
     default = _definition_default(db, "model", "max_flow_for_unconstrained_variables")
     return float(default) if isinstance(default, (int, float)) else 1e6
-
-
-def validate_built_in_storage_groups(db) -> None:
-    """A built-in storage's node in a group that would also have to hold the storage's internal state node.
-
-    A built-in storage (``round_trip``) keeps its state on an internal node.  The group roles that act on the
-    nodes of a group as a part of the model's structure, stochastic branches (``include_stochastics``), a coarser
-    time step (``new_stepduration``) and a decomposition region (``decomposition_method``), would have to hold that
-    node too; this FlexTool does not put it there yet, so such a storage is refused (the other group roles count
-    the storage through its node, as they should).  Use ``node_is_the_storage`` with a connection for such a
-    storage.  Raises :class:`FlexToolConfigError` naming the storage and the group."""
-    view = getattr(db, "storage_view", None)
-    if view is None or not view.built_in:
-        return
-    storage_of = {part.node: [] for part in view.built_in.values()}
-    for storage, part in view.built_in.items():
-        storage_of[part.node].append(storage)
-    roles: dict[str, list[str]] = {}
-    for name, inert in (("include_stochastics", ("no",)), ("new_stepduration", ()), ("decomposition_method",
-                                                                                     ("none",))):
-        for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=name):
-            if pv["type"] is not None and pv["parsed_value"] is not None and str(pv["parsed_value"]) not in inert:
-                roles.setdefault(pv["entity_byname"][0], []).append(name)
-    errors = []
-    for ent in db.find_entities(entity_class_name="group__node"):
-        group, node = ent["entity_byname"]
-        if node in storage_of and group in roles:
-            for storage in sorted(storage_of[node]):
-                errors.append(f"storage {storage} (round_trip) is on node {node}, which is in group {group} with "
-                              f"{', '.join(sorted(roles[group]))}: a built-in storage cannot be in such a group yet; "
-                              "use node_is_the_storage with a connection for it.")
-    if errors:
-        raise FlexToolConfigError("Storage input errors:\n  " + "\n  ".join(errors))
 
 
 def validate_zero_conversion_coeff(db) -> None:

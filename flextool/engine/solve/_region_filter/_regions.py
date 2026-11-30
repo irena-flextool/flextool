@@ -9,7 +9,7 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess.flex_data import FlexData
+from flextool.engine.preprocess.flex_data import FlexData, structural_group_node
 
 
 _logger = logging.getLogger(__name__)
@@ -131,8 +131,10 @@ def load_region_membership(
     out: dict[str, dict[str, set[str]]] = {}
     nodes_by_g: dict[str, set[str]] = {}
     procs_by_g: dict[str, set[str]] = {}
-    if data.group_node is not None and data.group_node.height > 0:
-        for r in data.group_node.iter_rows(named=True):
+    # A built-in storage's state node is in its node's region (structural_group_node).
+    group_node = structural_group_node(data)
+    if group_node is not None and group_node.height > 0:
+        for r in group_node.iter_rows(named=True):
             nodes_by_g.setdefault(r["g"], set()).add(r["n"])
     if data.group_entity is not None and data.group_entity.height > 0:
         # group_entity is the union (g, e) — to get processes we'd need

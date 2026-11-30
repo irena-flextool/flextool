@@ -7,7 +7,7 @@ from pathlib import Path
 import polars as pl
 from polar_high import Param
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
-from flextool.engine.preprocess.flex_data._container import FlexData
+from flextool.engine.preprocess.flex_data._container import FlexData, structural_group_node
 
 
 def _realized_steps(sd: Path, flex_data: "FlexData", *, provider: "object | None" = None) -> "pl.DataFrame | None":
@@ -313,7 +313,7 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
     else:
         procs = _frame_values(d.process_online, "p") | _frame_values(
             getattr(d, "process_reserve_upDown_node_active", None), "p")
-    gn, gs = d.group_node, d.groupStochastic
+    gn, gs = structural_group_node(d), d.groupStochastic
     if na_role(d) != "uc_only" and all(f is not None and f.height > 0 for f in (gn, gs, d.nodeBalance)):
         nodes = (_frame_values(gn.join(gs.select("g").unique(), on="g", how="semi"), "n")
                  & _frame_values(d.nodeBalance, "n"))

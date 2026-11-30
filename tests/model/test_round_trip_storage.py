@@ -558,23 +558,6 @@ def test_sizes_and_availability_of_a_time_varying_efficiency() -> None:
     assert math.isclose(part.unit_size_energy, 100.0) and math.isclose(part.flow_ref, 22.5)
 
 
-def test_a_built_in_storage_in_a_structural_group_is_refused(tmp_path_factory) -> None:
-    """The node of a built-in storage in a group with include_stochastics: the internal state node would have to be
-    in the group too, which this FlexTool does not do yet, so the run stops with an error naming the storage and
-    the group."""
-    from flextool.engine import run_chain_from_db
-    from flextool.engine.input._solve_state import FlexToolConfigError
-    from tests.engine._unit_db import make_db
-
-    base = _base(**R1_BASE)
-    part = _round_trip(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0)
-    entities = base[0] + part[0] + [["group", "g_stoch", None], ["group__node", ["g_stoch", "elec"], None]]
-    values = base[1] + part[1] + [["group", "g_stoch", "include_stochastics", b64("yes", "str")]]
-    url, scen = make_db(tmp_path_factory, alt="grp", values=values, base_chain=["init"], entities=entities)
-    with pytest.raises(FlexToolConfigError, match="storage S .*group g_stoch with include_stochastics"):
-        run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("grp_w"))
-
-
 def test_combined_limit_takes_the_charge_arc_into_its_own_state_node() -> None:
     """combinedFlowLimit is written once per step, on the arc into the storage's own state node, also when the
     storage's node elec is itself a state node (a node_is_the_storage storage T on elec)."""

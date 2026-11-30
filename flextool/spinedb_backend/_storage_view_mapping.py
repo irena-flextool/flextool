@@ -16,6 +16,7 @@ from spinedb_api import to_database
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_view import (
     EXPLICIT_ONLY,
+    GROUP_FOLLOW_NODE,
     GROUP_STORAGE_NODE,
     NODE_PARAMETERS,
     PROFILE_CLASS,
@@ -112,6 +113,17 @@ class StorageViewMapping:
                                                     ("storage_view", "connection", (part.flow,))))
             for name, value in part.node_values.items():
                 self._values.append(self._new_value(defs, "node", (part.state,), name, value, node_ids[part.state]))
+        # A built-in storage's state node in the groups of its node, for the structural group roles only.
+        states_of: dict[str, list[str]] = {}
+        for part in view.built_in.values():
+            states_of.setdefault(part.node, []).append(part.state)
+        if states_of and db.find_entity_classes(name="group__node"):
+            follow = sorted({(ent["entity_byname"][0], state) for ent in db.find_entities(entity_class_name="group__node")
+                             if ent["entity_byname"][1] in states_of for state in states_of[ent["entity_byname"][1]]})
+            for byname in follow:
+                self._entities.append(_Item(id=("storage_view", GROUP_FOLLOW_NODE, byname), name="__".join(byname),
+                                            entity_class_name=GROUP_FOLLOW_NODE, entity_byname=byname,
+                                            element_name_list=byname))
         node_of = view.state_node_of()
         # The storage parameters, on the node.
         for s_name, n_name in NODE_PARAMETERS.items():

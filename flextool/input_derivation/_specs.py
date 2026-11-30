@@ -42,6 +42,9 @@ _ENTITY_SPECS: list[EntitySpec] = [
     # The storages' memberships in investment, retirement and cumulative limits (the storage view's
     # ``group__storage`` on the storage's node).
     EntitySpec(["group__storage_node"], "group,node", "input/group__storage_node.csv"),
+    # A built-in storage's state node in the groups of its node, read only by the structural group roles
+    # (stochastic branches, the coarse step, the decomposition region; the storage view's ``group__follow_node``).
+    EntitySpec(["group__follow_node"], "group,node", "input/group__follow_node.csv"),
     EntitySpec(["group__unit", "group__connection"], "group,process", "input/group__process.csv"),
     EntitySpec(["flowGroup__unit__node", "flowGroup__connection__node"], "flowGroup,process,node",
                "input/flowGroup__process__node.csv"),

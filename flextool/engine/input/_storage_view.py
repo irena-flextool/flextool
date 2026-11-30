@@ -31,6 +31,9 @@ A ``round_trip`` storage S on node X becomes two internal entities with reserved
   ``simultaneous_allowed`` storage with ``round_trip_efficiency`` 1 and no variable cost gets one signed flow instead
   (``no_losses_no_variable_cost``, :func:`_signed_flow`).
 
+For each ``group__node(g, X)``, ``group__follow_node(g, S|state)`` (:data:`GROUP_FOLLOW_NODE`): the state node
+is in X's stochastic branches, coarse step and decomposition region, and in no other role of g.
+
 A connection measures an arc at its receiving end, so the charge is measured into the storage and the discharge at
 the node (D46).  Three internal classes carry what the connection and node vocabulary cannot: the energy / flow
 investment tie (``storage__tie``), the combined charge + discharge limit (``storage__combined_limit``) and the arcs
@@ -74,6 +77,13 @@ EXPLICIT_ONLY: frozenset[str] = frozenset({"existing"})
 PROFILE_CLASS = ("storage__profile", "node__profile")
 #: The engine's class of the storages' group memberships (investment, retirement and cumulative limits only).
 GROUP_STORAGE_NODE = "group__storage_node"
+#: The engine's class ``(group, node)`` that puts a built-in storage's state node in each group of its node, read only
+#: by the group roles that place a node in the model's structure: stochastic branches, the coarse step (blocks) and
+#: the decomposition region (``structural_group_node``).  Every other role reads ``group__node`` and sees only the
+#: storage's node.
+GROUP_FOLLOW_NODE = "group__follow_node"
+#: The membership classes the structural group roles read (each as ``<class>.csv`` on the emit route).
+STRUCTURAL_GROUP_NODE_CLASSES: tuple[str, ...] = ("group__node", GROUP_FOLLOW_NODE)
 #: The engine's class ``(storage, node)`` of the node that holds each storage's state: the outputs report that
 #: node's state, capacity and costs under the storage's name (``process_outputs.out_storage``).
 STORAGE_STATE_NODE = "storage__state_node"

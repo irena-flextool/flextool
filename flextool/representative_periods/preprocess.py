@@ -22,6 +22,7 @@ from flextool.representative_periods.netload import (
     build_netload_matrix,
     demand_match_default_caps,
 )
+from flextool.representative_periods._built_in_storages import built_in_storage_inflows
 from flextool.representative_periods.netload_inputs import read_netload_inputs
 from flextool.representative_periods.weights import compute_weight_matrix
 
@@ -61,6 +62,8 @@ def _read_time_series(
     raw_inflows = params_to_dict(
         db=db, cl="node", par="inflow", mode=DictMode.DICT
     )
+    # A built-in storage's inflow, under its state node's name (built_in_storage_inflows).
+    raw_inflows.update(built_in_storage_inflows(db)[0])
     profiles: dict[str, list[tuple[str, float]]] = {
         k: v for k, v in raw_profiles.items() if isinstance(v, list)
     }
@@ -121,10 +124,13 @@ def _read_region_maps(
 
     # region -> set of member node names
     region_node_sets: dict[str, set[str]] = {r: set() for r in region_groups}
+    state_nodes_of = built_in_storage_inflows(db)[1]
     for item in db.get_entity_items(entity_class_name="group__node"):
         group_name, node_name = item["element_name_list"]
         if group_name in wanted:
             region_node_sets[group_name].add(node_name)
+            # A built-in storage's state node is in the groups of its node.
+            region_node_sets[group_name].update(state_nodes_of.get(node_name, ()))
 
     # node -> profiles attached to it
     node_profiles: dict[str, list[str]] = {}

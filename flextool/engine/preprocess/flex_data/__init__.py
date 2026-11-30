@@ -26,7 +26,7 @@ Modules (this package re-exports the public names; private helpers are imported 
 """
 
 from flextool.engine.preprocess.flex_data._readers import ROLL_END_TIED_KINDS
-from flextool.engine.preprocess.flex_data._container import FlexData
+from flextool.engine.preprocess.flex_data._container import FlexData, structural_group_node
 from flextool.engine.preprocess.flex_data._coarse import (
     coarse_process_exclusions,
     coarse_process_reasons,
@@ -46,6 +46,7 @@ from flextool.engine.preprocess.flex_data._load import load_flextool, reference_
 __all__ = [
     "ROLL_END_TIED_KINDS",
     "FlexData",
+    "structural_group_node",
     "coarse_process_exclusions",
     "coarse_process_reasons",
     "coarse_tie_straddles",

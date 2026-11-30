@@ -74,6 +74,7 @@ from polar_high import Param
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
+    stochastic_members,
     _anchor_fan_members,
     _check_pbt_branch_coverage,
     _check_pre_reveal_reads_have_forecast,
@@ -791,16 +792,8 @@ def _read_stoch_profiles(inp: Path,
                     stoch_processes.add(row[df.columns[1]])
         except Exception:
             pass
-    stoch_nodes: set[str] = set()
-    p = inp / "group__node.csv"
-    if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
-                    stoch_nodes.add(row[df.columns[1]])
-        except Exception:
-            pass
+    # A built-in storage's state node is stochastic with its node (stochastic_members).
+    stoch_nodes = stochastic_members(inp / "group__node.csv", inp / "groupIncludeStochastics.csv", provider=provider)
 
     stoch_profile: set[str] = set()
     p = inp / "process__profile__profile_method.csv"

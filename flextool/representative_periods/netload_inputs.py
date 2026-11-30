@@ -32,6 +32,7 @@ from spinedb_api import DatabaseMapping
 
 from flextool.engine.input._db_reader import DictMode, params_to_dict
 from flextool.engine.preprocess.params._existing import _INVEST_NOT_ALLOWED
+from flextool.representative_periods._built_in_storages import built_in_storage_inflows
 
 # The schema default of ``unit__node__profile.profile_method``. A unit whose
 # arc never sets ``profile_method`` explicitly returns NO row from the param
@@ -110,6 +111,7 @@ def _coerce_float(value: object) -> float | None:
 
 def _read_inflows(
     db: DatabaseMapping,
+    storage_inflows: dict[str, object],
 ) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float]]:
     """Split node ``inflow`` into time-varying series and scalar demand levels.
 
@@ -119,6 +121,8 @@ def _read_inflows(
     as ``demand_scalar``. Both maps are returned sorted by node name.
     """
     raw_inflows = params_to_dict(db=db, cl="node", par="inflow", mode=DictMode.DICT)
+    # A built-in storage's inflow, under its state node's name (built_in_storage_inflows).
+    raw_inflows.update(storage_inflows)
     demand_ts: dict[str, list[tuple[str, float]]] = {}
     demand_scalar: dict[str, float] = {}
     for name in sorted(raw_inflows):
@@ -246,17 +250,18 @@ def _read_step_durations(db: DatabaseMapping) -> dict[str, float]:
     return durations
 
 
-def _read_all_nodes(db: DatabaseMapping) -> list[str]:
-    """Sorted names of every ``node`` entity."""
+def _read_all_nodes(db: DatabaseMapping, state_nodes_of: dict[str, list[str]]) -> list[str]:
+    """Sorted names of every ``node`` entity and of the built-in storages' state nodes."""
+    states = [s for nodes in state_nodes_of.values() for s in nodes]
     return sorted(
-        item["entity_byname"][0]
-        for item in db.get_entity_items(entity_class_name="node")
+        [item["entity_byname"][0] for item in db.get_entity_items(entity_class_name="node")] + states
     )
 
 
 def _read_units_by_group(
     db: DatabaseMapping,
     all_nodes: list[str],
+    state_nodes_of: dict[str, list[str]],
 ) -> tuple[dict[str, list[str]], str]:
     """Resolve aggregation units and the granularity.
 
@@ -301,6 +306,8 @@ def _read_units_by_group(
         group_name, node_name = item["element_name_list"]
         if group_name in flagged_set:
             group_nodes[group_name].add(node_name)
+            # A built-in storage's state node is in the groups of its node.
+            group_nodes[group_name].update(state_nodes_of.get(node_name, ()))
 
     # Report (do not raise) nodes shared by >= 2 flagged groups; count in each.
     node_to_groups: dict[str, list[str]] = {}
@@ -353,13 +360,14 @@ def read_netload_inputs(db: DatabaseMapping) -> NetloadInputs:
     """
     db.fetch_all("parameter_value")
 
-    demand_ts, demand_scalar = _read_inflows(db)
+    storage_inflows, state_nodes_of = built_in_storage_inflows(db)
+    demand_ts, demand_scalar = _read_inflows(db, storage_inflows)
     profiles = _read_profiles(db)
     vre = _read_vre(db)
     _print_unit_count_capacity_note(vre)
     step_durations = _read_step_durations(db)
-    all_nodes = _read_all_nodes(db)
-    units_by_group, granularity = _read_units_by_group(db, all_nodes)
+    all_nodes = _read_all_nodes(db, state_nodes_of)
+    units_by_group, granularity = _read_units_by_group(db, all_nodes, state_nodes_of)
 
     return NetloadInputs(
         units_by_group=units_by_group,

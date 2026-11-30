@@ -663,6 +663,8 @@ class FlexData:
     groupInertia: pl.DataFrame | None = None             # (g,)
     groupNonSync: pl.DataFrame | None = None             # (g,)
     group_node: pl.DataFrame | None = None               # (g, n)
+    # A built-in storage's state node in the groups of its node: read only through structural_group_node.
+    group_follow_node: pl.DataFrame | None = None        # (g, n)
     process_unit: pl.DataFrame | None = None             # (p,)  set of unit-typed processes (mod's process_unit set)
     process_sink_inertia: pl.DataFrame | None = None     # (p, sink)
     process_source_inertia: pl.DataFrame | None = None   # (p, source)
@@ -884,3 +886,16 @@ class FlexData:
             if current is not None and value is not current:
                 return
         object.__setattr__(self, name, value)
+
+
+def structural_group_node(d: FlexData) -> "pl.DataFrame | None":
+    """``(g, n)`` of the group roles that place a node in the model's structure: stochastic branches, the coarse
+    step and the decomposition region.  ``group_node`` plus ``group_follow_node``, which puts a built-in storage's
+    state node in each group of its node (the storage view); every other group role reads ``group_node`` alone.
+    Without a built-in storage in a group this is ``group_node`` itself."""
+    gn, gf = getattr(d, "group_node", None), getattr(d, "group_follow_node", None)
+    if gf is None or gf.height == 0:
+        return gn
+    if gn is None or gn.height == 0:
+        return gf
+    return pl.concat([gn.select("g", "n"), gf.select(pl.col(c).cast(gn.schema[c]) for c in ("g", "n"))])

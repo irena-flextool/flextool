@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Iterable
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
 from flextool.engine.preprocess._provider_io import _provider_key
 
 
@@ -66,6 +67,28 @@ from flextool.engine.preprocess._provider_io import _provider_key
 # header row to skip; an empty / missing frame yields the same empty
 # dict / list the legacy loop produced.
 # ---------------------------------------------------------------------------
+
+
+def stochastic_members(group_entity_csv: Path, group_stochastic_csv: Path, *, provider) -> set[str]:
+    """The entities of ``group_entity_csv`` (``group__<entity>.csv``) in a group of ``group_stochastic_csv``.  For
+    nodes, ``group__node.csv`` also takes ``group__follow_node.csv``: a built-in storage's state node is stochastic
+    with its node (the storage view)."""
+    groups = frozenset(_read_singles(group_stochastic_csv, provider=provider))
+    paths = [Path(group_entity_csv)]
+    if paths[0].name == f"{STRUCTURAL_GROUP_NODE_CLASSES[0]}.csv":
+        paths += [paths[0].with_name(f"{cls}.csv") for cls in STRUCTURAL_GROUP_NODE_CLASSES[1:]]
+    out: set[str] = set()
+    for path in paths:
+        df = provider.get(_provider_key(path))
+        if df is None:
+            continue
+        for row in df.iter_rows():
+            if len(row) < 2:
+                continue
+            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
+            if c0 in groups and c1:
+                out.add(c1)
+    return out
 
 def _cell_str(value: "object | None") -> str:
     """Reproduce a ``csv.reader`` cell string for a native frame value.
@@ -1105,16 +1128,7 @@ class PdtLookup:
                                              period_pos=2, periods=list(self._ts_for_d))
         self._pdt = inherit_pd_branch_periods(self._pdt, self._pe_for_d, key_cols=["e", "param", "d", "t"],
                                               period_pos=2, periods=list(self._ts_for_d))
-        groups_stoch = frozenset(_read_singles(group_stochastic_csv, provider=provider))
-        self._stoch_entity: set[str] = set()
-        ge_df = provider.get(_provider_key(group_entity_csv))
-        if ge_df is not None:
-            for row in ge_df.iter_rows():
-                if len(row) < 2:
-                    continue
-                c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-                if c0 in groups_stoch and c1:
-                    self._stoch_entity.add(c1)
+        self._stoch_entity: set[str] = stochastic_members(group_entity_csv, group_stochastic_csv, provider=provider)
         _check_ungrouped_reads_have_realized_branch(self._pbt, 1, self._stoch_entity, anchor_members,
                                                     self._tb_for_d, self._ts_for_d, fan_for_d=self._fan_for_d,
                                                     kind=kind)

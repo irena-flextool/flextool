@@ -114,8 +114,11 @@ def na_role(d) -> str:
 
 
 def _stochastic_nodes(d) -> "pl.DataFrame | None":
-    """Nodes ``n`` in a group of groupStochastic; None when there are none."""
-    gn, gs = d.group_node, d.groupStochastic
+    """Nodes ``n`` in a group of groupStochastic (a built-in storage's state node with its node:
+    ``structural_group_node``); None when there are none."""
+    from flextool.engine.preprocess.flex_data import structural_group_node
+
+    gn, gs = structural_group_node(d), d.groupStochastic
     if not _has_rows(gn) or not _has_rows(gs):
         return None
     nodes = gn.join(gs, on="g", how="inner").select("n").unique()

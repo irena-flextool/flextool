@@ -40,6 +40,8 @@ from typing import TYPE_CHECKING, Iterable
 
 import polars as pl
 
+from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
+
 if TYPE_CHECKING:  # pragma: no cover
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
@@ -138,6 +140,16 @@ def _read_two_col_dict(path: Path) -> dict[str, list[str]]:
     return out
 
 
+def _region_group_nodes(input_dir: Path) -> dict[str, list[str]]:
+    """``{group: nodes}`` of the region groups: ``group__node.csv`` and ``group__follow_node.csv`` (a built-in
+    storage's state node is in its node's region; the storage view)."""
+    out: dict[str, list[str]] = {}
+    for cls in STRUCTURAL_GROUP_NODE_CLASSES:
+        for g, nodes in _read_two_col_dict(input_dir / f"{cls}.csv").items():
+            out.setdefault(g, []).extend(nodes)
+    return out
+
+
 def _read_connection_endpoints(
     input_dir: Path,
 ) -> dict[str, tuple[str, str]]:
@@ -189,7 +201,7 @@ def discover_region_membership(
     whose name starts with ``region_``" (the LH2 fixture convention).
     """
     # group → nodes / units / connections mappings
-    group_nodes = _read_two_col_dict(input_dir / "group__node.csv")
+    group_nodes = _region_group_nodes(input_dir)
     group_processes = _read_two_col_dict(input_dir / "group__process.csv")
 
     # Discover all decomposition regions: pragmatic heuristic for V1 is
@@ -389,6 +401,7 @@ def _build_column_specs() -> dict[str, list[tuple[int, str]]]:
     # Group-related: col 0 group, col 1 node/process.
     specs["group__node.csv"] = [(1, "node")]  # keep group; filter node
     specs["group__storage_node.csv"] = [(1, "node")]  # the storages' nodes in investment limits
+    specs["group__follow_node.csv"] = [(1, "node")]  # the built-in storages' state nodes in their nodes' groups
     specs["group__process.csv"] = [(1, "process")]
     specs["flowGroup__process__node.csv"] = [(1, "process"), (2, "node")]
 
@@ -726,7 +739,7 @@ def build_region_directory(
     if all_regions is not None:
         mem.all_regions = set(all_regions) | {region}
         # Re-populate other_region_* given the authoritative list.
-        group_nodes = _read_two_col_dict(input_dir / "group__node.csv")
+        group_nodes = _region_group_nodes(input_dir)
         group_processes = _read_two_col_dict(input_dir / "group__process.csv")
         units = set(_read_single_col(input_dir / "process_unit.csv"))
         connections = set(_read_single_col(input_dir / "process_connection.csv"))
@@ -971,6 +984,15 @@ def _provider_two_col_dict(
     return out
 
 
+def _provider_region_group_nodes(provider: "FlexDataProvider") -> dict[str, list[str]]:
+    """Provider-side analogue of :func:`_region_group_nodes`."""
+    out: dict[str, list[str]] = {}
+    for cls in STRUCTURAL_GROUP_NODE_CLASSES:
+        for g, nodes in _provider_two_col_dict(provider, f"{cls}.csv").items():
+            out.setdefault(g, []).extend(nodes)
+    return out
+
+
 def _provider_connection_endpoints(
     provider: "FlexDataProvider",
 ) -> dict[str, tuple[str, str]]:
@@ -997,7 +1019,7 @@ def discover_region_membership_from_provider(
     provider: "FlexDataProvider", region: str,
 ) -> RegionMembership:
     """Provider-side analogue of :func:`discover_region_membership`."""
-    group_nodes = _provider_two_col_dict(provider, "group__node.csv")
+    group_nodes = _provider_region_group_nodes(provider)
     group_processes = _provider_two_col_dict(provider, "group__process.csv")
 
     all_groups = set(_provider_single_col(provider, "group.csv"))
@@ -1129,7 +1151,7 @@ def build_region_provider(
     mem = discover_region_membership_from_provider(provider, region)
     if all_regions is not None:
         mem.all_regions = set(all_regions) | {region}
-        group_nodes = _provider_two_col_dict(provider, "group__node.csv")
+        group_nodes = _provider_region_group_nodes(provider)
         group_processes = _provider_two_col_dict(provider, "group__process.csv")
         units = set(_provider_single_col(provider, "process_unit.csv"))
         connections = set(_provider_single_col(provider, "process_connection.csv"))

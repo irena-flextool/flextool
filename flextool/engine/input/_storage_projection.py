@@ -18,13 +18,14 @@ def apply_storage_view(reader) -> None:
     value rows; a built-in storage's internal node and connection are added as entities with their own values;
     ``storage__profile`` becomes the class ``node__profile`` and ``group__storage`` the class
     ``group__storage_node``; each storage's state node is the class ``storage__state_node``, its internal entities
-    ``storage__internal_entity`` (read by the outputs), and a built-in storage's investment tie, combined limit
+    ``storage__internal_entity`` (read by the outputs), a built-in storage's state node in the groups of its node
+    the class ``group__follow_node`` (read by the structural group roles), and a built-in storage's investment tie, combined limit
     and cost arcs the classes ``storage__tie``, ``storage__combined_limit`` and ``connection__cost_sink`` (read by
     the model).  The view is kept as :attr:`storage_view`.  A database without the class (no storages) gets an
     empty view.
     """
     from flextool.engine.input._storage_view import (
-        CONNECTION_COST_SINK, EXPLICIT_ONLY, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS,
+        CONNECTION_COST_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS,
         STORAGE_COMBINED_LIMIT, STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE, StorageView,
         build_storage_view,
     )
@@ -175,7 +176,13 @@ def apply_storage_view(reader) -> None:
     # The storages' state nodes, internal entities, investment ties, combined limits and cost arcs (classes of
     # their own, for the outputs and the model).
     built = sorted(view.built_in.values(), key=lambda b: b.storage)
+    states_of: dict[str, list[str]] = {}
+    for b in built:
+        states_of.setdefault(b.node, []).append(b.state)
+    follow = sorted({(el[0], state) for _e, _n, el in rows_of("group__node") if el and el[1] in states_of
+                     for state in states_of[el[1]]})
     for cls, dims, pairs in (
+            (GROUP_FOLLOW_NODE, ["group", "node"], follow),
             (STORAGE_STATE_NODE, ["storage", "node"], sorted(state_of.items())),
             (STORAGE_INTERNAL_ENTITY, ["storage", "entity"],
              [(name, e) for name, parts in sorted(view.internal_of.items()) for e in parts]),

@@ -29,6 +29,7 @@ from flextool.engine.preprocess._provider_io import (
 )
 from flextool.engine.preprocess.emit._base_steps import read_new_step_base_steps
 from flextool.engine.preprocess.emit._pdt_lookup import (
+    stochastic_members,
     _anchor_fan_members,
     _check_pbt_branch_coverage,
     _check_pre_reveal_reads_have_forecast,
@@ -126,27 +127,6 @@ def _read_pairs_to_dict(path: Path, key_col: int,
         if c0 and c1:
             cells = (c0, c1)
             out.setdefault(cells[key_col], []).append(cells[other_col])
-    return out
-
-
-def _read_stochastic_entities(group_entity_csv: Path,
-                              group_stochastic_csv: Path,
-                              *, provider: "object | None" = None,
-                              ) -> set[str]:
-    """``stoch_entity = { e : exists g ∈ groupIncludeStochastics with (g, e) ∈ group__<entity> }``."""
-    stoch_groups = frozenset(
-        _read_singles(group_stochastic_csv, provider=provider)
-    )
-    out: set[str] = set()
-    df = provider.get(_provider_key(group_entity_csv))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 in stoch_groups and c1:
-            out.add(c1)
     return out
 
 
@@ -249,7 +229,7 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
     )
     balance_union = n_balance | n_balance_period
 
-    stoch_node = _read_stochastic_entities(
+    stoch_node = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -470,7 +450,7 @@ def derive_pdtNodeInflow_vectorized(input_dir: Path, solve_data_dir: Path,
     )
     balance_union = n_balance | n_balance_period
 
-    stoch_node = _read_stochastic_entities(
+    stoch_node = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -807,12 +787,12 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
 
     # Stochastic profile UNION: any profile referenced via a stochastic
     # process / node / process_node binding.
-    stoch_processes = _read_stochastic_entities(
+    stoch_processes = stochastic_members(
         input_dir / "group__process.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
     )
-    stoch_nodes = _read_stochastic_entities(
+    stoch_nodes = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -986,12 +966,12 @@ def derive_pdtProfile_vectorized(input_dir: Path, solve_data_dir: Path,
 
     # Stochastic profile UNION: any profile referenced via a stochastic
     # process / node / process_node binding.
-    stoch_processes = _read_stochastic_entities(
+    stoch_processes = stochastic_members(
         input_dir / "group__process.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
     )
-    stoch_nodes = _read_stochastic_entities(
+    stoch_nodes = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,

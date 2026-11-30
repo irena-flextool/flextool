@@ -1559,7 +1559,17 @@ def groupStochastic(source: "InputSource") -> pl.DataFrame:
 
 def group_node(source: "InputSource") -> pl.DataFrame:
     """Membership ``group__node``.  Schema: ``[g, n]``."""
-    df = _try_entities(source, "group__node")
+    return _group_node_class(source, "group__node")
+
+
+def group_follow_node(source: "InputSource") -> pl.DataFrame:
+    """A built-in storage's state node in the groups of its node (the storage view's ``group__follow_node``), read
+    only by the structural group roles (``flex_data.structural_group_node``).  Schema: ``[g, n]``."""
+    return _group_node_class(source, "group__follow_node")
+
+
+def _group_node_class(source: "InputSource", cls: str) -> pl.DataFrame:
+    df = _try_entities(source, cls)
     if df is None:
         return _empty({"g": pl.Utf8, "n": pl.Utf8})
     return (df.lazy()
@@ -2138,6 +2148,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "groupNonSync": groupNonSync,
     "groupStochastic": groupStochastic,
     "group_node": group_node,
+    "group_follow_node": group_follow_node,
     "group_entity": group_entity,
     "group_process_node": group_process_node,
     "group_co2_max_period": group_co2_max_period,
@@ -2206,6 +2217,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # Complete reads of the storage view's classes (outputs only): no row means no storage.
     "storage_state_node", "storage_internal_entity", "storage_tie", "storage_combined_limit", "connection_cost_sink",
+    "group_follow_node",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",
     "process_sink_nonSync",

@@ -189,7 +189,6 @@ def run(
         validate_startup_inputs,
         validate_output_min_coeff,
         validate_profile_links,
-        validate_built_in_storage_groups,
         validate_zero_conversion_coeff,
         validate_basic_sanity,
         warn_profiles_as_percent,
@@ -264,7 +263,6 @@ def run(
         input_errors: list[str] = []
         for check in (lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
                       lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
-                      lambda: validate_built_in_storage_groups(db),
                       lambda: validate_basic_sanity(backend)):
             try:
                 check()
