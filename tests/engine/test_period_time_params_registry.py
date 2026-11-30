@@ -18,14 +18,28 @@ from flextool.engine.input._param_shapes import (
 # The ``storage`` parameters (data version 85) take the shapes of the node parameter the storage view writes
 # (``_storage_view.NODE_PARAMETERS``, for the node keys in the registry), plus the unit size (a constant) and the
 # existing count (a constant or a period map).  Split by hand from the node shapes:
+# The built-in storages' own parameters (round_trip, separate) take the shapes of the connection, unit or node
+# parameter they become (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``), those without a registry entry none; the
+# unit sizes are constants and the fixed costs constants or period maps.  Split by hand from those shapes:
+# connection / unit efficiency, availability and other_operational_cost and node penalty_up / penalty_down are
+# dual 2-D; connection / unit invest_cost and the fixed costs period-only; the unit sizes excluded (constants).
+# charge_discharge_method (transfer_method), is_non_synchronous (is_DC) and inflow have no registry entry.
+_BUILT_IN_DUAL_2D = {("storage", p) for p in (
+    "round_trip_efficiency", "availability_flow", "other_operational_cost", "penalty_up", "penalty_down",
+    "charge_efficiency", "discharge_efficiency")}
+_BUILT_IN_PERIOD_ONLY = {("storage", p) for p in (
+    "invest_cost_flow", "invest_cost_charge", "invest_cost_discharge",
+    "fixed_cost_flow", "fixed_cost_charge", "fixed_cost_discharge")}
+_BUILT_IN_EXCLUDED = {("storage", p) for p in ("unit_size_flow", "unit_size_charge", "unit_size_discharge")}
 _STORAGE_DUAL_2D = {("storage", p) for p in (
-    "availability", "self_discharge_loss", "storage_state_reference_value")}
+    "availability", "self_discharge_loss", "storage_state_reference_value")} | _BUILT_IN_DUAL_2D
 _STORAGE_PERIOD_ONLY = {("storage", p) for p in (
     "cumulative_max_capacity", "cumulative_min_capacity", "discount_rate", "invest_cost_energy",
     "invest_max_period", "invest_min_period", "life_extension_cost", "life_extension_years", "lifetime_technical",
-    "net_salvage_value", "payback_time", "retire_max_period", "retire_min_period", "number_of_existing_storages")}
+    "net_salvage_value", "payback_time", "retire_max_period", "retire_min_period", "number_of_existing_storages",
+    )} | _BUILT_IN_PERIOD_ONLY
 _STORAGE_EXCLUDED = {("storage", p) for p in (
-    "age_at_model_start", "build_year", "end_of_life_method", "invest_method", "unit_size_energy")}
+    "age_at_model_start", "build_year", "end_of_life_method", "invest_method", "unit_size_energy")} | _BUILT_IN_EXCLUDED
 
 # The three EXACT Shape members that define membership (NOT substring
 # matching — e.g. MAP_PERIOD_TIER_FACET must be EXCLUDED).
@@ -40,13 +54,13 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_98_split_25_dual_1_time_only_71_period_only_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 98
-    # 25 dual-axis: 24 with the full 2-D shape (21 of the other classes, incl. node.energy_margin_adder, which has no
-    # time-only map, + the 3 storage ones) + commodity.price (two 1-D).
+def test_count_is_111_split_32_dual_1_time_only_77_period_only_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 111
+    # 32 dual-axis: 31 with the full 2-D shape (21 of the other classes, incl. node.energy_margin_adder, which has no
+    # time-only map, + the 3 + 7 storage ones) + commodity.price (two 1-D).
     dual_2d = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                if Shape.MAP_PERIOD_TIME in v}
-    assert len(dual_2d) == 24
+    assert len(dual_2d) == 31
     assert {k for k in dual_2d if k[0] == "storage"} == _STORAGE_DUAL_2D
     assert PARAM_ALLOWED_SHAPES[("node", "energy_margin_adder")] == {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_PERIOD_TIME}
@@ -57,12 +71,12 @@ def test_count_is_98_split_25_dual_1_time_only_71_period_only_1_period_map_only(
     # 1 time-only: the per-timestep weight map of a timeset.
     time_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_TIME}}
     assert time_only == {("timeset", "timeset_weights")}
-    # 71 period-only: 57 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative, the user-constraint
+    # 77 period-only: 57 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative, the user-constraint
     # constant, unit__inputNode.startup_energy and the entities' lifetime_technical / payback_time /
-    # discount_rate / life_extension_cost / life_extension_years) + the 14 storage ones: exactly {SCALAR, MAP_PERIOD}.
+    # discount_rate / life_extension_cost / life_extension_years) + the 14 + 6 storage ones: exactly {SCALAR, MAP_PERIOD}.
     period_only = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                    if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD}}
-    assert len(period_only) == 71
+    assert len(period_only) == 77
     assert {k for k in period_only if k[0] == "storage"} == _STORAGE_PERIOD_ONLY
     for cls in ("unit", "node", "connection", "storage"):
         assert {(cls, "lifetime_technical"), (cls, "payback_time"), (cls, "discount_rate"),
@@ -93,7 +107,7 @@ def test_facet_and_scalar_str_shapes_excluded():
         *((cls, name) for cls in ("node", "unit", "connection")
           for name in ("age_at_model_start", "build_year", "end_of_life_method")),
         ("model", "start_year"),
-        # The storage counterparts of the node's constants and scalar strings, and the storage's unit size.
+        # The storage counterparts of the node's constants and scalar strings, and the storage's unit sizes.
         *_STORAGE_EXCLUDED,
     }
     for key in excluded:

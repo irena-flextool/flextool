@@ -91,12 +91,24 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     storage becomes its node again (``node_type`` storage where the storage is active, its parameters back on the
     node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
     ``existing``), ``storage__profile`` becomes ``node__profile`` and ``group__storage`` becomes ``group__node``;
-    the storage classes, ``storage_method`` and its list go.  The v85 migration turns the result back into *data*
-    (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data* is not changed."""
+    the storage classes, the storage definitions v85 adds (``storage_method`` and the built-in storages' own
+    parameters, none of which has a name before 85) and the value lists v85 adds go, and the connection and group
+    ``transfer_method`` member and values ``exclusive_mip`` are ``exact`` again.  The v85 migration turns the result
+    back into *data* (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data*
+    is not changed."""
     import copy
+
+    from flextool.update_flextool.db_migration.v85 import V85_LISTS, V85_TRANSFER_LISTS, V85_TRANSFER_RENAME
 
     data = copy.deepcopy(data)
     old_name = names_before_v85()
+    renamed = {base64.b64encode(json.dumps(new).encode()).decode("ascii"):
+               base64.b64encode(json.dumps(old).encode()).decode("ascii") for old, new in V85_TRANSFER_RENAME.items()}
+    transfer_params = set(V85_TRANSFER_LISTS.values())
+
+    def before_v85(value):
+        """A packed ``[base64, type]`` member or value with its v85 transfer-method name undone."""
+        return [renamed.get(value[0], value[0]), *value[1:]]
     gone = {"storage", "storage__node", "storage__profile", "group__storage"}
     node_of = {e[1][0]: e[1][1] for e in data["entities"] if e[0] == "storage__node"}
 
@@ -110,13 +122,14 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     profile_class = next(r for r in data["entity_classes"] if r[0] == "storage__profile")
     data["entity_classes"] = [r for r in data["entity_classes"] if r[0] not in gone] + [
         ["node__profile", ["node", "profile"], *profile_class[2:]]]
-    lists = [r for r in data["parameter_value_lists"] if r[0] != "storage_methods"]
+    lists = [[r[0], before_v85(r[1])] if r[0] in V85_TRANSFER_LISTS else r
+             for r in data["parameter_value_lists"] if r[0] not in V85_LISTS]
     lists.append(["node_type", [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]])
     data["parameter_value_lists"] = lists
     for key in ("parameter_definitions", "parameter_types"):
         rows = []
         for row in data[key]:
-            if (row[0], row[1]) == ("storage", "storage_method"):
+            if row[0] == "storage" and (row[0], row[1]) not in old_name:
                 continue
             if (row[0], row[1]) in old_name:
                 row = [*old_name[(row[0], row[1])], *row[2:]]
@@ -155,6 +168,8 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
             values.append([cls, name, *old_name[(pv[0], pv[2])][1:], *pv[3:]])
         elif pv[0] == "node" and pv[2] == "node_type" and pv[4] in storage_alts.get(pv[1], ()):
             continue
+        elif (pv[0], pv[2]) in transfer_params:
+            values.append([*pv[:3], before_v85(pv[3]), *pv[4:]])
         else:
             values.append(pv)
     for node, alts in sorted(storage_alts.items()):

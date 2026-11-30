@@ -66,9 +66,9 @@ def test_the_main_tables_come_first(query: str, first: list[str]) -> None:
 
 def test_dual_tables_rank_below_the_capacity_tables_on_invest() -> None:
     """Without dual, marginal or shadow in the question a dual table's score is halved: "invest" lists the three
-    capacity tables, then the duals (before: only the duals)."""
-    stems = _stems("invest", 6)
-    assert stems[:3] == CAPACITY and all(s.startswith("dual_") for s in stems[3:6])
+    capacity tables, then the built-in storages' flow capacity table, then the duals (before: only the duals)."""
+    stems = _stems("invest", 7)
+    assert stems[:4] == [*CAPACITY, "storage_flow_capacity_ed_p"] and all(s.startswith("dual_") for s in stems[4:7])
 
 
 def test_the_tool_lists_the_preferred_tables(ctx) -> None:

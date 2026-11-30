@@ -68,12 +68,13 @@ PATCHED_SCENARIOS: dict[str, tuple[str | list[str], list, list]] = {
         ["unit__inputNode", ["coal_plant", "coal_market"], "other_operational_cost", 2.0],
         ["unit__outputNode", ["coal_plant", "west"], "other_operational_cost", 3.0],
     ], []),
-    # Every invest entity of the base (coal_plant, battery, battery_inverter) gets non-zero invest / retire minimum
-    # totals and a retire_max_period: the DB producers drop unauthored (zero) minimum rows and write per-period caps
-    # for authored entities only, while the emit's CSVs carry a row for every invest / divest entity.
+    # Every invest entity of the base (coal_plant, the storage battery, battery_inverter) gets non-zero invest /
+    # retire minimum totals and a retire_max_period: the DB producers drop unauthored (zero) minimum rows and write
+    # per-period caps for authored entities only, while the emit's CSVs carry a row for every invest / divest entity.
+    # The storage's limits are on the storage class since data version 85.
     "invest_retire_limits_all": ("network_coal_wind_battery_invest_cumulative", [
         *_invest_retire_limits("unit", "coal_plant"),
-        *_invest_retire_limits("node", "battery"),
+        *_invest_retire_limits("storage", "battery"),
         *_invest_retire_limits("connection", "battery_inverter"),
     ], []),
     # lp_snapshot's nonsync_internal_dc: a non-synchronous group {west, east} with flagged wind; west_east runs

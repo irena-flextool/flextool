@@ -26,7 +26,7 @@ def test_process_exact_csv_round_trip(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.engine._csv_reload import copy_runner_meta, load_from_dump
 
-    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exact"), base_chain=LL)
+    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exclusive_mip"), base_chain=LL)
     wf = tmp_path_factory.mktemp("ex_dump_wf")
     steps = run_chain_from_db(url, scen, work_folder=wf, csv_dump=True, keep_solutions=True)
     step = list(steps.values())[-1]
