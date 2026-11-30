@@ -104,14 +104,12 @@ class StorageViewMapping:
         node_ids = {name: item["id"] for name, item in node_items.items()}
         for part in view.built_in.values():
             node_ids[part.state] = ("storage_view", "node", part.state)
-            for cls, byname in (("node", (part.state,)), ("connection", (part.flow,)),
-                                ("connection__node__node", part.elements)):
+            for cls, byname in (("node", (part.state,)), *part.entities):
                 self._entities.append(_Item(id=("storage_view", cls, byname), name="__".join(byname),
                                             entity_class_name=cls, entity_byname=byname, element_name_list=byname
                                             if len(byname) > 1 else ()))
-            for name, value in part.connection_values.items():
-                self._values.append(self._new_value(defs, "connection", (part.flow,), name, value,
-                                                    ("storage_view", "connection", (part.flow,))))
+            for cls, byname, name, value in part.values:
+                self._values.append(self._new_value(defs, cls, byname, name, value, ("storage_view", cls, byname)))
             for name, value in part.node_values.items():
                 self._values.append(self._new_value(defs, "node", (part.state,), name, value, node_ids[part.state]))
         # A built-in storage's state node in the groups of its node, for the structural group roles only.

@@ -577,8 +577,9 @@ def _storage_shapes() -> "dict[tuple[str, str], set[Shape]]":
     # The built-in storages' own parameters: the shapes of the connection or node parameter they become.
     out.update({("storage", name): set(PARAM_ALLOWED_SHAPES[engine])
                 for name, engine in BUILT_IN_ENGINE_PARAMETERS.items() if engine in PARAM_ALLOWED_SHAPES})
-    out[("storage", "unit_size_flow")] = {Shape.SCALAR}
-    out[("storage", "fixed_cost_flow")] = {Shape.SCALAR, Shape.MAP_PERIOD}
+    for part in ("flow", "charge", "discharge"):
+        out[("storage", f"unit_size_{part}")] = {Shape.SCALAR}
+        out[("storage", f"fixed_cost_{part}")] = {Shape.SCALAR, Shape.MAP_PERIOD}
     return out
 
 

@@ -550,12 +550,13 @@ def test_sizes_and_availability_of_a_time_varying_efficiency() -> None:
 
     part = _view(build_storage_view, unit_size_flow=22.5, round_trip_efficiency=_spine_time_map([0.81, 0.64]),
                  availability_flow=0.5).built_in["S"]
-    assert part.connection_values["virtual_unitsize"] == pytest.approx(22.5)
-    eff = part.connection_values["efficiency"]
+    conn = {name: v for cls, byname, name, v in part.values if (cls, byname) == ("connection", ("S|flow",))}
+    assert conn["virtual_unitsize"] == pytest.approx(22.5)
+    eff = conn["efficiency"]
     assert list(eff.indexes) == STEPS[:2] and eff.index_name == "time"
     assert list(eff.values) == pytest.approx([0.9, 0.8])
-    assert part.connection_values["availability"] == 0.5
-    assert math.isclose(part.unit_size_energy, 100.0) and math.isclose(part.flow_ref, 22.5)
+    assert conn["availability"] == 0.5
+    assert math.isclose(part.unit_size_energy, 100.0)
 
 
 def test_combined_limit_takes_the_charge_arc_into_its_own_state_node() -> None:

@@ -356,10 +356,10 @@ def _warn_integer_region(region: str, rdata: FlexData) -> None:
     """Warn when a region subproblem has integer columns (whole-unit online status, exact direction switch): the
     Benders cuts use the subproblem's duals, which are not valid for a mixed-integer subproblem.  Quiet when the
     solve's ``reduce_unit_detail_method`` relaxes integers (``relax_integrality``: the integer online columns are
-    continuous, and ``process_exact`` is already cleared)."""
+    continuous, and ``process_exact`` / ``storage_exclusive`` are already cleared)."""
     pss = getattr(rdata, "process_source_sink", None)
     in_region = ({str(p) for p in pss.get_column("p").to_list()} if pss is not None and pss.height > 0 else set())
-    integer_sets = [getattr(rdata, "process_exact", None)]
+    integer_sets = [getattr(rdata, "process_exact", None), getattr(rdata, "storage_exclusive", None)]
     if not getattr(rdata, "relax_integrality", False):
         integer_sets.append(getattr(rdata, "process_online_integer", None))
     names = sorted(in_region & {str(p) for f in integer_sets

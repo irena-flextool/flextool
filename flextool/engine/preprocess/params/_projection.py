@@ -1391,15 +1391,22 @@ def storage_internal_entity(source: "InputSource") -> pl.DataFrame:
 
 
 def storage_tie(source: "InputSource") -> pl.DataFrame:
-    """The internal connection and state node of each built-in storage whose energy and flow capacities are invested
-    and retired together (the storage view's ``storage__tie``; ``model/_storage_ties.py``).  Schema: ``[p, n]``."""
-    return _internal_pairs(source, "storage__tie", ("connection", "p"), ("node", "n"))
+    """The internal processes (connection or units) and state node of each built-in storage whose flow and energy
+    capacities are invested and retired together (the storage view's ``storage__tie``; ``model/_storage_ties.py``).
+    Schema: ``[p, n]``."""
+    return _internal_pairs(source, "storage__tie", ("process", "p"), ("node", "n"))
 
 
 def storage_combined_limit(source: "InputSource") -> pl.DataFrame:
-    """The internal connection of each built-in storage with ``charge_discharge_method`` ``combined_limit`` (the
-    storage view's ``storage__combined_limit``; ``model/_storage_ties.py``).  Schema: ``[storage, p]``."""
-    return _internal_pairs(source, "storage__combined_limit", ("storage", "storage"), ("connection", "p"))
+    """The internal processes of each built-in storage with ``charge_discharge_method`` ``combined_limit`` (the
+    storage view's ``storage__combined_limit``; ``model/core/_flows.py``).  Schema: ``[storage, p]``."""
+    return _internal_pairs(source, "storage__combined_limit", ("storage", "storage"), ("process", "p"))
+
+
+def storage_exclusive(source: "InputSource") -> pl.DataFrame:
+    """The two units of each ``separate`` storage with ``charge_discharge_method`` ``exclusive_mip`` (the storage
+    view's ``storage__exclusive``; ``model/_exact.py``).  Schema: ``[storage, p]``."""
+    return _internal_pairs(source, "storage__exclusive", ("storage", "storage"), ("process", "p"))
 
 
 def connection_cost_sink(source: "InputSource") -> pl.DataFrame:
@@ -2121,6 +2128,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "storage_internal_entity": storage_internal_entity,
     "storage_tie": storage_tie,
     "storage_combined_limit": storage_combined_limit,
+    "storage_exclusive": storage_exclusive,
     "connection_cost_sink": connection_cost_sink,
     "process_unit": process_unit,
     "process_min_load_eff": process_min_load_eff,
@@ -2216,8 +2224,8 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 # Set projections whose empty result means "no member" (field set to None), not "keep the seed".
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # Complete reads of the storage view's classes (outputs only): no row means no storage.
-    "storage_state_node", "storage_internal_entity", "storage_tie", "storage_combined_limit", "connection_cost_sink",
-    "group_follow_node",
+    "storage_state_node", "storage_internal_entity", "storage_tie", "storage_combined_limit", "storage_exclusive",
+    "connection_cost_sink", "group_follow_node",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",
     "process_sink_nonSync",

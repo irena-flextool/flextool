@@ -15,18 +15,19 @@ def apply_storage_view(reader) -> None:
     The node that holds each storage's state (its node for ``node_is_the_storage``, the internal state node of a
     built-in storage) gets ``node_type`` storage and, under its node names (:data:`~._storage_view.NODE_PARAMETERS`),
     the storage's parameter definitions (their defaults; :data:`~._storage_view.EXPLICIT_ONLY` without one) and
-    value rows; a built-in storage's internal node and connection are added as entities with their own values;
+    value rows; a built-in storage's internal node, connection or units are added as entities with their own values;
     ``storage__profile`` becomes the class ``node__profile`` and ``group__storage`` the class
     ``group__storage_node``; each storage's state node is the class ``storage__state_node``, its internal entities
     ``storage__internal_entity`` (read by the outputs), a built-in storage's state node in the groups of its node
-    the class ``group__follow_node`` (read by the structural group roles), and a built-in storage's investment tie, combined limit
-    and cost arcs the classes ``storage__tie``, ``storage__combined_limit`` and ``connection__cost_sink`` (read by
-    the model).  The view is kept as :attr:`storage_view`.  A database without the class (no storages) gets an
+    the class ``group__follow_node`` (read by the structural group roles), and a built-in storage's investment tie, combined limit,
+    exclusive units and cost arcs the classes ``storage__tie``, ``storage__combined_limit``, ``storage__exclusive``
+    and ``connection__cost_sink`` (read by the model).  The view is kept as :attr:`storage_view`.  A database without the class (no storages) gets an
     empty view.
     """
     from flextool.engine.input._storage_view import (
         CONNECTION_COST_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE, GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS,
-        STORAGE_COMBINED_LIMIT, STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE, StorageView,
+        STORAGE_COMBINED_LIMIT, STORAGE_EXCLUSIVE, STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE,
+        StorageView,
         build_storage_view,
     )
 
@@ -105,17 +106,18 @@ def apply_storage_view(reader) -> None:
         values=values, defaults={pname: pdef["default_value"] for pname, pdef in storage_pdefs.items()},
         entity_names=user_names, warn=False)
     reader.storage_view = view
-    # The internal entities of the built-in storages, with their own values.
-    cid_conn = reader._class_name_to_id.get("connection")
-    cid_arc = reader._class_name_to_id.get("connection__node__node")
+    # The internal entities of the built-in storages (connection or units, with their arcs), with their own values.
     for part in view.built_in.values():
-        if cid_conn is None or cid_arc is None:
-            raise KeyError("a built-in storage needs the classes connection and connection__node__node")
         node_eid[part.state] = add_entity(nid, (part.state,))
-        conn = add_entity(cid_conn, (part.flow,))
-        add_entity(cid_arc, part.elements)
-        for name, value in part.connection_values.items():
-            add_value(cid_conn, name, conn, value)
+        eids: dict[tuple[str, tuple[str, ...]], tuple[int, int]] = {}
+        for cls, byname in part.entities:
+            cid = reader._class_name_to_id.get(cls)
+            if cid is None:
+                raise KeyError(f"a built-in storage needs the class {cls}")
+            eids[(cls, byname)] = (cid, add_entity(cid, byname))
+        for cls, byname, name, value in part.values:
+            cid, eid = eids[(cls, byname)]
+            add_value(cid, name, eid, value)
     state_of = view.state_node_of()
     node_of_eid = {eid: node_eid[state_of[name]] for eid, name in storage_name.items() if name in state_of}
     # The storage parameters, on the node.
@@ -186,11 +188,10 @@ def apply_storage_view(reader) -> None:
             (STORAGE_STATE_NODE, ["storage", "node"], sorted(state_of.items())),
             (STORAGE_INTERNAL_ENTITY, ["storage", "entity"],
              [(name, e) for name, parts in sorted(view.internal_of.items()) for e in parts]),
-            (STORAGE_TIE, ["connection", "node"], [(b.flow, b.state) for b in built if b.tied]),
-            (STORAGE_COMBINED_LIMIT, ["storage", "connection"],
-             [(b.storage, b.flow) for b in built if b.combined_limit]),
-            (CONNECTION_COST_SINK, ["connection", "node"],
-             [(b.flow, n) for b in built if b.cost_sinks is not None for n in b.cost_sinks])):
+            (STORAGE_TIE, ["process", "node"], [(p, b.state) for b in built for p in b.tied]),
+            (STORAGE_COMBINED_LIMIT, ["storage", "process"], [(b.storage, p) for b in built for p in b.combined]),
+            (STORAGE_EXCLUSIVE, ["storage", "process"], [(b.storage, p) for b in built for p in b.exclusive]),
+            (CONNECTION_COST_SINK, ["connection", "node"], [pair for b in built for pair in b.cost_sinks])):
         cid = add_class(cls, dims)
         for elements in pairs:
             add_entity(cid, tuple(elements))

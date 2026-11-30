@@ -13,7 +13,8 @@ Unit detail (``reduce_unit_detail_method``; the parts each value takes are in :d
 
 * ``integers`` — ``relax_integrality`` (``v_online_integer`` continuous, same names and rows) and ``process_exact``
   cleared: an ``exact`` connection behaves as ``regular`` (both directions keep their own flow and losses, only the
-  direction binary and its two rows go).
+  direction binary and its two rows go); ``storage_exclusive`` too: an ``exclusive_mip`` ``separate`` storage
+  behaves as ``simultaneous_allowed``.
 * ``ramps`` — ramp limits and ramp costs: the four ramp-limit sets, the ramp speeds, the ramp-cost set and its
   ``p_ramp_cost_arc``, and the carried roll-end flow (``p_roll_continue_flow`` and its duration; nothing reads it
   without them).  ``dt_ramp_link`` / ``dt_online_wrap`` / ``dt_ramp_carry`` stay: online_change and the minimum
@@ -626,6 +627,10 @@ def _reduce_unit(d: "FlexData", parts: frozenset[str], report: ReduceReport,
         if exact:
             removed["exact"] = sorted(exact)
             new["process_exact"] = None
+        exclusive = _names(d.storage_exclusive, "storage")
+        if exclusive:
+            removed["exclusive_storage"] = sorted(exclusive)
+            new["storage_exclusive"] = None
     if "ramps" in parts:
         limits = set().union(*(_names(getattr(d, f"process_source_sink_ramp_limit_{k}"))
                                for k in ("sink_up", "sink_down", "source_up", "source_down")))
@@ -802,6 +807,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "integer_online": "integer units online made continuous for {}",
     "online_unused": "online variables left out (nothing in this solve uses them) for {}",
     "exact": "exclusive_mip connections behave as regular for {}",
+    "exclusive_storage": "exclusive_mip storages charge and discharge as simultaneous_allowed for {}",
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",
@@ -816,8 +822,8 @@ _REMOVED_TEXT: dict[str, str] = {
     "non_synchronous": "non-synchronous limits left out for {}",
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
-_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs", "min_load", "capacity_min_coeff",
-              "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
+_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "exclusive_storage", "ramp_limits", "ramp_costs",
+              "min_load", "capacity_min_coeff", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
 _SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
 _NOTE_TEXT: dict[str, str] = {
     "reserves_from_capacity": "the reserves of {} now come from built capacity, not online capacity",

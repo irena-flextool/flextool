@@ -496,11 +496,13 @@ class FlexData:
     # connection tables).  Text columns.
     storage_state_node: pl.DataFrame | None = None       # (storage, n)
     storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
-    # The built-in storages' internal connection p and state node n invested and retired together, their
-    # combined_limit connections and the arcs that pay a connection's variable cost (model/_storage_ties.py,
+    # The built-in storages' internal processes p (connection or units) and state node n invested and retired
+    # together, their combined_limit processes, the two units of an exclusive_mip separate storage and the arcs that
+    # pay a connection's variable cost (model/_storage_ties.py, core/_flows.py, model/_exact.py,
     # params/_direct.apply_varcost_params).  Text columns.
     storage_tie: pl.DataFrame | None = None             # (p, n)
     storage_combined_limit: pl.DataFrame | None = None  # (storage, p)
+    storage_exclusive: pl.DataFrame | None = None       # (storage, p)
     connection_cost_sink: pl.DataFrame | None = None    # (p, n)
     storage_bind_within_timeblock: pl.DataFrame | None = None
     storage_bind_forward_only: pl.DataFrame | None = None    # set: (n,)

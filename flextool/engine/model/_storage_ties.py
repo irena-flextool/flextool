@@ -1,12 +1,14 @@
 """The investment ties of built-in storages: energy and flow capacity invested and retired together.
 
-A built-in storage (``storage_method`` ``round_trip``) is an internal state node (energy, ``v_invest_n``) and an
-internal connection (flow, ``v_invest_p``), each counted in units of its own unit size (``unit_size_energy``,
-``unit_size_flow``; the storage view, ``engine/input/_storage_view.py``).  When the storage view ties the two
-(``storage_tie``: no ``invest_cost_energy``, or no ``invest_cost_flow``; D48 = D24 for round_trip), one storage unit is one energy unit
-and one flow unit, so the tie is an equality of counts: the investment, the retirement of existing capacity, the
-retirement of each model-built cohort and the life extension of each cohort.  The investment and retirement limits
-are the state node's (energy, MWh); the connection follows through these rows.
+A built-in storage is an internal state node (energy, ``v_invest_n``) and internal flow processes (``v_invest_p``):
+the connection of a ``round_trip`` storage, the charging and discharging units of a ``separate`` one, each counted in
+units of its own unit size (``unit_size_energy``, ``unit_size_flow`` / ``unit_size_charge`` /
+``unit_size_discharge``; the storage view, ``engine/input/_storage_view.py``).  The storage view ties a flow process
+to the energy (``storage_tie``, D48 per part): every part when the energy has no ``invest_cost_energy``, otherwise
+each part without its own invest cost.  One storage unit is then one energy unit and one unit of each tied process,
+so the tie is an equality of counts: the investment, the retirement of existing capacity, the retirement of each
+model-built cohort and the life extension of each cohort.  The investment and retirement limits are the state node's
+(energy, MWh); the tied processes follow through these rows.
 
 Owns the rows ``storageInvestTie``, ``storageDivestTie``, ``storageDivestBuiltTie`` and ``storageExtendTie``.
 """
@@ -57,7 +59,9 @@ def _tie(b: "_Build", name: str, var_p, var_n, keys: tuple[str, ...]) -> None:
     energy = var_n.frame.select("n", *keys).join(pairs.select("n"), on="n", how="semi")
     flow_k, energy_k = align_join_dtypes(flow, energy, ["n", *keys])
     over = flow_k.join(energy_k, on=["n", *keys], how="inner")
-    if over.height != flow_k.height or over.height != energy_k.height:
+    # Every flow cell has its energy cell, and every energy cell at least one flow cell (a separate storage ties
+    # two units to one state node).
+    if over.height != flow_k.height or over.select("n", *keys).unique().height != energy_k.height:
         raise ValueError(f"{name}: the energy and flow parts of a tied built-in storage have different "
                          f"{', '.join(keys)} cells; they must share the investment periods and cohorts")
     if over.height == 0:
@@ -81,9 +85,10 @@ def add_constraints(b: "_Build") -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_invest_p[p,d] − Σ_n storage_tie[p,n] · v_invest_n[n,d] = 0
     #   ∀ (p,d) ∈ pd_invest_set, p ∈ storage_tie
-    #   storage_tie = {(p,n) : the internal connection p and state node n of a built-in storage whose energy and
-    #     flow are invested together (at most one of invest_cost_energy / invest_cost_flow given; D48)}
-    # One storage unit is one energy unit (unit_size_energy) and one flow unit (unit_size_flow), so the flow
+    #   storage_tie = {(p,n) : an internal process p (round_trip connection, separate charging or discharging unit)
+    #     and the state node n of a built-in storage, invested together (no invest_cost_energy, or no invest cost
+    #     of p's own part; D48)}
+    # One storage unit is one energy unit (unit_size_energy) and one unit of p (its flow size), so the flow
     # investment follows the energy investment, whose limits bind.
     _tie(b, "storageInvestTie", getattr(b, "v_invest_p", None), getattr(b, "v_invest_n", None), ("d",))
 
