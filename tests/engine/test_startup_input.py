@@ -36,9 +36,10 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_terms
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, make_db, time_map, utf8
+from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -287,8 +288,13 @@ def test_co2_cap_binds_on_the_start_up_input_alone(tmp_path_factory) -> None:
 # CSP turbine started on tank heat (startup_and_input)
 
 
+# The heat tank: 1000 MWh (one storage of that size), fix_start 0.4.
+_TANK = storage_rows("tank", unit_size_energy=1000.0, number_of_existing_storages=1.0,
+                     storage_start_end_method="fix_start", storage_state_start=0.4, pack=b64_auto, described=True)
+
+
 def _csp_entities() -> list:
-    return [["node", "elec", None], ["node", "tank", None], ["unit", "turb", None],
+    return [["node", "elec", None], ["node", "tank", None], *_TANK[0], ["unit", "turb", None],
             ["unit__inputNode", ["turb", "tank"], None], ["unit__outputNode", ["turb", "elec"], None]]
 
 
@@ -296,9 +302,7 @@ def _csp_values() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],
             ["node", "elec", "node_type", _s("balance")],
             ["node", "elec", "inflow", time_map({"t0002": -20.0, "t0003": -20.0}, 0.0)],
-            ["node", "tank", "node_type", _s("storage")], ["node", "tank", "existing", _f(1000.0)],
-            ["node", "tank", "storage_start_end_method", _s("fix_start")],
-            ["node", "tank", "storage_state_start", _f(0.4)],
+            *_TANK[1],
             ["unit", "turb", "existing", _f(50.0)], ["unit", "turb", "efficiency", _f(0.4)],
             ["unit", "turb", "startup_method", _s("linear")], ["unit", "turb", "startup_cost", _f(1.0)],
             ["unit", "turb", "min_load", _f(0.4)],

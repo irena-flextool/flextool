@@ -27,8 +27,9 @@ import pytest
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _self_discharge
 from flextool.engine.model._pdt_join import compute_nodeState_dt
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import coef, row_bounds, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, last_stochastic, make_db, run, utf8
+from tests.engine._unit_db import FLEXTOOL_ROOT, b64, b64_auto, build, last_stochastic, make_db, run, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -258,9 +259,11 @@ def _dc(tmp_path_factory, alt, storage: bool):
                                                "time")],
             ["group", "blk", "new_stepduration", _f(2.0)]]
     if storage:
-        vals += [["node", "bus_14", "node_type", _s("storage")], ["node", "bus_14", "existing", _f(100.0)],
-                 ["node", "bus_14", "storage_state_start", _f(0.5)],
-                 ["node", "bus_14", "storage_start_end_method", _s("fix_start")]]
+        s_ents, s_vals = storage_rows("bus_14", unit_size_energy=100.0, number_of_existing_storages=1.0,
+                                      storage_state_start=0.5, storage_start_end_method="fix_start",
+                                      pack=b64_auto, described=True)
+        ents += s_ents
+        vals += s_vals
     return _last(_run(tmp_path_factory, alt, vals, _chain(DC, "dc_opf_test"), ents, DC))
 
 
@@ -567,7 +570,7 @@ def test_nested_fix_price_from_coarse_parent(tmp_path_factory) -> None:
     from flextool.engine.solve._orchestration._highs_options import _LEGACY_DEFAULT_OBJECTIVE_SCALE as s_obj
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["node", "battery", "storage_nested_fix_method", _s("fix_price")],
+            ["storage", "battery", "storage_nested_fix_method", _s("fix_price")],
             ["group", "half_day", "new_stepduration", _f(12.0)]]
     steps = _run(tmp_path_factory, "c_nfp", vals, _chain(FIX / "tests.json",
                                                           "multi_fullYear_battery_nested_24h_invest_one_solve"),
@@ -609,7 +612,7 @@ def test_nested_fix_price_reaches_dispatch_rolls(tmp_path_factory) -> None:
     reads the Provider) saw none, and every roll got 0."""
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["node", "battery", "storage_nested_fix_method", _s("fix_price")]]
+            ["storage", "battery", "storage_nested_fix_method", _s("fix_price")]]
     steps = _run(tmp_path_factory, "c_nfp_roll", vals, _chain(FIX / "tests.json",
                                                                "multi_fullYear_battery_nested_24h_invest_one_solve"))
     price = {(n, d, t): v for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)

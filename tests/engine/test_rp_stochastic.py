@@ -21,6 +21,8 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from tests.db_utils import storage_rows
 from tests.engine import _rp_hourly_ref as H
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
@@ -96,8 +98,6 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
     values = [
         ("model", "flextool", "solves", api.Array(["sol"])),
         ("timeline", "tl", "timestep_duration", _m({t: 1.0 for t in _steps(n_steps)}, "time")),
-        ("node", "s", "node_type", "storage"),
-        ("node", "s", "virtual_unitsize", 1.0),
         ("node", "s", "inflow", -D if inflow is None else
          _m({b: _m({at: _m(series, "time") for at, series in windows.items()}, "analysis_time")
              for b, windows in inflow.items()}, "branch")),
@@ -120,12 +120,18 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
                    ("timeset", ts, "timeset_duration", _m(duration, "time"))]
         if weights is not None:
             values.append(("timeset", ts, "representative_period_weights", _rp_weights(weights)))
-    values += [("node", "s", k, v) for k, v in s.items()]
+    # s is a storage of unit size 1 (MWh): its count is its capacity.
+    s_entities, s_values = storage_rows("s", unit_size_energy=1.0,
+                                        **{k: v for k, v in s.items() if k in NODE_PARAMETERS})
+    values += [("node", "s", k, v) for k, v in s.items() if k not in NODE_PARAMETERS]
+    entities += [tuple(e) for e in s_entities]
+    values += [tuple(v) for v in s_values]
     with open_database_mapping(url) as db:
         _count, errors = api.import_data(
             db, alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
             scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
-            entity_alternatives=[("node", ("s",), "tiny", True), ("unit", ("src",), "tiny", True)],
+            entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
+                                 ("unit", ("src",), "tiny", True)],
             parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
         assert not errors, errors[:5]
         db.commit_session("rp stochastic tiny model")
@@ -182,7 +188,7 @@ def test_h1b_forward_only_blended_first_period_fan_starts_equal(tmp_path_factory
     (2 − 1, 1 + 2) = (1, 3), low (2 + 1, 3 + 1) = (3, 4), no slack.  Before, fix_start pinned v_state at t0001
     inside the first block (a free offset) and the chain start was free."""
     steps = _first_fan(tmp_path_factory, high=_H1B_HIGH, low=_H1B_LOW,
-                       s={"existing": 4.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_start",
+                       s={"number_of_existing_storages": 4.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_start",
                           "storage_state_start": 0.5})
     step = steps["sol"]
     inter = _values(step, "v_state_inter")
@@ -210,7 +216,7 @@ def test_h4_block_starts_tied_in_the_tie_window(tmp_path_factory):
     no non_anticipativity_storage_state_first row, so both blocks' starts are tied by
     non_anticipativity_rp_block_start (2 blocks × (2 forecasts − 1) = 2 rows); identical forecasts ⇒ equal states."""
     steps = _first_fan(tmp_path_factory, high=_H1B_HIGH, low=_H1B_HIGH, s_in_group=True,
-                       s={"existing": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"})
+                       s={"number_of_existing_storages": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"})
     step = steps["sol"]
     pb = build(step.flex_data)
     assert _rows(pb, "non_anticipativity_rp_block_start") == [
@@ -255,7 +261,7 @@ def test_h4_tied_block_start_costs_slack(tmp_path_factory):
     flat = {t: 0.5 for t in st}
     steps = _tiny(tmp_path_factory, n_steps=4, timesets=_FIRST_FAN_TS, period_timeset={"p1": "rp"},
                   fan=("p1", "t0001"), K=2.0, D=1.0, s_in_group=True,
-                  s={"existing": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing",
+                  s={"number_of_existing_storages": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing",
                      "penalty_down": 100.0, "penalty_up": 1000.0},
                   profile={"high": {"t0001": flat}, "low": {"t0001": flat}},
                   inflow={"high": {"t0001": dict(zip(st, [-1.0, -1.0, 1.0, -3.0]))},
@@ -295,7 +301,7 @@ def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
                            "t0005": {"t0003": 1.0}}),
                   "ts2": ({"t0007": 2.0}, {"t0007": {"t0007": 1.0}})},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0007"), K=K, D=D,
-        s={"existing": 3.75, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"},
+        s={"number_of_existing_storages": 3.75, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"},
         profile={"high": {"t0007": _series(["t0007", "t0008"], [-0.5, -0.5], K, D)},
                  "low": {"t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)},
                  "real": {"t0001": trunk, "t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)}},
@@ -345,7 +351,7 @@ def test_h2b_within_solve_blended_every_branch_closes_on_the_trunk_start(tmp_pat
         timesets={"ts1": ({"t0001": 2.0}, {"t0001": {"t0001": 1.0}}),
                   "ts2": ({"t0003": 2.0}, {"t0003": {"t0003": 1.0}})},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0003"), K=K, D=D,
-        s={"existing": 2.0, "storage_binding_method": WS_B, "storage_start_end_method": "fix_nothing",
+        s={"number_of_existing_storages": 2.0, "storage_binding_method": WS_B, "storage_start_end_method": "fix_nothing",
            "penalty_down": 100.0, "penalty_up": 1000.0},
         profile={"high": {"t0003": _series(["t0003", "t0004"], [-1.0, 0.0], K, D)},
                  "low": {"t0003": _series(["t0003", "t0004"], [-1.0, -1.0], K, D)},
@@ -377,7 +383,7 @@ def _h1(tmp_path_factory, *, high, low, s_in_group: bool = False) -> dict:
     st = _steps(4)
     return _tiny(tmp_path_factory, n_steps=4, timesets=_PLAIN_FAN_TS, period_timeset={"p1": "ts"},
                  fan=("p1", "t0001"), K=K, D=D, s_in_group=s_in_group,
-                 s={"existing": 5.0, "storage_binding_method": "bind_forward_only",
+                 s={"number_of_existing_storages": 5.0, "storage_binding_method": "bind_forward_only",
                     "storage_start_end_method": "fix_nothing"},
                  profile={"high": {"t0001": _series(st, high, K, D)}, "low": {"t0001": _series(st, low, K, D)}})
 
@@ -414,7 +420,7 @@ def _h2(tmp_path_factory, *, K: float, D: float, low: list[float]) -> dict:
         tmp_path_factory, n_steps=4, timesets={"ts1": ({"t0001": 2.0}, None), "ts2": ({"t0003": 2.0}, None)},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0003"), K=K, D=D,
         branch_weights={"high": 0.3, "low": 0.7},
-        s={"existing": 2.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
+        s={"number_of_existing_storages": 2.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
            "penalty_down": 100.0, "penalty_up": 1000.0},
         profile={"high": {"t0003": _series(["t0003", "t0004"], [-1.0, 0.0], K, D)},
                  "low": {"t0003": _series(["t0003", "t0004"], low, K, D)},
@@ -479,7 +485,7 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     steps, work = _tiny(
         tmp_path_factory, n_steps=4, timesets={"ts1": ({"t0001": 2.0}, None), "ts2": ({"t0003": 2.0}, None)},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p1", "t0001"), K=K, D=D, with_work=True,
-        s={"existing": 1.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
+        s={"number_of_existing_storages": 1.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
            "penalty_down": 100.0, "penalty_up": 1000.0},
         # One forecast per branch, made at the fan's analysis time t0001 and covering p1 and p2 (item 255).
         profile={"high": {"t0001": _series(["t0001", "t0002", "t0003", "t0004"], [1.0, 0.0, -1.0, 0.0], K, D)},
@@ -557,9 +563,9 @@ def _lh2_methods(method: str) -> list:
     # O1 compares the blended methods: bind_within_timeblock and fix_nothing keep the batteries (plain
     # bind_within_solve + fix_start in the fixture) out of it; test_lh2_identical_forecasts_plain_within_solve
     # covers them.
-    return ([["node", n, "storage_binding_method", method] for n in LH2]
-            + [["node", n, "storage_binding_method", "bind_within_timeblock"] for n in BATTERIES]
-            + [["node", n, "storage_start_end_method", "fix_nothing"] for n in BATTERIES])
+    return ([["storage", n, "storage_binding_method", method] for n in LH2]
+            + [["storage", n, "storage_binding_method", "bind_within_timeblock"] for n in BATTERIES]
+            + [["storage", n, "storage_start_end_method", "fix_nothing"] for n in BATTERIES])
 
 
 _O1_DET: dict[str, float] = {}
@@ -606,7 +612,7 @@ def test_lh2_identical_forecasts_plain_within_solve(tmp_path_factory, fan):
 
 
 _PLAIN_BWS_DET: list[float] = []
-_PLAIN_BWS = [["node", n, "storage_binding_method", "bind_within_solve"] for n in BATTERIES]
+_PLAIN_BWS = [["storage", n, "storage_binding_method", "bind_within_solve"] for n in BATTERIES]
 
 
 @pytest.mark.parametrize("fan", _FANS, ids=_FAN_IDS)
@@ -649,5 +655,5 @@ def test_o6_rolling_on_representative_periods_is_an_error(tmp_path_factory, meth
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="rolling over representative periods is not supported"):
-        _lh2_run(tmp_path_factory, _ROLLING + [["node", n, "storage_binding_method", method] for n in LH2],
+        _lh2_run(tmp_path_factory, _ROLLING + [["storage", n, "storage_binding_method", method] for n in LH2],
                  drop=_NO_INVEST)

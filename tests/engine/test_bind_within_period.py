@@ -1,6 +1,6 @@
 """``bind_within_period`` storage: the state cycles within each FlexTool period, blocks chain inside it (#124).
 
-reference/nodes.md: "state cycles within each FlexTool period; blocks chain inside the period" (GMPL:
+reference/storages.md: "state cycles within each FlexTool period; blocks chain inside the period" (GMPL:
 ``v_state[n,d,t] − v_state[n,d,t_previous]`` with the period's first step wrapping to its own last step).  Before
 c22 the method had no implementation: such a node got no state-change term and no error.  Databases are built
 from JSON fixtures plus an override alternative (``tools/lp_snapshot.py`` overlays), never a checked-in sqlite.
@@ -90,7 +90,7 @@ _BLOCK_FIRSTS = ("t0001", "t0009", "t0013", "t0025", "t0037")
 @pytest.fixture(scope="module")
 def two_period(tmp_path_factory):
     steps, work = _run(tmp_path_factory, "tests.json",
-                       _overlay("wind_battery_invest", [["node", "battery", "storage_binding_method", WP]]),
+                       _overlay("wind_battery_invest", [["storage", "battery", "storage_binding_method", WP]]),
                        scenario="custom", with_work=True)
     step = steps["y2020_5week"]
     return step, build(step.flex_data), (steps, work)
@@ -175,7 +175,7 @@ def _week168(method: str):
         ["solve", RP_SOLVE, "period_timeset",
          {"type": "map", "index_type": "str", "index_name": "period", "rank": 1,
           "data": [["y2030", "week168"], ["y2040", "week168"]]}]]
-        + [["node", n, "storage_binding_method", method] for n in ("lh2_A", "lh2_B", "lh2_C")])
+        + [["storage", n, "storage_binding_method", method] for n in ("lh2_A", "lh2_B", "lh2_C")])
 
 
 def test_downgraded_blended_node_cycles_within_each_period(tmp_path_factory):
@@ -200,7 +200,7 @@ def test_downgraded_blended_node_cycles_within_each_period(tmp_path_factory):
 
 def test_stochastic_forecast_periods_cycle_on_themselves(tmp_path_factory):
     steps = _run(tmp_path_factory, "stochastics.json",
-                 _overlay("2_day_stochastic_dispatch", [["node", "hydro_reservoir", "storage_binding_method", WP]]))
+                 _overlay("2_day_stochastic_dispatch", [["storage", "hydro_reservoir", "storage_binding_method", WP]]))
     step = steps["2day_dispatch"]
     pb = build(step.flex_data)
     for d in ("period1_lower", "period1_mid", "period1_upper"):
@@ -218,7 +218,7 @@ def test_rolling_roll_wraps_to_its_last_step_in_the_period(tmp_path_factory):
     (``period1_upper``; the other paths' ends are tied to it).  The last roll (its jump only) wraps to its own last
     step."""
     steps = _run(tmp_path_factory, "stochastics.json",
-                 _overlay("1_week_rolling_wind", [["node", "hydro_reservoir", "storage_binding_method", WP]]))
+                 _overlay("1_week_rolling_wind", [["storage", "hydro_reservoir", "storage_binding_method", WP]]))
     assert list(steps) == [f"1week_rolling_roll_{k}" for k in range(7)]
     for k, step in enumerate(steps.values()):
         fd = step.flex_data

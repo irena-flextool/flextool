@@ -47,10 +47,12 @@ def _spec(periods: dict[str, tuple[str, ...]], *, mode: str, method: str, realiz
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
                 ["group__unit", ["sg", "wind"], None], ["group__node", ["sg", "elec"], None],
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
+    s_entities, s_active, s_values = srl._storage("elec", 1.0)
     spec["entities"] = [["model", "flextool", None], ["timeline", "tl", None], ["solve", "st", None],
-                        ["group", "sg", None], *(["timeset", f"ts_{p}", None] for p in periods), *entities]
+                        ["group", "sg", None], *(["timeset", f"ts_{p}", None] for p in periods), *entities,
+                        *s_entities]
     spec["entity_alternatives"] = [[c, [n], "init", True] for c, n in (
-        ("node", "elec"), ("unit", "gas"), ("unit", "peak"), ("unit", "wind"))]
+        ("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind"))]
     solve = [("solve_mode", pack(mode, "str")),
              ("period_timeset", pack(pmap([(p, f"ts_{p}") for p in periods], index_name="period"), "map")),
              ("realized_periods", scm.array(realized)),
@@ -70,10 +72,9 @@ def _spec(periods: dict[str, tuple[str, ...]], *, mode: str, method: str, realiz
                                                             "map"), "init"])),
         ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
         *(["solve", "st", name, value, "init"] for name, value in solve),
-        *srl._node("elec", "storage", pack(-1.0, "float")),
-        ["node", "elec", "existing", pack(1.0, "float"), "init"],
-        ["node", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-        ["node", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+        *srl._node("elec", "balance", pack(-1.0, "float")), *s_values,
+        ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
+        ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
         *srl._unit("gas", "elec", 2.0, gas), *srl._unit("peak", "elec", 10.0, 30.0),
         *srl._unit("wind", "elec", 1.0, 0.0),
         ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],

@@ -36,6 +36,11 @@ def b64(x, kind: str) -> list:
     return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
 
 
+def b64_auto(x) -> list:
+    """:func:`b64` of a string or a number, its type from the value (the *pack* of ``db_utils.storage_rows``)."""
+    return b64(x, "str") if isinstance(x, str) else b64(float(x), "float")
+
+
 TIMESTEPS = [f"t{i:04d}" for i in range(1, 73)]
 
 

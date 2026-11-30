@@ -52,9 +52,9 @@ def _twin_values(cls: str, entity: str) -> list:
 
 TWIN_ENTITIES = [["constraint", "c_cap", None], ["constraint", "c_twin", None]]
 RETIRABLE = [["unit", PLANT, "invest_method", b64("invest_retire_no_limit", "str")],
-             ["node", "battery", "invest_method", b64("invest_retire_no_limit", "str")]]
+             ["storage", "battery", "invest_method", b64("invest_retire_no_limit", "str")]]
 TWIN_VALUES = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin")
-               + _twin_values("unit", PLANT) + _twin_values("node", "battery"))
+               + _twin_values("unit", PLANT) + _twin_values("storage", "battery"))
 
 
 def _period_rows(pb, family: str, cn: str) -> dict[str, tuple[dict[str, float], tuple[float, float]]]:
@@ -270,7 +270,7 @@ def test_constant_kept_beside_capacity_terms_of_other_constraints(tmp_path_facto
     unit_twin = [v for v in _twin_values("unit", PLANT) if v[2] != "constraint_invested_capacity_coeff"]
     values = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin") + unit_twin
               + [["unit", PLANT, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0, "c_inv": 1.0})]]
-              + _twin_values("node", "battery")
+              + _twin_values("storage", "battery")
               + _constraint("c_flow_cap", "less_than", 7.0) + _constraint("c_inv", "less_than", 5.0)
               + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", _map({"c_flow_cap": 1.0})]])
     url, scen = make_db(tmp_path_factory, alt="uc_flow_cap", values=values, base_chain=chain,

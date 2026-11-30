@@ -15,6 +15,7 @@ The test suite calls json_to_db() automatically at session start via conftest.py
 """
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -58,6 +59,87 @@ def json_to_db(json_path: Path, db_path: Path) -> str:
         db_map.commit_session("Import test fixture")
     print(f"Imported {count} items -> {db_path}")
     return url
+
+
+def as_node_storage_data(data: dict) -> dict:
+    """The fixture data *data* (data version 85, the JSON import form) in the vocabulary before data version 85, for
+    the tests of earlier migration steps that stamp a fixture with an older version: each ``node_is_the_storage``
+    storage becomes its node again (``node_type`` storage where the storage is active, its parameters back on the
+    node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
+    ``existing``), ``storage__profile`` becomes ``node__profile`` and ``group__storage`` becomes ``group__node``;
+    the storage classes, ``storage_method`` and its list go.  The v85 migration turns the result back into *data*
+    (the size in the count form).  A new dict; *data* is not changed."""
+    import copy
+
+    from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
+
+    data = copy.deepcopy(data)
+    old_name = {(new_cls, new): (old_cls, old) for version, old_cls, old, new_cls, new in _DEFINITION_RENAMES
+                if version == 85}
+    gone = {"storage", "storage__node", "storage__profile", "group__storage"}
+    node_of = {e[1][0]: e[1][1] for e in data["entities"] if e[0] == "storage__node"}
+
+    def entity(cls: str, name):
+        if cls == "storage__profile":
+            return "node__profile", [node_of.get(name[0], name[0]), name[1]]
+        if cls == "group__storage":
+            return "group__node", [name[0], node_of.get(name[1], name[1])]
+        return cls, name
+
+    profile_class = next(r for r in data["entity_classes"] if r[0] == "storage__profile")
+    data["entity_classes"] = [r for r in data["entity_classes"] if r[0] not in gone] + [
+        ["node__profile", ["node", "profile"], *profile_class[2:]]]
+    lists = [r for r in data["parameter_value_lists"] if r[0] != "storage_methods"]
+    lists.append(["node_type", [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]])
+    data["parameter_value_lists"] = lists
+    for key in ("parameter_definitions", "parameter_types"):
+        rows = []
+        for row in data[key]:
+            if (row[0], row[1]) == ("storage", "storage_method"):
+                continue
+            if (row[0], row[1]) in old_name:
+                row = [*old_name[(row[0], row[1])], *row[2:]]
+            rows.append(row)
+        data[key] = rows
+    known = {(e[0], json.dumps(e[1])) for e in data["entities"]}
+    entities = []
+    for e in data["entities"]:
+        if e[0] in ("storage", "storage__node"):
+            continue
+        cls, name = entity(e[0], e[1])
+        if cls != e[0] and (cls, json.dumps(name)) in known:
+            continue
+        entities.append([cls, name, *e[2:]])
+    data["entities"] = entities
+    storage_alts = {}
+    alternatives = []
+    for ea in data["entity_alternatives"]:
+        if ea[0] == "storage":
+            if ea[3]:
+                storage_alts.setdefault(node_of[ea[1][0]], []).append(ea[2])
+            continue
+        cls, name = entity(ea[0], ea[1])
+        alternatives.append([cls, name, *ea[2:]])
+    data["entity_alternatives"] = alternatives
+    storage_type = [base64.b64encode(json.dumps("storage").encode()).decode("ascii"), "str"]
+    values = []
+    for pv in data["parameter_values"]:
+        if pv[0] == "storage":
+            if pv[2] == "storage_method":
+                continue
+            cls, name = old_name[("storage", pv[2])]
+            values.append([cls, node_of[pv[1]], name, *pv[3:]])
+        elif pv[0] == "storage__profile":
+            cls, name = entity(pv[0], pv[1])
+            values.append([cls, name, *old_name[(pv[0], pv[2])][1:], *pv[3:]])
+        elif pv[0] == "node" and pv[2] == "node_type" and pv[4] in storage_alts.get(pv[1], ()):
+            continue
+        else:
+            values.append(pv)
+    for node, alts in sorted(storage_alts.items()):
+        values += [["node", node, "node_type", storage_type, alt] for alt in alts]
+    data["parameter_values"] = values
+    return data
 
 
 def round_for_comparison(df: pd.DataFrame) -> pd.DataFrame:
@@ -117,18 +199,28 @@ if __name__ == "__main__":
         sys.exit(1)
 
 
-def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_storages=None,
-                 **parameters) -> tuple[list, list]:
+def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_storages=None, pack=None,
+                 alternative: str | None = None, described: bool = False, **parameters) -> tuple[list, list]:
     """``(entities, values)`` of a ``node_is_the_storage`` storage named as its *node* (data version 85), in the
     ``[class, name]`` / ``[class, name, parameter, value]`` row form of ``tools/lp_snapshot._overlay``: the storage,
     its ``storage__node`` link, ``storage_method``, ``unit_size_energy``, ``number_of_existing_storages`` (when
-    given) and the other storage *parameters* (``storage_state_start=0.5``, ``invest_cost_energy=...``)."""
+    given) and the other storage *parameters* (``storage_state_start=0.5``, ``invest_cost_energy=...``).
+
+    The other row forms of the tests: *pack* packs each value that is not packed already (a list), as the JSON
+    fixtures store them (``[base64, type]``); *alternative* is appended to each value row (``[class, name,
+    parameter, value, alternative]``); *described* adds the ``None`` description to each entity row."""
     entities = [["storage", node], ["storage__node", [node, node]]]
-    values = [["storage", node, "storage_method", "node_is_the_storage"],
-              ["storage", node, "unit_size_energy", unit_size_energy]]
+    raw = [("storage_method", "node_is_the_storage"), ("unit_size_energy", unit_size_energy)]
     if number_of_existing_storages is not None:
-        values.append(["storage", node, "number_of_existing_storages", number_of_existing_storages])
-    values += [["storage", node, name, value] for name, value in parameters.items()]
+        raw.append(("number_of_existing_storages", number_of_existing_storages))
+    raw += list(parameters.items())
+    values = []
+    for name, value in raw:
+        if pack is not None and not isinstance(value, list):
+            value = pack(value)
+        values.append(["storage", node, name, value] + ([alternative] if alternative is not None else []))
+    if described:
+        entities = [[*e, None] for e in entities]
     return entities, values
 
 

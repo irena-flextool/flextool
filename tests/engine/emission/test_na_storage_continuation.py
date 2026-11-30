@@ -58,6 +58,7 @@ from tests.engine.emission._helpers import (  # noqa: E402
     assert_cstr_row_count,
     build,
 )
+from tests.db_utils import storage_rows  # noqa: E402
 from tests.engine._unit_db import is_realization  # noqa: E402
 
 
@@ -86,8 +87,16 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     spec = json.loads(
         (TESTS_DIR / "fixtures" / "stoch_two_period.json").read_text()
     )
+    # reservoir: one storage of 5000 MWh, fix_start 0.5, reference value 0.5.
+    s_ents, s_vals = storage_rows(
+        "reservoir", unit_size_energy=5000.0, number_of_existing_storages=1.0,
+        storage_start_end_method="fix_start", storage_state_start=0.5,
+        storage_solve_horizon_method="use_reference_value",
+        storage_state_reference_value=0.5, pack=_val, alternative="base",
+        described=True)
     spec["entities"] += [
         ["node", "reservoir", None],
+        *s_ents,
         ["unit", "hydro", None],
         ["group__node", ["stoch_g", "reservoir"], None],
         ["unit__inputNode", ["hydro", "reservoir"], None],
@@ -95,19 +104,12 @@ def storage_variant_run(tmp_path_factory, test_solver_config_dir):
     ]
     spec["entity_alternatives"] += [
         ["node", ["reservoir"], "init", True],
+        ["storage", ["reservoir"], "init", True],
         ["unit", ["hydro"], "init", True],
     ]
     spec["parameter_values"] += [
-        ["node", "reservoir", "node_type", _val("storage"), "base"],
-        ["node", "reservoir", "existing", _val(5000.0), "base"],
+        *s_vals,
         ["node", "reservoir", "inflow", _val(50.0), "base"],
-        ["node", "reservoir", "storage_start_end_method",
-         _val("fix_start"), "base"],
-        ["node", "reservoir", "storage_state_start", _val(0.5), "base"],
-        ["node", "reservoir", "storage_solve_horizon_method",
-         _val("use_reference_value"), "base"],
-        ["node", "reservoir", "storage_state_reference_value",
-         _val(0.5), "base"],
         ["unit", "hydro", "existing", _val(100.0), "base"],
         ["unit", "hydro", "efficiency", _val(1.0), "base"],
     ]

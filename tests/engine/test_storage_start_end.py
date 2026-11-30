@@ -19,6 +19,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, build, make_db, run, time_map, utf8
 
@@ -90,7 +91,7 @@ def test_timeblock_fix_start_pins_the_state_the_first_step_starts_from(tmp_path_
     state is S[t0048] = 5 and the balance gives S[t0001] = S[t0002] = 5 + 10 = 15, S[t0003..t0048] = 15 − 10 = 5:
     no slack.  Before, the pin sat on S[t0001] = 5, which needs S[t0048] = −5: the balance needed slack."""
     url, scen = make_db(tmp_path_factory, alt="sse_tb", base_chain=WIND_BATTERY, values=[
-        ["node", "battery", "self_discharge_loss", _f(0.0)],
+        ["storage", "battery", "self_discharge_loss", _f(0.0)],
         ["node", "battery", "inflow", time_map({"t0001": 10.0, "t0003": -10.0}, 0.0)],
         ["connection", "battery_inverter", "existing", _f(0.0)]])
     step = list(run(tmp_path_factory, url, scen).values())[-1]
@@ -152,9 +153,9 @@ def test_timeblock_fix_start_stochastic_pins_in_the_trunk(tmp_path_factory):
     from flextool.engine import run_chain_from_db
 
     url, scen = _stochastic_db(tmp_path_factory, "sse_tb_stoch", [
-        ["node", "hydro_reservoir", "storage_binding_method", "bind_within_timeblock"],
-        ["node", "hydro_reservoir", "storage_start_end_method", "fix_start"],
-        ["node", "hydro_reservoir", "storage_state_start", 0.5]])
+        ["storage", "hydro_reservoir", "storage_binding_method", "bind_within_timeblock"],
+        ["storage", "hydro_reservoir", "storage_start_end_method", "fix_start"],
+        ["storage", "hydro_reservoir", "storage_state_start", 0.5]])
     steps = list(run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("sse_tb_stoch_w"),
                                    keep_solutions=True).values())
     assert all(s.solution.optimal for s in steps)
@@ -176,8 +177,8 @@ def test_timeblock_fix_start_yields_to_a_nested_fix_at_the_wrap_target(tmp_path_
     url, scen = make_db(tmp_path_factory, alt="sse_tb_nested", base_chain=NESTED, values=[
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-        ["node", "battery", "storage_nested_fix_method", _s("fix_quantity")],
-        ["node", "battery", "storage_binding_method", _s("bind_within_timeblock")]])
+        ["storage", "battery", "storage_nested_fix_method", _s("fix_quantity")],
+        ["storage", "battery", "storage_binding_method", _s("bind_within_timeblock")]])
     steps = run(tmp_path_factory, url, scen)
     roll0 = steps["dispatch_fullYear_roll_roll_0"]
     assert roll0.solution.optimal
@@ -204,7 +205,7 @@ MULTI_INVEST = ["init", "west", "coal", "coal_invest", "wind", "wind_invest", "b
                 "invest_solveSequence_5weeks", "invest_allYears_5weeks", "fullYear", "dispatch_fullYear_roll",
                 "storage_fullYear_6h", "invest_oneYear4Times_5weeks", "bind_battery_forward",
                 "invest_twoYears4Times_5weeks", "unlimited_investment"]
-NO_LOSS = ["node", "battery", "self_discharge_loss", b64(0.0, "float")]
+NO_LOSS = ["storage", "battery", "self_discharge_loss", b64(0.0, "float")]
 
 
 def _su(fd, node: str = "battery") -> float:
@@ -251,14 +252,14 @@ def _assert_continues(step, prev, node: str = "battery") -> None:
     assert lo == pytest.approx(-want, abs=1e-9) and hi == pytest.approx(lo)
 
 
-_SEQ_FORWARD = [["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-                ["node", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
+_SEQ_FORWARD = [["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+                ["storage", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
 
 
 def test_sequence_forward_carries_realized_state(tmp_path_factory):
     """Manual 4-solve sequence (y2020 → y2035, one realised period each), battery bind_forward_only + fix_start 0.1,
     horizon free, no self-discharge.  Each later solve starts from the state its predecessor realised at its last
-    realised step (fix_start is for the first step of the whole model only, reference/nodes.md).  Before, each solve was
+    realised step (fix_start is for the first step of the whole model only, reference/storages.md).  Before, each solve was
     re-pinned to 0.1·(50 + invested) = 85 MWh: the first-step row carried the invest column and bound −5."""
     steps = list(_shared(tmp_path_factory, alt="sse_seq_fo", base_chain=SEQ, values=_SEQ_FORWARD).values())
     assert [s.solve_name for s in steps] == ["y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week"]
@@ -297,8 +298,8 @@ def _nested_rolling_parent(tmp_path_factory, alt: str) -> dict:
         ["solve", "storage_fullYear_6h", "rolling_solve_jump", _f(24.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)],
-        ["node", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
-        ["node", "battery", "storage_nested_fix_method", _s("fix_nothing")], NO_LOSS])
+        ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
+        ["storage", "battery", "storage_nested_fix_method", _s("fix_nothing")], NO_LOSS])
 
 
 def test_nested_child_under_later_parent_roll_carries(tmp_path_factory):
@@ -384,10 +385,16 @@ def test_realized_dispatch_siblings_continue_from_the_previous_dispatch(tmp_path
     from tests.engine.test_cyclic_fix_start import _lp_snapshot
 
     data = json.loads((REPO / "tests" / "fixtures" / "rolling_separate_dispatch.json").read_text())
-    data = _lp_snapshot()._overlay(data, name="sse_rsd", base="rolling_separate_dispatch", values=[
-        ["node", "hydro_reservoir", "node_type", "storage"],
-        ["node", "hydro_reservoir", "storage_binding_method", "bind_forward_only"],
-        ["node", "hydro_reservoir", "storage_solve_horizon_method", "free"]])
+    # The storage data hydro_reservoir carried in the fixture's system alternative before data version 85 (an
+    # existing 5000 MWh, fix_start 0.5, reference value 0.5), which v85 dropped because it was never a storage there;
+    # its node_type storage is now a balance node with that storage.
+    s_ents, s_vals = storage_rows("hydro_reservoir", unit_size_energy=5000.0, number_of_existing_storages=1.0,
+                                  storage_start_end_method="fix_start", storage_state_start=0.5,
+                                  storage_state_reference_value=0.5)
+    data = _lp_snapshot()._overlay(data, name="sse_rsd", base="rolling_separate_dispatch", entities=s_ents, values=[
+        ["node", "hydro_reservoir", "node_type", "balance"], *s_vals,
+        ["storage", "hydro_reservoir", "storage_binding_method", "bind_forward_only"],
+        ["storage", "hydro_reservoir", "storage_solve_horizon_method", "free"]])
     work = tmp_path_factory.mktemp("sse_rsd")
     (work / "f.json").write_text(json.dumps(data))
     url = json_to_db(work / "f.json", work / "f.sqlite")
@@ -434,9 +441,9 @@ def _rp_sequence(tmp_path_factory, alt: str, second_rp: bool) -> list:
                                          "data": ["y2020_5week", "y2025_5week"]}],
         ["solve", "y2020_5week", "period_timeset", snap._pmap({"p2020": "rpw", "p2025": "rpw"})],
         ["solve", "y2025_5week", "period_timeset", snap._pmap({"p2025": second, "p2030": second})],
-        ["node", "battery", "storage_binding_method", "bind_forward_only_blended_weights"],
-        ["node", "battery", "storage_solve_horizon_method", "free"],
-        ["node", "battery", "self_discharge_loss", 0.0]])
+        ["storage", "battery", "storage_binding_method", "bind_forward_only_blended_weights"],
+        ["storage", "battery", "storage_solve_horizon_method", "free"],
+        ["storage", "battery", "self_discharge_loss", 0.0]])
     work = tmp_path_factory.mktemp(alt)
     (work / "f.json").write_text(json.dumps(data))
     url = json_to_db(work / "f.json", work / "f.sqlite")
@@ -507,9 +514,9 @@ def test_self_discharge_output_of_a_continuing_solve(tmp_path_factory):
     from tests.engine.test_self_discharge import _ab, _reported
 
     url, scen = make_db(tmp_path_factory, alt="sse_sd", base_chain=SEQ, values=[
-        ["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-        ["node", "battery", "storage_solve_horizon_method", _s("free")],
-        ["node", "battery", "self_discharge_loss", _f(0.05)]])
+        ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+        ["storage", "battery", "storage_solve_horizon_method", _s("free")],
+        ["storage", "battery", "self_discharge_loss", _f(0.05)]])
     wf = tmp_path_factory.mktemp("sse_sd_wf")
     steps = list(run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True).values())
     prev, step = steps[0], steps[1]
@@ -571,7 +578,7 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
             ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
             ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
             ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)],
-            ["node", "battery", "storage_nested_fix_method", _s("fix_nothing")]]
+            ["storage", "battery", "storage_nested_fix_method", _s("fix_nothing")]]
     if parent == "single":
         vals += [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
                  ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)]]
@@ -655,9 +662,9 @@ def test_fix_end_pins_the_last_step(tmp_path_factory):
     15/su in state units), with no start pin (fix_end fixes only the end).  Before, no row pinned the end and the
     state ended at 9.999 MWh."""
     url, scen = make_db(tmp_path_factory, alt="sse_end", base_chain=WIND_BATTERY, values=[
-        ["node", "battery", "storage_start_end_method", _s("fix_end")],
-        ["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-        ["node", "battery", "storage_state_end", _f(0.3)]])
+        ["storage", "battery", "storage_start_end_method", _s("fix_end")],
+        ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+        ["storage", "battery", "storage_state_end", _f(0.3)]])
     step = list(run(tmp_path_factory, url, scen).values())[-1]
     fd = step.flex_data
     assert _last_steps(fd) == {("p2020", "t0048")}
@@ -678,9 +685,9 @@ def test_fix_end_only_in_the_last_roll(tmp_path_factory):
     url, scen = make_db(tmp_path_factory, alt="sse_end_roll", base_chain=FULLYEAR_ROLL, values=[
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-        ["node", "battery", "storage_start_end_method", _s("fix_end")],
-        ["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-        ["node", "battery", "storage_state_end", _f(0.3)]])
+        ["storage", "battery", "storage_start_end_method", _s("fix_end")],
+        ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+        ["storage", "battery", "storage_state_end", _f(0.3)]])
     steps = list(run(tmp_path_factory, url, scen).values())
     assert len(steps) > 3
     for step in steps[:-1]:
@@ -701,10 +708,10 @@ def test_fix_end_with_investment(tmp_path_factory):
     the existing plus the invested storage."""
     url, scen = make_db(tmp_path_factory, alt="sse_end_inv",
                         base_chain=["init", "west", "wind", "battery", "battery_invest", "5weeks"], values=[
-        ["node", "battery", "storage_start_end_method", _s("fix_end")],
-        ["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-        ["node", "battery", "storage_solve_horizon_method", _s("free")],
-        ["node", "battery", "storage_state_end", _f(0.5)]])
+        ["storage", "battery", "storage_start_end_method", _s("fix_end")],
+        ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+        ["storage", "battery", "storage_solve_horizon_method", _s("free")],
+        ["storage", "battery", "storage_state_end", _f(0.5)]])
     step = list(run(tmp_path_factory, url, scen).values())[-1]
     fd = step.flex_data
     pb = build(fd)
@@ -734,9 +741,9 @@ def test_fix_end_nested(tmp_path_factory, method):
     url, scen = make_db(tmp_path_factory, alt=f"sse_end_nest_{method}", base_chain=NESTED, values=[
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-        ["node", "battery", "storage_start_end_method", _s("fix_start_end")],
-        ["node", "battery", "storage_state_end", _f(0.3)],
-        ["node", "battery", "storage_nested_fix_method", _s(method)]])
+        ["storage", "battery", "storage_start_end_method", _s("fix_start_end")],
+        ["storage", "battery", "storage_state_end", _f(0.3)],
+        ["storage", "battery", "storage_nested_fix_method", _s(method)]])
     steps = run(tmp_path_factory, url, scen)
     rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
     assert len(rolls) > 3
@@ -770,9 +777,9 @@ def test_fix_end_stochastic(tmp_path_factory):
     from flextool.engine import run_chain_from_db
 
     url, scen = _stochastic_db(tmp_path_factory, "sse_end_stoch", [
-        ["node", "hydro_reservoir", "storage_binding_method", "bind_forward_only"],
-        ["node", "hydro_reservoir", "storage_start_end_method", "fix_end"],
-        ["node", "hydro_reservoir", "storage_state_end", 0.4]])
+        ["storage", "hydro_reservoir", "storage_binding_method", "bind_forward_only"],
+        ["storage", "hydro_reservoir", "storage_start_end_method", "fix_end"],
+        ["storage", "hydro_reservoir", "storage_state_end", 0.4]])
     steps = list(run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("sse_end_stoch_w"),
                                    keep_solutions=True).values())
     assert all(s.solution.optimal for s in steps)
@@ -803,8 +810,8 @@ def test_reference_value_yields_to_a_nested_fix(tmp_path_factory, method):
     url, scen = make_db(tmp_path_factory, alt=f"sse_ref_{method}", base_chain=NESTED, values=[
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-        ["node", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
-        ["node", "battery", "storage_nested_fix_method", _s(method)]])
+        ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
+        ["storage", "battery", "storage_nested_fix_method", _s(method)]])
     steps = run(tmp_path_factory, url, scen)
     assert all(s.solution.optimal for s in steps.values())
     rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
@@ -927,10 +934,10 @@ def test_fix_end_in_every_solve_that_reaches_the_model_end(tmp_path_factory, inv
                                                            "data": [[p, 5.0] for p in periods]}, "map")],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-        ["node", "battery", "storage_start_end_method", _s("fix_end")],
-        ["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-        ["node", "battery", "storage_solve_horizon_method", _s("free")],
-        ["node", "battery", "storage_state_end", _f(0.3)]])
+        ["storage", "battery", "storage_start_end_method", _s("fix_end")],
+        ["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+        ["storage", "battery", "storage_solve_horizon_method", _s("free")],
+        ["storage", "battery", "storage_state_end", _f(0.3)]])
     steps = run(tmp_path_factory, url, scen)
     assert all(s.solution.optimal for s in steps.values())
     rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
@@ -1024,7 +1031,7 @@ def test_fix_start_end_cyclic_chains_forward(tmp_path_factory, method):
     """y2020_5week (p2020, p2025; steps t0001–t0004, t0009–t0016, t0025–t0028, t0037–t0040 in each), battery
     fix_start_end with storage_state_start 0.25 and storage_state_end 0.5, existing 40 MWh in p2020 and 60 MWh in
     p2025, no self-discharge, inverter capacity 0 (no flows), inflow +10 MWh at t0003 of each period.  With
-    fix_start_end the binding method is ignored (reference/nodes.md), so the chain runs forward through both periods: it
+    fix_start_end the binding method is ignored (reference/storages.md), so the chain runs forward through both periods: it
     starts from 0.25·40 = 10 MWh, holds 10 + 10 = 20 from t0003 of p2020, continues into p2025 at 20, holds
     20 + 10 = 30 from its t0003 and ends at 30 = 0.5·60 MWh, the end pin, with no slack (_n12_state).  Both periods
     end at t0040, but only the solve's last period is last (#37): p2020's end (20 MWh) is not pinned.  A
@@ -1035,12 +1042,15 @@ def test_fix_start_end_cyclic_chains_forward(tmp_path_factory, method):
     from flextool.engine.model import _self_discharge
 
     url, scen = make_db(tmp_path_factory, alt=f"sse_n12_{method[5:]}", base_chain=FIVE_WEEKS, values=[
-        ["node", "battery", "storage_binding_method", _s(method)],
-        ["node", "battery", "storage_start_end_method", _s("fix_start_end")],
-        ["node", "battery", "storage_state_start", _f(0.25)],
-        ["node", "battery", "storage_state_end", _f(0.5)], NO_LOSS,
-        ["node", "battery", "existing", b64({"index_type": "str", "index_name": "period",
-                                             "data": [["p2020", 40.0], ["p2025", 60.0]]}, "map")],
+        ["storage", "battery", "storage_binding_method", _s(method)],
+        ["storage", "battery", "storage_start_end_method", _s("fix_start_end")],
+        ["storage", "battery", "storage_state_start", _f(0.25)],
+        ["storage", "battery", "storage_state_end", _f(0.5)], NO_LOSS,
+        # 40 MWh in p2020 and 60 MWh in p2025: units of 60 MWh, 40 / 60 and 1 of them.
+        ["storage", "battery", "unit_size_energy", _f(60.0)],
+        ["storage", "battery", "number_of_existing_storages",
+         b64({"index_type": "str", "index_name": "period", "data": [["p2020", 40.0 / 60.0], ["p2025", 1.0]]},
+             "map")],
         ["node", "battery", "inflow", time_map({"t0003": 10.0}, 0.0)],
         ["connection", "battery_inverter", "existing", _f(0.0)]])
     step = list(run(tmp_path_factory, url, scen).values())[-1]
@@ -1086,11 +1096,11 @@ def test_only_the_solves_last_period_ends_the_horizon(tmp_path_factory, method):
     15 MWh).  The end of p2020 continues into p2025 (forward chain) and is free.  Before, period_last held both
     periods, so the end of p2020 was pinned / valued too, mid-horizon."""
     values = {"use_reference_value": [], "use_reference_price": [
-        ["node", "battery", "storage_solve_horizon_method", _s("use_reference_price")]], "fix_end": [
-        ["node", "battery", "storage_solve_horizon_method", _s("free")],
-        ["node", "battery", "storage_start_end_method", _s("fix_end")]]}[method]
+        ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_price")]], "fix_end": [
+        ["storage", "battery", "storage_solve_horizon_method", _s("free")],
+        ["storage", "battery", "storage_start_end_method", _s("fix_end")]]}[method]
     url, scen = make_db(tmp_path_factory, alt=f"sse_37_{method}", base_chain=FIVE_WEEKS, values=[
-        ["node", "battery", "storage_binding_method", _s("bind_forward_only")], NO_LOSS] + values)
+        ["storage", "battery", "storage_binding_method", _s("bind_forward_only")], NO_LOSS] + values)
     step = list(run(tmp_path_factory, url, scen).values())[-1]
     assert step.solution.optimal
     fd = step.flex_data
@@ -1155,8 +1165,8 @@ def test_fix_start_end_blocks_continue_between_solves(tmp_path_factory):
     in service to the end of the horizon; su 1), and built the solve's own investments in service at p2035 —
     y2030: v_invest_n[p2030] and [p2035], y2035: v_invest_n[p2035]."""
     url, scen = make_db(tmp_path_factory, alt="sse_n12_seq_blocks", base_chain=SEQ, values=[
-        ["node", "battery", "storage_binding_method", _s("bind_intraperiod_blocks")],
-        ["node", "battery", "storage_start_end_method", _s("fix_start_end")], NO_LOSS])
+        ["storage", "battery", "storage_binding_method", _s("bind_intraperiod_blocks")],
+        ["storage", "battery", "storage_start_end_method", _s("fix_start_end")], NO_LOSS])
     steps = list(run(tmp_path_factory, url, scen).values())
     assert [s.solve_name for s in steps] == ["y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week"]
     assert all(s.solution.optimal for s in steps)
@@ -1279,8 +1289,8 @@ def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(tmp_path_factory,
     ``handoff/roll_end_state.csv`` and the solve's own end in ``produced_handoff/roll_end_state.csv``.  Before, the
     post-solve provider held the solve's own realised end as ``handoff/roll_end_state``, so the rebuild started from
     it (single: no fix_start, carry = its own end)."""
-    values = [["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-              ["node", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
+    values = [["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+              ["storage", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
     url, scen = make_db(tmp_path_factory, alt=f"sse_rebuild_{chain}",
                         base_chain=SEQ if chain == "sequence" else WIND_BATTERY, values=values)
     steps, wf, load_folder = _run_keeping_workdir(tmp_path_factory, url, scen)
@@ -1403,7 +1413,7 @@ def test_forecast_first_step_within_solve_keeps_its_own_wrap(tmp_path_factory):
     """bind_within_solve twin: each forecast wraps to its own last step (t0048 of the 48 h 2day timeset), never to
     another forecast's, and the row has no start term (the cyclic node's fix_start is the pin row): RHS −400."""
     step = _the_fan(_overlay_steps(tmp_path_factory, STOCH_JSON, "2_day_stochastic_dispatch", "fsf_fan_ws",
-                                   [["node", HYDRO, "storage_binding_method", "bind_within_solve"]]))
+                                   [["storage", HYDRO, "storage_binding_method", "bind_within_solve"]]))
     fd = step.flex_data
     first = _first_steps(fd, HYDRO)
     assert len(first) == 4
@@ -1422,12 +1432,12 @@ def test_midhorizon_forecast_first_step_continues_from_the_history(tmp_path_fact
     bind_forward_only + fix_start 0.5, no inflow) linked to elec.  The solve's first step p2035/t0001 takes the
     start: −su·S, RHS −0.5·20 = −10.  Each p2040 forecast's first step lags to the last pre-reveal step
     (+su·S[p2035,t0003]) and has no start term (RHS 0) and no self-wrap."""
-    ents = [["node", "store"], ["connection", "store_conn"], ["connection__node__node", ["store_conn", "elec", "store"]]]
-    vals = [["node", "store", "node_type", "storage"], ["node", "store", "existing", 20.0],
-            ["node", "store", "virtual_unitsize", 1.0],
-            ["node", "store", "penalty_up", 10000.0], ["node", "store", "penalty_down", 10000.0],
-            ["node", "store", "storage_binding_method", "bind_forward_only"],
-            ["node", "store", "storage_start_end_method", "fix_start"], ["node", "store", "storage_state_start", 0.5],
+    s_ents, s_vals = storage_rows("store", unit_size_energy=1.0, number_of_existing_storages=20.0,
+                                  storage_binding_method="bind_forward_only", storage_start_end_method="fix_start",
+                                  storage_state_start=0.5)
+    ents = [["node", "store"], *s_ents, ["connection", "store_conn"],
+            ["connection__node__node", ["store_conn", "elec", "store"]]]
+    vals = [*s_vals, ["node", "store", "penalty_up", 10000.0], ["node", "store", "penalty_down", 10000.0],
             ["connection", "store_conn", "existing", 50.0], ["connection", "store_conn", "efficiency", 0.9]]
     (step,) = _overlay_steps(tmp_path_factory, MIDHORIZON_JSON, "midhorizon", "fsf_mid", vals, ents)
     fd = step.flex_data
@@ -1469,7 +1479,7 @@ def test_rolling_forecast_first_step_takes_the_start_or_the_carry_once(tmp_path_
     0 from 0.3·5000 = 1500 MWh (RHS −(1500 + 400) = −1900), each later roll from the realized carry (RHS
     −(carry + 400)); one state column per row (before: one row per forecast)."""
     steps = _overlay_steps(tmp_path_factory, STOCH_JSON, "1_week_rolling_wind", "fsf_roll",
-                           [["node", HYDRO, "storage_state_start", 0.3]])
+                           [["storage", HYDRO, "storage_state_start", 0.3]])
     assert [s.solve_name for s in steps] == [f"1week_rolling_roll_{k}" for k in range(7)]
     assert _carry(steps[0].flex_data, HYDRO) is None
     assert all(_carry(s.flex_data, HYDRO) is not None for s in steps[1:])
@@ -1484,8 +1494,8 @@ def test_rolling_blocks_forecast_takes_the_start_or_the_carry_once(tmp_path_fact
     block's state is one value) and RHS −(start energy + 400 · the block's hours): roll 0 −(1500 + 400·24) =
     −11 100; each forecast's block (72 h in roll 0) continues from it."""
     steps = _overlay_steps(tmp_path_factory, STOCH_JSON, "1_week_rolling_wind", "fsf_roll_blocks",
-                           [["node", HYDRO, "storage_binding_method", "bind_intraperiod_blocks"],
-                            ["node", HYDRO, "storage_state_start", 0.3]])
+                           [["storage", HYDRO, "storage_binding_method", "bind_intraperiod_blocks"],
+                            ["storage", HYDRO, "storage_state_start", 0.3]])
 
     def hours(fd, d):
         return float(utf8(fd.dt).filter(pl.col("d") == d).height)       # 1 h steps
@@ -1501,9 +1511,9 @@ def test_sequence_free_start_returns_at_the_model_end(tmp_path_factory):
     carry and reaches the end of the model, so it ends the battery at least at the level the first solve started it
     from (storage_state_roll_match, capped at the capacity; the matching end over a sequence, logic doc §4.1).  y2025
     does not reach the end of the model and keeps its horizon method (a carried start is not a decision)."""
-    values = [["node", "battery", "storage_binding_method", _s("bind_forward_only")],
-              ["node", "battery", "storage_start_end_method", _s("fix_nothing")],
-              ["node", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
+    values = [["storage", "battery", "storage_binding_method", _s("bind_forward_only")],
+              ["storage", "battery", "storage_start_end_method", _s("fix_nothing")],
+              ["storage", "battery", "storage_solve_horizon_method", _s("free")], NO_LOSS]
     steps = list(_shared(tmp_path_factory, alt="sse_seq_match", base_chain=SEQ, values=values).values())
     start = float(utf8(steps[0].handoff.cycle_start_state).filter(pl.col("node") == "battery")["value"][0])
     assert not row_terms(build(steps[1].flex_data), "storage_state_roll_match", "battery,")

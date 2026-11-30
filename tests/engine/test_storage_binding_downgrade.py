@@ -26,8 +26,8 @@ def test_downgraded_within_solve_node_keeps_storage_next_to_plain_within_solve_n
             ["solve", RP_SOLVE, "period_timeset",
              {"type": "map", "index_type": "str", "index_name": "period", "rank": 1,
               "data": [["y2030", "week168"], ["y2040", "week168"]]}]]
-            + [["node", n, "storage_binding_method", method] for n in ("lh2_A", "lh2_B", "lh2_C")]
-            + [["node", f"battery_{r}", "storage_binding_method", "bind_within_solve"] for r in "ABC"])
+            + [["storage", n, "storage_binding_method", method] for n in ("lh2_A", "lh2_B", "lh2_C")]
+            + [["storage", f"battery_{r}", "storage_binding_method", "bind_within_solve"] for r in "ABC"])
 
     down = _run(tmp_path_factory, "lh2_three_region_rp_invest.json",
                 week168("bind_within_solve_blended_weights"))[RP_SOLVE]

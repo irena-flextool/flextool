@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import DatabaseMapping, from_database
 
+from tests.db_utils import as_node_storage_data
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build
 from tests.engine.test_constraint_constant_period_map import ROLL_LONG_JUMP
 from tests.engine.test_lifetime_shapes import ROLL_CHAIN, STOCH_CHAIN, STOCH_JSON, _lp
@@ -43,8 +44,9 @@ def _as_version_80(data: dict) -> dict:
     """``data`` (a fixture JSON at version 81) written with the version-80 names: ``lifetime_technical`` is
     ``lifetime`` and ``net_salvage_value`` is ``salvage_value`` (definitions, types and values), ``payback_time`` is
     dropped (definition and types: the migration has to make it; ``data`` has no ``payback_time`` value), the
-    ``lifetime_methods`` member and the values ``no_reinvestment`` are ``no_investment``, and the version is 80."""
-    old = json.loads(json.dumps(data))
+    ``lifetime_methods`` member and the values ``no_reinvestment`` are ``no_investment``, the storages are storage
+    nodes again (the vocabulary before version 85, ``db_utils.as_node_storage_data``), and the version is 80."""
+    old = as_node_storage_data(data)
     new_member, old_member = _packed("no_reinvestment"), _packed("no_investment")
     old["parameter_definitions"] = [[r[0], NEW_TO_OLD.get(r[1], r[1]), *r[2:]] for r in old["parameter_definitions"]
                                     if r[1] != "payback_time"]

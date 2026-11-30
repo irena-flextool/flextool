@@ -21,8 +21,9 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params import _coarse
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import (FLEXTOOL_ROOT, axis_vocabulary, b64, build, last_stochastic, make_db,
+from tests.engine._unit_db import (FLEXTOOL_ROOT, axis_vocabulary, b64, b64_auto, build, last_stochastic, make_db,
                                    record_roll_carry, replay_roll_carry, run, utf8, without_realization)
 
 pytestmark = pytest.mark.solver
@@ -712,17 +713,18 @@ STOCH = FIX / "stochastics.json"
 # stochastics.json with a second reservoir 'upper' feeding hydro_reservoir through 'upper_turbine'; both in the
 # coarse group 'daily', so the turbine is a coarse process.  hydro_reservoir is in the stochastic group
 # add_stochastics: its net flow (the turbine's included) is tied between the forecasts over the committed steps.
+_UPPER_ENTITIES, _UPPER_VALUES = storage_rows("upper", unit_size_energy=3000.0, number_of_existing_storages=1.0,
+                                              storage_start_end_method="fix_start", storage_state_start=0.5,
+                                              pack=b64_auto, described=True)
 _STOCH_ENTITIES = [["group", "daily", None], ["group__node", ["daily", "hydro_reservoir"], None],
-                   ["node", "upper", None], ["group__node", ["daily", "upper"], None],
+                   ["node", "upper", None], *_UPPER_ENTITIES, ["group__node", ["daily", "upper"], None],
                    ["unit", "upper_turbine", None], ["unit__inputNode", ["upper_turbine", "upper"], None],
                    ["unit__outputNode", ["upper_turbine", "hydro_reservoir"], None]]
 
 
 def _stoch_values(step: float) -> list:
     return [["group", "daily", "new_stepduration", _f(step)],
-            ["node", "upper", "node_type", _s("storage")], ["node", "upper", "existing", _f(3000.0)],
-            ["node", "upper", "inflow", _f(200.0)], ["node", "upper", "storage_start_end_method", _s("fix_start")],
-            ["node", "upper", "storage_state_start", _f(0.5)],
+            *_UPPER_VALUES, ["node", "upper", "inflow", _f(200.0)],
             ["node", "upper", "penalty_up", _f(5000.0)], ["node", "upper", "penalty_down", _f(5000.0)],
             ["unit", "upper_turbine", "efficiency", _f(1.0)], ["unit", "upper_turbine", "existing", _f(300.0)]]
 

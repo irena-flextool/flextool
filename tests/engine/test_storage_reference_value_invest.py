@@ -24,11 +24,11 @@ def test_reference_value_counts_invested_storage(tmp_path_factory):
     """wind_battery_invest chain, battery bind_forward_only with use_reference_value 0.4, no existing storage and a
     forced build (invest_min_total 100 MWh): the end pin of each last period holds v_invest_n with −0.4 and the
     solved end state is 0.4 × the invested MWh (before: no invest term, the new battery ended empty)."""
-    vals = [["node", "battery", "storage_binding_method", b64("bind_forward_only", "str")],
-            ["node", "battery", "storage_solve_horizon_method", b64("use_reference_value", "str")],
-            ["node", "battery", "storage_state_reference_value", b64(0.4, "float")],
-            ["node", "battery", "existing", b64(0.0, "float")],
-            ["node", "battery", "invest_min_total", b64(100.0, "float")]]
+    vals = [["storage", "battery", "storage_binding_method", b64("bind_forward_only", "str")],
+            ["storage", "battery", "storage_solve_horizon_method", b64("use_reference_value", "str")],
+            ["storage", "battery", "storage_state_reference_value", b64(0.4, "float")],
+            ["storage", "battery", "number_of_existing_storages", b64(0.0, "float")],
+            ["storage", "battery", "invest_min_total", b64(100.0, "float")]]
     url, scen = make_db(tmp_path_factory, alt="rvi", values=vals,
                         base_chain=["init", "west", "wind", "battery", "battery_invest", "5weeks"])
     step = list(run(tmp_path_factory, url, scen).values())[-1]

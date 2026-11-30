@@ -310,6 +310,45 @@
       "node",
       "node_partial",
       null
+    ],
+    [
+      "storage",
+      "node_cleared",
+      null
+    ],
+    [
+      "storage",
+      "node_keep",
+      null
+    ],
+    [
+      "storage",
+      "node_partial",
+      null
+    ],
+    [
+      "storage__node",
+      [
+        "node_cleared",
+        "node_cleared"
+      ],
+      null
+    ],
+    [
+      "storage__node",
+      [
+        "node_keep",
+        "node_keep"
+      ],
+      null
+    ],
+    [
+      "storage__node",
+      [
+        "node_partial",
+        "node_partial"
+      ],
+      null
     ]
   ],
   "entity_alternatives": [
@@ -331,6 +370,30 @@
     ],
     [
       "node",
+      [
+        "node_partial"
+      ],
+      "map_partial",
+      true
+    ],
+    [
+      "storage",
+      [
+        "node_cleared"
+      ],
+      "map_cleared",
+      true
+    ],
+    [
+      "storage",
+      [
+        "node_keep"
+      ],
+      "map_keep",
+      true
+    ],
+    [
+      "storage",
       [
         "node_partial"
       ],
@@ -7328,6 +7391,108 @@
       "ramp_speed_up",
       "float",
       0
+    ]
+  ],
+  "parameter_values": [
+    [
+      "storage",
+      "node_cleared",
+      "constraint_invested_capacity_coeff",
+      [
+        "bnVsbA==",
+        null
+      ],
+      "clear"
+    ],
+    [
+      "storage",
+      "node_cleared",
+      "constraint_invested_capacity_coeff",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJjbGVhcmVkX2xpbmsiLCAtMS4wXV0sICJpbmRleF9uYW1lIjogImNvbnN0cmFpbnQifQ==",
+        "map"
+      ],
+      "map_cleared"
+    ],
+    [
+      "storage",
+      "node_cleared",
+      "storage_method",
+      [
+        "Im5vZGVfaXNfdGhlX3N0b3JhZ2Ui",
+        "str"
+      ],
+      "map_cleared"
+    ],
+    [
+      "storage",
+      "node_cleared",
+      "unit_size_energy",
+      [
+        "MTAwMC4w",
+        "float"
+      ],
+      "map_cleared"
+    ],
+    [
+      "storage",
+      "node_keep",
+      "constraint_invested_capacity_coeff",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJrZWVwX2xpbmsiLCAyLjBdXSwgImluZGV4X25hbWUiOiAiY29uc3RyYWludCJ9",
+        "map"
+      ],
+      "map_keep"
+    ],
+    [
+      "storage",
+      "node_keep",
+      "storage_method",
+      [
+        "Im5vZGVfaXNfdGhlX3N0b3JhZ2Ui",
+        "str"
+      ],
+      "map_keep"
+    ],
+    [
+      "storage",
+      "node_keep",
+      "unit_size_energy",
+      [
+        "MTAwMC4w",
+        "float"
+      ],
+      "map_keep"
+    ],
+    [
+      "storage",
+      "node_partial",
+      "constraint_invested_capacity_coeff",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJwYXJ0aWFsX2EiLCAzLjBdLCBbInBhcnRpYWxfYiIsIG51bGxdXSwgImluZGV4X25hbWUiOiAiY29uc3RyYWludCJ9",
+        "map"
+      ],
+      "map_partial"
+    ],
+    [
+      "storage",
+      "node_partial",
+      "storage_method",
+      [
+        "Im5vZGVfaXNfdGhlX3N0b3JhZ2Ui",
+        "str"
+      ],
+      "map_partial"
+    ],
+    [
+      "storage",
+      "node_partial",
+      "unit_size_energy",
+      [
+        "MTAwMC4w",
+        "float"
+      ],
+      "map_partial"
     ]
   ],
   "alternatives": [

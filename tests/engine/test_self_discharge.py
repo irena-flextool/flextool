@@ -11,7 +11,7 @@ exact, the charge factor (1 − e^{−h_b})/h_b does not when λ varies inside t
 ``state·loss·su`` (not the LP's loss).
 
 Every expected value is a closed form (``specs/bugfix/fa1_self_discharge_analysis.md``), not a captured output.
-Case: the tests.json battery (inverter off, existing 1000 MWh), 10 MWh of inflow into the storage in t0003 only,
+Case: the tests.json battery (inverter off, one storage of 1000 MWh), 10 MWh of inflow into the storage in t0003 only,
 ``bind_forward_only`` with fix_start 0 and horizon ``free``, the 48-h y2020_2day_dispatch solve.  Databases are built
 from JSON fixtures plus an override alternative (never a checked-in sqlite).
 """
@@ -43,12 +43,13 @@ def _tmap(vals: dict, n: int = 72) -> list:
 
 
 def _values(loss: float, *, method: str = "bind_forward_only", start: str = "fix_start") -> list:
-    return [["node", "battery", "self_discharge_loss", b64(loss, "float")],
-            ["node", "battery", "storage_binding_method", b64(method, "str")],
-            ["node", "battery", "storage_solve_horizon_method", b64("free", "str")],
-            ["node", "battery", "storage_start_end_method", b64(start, "str")],
-            ["node", "battery", "storage_state_start", b64(0.0, "float")],
-            ["node", "battery", "existing", b64(SU, "float")],
+    return [["storage", "battery", "self_discharge_loss", b64(loss, "float")],
+            ["storage", "battery", "storage_binding_method", b64(method, "str")],
+            ["storage", "battery", "storage_solve_horizon_method", b64("free", "str")],
+            ["storage", "battery", "storage_start_end_method", b64(start, "str")],
+            ["storage", "battery", "storage_state_start", b64(0.0, "float")],
+            ["storage", "battery", "unit_size_energy", b64(SU, "float")],
+            ["storage", "battery", "number_of_existing_storages", b64(1.0, "float")],
             ["node", "battery", "inflow", _tmap({"t0003": E})],
             ["connection", "battery_inverter", "existing", b64(0.0, "float")]]
 
@@ -213,17 +214,16 @@ def test_block_cycle(tmp_path_factory):
 def test_fix_start_with_investment(tmp_path_factory):
     """forward_only, fix_start 0.5, a forced storage build (invest_min_total), loss 0.05: the first-step row carries
     the invested start energy as the step's previous state, (1 − β)·0.5·su on v_invest_n, the existing start energy
-    (1 − β)·0.5·capacity in the bound (existing 1 × virtual_unitsize 100 = 100 MWh) and −(1 + α)·su on the first
+    (1 − β)·0.5·capacity in the bound (1 existing storage × unit_size_energy 100 = 100 MWh) and −(1 + α)·su on the first
     state."""
-    vals = [v for v in _values(0.05) if v[2] not in ("storage_state_start", "existing")] + [
-        ["node", "battery", "storage_state_start", b64(0.5, "float")],
-        ["node", "battery", "existing", b64(1.0, "float")],
-        ["node", "battery", "invest_method", b64("invest_total", "str")],
-        ["node", "battery", "invest_max_total", b64(1000.0, "float")],
-        ["node", "battery", "invest_min_total", b64(200.0, "float")],
-        ["node", "battery", "invest_cost", b64(1.0, "float")],
-        ["node", "battery", "lifetime_technical", b64(10.0, "float")],
-        ["node", "battery", "virtual_unitsize", b64(100.0, "float")]]
+    vals = [v for v in _values(0.05) if v[2] not in ("storage_state_start", "unit_size_energy")] + [
+        ["storage", "battery", "storage_state_start", b64(0.5, "float")],
+        ["storage", "battery", "invest_method", b64("invest_total", "str")],
+        ["storage", "battery", "invest_max_total", b64(1000.0, "float")],
+        ["storage", "battery", "invest_min_total", b64(200.0, "float")],
+        ["storage", "battery", "invest_cost_energy", b64(1.0, "float")],
+        ["storage", "battery", "lifetime_technical", b64(10.0, "float")],
+        ["storage", "battery", "unit_size_energy", b64(100.0, "float")]]
     step = _solve(tmp_path_factory, "sd_inv", vals, chain=CHAIN + ["battery_invest", "5weeks"])
     fd = step.flex_data
     su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
@@ -462,8 +462,8 @@ def test_output_cyclic_roll(tmp_path_factory):
     the roll's own solution.  A later roll starts inside the timeblock the first roll began, so it continues it from
     the carried level (MWh) instead of wrapping."""
     vals = [v for v in _roll_values(0.05) if v[2] not in ("storage_binding_method", "storage_start_end_method")]
-    vals += [["node", "battery", "storage_binding_method", b64("bind_within_timeblock", "str")],
-             ["node", "battery", "storage_start_end_method", b64("fix_nothing", "str")],
+    vals += [["storage", "battery", "storage_binding_method", b64("bind_within_timeblock", "str")],
+             ["storage", "battery", "storage_start_end_method", b64("fix_nothing", "str")],
              ["connection", "battery_inverter", "existing", b64(10.0, "float")]]
     vals = [v for v in vals if not (v[0] == "connection" and v[2] == "existing" and v[3][0] == b64(0.0, "float")[0])]
     steps, wf, _ = _run_wf(tmp_path_factory, "sdo_croll", vals, chain=CHAIN + ["fullYear", "dispatch_fullYear_roll"])
@@ -534,7 +534,7 @@ def test_output_stochastic(tmp_path_factory):
     from flextool.lean_parquet import read_lean_parquet
 
     steps = _shared_run_json(tmp_path_factory, STOCH_JSON, "2_day_stochastic_dispatch",
-                      [["node", "hydro_reservoir", "self_discharge_loss", 0.01]], "sd_stoch")
+                      [["storage", "hydro_reservoir", "self_discharge_loss", 0.01]], "sd_stoch")
     (step,) = steps
     out = _WORK[id(steps[-1])] / "output_raw"
     assert read_lean_parquet(out / f"v_self_discharge__{step.solve_name}.parquet").shape[0] == 0
@@ -550,7 +550,7 @@ def test_links_match_lp(tmp_path_factory, fixture):
     """The previous-state links of the writer are the model's state change on a two-period bind_within_solve
     solve (5weeks: p2020's first step wraps to p2025's last) and an rp solve."""
     if fixture == "within_solve":
-        vals = [["node", "battery", "storage_binding_method", b64("bind_within_solve", "str")]]
+        vals = [["storage", "battery", "storage_binding_method", b64("bind_within_solve", "str")]]
         fd = _solve(tmp_path_factory, "sd_lk_ws", vals, chain=["init", "west", "wind", "battery", "5weeks"]).flex_data
         assert len(set(utf8(fd.dt)["d"].to_list())) > 1
     else:
@@ -638,12 +638,12 @@ def test_constant_equals_map(tmp_path_factory, case):
     elif case == "rolling":
         vals_c = [v for v in _roll_values(0.01) if v[2] != "self_discharge_loss"]
         chain = CHAIN + ["fullYear", "dispatch_fullYear_roll"]
-    loss_c = ["node", "battery", "self_discharge_loss", b64(0.01, "float")]
+    loss_c = ["storage", "battery", "self_discharge_loss", b64(0.01, "float")]
     if case == "single_period_map":
-        loss_m = ["node", "battery", "self_discharge_loss",
+        loss_m = ["storage", "battery", "self_discharge_loss",
                   b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.01]]}, "map")]
     else:
-        loss_m = ["node", "battery", "self_discharge_loss", _map_of(steps, {}, 0.01)]
+        loss_m = ["storage", "battery", "self_discharge_loss", _map_of(steps, {}, 0.01)]
     a = _solve(tmp_path_factory, f"sdc_{case[:6]}c", vals_c + [loss_c], entities=ents, chain=chain, all_steps=True)
     b = _solve(tmp_path_factory, f"sdc_{case[:6]}m", vals_c + [loss_m], entities=ents, chain=chain, all_steps=True)
     _assert_same_lp(a, b)
@@ -654,10 +654,10 @@ def test_constant_equals_map_stochastic(tmp_path_factory, base):
     """Stochastic dispatch and rolling stochastic (stochastics.json): hydro_reservoir loss 0.01 as a constant and as
     the equivalent time map give the same LP in every sub-solve (branch periods inherit their anchor's values)."""
     steps = _timeline_steps(STOCH_JSON)
-    a = _shared_run_json(tmp_path_factory, STOCH_JSON, base, [["node", "hydro_reservoir", "self_discharge_loss", 0.01]],
+    a = _shared_run_json(tmp_path_factory, STOCH_JSON, base, [["storage", "hydro_reservoir", "self_discharge_loss", 0.01]],
                   "sdcs_c")
     m = {"type": "map", "index_type": "str", "index_name": "time", "data": [[t, 0.01] for t in steps]}
-    b = _shared_run_json(tmp_path_factory, STOCH_JSON, base, [["node", "hydro_reservoir", "self_discharge_loss", m]],
+    b = _shared_run_json(tmp_path_factory, STOCH_JSON, base, [["storage", "hydro_reservoir", "self_discharge_loss", m]],
                   "sdcs_m")
     _assert_same_lp(a, b)
 
@@ -668,7 +668,7 @@ def test_time_varying_hourly(tmp_path_factory):
     steps = _timeline_steps(TESTS_JSON)
     early = {t: 0.01 for t in steps[:12]}
     vals = [v for v in _values(0.01) if v[2] != "self_discharge_loss"]
-    vals += [["node", "battery", "self_discharge_loss", _map_of(steps, early, 0.05)]]
+    vals += [["storage", "battery", "self_discharge_loss", _map_of(steps, early, 0.05)]]
     run_steps, wf, _ = _run_wf(tmp_path_factory, "sd_tv", vals)
     step = run_steps[-1]
     s = _states(step)
@@ -694,7 +694,7 @@ def test_time_varying_coarse(tmp_path_factory):
     steps = _timeline_steps(TESTS_JSON)
     vals, ents = _coarse_values(0.01)
     vals = [v for v in vals if v[2] != "self_discharge_loss"]
-    vals += [["node", "battery", "self_discharge_loss", _map_of(steps, {t: 0.01 for t in steps[:12]}, 0.05)]]
+    vals += [["storage", "battery", "self_discharge_loss", _map_of(steps, {t: 0.01 for t in steps[:12]}, 0.05)]]
     s = _states(_solve(tmp_path_factory, "sd_tvc", vals, entities=ents))
     h_b = 12 * _lam(0.01) + 12 * _lam(0.05)
     assert s[("p2020", "t0024")] == pytest.approx(E * (1 - math.exp(-h_b)) / h_b, rel=1e-7)
@@ -709,7 +709,7 @@ def test_time_varying_block(tmp_path_factory):
     steps = _timeline_steps(TESTS_JSON)
     vals, ents = _block_values(0.01)
     vals = [v for v in vals if v[2] != "self_discharge_loss"]
-    vals += [["node", "battery", "self_discharge_loss", _map_of(steps, {t: 0.01 for t in steps[:12]}, 0.05)]]
+    vals += [["storage", "battery", "self_discharge_loss", _map_of(steps, {t: 0.01 for t in steps[:12]}, 0.05)]]
     s = _states(_solve(tmp_path_factory, "sd_tvb", vals, entities=ents))
     h_a = 12 * _lam(0.01) + 12 * _lam(0.05)
     h_b = 24 * _lam(0.05)
@@ -753,8 +753,8 @@ def test_output_stochastic_values(tmp_path_factory, method):
     (E0 − S·su) − coef·S − (1 − β)·E0 = α·su·S + β·E0."""
 
     steps = _shared_run_json(tmp_path_factory, STOCH_JSON, "2_day_stochastic_dispatch", [
-        ["node", "hydro_reservoir", "storage_binding_method", method],
-        ["node", "hydro_reservoir", "self_discharge_loss", 0.01]], "sdo_sv")
+        ["storage", "hydro_reservoir", "storage_binding_method", method],
+        ["storage", "hydro_reservoir", "self_discharge_loss", 0.01]], "sdo_sv")
     rows_dir = tmp_path_factory.mktemp("sdo_sv_rows")
     compared = starts = 0
     for step in steps:

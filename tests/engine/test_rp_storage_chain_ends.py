@@ -29,6 +29,8 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import build
 
@@ -64,8 +66,6 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
         ("timeline", "tl", "timestep_duration", _m({t: 1.0 for t in STEPS}, "time")),
         ("timeset", "ts", "timeline", "tl"),
         ("timeset", "ts", "timeset_duration", _m({"t0001": 2.0, "t0003": 2.0}, "time")),
-        ("node", "s", "node_type", "storage"),
-        ("node", "s", "virtual_unitsize", 1.0),
         ("node", "s", "inflow", -1.0),
         ("node", "s", "penalty_up", 10000.0),
         ("node", "s", "penalty_down", 10000.0),
@@ -84,10 +84,10 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
     if invest:
         values += [("solve", "sol", "invest_periods", api.Array(["p1"])),
                    ("solve", "sol", "realized_invest_periods", api.Array(["p1"])),
-                   ("node", "s", "invest_method", "invest_no_limit"),
-                   ("node", "s", "invest_cost", 1.0),
-                   ("node", "s", "lifetime_technical", 1.0),
-                   ("node", "s", "discount_rate", 0.0)]
+                   ("storage", "s", "invest_method", "invest_no_limit"),
+                   ("storage", "s", "invest_cost_energy", 1.0),
+                   ("storage", "s", "lifetime_technical", 1.0),
+                   ("storage", "s", "discount_rate", 0.0)]
     if mixed:
         entities.append(("timeset", "plain"))
         values = [v for v in values if not (v[0] == "solve" and v[2] in ("period_timeset", "realized_periods",
@@ -108,12 +108,18 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
                    ("solve", "sol2", "period_timeset", _m({"p2": "ts"}, "period")),
                    ("solve", "sol2", "realized_periods", api.Array(["p2"])),
                    ("solve", "sol2", "years_represented", _m({"p2": 1.0}, "period"))]
-    values += [("node", "s", k, v) for k, v in s.items()]
+    # s is a storage of unit size 1 (MWh): its count is its capacity.
+    s_entities, s_values = storage_rows("s", unit_size_energy=1.0,
+                                        **{k: v for k, v in s.items() if k in NODE_PARAMETERS})
+    values += [("node", "s", k, v) for k, v in s.items() if k not in NODE_PARAMETERS]
+    entities += [tuple(e) for e in s_entities]
+    values += [tuple(v) for v in s_values]
     with open_database_mapping(url) as db:
         _count, errors = api.import_data(
             db, alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
             scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
-            entity_alternatives=[("node", ("s",), "tiny", True), ("unit", ("src",), "tiny", True)],
+            entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
+                                 ("unit", ("src",), "tiny", True)],
             parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
         assert not errors, errors[:5]
         db.commit_session("rp chain ends tiny model")
@@ -161,7 +167,7 @@ def test_fuel_tank_is_not_bought(tmp_path_factory):
     """fix_start 0.5 on storage the solve can invest in, forward chain, free end: the start on the new capacity
     must come back, so storage brings no free energy and none is built; src produces the whole demand.  Before:
     2 MWh of storage (see the module docstring)."""
-    step = _run(tmp_path_factory, invest=True, s={"existing": 0.0, "storage_binding_method": FO_B,
+    step = _run(tmp_path_factory, invest=True, s={"number_of_existing_storages": 0.0, "storage_binding_method": FO_B,
                                                   "storage_start_end_method": "fix_start",
                                                   "storage_state_start": 0.5})
     assert _invested(step) == pytest.approx(0.0, abs=TOL)
@@ -177,7 +183,7 @@ def test_fuel_tank_is_not_bought_without_representative_periods(tmp_path_factory
     """The same on the hourly timeset (the blended node is bind_forward_only there): storage_state_end_match_share
     returns the start on the new capacity (before: 8 MWh built)."""
     step = _run(tmp_path_factory, rp=False, invest=True,
-                s={"existing": 0.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_start",
+                s={"number_of_existing_storages": 0.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_start",
                    "storage_state_start": 0.5})
     assert _invested(step) == pytest.approx(0.0, abs=TOL)
     assert _production(step) == pytest.approx(4.0, abs=TOL)
@@ -187,7 +193,7 @@ def test_fuel_tank_is_not_bought_without_representative_periods(tmp_path_factory
 def test_cyclic_blended_fix_start_pins_the_cycle_level(tmp_path_factory):
     """bind_within_solve_blended_weights + fix_start 0.5 on 2 MWh: the chain start (and, closed, its end) is 1 MWh;
     the store returns what it delivers, so production is the demand (as before: the closure already held)."""
-    step = _run(tmp_path_factory, s={"existing": 2.0, "storage_binding_method": WS_B,
+    step = _run(tmp_path_factory, s={"number_of_existing_storages": 2.0, "storage_binding_method": WS_B,
                                      "storage_start_end_method": "fix_start", "storage_state_start": 0.5})
     start, end = _chain(step)
     assert (start, end) == pytest.approx((1.0, 1.0), abs=TOL)
@@ -199,7 +205,7 @@ def test_fix_start_on_existing_capacity_is_an_endowment(tmp_path_factory, coded_
     """fix_start 0.5 on 2 MWh the solve cannot change, forward chain, free end: the chain starts at 1 MWh (pinned on
     the chain, not inside the first block) and may end empty, the user's explicit endowment (a printed warning with
     its size that calls it a valid initial stock, owner decision; not closed): production 3."""
-    step = _run(tmp_path_factory, s={"existing": 2.0, "storage_binding_method": FO_B,
+    step = _run(tmp_path_factory, s={"number_of_existing_storages": 2.0, "storage_binding_method": FO_B,
                                      "storage_start_end_method": "fix_start", "storage_state_start": 0.5})
     log = coded_log()
     lines = [ln for ln in log.splitlines() if ln.endswith("[W-0534]")]
@@ -214,7 +220,7 @@ def test_fix_start_on_existing_capacity_is_an_endowment(tmp_path_factory, coded_
 def test_free_start_ends_at_least_at_its_start(tmp_path_factory):
     """fix_nothing, forward chain on 2 MWh: the chain start is a level in [0, 2] and the end is at least the start,
     so the store delivers nothing net: production 4 (before: start 2 or more, end 0, production at most 2)."""
-    step = _run(tmp_path_factory, s={"existing": 2.0, "storage_binding_method": FO_B,
+    step = _run(tmp_path_factory, s={"number_of_existing_storages": 2.0, "storage_binding_method": FO_B,
                                      "storage_start_end_method": "fix_nothing"})
     start, end = _chain(step)
     assert -TOL <= start <= 2.0 + TOL and end >= start - TOL
@@ -227,7 +233,7 @@ def test_free_start_ends_at_least_at_its_start(tmp_path_factory):
 def test_fix_start_end_pins_both_ends_of_the_chain(tmp_path_factory):
     """fix_start_end 0.5 / 0.25 on 2 MWh the solve cannot change: the chain starts at 1 and ends at 0.5 (both on the
     chain): the explicit drain of 0.5 MWh, production 3.5."""
-    step = _run(tmp_path_factory, s={"existing": 2.0, "storage_binding_method": FO_B,
+    step = _run(tmp_path_factory, s={"number_of_existing_storages": 2.0, "storage_binding_method": FO_B,
                                      "storage_start_end_method": "fix_start_end", "storage_state_start": 0.5,
                                      "storage_state_end": 0.25})
     assert _chain(step) == pytest.approx((1.0, 0.5), abs=TOL)
@@ -248,7 +254,7 @@ def test_fix_start_end_drawdown_caps_the_investment(tmp_path_factory, capsys, rp
     start energy on existing capacity (0.5·E): here storage at 1 per MWh is cheaper than production at 10, so the
     solve builds to the cap (E), never beyond (no free energy)."""
     step = _run(tmp_path_factory, invest=True, rp=rp,
-                s={"existing": existing, "storage_binding_method": FO_B if rp else "bind_forward_only",
+                s={"number_of_existing_storages": existing, "storage_binding_method": FO_B if rp else "bind_forward_only",
                    "storage_start_end_method": "fix_start_end", "storage_state_start": 0.5,
                    "storage_state_end": 0.25})
     assert "storage_state_end below storage_state_start" not in capsys.readouterr().out
@@ -271,7 +277,7 @@ def test_reference_series_starts_from_its_first_value(tmp_path_factory, rp):
     delivers the explicit 1 MWh drawdown of existing capacity and production is 3 (before: a free start bounded by
     the matching end, production 4)."""
     step = _run(tmp_path_factory, rp=rp,
-                s={"existing": 2.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing",
+                s={"number_of_existing_storages": 2.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing",
                    "storage_solve_horizon_method": "use_reference_value",
                    "storage_state_reference_value": _m(dict(zip(STEPS, [0.8, 0.7, 0.5, 0.3])), "time")})
     assert _production(step) == pytest.approx(3.0, abs=TOL)
@@ -302,7 +308,7 @@ def test_reference_start_and_fix_start(tmp_path_factory, coded_log, fix_start, m
     fix_start wins, and a printed warning names the node where the two differ (one line).  A storage_state_start value
     that fix_start does not use (method fix_nothing) neither moves the start nor warns (owner 2026-11-19: warn only
     when both are in use)."""
-    s = {"existing": 2.0, "storage_binding_method": "bind_forward_only",
+    s = {"number_of_existing_storages": 2.0, "storage_binding_method": "bind_forward_only",
          "storage_start_end_method": method,
          "storage_solve_horizon_method": "use_reference_value", "storage_state_reference_value": 0.8}
     if fix_start is not None:
@@ -324,7 +330,7 @@ def test_reference_below_the_start_on_investable_storage_warns(tmp_path_factory,
     """use_reference_value end below the start (fix_start 0.5, or a reference series 0.5 → 0.3) on storage the solve
     can invest in (owner decision, Phase 5; before a configuration error): the run solves with the matching end,
     which caps the investment (here at 0: nothing exists), and prints one warning line."""
-    s = {"existing": 0.0, "storage_binding_method": FO_B if rp else "bind_forward_only",
+    s = {"number_of_existing_storages": 0.0, "storage_binding_method": FO_B if rp else "bind_forward_only",
          "storage_solve_horizon_method": "use_reference_value"}
     if fix_start is None:
         s.update({"storage_start_end_method": "fix_nothing",
@@ -353,11 +359,11 @@ def test_investment_solve_short_of_the_model_end_warns(tmp_path_factory, coded_l
     """
     from tests.engine._unit_db import b64, make_db, run
 
-    values = [["node", "battery", "storage_binding_method", b64("bind_forward_only", "str")],
-              ["node", "battery", "storage_start_end_method", b64(start, "str")],
-              ["node", "battery", "storage_solve_horizon_method", b64("free", "str")]]
+    values = [["storage", "battery", "storage_binding_method", b64("bind_forward_only", "str")],
+              ["storage", "battery", "storage_start_end_method", b64(start, "str")],
+              ["storage", "battery", "storage_solve_horizon_method", b64("free", "str")]]
     if start == "fix_start":
-        values.append(["node", "battery", "storage_state_start", b64(0.5, "float")])
+        values.append(["storage", "battery", "storage_state_start", b64(0.5, "float")])
     url, scen = make_db(tmp_path_factory, alt=f"end_match_warn_{start}",
                         base_chain=["init", "west", "wind", "battery", "battery_invest", "5weeks",
                                     "invest_solveSequence_5weeks"],
@@ -404,7 +410,7 @@ def test_timeblock_fix_start_end_in_a_solve_mixing_representative_and_plain_peri
     timeblock (no energy moves between the representative periods): the solve runs and needs no slack."""
     step = _run(tmp_path_factory, mixed=True,
                 s={"storage_binding_method": "bind_within_timeblock", "storage_start_end_method": "fix_start_end",
-                   "storage_state_start": 0.5, "storage_state_end": 0.5, "existing": 2.0})
+                   "storage_state_start": 0.5, "storage_state_end": 0.5, "number_of_existing_storages": 2.0})
     _no_slack(step)
     assert "v_state_inter" not in step.solution._vars
     # every timeblock returns to its start: the store gives no energy, src produces the whole demand
@@ -418,7 +424,7 @@ def test_cyclic_fix_start_end_on_representative_periods_chains_on_the_blended_ch
     plain cycles on representative periods (the run ignores the method); the node chains forward on the base-period
     chain, which weights the transfer, and the start and end pins act there."""
     step = _run(tmp_path_factory, s={"storage_binding_method": method, "storage_start_end_method": "fix_start_end",
-                                     "storage_state_start": 0.5, "storage_state_end": 0.5, "existing": 2.0})
+                                     "storage_state_start": 0.5, "storage_state_end": 0.5, "number_of_existing_storages": 2.0})
     assert "W-0539" not in coded_log()
     _no_slack(step)
     start, end = _chain(step)
@@ -443,7 +449,7 @@ def test_later_representative_period_solve_returns_the_free_start(tmp_path_facto
     there); sol2 continues the chain from the carry and reaches the end, so its chain ends at least at the level the
     model started the node from (capped at the capacity): the run returns the start energy."""
     steps = _run(tmp_path_factory, sequence=True,
-                 s={"storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing", "existing": 2.0})
+                 s={"storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing", "number_of_existing_storages": 2.0})
     first, last = steps["sol"], steps["sol2"]
     start = float(first.handoff.cycle_start_state.filter(pl.col("node") == "s")["value"][0])
     rows = row_bounds(build(last.flex_data), "rp_inter_period_start_match", "s")

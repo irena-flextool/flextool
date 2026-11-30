@@ -20,7 +20,9 @@ import logging
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine import _solve_copy_models as scm
+from tests.engine._unit_db import b64_auto
 
 STEPS = ("t01", "t02", "t03", "t04")
 PERIOD_STEPS = {"p1": ("t01", "t02"), "p2": ("t03", "t04")}
@@ -113,16 +115,17 @@ def _spec(*, reveal: str, method: str | None, realized: list[str], realized_inve
     if method is not None:
         pv.append(["solve", "st", "invest_solve_branching_method", pack(method, "str"), "init"])
     if storage:
-        spec["entities"] += [["node", "res", None], ["unit", "turbine", None],
+        # res: one storage of 100 MWh.
+        s_ents, s_vals = storage_rows("res", unit_size_energy=100.0, number_of_existing_storages=1.0,
+                                      storage_start_end_method="fix_start", storage_state_start=0.0,
+                                      storage_binding_method="bind_forward_only", pack=b64_auto,
+                                      alternative="init", described=True)
+        spec["entities"] += [["node", "res", None], *s_ents, ["unit", "turbine", None],
                              ["unit__inputNode", ["turbine", "res"], None],
                              ["unit__outputNode", ["turbine", "elec"], None]]
-        spec["entity_alternatives"] += [["node", ["res"], "init", True], ["unit", ["turbine"], "init", True]]
-        pv += [["node", "res", "node_type", pack("storage", "str"), "init"],
-               ["node", "res", "existing", pack(100.0, "float"), "init"],
-               ["node", "res", "inflow", pack(20.0, "float"), "init"],
-               ["node", "res", "storage_start_end_method", pack("fix_start", "str"), "init"],
-               ["node", "res", "storage_state_start", pack(0.0, "float"), "init"],
-               ["node", "res", "storage_binding_method", pack("bind_forward_only", "str"), "init"],
+        spec["entity_alternatives"] += [["node", ["res"], "init", True], ["storage", ["res"], "init", True],
+                                        ["unit", ["turbine"], "init", True]]
+        pv += [*s_vals, ["node", "res", "inflow", pack(20.0, "float"), "init"],
                ["unit", "turbine", "efficiency", pack(1.0, "float"), "init"],
                ["unit", "turbine", "existing",
                 pack(pmap([("p1", 0.0), ("p2", 100.0)], index_name="period"), "map"), "init"]]

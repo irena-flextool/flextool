@@ -38,8 +38,9 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import RunCache, b64, build, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, b64_auto, build, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -349,8 +350,12 @@ def _coarse_energy(step, unit: str) -> float:
 def test_state_coefficient_is_an_error(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
 
-    values = _values(extra=[["node", "elec", "constraint_state_coeff", _map({"c": 1.0})]])
-    url, scen = make_db(tmp_path_factory, alt="pt_state", values=values, base_chain=["init"], entities=_entities())
+    # A state coefficient needs a storage: elec's (1000 MWh, nothing else) carries it.
+    s_ents, s_vals = storage_rows("elec", unit_size_energy=1000.0, number_of_existing_storages=1.0,
+                                  constraint_state_coeff=_map({"c": 1.0}), pack=b64_auto, described=True)
+    values = _values(extra=s_vals)
+    url, scen = make_db(tmp_path_factory, alt="pt_state", values=values, base_chain=["init"],
+                        entities=_entities() + s_ents)
     with pytest.raises(FlexToolConfigError, match=r"period_total cannot have a constraint_state_coeff: c \(node elec\)"):
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("pt_state_w"))
 

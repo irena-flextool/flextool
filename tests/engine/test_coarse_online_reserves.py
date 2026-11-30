@@ -24,9 +24,10 @@ import numpy as np
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (
-    BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, build, is_realization, last_stochastic, make_db,
+    BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, is_realization, last_stochastic, make_db,
     record_roll_carry, replay_roll_carry, run, utf8, without_realization,
 )
 from tests.engine.test_coarse_flows import (
@@ -44,7 +45,8 @@ _UC = [["unit", "liquefier_A", "startup_method", _s("linear")], ["unit", "liquef
 # alternates between 10 MW and 150 MW from day to day (10 MW on the first) with almost no storage there, so the
 # units start and stop.
 _UC_FULL = _UC + [["unit", "liquefier_A", "startup_cost", _f(50.0)],
-                  ["node", "lh2_A", "existing", _f(1.0)],
+                  ["storage", "lh2_A", "unit_size_energy", _f(1.0)],
+                  ["storage", "lh2_A", "number_of_existing_storages", _f(1.0)],
                   ["node", "lh2_A", "inflow", _tmap_lh2(lambda h: -10.0 if (h // 24) % 2 == 0 else -150.0)],
                   ["unit", "liquefier_A", "minimum_time_method", _s("both")],
                   ["unit", "liquefier_A", "min_uptime", _f(30.0)], ["unit", "liquefier_A", "min_downtime", _f(30.0)]]
@@ -406,16 +408,17 @@ def test_hand_built_coarse_unit_commitment(tmp_path_factory, min_uptime, on, su,
 # stochastics.json with the coarse 'upper' reservoir of test_coarse_flows and a second daily reservoir 'top'
 # feeding 'upper' through 'top_turbine' (linear online).  Neither node is in the stochastic group, so only the
 # units-online tie (non_anticipativity_online_linear, every online process) covers top_turbine.
-_TOP_ENTITIES = _STOCH_ENTITIES + [["node", "top", None], ["group__node", ["daily", "top"], None],
+_TOP_STORAGE_ENTITIES, _TOP_STORAGE_VALUES = storage_rows(
+    "top", unit_size_energy=3000.0, number_of_existing_storages=1.0, storage_start_end_method="fix_start",
+    storage_state_start=0.5, pack=b64_auto, described=True)
+_TOP_ENTITIES = _STOCH_ENTITIES + [["node", "top", None], *_TOP_STORAGE_ENTITIES, ["group__node", ["daily", "top"], None],
                                    ["unit", "top_turbine", None], ["unit__inputNode", ["top_turbine", "top"], None],
                                    ["unit__outputNode", ["top_turbine", "upper"], None]]
 
 
 def _top_values(step: float) -> list:
     return _stoch_values(step) + [
-        ["node", "top", "node_type", _s("storage")], ["node", "top", "existing", _f(3000.0)],
-        ["node", "top", "inflow", _f(100.0)], ["node", "top", "storage_start_end_method", _s("fix_start")],
-        ["node", "top", "storage_state_start", _f(0.5)],
+        *_TOP_STORAGE_VALUES, ["node", "top", "inflow", _f(100.0)],
         ["node", "top", "penalty_up", _f(5000.0)], ["node", "top", "penalty_down", _f(5000.0)],
         ["unit", "top_turbine", "efficiency", _f(1.0)], ["unit", "top_turbine", "existing", _f(3.0)],
         ["unit", "top_turbine", "virtual_unitsize", _f(100.0)], ["unit", "top_turbine", "startup_method", _s("linear")],

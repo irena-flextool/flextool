@@ -12,8 +12,10 @@
 
 Databases: ``tests/fixtures/tests.json`` (battery: bind_within_timeblock, fix_start, storage_state_start 0.1;
 ev_battery: bind_within_timeblock, fix_nothing, no start value), edited as JSON and built under the pytest tmp dir.
-A database "from before version 77" is the same JSON with ``model.version`` 76 and the old default ``fix_start``;
-the migration then runs the version 77 step on it.
+The storage data are in the node vocabulary of the versions before 85 (``db_utils.as_node_storage_data``), stamped
+84; the migration's v85 step moves them to the storage class before a run.  A database "from before version 77" is
+the same JSON with ``model.version`` 76 and the old default ``fix_start``; the migration then runs the version 77
+step on it.
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from spinedb_api.exception import NothingToCommit
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.update_flextool.db_migration import v77, v78
 from flextool.update_flextool.db_migration import migrate_database
-from tests.db_utils import json_to_db
+from tests.db_utils import as_node_storage_data, json_to_db
 from tests.engine._unit_db import b64, build, run
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
@@ -38,8 +40,10 @@ PREFIX = "flextool_behaviour_change:"
 
 
 def _data() -> dict:
-    """tests.json without its scenarios (each test adds its own: the upgrade looks at every scenario)."""
-    data = json.loads(FIXTURE.read_text())
+    """tests.json without its scenarios (each test adds its own: the upgrade looks at every scenario), its storage
+    data on the nodes as before version 85 and stamped 84 (module docstring)."""
+    data = as_node_storage_data(json.loads(FIXTURE.read_text(encoding="utf-8")))
+    _stamp(data, 84)
     data["scenarios"] = []
     data["scenario_alternatives"] = []
     return data
@@ -68,11 +72,16 @@ def _scenario(data: dict, name: str, chain: list[str]) -> str:
     return name
 
 
-def _as_v76(data: dict) -> None:
-    """The database as version 76 wrote it: model.version 76, default storage_start_end_method fix_start."""
+def _stamp(data: dict, version: int) -> None:
     for pd in data["parameter_definitions"]:
         if pd[0] == "model" and pd[1] == "version":
-            pd[2] = b64(76, "float")
+            pd[2] = b64(version, "float")
+
+
+def _as_v76(data: dict) -> None:
+    """The database as version 76 wrote it: model.version 76, default storage_start_end_method fix_start."""
+    _stamp(data, 76)
+    for pd in data["parameter_definitions"]:
         if pd[0] == "node" and pd[1] == "storage_start_end_method":
             pd[2] = b64("fix_start", "str")
 
@@ -96,8 +105,10 @@ def _first_lp(tmp_path_factory, url: str, scenario: str) -> str:
 
 
 def _markers(url: str) -> dict[str, str]:
+    """The behaviour-change markers of the database (``PREFIX`` metadata; v85 also writes the origins of the values
+    it moved, which is not a marker)."""
     with DatabaseMapping(url) as db:
-        return {md["name"]: md["value"] for md in db.get_items("metadata")}
+        return {md["name"]: md["value"] for md in db.get_items("metadata") if md["name"].startswith(PREFIX)}
 
 
 def _notice_lines(out: str) -> list[str]:
@@ -353,7 +364,8 @@ def test_storage_default_marker_only_where_the_old_default_fixed(tmp_path_factor
     for pd in data["parameter_definitions"]:
         if pd[0] == "node" and pd[1] == "storage_start_end_method":
             pd[2] = b64(default, "str") if default else [None, None]
-    url = _db(tmp_path_factory, f"marker_{default}", data)
+    # up to v78, whose description of the node definition is checked (v85 moves the definition to storage)
+    url = _db(tmp_path_factory, f"marker_{default}", data, up_to=78)
     assert (PREFIX + "storage_default_fix_nothing" in _markers(url)) is marked
     with DatabaseMapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="node", name="storage_start_end_method")

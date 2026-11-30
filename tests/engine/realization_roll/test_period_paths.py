@@ -237,13 +237,13 @@ def _nested_fix_usage(*, designated: bool) -> dict:
     fan = sr._fan([("A", made, "no"), ("B", made, "no"), ("R", made, "yes" if designated else "no")])
     demand = sr._series({b: {"t01": {t: -1.0 for t in STEPS}, "t03": {"t03": -1.0, "t04": -1.0}}
                          for b in ("R", "A", "B")})
-    spec = _base(entities=[["solve", "up", None], ["node", "res", None], ["unit", "hyd", None],
+    s_entities, s_active, s_values = sr._storage("res", 10.0)
+    spec = _base(entities=[["solve", "up", None], ["node", "res", None], *s_entities, ["unit", "hyd", None],
                            ["unit__inputNode", ["hyd", "res"], None], ["unit__outputNode", ["hyd", "elec"], None]],
-                 active=[("node", "res"), ("unit", "hyd")],
-                 values=[*sr._node("res", "storage", pack(0.0, "float")),
-                         ["node", "res", "existing", pack(10.0, "float"), "init"],
-                         ["node", "res", "storage_state_start", pack(0.5, "float"), "init"],
-                         ["node", "res", "storage_nested_fix_method", pack("fix_usage", "str"), "init"],
+                 active=[("node", "res"), *s_active, ("unit", "hyd")],
+                 values=[*sr._node("res", "balance", pack(0.0, "float")), *s_values,
+                         ["storage", "res", "storage_state_start", pack(0.5, "float"), "init"],
+                         ["storage", "res", "storage_nested_fix_method", pack("fix_usage", "str"), "init"],
                          *sr._unit("hyd", "elec", 1.0, 0.0)])
     pv = [r for r in spec["parameter_values"] if r[:3] not in (["model", "flextool", "solves"],
                                                                ["solve", "st", "stochastic_branches"],

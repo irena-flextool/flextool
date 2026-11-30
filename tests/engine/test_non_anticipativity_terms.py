@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
 
@@ -41,16 +42,16 @@ def _backflow_section_overlay(data: dict) -> dict:
     """2-day stochastic dispatch + a lossless two-way connection ``spill`` from the stochastic hydro_reservoir to
     a new storage ``res2`` (reverse flow ``v_flow_back``), and a direct unit ``turb2`` (hydro_reservoir →
     demand_node, min_load_efficiency, linear online) whose section input is drawn from the stochastic node."""
+    # res2 holds 1000 MWh: one storage of unit size 1000.
+    s_ents, s_vals = storage_rows("res2", unit_size_energy=1000.0, number_of_existing_storages=1.0,
+                                  storage_state_start=0.5, storage_start_end_method="fix_start")
     return _lp_snapshot()._overlay(
         data, name="custom", base="2_day_stochastic_dispatch",
-        entities=[["node", "res2"], ["connection", "spill"],
+        entities=[["node", "res2"], *s_ents, ["connection", "spill"],
                   ["connection__node__node", ["spill", "hydro_reservoir", "res2"]],
                   ["unit", "turb2"], ["unit__inputNode", ["turb2", "hydro_reservoir"]],
                   ["unit__outputNode", ["turb2", "demand_node"]]],
-        values=[["node", "res2", "node_type", "storage"],
-                ["node", "res2", "existing", 1000.0],
-                ["node", "res2", "storage_state_start", 0.5],
-                ["node", "res2", "storage_start_end_method", "fix_start"],
+        values=[*s_vals,
                 ["node", "res2", "penalty_up", 10000.0],
                 ["node", "res2", "penalty_down", 10000.0],
                 ["connection", "spill", "existing", 100.0],

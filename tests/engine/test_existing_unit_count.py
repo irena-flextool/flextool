@@ -164,14 +164,15 @@ def test_unit_capacity_is_count_times_virtual_unitsize(tmp_path_factory):
 
 
 @pytest.mark.solver
-def test_storage_capacity_is_count_times_virtual_unitsize(tmp_path_factory):
-    """battery existing 3, virtual_unitsize 100: 300 MWh in 100 MWh units, so maxState caps v_state at 3.
+def test_storage_capacity_is_count_times_unit_size_energy(tmp_path_factory):
+    """battery number_of_existing_storages 3, unit_size_energy 100: 300 MWh in 100 MWh units, so maxState caps
+    v_state at 3.
     fix_start 0.5 with the fixture's bind_within_timeblock pins the wrap target, the last step of the timeblock:
     v_state(t0048) = 0.5 × 300 / 100 = 1.5 units = 150 MWh."""
     step = solve(tmp_path_factory, alt="count_battery", base_chain=_BASE + ["battery"], values=_pinned_values(
-        ["node", "battery", "existing", b64(3.0, "float")],
-        ["node", "battery", "virtual_unitsize", b64(100.0, "float")],
-        ["node", "battery", "storage_state_start", b64(0.5, "float")]))
+        ["storage", "battery", "number_of_existing_storages", b64(3.0, "float")],
+        ["storage", "battery", "unit_size_energy", b64(100.0, "float")],
+        ["storage", "battery", "storage_state_start", b64(0.5, "float")]))
     fd = step.flex_data
     assert _value(fd.p_state_existing_capacity, n="battery", d="p2020") == pytest.approx(300.0)
     su = _value(fd.p_state_unitsize, n="battery")

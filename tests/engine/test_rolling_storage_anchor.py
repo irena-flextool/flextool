@@ -25,6 +25,8 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import build, utf8
 
@@ -68,7 +70,8 @@ def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str], tank: di
                 ("unit", "dis"), ("unit", "gen"), ("unit__inputNode", ("dis", "tank")),
                 ("unit__outputNode", ("dis", "load")), ("unit__outputNode", ("gen", "tank"))]
     entities += [("solve", s) for s in solves]
-    tank_values = {"node_type": "storage", "existing": 100.0, "storage_binding_method": "bind_within_solve",
+    tank_values = {"unit_size_energy": 100.0, "number_of_existing_storages": 1.0,
+                   "storage_binding_method": "bind_within_solve",
                    "storage_start_end_method": "fix_start", "storage_state_start": 0.5,
                    "penalty_up": 20000.0, "penalty_down": 20000.0}
     tank_values.update(tank or {})
@@ -89,7 +92,11 @@ def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str], tank: di
         ("unit", "gen", "efficiency", 1.0),
         ("unit", "gen", "availability", series({t: 1.0 for t in ("t09", "t10", "t11", "t12")}, 0.0)),
         ("unit__outputNode", ("gen", "tank"), "other_operational_cost", 1.0),
-    ] + [("node", "tank", k, v) for k, v in tank_values.items()]
+    ] + [("node", "tank", k, v) for k, v in tank_values.items() if k not in NODE_PARAMETERS]
+    # tank: a storage of unit size 100 MWh (one of them) unless the test says otherwise.
+    s_entities, s_values = storage_rows("tank", **{k: v for k, v in tank_values.items() if k in NODE_PARAMETERS})
+    entities += [tuple(e) for e in s_entities]
+    values += [tuple(v) for v in s_values]
     for solve, params in solves.items():
         for par, val in params.items():
             values.append(("solve", solve, par, val))
@@ -97,8 +104,8 @@ def build_db(tmp_dir: Path, solves: dict[str, dict], *, top: list[str], tank: di
         _count, errors = api.import_data(
             db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
             scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
-            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("node", "load"),
-                                                                   ("unit", "dis"), ("unit", "gen"))],
+            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
+                                                                   ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
             parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
         if errors:
             raise RuntimeError(f"import errors: {errors[:5]}")
@@ -214,7 +221,7 @@ def test_multi_period_capacity_change_gives_no_free_energy(tmp_path):
     solve = rolling(period_timeset=tmap({"p1": "full", "p2": "full"}, "period"),
                     years_represented=tmap({"p1": 1.0, "p2": 1.0}, "period"), realized_periods=arr(["p1", "p2"]),
                     rolling_duration=32.0)
-    r = rolls(run(tmp_path, {"st": solve}, tank={"existing": tmap({"p1": 100.0, "p2": 60.0}, "period")}))
+    r = rolls(run(tmp_path, {"st": solve}, tank={"number_of_existing_storages": tmap({"p1": 1.0, "p2": 0.6}, "period")}))
     closing = [x for x in r if x.flex_data.storage_roll_end is not None
                and "close" in utf8(x.flex_data.storage_roll_end)["kind"].to_list()]
     assert closing, "no closing roll"

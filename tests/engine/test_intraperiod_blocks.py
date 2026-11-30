@@ -54,7 +54,7 @@ def _roll_values(horizon: float, jump: float, periods: tuple[str, ...] = ("p2020
             ["solve", ROLL, "period_timeset",
              b64({"index_type": "str", "index_name": "period", "data": [[p, "fullYear"] for p in periods]}, "map")],
             ["solve", ROLL, "realized_periods", b64({"value_type": "str", "data": list(periods)}, "array")],
-            ["node", "battery", "self_discharge_loss", b64(loss, "float")]]
+            ["storage", "battery", "self_discharge_loss", b64(loss, "float")]]
 
 
 def _q4_values(*, loss: float = 0.0, inflow: dict | None = None, start: float = 0.0,
@@ -64,8 +64,8 @@ def _q4_values(*, loss: float = 0.0, inflow: dict | None = None, start: float = 
     from tests.engine._unit_db import time_map
 
     return (_roll_values(48.0, 24.0, loss=loss)
-            + [["node", "battery", "storage_solve_horizon_method", b64("free", "str")],
-               ["node", "battery", "storage_state_start", b64(start, "float")],
+            + [["storage", "battery", "storage_solve_horizon_method", b64("free", "str")],
+               ["storage", "battery", "storage_state_start", b64(start, "float")],
                ["node", "battery", "inflow", time_map(inflow if inflow is not None else {"t0003": 10.0}, 0.0)],
                ["connection", "battery_inverter", "existing", b64(0.0, "float")]]
             + (extra or []))
@@ -163,7 +163,7 @@ def test_rolling_blocks_open_start(tmp_path_factory, loss) -> None:
     from the carried level.  No start pin of any family."""
     import math
     vals = _q4_values(loss=loss, inflow={"t0030": 10.0},
-                      extra=[["node", "battery", "storage_start_end_method", b64("fix_nothing", "str")]])
+                      extra=[["storage", "battery", "storage_start_end_method", b64("fix_nothing", "str")]])
     rolls = _rolls(tmp_path_factory, f"ibr_open{int(loss * 100)}", vals)
     pb0 = build(rolls[0].flex_data)
     row = "nodeBalanceBlock_eq[battery,p2020,t0001]"
@@ -321,7 +321,7 @@ def test_rolling_blocks_stochastic_follow_forward_only(tmp_path_factory) -> None
     from tests.engine.test_self_discharge import STOCH_JSON, _run_json
 
     steps = _run_json(tmp_path_factory, STOCH_JSON, "1_week_rolling_wind",
-                      [["node", "hydro_reservoir", "storage_binding_method", "bind_intraperiod_blocks"]], "ibr_stoch")
+                      [["storage", "hydro_reservoir", "storage_binding_method", "bind_intraperiod_blocks"]], "ibr_stoch")
     assert len(steps) > 1
     for step in steps:
         fd = step.flex_data
@@ -343,18 +343,18 @@ def _jump1_spec() -> dict:
 
     pack = scm.pack
     steps = ("t01", "t02", "t03", "t04")
-    values = [*sr._node("elec", "storage", pack(-1.0, "float")),
-              ["node", "elec", "existing", pack(1.0, "float"), "init"],
-              ["node", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["node", "elec", "storage_state_start", pack(0.0, "float"), "init"],
-              ["node", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"],
+    s_entities, s_active, s_values = sr._storage("elec", 1.0)
+    values = [*sr._node("elec", "balance", pack(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+              ["storage", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"],
               *sr._unit("gas", "elec", 2.0, dict(zip(steps, (10.0, 20.0, 25.0, 60.0)))),
               *sr._unit("peak", "elec", 10.0, 100.0)]
     spec = sr._model(steps, jump=1, horizon=2, fan=pack("", "str"),
-                     entities=[["node", "elec", None], ["unit", "gas", None], ["unit", "peak", None],
+                     entities=[["node", "elec", None], *s_entities, ["unit", "gas", None], ["unit", "peak", None],
                                ["unit__outputNode", ["gas", "elec"], None],
                                ["unit__outputNode", ["peak", "elec"], None]],
-                     active=[("node", "elec"), ("unit", "gas"), ("unit", "peak")], values=values)
+                     active=[("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak")], values=values)
     spec["parameter_values"] = [r for r in spec["parameter_values"] if not (
         r[0] == "solve" and r[2] in ("stochastic_branches", "dispatch_realization_method"))]
     return spec
@@ -452,7 +452,7 @@ SU = 50.0          # battery existing 50 MWh → state_unitsize 50
 
 
 def _no_loss() -> list:
-    return [["node", "battery", "self_discharge_loss", b64(0.0, "float")]]
+    return [["storage", "battery", "self_discharge_loss", b64(0.0, "float")]]
 
 
 def _inner(name: str) -> list[str]:
@@ -467,7 +467,7 @@ def test_block_state_is_end_of_block(tmp_path_factory) -> None:
     from tests.engine._unit_db import time_map
 
     vals = _no_loss() + [["connection", "battery_inverter", "existing", b64(0.0, "float")],
-                         ["node", "battery", "storage_state_start", b64(0.0, "float")],
+                         ["storage", "battery", "storage_state_start", b64(0.0, "float")],
                          ["node", "battery", "inflow", time_map({"t0003": 10.0, "t0026": -10.0}, 0.0)]]
     url, scen = make_db(tmp_path_factory, alt="ib117_end", values=vals, base_chain=BLOCK_CHAIN)
     step = list(run(tmp_path_factory, url, scen).values())[-1]
@@ -514,7 +514,7 @@ def test_block_row_is_summed_node_balance(tmp_path_factory) -> None:
     no v_flow_back and no section terms, the row negated, the state change from the block to the next block."""
     fd, pb = _built(tmp_path_factory, "ib117_sum", [])
     _, pb_wp = _built(tmp_path_factory, "ib117_wp",
-                      [["node", "battery", "storage_binding_method", b64("bind_within_period", "str")]])
+                      [["storage", "battery", "storage_binding_method", b64("bind_within_period", "str")]])
     blocks = row_terms(pb, "nodeBalanceBlock_eq", "battery,")
     fine = row_terms(pb_wp, "nodeBalance_eq", "battery,")
     fine_bounds = row_bounds(pb_wp, "nodeBalance_eq", "battery,")
@@ -560,7 +560,7 @@ def test_rolling_blocks_tail_end_takes_the_horizon_method(tmp_path_factory, meth
     from flextool.engine.model import _self_discharge
 
     rolls = _rolls(tmp_path_factory, f"ibr_tail_{method}", _roll_values(96.0, 48.0, ("p2020", "p2025"))
-                   + [["node", "battery", "storage_solve_horizon_method", b64(method, "str")]])
+                   + [["storage", "battery", "storage_solve_horizon_method", b64(method, "str")]])
     fd0, fd1 = rolls[0].flex_data, rolls[1].flex_data
     assert _self_discharge.block_tail_ends(fd0) is None
     assert utf8(fd1.period_last)["d"].to_list() == ["p2025"]

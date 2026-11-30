@@ -14,7 +14,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine import _solve_copy_models as scm
+from tests.engine._unit_db import b64_auto
 from tests.engine.realization_roll import test_trunk_sites as ts
 
 pack, pmap, nested = scm.pack, scm.pmap, scm.nested
@@ -71,6 +73,14 @@ def _unit(name: str, node: str, capacity: float, cost) -> list:
     return [["unit", name, "efficiency", pack(1.0, "float"), "init"],
             ["unit", name, "existing", pack(capacity, "float"), "init"],
             ["unit__outputNode", [name, node], "other_operational_cost", cost, "init"]]
+
+
+def _storage(name: str, capacity: float) -> tuple[list, list, list]:
+    """``(entities, active, values)`` of a storage on node *name* holding *capacity* MWh (one storage of that
+    size), in the ``init`` alternative; its other storage parameters are rows of the caller."""
+    entities, values = storage_rows(name, unit_size_energy=capacity, number_of_existing_storages=1.0, pack=b64_auto,
+                                    alternative="init", described=True)
+    return entities, [("storage", name)], values
 
 
 def _node(name: str, node_type: str, inflow) -> list:
@@ -177,11 +187,12 @@ def _tw1(w_b: float, *, storage: list | None = None, delay: bool = False) -> dic
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
                 ["group__unit", ["sg", "wind"], None], ["group__node", ["sg", "elec"], None],
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
-    active = [("node", "elec"), ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
-    values = [*_node("elec", "storage", pack(-1.0, "float")),
-              ["node", "elec", "existing", pack(1.0, "float"), "init"],
-              ["node", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["node", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+    s_entities, s_active, s_values = _storage("elec", 1.0)
+    entities += s_entities
+    active = [("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
+    values = [*_node("elec", "balance", pack(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
               *_unit("gas", "elec", 2.0, {"t01": 10.0, "t02": 30.0}), *_unit("peak", "elec", 10.0, 30.0),
               *_unit("wind", "elec", 1.0, 0.0),
               ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
@@ -305,8 +316,8 @@ def test_label_cells_cost_at_weight_one(tmp_path, monkeypatch):
 # Cyclic storage and blocks close per path (test_seam_steps has the multi-roll cases); a delay gets no plan.
 # ---------------------------------------------------------------------------
 
-_WITHIN_PERIOD = [["node", "elec", "storage_binding_method", pack("bind_within_period", "str"), "init"]]
-_BLOCKS = [["node", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"]]
+_WITHIN_PERIOD = [["storage", "elec", "storage_binding_method", pack("bind_within_period", "str"), "init"]]
+_BLOCKS = [["storage", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"]]
 _PATH_END = {"storage_split_path_end[elec,p1_A,t02,p1_B,t02]": {"v_state[elec,p1_A,t02]": 1.0,
                                                                 "v_state[elec,p1_B,t02]": -1.0}}
 
