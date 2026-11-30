@@ -101,7 +101,9 @@ flowchart TD
 Regions are `group` entities whose `decomposition_method` parameter
 equals the string ``benders_regional``. The group's
 `group__node` / `group__unit` / `group__connection` memberships list
-the entities belonging to that region. The coordinator requires at
+the entities belonging to that region; a built-in storage's state node joins its node's regions through the
+storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local. The
+coordinator requires at
 least two such groups in the active scenario; one is treated as an
 error (use the monolithic path instead).
 

@@ -125,9 +125,13 @@ of its own. One lifecycle (lifetime, discount rate, lead time, age) covers the w
 
 **Groups.** The storage counts in the non-synchronous limits of its node's groups (with `is_non_synchronous`).
 It provides no reserves and has no capacity-margin term of its own yet (a later release). `group__storage` puts
-it in investment limits. A built-in
-storage whose node is in a group with `include_stochastics`, `new_stepduration` or a `decomposition_method` is not
-available yet (an error): use *node_is_the_storage* with a connection for it.
+it in investment limits. Where a group places its nodes in the model's structure, the storage goes with its node:
+in a group with `include_stochastics` its storage use is tied across the forecasts like that of a storage node in the
+group (and a stochastic `inflow` is read per forecast), in a group with `new_stepduration` its state and its charge
+and discharge take the group's coarse step, and in a decomposition region (`decomposition_method`) it is solved in
+its node's region (or in the Benders master with a master-hosted node). Every other role of the group (CO2,
+inertia, reserves, capacity margin, the group `transfer_method`, investment limits) sees only its node. In the
+representative-period selection the storage's `inflow` counts as the inflow of a storage node in its node's groups.
 
 ## Investment and data for storages
 

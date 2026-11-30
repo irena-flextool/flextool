@@ -87,18 +87,18 @@ The emissions that the CO2 price and the limits apply to are the fuel drawn from
 
 ## Stochastics
 
-- `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group 
+- `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it.
 
 ## Decomposition (spatial Benders)
 
-- `decomposition_method` (on `group`) - Decomposition strategy to apply to this group. Currently supported: `none` (no decomposition; default) and `benders_regional` (the group becomes a spatial region when a solve sets `decomposition = benders` — the `_region` suffix emphasises that this is the *geographic* flavour, distinct from any future temporal variant). See [dev/decomposition.md](../dev/decomposition.md) for the algorithm, gap tolerances, and the membership classes the decomposer expects.
+- `decomposition_method` (on `group`) - Decomposition strategy to apply to this group. Currently supported: `none` (no decomposition; default) and `benders_regional` (the group becomes a spatial region when a solve sets `decomposition = benders` — the `_region` suffix emphasises that this is the *geographic* flavour, distinct from any future temporal variant). See [dev/decomposition.md](../dev/decomposition.md) for the algorithm, gap tolerances, and the membership classes the decomposer expects. A built-in storage is in the region of its node.
 - `decomposition` (on `solve`) - Whether *this solve* decomposes. `none` (default) solves monolithically; `benders` routes the solve through the spatial Benders coordinator (master trade flows + trade invest + per-region recourse, optimality cuts) over the `benders_regional` groups. Chosen per solve, so one chain can mix schemes. The optional knobs `benders_max_iter` (default `50`) and `benders_tolerance` (default `1e-3`) cap the cut loop and set the relative optimality-gap threshold. A Benders solve ends by solving the whole model once with its investments fixed, which writes its results; see [Results of a Benders solve](../results.md#results-of-a-benders-solve) (and `--benders-final-solve off` when the whole model does not fit in memory).
 
 ## Flex-temporal decomposition (per-group step duration)
 
 - `new_stepduration` - Hours. Balances the nodes of this group once per coarse step of this length, while the rest of the model keeps the solve's time step.
 
-    **What it does.** The balance and storage nodes of this group are balanced once per coarse step when the step is longer than the solve's time step. An example is hourly electricity nodes next to daily hydrogen nodes. The energy over each coarse step balances, so the node may shift energy freely within the step. A storage node's state is constant within the step.
+    **What it does.** The balance and storage nodes of this group are balanced once per coarse step when the step is longer than the solve's time step. An example is hourly electricity nodes next to daily hydrogen nodes. The energy over each coarse step balances, so the node may shift energy freely within the step. A storage node's state is constant within the step, and so is that of a built-in storage on a node of the group.
 
     **Which units and connections go coarse.** A unit or connection with a node outside the coarse groups keeps the solve's time step. A coarse node sums its flows over the step, so an arc between an hourly and a daily node conserves energy at both ends. A unit or connection whose balance nodes are all coarse uses the coarse step: it has one flow per coarse step, a rate that stays the same over the step. If its nodes have different coarse steps, it takes the shortest one when that step divides the others; otherwise it keeps the solve's step. Listing a unit or connection in the group has no effect (a warning names those that touch a node outside the group).
 

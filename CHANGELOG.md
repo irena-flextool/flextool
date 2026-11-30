@@ -96,8 +96,10 @@ the migration, are below).
   has a slack only on the side its inflow needs — and `is_non_synchronous`. Without `invest_cost_energy` energy and flow are one plant,
   invested and retired together and priced by the flow costs; with it, the flow is invested and retired on its own
   only when it has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). Not yet available for a built-in storage: reserves, flow profiles, flow terms in user
-  constraints, the capacity margin and a node in a group with stochastics, `new_stepduration` or decomposition
-  (an error). See the Storages reference page.
+  constraints and the capacity margin. On a node in a group with stochastics, `new_stepduration` or a decomposition
+  region the storage goes with its node (tied across forecasts, the coarse step, the node's region); the group's other
+  roles see only the node. Its `inflow` counts in the representative-period selection as a storage node's would.
+  See the Storages reference page.
 - **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance

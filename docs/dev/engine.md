@@ -206,9 +206,12 @@ FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_stora
 and flow when they are invested together, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
 `combinedFlowLimit` in `core/_flows.py`) and `connection__cost_sink` (`connection_cost_sink`: the arcs
 `apply_varcost_params` keeps for `other_operational_cost_method`).  The one-sided slack reaches
-`_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `validate_built_in_storage_groups` refuses a
-built-in storage whose node is in a stochastic, `new_stepduration` or decomposition group (role-filtered
-membership is a later feature).
+`_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `group__follow_node` (`group_follow_node`)
+puts a built-in storage's state node in every group of its node; only the structural group roles read it, through
+`flex_data.structural_group_node` (stochastic nodes: `_non_anticipativity`, `coarse_tie_straddles`; region nodes:
+`_region_filter.load_region_membership`) and, on the emit route, `STRUCTURAL_GROUP_NODE_CLASSES` (the coarse blocks
+in `emit/_blocks` / `params/_block_layout`, the stochastic members of `_pdt_lookup.stochastic_members`, the
+directory region filter).  Every other role reads `group_node` and sees only the storage's node.
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
