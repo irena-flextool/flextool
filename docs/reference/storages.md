@@ -7,6 +7,9 @@ exactly one balance node with `storage__node`, and `storage_method` says how it 
   `round_trip_efficiency`: the square root of it is lost on the way in and the square root on the way out (0.81
   gives 0.9 each way). The storage has its own flow capacity, flow costs and, if it needs one, its own `inflow`
   (see [Built-in storage: round_trip](#built-in-storage-round_trip)).
+- *separate* - FlexTool charges the storage through a charging unit and discharges it through a discharging unit,
+  each with its own size, efficiency and costs: an electrolyser, a hydrogen tank and a fuel cell, or a pumped hydro
+  plant with a separate pump and turbine (see [Built-in storage: separate](#built-in-storage-separate)).
 - *node_is_the_storage* - the node of `storage__node` holds the storage state. The units and connections
   attached to that node charge and discharge it, and their efficiencies carry the losses. The node keeps its own
   parameters (`inflow`, `penalty_up`, `penalty_down`, `penalty_method`, `unit_of_measure`); a storage's amounts
@@ -23,7 +26,8 @@ node becomes a storage of the same name on that node (see the CHANGELOG of 4.8.0
 `storage__profile` limits the state with a profile and `group__storage` puts a storage in a group's investment,
 retirement and cumulative capacity limits (in MWh; see [Groups](groups.md)). Other group roles come from the
 `group__node` of the storage's node: a *node_is_the_storage* storage is its node, and a built-in storage goes with
-its node where noted below ("Groups" under [Built-in storage: round_trip](#built-in-storage-round_trip)).
+its node where noted below ("Groups" under [Built-in storage: round_trip](#built-in-storage-round_trip), which
+applies to both built-in methods).
 
 ## Size of the storage
 
@@ -42,8 +46,8 @@ storage. A user node, unit or connection may not have one of these names.
 
 **Results.** Besides the tables of every storage (state, energy capacity, costs), a *round_trip* storage has its
 flows in `storage_flow__dt` / `storage_flow__d` (*charge* into the storage, *discharge* into its node, *charge_loss*
-and *discharge_loss*, *self_discharge*), its flow capacity in `storage_flow_capacity__d` and the slack of its
-`inflow` in `slack__upward__storage__dt` / `slack__downward__storage__dt`. Its flow-side costs are in its rows of
+and *discharge_loss*, *self_discharge*), its flow capacity in `storage_flow_capacity__d` (part *flow*) and the
+slack of its `inflow` in `slack__upward__storage__dt` / `slack__downward__storage__dt`. Its flow-side costs are in its rows of
 `cost_storage_*`. Its node's balance shows it as *From storages* / *To storages*, a node group's dispatch as
 *from_storage* / *to_storage*. See [Storage results](../results.md#storage-results).
 
@@ -108,7 +112,9 @@ With a `round_trip_efficiency` that varies in time, the 100 MW stays and only th
 - `is_non_synchronous` - [yes/no] whether the discharge counts as non-synchronous in the non-synchronous limits of
   the groups of the storage's node. Default no.
 
-`node_is_the_storage` takes none of these parameters (an error names them).
+`node_is_the_storage` takes none of these parameters (an error names them). `charge_discharge_method`,
+`availability_flow`, `other_operational_cost` and its method, `inflow`, the penalties and `is_non_synchronous` mean
+the same for *separate* (below).
 
 **Investment and retirement.** The energy part is priced by `invest_cost_energy` and `fixed_cost_energy`, the flow
 part by `invest_cost_flow` and `fixed_cost_flow`. The invest costs decide whether the parts are invested together:
@@ -133,6 +139,82 @@ and discharge take the group's coarse step, and in a decomposition region (`deco
 its node's region (or in the Benders master with a master-hosted node). Every other role of the group (CO2,
 inertia, reserves, capacity margin, the group `transfer_method`, investment limits) sees only its node. In the
 representative-period selection the storage's `inflow` counts as the inflow of a storage node in its node's groups.
+
+## Built-in storage: separate
+
+A *separate* storage S on node X is modelled as an internal node `S|state` that holds the state, an internal unit
+`S|charge` from X to `S|state` and an internal unit `S|discharge` from `S|state` to X. These names may appear in
+logs; the result tables show only the storage. A user node, unit or connection may not have one of these names.
+Use it when charging and discharging are different machines with their own size, efficiency or costs.
+
+**Sizes.** A *separate* storage has three sizes. Like any unit, each machine is measured at its output, after its
+efficiency:
+
+- `unit_size_energy` - [MWh] energy capacity of one unit. Required.
+- `unit_size_charge` - [MW] charging capacity of one unit: the largest charge into the storage. Charging at full
+  power draws `unit_size_charge` / `charge_efficiency` from the node. Required unless `charge_discharge_method` is
+  *discharge_only*.
+- `unit_size_discharge` - [MW] discharging capacity of one unit: the largest discharge into the node. Discharging at
+  full power takes `unit_size_discharge` / `discharge_efficiency` from the storage. Required unless
+  `charge_discharge_method` is *charge_only*.
+
+A time-varying efficiency changes only the draw, not the capacity. For example, a storage with `unit_size_energy`
+100 MWh, `unit_size_charge` 20 MW, `unit_size_discharge` 15 MW, `charge_efficiency` 0.8 and `discharge_efficiency`
+0.75:
+
+- charging at full power puts 20 MW into the storage and draws 20 / 0.8 = 25 MW from the node;
+- discharging at full power gives 15 MW to the node and takes 15 / 0.75 = 20 MW from the storage, so a full storage
+  is empty after 100 / 20 = 5 hours;
+- with a `discharge_efficiency` of 0.5 in some step, the storage still gives 15 MW to the node there, and takes
+  30 MW from the storage.
+
+`number_of_existing_storages` counts units of all three sizes. A size for a direction the storage does not have
+(`unit_size_discharge` on a *charge_only* storage) is an error.
+
+**Parameters of separate** (beside the shared ones listed under round_trip):
+
+- `charge_efficiency`, `discharge_efficiency` - [-] the share of the energy that gets through when charging (into
+  the storage) and when discharging (into the node). Above 0, at most 1. Constant, period, time or period+time.
+  Without them, the square root of `round_trip_efficiency` each way, or 1 without that either. Giving
+  `round_trip_efficiency` together with one of them is an error.
+- `invest_cost_charge`, `invest_cost_discharge` [CUR/kW], `fixed_cost_charge`, `fixed_cost_discharge` [CUR/kW/a] -
+  costs of the charging and discharging capacity, per kW of each machine's output. Constant or period.
+- `charge_discharge_method` - as for round_trip, with the two machines:
+    - *combined_limit* (default): charge / charging unit size + discharge / discharging unit size ≤ the number of
+      units in each step: the two machines share their running time, as one machine that runs either way would
+      (see below for machines invested on their own);
+    - *simultaneous_allowed*: each machine up to its own capacity, for example an electrolyser and a fuel cell
+      that may run at the same time;
+    - *exclusive_mip*: never both machines in one step (one integer variable per step; `reduce_unit_detail_method`
+      *integers* relaxes it to *simultaneous_allowed*);
+    - *charge_only* / *discharge_only*: only the charging or only the discharging machine.
+- `other_operational_cost` - [CUR/MWh] paid on the charge into the storage or the discharge into the node (by
+  `other_operational_cost_method`), like the output cost of a unit.
+- `is_non_synchronous` - the discharging machine's output to the node counts as non-synchronous.
+
+*round_trip* parameters (`unit_size_flow`, `invest_cost_flow`, `fixed_cost_flow`) on a *separate* storage, and
+*separate* ones on a *round_trip* storage, are errors.
+
+**Investment and retirement.** Each machine is a part of its own, beside the energy part:
+
+- without `invest_cost_energy`, the storage is one plant: energy, charging and discharging are invested and retired
+  together, in the ratio of the unit sizes, priced by the charge and discharge costs;
+- with `invest_cost_energy`, a machine with its own invest cost (`invest_cost_charge` or `invest_cost_discharge`)
+  is invested and retired on its own; one without follows the energy.
+
+Note W-0314 names each part. *combined_limit* counts both machines in one number of units, which holds while that
+number cannot change between them: without investment and retirement (both machines have
+`number_of_existing_storages`) or with both machines invested together with the energy. When a machine is invested
+on its own, the limit is left out and the storage charges and discharges as *simultaneous_allowed* (note W-0316);
+charging and discharging at once only loses energy, so the model rarely does it, and *exclusive_mip* forbids it.
+`life_extension_years` needs every part invested together.
+
+**Results** as for round_trip: the storage's flows (*charge* is the charging machine's output into the storage,
+*discharge* the discharging machine's output into the node, the losses each way), its flow capacity by part
+(*charge* and *discharge*) and its costs, both machines included, are under the storage's name.
+
+**Groups** as for round_trip: the storage goes with its node where a group places its nodes in the model's
+structure (stochastics, coarse step, decomposition region); the two machines are in no group of their own.
 
 ## Investment and data for storages
 

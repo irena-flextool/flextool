@@ -201,11 +201,21 @@ D46), `transfer_method` from `charge_discharge_method` (`no_losses_no_variable_c
 costs, the lifecycle and an `invest_method` without limits.  The outputs report the connection under S
 (`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow part of `cost_storage_*`, *From / To
 storages* in `node_dt_ep`, `from_storage` / `to_storage` in `nodeGroup_flows_*`) and the state node's slack as
-`storage_slack_*`.  Three more internal classes reach the model through
+`storage_slack_*`.
+A `separate` storage (`_separate` in the view) gets the same state node and, in place of the connection, an internal
+unit `S|charge` (input X, output `S|state`; `charge_efficiency`, `virtual_unitsize` `unit_size_charge`, the
+`*_charge` costs) and an internal unit `S|discharge` (input `S|state`, output X; `discharge_efficiency`,
+`unit_size_discharge`, the `*_discharge` costs), each a direct one-input one-output unit measured at its output
+(D46); `other_operational_cost` goes on the output arc of each paying unit and `is_non_synchronous` on the discharge's.
+`BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so both
+input routes write either method the same way.  Four more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
-and flow when they are invested together, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
-`combinedFlowLimit` in `core/_flows.py`) and `connection__cost_sink` (`connection_cost_sink`: the arcs
-`apply_varcost_params` keeps for `other_operational_cost_method`).  The one-sided slack reaches
+and each tied flow process, D24 / D48 per part), `storage__combined_limit` (`storage_combined_limit`:
+`combinedFlowLimit` in `core/_flows.py`, over the connection or both units), `storage__exclusive`
+(`storage_exclusive`: one `v_exact_forward` binary per `exclusive_mip` `separate` storage on its charging unit,
+`model/_exact.py`; cleared with `process_exact` by `reduce_unit_detail_method` *integers*) and
+`connection__cost_sink` (`connection_cost_sink`: the arcs `apply_varcost_params` keeps for
+`other_operational_cost_method`).  The one-sided slack reaches
 `_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `group__follow_node` (`group_follow_node`)
 puts a built-in storage's state node in every group of its node; only the structural group roles read it, through
 `flex_data.structural_group_node` (stochastic nodes: `_non_anticipativity`, `coarse_tie_straddles`; region nodes:

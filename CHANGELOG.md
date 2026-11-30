@@ -100,6 +100,18 @@ the migration, are below).
   region the storage goes with its node (tied across forecasts, the coarse step, the node's region); the group's other
   roles see only the node. Its `inflow` counts in the representative-period selection as a storage node's would.
   See the Storages reference page.
+- **Built-in storage `separate`.** A storage can charge through its own charging machine and discharge through its
+  own discharging machine (an electrolyser and a fuel cell, a pump and a turbine), each with its own size,
+  efficiency and costs: `unit_size_charge` (into the storage) and `unit_size_discharge` (into the node), both
+  measured after the efficiency, `charge_efficiency` and `discharge_efficiency` (or √`round_trip_efficiency` each
+  way; a time-varying efficiency changes only the draw), `invest_cost_charge`, `invest_cost_discharge`,
+  `fixed_cost_charge` and `fixed_cost_discharge`. A 100 MWh storage with `unit_size_discharge` 15 MW and
+  `discharge_efficiency` 0.75 gives 15 MW to its node while taking 20 MW from the storage. The other built-in
+  parameters work as for `round_trip`; *combined_limit* limits charge / charging unit size + discharge /
+  discharging unit size to the number of units, *exclusive_mip* never runs both machines in one step. Without
+  `invest_cost_energy` the storage is one plant; with it, a machine with its own invest cost is invested and retired
+  on its own (note W-0314 names each part), and *combined_limit* is then left out (note W-0316: the storage behaves
+  as *simultaneous_allowed*). See the Storages reference page.
 - **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance

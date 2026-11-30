@@ -94,6 +94,35 @@ For investment, `invest_cost_energy` [CUR/kWh] prices the storage and `invest_co
 Give only one of them and the model invests in whole batteries (energy and power in the 400:100 ratio); give both
 and it sizes energy and power on their own. See [Storages](../reference/storages.md#built-in-storage-round_trip).
 
+## How to add a built-in storage with its own charging and discharging machines (separate)
+
+A `storage` with `storage_method` *separate* charges through one machine and discharges through another, each with
+its own size, efficiency and costs: a pumped hydro plant with a pump and a turbine, or an electrolyser, a tank and a
+fuel cell. FlexTool builds both machines internally.
+
+1. Add a `storage` *pumped*, link it to its node with `storage__node` (*pumped*, *west*), add it to an alternative
+   and set `storage_method` *separate*.
+2. Give its three sizes, each measured after its losses:
+    - `unit_size_energy` - how much energy one plant holds, e.g. 100 [MWh];
+    - `unit_size_charge` - how much power the pump puts into the storage, e.g. 20 [MW];
+    - `unit_size_discharge` - how much power the turbine puts into the node, e.g. 15 [MW].
+3. Give `charge_efficiency` (e.g. 0.8) and `discharge_efficiency` (e.g. 0.75).
+4. Choose `charge_discharge_method`: *combined_limit* (the default) for one reversible machine, which can split its
+   capacity between pumping and generating; *simultaneous_allowed* for two machines that may run at the same time;
+   *exclusive_mip* for two machines that never run at the same time.
+5. Give `number_of_existing_storages` for a plant that exists, or an `invest_method` and invest costs for one the
+   model may build.
+
+With these numbers, pumping at full power puts 20 MW into the storage and draws 20 / 0.8 = 25 MW from *west*; the
+turbine at full power gives 15 MW to *west* and takes 15 / 0.75 = 20 MW from the storage, so a full storage lasts
+5 hours. A time-varying efficiency changes only the power drawn, not the 20 MW and 15 MW.
+
+For investment, `invest_cost_energy` [CUR/kWh] prices the storage, `invest_cost_charge` and
+`invest_cost_discharge` [CUR/kW] the machines. Without `invest_cost_energy` the model invests in whole plants
+(100:20:15). With it, a machine with its own invest cost is sized on its own; *combined_limit* then does not apply
+(note W-0316), so the storage behaves as *simultaneous_allowed*. See
+[Storages](../reference/storages.md#built-in-storage-separate).
+
 ## How to create a hydro reservoir
 **hydro_reservoir.sq**
 

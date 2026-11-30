@@ -318,13 +318,16 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
   node (both measured where they arrive, as the flow size is), *charge_loss* and *discharge_loss* (what the losses
   take on each way: the energy drawn less the flow) and *self_discharge*. A *node_is_the_storage* storage has none:
   its flows are those of your own units and connections.
-- `storage` entity `flow_capacity` parameter — [MW] the flow capacity of a built-in storage by period
-  (`storage_flow_capacity__d`): *existing*, *invested*, *in_construction*, *divested*, *total*.
+- `storage` entity `flow_capacity` parameter — [MW] the flow capacity of a built-in storage by part and period
+  (`storage_flow_capacity__d`): *existing*, *invested*, *in_construction*, *divested*, *total* of part *flow* (a
+  *round_trip* storage) or of parts *charge* and *discharge* (the two machines of a *separate* storage); in the
+  results database the category is `<part>__<column>`, e.g. `charge__total`.
 - `slack__upward__storage__dt` / `slack__downward__storage__dt` (and `__d`, MWh scaled to a full year; tables
   `storage_slack_{up,down}_{dt,d}_e`) — [MW] negative `inflow` of a built-in storage left unserved and positive
   `inflow` spilled. A *node_is_the_storage* storage's slack is its node's (`slack__upward__node_state__dt`, …).
-- The costs of a built-in storage's flow part (`invest_cost_flow`, `fixed_cost_flow`, `other_operational_cost`) are
-  in its rows of `cost_storage_*`, added to the energy part's in each category.
+- The costs of a built-in storage's flow parts (`invest_cost_flow`, `fixed_cost_flow`, the charge and discharge
+  costs of a *separate* storage, `other_operational_cost`) are in its rows of `cost_storage_*`, added to the energy
+  part's in each category.
 - `storage_usage__dt.csv` (table `storage_usage_dt_e`, not in the results database) — [MWh] net use of each storage with `storage_nested_fix_method` *fix_usage* in each realised step: the flows out of its node minus the flows into it, times the step duration (the quantity an upper-level *fix_usage* caps)
 
 ## Unit online and startup

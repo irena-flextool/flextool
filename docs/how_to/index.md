@@ -17,6 +17,7 @@ Each example will either include an example database file that is located in the
 
 - [How to add a storage unit (battery)](storage_hydro.md#how-to-add-a-storage-unit-battery)
 - [How to add a built-in battery (round_trip) and size it](storage_hydro.md#how-to-add-a-built-in-battery-round_trip-and-size-it)
+- [How to add a built-in storage with its own charging and discharging machines (separate)](storage_hydro.md#how-to-add-a-built-in-storage-with-its-own-charging-and-discharging-machines-separate)
 - [How to create a hydro reservoir](storage_hydro.md#how-to-create-a-hydro-reservoir)
 - [How to create a hydro pump storage](storage_hydro.md#how-to-create-a-hydro-pump-storage)
 
