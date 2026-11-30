@@ -2,7 +2,8 @@
 
 Elemental entities (one dimensional):
 
-- [`node`](nodes.md): maintain a balance between generation, consumption, transfers and storage state changes (nodes can also represent storages)
+- [`node`](nodes.md): maintain a balance between generation, consumption, transfers and storage state changes
+- [`storage`](storages.md): stores energy on a balance node (`storage__node`); with *node_is_the_storage* the node holds the storage state
 - [`unit`](units.md): power plants or other conversion devices that take one or more inputs and turn them into one or more outputs
 - [`connection`](connections.md): transmission lines or other transfer connections between nodes
 - [`commodity`](commodities.md): fuels or other commodities that are either purchased or sold at a price outside of the model scope

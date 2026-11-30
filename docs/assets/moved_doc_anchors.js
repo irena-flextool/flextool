@@ -99,7 +99,7 @@
       "units": "units/#units",
       "units-constrained-by-profiles": "units/#units-constrained-by-profiles",
       "units-of-measure": "entities_and_time/#units-of-measure",
-      "using-nodes-as-storages": "nodes/#using-nodes-as-storages"
+      "using-nodes-as-storages": "storages/#storage-state-methods"
     }
   };
   var match = window.location.pathname.match(/(?:^|\/)(reference|how_to)\/(?:index\.html)?$/);
