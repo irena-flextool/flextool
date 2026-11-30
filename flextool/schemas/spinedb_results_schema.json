@@ -375,7 +375,7 @@
       "sum_flow_t",
       null,
       null,
-      "Sum of flows in the group (members from group__connection__node and group__unit__node).",
+      "Sum of flows in the group (members from group__connection__node and group__unit__node); a built-in storage's flows are from_storage / to_storage under its name.",
       null
     ],
     [
@@ -471,7 +471,7 @@
       "balance",
       null,
       null,
-      "cumulative inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase).",
+      "cumulative inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, from_storages / to_storages of a built-in storage, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase).",
       null
     ],
     [
@@ -479,7 +479,7 @@
       "balance_t",
       null,
       null,
-      "timestep inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase)",
+      "timestep inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, from_storages / to_storages of a built-in storage, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase)",
       null
     ],
     [
@@ -576,6 +576,22 @@
       null,
       null,
       "flow capacity of a built-in storage (charge into the storage, discharge into its node): 'existing', 'invested', 'in_construction', 'divested' and 'total', as in capacity.",
+      null
+    ],
+    [
+      "storage",
+      "slack_up_t",
+      null,
+      null,
+      "[MW] negative inflow of a built-in storage left unserved in each timestep.",
+      null
+    ],
+    [
+      "storage",
+      "slack_down_t",
+      null,
+      null,
+      "[MW] positive inflow of a built-in storage spilled in each timestep.",
       null
     ],
     [

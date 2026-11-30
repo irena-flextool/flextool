@@ -27,8 +27,8 @@ A ``round_trip`` storage S on node X becomes two internal entities with reserved
   ``penalty_method`` from the sign of the inflow (a slack only on the side the inflow needs);
 * connection ``S|flow`` X → ``S|state`` (``S|state`` → X for ``discharge_only``) charges and discharges it: efficiency
   √``round_trip_efficiency``, unit size the flow size, the ``*_flow`` costs, ``other_operational_cost``, the
-  lifecycle values of S and an ``invest_method`` without limits (the limits are the energy side's).  A two-way
-  storage with ``round_trip_efficiency`` 1 and no variable cost gets one signed flow instead
+  lifecycle values of S and an ``invest_method`` without limits (the limits are the energy side's).  A
+  ``simultaneous_allowed`` storage with ``round_trip_efficiency`` 1 and no variable cost gets one signed flow instead
   (``no_losses_no_variable_cost``, :func:`_signed_flow`).
 
 A connection measures an arc at its receiving end, so the charge is measured into the storage and the discharge at
@@ -114,8 +114,6 @@ CONNECTION_LIFECYCLE: tuple[str, ...] = (
 #: The connection's ``transfer_method`` of a loss-free storage without variable cost: one signed flow
 #: (:func:`_signed_flow`).
 SIGNED_FLOW = "no_losses_no_variable_cost"
-#: The ``charge_discharge_method`` values that charge and discharge (the signed-flow shortcut applies to them).
-TWO_WAY: frozenset[str] = frozenset({"combined_limit", "simultaneous_allowed", "exclusive_mip"})
 #: ``charge_discharge_method`` → the connection's ``transfer_method``.
 TRANSFER_METHOD: dict[str, str] = {
     "combined_limit": "regular", "simultaneous_allowed": "regular", "exclusive_mip": "exclusive_mip",
@@ -222,11 +220,13 @@ def investment_tie(given: Mapping[str, Any]) -> tuple[bool, str]:
 
 
 def _signed_flow(method: str, rte: list[float], cost, cost_method: str) -> bool:
-    """Whether a ``round_trip`` storage's connection is one signed flow (:data:`SIGNED_FLOW`): a two-way
-    *method* (combined_limit, simultaneous_allowed, exclusive_mip all become |flow| <= capacity), a
-    ``round_trip_efficiency`` of 1 in every value (*rte*: its numbers) and no variable cost (*cost* absent or 0 in
-    every value, or *cost_method* none)."""
-    if method not in TWO_WAY or any(x != 1.0 for x in rte):
+    """Whether a ``round_trip`` storage's connection is one signed flow (:data:`SIGNED_FLOW`): *method*
+    ``simultaneous_allowed``, a ``round_trip_efficiency`` of 1 in every value (*rte*: its numbers) and no variable
+    cost (*cost* absent or 0 in every value, or *cost_method* none).  Only then is the signed flow the same model:
+    its forward and back parts may both be positive in a step, as the two flows of ``simultaneous_allowed`` may at
+    no loss; ``combined_limit`` and ``exclusive_mip`` limit them together, which rows that count each direction
+    (a non-synchronous limit) would see."""
+    if method != "simultaneous_allowed" or any(x != 1.0 for x in rte):
         return False
     return cost is None or cost_method == "none" or all(x == 0.0 for x in _leaves(cost))
 

@@ -2,7 +2,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight
-from flextool.process_outputs.out_storage import storage_group_columns
+from flextool.process_outputs.out_storage import storage_group_flows
 
 
 def _get_group_nodes_with_inflow(s, g: str) -> list[str]:
@@ -547,7 +547,7 @@ def nodeGroup_flows(par, s, v, r, debug):
     # derived from ``result_multi_dt`` below, so both stay consistent.
     if result_multi_dt.shape[1] > 0:
         result_multi_dt = result_multi_dt.loc[:, (result_multi_dt != 0).any(axis=0)]
-    result_multi_dt.columns = storage_group_columns(result_multi_dt.columns, s)
+    result_multi_dt = storage_group_flows(result_multi_dt, s, r, step_dur)
 
     result_multi_dt.columns.names = ['group', 'type', 'item']
     result_multi_dt = result_multi_dt.sort_index(axis=1, level='group', sort_remaining=False)

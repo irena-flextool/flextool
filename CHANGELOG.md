@@ -102,8 +102,9 @@ the migration, are below).
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance
   (`node__dt`) shows it as *From storages* / *To storages*, a node group's dispatch as *from_storage* /
-  *to_storage* under the storage's name. A storage with `round_trip_efficiency` 1 and no variable cost uses one
-  signed flow variable internally (smaller model, no integer variable for *exclusive_mip*).
+  *to_storage* under the storage's name; `results.sqlite` has the storage parameters `flow_t`, `flow_capacity`,
+  `slack_up_t` and `slack_down_t`. A *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
+  cost uses one signed flow variable internally (a smaller model, the same results).
 
 ### Improvements
 

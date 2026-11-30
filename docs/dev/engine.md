@@ -196,8 +196,8 @@ reader, `StorageViewMapping` into the input derivation) becomes an internal node
 parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` / `regular` / `off` from
 the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for `discharge_only`):
 efficiency √`round_trip_efficiency`, `virtual_unitsize` `unit_size_flow` (measured at the output of each arc,
-D46), `transfer_method` from `charge_discharge_method` (`no_losses_no_variable_cost`, one signed flow, for a two-way
-storage with `round_trip_efficiency` 1 and no variable cost: `_signed_flow`), the `*_flow`
+D46), `transfer_method` from `charge_discharge_method` (`no_losses_no_variable_cost`, one signed flow, for a
+`simultaneous_allowed` storage with `round_trip_efficiency` 1 and no variable cost: `_signed_flow`), the `*_flow`
 costs, the lifecycle and an `invest_method` without limits.  The outputs report the connection under S
 (`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow part of `cost_storage_*`, *From / To
 storages* in `node_dt_ep`, `from_storage` / `to_storage` in `nodeGroup_flows_*`) and the state node's slack as

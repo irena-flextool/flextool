@@ -73,7 +73,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_with_angles` group, which use it "
        "internally) can flow both ways at once at no cost, so the optimiser can loosen the limit by up to the "
        "line capacity. The case is named as (connection, group). `is_DC` connections are not reported.\n\n"
-       "**How to fix:** use `transfer_method: exact` for the connection (a DC power-flow line: check the results "
+       "**How to fix:** use `transfer_method: exclusive_mip` for the connection (a DC power-flow line: check the results "
        "for simultaneous flows both ways)."),
     _w("W-0105", "group's member nodes have different units of measure",
        "Group of nodes in different units of measure", _UOM,

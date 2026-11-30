@@ -39,6 +39,13 @@ A *round_trip* storage S on node X is modelled as an internal node `S|state` tha
 connection `S|flow` between X and `S|state`. These names may appear in logs; the result tables show only the
 storage. A user node, unit or connection may not have one of these names.
 
+**Results.** Besides the tables of every storage (state, energy capacity, costs), a *round_trip* storage has its
+flows in `storage_flow__dt` / `storage_flow__d` (*charge* into the storage, *discharge* into its node, *charge_loss*
+and *discharge_loss*, *self_discharge*), its flow capacity in `storage_flow_capacity__d` and the slack of its
+`inflow` in `slack__upward__storage__dt` / `slack__downward__storage__dt`. Its flow-side costs are in its rows of
+`cost_storage_*`. Its node's balance shows it as *From storages* / *To storages*, a node group's dispatch as
+*from_storage* / *to_storage*. See [Storage results](../results.md#storage-results).
+
 **Sizes.** A *round_trip* storage has two sizes, both required:
 
 - `unit_size_energy` - [MWh] energy capacity of one unit.
@@ -71,16 +78,17 @@ With a `round_trip_efficiency` that varies in time, the 100 MW stays and only th
       energy by charging and discharging at full power at once;
     - *simultaneous_allowed*: each up to the flow capacity (as a *regular* connection). When surplus energy has a
       negative value, the model may charge and discharge at once to burn it through the losses;
-    - *exclusive_mip*: never both in one step (one integer variable per step, as a connection's *exact* method;
+    - *exclusive_mip*: never both in one step (one integer variable per step, as a connection's *exclusive_mip* method;
       `reduce_unit_detail_method` *integers* relaxes it);
     - *charge_only*: no discharge (e.g. an EV fleet without vehicle-to-grid);
     - *discharge_only*: no charge (e.g. a reservoir with natural `inflow` and no pump).
 
-    A storage with `round_trip_efficiency` 1 and no variable cost (`other_operational_cost` absent or 0, or
-    `other_operational_cost_method` *none*) needs only one flow, positive when charging and negative when
-    discharging: FlexTool then uses one signed flow variable internally (as a *no_losses_no_variable_cost*
-    connection). *combined_limit*, *simultaneous_allowed* and *exclusive_mip* all mean the same for it (the flow
-    is within ± the flow capacity) and *exclusive_mip* needs no integer variable.
+    A *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable cost (`other_operational_cost`
+    absent or 0, or `other_operational_cost_method` *none*) needs only one flow, positive when charging and
+    negative when discharging: FlexTool then uses one signed flow variable internally (as a
+    *no_losses_no_variable_cost* connection), a smaller model with the same results. *combined_limit* and
+    *exclusive_mip* keep their two flows, since they limit charging and discharging together (a non-synchronous
+    limit counts each direction).
 - `availability_flow` - [-] share of the flow capacity usable in each step (e.g. the connected share of an EV
   fleet). Default 1. Constant, period, time or period+time.
 - `invest_cost_flow` [CUR/kW], `fixed_cost_flow` [CUR/kW/a] - costs of the flow capacity, beside

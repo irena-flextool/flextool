@@ -163,20 +163,34 @@ def storage_slack(par, s, v, r, debug):
     return results
 
 
-#: ``nodeGroup_flows`` type of a connection flow → the type of the same flow of a built-in storage.
-GROUP_FLOW_TYPES = {"from_connection": "from_storage", "to_connection": "to_storage"}
+#: ``nodeGroup_flows`` types of a connection's flows (the flow into a group node, the draw from it).
+GROUP_CONNECTION_TYPES = ("from_connection", "to_connection")
 
 
-def storage_group_columns(columns: pd.MultiIndex, s) -> pd.MultiIndex:
-    """The ``(group, type, item)`` columns of ``nodeGroup_flows_*_gpe`` with a built-in storage's internal
-    connection (item) shown as the storage: type ``from_storage`` / ``to_storage``, item the storage's name."""
+def storage_group_flows(frame: pd.DataFrame, s, r, step_duration) -> pd.DataFrame:
+    """``nodeGroup_flows_dt_gpe`` (*frame*, MWh per step, columns ``(group, type, item)``) with each built-in
+    storage's internal connection shown as the storage: its connection columns replaced by ``from_storage`` (the
+    discharge into the group's node) and ``to_storage`` (the charging draw from it, negative), item the storage's
+    name, from :func:`built_in_flows_dt` (a signed-flow connection has one column for both directions)."""
     flows = storage_flows(s)
-    if len(flows) == 0 or len(columns) == 0:
-        return columns
+    if len(flows) == 0 or frame.shape[1] == 0:
+        return frame
     names = dict(zip(flows.get_level_values("connection"), flows.get_level_values("storage")))
-    tuples = [(g, GROUP_FLOW_TYPES[kind], names[item]) if kind in GROUP_FLOW_TYPES and item in names
-              else (g, kind, item) for g, kind, item in columns]
-    return pd.MultiIndex.from_tuples(tuples, names=columns.names)
+    columns = frame.columns
+    hit = [c for c in columns if c[1] in GROUP_CONNECTION_TYPES and c[2] in names]
+    if not hit:
+        return frame
+    groups = sorted({(g, names[item]) for g, _kind, item in hit})
+    out = frame.drop(columns=hit)
+    parts = built_in_flows_dt(s, r)
+    for g, storage in groups:
+        for kind, series, sign in (("from_storage", parts[storage]["into_node"], 1.0),
+                                   ("to_storage", parts[storage]["from_node"], -1.0)):
+            energy = sign * series.mul(step_duration, axis=0).reindex(out.index, fill_value=0.0)
+            if (energy != 0).any():
+                out[(g, kind, storage)] = energy
+    out.columns = pd.MultiIndex.from_tuples(list(out.columns), names=columns.names)
+    return out
 
 
 def hide_internal_entities(results: dict, s) -> None:

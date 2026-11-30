@@ -135,6 +135,11 @@ def test_storage_slack_tables(tmp_path_factory) -> None:
     assert list(down.columns) == ["S"]
     assert _steps(down["S"]) == pytest.approx([10.0 - 5.0 / 0.9] * 2, abs=1e-6)
     assert float(_table(folder, "storage_slack_down_d_e")["S"].iloc[0]) > 0.0
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    with open_database_mapping(_OUT["rt_r5_url"]) as db:
+        values = db.find_parameter_values(entity_class_name="storage", parameter_definition_name="slack_down_t")
+        assert [v["entity_byname"] for v in values] == [("S",)]
 
 
 @pytest.mark.solver
@@ -148,3 +153,25 @@ def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
             assert [v["entity_byname"] for v in values] == [("S",)], name
         names = {e["name"] for cls in ("node", "connection") for e in db.find_entities(entity_class_name=cls)}
         assert not {n for n in names if n.startswith("S|")}
+
+
+@pytest.mark.solver
+def test_signed_flow_storage_tables(tmp_path_factory) -> None:
+    """R1 with round_trip_efficiency 1, simultaneous_allowed, no variable cost (one signed flow): t1 charge 22.5
+    drawn from elec, t2 discharge 22.5 into elec, no losses; group g shows them as to_storage / from_storage."""
+    group = [["group", "g", None], ["group__node", ["g", "elec"], None]]
+    folder = _outputs(tmp_path_factory, "rt_signed", _base(**R1_BASE),
+                      _round_trip(number_of_existing_storages=1.0, **R1_SIZES, round_trip_efficiency=1.0,
+                                  charge_discharge_method="simultaneous_allowed"),
+                      group, [["group", "g", "print_dispatch", b64("yes", "str")]])
+    flows = _table(folder, "storage_flow_dt_ep")
+    expected = {"charge": [22.5, 0.0], "discharge": [0.0, 22.5], "charge_loss": [0.0, 0.0],
+                "discharge_loss": [0.0, 0.0]}
+    for parameter, values in expected.items():
+        assert _steps(flows[("S", parameter)]) == pytest.approx(values, abs=1e-6), parameter
+    node = _table(folder, "node_dt_ep")
+    assert _steps(node[("elec", "From storages")]) == pytest.approx([0.0, 22.5], abs=1e-6)
+    assert _steps(node[("elec", "To storages")]) == pytest.approx([-22.5, 0.0], abs=1e-6)
+    group_flows = _table(folder, "nodeGroup_flows_dt_gpe")
+    assert _steps(group_flows[("g", "from_storage", "S")]) == pytest.approx([0.0, 22.5], abs=1e-6)
+    assert _steps(group_flows[("g", "to_storage", "S")]) == pytest.approx([-22.5, 0.0], abs=1e-6)

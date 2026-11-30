@@ -1052,7 +1052,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "losses. The debug log gives the efficiency of each connection. The warning is printed once per "
             "solve.\n\n"
             "**How to fix:** nothing, if the efficiency is a unit conversion. For losses, use `transfer_method` "
-            "*regular* or *exact*."
+            "*regular* or *exclusive_mip*."
         ),
     ),
     WarningSpec(
@@ -1066,7 +1066,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "flow would be a cost in one direction and a revenue in the other. Its `other_operational_cost` is "
             "ignored (treated as zero) in the solve and in the cost results. The warning is printed once per "
             "solve.\n\n"
-            "**How to fix:** use `transfer_method` *variable_cost_only*, *regular* or *exact* for a connection "
+            "**How to fix:** use `transfer_method` *variable_cost_only*, *regular* or *exclusive_mip* for a connection "
             "with a variable cost, or remove the cost."
         ),
     ),
@@ -1083,7 +1083,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "*no_losses_no_variable_cost* connection unless both its nodes have a `unit_of_measure` and the two "
             "differ (then the efficiency is a unit conversion: W-0589). The debug log gives the efficiency that "
             "was ignored. The warning is printed once per solve.\n\n"
-            "**How to fix:** for losses, use `transfer_method` *regular* or *exact* (for a DC power-flow line, "
+            "**How to fix:** for losses, use `transfer_method` *regular* or *exclusive_mip* (for a DC power-flow line, "
             "accept a lossless line), or remove the efficiency."
         ),
     ),

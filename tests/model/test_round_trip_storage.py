@@ -694,10 +694,11 @@ def test_a_tied_life_extension_extends_energy_and_flow_together(tmp_path_factory
 
 # ── R8: the signed-flow shortcut ─────────────────────────────────────────────────────────────────────────────────
 #
-# R1 with round_trip_efficiency 1 and no variable cost: the internal connection is one signed flow
-# (no_losses_no_variable_cost; |v| <= F, no combined-limit row, no binary).  t1: charge 22.5 (cheap 22.5); t2:
-# discharge 22.5, peak 80 - 22.5 = 57.5.  Cost 22.5 * 10 + 57.5 * 100 = 5975.  With other_operational_cost 2 the
-# storage keeps its two flows (the cost is paid on the discharge: 5975 + 45).
+# R1 with round_trip_efficiency 1 and no variable cost: a simultaneous_allowed storage's internal connection is one
+# signed flow (no_losses_no_variable_cost; no combined-limit row).  combined_limit and exclusive_mip keep two flows
+# (they limit the directions together, which a row counting each direction would see).  In each case t1: charge
+# 22.5 (cheap 22.5); t2: discharge 22.5, peak 80 - 22.5 = 57.5.  Cost 22.5 * 10 + 57.5 * 100 = 5975.  With
+# other_operational_cost 2 the storage keeps its two flows (the cost is paid on the discharge: 5975 + 45).
 
 
 def _net(step) -> list[float]:
@@ -716,9 +717,9 @@ def _one_var(step) -> bool:
 @pytest.mark.parametrize("method", METHODS)
 def test_r8_a_loss_free_storage_without_variable_cost_has_one_signed_flow(tmp_path_factory, method) -> None:
     step = _r1(tmp_path_factory, f"r8_{method}", round_trip_efficiency=1.0, charge_discharge_method=method)
-    assert _one_var(step)
+    assert _one_var(step) == (method == "simultaneous_allowed")
     combined = step.flex_data.storage_combined_limit
-    assert combined is None or combined.height == 0
+    assert (combined is not None and combined.height > 0) == (method == "combined_limit")
     assert _net(step) == pytest.approx([22.5, -22.5], abs=1e-6)
     assert _flows(step)[("peak", "peak", "elec")][:2] == pytest.approx([0.0, 57.5], abs=1e-6)
     k = _obj(_r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")) / 6225.0

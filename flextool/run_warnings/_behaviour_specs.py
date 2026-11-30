@@ -79,7 +79,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          " coarse steps; a unit with online variables decides its units online, start-ups and shut-downs "
          "once per coarse step, counts its minimum up / down time in whole coarse steps and takes its "
          "start-up / shut-down capacity reduction over the coarse step; a reserve provider holds one "
-         "reserve per coarse step, the requirement checked at every time step; an exact connection "
+         "reserve per coarse step, the requirement checked at every time step; an exclusive_mip connection "
          "chooses its direction and the nodes of a DC network whose lines are all coarse their angle once"
          " per coarse step; a capacity-margin, inertia, non-synchronous, flow-group instant-flow, "
          "user-constraint, storage-use tie or DC power-flow row whose units and connections are all "
