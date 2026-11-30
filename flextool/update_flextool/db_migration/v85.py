@@ -45,6 +45,7 @@ V85_LISTS: dict[str, tuple[str, ...]] = {
     "charge_discharge_methods": ("combined_limit", "simultaneous_allowed", "exclusive_mip", "charge_only",
                                  "discharge_only"),
     "other_operational_cost_methods": ("discharge_only", "charge_only", "both_directions", "none"),
+    "profile_targets": ("state", "charge", "discharge"),
 }
 
 #: ``(name, dimensions, description, display_icon, active_by_default)`` of the new classes.
@@ -52,11 +53,16 @@ V85_CLASSES: tuple[tuple, ...] = (
     ("storage", (), "A storage: its energy capacity, state, investment and retirement. Linked to one balance node "
                     "by storage__node.", 280655732797997, False),
     ("storage__node", ("storage", "node"), "The balance node of a storage (exactly one per storage).", None, True),
-    ("storage__profile", ("storage", "profile"), "A profile limit on the state of a storage.", 280798025740550,
+    ("storage__profile", ("storage", "profile"), "A profile limit on the state of a storage, or on the charge or the "
+                                                 "discharge of a built-in storage (profile_target).", 280798025740550,
      True),
     ("group__storage", ("group", "storage"), "Storages counted in the group's investment, retirement and "
                                              "cumulative capacity limits (in MWh).", None, True),
 )
+
+#: ``{class: its earlier v85 descriptions}``: a database already at 85 gets the current text.
+V85_FORMER_CLASS_TEXTS: dict[str, tuple[str, ...]] = {
+    "storage__profile": ("A profile limit on the state of a storage.",)}
 
 _UNIT_SIZE_TEXT = (
     "[MWh] Energy capacity of one unit of the storage (in the storage's unit_of_measure, else its node's). The "
@@ -153,11 +159,24 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
      "energy size, state, inflow and limits are in this unit, its flows into the storage in this unit per hour, "
      "its prices and penalties per this unit (per-kWh costs per 0.001 of it); unit_conversion converts to the "
      "node's unit. A node_is_the_storage storage is in its node's unit: a different unit is an error."),
+    ("constraint_charge_coeff", ("1d_map",), "constraint", None, None,
+     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent "
+     "the participation of the charge (built-in; measured into the storage, in the storage's unit per hour) in "
+     "user-defined constraints. [charge x coefficient] will be on the left side of the equation."),
+    ("constraint_discharge_coeff", ("1d_map",), "constraint", None, None,
+     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent "
+     "the participation of the discharge (built-in; measured at the node) in user-defined constraints. [discharge x "
+     "coefficient] will be on the left side of the equation."),
     ("unit_conversion", ("float",), "basics", None, None,
      "[node unit per storage unit] e.g. 0.0333 MWh/kg for a hydrogen storage on an electricity node (built-in). "
      "Lossless: one storage unit is this many node units; the efficiencies stay dimensionless losses. Needed only "
      "when unit_of_measure differs from the node's. Default 1. Above 0. Constant."),
 )
+_PROFILE_TARGET_TEXT = (
+    "[choice] What the profile limits. state (default): the storage state, as a share of the energy capacity. charge "
+    "(built-in): the charge, measured into the storage, as a share of the charging capacity x availability_flow. "
+    "discharge (built-in): the discharge, measured at the node, as a share of the discharging capacity x "
+    "availability_flow.")
 _NODE_TYPE_TEXT = (
     "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint "
     "(e.g. fuel imports); 'balance' = energy balance maintained every timestep (default; a storage is linked to a "
@@ -187,11 +206,15 @@ def _v85_new_definitions() -> dict[tuple[str, str], dict]:
         **{("storage", name): {"parameter_type_list": types, "parameter_group_name": group, "description": text,
                                **({"parameter_value_list_name": vlist} if vlist else {})}
            for name, types, group, _default, vlist, text in _V85_BUILT_IN},
+        ("storage__profile", "profile_target"): {
+            "parameter_type_list": ("str",), "parameter_value_list_name": "profile_targets",
+            "parameter_group_name": "basics", "description": _PROFILE_TARGET_TEXT},
     }
 
 
-#: ``{storage parameter: default}`` of the v85 definitions that have one.
+#: ``{parameter: default}`` of the v85 definitions that have one.
 V85_NEW_DEFAULTS: dict[str, object] = {"storage_method": V85_DEFAULT_METHOD, "number_of_existing_storages": 0.0,
+                                       "profile_target": "state",
                                        **{name: default for name, _t, _g, default, _l, _d in _V85_BUILT_IN
                                           if default is not None}}
 
@@ -200,7 +223,10 @@ def _v85_classes(db) -> None:
     """The v85 classes a database lacks; a link class only where the classes it links exist (a database without
     ``profile`` or ``group`` gets no ``storage__profile`` / ``group__storage``)."""
     for name, dims, description, icon, by_default in V85_CLASSES:
-        if db.get_item("entity_class", name=name):
+        existing = db.get_item("entity_class", name=name)
+        if existing:
+            if existing["description"] in V85_FORMER_CLASS_TEXTS.get(name, ()):
+                db.update_entity_class(id=existing["id"], description=description)
             continue
         if all(dim == "storage" or db.get_item("entity_class", name=dim) for dim in dims):
             db.add_entity_class(name=name, dimension_name_list=dims, description=description, display_icon=icon,
@@ -257,7 +283,7 @@ def _v85_definitions(db) -> None:
         db.add_parameter_value_list(name="yes_no")
         _append_list_members(db, "yes_no", ("yes", "no"))
     for group, color, priority in (("basics", "6fa8c7", 10), ("investment", "7fb095", 20), ("storage", "a598c7", 30),
-                                   ("network", "d9a8a0", 50)):
+                                   ("network", "d9a8a0", 50), ("constraint", "a36784", 70)):
         _ensure_parameter_group(db, group, color, priority)
     copies = [("node", old, "storage", new) for old, new in V85_MOVED.items()]
     copies.append(("node__profile", "profile_method", "storage__profile", "profile_method"))
@@ -284,7 +310,7 @@ def _v85_definitions(db) -> None:
             fields.update(default_value=val, default_type=typ)
         db.add_parameter_definition(entity_class_name=cls, name=new, **fields)
     for (cls, name), fields in _v85_new_definitions().items():
-        if _pdef_or_none(db, cls, name) is None:
+        if _pdef_or_none(db, cls, name) is None and db.get_item("entity_class", name=cls):
             extra = {}
             if name in V85_NEW_DEFAULTS:
                 extra["default_value"], extra["default_type"] = to_database(V85_NEW_DEFAULTS[name])

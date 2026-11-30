@@ -91,8 +91,8 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     storage becomes its node again (``node_type`` storage where the storage is active, its parameters back on the
     node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
     ``existing``), ``storage__profile`` becomes ``node__profile`` and ``group__storage`` becomes ``group__node``;
-    the storage classes, the storage definitions v85 adds (``storage_method`` and the built-in storages' own
-    parameters, none of which has a name before 85) and the value lists v85 adds go, and the connection and group
+    the storage classes, the storage and storage__profile definitions v85 adds (``storage_method``,
+    ``profile_target`` and the built-in storages' own parameters, none of which has a name before 85) and the value lists v85 adds go, and the connection and group
     ``transfer_method`` member and values ``exclusive_mip`` are ``exact`` again.  The v85 migration turns the result
     back into *data* (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data*
     is not changed."""
@@ -129,7 +129,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     for key in ("parameter_definitions", "parameter_types"):
         rows = []
         for row in data[key]:
-            if row[0] == "storage" and (row[0], row[1]) not in old_name:
+            if row[0] in ("storage", "storage__profile") and (row[0], row[1]) not in old_name:
                 continue
             if (row[0], row[1]) in old_name:
                 row = [*old_name[(row[0], row[1])], *row[2:]]

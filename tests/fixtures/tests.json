@@ -191,7 +191,7 @@
         "storage",
         "profile"
       ],
-      "A profile limit on the state of a storage.",
+      "A profile limit on the state of a storage, or on the charge or the discharge of a built-in storage (profile_target).",
       280798025740550,
       true
     ],
@@ -2990,6 +2990,27 @@
       ]
     ],
     [
+      "profile_targets",
+      [
+        "InN0YXRlIg==",
+        "str"
+      ]
+    ],
+    [
+      "profile_targets",
+      [
+        "ImNoYXJnZSI=",
+        "str"
+      ]
+    ],
+    [
+      "profile_targets",
+      [
+        "ImRpc2NoYXJnZSI=",
+        "str"
+      ]
+    ],
+    [
       "ramp_methods",
       [
         "InJhbXBfbGltaXQi",
@@ -5537,6 +5558,17 @@
     ],
     [
       "storage",
+      "constraint_charge_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the charge (built-in; measured into the storage, in the storage's unit per hour) in user-defined constraints. [charge x coefficient] will be on the left side of the equation.",
+      "constraint"
+    ],
+    [
+      "storage",
       "constraint_cumulative_pre_built_capacity_coeff",
       [
         null,
@@ -5544,6 +5576,17 @@
       ],
       null,
       "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in service at the start of each period on the left side of the user constraint. This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Coefficient per MWh.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_discharge_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the discharge (built-in; measured at the node) in user-defined constraints. [discharge x coefficient] will be on the left side of the equation.",
       "constraint"
     ],
     [
@@ -6204,6 +6247,17 @@
       ],
       "profile_methods",
       "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.\n",
+      "basics"
+    ],
+    [
+      "storage__profile",
+      "profile_target",
+      [
+        "InN0YXRlIg==",
+        "str"
+      ],
+      "profile_targets",
+      "[choice] What the profile limits. state (default): the storage state, as a share of the energy capacity. charge (built-in): the charge, measured into the storage, as a share of the charging capacity x availability_flow. discharge (built-in): the discharge, measured at the node, as a share of the discharging capacity x availability_flow.",
       "basics"
     ],
     [
@@ -8523,7 +8577,19 @@
     ],
     [
       "storage",
+      "constraint_charge_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
       "constraint_cumulative_pre_built_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_discharge_coeff",
       "map",
       1
     ],
@@ -9136,6 +9202,12 @@
     [
       "storage__profile",
       "profile_method",
+      "str",
+      0
+    ],
+    [
+      "storage__profile",
+      "profile_target",
       "str",
       0
     ],
