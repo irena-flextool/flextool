@@ -144,6 +144,8 @@ def test_storage_slack_tables(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
+    from spinedb_api import from_database
+
     from flextool.update_flextool.db_handle import open_database_mapping
 
     _r1(tmp_path_factory)
@@ -151,6 +153,9 @@ def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
         for name in ("flow_t", "flow_capacity"):
             values = db.find_parameter_values(entity_class_name="storage", parameter_definition_name=name)
             assert [v["entity_byname"] for v in values] == [("S",)], name
+        # The flow capacity's row level ``part`` goes into the category: ``<part>__<column>``.
+        capacity = from_database(values[0]["value"], values[0]["type"])
+        assert sorted(capacity.indexes) == ["flow__existing", "flow__total"]
         names = {e["name"] for cls in ("node", "connection") for e in db.find_entities(entity_class_name=cls)}
         assert not {n for n in names if n.startswith("S|")}
 

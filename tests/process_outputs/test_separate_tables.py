@@ -15,15 +15,24 @@ group ``g`` (``print_dispatch`` yes) holds ``elec``:
 - node elec: From storages [0, 15], To storages [-25, 0]; no unit flows of S.
 - group g: from_storage S [0, 15] MWh, to_storage S [-25, 0] MWh.
 - costs (annualized, M CUR/a): fixed cost pre-existing = (100 MWh × 2 + 20 MW × 1 + 15 MW × 1) × 1000 / 1e6 =
-  0.235, one row for S; the other operational costs are 25 × 10 + 65 × 100 + 15 × 2 = 6780 CUR.
+  0.235, one row for S; its other operational cost is the discharge's 15 × 2 = 30 CUR in the 2 h of the run, so
+  30 × 8760 / 2 / 1e6 = 0.1314 M CUR/a; the other operational costs of the run are 25 × 10 + 65 × 100 + 30 = 6780 CUR.
+- the results database: S's ``flow_capacity`` categories are ``<part>__<column>``.
+
+H3 / H4 (``test_separate_storage.py``): the flow-capacity table carries the invested and divested parts:
+- H3 "charge on its own" (no existing; the charge invested on its own, the discharge tied to the energy): charge
+  invested 40 / 3 = 13.33 MW, discharge invested 160 / 3 = 53.33 MW.
+- H4 "separate" (one existing unit of 100 / 100 / 100, each part retired on its own): charge divested 260 / 3 = 86.67,
+  discharge divested 90; totals 40 / 3 and 10.
 """
 from __future__ import annotations
 
+import pandas as pd
 import pytest
 
 from tests.engine._unit_db import b64
-from tests.model.test_separate_storage import H1_BASE, SIZES, _separate
-from tests.model.test_round_trip_storage import _base
+from tests.model.test_round_trip_storage import R3_BASE, _base
+from tests.model.test_separate_storage import H1_BASE, H3_CASES, H4_CASES, H4_FIXED, SIZES, _separate
 from tests.process_outputs.test_round_trip_tables import _OUT, _RUNS, _outputs, _steps, _table
 
 
@@ -79,7 +88,7 @@ def test_storage_costs_include_both_units(tmp_path_factory) -> None:
     assert costs.index.get_level_values("storage").unique().tolist() == ["S"]
     row = costs.xs("S", level="storage").iloc[0]
     assert float(row["fixed cost pre-existing"]) == pytest.approx(0.235, rel=1e-9)
-    assert float(row["other operational"]) > 0.0
+    assert float(row["other operational"]) == pytest.approx(30.0 * 8760.0 / 2.0 / 1e6, rel=1e-9)
     total = _table(folder, "costs_dt_p")
     column = [c for c in total.columns if (c[-1] if isinstance(c, tuple) else c) == "other operational"]
     assert float(total[column].to_numpy().sum()) == pytest.approx(25.0 * 10.0 + 65.0 * 100.0 + 30.0, rel=1e-9)
@@ -99,6 +108,8 @@ def test_no_internal_entity_in_any_table(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
+    from spinedb_api import from_database
+
     from flextool.update_flextool.db_handle import open_database_mapping
 
     _h1(tmp_path_factory)
@@ -106,5 +117,37 @@ def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
         for name in ("flow_t", "flow_capacity"):
             values = db.find_parameter_values(entity_class_name="storage", parameter_definition_name=name)
             assert [v["entity_byname"] for v in values] == [("S",)], name
+        capacity = from_database(values[0]["value"], values[0]["type"])
+        assert sorted(capacity.indexes) == ["charge__existing", "charge__total", "discharge__existing",
+                                            "discharge__total"]
         names = {e["name"] for cls in ("node", "unit") for e in db.find_entities(entity_class_name=cls)}
         assert not {n for n in names if n.startswith("S|")}
+
+
+def _capacity_rows(folder) -> dict[str, pd.Series]:
+    capacity = _table(folder, "storage_flow_capacity_ed_p")
+    return {part: capacity.xs(("S", part), level=("storage", "part")).iloc[0] for part in ("charge", "discharge")}
+
+
+@pytest.mark.solver
+def test_flow_capacity_of_parts_invested_on_their_own_and_tied(tmp_path_factory) -> None:
+    folder = _outputs(tmp_path_factory, "sep_h3_charge_on_its_own", _base(**R3_BASE),
+                      _separate(unit_size_energy=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                                charge_discharge_method="simultaneous_allowed", **H3_CASES["charge_on_its_own"][0]))
+    rows = _capacity_rows(folder)
+    for part, size in (("charge", 40.0 / 3.0), ("discharge", 160.0 / 3.0)):
+        assert (float(rows[part]["invested"]), float(rows[part]["total"])) == pytest.approx((size, size),
+                                                                                            rel=1e-6), part
+
+
+@pytest.mark.solver
+def test_flow_capacity_of_parts_retired_on_their_own(tmp_path_factory) -> None:
+    folder = _outputs(tmp_path_factory, "sep_h4_separate", _base(**R3_BASE),
+                      _separate(unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0,
+                                number_of_existing_storages=1.0, invest_method="retire_no_limit",
+                                lifetime_technical=20.0, charge_discharge_method="simultaneous_allowed", **H4_FIXED,
+                                **H4_CASES["separate"][0]))
+    rows = _capacity_rows(folder)
+    for part, divested, total in (("charge", 260.0 / 3.0, 40.0 / 3.0), ("discharge", 90.0, 10.0)):
+        assert (float(rows[part]["existing"]), float(rows[part]["divested"]), float(rows[part]["total"])) == \
+            pytest.approx((100.0, divested, total), rel=1e-6), part
