@@ -8,8 +8,7 @@ from flextool.update_flextool.db_migration.common import _append_list_members, _
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
 from flextool.update_flextool.db_migration.v85 import (
-    V85_METHOD_LIST,
-    V85_METHODS,
+    V85_LISTS,
     V85_MOVED,
     _migrate_v85_schema_batch,
     _v85_classes,
@@ -31,7 +30,7 @@ def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str,
         return set(), {}
     definitions = {("storage", new) for new in V85_MOVED.values()} | set(_v85_new_definitions())
     definitions.add(("storage__profile", "profile_method"))
-    return definitions, {V85_METHOD_LIST: V85_METHODS}
+    return definitions, dict(V85_LISTS)
 
 
 def _head_schema_missing_ro(path) -> bool:

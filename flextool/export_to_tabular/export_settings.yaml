@@ -162,6 +162,7 @@ sheet_order:
   - storage_p
   - storage_t
   - storage_s_availability
+  - storage_s_inflow
   - storage_node
   - commodity_c
   - commodity_p
@@ -232,6 +233,7 @@ navigate_groups:
     rows:
       - [node_c, node_p, node_t, node_s_inflow]
       - [storage_c, storage_p, storage_t, storage_s_availability]
+      - ["", "", "", storage_s_inflow]
       - [storage_node]
       - [commodity_c, commodity_p]
       - [commodity_node]
@@ -338,7 +340,9 @@ period_only_params:
     - cumulative_min_capacity
     - number_of_existing_storages
     - fixed_cost_energy
+    - fixed_cost_flow
     - invest_cost_energy
+    - invest_cost_flow
     - invest_forced
     - invest_max_period
     - invest_min_period

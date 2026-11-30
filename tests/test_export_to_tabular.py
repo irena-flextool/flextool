@@ -143,8 +143,9 @@ class TestBuildSheetSpecs:
         # node.penalty_up / penalty_down also take 2- and 3-dimensional maps: node_s_penalty_up / node_s_penalty_down.
         # Database version 85: the storage class adds storage_c, storage_p, storage_t, storage_s_availability,
         # storage_node, storage_profile_c, group_storage and storage_constraint_c; node_s_availability, node_profile_c
-        # and node_constraint_c go (69 + 8 - 3 = 74).
-        assert 55 <= count <= 74, f"Expected 55-74 sheets, got {count}"
+        # and node_constraint_c go (69 + 8 - 3 = 74).  The built-in storage's inflow and penalties take stochastic maps
+        # as the node's do: storage_s_inflow, storage_s_penalty_up and storage_s_penalty_down (77).
+        assert 55 <= count <= 77, f"Expected 55-77 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}

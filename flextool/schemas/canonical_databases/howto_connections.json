@@ -1977,11 +1977,33 @@
     ],
     [
       "storage",
+      "availability_flow",
+      [
+        "1.0",
+        "float"
+      ],
+      null,
+      "[-] e.g. 0.9 means 90%. Share of the flow capacity usable for charging and discharging (round_trip). Constant, period, time or period+time.",
+      "basics"
+    ],
+    [
+      "storage",
       "build_year",
       null,
       null,
       "[year] Calendar year the existing storage capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Constant.",
       "retirement"
+    ],
+    [
+      "storage",
+      "charge_discharge_method",
+      [
+        "\"combined_limit\"",
+        "str"
+      ],
+      "charge_discharge_methods",
+      "[choice] How charging and discharging share the flow capacity (round_trip). combined_limit (default): charge + discharge at most the flow capacity; simultaneous_allowed: each up to the flow capacity (charging and discharging at once can burn energy through the losses); exclusive_mip: never both in one step (an integer variable per step); charge_only; discharge_only.",
+      "storage"
     ],
     [
       "storage",
@@ -2095,10 +2117,34 @@
     ],
     [
       "storage",
+      "fixed_cost_flow",
+      null,
+      null,
+      "[CUR/kW/a] Annual fixed cost of the flow capacity (round_trip). Constant or period.",
+      "investment"
+    ],
+    [
+      "storage",
+      "inflow",
+      null,
+      null,
+      "[MWh] per time step. Energy flowing into the storage itself in each time step (round_trip; e.g. natural inflow to a reservoir; negative is outflow). A storage with positive inflow can spill it (penalty_down), one with negative inflow can leave it unserved (penalty_up); a storage without inflow has neither. Constant, time or stochastic time.",
+      "basics"
+    ],
+    [
+      "storage",
       "invest_cost_energy",
       null,
       null,
       "[CUR/kWh] Overnight investment cost of new storage capacity. It is annualized over payback_time with discount_rate; with lifetime_method reinvest_choice or no_reinvestment that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service (with reinvest_automatic: each replacement at the invest_cost of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used.",
+      "investment"
+    ],
+    [
+      "storage",
+      "invest_cost_flow",
+      null,
+      null,
+      "[CUR/kW] Overnight investment cost of new flow capacity (round_trip), on top of invest_cost_energy. With only one of the two invest costs, energy and flow are invested together; with both, separately. Constant or period.",
       "investment"
     ],
     [
@@ -2151,6 +2197,17 @@
       null,
       "[MWh] Smallest required total investment over all solves. Every investment decision counts, also reinvestments and investments that are no longer in service. Retirements and existing capacity do not reduce it. To limit the capacity in service, use cumulative_max_capacity. Constant.",
       "investment"
+    ],
+    [
+      "storage",
+      "is_non_synchronous",
+      [
+        "\"no\"",
+        "str"
+      ],
+      "yes_no",
+      "[yes/no] Whether the discharge counts as non-synchronous in the non-synchronous limit of the groups of the storage's node (round_trip). Default no.",
+      "network"
     ],
     [
       "storage",
@@ -2208,11 +2265,52 @@
     ],
     [
       "storage",
+      "other_operational_cost",
+      null,
+      null,
+      "[CUR/MWh] Variable cost of the flows other_operational_cost_method names (round_trip): charge measured into the storage, discharge at the node. Constant, period, time or period+time.",
+      "basics"
+    ],
+    [
+      "storage",
+      "other_operational_cost_method",
+      [
+        "\"discharge_only\"",
+        "str"
+      ],
+      "other_operational_cost_methods",
+      "[choice] Which flows pay other_operational_cost (round_trip): discharge_only (default), charge_only, both_directions or none.",
+      "basics"
+    ],
+    [
+      "storage",
       "payback_time",
       null,
       null,
       "[years] Years over which invest_cost is annualized with discount_rate (the annuity factor): with discount_rate it sets the size of the yearly investment cost. With lifetime_method reinvest_choice or no_reinvestment the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service: with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more. With reinvest_automatic each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online. No value: lifetime_technical. Must be above 0. Constant or period: the value of the period when the storage capacity comes online is used.",
       "investment"
+    ],
+    [
+      "storage",
+      "penalty_down",
+      [
+        "0.0",
+        "float"
+      ],
+      null,
+      "[CUR/MWh] Cost of spilling the storage's positive inflow (round_trip). Constant, period, time, period+time, or stochastic time.",
+      "basics"
+    ],
+    [
+      "storage",
+      "penalty_up",
+      [
+        "10000.0",
+        "float"
+      ],
+      null,
+      "[CUR/MWh] Cost of the storage's negative inflow left unserved (round_trip). Constant, period, time, period+time, or stochastic time.",
+      "basics"
     ],
     [
       "storage",
@@ -2248,6 +2346,17 @@
     ],
     [
       "storage",
+      "round_trip_efficiency",
+      [
+        "1.0",
+        "float"
+      ],
+      null,
+      "[-] e.g. 0.81. Share of the energy charged from the node that comes back to the node (round_trip): the square root of it is lost on the way in and the square root on the way out. Above 0, at most 1. Constant, period, time or period+time.",
+      "basics"
+    ],
+    [
+      "storage",
       "self_discharge_loss",
       null,
       null,
@@ -2269,11 +2378,11 @@
       "storage",
       "storage_method",
       [
-        "\"node_is_the_storage\"",
+        "\"round_trip\"",
         "str"
       ],
       "storage_methods",
-      "[choice] How the storage is modelled. node_is_the_storage (default): the node of storage__node holds the storage state; the units and connections attached to that node charge and discharge it, and their efficiencies carry the losses.",
+      "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own flow capacity unit_size_flow. node_is_the_storage: the node of storage__node holds the storage state; the units and connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).",
       "basics"
     ],
     [
@@ -2347,6 +2456,14 @@
       null,
       null,
       "[MWh] Energy capacity of one unit of the storage (in the node's unit_of_measure). The existing capacity is number_of_existing_storages x unit_size_energy; investments and retirements are continuous and their limits are in MWh. Required, above 0. Constant.",
+      "basics"
+    ],
+    [
+      "storage",
+      "unit_size_flow",
+      null,
+      null,
+      "[MW] Flow capacity of one unit of the storage (round_trip), measured at the output of each direction: the largest charge into the storage and the largest discharge into the node. Charging at full power draws unit_size_flow / sqrt(round_trip_efficiency) from the node, discharging takes as much more from the storage. Required for round_trip, above 0. Constant.",
       "basics"
     ],
     [
@@ -4535,8 +4652,32 @@
     ],
     [
       "storage",
+      "availability_flow",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "availability_flow",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "availability_flow",
+      "map",
+      2
+    ],
+    [
+      "storage",
       "build_year",
       "float",
+      0
+    ],
+    [
+      "storage",
+      "charge_discharge_method",
+      "str",
       0
     ],
     [
@@ -4649,6 +4790,36 @@
     ],
     [
       "storage",
+      "fixed_cost_flow",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "fixed_cost_flow",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "inflow",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "inflow",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "inflow",
+      "map",
+      3
+    ],
+    [
+      "storage",
       "invest_cost_energy",
       "float",
       0
@@ -4656,6 +4827,18 @@
     [
       "storage",
       "invest_cost_energy",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "invest_cost_flow",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "invest_cost_flow",
       "map",
       1
     ],
@@ -4711,6 +4894,12 @@
       "storage",
       "invest_min_total",
       "float",
+      0
+    ],
+    [
+      "storage",
+      "is_non_synchronous",
+      "str",
       0
     ],
     [
@@ -4781,6 +4970,30 @@
     ],
     [
       "storage",
+      "other_operational_cost",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "other_operational_cost",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "other_operational_cost",
+      "map",
+      2
+    ],
+    [
+      "storage",
+      "other_operational_cost_method",
+      "str",
+      0
+    ],
+    [
+      "storage",
       "payback_time",
       "float",
       0
@@ -4790,6 +5003,54 @@
       "payback_time",
       "map",
       1
+    ],
+    [
+      "storage",
+      "penalty_down",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "penalty_down",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "penalty_down",
+      "map",
+      2
+    ],
+    [
+      "storage",
+      "penalty_down",
+      "map",
+      3
+    ],
+    [
+      "storage",
+      "penalty_up",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "penalty_up",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "penalty_up",
+      "map",
+      2
+    ],
+    [
+      "storage",
+      "penalty_up",
+      "map",
+      3
     ],
     [
       "storage",
@@ -4826,6 +5087,24 @@
       "retire_min_total",
       "float",
       0
+    ],
+    [
+      "storage",
+      "round_trip_efficiency",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "round_trip_efficiency",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "round_trip_efficiency",
+      "map",
+      2
     ],
     [
       "storage",
@@ -4920,6 +5199,12 @@
     [
       "storage",
       "unit_size_energy",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "unit_size_flow",
       "float",
       0
     ],
@@ -5625,6 +5910,41 @@
       ]
     ],
     [
+      "charge_discharge_methods",
+      [
+        "\"combined_limit\"",
+        "str"
+      ]
+    ],
+    [
+      "charge_discharge_methods",
+      [
+        "\"simultaneous_allowed\"",
+        "str"
+      ]
+    ],
+    [
+      "charge_discharge_methods",
+      [
+        "\"exclusive_mip\"",
+        "str"
+      ]
+    ],
+    [
+      "charge_discharge_methods",
+      [
+        "\"charge_only\"",
+        "str"
+      ]
+    ],
+    [
+      "charge_discharge_methods",
+      [
+        "\"discharge_only\"",
+        "str"
+      ]
+    ],
+    [
       "co2_methods",
       [
         "\"none\"",
@@ -6241,6 +6561,34 @@
       ]
     ],
     [
+      "other_operational_cost_methods",
+      [
+        "\"discharge_only\"",
+        "str"
+      ]
+    ],
+    [
+      "other_operational_cost_methods",
+      [
+        "\"charge_only\"",
+        "str"
+      ]
+    ],
+    [
+      "other_operational_cost_methods",
+      [
+        "\"both_directions\"",
+        "str"
+      ]
+    ],
+    [
+      "other_operational_cost_methods",
+      [
+        "\"none\"",
+        "str"
+      ]
+    ],
+    [
       "penalty_methods",
       [
         "\"regular\"",
@@ -6741,6 +7089,13 @@
       "storage_methods",
       [
         "\"node_is_the_storage\"",
+        "str"
+      ]
+    ],
+    [
+      "storage_methods",
+      [
+        "\"round_trip\"",
         "str"
       ]
     ],

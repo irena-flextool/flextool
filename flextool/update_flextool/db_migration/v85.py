@@ -34,7 +34,18 @@ V85_MOVED: dict[str, str] = {old: new for version, old_cls, old, _cls, new in _D
 V85_UNITSIZE_FALLBACK = 1000.0
 
 V85_METHOD_LIST = "storage_methods"
-V85_METHODS: tuple[str, ...] = ("node_is_the_storage",)
+#: The storage methods; the default is the built-in ``round_trip``.  The migration writes
+#: :data:`V85_MIGRATED_METHOD` explicitly on every storage it creates, so no migrated storage takes the default.
+V85_METHODS: tuple[str, ...] = ("node_is_the_storage", "round_trip")
+V85_DEFAULT_METHOD = "round_trip"
+V85_MIGRATED_METHOD = "node_is_the_storage"
+#: ``{value list: members}`` of the lists v85 adds (the first member of each other list is its default).
+V85_LISTS: dict[str, tuple[str, ...]] = {
+    V85_METHOD_LIST: V85_METHODS,
+    "charge_discharge_methods": ("combined_limit", "simultaneous_allowed", "exclusive_mip", "charge_only",
+                                 "discharge_only"),
+    "other_operational_cost_methods": ("discharge_only", "charge_only", "both_directions", "none"),
+}
 
 #: ``(name, dimensions, description, display_icon, active_by_default)`` of the new classes.
 V85_CLASSES: tuple[tuple, ...] = (
@@ -55,9 +66,57 @@ _COUNT_TEXT = (
     "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x "
     "unit_size_energy. Default 0. Constant or period.")
 _METHOD_TEXT = (
-    "[choice] How the storage is modelled. node_is_the_storage (default): the node of storage__node holds the "
+    "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage "
+    "from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own "
+    "flow capacity unit_size_flow. node_is_the_storage: the node of storage__node holds the "
     "storage state; the units and connections attached to that node charge and discharge it, and their "
-    "efficiencies carry the losses.")
+    "efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).")
+#: ``(name, types, group, default, value list, description)`` of the built-in storage parameters (round_trip).
+_V85_BUILT_IN: tuple[tuple, ...] = (
+    ("round_trip_efficiency", ("float", "1d_map", "2d_map"), "basics", 1.0, None,
+     "[-] e.g. 0.81. Share of the energy charged from the node that comes back to the node (round_trip): the "
+     "square root of it is lost on the way in and the square root on the way out. Above 0, at most 1. Constant, "
+     "period, time or period+time."),
+    ("unit_size_flow", ("float",), "basics", None, None,
+     "[MW] Flow capacity of one unit of the storage (round_trip), measured at the output of each direction: the "
+     "largest charge into the storage and the largest discharge into the node. Charging at full power draws "
+     "unit_size_flow / sqrt(round_trip_efficiency) from the node, discharging takes as much more from the storage. "
+     "Required for round_trip, above 0. Constant."),
+    ("charge_discharge_method", ("str",), "storage", "combined_limit", "charge_discharge_methods",
+     "[choice] How charging and discharging share the flow capacity (round_trip). combined_limit (default): "
+     "charge + discharge at most the flow capacity; simultaneous_allowed: each up to the flow capacity (charging "
+     "and discharging at once can burn energy through the losses); exclusive_mip: never both in one step (an "
+     "integer variable per step); charge_only; discharge_only."),
+    ("availability_flow", ("float", "1d_map", "2d_map"), "basics", 1.0, None,
+     "[-] e.g. 0.9 means 90%. Share of the flow capacity usable for charging and discharging (round_trip). "
+     "Constant, period, time or period+time."),
+    ("invest_cost_flow", ("float", "1d_map"), "investment", None, None,
+     "[CUR/kW] Overnight investment cost of new flow capacity (round_trip), on top of invest_cost_energy. With "
+     "only one of the two invest costs, energy and flow are invested together; with both, separately. Constant or "
+     "period."),
+    ("fixed_cost_flow", ("float", "1d_map"), "investment", None, None,
+     "[CUR/kW/a] Annual fixed cost of the flow capacity (round_trip). Constant or period."),
+    ("other_operational_cost", ("float", "1d_map", "2d_map"), "basics", None, None,
+     "[CUR/MWh] Variable cost of the flows other_operational_cost_method names (round_trip): charge measured into "
+     "the storage, discharge at the node. Constant, period, time or period+time."),
+    ("other_operational_cost_method", ("str",), "basics", "discharge_only", "other_operational_cost_methods",
+     "[choice] Which flows pay other_operational_cost (round_trip): discharge_only (default), charge_only, "
+     "both_directions or none."),
+    ("inflow", ("float", "1d_map", "3d_map"), "basics", None, None,
+     "[MWh] per time step. Energy flowing into the storage itself in each time step (round_trip; e.g. natural "
+     "inflow to a reservoir; negative is outflow). A storage with positive inflow can spill it (penalty_down), "
+     "one with negative inflow can leave it unserved (penalty_up); a storage without inflow has neither. "
+     "Constant, time or stochastic time."),
+    ("penalty_up", ("float", "1d_map", "2d_map", "3d_map"), "basics", 10000.0, None,
+     "[CUR/MWh] Cost of the storage's negative inflow left unserved (round_trip). Constant, period, time, "
+     "period+time, or stochastic time."),
+    ("penalty_down", ("float", "1d_map", "2d_map", "3d_map"), "basics", 0.0, None,
+     "[CUR/MWh] Cost of spilling the storage's positive inflow (round_trip). Constant, period, time, "
+     "period+time, or stochastic time."),
+    ("is_non_synchronous", ("str",), "network", "no", "yes_no",
+     "[yes/no] Whether the discharge counts as non-synchronous in the non-synchronous limit of the groups of the "
+     "storage's node (round_trip). Default no."),
+)
 _NODE_TYPE_TEXT = (
     "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint "
     "(e.g. fuel imports); 'balance' = energy balance maintained every timestep (default; a storage is linked to a "
@@ -84,7 +143,16 @@ def _v85_new_definitions() -> dict[tuple[str, str], dict]:
                                           "description": _UNIT_SIZE_TEXT},
         ("storage", "number_of_existing_storages"): {"parameter_type_list": ("float", "1d_map"),
                                                      "parameter_group_name": "basics", "description": _COUNT_TEXT},
+        **{("storage", name): {"parameter_type_list": types, "parameter_group_name": group, "description": text,
+                               **({"parameter_value_list_name": vlist} if vlist else {})}
+           for name, types, group, _default, vlist, text in _V85_BUILT_IN},
     }
+
+
+#: ``{storage parameter: default}`` of the v85 definitions that have one.
+V85_NEW_DEFAULTS: dict[str, object] = {"storage_method": V85_DEFAULT_METHOD, "number_of_existing_storages": 0.0,
+                                       **{name: default for name, _t, _g, default, _l, _d in _V85_BUILT_IN
+                                          if default is not None}}
 
 
 def _v85_classes(db) -> None:
@@ -138,12 +206,18 @@ def _v85_definitions(db) -> None:
     """The ``storage_methods`` list and every ``storage`` / ``storage__profile`` definition that is missing: a moved
     one copies its node original (default, list, types, group, description), a new one takes
     :func:`_v85_new_definitions`.  An existing definition keeps its fields.  Idempotent."""
-    if not db.get_item("parameter_value_list", name=V85_METHOD_LIST):
-        db.add_parameter_value_list(name=V85_METHOD_LIST)
     from flextool.update_flextool.db_migration.common import _append_list_members
 
-    _append_list_members(db, V85_METHOD_LIST, V85_METHODS)
-    _ensure_parameter_group(db, "basics", "6fa8c7", 10)
+    for name, members in V85_LISTS.items():
+        if not db.get_item("parameter_value_list", name=name):
+            db.add_parameter_value_list(name=name)
+        _append_list_members(db, name, members)
+    if not db.get_item("parameter_value_list", name="yes_no"):
+        db.add_parameter_value_list(name="yes_no")
+        _append_list_members(db, "yes_no", ("yes", "no"))
+    for group, color, priority in (("basics", "6fa8c7", 10), ("investment", "7fb095", 20), ("storage", "a598c7", 30),
+                                   ("network", "d9a8a0", 50)):
+        _ensure_parameter_group(db, group, color, priority)
     copies = [("node", old, "storage", new) for old, new in V85_MOVED.items()]
     copies.append(("node__profile", "profile_method", "storage__profile", "profile_method"))
     for old_cls, old, cls, new in copies:
@@ -171,10 +245,8 @@ def _v85_definitions(db) -> None:
     for (cls, name), fields in _v85_new_definitions().items():
         if _pdef_or_none(db, cls, name) is None:
             extra = {}
-            if name == "storage_method":
-                extra["default_value"], extra["default_type"] = to_database(V85_METHODS[0])
-            if name == "number_of_existing_storages":
-                extra["default_value"], extra["default_type"] = to_database(0.0)
+            if name in V85_NEW_DEFAULTS:
+                extra["default_value"], extra["default_type"] = to_database(V85_NEW_DEFAULTS[name])
             db.add_parameter_definition(entity_class_name=cls, name=name, **fields, **extra)
 
 
@@ -393,7 +465,7 @@ def _v85_storages(db, *, rerun: bool) -> None:
             db.add_entity_alternative(entity_class_name="storage", entity_byname=byname, alternative_name=alt,
                                       active=active)
         for alt in storage_alts[node]:
-            _add_value(db, "storage", byname, "storage_method", alt, V85_METHODS[0])
+            _add_value(db, "storage", byname, "storage_method", alt, V85_MIGRATED_METHOD)
         for old, new in V85_MOVED.items():
             for alt, pv in sorted(moved[old].get(node, {}).items()):
                 _add_value(db, "storage", byname, new, alt, pv=pv)
