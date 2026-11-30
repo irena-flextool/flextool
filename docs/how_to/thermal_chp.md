@@ -157,7 +157,7 @@ Again, the negative value can be turned positive by arranging it to the right si
 | `node` *water* | `storage_start_end_method`, `storage_state_start` | *fix_start*, 0 |
 | `node` *water* | `inflow` | a time series: in each day 12 h at −2000, then 12 h at −4000 [m³/h] |
 
-**What it does.** The mean demand is 3000 m³/h, the capacity of MED. Without the storage, MED could not cover the 4000 m³/h hours and the water slack would pay 50 CUR/m³. With it, MED runs flat at 3000 m³/h in every hour: the storage fills to 12 000 m³ in the 12 hours of low demand and empties in the 12 hours of high demand, twice. The cost is that of *desal_backpressure*. The case is tight by design (the MED capacity equals the mean demand), so the storage state is unique: see `node_state__dt`.
+**What it does.** The mean demand is 3000 m³/h, the capacity of MED. Without the storage, MED could not cover the 4000 m³/h hours and the water slack would pay 50 CUR/m³. With it, MED runs flat at 3000 m³/h in every hour: the storage fills to 12 000 m³ in the 12 hours of low demand and empties in the 12 hours of high demand, twice. The cost is that of *desal_backpressure*. The case is tight by design (the MED capacity equals the mean demand), so the storage state is unique: see `storage_state__dt`.
 
 **Storage in m³.** A water storage is a storage node in the water's own unit. `existing` is in m³ here, and for a storage `invest_cost` enter the cost per m³ ÷ 1000 (as per kWh for an MWh storage), the same rule as for RO.
 

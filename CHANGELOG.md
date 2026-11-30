@@ -35,9 +35,25 @@ the migration, are below).
   `node_profile_c`, `node_constraint_c` and `node_s_availability` are gone, and `node_c` / `node_p` keep only the
   balance parameters. The storage parameters are documented on the new **Storages** reference page.
 - **Other tools follow the storage class.** The model builder writes a storage of the same name on each storage
-  node; the AI assistant explains storages (their inputs; their results are their node's until the storage result
-  tables come) and reads a storage's units from its node; the value-list repair tool and the W-0491 note find the
-  storage method defaults on `storage`.
+  node; the AI assistant explains storages (their inputs and their `storage_*` results; a node with a storage of
+  its own name shows both) and reads a storage's units from its node; the value-list repair tool and the W-0491
+  note find the storage method defaults on `storage`.
+- **Storage results are in tables of their own, keyed by the storage's name.** The numbers do not change; the
+  tables they are in do (CSV and Excel names in brackets):
+  - `node_state_dt_e` → `storage_state_dt_e` (`storage_state__dt`);
+  - `node_storage_usage_dt_e` → `storage_usage_dt_e` (`storage_usage__dt`);
+  - `node_capacity_ed_p` → `storage_capacity_ed_p` (`storage_capacity__d`), and the cohort and retirement tables
+    → `storage_cohort_capacity_ed_p` / `storage_retirement_ed_p`;
+  - `dual_invest_effective_node_d_e` → `dual_invest_effective_storage_d_e` (`storage_invest_marginal__d`);
+  - the investment, retirement and fixed-cost lines of a storage move from `cost_node_*_d_ec` to the new
+    `cost_storage_annualized_d_ec` / `cost_storage_discounted_d_ec`; the node tables keep the balance slack
+    penalties.
+
+  The node tables keep the node's balance: its flows, self discharge, prices and slacks. In `results.sqlite` the
+  storage results are on a new `storage` class (`state_t`, `capacity`, `retirement`, `invest_marginal`,
+  `cost_annualized`, `cost_discounted`). Result folders written by FlexTool 4.7 keep their old tables, and the 4.8
+  plots do not read them: re-run with 4.8 to get the storage plots (the model is the same, so a re-run gives the
+  same results).
 
 ## Unreleased
 

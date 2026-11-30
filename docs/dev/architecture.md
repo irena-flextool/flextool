@@ -561,6 +561,8 @@ Output formatting:
   out_flows.py                   Unit flow, capacity-factor, VRE, ramp.
   out_group.py / out_flowgroup.py NodeGroup flow, inflow, VRE-share, indicators.
   out_node.py                    Node summary and additional-results outputs.
+  out_storage.py                 storage_* tables (re-keyed from the state node to the
+                                 storage), hiding of built-in storages' internal entities.
   out_costs.py                   Cost summary, CO2, generic outputs.
   out_ancillary.py               Connection, reserve, inertia, slack, dual.
   write_outputs.py               ALL_OUTPUTS list + orchestrator.
