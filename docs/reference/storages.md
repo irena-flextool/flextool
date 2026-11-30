@@ -109,8 +109,9 @@ The investment, retirement and cumulative limits count the energy capacity (MWh)
 of its own. One lifecycle (lifetime, discount rate, lead time, age) covers the whole storage;
 `life_extension_years` needs energy and flow invested together.
 
-**Groups.** The storage counts in its node's groups through its node: non-synchronous limits (with
-`is_non_synchronous`), capacity margin, CO2, reserves. `group__storage` puts it in investment limits. A built-in
+**Groups.** The storage counts in the non-synchronous limits of its node's groups (with `is_non_synchronous`).
+It provides no reserves and has no capacity-margin term of its own yet (a later release). `group__storage` puts
+it in investment limits. A built-in
 storage whose node is in a group with `include_stochastics`, `new_stepduration` or a `decomposition_method` is not
 available yet (an error): use *node_is_the_storage* with a connection for it.
 
