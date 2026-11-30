@@ -88,8 +88,12 @@ def _v85_new_definitions() -> dict[tuple[str, str], dict]:
 
 
 def _v85_classes(db) -> None:
+    """The v85 classes a database lacks; a link class only where the classes it links exist (a database without
+    ``profile`` or ``group`` gets no ``storage__profile`` / ``group__storage``)."""
     for name, dims, description, icon, by_default in V85_CLASSES:
-        if not db.get_item("entity_class", name=name):
+        if db.get_item("entity_class", name=name):
+            continue
+        if all(dim == "storage" or db.get_item("entity_class", name=dim) for dim in dims):
             db.add_entity_class(name=name, dimension_name_list=dims, description=description, display_icon=icon,
                                 active_by_default=by_default)
 
@@ -102,10 +106,13 @@ def _moved_text(text: str | None) -> str | None:
     return text
 
 
-def _shipped_definition(cls: str, name: str) -> dict | None:
+def _shipped_definition(db, cls: str, name: str) -> dict | None:
     """The fields of definition *cls*.*name* in the shipped schema (``schemas/spinedb_schema.json``), for a database
-    at 85 that lacks it; ``None`` when the schema has no such definition."""
+    at 85 that lacks it; ``None`` when the schema has no such definition.  Its parameter group and value list are
+    added to *db* where missing, as the schema has them (a database built without them, such as a minimal test
+    database, never had the node original either)."""
     from flextool._resources import package_data_path
+    from flextool.update_flextool.db_migration.common import _append_list_members
 
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
     for row in schema["parameter_definitions"]:
@@ -114,8 +121,12 @@ def _shipped_definition(cls: str, name: str) -> dict | None:
                       "parameter_type_list": tuple(t[2] if t[2] != "map" else f"{t[3]}d_map"
                                                    for t in schema["parameter_types"] if t[0] == cls and t[1] == name)}
             if row[5]:
+                _ensure_parameter_group(db, *next(g for g in schema["parameter_groups"] if g[0] == row[5]))
                 fields["parameter_group_name"] = row[5]
             if row[3]:
+                if not db.get_item("parameter_value_list", name=row[3]):
+                    db.add_parameter_value_list(name=row[3])
+                _append_list_members(db, row[3], [m for lst, m in schema["parameter_value_lists"] if lst == row[3]])
                 fields["parameter_value_list_name"] = row[3]
             if row[2] is not None:
                 fields["default_value"], fields["default_type"] = to_database(row[2])
@@ -136,12 +147,12 @@ def _v85_definitions(db) -> None:
     copies = [("node", old, "storage", new) for old, new in V85_MOVED.items()]
     copies.append(("node__profile", "profile_method", "storage__profile", "profile_method"))
     for old_cls, old, cls, new in copies:
-        if _pdef_or_none(db, cls, new) is not None:
+        if _pdef_or_none(db, cls, new) is not None or not db.get_item("entity_class", name=cls):
             continue
         src = _pdef_or_none(db, old_cls, old)
         if src is None:
             # A database at 85 (the head refresh): the shipped definition.
-            shipped = _shipped_definition(cls, new)
+            shipped = _shipped_definition(db, cls, new)
             if shipped is not None:
                 db.add_parameter_definition(entity_class_name=cls, name=new, **shipped)
             continue
@@ -343,11 +354,14 @@ def _add_value(db, cls: str, byname: tuple, name: str, alternative: str, parsed=
                            alternative_name=alternative, value=val, type=typ)
 
 
-def _v85_storages(db) -> None:
+def _v85_storages(db, *, rerun: bool) -> None:
     """Part 2 of v85: the storages, their values and profiles (see the module docstring).  Without the node
-    definition ``storage_binding_method`` (a rerun) nothing is done.  No commit."""
+    definition ``storage_binding_method`` nothing is done: on a *rerun* (the ``storage`` class was there before the
+    step) that is recorded as already applied; a database that never had the definition (a minimal one) has no
+    storage data to move.  No commit."""
     if _pdef_or_none(db, "node", "storage_binding_method") is None:
-        _already_applied(85, "node storage parameters already moved to storage")
+        if rerun:
+            _already_applied(85, "node storage parameters already moved to storage")
         return
     types = _by_alt(db, "node", "node_type")
     tdef = _pdef_or_none(db, "node", "node_type")
@@ -482,8 +496,9 @@ def _migrate_v85_schema_batch(db) -> None:
     idempotent: the classes and definitions, the storages with their values and profiles, the node cleanup."""
     if not db.get_item("entity_class", name="node"):
         return
+    rerun = bool(db.get_item("entity_class", name="storage"))
     _v85_classes(db)
     _v85_definitions(db)
-    _v85_storages(db)
+    _v85_storages(db, rerun=rerun)
     _v85_node_cleanup(db)
     _commit_step(db, "v85: storages get their own class (storage, storage__node, storage__profile, group__storage)")
