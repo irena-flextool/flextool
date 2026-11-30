@@ -61,6 +61,15 @@ def json_to_db(json_path: Path, db_path: Path) -> str:
     return url
 
 
+def names_before_v85() -> dict[tuple[str, str], tuple[str, str]]:
+    """``{(class, name) at data version 85: (class, name) before it}`` of the definitions the v85 step moved from
+    ``node`` / ``node__profile`` to ``storage`` / ``storage__profile`` (renamed or not)."""
+    from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
+
+    return {(new_cls, new): (old_cls, old) for version, old_cls, old, new_cls, new in _DEFINITION_RENAMES
+            if version == 85}
+
+
 def as_node_storage_data(data: dict) -> dict:
     """The fixture data *data* (data version 85, the JSON import form) in the vocabulary before data version 85, for
     the tests of earlier migration steps that stamp a fixture with an older version: each ``node_is_the_storage``
@@ -71,11 +80,8 @@ def as_node_storage_data(data: dict) -> dict:
     (the size in the count form).  A new dict; *data* is not changed."""
     import copy
 
-    from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
-
     data = copy.deepcopy(data)
-    old_name = {(new_cls, new): (old_cls, old) for version, old_cls, old, new_cls, new in _DEFINITION_RENAMES
-                if version == 85}
+    old_name = names_before_v85()
     gone = {"storage", "storage__node", "storage__profile", "group__storage"}
     node_of = {e[1][0]: e[1][1] for e in data["entities"] if e[0] == "storage__node"}
 

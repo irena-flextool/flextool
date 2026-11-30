@@ -35,6 +35,8 @@ TEST_DIR = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = TEST_DIR / "fixtures"
 
 _CLASSES = ("unit", "connection", "node")
+#: The invest classes at the current version: data version 85 moved the node's lead-time definitions to storage.
+_CURRENT_CLASSES = ("unit", "connection", "storage")
 _METHODS = ("immediate", "closest_seam", "previous_seam", "next_seam")
 
 
@@ -78,7 +80,7 @@ def test_lead_time_definition_present(tmp_path: Path) -> None:
     invest entity class."""
     db = _migrated_db(tmp_path)
     try:
-        for cls in _CLASSES:
+        for cls in _CURRENT_CLASSES:
             pdef = db.get_parameter_definition_item(
                 entity_class_name=cls, name="construction_lead_time",
             )
@@ -98,7 +100,7 @@ def test_method_definition_present(tmp_path: Path) -> None:
     ``investment`` on every invest entity class."""
     db = _migrated_db(tmp_path)
     try:
-        for cls in _CLASSES:
+        for cls in _CURRENT_CLASSES:
             pdef = db.get_parameter_definition_item(
                 entity_class_name=cls, name="construction_lead_time_method",
             )
@@ -137,7 +139,7 @@ def test_lead_time_parameter_types_ranked(tmp_path: Path) -> None:
     map row on re-import."""
     db = _migrated_db(tmp_path)
     try:
-        for cls in _CLASSES:
+        for cls in _CURRENT_CLASSES:
             types = {
                 (t["type"], t["rank"])
                 for t in db.get_parameter_type_items()

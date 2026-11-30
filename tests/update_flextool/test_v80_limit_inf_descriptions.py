@@ -34,7 +34,7 @@ from spinedb_api.exception import NothingToCommit
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v57_v69, v79, v80, v83
 from flextool.update_flextool.db_migration import migrate_database
-from tests.db_utils import json_to_db
+from tests.db_utils import json_to_db, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 
@@ -70,14 +70,17 @@ def _values(db) -> dict:
 
 
 def _shipped() -> tuple[dict, dict[str, list[str]]]:
-    """``({(class, name): description}, lists)`` of the shipped schema; a description v83 replaced is its old text."""
+    """``({(class, name): description}, lists)`` of the shipped schema; a description v83 replaced is its old text; a
+    definition v85 moved to ``storage`` is under its node name (:func:`tests.db_utils.names_before_v85`)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     lists: dict[str, list[str]] = {}
     for name, value in schema["parameter_value_lists"]:
         lists.setdefault(name, []).append(value)
     v83_back = {key: old for key, (old, _new) in v83._v83_superseded_texts().items()}
-    return {(r[0], r[1]): v83_back.get((r[0], r[1]), r[4]) for r in schema["parameter_definitions"]}, lists
+    before_v85 = names_before_v85()
+    keys = [(before_v85.get((r[0], r[1]), (r[0], r[1])), r[4]) for r in schema["parameter_definitions"]]
+    return {key: v83_back.get(key, text) for key, text in keys}, lists
 
 
 @pytest.fixture(scope="module")

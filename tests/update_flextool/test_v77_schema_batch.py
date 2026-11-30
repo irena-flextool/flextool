@@ -246,14 +246,16 @@ def test_construction_lead_time_marker_written(migrated) -> None:
 
 _OLD_EXISTING = ("[MW] Capacity that already exists. With virtual_unitsize, the number of units is existing / "
                  "virtual_unitsize. Constant or period.")
-_OLD_NODE_UNITSIZE = ("[MWh] Size of a single storage unit - used for integer investments (lumped investments). If "
-                      "not given, assumed from the existing storage capacity.")
+#: The unit's virtual_unitsize text (FlexTool 4.0 - 4.1); a node has no virtual_unitsize since data version 85 (its
+#: storage's unit_size_energy has the v85 text).
+_OLD_UNIT_UNITSIZE = ("[MW] Size of a single unit - used for integer investments (lumped investments), minimum loads "
+                      "and start-up costs. If not given, assumed from the existing unit capacity.")
 _NEW_EXISTING = ("[MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is "
                  "the number of units (capacity = existing × virtual_unitsize). Otherwise existing is the existing "
                  "capacity of a single unit (typically in MW). Constant or period.")
-_NEW_NODE_UNITSIZE = ("[MWh] Size of one unit. With it, existing is the number of units. Investments and retirements "
-                      "are continuous; their limits are in MWh. No value: the existing capacity, or 1000 MWh without "
-                      "it.")
+_NEW_UNIT_UNITSIZE = ("[MW] Size of one unit. With it, existing is the number of units. Binary startups commit whole "
+                      "units of this size. Investments and retirements are continuous; their limits are in MW. No "
+                      "value: the existing capacity, or 1000 MW without it.")
 _CUSTOM = "[MW] My own note on connection capacity."
 
 
@@ -275,13 +277,13 @@ def test_current_version_database_gets_unit_count_texts(tmp_path: Path) -> None:
     url = json_to_db(FIXTURES / "stoch_two_period.json", tmp_path / "current.sqlite")
     with DatabaseMapping(url) as db:
         _set_description(db, "unit", "existing", _OLD_EXISTING)
-        _set_description(db, "node", "virtual_unitsize", _OLD_NODE_UNITSIZE)
+        _set_description(db, "unit", "virtual_unitsize", _OLD_UNIT_UNITSIZE)
         _set_description(db, "connection", "existing", _CUSTOM)
         db.commit_session("superseded and custom descriptions")
     migrate_database(url)
     first, commits_first = _descriptions(url)
     assert first[("unit", "existing")] == _NEW_EXISTING
-    assert first[("node", "virtual_unitsize")] == _NEW_NODE_UNITSIZE
+    assert first[("unit", "virtual_unitsize")] == _NEW_UNIT_UNITSIZE
     assert first[("connection", "existing")] == _CUSTOM
     migrate_database(url)
     second, commits_second = _descriptions(url)

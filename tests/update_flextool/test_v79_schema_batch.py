@@ -60,6 +60,7 @@ from flextool.update_flextool import db_migration as m
 from flextool.update_flextool.db_migration import common, v57_v69, v78, v79 as dm_v79, v80, v81, v82, v83
 from flextool.update_flextool.db_migration import migrate_database
 
+from tests.db_utils import names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 
@@ -144,7 +145,8 @@ def _shipped() -> dict:
     piecewise_linear sentences of v80 part 4 are taken off (its new definition is left in: no v79 test reads it).
     What v81 changed is undone where a v79 test reads it: ``lifetime_technical`` is ``lifetime`` with its v79 text,
     and the ``discount_rate`` and ``node.unit_of_measure`` texts are the v79 ones.  What v83 replaced is its old
-    text."""
+    text.  A definition v85 moved to ``storage`` is read under its node name (:func:`tests.db_utils.names_before_v85`;
+    its text is unchanged)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     v83_back = {key: old for key, (old, _new) in v83._v83_superseded_texts().items()}
@@ -160,8 +162,9 @@ def _shipped() -> dict:
                  ("group", "print_dispatch"): (v78._V78_UNIT_PREFIXES[("group", "print_dispatch")] + " "
                                                + v57_v69._V58_GROUP_OUTPUT_FLAG_DESCRIPTIONS["print_dispatch"])}
     out = {}
+    before_v85 = names_before_v85()
     for r in schema["parameter_definitions"]:
-        key = (r[0], r[1])
+        key = before_v85.get((r[0], r[1]), (r[0], r[1]))
         text, suffix = v83_back.get(key, r[4]), later.get(key)
         key = old_names.get(key, key)
         if key in v81_back:
@@ -174,6 +177,15 @@ def _shipped() -> dict:
             text = text[:-len(suffix)]
         out[key] = text
     return out
+
+
+def _as_v85_writes(key: tuple[str, str], text: str) -> str:
+    """*text* of the definition *key* (its name before v85) as the v85 step writes it when it moves the definition to
+    ``storage`` (``v85._moved_text``: "the node's storage capacity" is "the storage capacity"); other texts as they
+    are.  The shipped text of a moved definition is the moved one."""
+    from flextool.update_flextool.db_migration.v85 import _moved_text
+
+    return _moved_text(text) if key in set(names_before_v85().values()) else text
 
 
 def _set(db, cls: str, name: str, param: str, value, alt: str) -> None:
@@ -342,7 +354,7 @@ def test_rewrites_the_solve_step_series_descriptions(plain) -> None:
         assert shipped[k].startswith("[-] ") and "above 1" in shipped[k]
     assert len(COEFF_CHANGED) == 15
     for k in COEFF_CHANGED:
-        assert plain["after"][k][2] == shipped[k]
+        assert _as_v85_writes(k, plain["after"][k][2]) == shipped[k]
         assert shipped[k].startswith("[unit of the constraint per ")
         assert "] A map of coefficients (Index: constraint name, value: coefficient). Puts " in shipped[k]
     assert plain["after"][DURATION][2] == shipped[DURATION] and "the the" not in shipped[DURATION]
