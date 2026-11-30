@@ -198,17 +198,19 @@ def _apply(value, fn):
 
 
 def investment_tie(given: Mapping[str, Any]) -> tuple[bool, str]:
-    """``(tied, why)``: whether a built-in storage invests and retires its energy and flow capacity together (D24),
-    from the parameters *given* (explicit values): together with at most one of ``invest_cost_energy`` /
-    ``invest_cost_flow``, separately with both."""
+    """``(tied, why)``: whether a built-in storage invests and retires its energy and flow capacity together, from
+    the parameters *given* (explicit values; D48, for ``round_trip`` the same as D24): an energy part without
+    ``invest_cost_energy`` ties every part (one plant, priced by the flow costs); with it, the flow part is invested
+    on its own only with its own ``invest_cost_flow``.  Fixed costs do not decide: each part pays its own on its
+    own capacity.  Retirement follows the tie (D21)."""
     energy, flow = given.get("invest_cost_energy") is not None, given.get("invest_cost_flow") is not None
     if energy and flow:
-        return False, "both invest costs given"
+        return False, "invest_cost_energy and invest_cost_flow: each part on its own"
     if energy:
-        return True, "only invest_cost_energy given"
+        return True, "no invest_cost_flow: the flow follows the energy"
     if flow:
-        return True, "only invest_cost_flow given"
-    return True, "no invest cost given"
+        return True, "no invest_cost_energy: one plant, priced by invest_cost_flow"
+    return True, "no invest cost: one plant"
 
 
 def _flow_invest_method(method: str | None) -> str | None:

@@ -199,7 +199,7 @@ efficiency √`round_trip_efficiency`, `virtual_unitsize` `unit_size_flow` (meas
 D46), `transfer_method` from `charge_discharge_method`, the `*_flow`
 costs, the lifecycle and an `invest_method` without limits.  Three more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
-and flow when they are invested together, D24), `storage__combined_limit` (`storage_combined_limit`:
+and flow when they are invested together, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
 `combinedFlowLimit` in `core/_flows.py`) and `connection__cost_sink` (`connection_cost_sink`: the arcs
 `apply_varcost_params` keeps for `other_operational_cost_method`).  The one-sided slack reaches
 `_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `validate_built_in_storage_groups` refuses a

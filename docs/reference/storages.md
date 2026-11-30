@@ -42,11 +42,23 @@ storage. A user node, unit or connection may not have one of these names.
 **Sizes.** A *round_trip* storage has two sizes, both required:
 
 - `unit_size_energy` - [MWh] energy capacity of one unit.
-- `unit_size_flow` - [MW] flow capacity of one unit, measured at the output of each direction (as a connection is
-  measured at its receiving end): the largest charge into the storage and the largest discharge into the node.
-  Charging at full power draws `unit_size_flow` / √`round_trip_efficiency` from the node, and discharging at full
+- `unit_size_flow` - [MW] flow capacity of one unit, measured after the efficiency, at the output of each
+  direction (as a unit is measured at its output and a connection at its receiving end): the largest charge into
+  the storage and the largest discharge into the node, in the storage's unit of measure. The losses come on top:
+  charging at full power draws `unit_size_flow` / √`round_trip_efficiency` from the node, and discharging at full
   power takes as much more from the storage. A time-varying `round_trip_efficiency` changes only these draws, not
   the flow capacity.
+
+For example, a battery with `unit_size_energy` 400 MWh, `unit_size_flow` 100 MW and `round_trip_efficiency`
+0.9025 (0.95 each way):
+
+- discharging at full power, 100 MW reaches the node and 100 / 0.95 ≈ 105.3 MW leaves the storage, so a full
+  battery is empty after 400 / 105.3 ≈ 3.8 hours, not 4;
+- charging at full power puts 100 MW into the storage and draws ≈ 105.3 MW from the node, so an empty battery is
+  full after 4 hours.
+
+The time a full storage lasts at full power is `unit_size_energy` × √`round_trip_efficiency` / `unit_size_flow`.
+With a `round_trip_efficiency` that varies in time, the 100 MW stays and only the 105.3 MW drawn changes with it.
 
 `number_of_existing_storages` counts units of both sizes.
 
@@ -83,12 +95,18 @@ storage. A user node, unit or connection may not have one of these names.
 
 `node_is_the_storage` takes none of these parameters (an error names them).
 
-**Investment and retirement.** Energy and flow capacity are invested and retired together (one decision, in the
-ratio of the unit sizes) when at most one of `invest_cost_energy` and `invest_cost_flow` is given. With both
-invest costs they are invested separately (e.g. a flow
-battery whose tanks and stacks are sized on their own), and the model may then retire each on its own. Note W-0314
-says which applies. The investment, retirement and cumulative limits count the energy capacity (MWh); the flow
-capacity has no limits of its own. One lifecycle (lifetime, discount rate, lead time, age) covers the whole storage;
+**Investment and retirement.** The energy part is priced by `invest_cost_energy` and `fixed_cost_energy`, the flow
+part by `invest_cost_flow` and `fixed_cost_flow`. The invest costs decide whether the parts are invested together:
+
+- without `invest_cost_energy`, the storage is one plant: energy and flow are invested and retired together (one
+  decision, in the ratio of the unit sizes), priced by the flow costs (and `fixed_cost_energy` if given);
+- with `invest_cost_energy` and without `invest_cost_flow`, the flow follows the energy in the same way;
+- with both invest costs, each part is invested on its own (e.g. a flow battery whose tanks and stacks are sized
+  on their own), and the model may then retire each on its own.
+
+Fixed costs do not decide: each part pays its own fixed cost on its own capacity. Note W-0314 says which applies.
+The investment, retirement and cumulative limits count the energy capacity (MWh); the flow capacity has no limits
+of its own. One lifecycle (lifetime, discount rate, lead time, age) covers the whole storage;
 `life_extension_years` needs energy and flow invested together.
 
 **Groups.** The storage counts in its node's groups through its node: non-synchronous limits (with

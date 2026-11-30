@@ -211,6 +211,10 @@ def test_r2_simultaneous_charge_and_discharge(tmp_path_factory, method) -> None:
 # 40 / 0.9 = 44.44 MWh and charge it in 4 h, so 11.11 MW into the storage, above the 10 MW discharge.
 #   E 100, F 100, both invest costs: separate, E 44.44, F 11.11.
 #   E 100, F 100, only invest_cost_energy: tied, count max(0.4444, 0.1111) = 0.4444: E 44.44, F 44.44.
+#   E 100, F 100, only invest_cost_flow: tied (D48: an energy part without invest cost ties every part; the plant
+#   is priced by the flow cost): E 44.44, F 44.44.
+#   E 100, F 100, no invest cost, fixed costs on both parts: tied (fixed costs do not decide the tie): E 44.44,
+#   F 44.44.
 
 R3_BASE = dict(steps=8, inflow=[0.0] * 4 + [-10.0] * 4, cheap_avail=[1.0] * 4 + [0.0] * 4, peak=False, invest=True)
 R3_CASES = {
@@ -218,6 +222,10 @@ R3_CASES = {
                  400.0 / 9.0, 100.0 / 9.0),
     "tied_one_cost": (dict(unit_size_energy=100.0, unit_size_flow=100.0, invest_cost_energy=1.0),
                       400.0 / 9.0, 400.0 / 9.0),
+    "tied_flow_cost": (dict(unit_size_energy=100.0, unit_size_flow=100.0, invest_cost_flow=1.0),
+                       400.0 / 9.0, 400.0 / 9.0),
+    "tied_fixed_costs": (dict(unit_size_energy=100.0, unit_size_flow=100.0, fixed_cost_energy=1.0,
+                              fixed_cost_flow=1.0), 400.0 / 9.0, 400.0 / 9.0),
 }
 
 
@@ -239,14 +247,17 @@ def test_r3_investment_ties(tmp_path_factory, case) -> None:
 
 
 def test_r3_the_tie_is_reported() -> None:
-    """The validator note says which tie rule applies (D24)."""
+    """The validator note says which tie rule applies (D48): an energy part without invest cost ties every part;
+    with one, the flow is separate only with its own invest cost.  Fixed costs do not decide."""
     from flextool.engine.input._storage_view import investment_tie
 
-    assert investment_tie({"invest_cost_energy": 1.0}) == (True, "only invest_cost_energy given")
-    assert investment_tie({"invest_cost_flow": 1.0}) == (True, "only invest_cost_flow given")
-    assert investment_tie({}) == (True, "no invest cost given")
+    assert investment_tie({"invest_cost_energy": 1.0}) == (True, "no invest_cost_flow: the flow follows the energy")
+    assert investment_tie({"invest_cost_flow": 1.0}) == (
+        True, "no invest_cost_energy: one plant, priced by invest_cost_flow")
+    assert investment_tie({}) == (True, "no invest cost: one plant")
+    assert investment_tie({"fixed_cost_energy": 1.0, "fixed_cost_flow": 1.0}) == (True, "no invest cost: one plant")
     assert investment_tie({"invest_cost_energy": 1.0, "invest_cost_flow": 2.0}) == (
-        False, "both invest costs given")
+        False, "invest_cost_energy and invest_cost_flow: each part on its own")
 
 
 # ── R4: retirement ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -254,10 +265,12 @@ def test_r3_the_tie_is_reported() -> None:
 # R3's load; one existing unit E 100, F 100, retire_no_limit, fixed costs on both parts.  It needs E 44.44 and
 # F 11.11:
 #   both invest costs (separate): retire E 55.56 and F 88.89 independently;
-#   only invest_cost_energy (tied): retire 0.5556 of the unit, E 44.44 and F 44.44 stay.
+#   only invest_cost_energy (tied): retire 0.5556 of the unit, E 44.44 and F 44.44 stay;
+#   only invest_cost_flow (tied, D48): the same (D21: one retirement for a tied plant).
 
 R4_CASES = {"separate": (dict(invest_cost_energy=1.0, invest_cost_flow=1.0), 500.0 / 9.0, 800.0 / 9.0),
-            "tied": (dict(invest_cost_energy=1.0), 500.0 / 9.0, 500.0 / 9.0)}
+            "tied": (dict(invest_cost_energy=1.0), 500.0 / 9.0, 500.0 / 9.0),
+            "tied_flow_cost": (dict(invest_cost_flow=1.0), 500.0 / 9.0, 500.0 / 9.0)}
 
 
 @pytest.mark.solver
@@ -270,6 +283,43 @@ def test_r4_retirement(tmp_path_factory, case) -> None:
                             lifetime_technical=20.0, **params), f"r4_{case}")
     assert _capacity(step, "v_divest_n", "n", "S|state", 100.0) == pytest.approx(energy, rel=1e-6)
     assert _capacity(step, "v_divest_p", "p", "S|flow", 100.0) == pytest.approx(flow, rel=1e-6)
+
+
+# ── R7: the sizing example of the Storages reference (D46) ──────────────────────────────────────────────────────
+#
+# E 400 MWh, F 100 MW, round_trip_efficiency 0.9025 (eta 0.95).  F is measured at the output of each direction.
+#   Discharge: full at the start, elec -200 per step, peak 200 MW.  100 MW reaches elec and 100 / 0.95 = 105.263 MWh
+#   leaves the storage per step; after three steps 400 - 315.789 = 84.211 MWh are left, giving 80 at elec in t4
+#   (empty after 400 / 105.263 = 3.8 h).  Peak [100, 100, 100, 120, 200].
+#   Charge: empty at the start, cheap only in t1-t4, elec [0] * 4 + [-95] * 4.  The storage charges 100 per step
+#   (drawing 105.263 from elec: cheap 105.263) and is full after 4 h; t5-t8 it gives 95 at elec, drawing 100.
+
+DOC_ETA = 0.95
+DOC_SIZES = dict(unit_size_energy=400.0, unit_size_flow=100.0, number_of_existing_storages=1.0,
+                 round_trip_efficiency=DOC_ETA * DOC_ETA)
+
+
+@pytest.mark.solver
+def test_r7_docs_example_discharge(tmp_path_factory) -> None:
+    step = _run(tmp_path_factory, _base(5, [-200.0] * 5),
+                _round_trip(storage_state_start=1.0, **DOC_SIZES), "r7_discharge")
+    flows = _flows(step)
+    assert flows[("S|flow", "S|state", "elec")][:5] == pytest.approx([100.0, 100.0, 100.0, 80.0, 0.0], abs=1e-6)
+    assert flows[("peak", "peak", "elec")][:5] == pytest.approx([100.0, 100.0, 100.0, 120.0, 200.0], abs=1e-6)
+    size = float(utf8(step.flex_data.p_state_unitsize.frame).filter(pl.col("n") == "S|state")["value"][0])
+    assert [v * size for v in _value(step, "v_state", n="S|state")[:4]] == pytest.approx(
+        [400.0 - 100.0 / DOC_ETA, 400.0 - 200.0 / DOC_ETA, 400.0 - 300.0 / DOC_ETA, 0.0], abs=1e-4)
+
+
+@pytest.mark.solver
+def test_r7_docs_example_charge(tmp_path_factory) -> None:
+    step = _run(tmp_path_factory, _base(8, [0.0] * 4 + [-95.0] * 4, cheap_avail=[1.0] * 4 + [0.0] * 4),
+                _round_trip(**DOC_SIZES), "r7_charge")
+    flows = _flows(step)
+    assert flows[("S|flow", "elec", "S|state")][:8] == pytest.approx([100.0] * 4 + [0.0] * 4, abs=1e-6)
+    assert flows[("cheap", "cheap", "elec")][:4] == pytest.approx([100.0 / DOC_ETA] * 4, abs=1e-6)
+    assert flows[("S|flow", "S|state", "elec")][4:8] == pytest.approx([95.0] * 4, abs=1e-6)
+    assert flows.get(("peak", "peak", "elec"), [0.0] * 8)[:8] == pytest.approx([0.0] * 8, abs=1e-6)
 
 
 # ── R5: inflow and the one-sided slack ───────────────────────────────────────────────────────────────────────────

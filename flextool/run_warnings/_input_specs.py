@@ -374,12 +374,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0314", "storage energy and flow capacity: {how}",
        "How a built-in storage invests", _NODES,
        "A built-in storage (`round_trip`) that may invest or retire has an energy capacity and a flow capacity. "
-       "They are invested and retired together (one decision, in the ratio of the unit sizes) when `duration` "
-       "is given, or when at most one of `invest_cost_energy` and `invest_cost_flow` is given. With both costs "
-       "and no `duration` they are invested separately, and each can be retired on its own. The investment and "
-       "retirement limits count the energy capacity (MWh).\n\n"
-       "**How to fix:** nothing if that is what you want; otherwise give or remove `duration` or one of the "
-       "invest costs.", severity=NOTE),
+       "Without `invest_cost_energy` they are one plant, invested and retired together in the ratio of the unit "
+       "sizes and priced by the flow costs. With `invest_cost_energy`, the flow capacity is invested on its own "
+       "only when it has its own `invest_cost_flow`; without it, it follows the energy. Parts invested on their own "
+       "are also retired on their own. Fixed costs do not decide: each part pays its own on its own capacity. "
+       "The investment and retirement limits count the energy capacity (MWh).\n\n"
+       "**How to fix:** nothing if that is what you want; otherwise give or remove one of the invest costs.",
+       severity=NOTE),
     _w("W-0315", "storage pays other_operational_cost on a flow it does not have",
        "Operational cost on a missing direction", _NODES,
        "A built-in storage has `other_operational_cost`, but `other_operational_cost_method` puts it only on a "

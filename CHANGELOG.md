@@ -77,14 +77,17 @@ the migration, are below).
 
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
-  `unit_size_energy` and `unit_size_flow`; the flow size is measured at the output of each direction (charge into the
-  storage, discharge into the node), so a time-varying efficiency changes only the draw. New storage parameters:
+  `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
+  direction (charge into the storage, discharge into the node), so a time-varying efficiency changes only the draw.
+  A 400 MWh battery with `unit_size_flow` 100 and `round_trip_efficiency` 0.9025 delivers 100 MW to its node while
+  taking ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW. New storage parameters:
   `round_trip_efficiency`, `unit_size_flow`, `charge_discharge_method` (*combined_limit*, the default: charge +
   discharge share the flow capacity; *simultaneous_allowed*; *exclusive_mip*; *charge_only*; *discharge_only*),
   `availability_flow`, `invest_cost_flow`, `fixed_cost_flow`, `other_operational_cost` with
   `other_operational_cost_method` (which directions pay it), `inflow` with `penalty_down` (spill, default 0) and `penalty_up` (default 10000) — a storage
-  has a slack only on the side its inflow needs — and `is_non_synchronous`. Energy and flow are invested and retired
-  together when at most one of the two invest costs is given, separately otherwise (note W-0314 says which). Not yet available for a built-in storage: reserves, flow profiles, flow terms in user
+  has a slack only on the side its inflow needs — and `is_non_synchronous`. Without `invest_cost_energy` energy and flow are one plant,
+  invested and retired together and priced by the flow costs; with it, the flow is invested and retired on its own
+  only when it has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). Not yet available for a built-in storage: reserves, flow profiles, flow terms in user
   constraints, the capacity margin and a node in a group with stochastics, `new_stepduration` or decomposition
   (an error); the storage's charge and discharge flows are in the objective but not yet in their own result table.
   See the Storages reference page.

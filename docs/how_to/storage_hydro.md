@@ -68,6 +68,32 @@ Finally `connection_node_node` is needed between inverter, the battery and the d
 
 ![Add a battery](../img/concept/battery.png)
 
+## How to add a built-in battery (round_trip) and size it
+
+A `storage` with `storage_method` *round_trip* (the default for a new storage) charges and discharges from its node
+by itself: no storage node, unit or connection of your own is needed.
+
+1. Add a `storage` *battery*, link it to its node with `storage__node` (*battery*, *west*) and add it to an
+   alternative in the `Entity Alternative` sheet.
+2. Give its two sizes, both measured after the losses:
+    - `unit_size_energy` - how much energy one battery holds, e.g. 400 [MWh];
+    - `unit_size_flow` - how much power one battery puts into the node when discharging, and into the storage
+      when charging, e.g. 100 [MW]. This is the power after the efficiency, as a unit's capacity is its output.
+3. Give `round_trip_efficiency`, e.g. 0.9025: 0.95 is lost on the way in and 0.95 on the way out.
+4. Give `number_of_existing_storages` (e.g. 1) for a battery that exists, or an `invest_method` and the invest
+   costs for one the model may build.
+
+With these numbers, the battery discharging at full power delivers 100 MW to *west* and takes 100 / 0.95 ≈ 105.3 MW
+from the storage, so a full battery lasts about 3.8 hours (400 / 105.3), not 4. Charging at full power puts 100 MW
+into the storage and draws ≈ 105.3 MW from *west*; an empty battery is full after 4 hours. If you know the
+power the inverter takes from the battery instead, multiply it by √`round_trip_efficiency` to get
+`unit_size_flow`. A `round_trip_efficiency` that varies in time changes only the power drawn (the 105.3 MW), not
+the 100 MW.
+
+For investment, `invest_cost_energy` [CUR/kWh] prices the storage and `invest_cost_flow` [CUR/kW] the power.
+Give only one of them and the model invests in whole batteries (energy and power in the 400:100 ratio); give both
+and it sizes energy and power on their own. See [Storages](../reference/storages.md#built-in-storage-round_trip).
+
 ## How to create a hydro reservoir
 **hydro_reservoir.sq**
 
