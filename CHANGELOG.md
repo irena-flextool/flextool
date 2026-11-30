@@ -68,6 +68,27 @@ the migration, are below).
   nothing for that plot, and name the table that replaces it. Results written by an older FlexTool still have the
   old table and are plotted from it. The plot settings are not changed.
 
+- **New storages default to the built-in `round_trip` method.** A storage without a `storage_method` value is now a
+  `round_trip` storage (see below). Migrated databases are not affected: the migration writes
+  `node_is_the_storage` on every storage it creates. A storage you add yourself and that should be charged by your
+  own units or connections needs `storage_method` `node_is_the_storage`.
+
+### New features
+
+- **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
+  `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
+  `unit_size_energy` and `unit_size_flow`; the flow size is measured at the output of each direction (charge into the
+  storage, discharge into the node), so a time-varying efficiency changes only the draw. New storage parameters:
+  `round_trip_efficiency`, `unit_size_flow`, `charge_discharge_method` (*combined_limit*, the default: charge +
+  discharge share the flow capacity; *simultaneous_allowed*; *exclusive_mip*; *charge_only*; *discharge_only*),
+  `availability_flow`, `invest_cost_flow`, `fixed_cost_flow`, `other_operational_cost` with
+  `other_operational_cost_method` (which directions pay it), `inflow` with `penalty_down` (spill, default 0) and `penalty_up` (default 10000) — a storage
+  has a slack only on the side its inflow needs — and `is_non_synchronous`. Energy and flow are invested and retired
+  together when at most one of the two invest costs is given, separately otherwise (note W-0314 says which). Not yet available for a built-in storage: reserves, flow profiles, flow terms in user
+  constraints, the capacity margin and a node in a group with stochastics, `new_stepduration` or decomposition
+  (an error); the storage's charge and discharge flows are in the objective but not yet in their own result table.
+  See the Storages reference page.
+
 ### Improvements
 
 - **The FlexTool window warns about an input database newer than this FlexTool.** Opening a project or refreshing

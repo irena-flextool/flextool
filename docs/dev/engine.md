@@ -191,6 +191,20 @@ entities of a built-in storage; none for `node_is_the_storage`).  The projection
 `s.storage_state_node` and `s.storage_internal`: the `storage_*` writers re-key their node-keyed calculations to the
 storage through the first (`out_storage.by_storage`), and `out_storage.hide_internal_entities` drops the second
 from every other result table.  The LP reads neither.
+A `round_trip` storage S on node X (`_round_trip` in the view; `input/_storage_projection.py` writes it into the
+reader, `StorageViewMapping` into the input derivation) becomes an internal node `S|state` (node_type storage, S's
+parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` / `regular` / `off` from
+the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for `discharge_only`):
+efficiency √`round_trip_efficiency`, `virtual_unitsize` `unit_size_flow` (measured at the output of each arc,
+D46), `transfer_method` from `charge_discharge_method`, the `*_flow`
+costs, the lifecycle and an `invest_method` without limits.  Three more internal classes reach the model through
+FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
+and flow when they are invested together, D24), `storage__combined_limit` (`storage_combined_limit`:
+`combinedFlowLimit` in `core/_flows.py`) and `connection__cost_sink` (`connection_cost_sink`: the arcs
+`apply_varcost_params` keeps for `other_operational_cost_method`).  The one-sided slack reaches
+`_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `validate_built_in_storage_groups` refuses a
+built-in storage whose node is in a stochastic, `new_stepduration` or decomposition group (role-filtered
+membership is a later feature).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
@@ -377,7 +391,7 @@ grammar; `tests/docs/test_header_grammar.py` checks it):
   callers do (`ROW_HELPERS` in the test: `_coarse_flows.add_cstr` /
   `add_twin` / `add_row_rule_cstr`, `_lead_time.period_limit`,
   `core._ramp._ramp_family`, `_cumulative_invest._group_period_limit_online`,
-  `_online._add_max_input_flow_online`).
+  `_online._add_max_input_flow_online`, `_storage_ties._tie`).
 - **Ratchets** (`tests/docs/test_header_grammar.py`): every `add_cstr` /
   `add_var` in `engine/model/` has a header earlier in its function or sits
   in a row helper whose callers have one; every autoscale
