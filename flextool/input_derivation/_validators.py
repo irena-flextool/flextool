@@ -2236,6 +2236,9 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     * Warning: a ``node__profile`` / ``connection__profile`` link with no authored ``profile_method`` (the
       default is ``none``): the profile is not applied.  An explicit ``none`` is silent.
 
+    A ``node__profile`` link that the storage view projects from ``storage__profile(S, p)`` is named as the user
+    entered it: ``storage__profile (S, p)``.
+
     ``profile_alternatives`` (:func:`value_alternatives` of ``profile.profile`` over the whole database) lets the
     error name the alternatives that hold the profile's value; without it the message says to check the
     scenario's alternatives.  Only the links whose entities are in the scenario are checked.
@@ -2244,6 +2247,8 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                  for pv in db.find_parameter_values(entity_class_name="profile", parameter_definition_name="profile")
                  if pv["type"] is not None}
     present = {cls: _entity_names(db, cls) for cls in ("unit", "connection", "node", "profile")}
+    view = getattr(db, "storage_view", None)
+    storage_of = {node: storage for storage, node in view.node_of.items()} if view is not None else {}
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
         links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=link_class)]
@@ -2258,7 +2263,10 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 continue
             profile = link[-1]
             method = authored.get(link, default)
-            name = f"{link_class} ({', '.join(link)})"
+            shown_class, shown = link_class, link
+            if link_class == "node__profile" and link[0] in storage_of:
+                shown_class, shown = "storage__profile", (storage_of[link[0]], *link[1:])
+            name = f"{shown_class} ({', '.join(shown)})"
             if method in ("upper_limit", "fixed") and profile not in with_data:
                 elsewhere = (profile_alternatives or {}).get(profile)
                 if elsewhere:
@@ -2277,7 +2285,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 errors.append(f"{name}: {where}, so it holds {held} at 0 ({how}). {fix}, set profile_method "
                               "lower_limit or none, or remove the link.")
             elif link not in authored and method == "none" and link_class != "unit__node__profile":
-                run_warnings.warn("W-0306", link, cls=link_class)
+                run_warnings.warn("W-0306", shown, cls=shown_class)
     if errors:
         raise FlexToolConfigError("Profile links without profile data:\n  " + "\n  ".join(errors))
 

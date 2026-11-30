@@ -3,7 +3,7 @@
 ``unit__node__profile.profile_method`` defaults to ``upper_limit`` and a profile without a value is 0, so a link to
 a profile that has no value in the scenario held the flow at 0 without a word (``coal`` with such a link on
 ``coal_plant`` solved to the coal-off objective).  ``validate_profile_links`` (``input_derivation.run``, before the
-parameter read) now stops the run; ``lower_limit`` / ``none`` stay allowed, and a ``node__profile`` /
+parameter read) now stops the run; ``lower_limit`` / ``none`` stay allowed, and a ``storage__profile`` /
 ``connection__profile`` link without a ``profile_method`` (default ``none``: not applied) gets a warning.
 
 Databases: ``tests/fixtures/tests.json`` + one override alternative on ``init, west, coal`` (base objective
@@ -32,14 +32,16 @@ def _db(tmp_path_factory, alt: str, values: list, entities: list) -> tuple[str, 
 
 
 def _validate(url: str, scenario: str) -> None:
-    """The check as ``input_derivation.run`` calls it: the profile alternatives from the whole database."""
+    """The check as ``input_derivation.run`` calls it: on the storage view of the scenario, the profile
+    alternatives from the whole database."""
     from flextool.input_derivation._validators import validate_profile_links, value_alternatives
     from flextool.spinedb_backend import SpineDBBackend
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     with api.DatabaseMapping(url) as whole:
         alternatives = value_alternatives(whole, "profile", "profile")
     with SpineDBBackend(url, scenario) as backend:
-        validate_profile_links(backend._db, alternatives)
+        validate_profile_links(StorageViewMapping(backend._db), alternatives)
 
 
 GHOST = [["profile", "ghost", None], ["unit__node__profile", ["coal_plant", "west", "ghost"], None]]
@@ -86,18 +88,38 @@ def test_lower_limit_without_data_runs_unchanged(tmp_path_factory) -> None:
     assert "W-0306" not in got.codes()
 
 
-def test_node_profile_without_method_warns(tmp_path_factory) -> None:
+#: A storage ``store`` on node ``west`` (data version 85): its entities and values in the override alternative.
+STORE = [["storage", "store", None], ["storage__node", ["store", "west"], None]]
+STORE_VALUES = [["storage", "store", "storage_method", b64("node_is_the_storage", "str")],
+                ["storage", "store", "unit_size_energy", b64(10.0, "float")]]
+
+
+def test_storage_profile_without_method_warns(tmp_path_factory) -> None:
+    """The link is named as entered, ``storage__profile (store, ghost)``, not as the storage view's internal
+    ``node__profile (west, ghost)``."""
     with capture_coded() as got:
-        _validate(*_db(tmp_path_factory, "b104_node", [],
-                       [["profile", "ghost", None], ["node__profile", ["west", "ghost"], None]]))
-    assert got.names("W-0306", cls="node__profile") == ["west, ghost"]
+        _validate(*_db(tmp_path_factory, "b104_node", STORE_VALUES,
+                       [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None]]))
+    assert got.names("W-0306", cls="storage__profile") == ["store, ghost"]
+    assert got.names("W-0306", cls="node__profile") == []
+
+
+def test_storage_profile_upper_limit_without_data_names_the_storage(tmp_path_factory) -> None:
+    url, scen = _db(tmp_path_factory, "b104_store_upper", [
+        *STORE_VALUES, ["storage__profile", ["store", "ghost"], "profile_method", b64("upper_limit", "str")]],
+        [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(url, scen)
+    assert str(err.value).startswith("Profile links without profile data:\n  storage__profile (store, ghost): "
+                                     "profile 'ghost' has no value in any alternative, so it holds the storage "
+                                     "state at 0 (profile_method is upper_limit)."), str(err.value)
 
 
 def test_explicit_none_and_profiles_with_data_are_silent(tmp_path_factory) -> None:
     with capture_coded() as got:
         _validate(*_db(tmp_path_factory, "b104_quiet", [
-            ["node__profile", ["west", "ghost"], "profile_method", b64("none", "str")],
+            *STORE_VALUES, ["storage__profile", ["store", "ghost"], "profile_method", b64("none", "str")],
             ["profile", "ghost", "profile", b64(0.5, "float")]],
-            [["profile", "ghost", None], ["node__profile", ["west", "ghost"], None],
+            [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None],
              ["unit__node__profile", ["coal_plant", "west", "ghost"], None]]))
     assert got.codes() == []
