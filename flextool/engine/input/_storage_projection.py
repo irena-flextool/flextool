@@ -28,7 +28,7 @@ def apply_storage_view(reader) -> None:
     from flextool.engine.input._storage_view import (
         CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_PROFILE_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE,
         GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_TARGET, STORAGE_COMBINED_LIMIT, STORAGE_EXCLUSIVE,
-        STORAGE_INTERNAL_ENTITY, STORAGE_STATE_NODE, STORAGE_TIE,
+        STORAGE_INTERNAL_ENTITY, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE, STORAGE_TIE,
         StorageView,
         build_storage_view,
         to_state_unit,
@@ -121,6 +121,7 @@ def apply_storage_view(reader) -> None:
         node_units={reader._entity_by_id[eid][1]: v for eid, v in explicit(nid, "unit_of_measure").items()
                     if eid in reader._entity_by_id},
         profile_links={el: (targets[eid], profile_methods[eid]) for eid, el in profile_rows.items()},
+        reserve_links=[tuple(el) for _e, _n, el in rows_of(STORAGE_RESERVE_CLASS) if el],
         warn=False)
     reader.storage_view = view
     # The internal entities of the built-in storages (connection or units, with their arcs), with their own values.
@@ -194,6 +195,22 @@ def apply_storage_view(reader) -> None:
                     if eid in state_links]
             if rows:
                 reader._param_rows[(node_profile_id, npdef_id)] = rows
+    # The reserve links, on the internal connection or units (the storage's explicit values; the classes' defaults are
+    # the same).
+    reserve_id = reader._class_name_to_id.get(STORAGE_RESERVE_CLASS)
+    if reserve_id is not None:
+        reserve_rows = {eid: tuple(el) for eid, _n, el in rows_of(STORAGE_RESERVE_CLASS) if el}
+        given = {name: explicit(reserve_id, name) for (cls_key, name) in reader._pdef_by_class_name
+                 if cls_key == reserve_id}
+        for eid, el in reserve_rows.items():
+            for cls, elements, excluded in view.reserve_links.get(el, ()):
+                cid = reader._class_name_to_id.get(cls)
+                if cid is None:
+                    raise KeyError(f"a built-in storage's reserve needs the class {cls}")
+                target = add_entity(cid, elements)
+                for name, rows in given.items():
+                    if eid in rows and name not in excluded:
+                        add_value(cid, name, target, rows[eid])
     # The group memberships, as a class of its own.
     src_id = reader._class_name_to_id.get("group__storage")
     cid = add_class(GROUP_STORAGE_NODE, ["group", "node"])

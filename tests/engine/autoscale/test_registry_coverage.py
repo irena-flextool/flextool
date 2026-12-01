@@ -314,6 +314,9 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "maxOutputSum_negCap_coarse", "conversion_indirect_coarse", "conversion_piecewise_coarse",
     "minInputShare_coarse",
     "profile_flow_upper_limit_coarse", "profile_flow_lower_limit_coarse", "profile_flow_fixed_coarse",
+    # A separate storage's net reserve rows — core/_flows.py f"storage_reserve_net_{ud}" (and their coarse rows).
+    "storage_reserve_net_up", "storage_reserve_net_down", "storage_reserve_net_up_coarse",
+    "storage_reserve_net_down_coarse",
     # Coarse online processes — the same add_cstr with the UC class suffix before "_coarse".
     *(f"{fam}_{kind}_coarse" for fam in ("maxFlow_online", "maxFlow_back_online", "maxOutputSum_online",
                                          "minFlow_minload", "minFlow_output_floor", "maxFlow_online_shutdown",

@@ -316,6 +316,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/core/_flows.py _eq_max_flow
     "combinedFlowLimit": CstrFamily(QuantityType.DIMENSIONLESS),
     "combinedFlowLimit_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storage_reserve_net_up": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storage_reserve_net_up_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storage_reserve_net_down": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storage_reserve_net_down_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     # Direction switch of exact connections, flextool/engine/model/_exact.py.  Explicit: the "maxFlow" prefix
     # would otherwise resolve them silently.
     "maxFlow_exact_forward": CstrFamily(QuantityType.DIMENSIONLESS),

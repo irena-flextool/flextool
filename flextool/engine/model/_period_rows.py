@@ -140,6 +140,8 @@ REVIEWED_STEP_LEVEL = frozenset({
     "storage_state_roll_anchor", "storage_state_roll_anchor_share", "storage_state_roll_close",
     "storage_state_roll_close_share", "storage_state_roll_match", "storage_state_solve_horizon_reference_value",
     "storage_state_start_binding_cyclic_period", "storage_within_solve_path_end", "trade_capacity",
+    "storage_reserve_net_down", "storage_reserve_net_down_coarse", "storage_reserve_net_up",
+    "storage_reserve_net_up_coarse",
 })
 
 

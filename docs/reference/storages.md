@@ -14,7 +14,7 @@ exactly one balance node with `storage__node`, and `storage_method` says how it 
   attached to that node charge and discharge it, and their efficiencies carry the losses. The node keeps its own
   parameters (`inflow`, `penalty_up`, `penalty_down`, `penalty_method`, `unit_of_measure`); a storage's amounts
   are in the node's `unit_of_measure`. Use it for a storage with several inputs or outputs, or with detail the
-  built-in method does not have (start-ups, ramps, separate lifetimes, reserves until a later release).
+  built-in method does not have (start-ups, ramps, separate lifetimes).
   Databases of FlexTool 4.7 and older become *node_is_the_storage* storages.
 
 The storage is active only where it has an `entity_alternative` (the class is off by default). A storage on a node
@@ -132,7 +132,7 @@ of its own. One lifecycle (lifetime, discount rate, lead time, age) covers the w
 `life_extension_years` needs energy and flow invested together.
 
 **Groups.** The storage counts in the non-synchronous limits of its node's groups (with `is_non_synchronous`).
-It provides no reserves yet (a later release). In the capacity margin of its node's groups it counts by its flows,
+It provides reserves at its node with `reserve__upDown__storage__node` (see [Reserves](reserves.md#reserve-provision-by-storages)). In the capacity margin of its node's groups it counts by its flows,
 as a storage node behind a unit or a connection does: its discharge into the node helps cover the demand and its
 charging draw adds to it; its capacity does not count (it can only discharge what it holds). `group__storage` puts
 it in investment limits. Where a group places its nodes in the model's structure, the storage goes with its node:

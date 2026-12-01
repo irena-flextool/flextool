@@ -22,6 +22,7 @@ from flextool.engine.input._storage_view import (
     NODE_PARAMETERS,
     PROFILE_CLASS,
     PROFILE_TARGET,
+    STORAGE_RESERVE_CLASS,
     STORAGE_STATE_NODE,
     StorageView,
     build_storage_view,
@@ -114,6 +115,8 @@ class StorageViewMapping:
             entity_names=user_names,
             node_units={pv["entity_byname"][0]: pv["parsed_value"] for pv in values("node", "unit_of_measure")},
             profile_links={link: (targets[link], profile_methods[link]) for link in profiles},
+            reserve_links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=STORAGE_RESERVE_CLASS)]
+            if db.find_entity_classes(name=STORAGE_RESERVE_CLASS) else [],
             warn=True)
         # The internal entities of the built-in storages, with their own values.
         node_ids = {name: item["id"] for name, item in node_items.items()}
@@ -195,6 +198,18 @@ class StorageViewMapping:
                 self._entities.append(_Item(id=("storage_view", CONNECTION_PROFILE_SINK, sunk), name="__".join(sunk),
                                             entity_class_name=CONNECTION_PROFILE_SINK, entity_byname=sunk,
                                             element_name_list=sunk))
+        # The reserve links, on the internal connection or units (the storage's explicit values; the classes'
+        # defaults are the same).
+        for link, targets_of in view.reserve_links.items():
+            for cls, byname, _excluded in targets_of:
+                self._entities.append(_Item(id=("storage_view", cls, byname), name="__".join(byname),
+                                            entity_class_name=cls, entity_byname=byname, element_name_list=byname))
+        for (cls, name) in [key for key in defs if key[0] == STORAGE_RESERVE_CLASS]:
+            for pv in values(cls, name):
+                for target, byname, excluded in view.reserve_links.get(tuple(pv["entity_byname"]), ()):
+                    if name not in excluded:
+                        self._values.append(self._new_value(defs, target, byname, name, pv["parsed_value"],
+                                                            ("storage_view", target, byname)))
         # The state profile links and the group memberships, as classes of their own.
         for src, dst in (PROFILE_CLASS, ("group__storage", GROUP_STORAGE_NODE)):
             if not db.find_entity_classes(name=src):

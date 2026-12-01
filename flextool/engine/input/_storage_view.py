@@ -109,6 +109,9 @@ PROFILE_TARGETS: tuple[str, ...] = ("state", "charge", "discharge")
 #: arcs of the connection into *node* (a ``round_trip`` storage's charge or discharge profile); a connection profile
 #: without a row acts on every arc (``emit/_arc_unions``, ``params/_projection._profile_method_arc``).
 CONNECTION_PROFILE_SINK = "connection__profile_sink"
+#: The class of a built-in storage's reserves ``(reserve, upDown, storage, node)``: the view writes each link on the
+#: internal connection or units (:attr:`StorageView.reserve_links`).
+STORAGE_RESERVE_CLASS = "reserve__upDown__storage__node"
 #: The engine's class ``(connection)``: a ``connection__node(connection, node)`` ``constraint_flow_coeff`` of the
 #: connection lands only on its arcs into *node* (a ``round_trip`` storage's charge or discharge coefficient); for
 #: another connection it lands on both arcs (``params/_derived/_process_flows.p_flow_constraint_coef_from_source``).
@@ -287,10 +290,14 @@ class StorageView:
     ``node_of``: ``{storage: node}`` of the ``node_is_the_storage`` storages (their state is on that node).
     ``built_in``: ``{storage: its internal parts}`` of the built-in storages.  ``profile_links``: ``{(storage,
     profile): (engine class, its elements, profile_method, sink node or None)}`` of the ``storage__profile`` links
-    of these storages (:meth:`BuiltInStorage.profile_link`)."""
+    of these storages (:meth:`BuiltInStorage.profile_link`).  ``reserve_links``: ``{(reserve, upDown, storage,
+    node): ((engine class, its elements, the parameters it does not take), …)}`` of the
+    ``reserve__upDown__storage__node`` links (:func:`_reserve_links`)."""
     node_of: Mapping[str, str] = field(default_factory=dict)
     built_in: Mapping[str, BuiltInStorage] = field(default_factory=dict)
     profile_links: Mapping[tuple[str, str], tuple[str, tuple[str, ...], str, str | None]] = field(
+        default_factory=dict)
+    reserve_links: Mapping[tuple[str, str, str, str], tuple[tuple[str, tuple[str, ...], frozenset[str]], ...]] = field(
         default_factory=dict)
 
     @property
@@ -632,6 +639,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                        defaults: Mapping[str, Any] | None = None, entity_names: Iterable[str] = (),
                        node_units: Mapping[str, Any] | None = None,
                        profile_links: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+                       reserve_links: Iterable[tuple[str, str, str, str]] = (),
                        warn: bool) -> StorageView:
     """The :class:`StorageView` of the active *storages*, their active ``storage__node`` *links* ``(storage,
     node)``, their resolved ``storage_method`` (*methods*), the resolved ``node_type`` of every node
@@ -641,7 +649,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     (*defaults*), the names of the user's nodes, units and connections (*entity_names*, for the reserved names),
     the explicit ``unit_of_measure`` of the nodes (*node_units*; none: MWh) and the active ``storage__profile``
     links with their resolved ``profile_target`` and ``profile_method`` (*profile_links*: ``{(storage, profile):
-    (target, method)}``).
+    (target, method)}``) and the active ``reserve__upDown__storage__node`` links (*reserve_links*).
 
     Raises :class:`FlexToolConfigError` (all errors in one message) for a storage linked to more than one node, a
     storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, a
@@ -651,6 +659,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's (D56), a ``storage__profile`` link
     whose ``profile_target`` is unknown, is the charge or discharge of a ``node_is_the_storage`` storage or is a
     direction the storage does not have, a charge or discharge coefficient of a direction the storage does not have,
+    a reserve of a ``node_is_the_storage`` storage or at another node than the storage's,
     and a storage value whose shape its ``PARAM_ALLOWED_SHAPES`` entry does not allow (the same message as the node
     and unit checks; a map deeper than period × time of a stochastic-time parameter is left to the reader's
     stochastic-time check).  A storage with no active node is left out with warning W-0313 when *warn* (the input
@@ -764,6 +773,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
             continue
         node_of[storage] = node
     links = _profile_links(profile_links, node_of, built_in, errors)
+    reserves = _reserve_links(reserve_links, node_of, built_in, errors)
     by_node: dict[str, list[str]] = {}
     for storage, node in node_of.items():
         by_node.setdefault(node, []).append(storage)
@@ -792,7 +802,43 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
         for storage in unconverted:
             run_warnings.warn("W-0317", storage)
     return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())),
-                       profile_links=links)
+                       profile_links=links, reserve_links=reserves)
+
+
+def _reserve_links(reserve_links: Iterable[tuple[str, str, str, str]], node_of: Mapping[str, str],
+                   built_in: Mapping[str, BuiltInStorage], errors: list[str]
+                   ) -> dict[tuple[str, str, str, str], tuple[tuple[str, tuple[str, ...], frozenset[str]], ...]]:
+    """Where each ``reserve__upDown__storage__node`` link of the storages in the view goes
+    (:attr:`StorageView.reserve_links`), appending the errors of a link on a ``node_is_the_storage`` storage (its
+    node's units and connections provide its reserves) or at another node than the storage's.
+
+    ``round_trip``: ``reserve__upDown__connection__node`` of its connection at the node, every parameter (the
+    connection's net position: the free capacity towards the node plus the flow it can stop, D22).  ``separate``:
+    ``reserve__upDown__unit__node`` of each of its units at the node (the charging unit's input, the discharging
+    unit's output), ``large_failure_ratio`` only on the discharging unit for upward reserve (the loss of the
+    discharge) and on the charging unit for downward reserve (the loss of the charging draw)."""
+    out: dict[tuple[str, str, str, str], tuple[tuple[str, tuple[str, ...], frozenset[str]], ...]] = {}
+    for link in sorted(set(reserve_links)):
+        reserve, ud, storage, node = link
+        shown = f"{STORAGE_RESERVE_CLASS} ({', '.join(link)})"
+        if storage in node_of:
+            errors.append(f"{shown}: storage {storage} is node_is_the_storage, whose reserves come from the units and "
+                          "connections of its node (give them the reserve).")
+            continue
+        part = built_in.get(storage)
+        if part is None:
+            continue
+        if node != part.node:
+            errors.append(f"{shown}: a storage provides reserve only at its own node, node {part.node}.")
+            continue
+        if part.processes == (flow_connection_name(storage),):
+            out[link] = (("reserve__upDown__connection__node", (reserve, ud, part.processes[0], node), frozenset()),)
+            continue
+        failing = charge_unit_name(storage) if ud == "down" else discharge_unit_name(storage)
+        out[link] = tuple(("reserve__upDown__unit__node", (reserve, ud, unit, node),
+                           frozenset() if unit == failing else frozenset({"large_failure_ratio"}))
+                          for unit in part.processes)
+    return out
 
 
 def _profile_links(profile_links: Mapping[tuple[str, str], tuple[str, str]], node_of: Mapping[str, str],

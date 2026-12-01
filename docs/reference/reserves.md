@@ -74,6 +74,30 @@ A unit with online variables (a `startup_method` other than `no_startup`, or a `
 
 A unit with ramp limits (`ramp_method` `ramp_limit` or `both`) can hold upward reserve only within its upward ramp room of the time step after the change of its flow from the previous step, and downward reserve within its downward ramp room: the flow plus the upward reserve may rise from the previous step's flow by at most `ramp_speed_up × 60 × (average duration of the two steps) × capacity`, and the flow minus the downward reserve may fall by at most the same with `ramp_speed_down` (so a unit ramping down in a step can hold more upward reserve in it). "Consume more" downward reserve at a node the unit consumes from uses the ramp room of that input (an upward input ramp), converted by the efficiency on a unit with one input and one output; upward reserve there (consume less) uses the downward room. In the first step of a solve, and after a gap in the timeline, the reserve alone is limited to one step's room, using the online capacity for a unit with online variables. For units with online variables the reserve uses the ramp room of the unit's online capacity: a unit starting or stopping in a step is limited by its startup / shutdown output there instead (see the how-to on start-ups), not by any extra room from declaring the start or stop itself. The ramp room is per model step; the reserve's activation time is not considered.
 
+## Reserve provision by storages
+
+A built-in storage (`storage_method` *round_trip* or *separate*) provides reserve at its node with
+`reserve__upDown__storage__node` entities (reserve, upDown, storage, node). The node must be the storage's own node
+(`storage__node`), else the run stops with an error. A *node_is_the_storage* storage provides no reserve of its own:
+give the reserve to the units and connections of its node (a `reserve__upDown__storage__node` on it is an error).
+
+- `max_share` - [factor] Largest share of the storage's flow capacity at the node that can be held as this reserve. *round_trip*: of its flow capacity (`unit_size_flow` × number of units). *separate*: of each of its two machines, the discharging capacity and the charging machine's full-load draw at the node, each on its own (stopping 25 MW of charging and adding 15 MW of discharge is 40 MW of upward reserve). Without a value the storage offers no reserve. Constant.
+- `reliability` - [factor] The share of the reservation that is counted to reserves. Constant.
+- `increase_reserve_ratio` - [factor] The reserve requirement grows by this ratio times the storage's flows at the node: its discharge and its charging draw. Constant.
+- `large_failure_ratio` - [factor] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count; for *separate* only that of the failing machine (the discharging machine for upward, the charging machine for downward reserve), so the other machine's reserve counts while the storage charges and discharges at once. Constant.
+- `is_enabled` - [yes/no] As for units. Constant.
+
+A storage's upward reserve is its free discharge capacity plus the charging it can stop, and its downward reserve
+the discharge it can stop plus its free charging capacity. After the reserve is used, charge and discharge stay
+within the storage's flow capacity: with *combined_limit* they keep sharing it, and with *exclusive_mip* the storage
+holds reserve only in the direction it is set to in the step (while it charges, its upward reserve is the charging it
+can stop). A *round_trip* storage provides as a connection to its node does (its net position); a *separate*
+storage as its two machines (the charging machine at its input, the discharging machine at its output).
+`reserve_duration` works as for a storage node: the storage holds the energy for its upward reserve (divided by the
+discharge efficiency) and the room for its downward reserve. For a *round_trip* storage the charging it can stop
+also counts as discharged energy there (as for any connection); for *separate* only the discharging machine draws
+on the stored energy.
+
 ## Reserve transfer by connections
 
 For `reserve__upDown__connection__node` entities:

@@ -190,6 +190,8 @@ def add_constraints(b: "_Build") -> None:
     # (S|charge, X, S|state), the reverse arc its discharging unit's (S|discharge, S|state, X), and both read
     # v_exact_forward[S|charge,d,t]: the storage never charges and discharges in one step.
     #   Ū = p_flow_upper · capacity_max_coeff · availability (structural upper bound, units of unitsize)
+    # A separate storage's rows also carry the reserve that raises each flow (as maxFlow): forward
+    #   + Σ_r v_reserve[S|charge,r,down,X,d,t] · φ (φ = 1/slope),  reverse + Σ_r v_reserve[S|discharge,r,up,X,d,t].
     # An exact connection does not flow both ways at once (docs: the exact method needs a binary variable): in
     # each step it carries flow in one direction only.  maxFlow and maxFlow_online still bound each direction by
     # the built and the online capacity; with investment Ū is a valid big-M (GMPL used v_online_integer and the
@@ -197,10 +199,20 @@ def add_constraints(b: "_Build") -> None:
     # A coarse connection: maxFlow_exact_forward_coarse / maxFlow_exact_reverse_coarse, the rows' mean over each
     # coarse step (_coarse_flows.add_cstr): v_flow ≤ Ū_b · v_exact_forward[p,d,b] with Ū_b the step mean of Ū —
     # the flow and the direction are one value per step.
+    # A separate storage's units hold reserve (D22): the reserve that raises each flow takes its share of the
+    # direction's bound, as in maxFlow — the downward reserve the charging unit holds at its input (consume more,
+    # φ = 1/slope) on the forward row and the upward reserve the discharging unit holds at the node on the reverse
+    # row.  In a charging step the discharging unit then offers no upward reserve, as an exclusive_mip connection
+    # holds reserve only in the direction it is set to.  (Connections hold no unit reserve terms.)
+    storage_reserve = "switch" in arcs.columns
+    fwd_lhs = {"flow": b.v_flow, "switch_neg": -(y * exact_bound(d, fwd))}
+    if storage_reserve:
+        fwd_lhs.update(b.reserve_down_at_source)
     _coarse_flows.add_cstr(b, "maxFlow_exact_forward", over=fwd.join(d.dt.select("d", "t"), how="cross"),
-                           sense="<=", lhs_terms={"flow": b.v_flow, "switch_neg": -(y * exact_bound(d, fwd))},
-                           rhs_terms={"zero": 0.0})
+                           sense="<=", lhs_terms=fwd_lhs, rhs_terms={"zero": 0.0})
     u_rev = exact_bound(d, rev)
+    rev_lhs = {"flow": b.v_flow, "switch": y_rev * u_rev}
+    if storage_reserve and b.reserve_up_to_sink_units is not None:
+        rev_lhs["reserve_up"] = b.reserve_up_to_sink_units
     _coarse_flows.add_cstr(b, "maxFlow_exact_reverse", over=rev.join(d.dt.select("d", "t"), how="cross"),
-                           sense="<=", lhs_terms={"flow": b.v_flow, "switch": y_rev * u_rev},
-                           rhs_terms={"upper": u_rev})
+                           sense="<=", lhs_terms=rev_lhs, rhs_terms={"upper": u_rev})
