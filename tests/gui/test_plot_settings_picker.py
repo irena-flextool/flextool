@@ -140,10 +140,10 @@ class TestPickerBuild:
     ):
         picker, _ = _make_picker(tk_root, tmp_path)
         # All entity-class tabs always appear (even empty nodeGroup/flowGroup/
-        # connection), then the categories (costs, dispatch from the file,
+        # connection/storage), then the categories (costs, dispatch from the file,
         # the rest filled from the bundled default), then scenarios.
         assert _tab_titles(picker) == [
-            "nodeGroup", "flowGroup", "unit", "connection", "node",
+            "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
             *_SAMPLE_CATEGORY_TABS, "scenarios",
         ]
 
@@ -161,7 +161,7 @@ class TestPickerBuild:
         # default; its explicitly empty costs section is kept (and skipped).
         assert picker._data["categories"]["costs"] == {}
         assert _tab_titles(picker) == [
-            "nodeGroup", "flowGroup", "unit", "connection", "node",
+            "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
             *[t for t in _SAMPLE_CATEGORY_TABS if t != "costs"], "scenarios",
         ]
 
@@ -312,7 +312,7 @@ class TestPickerTwoPaneLayout:
             left_titles
             == picker._category_order
             == [
-                "nodeGroup", "flowGroup", "unit", "connection", "node",
+                "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
                 *_SAMPLE_CATEGORY_TABS, "scenarios",
             ]
         )

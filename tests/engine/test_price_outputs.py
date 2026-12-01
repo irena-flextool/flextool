@@ -478,9 +478,10 @@ def test_null_prices_reach_output_writers(tmp_path_factory) -> None:
     (``p_timestep_weight``: raw weight 0, the listed steps scaled by 48 / 24), so its price weight is 0 and its
     price is empty (``_prices.to_price``); the other steps keep their merit price, 50 or 900 (the weight cancels
     between the dual and the price weight)."""
-    from spinedb_api import DatabaseMapping, from_database
+    from spinedb_api import from_database
 
     from flextool.process_outputs.write_outputs import write_outputs
+    from flextool.update_flextool.db_handle import open_database_mapping
 
     weights = b64({"index_type": "str", "data": [[f"t{i:04d}", 1.0] for i in range(1, 25)]}, "map")
     steps, wf = _run(tmp_path_factory, "pr_null", COAL, [["timeset", "2day", "timeset_weights", weights]])
@@ -513,7 +514,7 @@ def test_null_prices_reach_output_writers(tmp_path_factory) -> None:
         for k in idx:
             walk(value.get_value(k), path + (str(k),))
 
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         for pv in db.get_parameter_value_items(entity_class_name="node"):
             if pv["entity_byname"] == ("west",) and pv["parameter_definition_name"] == "price_t":
                 walk(from_database(pv["value"], pv["type"]), ())
