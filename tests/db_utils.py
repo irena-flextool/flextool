@@ -91,7 +91,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     storage becomes its node again (``node_type`` storage where the storage is active, its parameters back on the
     node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
     ``existing``), ``storage__profile`` becomes ``node__profile`` and ``group__storage`` becomes ``group__node``;
-    the storage classes, the storage and storage__profile definitions v85 adds (``storage_method``,
+    the storage classes, the storage, storage__profile and reserve__upDown__storage__node definitions v85 adds (``storage_method``,
     ``profile_target`` and the built-in storages' own parameters, none of which has a name before 85) and the value lists v85 adds go, and the connection and group
     ``transfer_method`` member and values ``exclusive_mip`` are ``exact`` again.  The v85 migration turns the result
     back into *data* (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data*
@@ -109,7 +109,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     def before_v85(value):
         """A packed ``[base64, type]`` member or value with its v85 transfer-method name undone."""
         return [renamed.get(value[0], value[0]), *value[1:]]
-    gone = {"storage", "storage__node", "storage__profile", "group__storage"}
+    gone = {"storage", "storage__node", "storage__profile", "group__storage", "reserve__upDown__storage__node"}
     node_of = {e[1][0]: e[1][1] for e in data["entities"] if e[0] == "storage__node"}
 
     def entity(cls: str, name):
@@ -129,7 +129,8 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     for key in ("parameter_definitions", "parameter_types"):
         rows = []
         for row in data[key]:
-            if row[0] in ("storage", "storage__profile") and (row[0], row[1]) not in old_name:
+            if row[0] in ("storage", "storage__profile", "reserve__upDown__storage__node") and (
+                    row[0], row[1]) not in old_name:
                 continue
             if (row[0], row[1]) in old_name:
                 row = [*old_name[(row[0], row[1])], *row[2:]]

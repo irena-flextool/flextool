@@ -710,6 +710,11 @@ def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
     # A label, and a ratio of two units of measure (the view converts the storage's values with it).
     out[("unit_of_measure", "storage")] = QuantityType.DIMENSIONLESS
     out[("unit_conversion", "storage")] = QuantityType.DIMENSIONLESS
+    out[("profile_target", "storage__profile")] = QuantityType.DIMENSIONLESS
+    # A built-in storage's reserves: the parameters of the unit version (the view copies them to its units or
+    # connection).
+    out.update({(name, "reserve__upDown__storage__node"): PARAMETER_TYPES[(name, cls)]
+                for (name, cls) in list(PARAMETER_TYPES) if cls == "reserve__upDown__unit__node"})
     return out
 
 

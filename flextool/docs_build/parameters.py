@@ -133,6 +133,7 @@ CLASS_HELP: dict[str, str] = {
     "unit__node__profile": "Applies a profile as a limit on the flow of a unit to or from a node.",
     "reserve__upDown__connection__node": "Lets a connection provide a reserve, in one direction, to a node.",
     "reserve__upDown__unit__node": "Lets a unit provide a reserve, in one direction, to a node.",
+    "reserve__upDown__storage__node": "Lets a built-in storage provide a reserve, in one direction, at its node.",
 }
 
 

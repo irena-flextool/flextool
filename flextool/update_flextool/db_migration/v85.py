@@ -58,6 +58,8 @@ V85_CLASSES: tuple[tuple, ...] = (
      True),
     ("group__storage", ("group", "storage"), "Storages counted in the group's investment, retirement and "
                                              "cumulative capacity limits (in MWh).", None, True),
+    ("reserve__upDown__storage__node", ("reserve", "upDown", "storage", "node"),
+     "Reserve provided by a built-in storage at its node.", None, True),
 )
 
 #: ``{class: its earlier v85 descriptions}``: a database already at 85 gets the current text.
@@ -177,6 +179,26 @@ _PROFILE_TARGET_TEXT = (
     "(built-in): the charge, measured into the storage, as a share of the charging capacity x availability_flow. "
     "discharge (built-in): the discharge, measured at the node, as a share of the discharging capacity x "
     "availability_flow.")
+#: ``(name, types, default, value list, description)`` of the ``reserve__upDown__storage__node`` parameters (group
+#: reserve), as the unit version's.
+_V85_STORAGE_RESERVE: tuple[tuple, ...] = (
+    ("increase_reserve_ratio", ("float",), None, None,
+     "[-] The reserve requirement grows by this ratio times the storage's flows at the node (its discharge and its "
+     "charging draw), for upward and downward reserve alike. Constant."),
+    ("is_enabled", ("str",), "yes", "yes_no",
+     "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant."),
+    ("large_failure_ratio", ("float",), None, None,
+     "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node "
+     "(upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count "
+     "(for separate, that of the failing unit). Constant."),
+    ("max_share", ("float",), None, None,
+     "[-] Largest share of the storage's flow capacity at the node that can be held as this reserve: of "
+     "unit_size_flow (round_trip), or of each unit (separate: the discharging capacity and the charging unit's "
+     "full-load draw). Without a value the storage offers no reserve. Constant."),
+    ("reliability", ("float",), 1.0, None,
+     "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully "
+     "trusted). Constant."),
+)
 _NODE_TYPE_TEXT = (
     "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint "
     "(e.g. fuel imports); 'balance' = energy balance maintained every timestep (default; a storage is linked to a "
@@ -209,6 +231,11 @@ def _v85_new_definitions() -> dict[tuple[str, str], dict]:
         ("storage__profile", "profile_target"): {
             "parameter_type_list": ("str",), "parameter_value_list_name": "profile_targets",
             "parameter_group_name": "basics", "description": _PROFILE_TARGET_TEXT},
+        **{("reserve__upDown__storage__node", name): {
+            "parameter_type_list": types, "parameter_group_name": "reserve", "description": text,
+            **({"parameter_value_list_name": vlist} if vlist else {}),
+            **({"_default": default} if default is not None else {})}
+           for name, types, default, vlist, text in _V85_STORAGE_RESERVE},
     }
 
 
@@ -283,7 +310,8 @@ def _v85_definitions(db) -> None:
         db.add_parameter_value_list(name="yes_no")
         _append_list_members(db, "yes_no", ("yes", "no"))
     for group, color, priority in (("basics", "6fa8c7", 10), ("investment", "7fb095", 20), ("storage", "a598c7", 30),
-                                   ("network", "d9a8a0", 50), ("constraint", "a36784", 70)):
+                                   ("reserve", "7aaeb0", 40), ("network", "d9a8a0", 50),
+                                   ("constraint", "a36784", 70)):
         _ensure_parameter_group(db, group, color, priority)
     copies = [("node", old, "storage", new) for old, new in V85_MOVED.items()]
     copies.append(("node__profile", "profile_method", "storage__profile", "profile_method"))
@@ -311,9 +339,11 @@ def _v85_definitions(db) -> None:
         db.add_parameter_definition(entity_class_name=cls, name=new, **fields)
     for (cls, name), fields in _v85_new_definitions().items():
         if _pdef_or_none(db, cls, name) is None and db.get_item("entity_class", name=cls):
+            fields = dict(fields)
+            default = fields.pop("_default", V85_NEW_DEFAULTS.get(name))
             extra = {}
-            if name in V85_NEW_DEFAULTS:
-                extra["default_value"], extra["default_type"] = to_database(V85_NEW_DEFAULTS[name])
+            if default is not None:
+                extra["default_value"], extra["default_type"] = to_database(default)
             db.add_parameter_definition(entity_class_name=cls, name=name, **fields, **extra)
 
 

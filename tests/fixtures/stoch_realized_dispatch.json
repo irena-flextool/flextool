@@ -283,6 +283,18 @@
       true
     ],
     [
+      "reserve__upDown__storage__node",
+      [
+        "reserve",
+        "upDown",
+        "storage",
+        "node"
+      ],
+      "Reserve provided by a built-in storage at its node.",
+      null,
+      true
+    ],
+    [
       "reserve__upDown__unit__node",
       [
         "reserve",
@@ -3306,6 +3318,61 @@
       ],
       "reserve_methods",
       "[choice] Choice of reserve method: no_reserve, timeseries_only, dynamic_only, large_failure_only or their combinations. Dynamic and large_failure requirements need no separate reservation.",
+      "reserve"
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "increase_reserve_ratio",
+      [
+        null,
+        null
+      ],
+      null,
+      "[-] The reserve requirement grows by this ratio times the storage's flows at the node (its discharge and its charging draw), for upward and downward reserve alike. Constant.",
+      "reserve"
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "is_enabled",
+      [
+        "InllcyI=",
+        "str"
+      ],
+      "yes_no",
+      "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
+      "reserve"
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "large_failure_ratio",
+      [
+        null,
+        null
+      ],
+      null,
+      "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count (for separate, that of the failing unit). Constant.",
+      "reserve"
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "max_share",
+      [
+        null,
+        null
+      ],
+      null,
+      "[-] Largest share of the storage's flow capacity at the node that can be held as this reserve: of unit_size_flow (round_trip), or of each unit (separate: the discharging capacity and the charging unit's full-load draw). Without a value the storage offers no reserve. Constant.",
+      "reserve"
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "reliability",
+      [
+        "MS4w",
+        "float"
+      ],
+      null,
+      "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.",
       "reserve"
     ],
     [
@@ -6448,6 +6515,36 @@
       "reserve__upDown__group",
       "reserve_method",
       "str",
+      0
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "increase_reserve_ratio",
+      "float",
+      0
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "is_enabled",
+      "str",
+      0
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "large_failure_ratio",
+      "float",
+      0
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "max_share",
+      "float",
+      0
+    ],
+    [
+      "reserve__upDown__storage__node",
+      "reliability",
+      "float",
       0
     ],
     [

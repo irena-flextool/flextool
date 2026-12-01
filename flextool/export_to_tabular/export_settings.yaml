@@ -202,6 +202,7 @@ sheet_order:
   - reserve_group_t
   - reserve_group_s
   - reserve_unit_node_c
+  - reserve_storage_node_c
   - solve_s_stochastic_branches
   - constraint_sense_c
   - constraint_sense_p
@@ -267,6 +268,7 @@ navigate_groups:
       - [reserve_connection_node_c, reserve_group_p, reserve_group_t, reserve_group_s]
       - [reserve_group_c]
       - [reserve_unit_node_c]
+      - [reserve_storage_node_c]
   - name: "Constraints"
     color: "FFE699"
     rows:
