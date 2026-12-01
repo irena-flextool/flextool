@@ -483,12 +483,15 @@ def _with_invest_method(part, method: str):
     ("existing_ratio", "cannot match exactly"),
     # the old row ties only the investment; a tied built-in storage also retires together
     ("retire", "allows retirement"),
+    # no unit_size_energy to set the flow size from (a refusal, not a crash)
+    ("no_energy_size", "no unit_size_energy above 0"),
 ])
 def test_a_tie_constraint_that_cannot_be_carried_is_refused(tmp_path_factory, case, reason) -> None:
     from tests.model.test_round_trip_storage import R3_BASE
 
-    part = _rt_tied(count=1.0) if case == "existing_ratio" else _with_invest_method(_rt_tied(),
-                                                                                    "invest_retire_no_limit")
+    part = {"existing_ratio": lambda: _rt_tied(count=1.0),
+            "retire": lambda: _with_invest_method(_rt_tied(), "invest_retire_no_limit"),
+            "no_energy_size": lambda: _drop(_rt_tied(), "storage", "bat", "unit_size_energy")}[case]()
     path, _scenarios = _make(tmp_path_factory, f"x_tie_{case}", _base(**R3_BASE), part)
     _out, result = _flatten(path)
     assert not result.converted
@@ -506,6 +509,11 @@ def test_rename_gives_the_converted_storage_its_new_name(tmp_path_factory) -> No
     assert list(result.converted) == ["bat"], result.report_text()
     assert ("bat_new",) in _entities(out, "storage") and ("bat",) not in _entities(out, "storage")
     assert ("bat_new", "elec") in _entities(out, "storage__node")
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    with open_database_mapping(f"sqlite:///{out.as_posix()}") as db:
+        assert [e["name"] for e in db.get_items("entity", entity_class_name="storage__node")
+                if tuple(e["entity_byname"]) == ("bat_new", "elec")] == ["bat_new__elec"]
     assert "bat -> storage bat_new (round_trip) on node elec" in result.report_text()
     assert result.converted["bat"].renames == {"bat": "bat_new|state", "link": "bat_new|flow"}
     assert _written(out, byname=("bat_new",))[("storage_method", "f_rename")] == "round_trip"
@@ -520,6 +528,7 @@ def test_rename_gives_the_converted_storage_its_new_name(tmp_path_factory) -> No
     ("unknown", {"nope": "x"}, "no storage of this name"),
     ("taken", {"bat": "elec_store"}, "storage elec_store exists"),
     ("internal_taken", {"bat": "z"}, r"z\|state"),
+    ("not_converted", {"elec_store": "es2"}, "storage elec_store is not converted"),
 ])
 def test_a_rename_that_is_not_valid_is_an_error(tmp_path_factory, case, renames, match) -> None:
     """A name with the separator, surrounding spaces or none at all, an unknown storage, a name another storage

@@ -96,22 +96,25 @@ _CHARGE_DISCHARGE_TEXT = (
 _TIE_UNLESS = " (unless tie_energy_power_ratio_method says otherwise)"
 _FLOW_PART_TEXT = {
     "flow": ("flow capacity", "round_trip: unit_size_flow per unit, the largest charge into the storage and the "
-                              "largest discharge into the node"),
-    "charge": ("charging capacity", "separate: unit_size_charge per unit, measured into the storage"),
-    "discharge": ("discharging capacity", "separate: unit_size_discharge per unit, measured into the node")}
+                              "largest discharge into the node", "the storage's unit per hour"),
+    "charge": ("charging capacity", "separate: unit_size_charge per unit, measured into the storage",
+               "the storage's unit per hour"),
+    "discharge": ("discharging capacity", "separate: unit_size_discharge per unit, measured into the node",
+                  "the node's unit per hour")}
 #: The user-constraint coefficients of a built-in storage's flow capacities, as the energy's
 #: ``constraint_capacity_coeff`` / ``_invested_`` / ``_retired_`` (in service, coming online, retired).
 _FLOW_CAPACITY_COEFFS: tuple[tuple, ...] = tuple(
     (f"constraint_{part}{kind}_capacity_coeff", ("1d_map",), "constraint", None, None,
-     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the "
-     f"storage's {what} {when} on the left side of the user constraint ({how}). Coefficient per MW. With the "
-     f"energy's constraint{kind}_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in "
-     "a less_than constraint with constant 0 keep the energy at most 8 times this capacity.")
-    for part, (what, how) in _FLOW_PART_TEXT.items()
-    for kind, when in (("", "in service in each period (existing plus investments still in service minus "
-                            "retirements)"),
-                       ("_invested", "that comes online in each period"),
-                       ("_retired", "retired in each period")))
+     f"[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the "
+     f"storage's {what} {when} on the left side of the user constraint ({how}). Coefficient per MW ({unit} when "
+     f"the storage has its own unit_of_measure).{extra}")
+    for part, (what, how, unit) in _FLOW_PART_TEXT.items()
+    for kind, when, extra in (
+        ("", "in service in each period (existing plus investments still in service minus retirements)",
+         " With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one "
+         "-8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity."),
+        ("_invested", "that comes online in each period", ""),
+        ("_retired", "retired in each period", "")))
 #: ``(name, types, group, default, value list, description)`` of the built-in storage parameters (round_trip and
 #: separate).
 _V85_BUILT_IN: tuple[tuple, ...] = (

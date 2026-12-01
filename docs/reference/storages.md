@@ -324,9 +324,9 @@ storage node, the storage and the node it is on now. An older database is upgrad
 
 The upgrade from FlexTool 4.7 gives each storage the name of its storage node. `--rename OLD=NEW` (repeatable)
 gives a converted storage a new name in the copy, for example `battery_node` → `battery`; its internal parts then
-take the new name (`battery|state`). The new name must not be another storage's, must have no `|` and no surrounding
-spaces, and its internal names must not be a node, unit or connection of the copy; otherwise the command stops
-without writing.
+take the new name (`battery|state`). OLD must be a storage that converts in this run, and the new name must not be
+another storage's, must have no `|` and no surrounding spaces, and its internal names must not be a node, unit or
+connection of the copy; otherwise the command stops without writing anything.
 
 What converts (in every scenario where the storage is active):
 

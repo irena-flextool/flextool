@@ -411,6 +411,22 @@ def investment_tie(given: Mapping[str, Any], part: str = "flow", others: tuple[s
     return True, "no invest cost: one plant"
 
 
+def _known_tie(storage: str, given: Mapping[str, Any], errors: list[str]) -> bool:
+    """Whether ``tie_energy_power_ratio_method`` is absent or a value this FlexTool knows (else an error)."""
+    tie = given.get(TIE_METHOD)
+    if tie is not None and tie not in (TIE_BY_UNIT_SIZE, NOT_TIED):
+        errors.append(f"storage {storage} has {TIE_METHOD} {tie}, which this FlexTool does not know.")
+        return False
+    return True
+
+
+def _tie_advice(given: Mapping[str, Any], flow_costs: str) -> str:
+    """How to invest every part together, for the life-extension error."""
+    if given.get(TIE_METHOD) == NOT_TIED:
+        return f"set {TIE_METHOD} {TIE_BY_UNIT_SIZE} instead of {NOT_TIED}"
+    return f"set {TIE_METHOD} {TIE_BY_UNIT_SIZE}, or give no {flow_costs} beside invest_cost_energy"
+
+
 def combined_limit_applies(ties: tuple[tuple[str, bool, str], ...], invest_method: str | None) -> bool:
     """Whether a ``separate`` storage's ``combined_limit`` row is built (D54; the one place that decides it).  With
     each flow in units of its own unit size, the row is v_charge + v_discharge ≤ the larger of the two unit counts.
@@ -465,9 +481,7 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
     if method not in DIRECTIONS:
         errors.append(f"storage {storage} has charge_discharge_method {method}, which this FlexTool does not know.")
         return None
-    tie = given.get(TIE_METHOD)
-    if tie is not None and tie not in (TIE_BY_UNIT_SIZE, NOT_TIED):
-        errors.append(f"storage {storage} has {TIE_METHOD} {tie}, which this FlexTool does not know.")
+    if not _known_tie(storage, given, errors):
         return None
     lacking = [f"constraint_{p}_coeff" for p in ("charge", "discharge")
                if p not in DIRECTIONS[method] and given.get(f"constraint_{p}_coeff") is not None]
@@ -516,6 +530,8 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
         errors.append(f"storage {storage} (round_trip) has no {' and no '.join(bad)} above 0: it needs both its energy "
                       "size unit_size_energy (MWh) and its flow size unit_size_flow (MW).")
         return None
+    if not _known_tie(storage, given, errors):
+        return None
     rte = value("round_trip_efficiency")
     rte = 1.0 if rte is None else rte
     leaves = _leaves(rte)
@@ -525,8 +541,7 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     tied, why = investment_tie(given)
     if not tied and given.get("life_extension_years") is not None:
         errors.append(f"storage {storage}: life_extension_years extends the whole storage, so its energy and flow "
-                      "must be invested together (give only one of invest_cost_energy and invest_cost_flow, or "
-                      f"{TIE_METHOD} {TIE_BY_UNIT_SIZE}).")
+                      f"must be invested together ({_tie_advice(given, 'invest_cost_flow')}).")
         return None
     shared = _shared(storage, given, value, errors)
     if shared is None:
@@ -626,8 +641,8 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
     ties = tuple((p, *investment_tie(given, p, tuple(o for o in ("charge", "discharge") if o != p))) for p in parts)
     if any(not tied for _p, tied, _why in ties) and given.get("life_extension_years") is not None:
         errors.append(f"storage {storage}: life_extension_years extends the whole storage, so its energy, charge and "
-                      "discharge must be invested together (no invest_cost_charge or invest_cost_discharge beside "
-                      f"invest_cost_energy, or {TIE_METHOD} {TIE_BY_UNIT_SIZE}).")
+                      f"discharge must be invested together "
+                      f"({_tie_advice(given, 'invest_cost_charge or invest_cost_discharge')}).")
         return None
     state = state_node_name(storage)
     names = {"charge": charge_unit_name(storage), "discharge": discharge_unit_name(storage)}

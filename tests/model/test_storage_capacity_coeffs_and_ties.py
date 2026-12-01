@@ -205,7 +205,9 @@ def test_separate_coefficients_land_on_each_unit() -> None:
     ("node_is_the_storage", dict(tie_energy_power_ratio_method="not_tied"),
      "node_is_the_storage.*tie_energy_power_ratio_method"),
     ("round_trip", dict(unit_size_flow=10.0, invest_cost_energy=1.0, tie_energy_power_ratio_method="not_tied",
-                        life_extension_years=5.0), "life_extension_years"),
+                        life_extension_years=5.0), "life_extension_years.*tie_by_unit_size instead of not_tied"),
+    ("round_trip", dict(unit_size_flow=10.0, tie_energy_power_ratio_method="tie_by_size", life_extension_years=5.0),
+     "tie_by_size, which this FlexTool does not know"),
 ])
 def test_guards(method, params, match) -> None:
     from flextool.engine.input._solve_state import FlexToolConfigError

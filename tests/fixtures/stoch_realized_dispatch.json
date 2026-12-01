@@ -3826,7 +3826,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW. With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure). With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
       "constraint"
     ],
     [
@@ -3848,7 +3848,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW. With the energy's constraint_invested_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
       "constraint"
     ],
     [
@@ -3859,7 +3859,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity retired in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW. With the energy's constraint_retired_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity retired in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
       "constraint"
     ],
     [
@@ -3881,7 +3881,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW. With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW (the node's unit per hour when the storage has its own unit_of_measure). With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
       "constraint"
     ],
     [
@@ -3903,7 +3903,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW. With the energy's constraint_invested_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW (the node's unit per hour when the storage has its own unit_of_measure).",
       "constraint"
     ],
     [
@@ -3914,7 +3914,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity retired in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW. With the energy's constraint_retired_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity retired in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW (the node's unit per hour when the storage has its own unit_of_measure).",
       "constraint"
     ],
     [
@@ -3925,7 +3925,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW. With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure). With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
       "constraint"
     ],
     [
@@ -3936,7 +3936,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity that comes online in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW. With the energy's constraint_invested_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity that comes online in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
       "constraint"
     ],
     [
@@ -3947,7 +3947,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity retired in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW. With the energy's constraint_retired_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity retired in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
       "constraint"
     ],
     [

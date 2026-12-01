@@ -442,9 +442,14 @@ class _Plan:
                 problems.setdefault(f"constraint {', '.join(sorted(self.tie_names))} gives no single positive "
                                     "ratio of each part to the energy", []).append(scen)
                 continue
+            energy = d.resolve("storage", (s,), "unit_size_energy", alts)
+            if not isinstance(energy, (int, float)) or not energy > 0.0:
+                problems.setdefault("it has no unit_size_energy above 0 (the tie sets the flow sizes from it)",
+                                    []).append(scen)
+                continue
             for p in self.invest_parts():
                 ratios.setdefault(p, set()).add(ratio[p])
-            energy_sizes.add(float(d.resolve("storage", (s,), "unit_size_energy", alts)))
+            energy_sizes.add(float(energy))
         for reason, scens in problems.items():
             self.refuse(f"{reason} ({_scenarios_text(scens)})")
         self.stop()
@@ -1151,8 +1156,8 @@ def _apply_renames(d: _Data, result: FlattenResult, renames: dict[str, str]) -> 
     """Give each converted storage of *renames* its new name (``--rename OLD=NEW``) and the internal names that go
     with it.  Raises :class:`ValueError` (all problems in one message) for a name that is not a storage, an empty
     name, one with surrounding spaces or with ``|`` (the separator of the internal names), a name another storage
-    has or another rename gives, and a name whose internal names a node, unit or connection of the copy has.  A
-    storage that is not converted keeps its name (a line in its reasons)."""
+    has or another rename gives, a name whose internal names a node, unit or connection of the copy has, and a
+    storage that is not converted in this run."""
     if not renames:
         return
     storages = {b[0] for b in d.ents("storage")}
@@ -1177,7 +1182,7 @@ def _apply_renames(d: _Data, result: FlattenResult, renames: dict[str, str]) -> 
             continue
         targets[new] = old
         if old not in result.converted:
-            result.refused.setdefault(old, []).append(f"--rename {old}={new}: not converted, so not renamed")
+            errors.append(f"{old}={new}: storage {old} is not converted (see the report's reasons)")
             continue
         conv = result.converted[old]
         internal = sorted(name for name in (state_node_name(new), *(
@@ -1223,6 +1228,11 @@ def apply_flattening(db, result: FlattenResult) -> None:
         if conv.new_name and conv.new_name != name:
             item = db.get_entity_item(entity_class_name="storage", entity_byname=(name,))
             db.update_item("entity", id=item["id"], name=conv.new_name)
+            # The links keep their elements by id, but their own names (storage__node "bat__elec") are text.
+            for link in db.get_items("entity"):
+                byname = tuple(link["entity_byname"])
+                if len(byname) > 1 and conv.new_name in byname and link["name"] != "__".join(byname):
+                    db.update_item("entity", id=link["id"], name="__".join(byname))
 
 
 def report_paths(output: Path) -> tuple[Path, Path]:
@@ -1239,7 +1249,8 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
                      conversions: dict[str, float] | None = None, renames: dict[str, str] | None = None,
                      dry_run: bool = False) -> FlattenResult:
     """Convert the storages of the database file *source* into a copy at *output* (written only when a storage
-    converts and not *dry_run*); *renames* ``{storage: new name}`` (``--rename``).  An older database is migrated in the copy; a newer one raises
+    converts and not *dry_run*); *renames* ``{storage: new name}`` (``--rename``; an invalid one raises
+    :class:`ValueError` before anything is written, with no report).  An older database is migrated in the copy; a newer one raises
     :class:`NewerDatabaseError`; an existing *output* raises :class:`FileExistsError`.  The reports are written
     beside *output* in every case."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
