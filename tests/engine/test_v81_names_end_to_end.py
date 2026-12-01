@@ -89,7 +89,7 @@ def _schema_and_values(url: str) -> dict:
 def test_v80_database_builds_the_same_lp_after_migration(tmp_path_factory, scenario) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
+    from tests.db_utils import json_to_db, without_built_in_storages
 
     work = tmp_path_factory.mktemp(f"v81_e2e_{scenario}")
     data = json.loads(TESTS_JSON.read_text(encoding="utf-8"))
@@ -99,7 +99,9 @@ def test_v80_database_builds_the_same_lp_after_migration(tmp_path_factory, scena
         assert db.get_items("parameter_definition", entity_class_name="unit", name="lifetime")
         assert not db.get_items("parameter_definition", entity_class_name="unit", name="payback_time")
     migrate_database(old_url)
-    new_url = json_to_db(TESTS_JSON, work / "new.sqlite")
+    # The built-in storages cannot be in a version 80 database (the helper leaves them out): compare without them.
+    (work / "new.json").write_text(json.dumps(without_built_in_storages(data)), encoding="utf-8")
+    new_url = json_to_db(work / "new.json", work / "new.sqlite")
     migrated, direct = _schema_and_values(old_url), _schema_and_values(new_url)
     assert migrated["defs"] == direct["defs"]
     assert migrated["lists"] == direct["lists"]

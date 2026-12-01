@@ -14,7 +14,7 @@ First, the investment parameters need to be included both for the connection *ba
 
 - `invest_method` - the modeller has options to limit the investment and retirement. Options are *not_allowed*, invest, retire or invest and retire. These have the sub options of no limit *invest_no_limit*, limit the amount per period: *invest_period*, limit the total amount invested *invest_total* or limit both the total investment and the investment per period *invest_period_total*. 
 
-  - If the investment is limited, it requires the corresponding maximum/minimum investment (power [MW] or energy [MWh]) in the units of capacity (`virtual_unitsize` of a unit or connection, `unit_size_energy` of a storage). This can be set to individual entities or groups of entities:
+  - If the investment is limited, it requires the corresponding maximum/minimum investment in MW (units, connections) or MWh (storages). This can be set to individual entities or groups of entities:
     
     - `invest_max_total`
     - `invest_max_period`

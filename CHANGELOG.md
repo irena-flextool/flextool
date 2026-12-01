@@ -3,7 +3,8 @@
 Data version 85. A migrated database solves the same model (the exceptions, printed by the migration, are below),
 and the numbers of its results do not change, but the storage results move to tables of their own and results of
 FlexTool 4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit
-profiles, and where no reserve link of the model has a `max_share` (both fixed, see below). Testers: the Storages
+profiles, where no reserve link of the model has a `max_share` (both fixed, see below), and in the marginal
+investment value of capped investments and of built-in storages (an output fix, below). Testers: the Storages
 reference page has a section "What changed for my storages in 4.8.0".
 
 ### Behaviour changes — read before upgrading
@@ -57,14 +58,14 @@ reference page has a section "What changed for my storages in 4.8.0".
   `cost_annualized`, `cost_discounted`). Result folders written by FlexTool 4.7 keep their old tables, and the 4.8
   plots do not read them: re-run with 4.8 to get the storage plots (the model is the same, so a re-run gives the
   same results).
-- **Storage plots are in a Storages group.** The result viewer has a new group **Storages** (number 10, shown
-  after Nodes) with *Storage state*, *Storage capacity* and *Storage marginal investment value*; these left the
-  Capacities and Nodes groups (*Capacity nodes*, *Node marginal investment value*, *Node state*), whose other
-  plots are renumbered within the group. *Cost by storage* (annualized and discounted) is new in Costs, after
-  *Cost by node*. *Storage state* and *Storage marginal investment value* are coloured by the new `entities:
-  storage:` section of `plot_settings.yaml` (filled from the input databases like the other classes); a colour a
-  project set for a storage node under `node:` no longer applies to them. *Storage capacity* and *Cost by
-  storage* are coloured by their categories, as the unit and connection plots are. The plot image files are named after the new plots.
+- **Storage plots are in a Storages group.** The result viewer has a new group **Storages** (number 10, shown after
+  Nodes) with *Storage state*, *Storage capacity* and *Storage marginal investment value*; these left the Capacities and
+  Nodes groups (*Capacity nodes*, *Node marginal investment value*, *Node state*), whose other plots are renumbered
+  within the group. *Cost by storage* (annualized and discounted) is new in Costs, after *Cost by node*. *Storage state*
+  and *Storage marginal investment value* are coloured by the new `entities: storage:` section of `plot_settings.yaml`
+  (filled from the input databases like the other classes); a colour a project set for a storage node under `node:` no
+  longer applies to them. *Storage capacity* and *Cost by storage* are coloured by their categories, as the unit and
+  connection plots are. The plot image files are named after the new plots.
 - **New warning W-0407**: plot settings of your own that name a result table removed in 4.8.0 (`node_state_dt_e`,
   `node_storage_usage_dt_e`, `node_capacity_ed_p`, the node cohort and retirement tables,
   `dual_invest_effective_node_d_e`) say that this FlexTool no longer writes the table, so its results have
@@ -117,19 +118,20 @@ reference page has a section "What changed for my storages in 4.8.0".
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
   `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
-  direction (charge into the storage, discharge into the node), so a time-varying efficiency changes only the draw.
-  A 400 MWh battery with `unit_size_flow` 100 and `round_trip_efficiency` 0.9025 delivers 100 MW to its node while
-  taking ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW. New storage parameters:
-  `round_trip_efficiency`, `unit_size_flow`, `charge_discharge_method` (*combined_limit*, the default: charge +
-  discharge share the flow capacity; *simultaneous_allowed*; *exclusive_mip*; *charge_only*; *discharge_only*),
+  direction (charge into the storage, discharge into the node), so a time-varying efficiency changes only the draw. A
+  400 MWh battery with `unit_size_flow` 100 and `round_trip_efficiency` 0.9025 delivers 100 MW to its node while taking
+  ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW. New storage
+  parameters: `round_trip_efficiency`, `unit_size_flow`, `charge_discharge_method` (*combined_limit*, the default:
+  charge + discharge share the flow capacity; *simultaneous_allowed*; *exclusive_mip*; *charge_only*; *discharge_only*),
   `availability_flow`, `invest_cost_flow`, `fixed_cost_flow`, `other_operational_cost` with
-  `other_operational_cost_method` (which directions pay it), `inflow` with `penalty_down` (spill, default 0) and `penalty_up` (default 10000) — a storage
-  has a slack only on the side its inflow needs — and `is_non_synchronous`. Without `invest_cost_energy` energy and flow are one plant,
-  invested and retired together and priced by the flow costs; with it, the flow is invested and retired on its own
-  only when it has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). On a node in a group with stochastics, `new_stepduration` or a decomposition
+  `other_operational_cost_method` (which directions pay it), `inflow` with `penalty_down` (spill, default 0) and
+  `penalty_up` (default 10000) — a storage has a slack only on the side its inflow needs — and `is_non_synchronous`.
+  Without `invest_cost_energy` energy and flow are one plant, invested and retired together and priced by the flow
+  costs; with it, the flow is invested and retired on its own only when it has its own `invest_cost_flow` (note W-0314
+  says which; fixed costs do not decide). On a node in a group with stochastics, `new_stepduration` or a decomposition
   region the storage goes with its node (tied across forecasts, the coarse step, the node's region); the group's other
-  roles see only the node. Its `inflow` counts in the representative-period selection as a storage node's would.
-  See the Storages reference page.
+  roles see only the node. Its `inflow` counts in the representative-period selection as a storage node's would. See the
+  Storages reference page.
 - **Built-in storage `separate`.** A storage can charge through its own charging machine and discharge through its
   own discharging machine (an electrolyser and a fuel cell, a pump and a turbine), each with its own size,
   efficiency and costs: `unit_size_charge` (into the storage) and `unit_size_discharge` (into the node), both
@@ -143,17 +145,17 @@ reference page has a section "What changed for my storages in 4.8.0".
   on its own (note W-0314 names each part), and *combined_limit* is then left out (note W-0316: the storage behaves
   as *simultaneous_allowed*). See the Storages reference page.
 - **A built-in storage in its own unit of measure.** A *round_trip* or *separate* storage takes its own
-  `unit_of_measure` (e.g. kg of hydrogen on an electricity node in MWh) and `unit_conversion` (node units per
-  storage unit, e.g. 0.0333 MWh/kg; lossless, default 1). Its energy size, inflow, limits and per-unit prices are in
-  the storage's unit; the efficiencies stay dimensionless losses. *separate*: `unit_size_charge` is in the
-  storage's unit, `unit_size_discharge` in the node's (a 1 kg/h electrolyser with `charge_efficiency` 0.7 draws
-  47.6 kW; a 16.7 kW fuel cell with `discharge_efficiency` 0.5 takes 1 kg/h). `other_operational_cost` is per
-  storage unit for both methods, and a group's investment, retirement and cumulative limits count each storage in
-  its own unit (warning W-0107 when the members' units differ). A different unit without `unit_conversion`, or a
-  `unit_conversion` without `unit_of_measure`, is warning W-0317; on a *node_is_the_storage* storage
-  `unit_conversion`, or a `unit_of_measure` other than its node's, is an error. Its results are in the unit where each is measured (state, charge,
-  capacities at the storage in the storage's unit; discharge, discharging capacity and charge loss in the node's),
-  labelled per column; `results.sqlite` gets the storage's `unit_of_measure`. See the Storages reference page.
+  `unit_of_measure` (e.g. kg of hydrogen on an electricity node in MWh) and `unit_conversion` (node units per storage
+  unit, e.g. 0.0333 MWh/kg; lossless, default 1). Its energy size, inflow, limits and per-unit prices are in the
+  storage's unit; the efficiencies stay dimensionless losses. *separate*: `unit_size_charge` is in the storage's unit,
+  `unit_size_discharge` in the node's (a 1 kg/h electrolyser with `charge_efficiency` 0.7 draws 47.6 kW; a 16.7 kW fuel
+  cell with `discharge_efficiency` 0.5 takes 1 kg/h). `other_operational_cost` is per storage unit for both methods, and
+  a group's investment, retirement and cumulative limits count each storage in its own unit (warning W-0107 when the
+  members' units differ). A different unit without `unit_conversion`, or a `unit_conversion` without `unit_of_measure`,
+  is warning W-0317; on a *node_is_the_storage* storage `unit_conversion`, or a `unit_of_measure` other than its node's,
+  is an error. Its results are in the unit where each is measured (state, charge, capacities at the storage in the
+  storage's unit; discharge, discharging capacity and charge loss in the node's), labelled per column; `results.sqlite`
+  gets the storage's `unit_of_measure`. See the Storages reference page.
 - **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance
@@ -193,10 +195,10 @@ reference page has a section "What changed for my storages in 4.8.0".
   are given on the storage (`unit_size_energy`, `number_of_existing_storages`, `invest_cost_energy`,
   `storage_binding_method` ...), not on the node; old parameter and value names in the solve-sequence and
   stochastics how-tos are corrected (`storage_start_end_method`, *use_reference_value*, *fixed* profiles).
-- **The Excel templates follow an upgraded example database.** When FlexTool sets up its runtime files (the
-  FlexTool window at start, `flextool-update`) and rebuilds a `templates/examples.sqlite` left by an earlier FlexTool, `templates/example_input_template.xlsx` is rebuilt from it
-  too (before, it was made only when missing, so a project folder from 4.7 kept a workbook without the storage
-  sheets).
+- **The Excel templates follow an upgraded example database.** When FlexTool sets up its runtime files (the FlexTool
+  window at start, `flextool-update`) and rebuilds a `templates/examples.sqlite` left by an earlier FlexTool,
+  `templates/example_input_template.xlsx` is rebuilt from it too (before, it was made only when missing, so a project
+  folder from 4.7 kept a workbook without the storage sheets).
 - **The FlexTool window warns about an input database newer than this FlexTool.** Opening a project or refreshing
   its input sources shows a warning that names the database, its data version and this FlexTool's version, and
   says to update FlexTool (once per database in a session). Before, the newer database was listed silently and

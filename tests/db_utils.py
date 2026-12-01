@@ -85,6 +85,26 @@ def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
     return _moved_text(text) if key in set(names_before_v85().values()) else text
 
 
+def without_built_in_storages(data: dict) -> dict:
+    """The fixture data *data* (the JSON import form) without its built-in storages (a storage without a
+    ``node_is_the_storage`` value) and every entity, entity alternative and value that names one: what a database
+    before data version 85, which cannot hold them, becomes after the v85 migration.  A new dict."""
+    import copy
+
+    data = copy.deepcopy(data)
+    nits = base64.b64encode(json.dumps("node_is_the_storage").encode()).decode("ascii")
+    node_storages = {pv[1] for pv in data["parameter_values"]
+                     if pv[0] == "storage" and pv[2] == "storage_method" and pv[3][0] == nits}
+    built_in = {e[1] for e in data["entities"] if e[0] == "storage"} - node_storages
+
+    def names_built_in(name) -> bool:
+        return bool(built_in.intersection([name] if isinstance(name, str) else name))
+    data["entities"] = [e for e in data["entities"] if not names_built_in(e[1])]
+    data["entity_alternatives"] = [ea for ea in data["entity_alternatives"] if not names_built_in(ea[1])]
+    data["parameter_values"] = [pv for pv in data["parameter_values"] if not names_built_in(pv[1])]
+    return data
+
+
 def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     """The fixture data *data* (data version 85, the JSON import form) in the vocabulary before data version 85, for
     the tests of earlier migration steps that stamp a fixture with an older version: each ``node_is_the_storage``
@@ -92,7 +112,8 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
     ``existing``), ``storage__profile`` becomes ``node__profile`` and ``group__storage`` becomes ``group__node``;
     the storage classes, the storage, storage__profile and reserve__upDown__storage__node definitions v85 adds (``storage_method``,
-    ``profile_target`` and the built-in storages' own parameters, none of which has a name before 85) and the value lists v85 adds go, and the connection and group
+    ``profile_target`` and the built-in storages' own parameters, none of which has a name before 85) and the value lists v85 adds go, a built-in storage
+    (no ``node_is_the_storage`` value) goes with every row that names it, and the connection and group
     ``transfer_method`` member and values ``exclusive_mip`` are ``exact`` again.  The v85 migration turns the result
     back into *data* (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data*
     is not changed."""
@@ -110,6 +131,7 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
         """A packed ``[base64, type]`` member or value with its v85 transfer-method name undone."""
         return [renamed.get(value[0], value[0]), *value[1:]]
     gone = {"storage", "storage__node", "storage__profile", "group__storage", "reserve__upDown__storage__node"}
+    data = without_built_in_storages(data)
     node_of = {e[1][0]: e[1][1] for e in data["entities"] if e[0] == "storage__node"}
 
     def entity(cls: str, name):

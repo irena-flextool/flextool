@@ -710,6 +710,11 @@
     ],
     [
       "storage",
+      "battery_built_in",
+      null
+    ],
+    [
+      "storage",
       "csp_heat",
       null
     ],
@@ -721,6 +726,11 @@
     [
       "storage",
       "ev_battery",
+      null
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
       null
     ],
     [
@@ -1051,6 +1061,14 @@
     [
       "storage__node",
       [
+        "battery_built_in",
+        "west"
+      ],
+      null
+    ],
+    [
+      "storage__node",
+      [
         "csp_heat",
         "csp_heat"
       ],
@@ -1069,6 +1087,14 @@
       [
         "ev_battery",
         "ev_battery"
+      ],
+      null
+    ],
+    [
+      "storage__node",
+      [
+        "hydrogen_tank",
+        "west"
       ],
       null
     ],
@@ -1728,32 +1754,6 @@
         "primary",
         "up",
         "wind_plant",
-        "west"
-      ],
-      null
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      null
-    ],
-    [
-      "storage__node",
-      [
-        "battery_built_in",
-        "west"
-      ],
-      null
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      null
-    ],
-    [
-      "storage__node",
-      [
-        "hydrogen_tank",
         "west"
       ],
       null
@@ -13471,6 +13471,66 @@
     ],
     [
       "storage",
+      "battery_built_in",
+      "number_of_existing_storages",
+      [
+        "MS4w",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "round_trip_efficiency",
+      [
+        "MC45MDI1",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "storage_binding_method",
+      [
+        "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
+        "str"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "storage_method",
+      [
+        "InJvdW5kX3RyaXAi",
+        "str"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "unit_size_energy",
+      [
+        "NDAwLjA=",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "unit_size_flow",
+      [
+        "MTAwLjA=",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
       "csp_heat",
       "constraint_capacity_coeff",
       [
@@ -13708,6 +13768,106 @@
         "float"
       ],
       "ev"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "charge_efficiency",
+      [
+        "MC43",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "discharge_efficiency",
+      [
+        "MC41",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "number_of_existing_storages",
+      [
+        "MS4w",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "storage_binding_method",
+      [
+        "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
+        "str"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "storage_method",
+      [
+        "InNlcGFyYXRlIg==",
+        "str"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_conversion",
+      [
+        "MC4wMzMz",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_of_measure",
+      [
+        "ImtnIg==",
+        "str"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_size_charge",
+      [
+        "MzAwMC4w",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_size_discharge",
+      [
+        "NTAuMA==",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_size_energy",
+      [
+        "MzAwMDAwLjA=",
+        "float"
+      ],
+      "hydrogen_separate"
     ],
     [
       "storage",
@@ -15952,166 +16112,6 @@
         "float"
       ],
       "must_run_system"
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      "storage_method",
-      [
-        "InJvdW5kX3RyaXAi",
-        "str"
-      ],
-      "battery_round_trip"
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      "unit_size_energy",
-      [
-        "NDAwLjA=",
-        "float"
-      ],
-      "battery_round_trip"
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      "unit_size_flow",
-      [
-        "MTAwLjA=",
-        "float"
-      ],
-      "battery_round_trip"
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      "round_trip_efficiency",
-      [
-        "MC45MDI1",
-        "float"
-      ],
-      "battery_round_trip"
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      "number_of_existing_storages",
-      [
-        "MS4w",
-        "float"
-      ],
-      "battery_round_trip"
-    ],
-    [
-      "storage",
-      "battery_built_in",
-      "storage_binding_method",
-      [
-        "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
-        "str"
-      ],
-      "battery_round_trip"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "storage_method",
-      [
-        "InNlcGFyYXRlIg==",
-        "str"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "unit_of_measure",
-      [
-        "ImtnIg==",
-        "str"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "unit_conversion",
-      [
-        "MC4wMzMz",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "unit_size_energy",
-      [
-        "MzAwMDAwLjA=",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "unit_size_charge",
-      [
-        "MzAwMC4w",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "unit_size_discharge",
-      [
-        "NTAuMA==",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "charge_efficiency",
-      [
-        "MC43",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "discharge_efficiency",
-      [
-        "MC41",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "number_of_existing_storages",
-      [
-        "MS4w",
-        "float"
-      ],
-      "hydrogen_separate"
-    ],
-    [
-      "storage",
-      "hydrogen_tank",
-      "storage_binding_method",
-      [
-        "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
-        "str"
-      ],
-      "hydrogen_separate"
     ]
   ],
   "alternatives": [
@@ -20058,6 +20058,46 @@
       null
     ],
     [
+      "wind_battery_round_trip",
+      "init",
+      "west"
+    ],
+    [
+      "wind_battery_round_trip",
+      "west",
+      "wind"
+    ],
+    [
+      "wind_battery_round_trip",
+      "wind",
+      "battery_round_trip"
+    ],
+    [
+      "wind_battery_round_trip",
+      "battery_round_trip",
+      null
+    ],
+    [
+      "wind_hydrogen_separate",
+      "init",
+      "west"
+    ],
+    [
+      "wind_hydrogen_separate",
+      "west",
+      "wind"
+    ],
+    [
+      "wind_hydrogen_separate",
+      "wind",
+      "hydrogen_separate"
+    ],
+    [
+      "wind_hydrogen_separate",
+      "hydrogen_separate",
+      null
+    ],
+    [
       "wind_weighted",
       "init",
       "west"
@@ -20185,46 +20225,6 @@
     [
       "years_represented_half",
       "half_year",
-      null
-    ],
-    [
-      "wind_battery_round_trip",
-      "init",
-      "west"
-    ],
-    [
-      "wind_battery_round_trip",
-      "west",
-      "wind"
-    ],
-    [
-      "wind_battery_round_trip",
-      "wind",
-      "battery_round_trip"
-    ],
-    [
-      "wind_battery_round_trip",
-      "battery_round_trip",
-      null
-    ],
-    [
-      "wind_hydrogen_separate",
-      "init",
-      "west"
-    ],
-    [
-      "wind_hydrogen_separate",
-      "west",
-      "wind"
-    ],
-    [
-      "wind_hydrogen_separate",
-      "wind",
-      "hydrogen_separate"
-    ],
-    [
-      "wind_hydrogen_separate",
-      "hydrogen_separate",
       null
     ]
   ]

@@ -507,7 +507,7 @@ option to turn it on.
 
 | Table | Results database | Rows and columns | Unit |
 |---|---|---|---|
-| `node_ramp_envelope_dt_ep` | `node` `ramp_envelope_t` | one column per node and band; every node with a balance, except storage nodes | MW (the node's rate unit, for example `m3/h` for a water node) |
+| `node_ramp_envelope_dt_ep` | `node` `ramp_envelope_t` | one column per node and band; every node with a balance, except storage nodes (also the internal state node of a built-in storage) | MW (the node's rate unit, for example `m3/h` for a water node) |
 | `nodeGroup_ramp_envelope_dt_gp` | `group` `ramp_envelope_t` | one column per node group (`print_dispatch` *yes*) and band | MW (`Mixed units of measure!` over nodes of different units) |
 | `timestep_hours_dt` | `model` `timestep_hours_t` | one value per realized step: the hours a year the step stands for (step duration × timestep weight ÷ the share of the year the period covers) | h/year |
 | `transition_hours_dt` | `model` `transition_hours_t` | one value per realized step: the length of the transition to the next step, (duration of t + duration of t⁺) / 2 | h |
@@ -531,7 +531,8 @@ The bands (the down bands are stored as negative numbers):
   its input is converted with the efficiency of each step. Units with online variables count only the units online
   in both steps: the output of a unit that starts at t⁺, and the drop of a unit that stops at t⁺, is forced
   movement and in no band.
-- *storage_up* / *storage_down* — the same for the units and connections between a storage node and the node, also
+- *storage_up* / *storage_down* — the same for the units and connections between a storage node and the node, and for
+  a built-in storage's (*round_trip*, *separate*) charge and discharge at its node, also
   limited by what the storage holds at the end of t (and the room left in it) over the duration of t⁺. The
   storage's inflow, self-discharge and state profiles are not considered.
 - *vre_up* ("curtailment release") / *vre_down* ("extra curtailment") — the VRE units' room measured against their
@@ -547,7 +548,7 @@ The bands (the down bands are stored as negative numbers):
 Everything is measured at t⁺: the capacity, availability and efficiency of t⁺, the reserve held at t⁺ and the ramp
 limits of the solve that realized t⁺ (a solve that leaves the ramp limits out, `reduce_unit_detail_method`, has no
 ramp cap). A node group sums the bands of its member nodes; a unit or connection with all of its nodes in the group
-counts 0, and member storage nodes count as outside the group.
+counts 0, and member storage nodes (and built-in storages) count as outside the group.
 
 **A band is never negative.** Each flow's room is clipped at 0 before the flows are added up: a forced movement
 shows 0 room, not a negative room, and one flow's forced movement does not take room from another. Examples: a

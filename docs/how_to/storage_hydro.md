@@ -91,7 +91,7 @@ In the example, the storage is called *battery_built_in* and has the numbers use
 A `storage` with `storage_method` *round_trip* (the default for a new storage) charges and discharges from its node
 by itself: no storage node, unit or connection of your own is needed.
 
-1. Add a `storage` *battery*, link it to its node with `storage__node` (*battery*, *west*) and add it to an
+1. Add a `storage` *battery_built_in*, link it to its node with `storage__node` (*battery_built_in*, *west*) and add it to an
    alternative in the `Entity Alternative` sheet.
 2. Give its two sizes, both measured after the losses:
     - `unit_size_energy` - how much energy one battery holds, e.g. 400 [MWh];
@@ -121,7 +121,7 @@ A `storage` with `storage_method` *separate* charges through one machine and dis
 its own size, efficiency and costs: a pumped hydro plant with a pump and a turbine, or an electrolyser, a tank and a
 fuel cell. FlexTool builds both machines internally.
 
-1. Add a `storage` *pumped*, link it to its node with `storage__node` (*pumped*, *west*), add it to an alternative
+1. Add a `storage` *pumped_hydro*, link it to its node with `storage__node` (*pumped_hydro*, *west*), add it to an alternative
    and set `storage_method` *separate*.
 2. Give its three sizes, each measured after its losses:
     - `unit_size_energy` - how much energy one plant holds, e.g. 100 [MWh];

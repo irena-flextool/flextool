@@ -13,7 +13,7 @@ from types import ModuleType
 
 HERE = Path(__file__).resolve().parent
 
-_AUGMENT_SCRIPTS = ("_augment_phase3_examples", "_augment_wind_weighted")
+_AUGMENT_SCRIPTS = ("_augment_phase3_examples", "_augment_wind_weighted", "_augment_builtin_storage_examples")
 
 
 def _load(name: str) -> ModuleType:
