@@ -189,6 +189,22 @@ def test_transfer_method_exact_is_exclusive_mip(migrated: dict) -> None:
         assert "exclusive_mip" in members and "exact" not in members
 
 
+def test_unit_availability_text_describes_the_derated_capacity(v84_db: Path, migrated: dict) -> None:
+    """The unit availability description of FlexTool 4.7 said the online variable is multiplied by the availability;
+    since 4.7.3 availability derates the built capacity and a unit online keeps its full capacity.  v85 replaces that
+    sentence and keeps the rest of the text."""
+    def text(path: Path) -> str:
+        with DatabaseMapping(f"sqlite:///{path}") as db:
+            return db.item(db.mapped_table("parameter_definition"), entity_class_name="unit",
+                           name="availability")["description"]
+    old = "For online units, the online variable is multiplied by the availability."
+    new = ("For a unit with online variables, availability derates its capacity, not the units online: a unit online "
+           "keeps its full capacity and min_load.")
+    before, after = text(v84_db), text(migrated["path"])
+    assert old in before and new not in before
+    assert after == before.replace(old, new)
+
+
 def test_rerun_changes_nothing(migrated: dict) -> None:
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(migrated["url"])

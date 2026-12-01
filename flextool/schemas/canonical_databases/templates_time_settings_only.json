@@ -2564,7 +2564,7 @@
         "float"
       ],
       null,
-      "[-] e.g. 0.9 means 90%. Fraction of capacity available for flows from/to the unit. For online units, the online variable is multiplied by the availability. Constant, period, time, period+time or stochastic time.",
+      "[-] e.g. 0.9 means 90%. Fraction of capacity available for flows from/to the unit. For a unit with online variables, availability derates its capacity, not the units online: a unit online keeps its full capacity and min_load. Constant, period, time, period+time or stochastic time.",
       "basics"
     ],
     [

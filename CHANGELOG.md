@@ -208,6 +208,11 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 - **The results of a run of one time step with a storage are written.** Writing them stopped with
   `'numpy.float64' object has no attribute 'reindex'` in the storage state change (also in 4.7).
+- **The description of unit `availability` in the database describes the 4.7.3 behaviour.** It said the online
+  variable is multiplied by the availability; the migration to data version 85 replaces that sentence: for a unit
+  with online variables availability derates its capacity, not the units online, and a unit online keeps its full
+  capacity and `min_load`. A built-in storage's `availability_flow` derates its flow capacity in the same way (its
+  connection and units have no online variables).
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 

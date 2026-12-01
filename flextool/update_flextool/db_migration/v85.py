@@ -646,8 +646,13 @@ V85_TRANSFER_RENAME: dict[str, str] = {"exact": "exclusive_mip"}
 
 
 #: ``{(class, parameter): ((old text, new text), ...)}``: the parts of the shipped descriptions that name ``exact``,
-#: and of the built-in storage texts that named only ``round_trip`` before ``separate``.
+#: of the built-in storage texts that named only ``round_trip`` before ``separate``, and of the unit ``availability``
+#: text that described the derating of the units online (FlexTool 4.7.3 derates the built capacity instead).
 V85_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("unit", "availability"): (
+        ("For online units, the online variable is multiplied by the availability.",
+         "For a unit with online variables, availability derates its capacity, not the units online: a unit online "
+         "keeps its full capacity and min_load."),),
     ("connection", "transfer_method"): (
         ("variable_cost_only, exact, unidirectional", "variable_cost_only, exclusive_mip, unidirectional"),
         ("'regular'/'exact'/'variable_cost_only'", "'regular'/'exclusive_mip'/'variable_cost_only'"),
