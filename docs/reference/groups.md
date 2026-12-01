@@ -1,10 +1,10 @@
 # Groups
 
-Groups are used to make constraints that apply to a group of nodes, units and/or connections. A group is defined by creating a group entity and then creating an entity between the group and its members. The membership entity classes are `group__node`, `group__unit`, `group__connection` and `reserve__upDown__group`. The choice of group members depends on what the group is trying to achieve. For instance a group that limits investments could have a set of `units` included in the group.
+Groups are used to make constraints that apply to a group of nodes, units, connections and/or storages. A group is defined by creating a group entity and then creating an entity between the group and its members. The membership entity classes are `group__node`, `group__unit`, `group__connection`, `group__storage` and `reserve__upDown__group`. The choice of group members depends on what the group is trying to achieve. For instance a group that limits investments could have a set of `units` included in the group.
 
 Flow aggregation (flow limits and aggregated flow outputs) lives on a separate [`flowGroup`](flow_groups.md) class with its own 3-dim membership classes `flowGroup__unit__node` and `flowGroup__connection__node`; see that section below.
 
-## Capacity limits for nodes, units and connections
+## Capacity limits for storages, units and connections
 
 - `invest_method` - How the group limits investment and retirement of its members (a value list of its own, `group_invest_methods`). *not_active* (default): the group sets no limits. *invest* / *retire* / *invest_retire*: which decisions the limits apply to; *_period* uses the `…_period` limits, *_total* the `…_total` limits, *_period_total* both; *no_limit*: no limits even if values are set; *cumulative_limits* uses the cumulative capacity limits. Before database version 77 *not_active* was called *not_allowed*; the upgrade renames stored values, and a database that still holds *not_allowed* for a group stops the run with an error.
 - `invest_max_total` / `invest_min_total` - [MW or MWh] Largest allowed / smallest required total investment of the group over all solves, summed over its units and connections (MW) and storages (MWh: `group__storage`, or `group__node` of a storage's node; a storage counts once). Every investment decision counts; retirements do not reduce it. Constant.
@@ -53,6 +53,7 @@ The demand is the real demand of the group's nodes (the negative inflow, without
 | **Lossy unit inside the group**: a unit whose inputs all come from the group's nodes and whose outputs all go to them, with an efficiency (at full load) below 1 at some step (an electric boiler, an electrolyser into a hydrogen node of the group) | left out: the demand it serves counts one to one |
 | **Connection inside the group**: both ends in the group | left out: the demand at its far end counts one to one, without its losses |
 | **Other connection** (imports, exports, a battery behind an inverter connection) | its actual flow, into the group positive, out of it negative |
+| **Built-in storage** (*round_trip* or *separate*) on a node of the group | its actual flows: the discharge into the node positive, the charging draw negative (as a storage node behind a connection or units) |
 | **Consumption** by the units fed from the group's nodes that are not inside the group (electrolysers into a node outside the group, pumps, chargers) | its actual flow, negative |
 
 Inputs and outputs with `conversion_flow_coeff` 0 carry no energy limit: such an output counts by its flow, and such an input is left out of the storage and inside-the-group rules.

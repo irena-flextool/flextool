@@ -1,7 +1,10 @@
 ## Release 4.8.0 (unreleased) — storages get their own class (data version 85)
 
-Data version 85. Results do not change: a migrated database solves the same model (the exceptions, printed by
-the migration, are below), except where a connection profile meets unit profiles (fixed, see below).
+Data version 85. A migrated database solves the same model (the exceptions, printed by the migration, are below),
+and the numbers of its results do not change, but the storage results move to tables of their own and results of
+FlexTool 4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit
+profiles, and where no reserve link of the model has a `max_share` (both fixed, see below). Testers: the Storages
+reference page has a section "What changed for my storages in 4.8.0".
 
 ### Behaviour changes — read before upgrading
 
@@ -110,7 +113,7 @@ the migration, are below), except where a connection profile meets unit profiles
   the dispatch stay the same. The report names any balance slack of the storage node that the built-in storage does
   not have. A storage in another unit than its node converts only with `--unit-conversion`. In the copy, the
   converted storages report in the storage tables instead of the connection, unit and node tables. See
-  [Storages](docs/reference/storages.md#converting-existing-storages).
+  [Storages](reference/storages.md#converting-existing-storages).
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
   `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
@@ -178,8 +181,22 @@ the migration, are below), except where a connection profile meets unit profiles
   units and connections (an error otherwise). `reserve_duration` applies through the stored energy. See the
   Reserves reference page.
 
+- **Example scenarios with built-in storages.** The example database (`examples.sqlite` and its Excel template) has
+  *wind_battery_round_trip* (a 400 MWh, 100 MW *round_trip* battery with `round_trip_efficiency` 0.9025) and
+  *wind_hydrogen_separate* (a *separate* hydrogen tank in kg with an electrolyser and a fuel cell); the storage
+  how-to describes both. The other examples keep their *node_is_the_storage* storages, so their results stay as in
+  4.7.
+
 ### Improvements
 
+- **The how-tos, the tutorial, the guides and the developer docs describe the storage class.** Storage parameters
+  are given on the storage (`unit_size_energy`, `number_of_existing_storages`, `invest_cost_energy`,
+  `storage_binding_method` ...), not on the node; old parameter and value names in the solve-sequence and
+  stochastics how-tos are corrected (`storage_start_end_method`, *use_reference_value*, *fixed* profiles).
+- **The Excel templates follow an upgraded example database.** When FlexTool sets up its runtime files (the
+  FlexTool window at start, `flextool-update`) and rebuilds a `templates/examples.sqlite` left by an earlier FlexTool, `templates/example_input_template.xlsx` is rebuilt from it
+  too (before, it was made only when missing, so a project folder from 4.7 kept a workbook without the storage
+  sheets).
 - **The FlexTool window warns about an input database newer than this FlexTool.** Opening a project or refreshing
   its input sources shows a warning that names the database, its data version and this FlexTool's version, and
   says to update FlexTool (once per database in a session). Before, the newer database was listed silently and

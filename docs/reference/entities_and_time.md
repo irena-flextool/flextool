@@ -19,7 +19,7 @@ Entities with two or more dimensions:
 - `storage__profile`: defines a profile limit (upper, lower, or fixed) for the state of a storage
 - `group__storage`: puts a storage in a group's investment, retirement and cumulative capacity limits
 - `commodity__node`: defines if a node is a source or sink for a commodity
-- `reserve__upDown__unit__node` and `reserve__upDown__connection__node`: reserve capacity from a source to the target node
+- `reserve__upDown__unit__node`, `reserve__upDown__connection__node` and `reserve__upDown__storage__node`: reserve capacity from a source to the target node
 
 See the other pages of this section for more detailed explanations.
 
@@ -69,7 +69,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
     **How the data is combined.** Each time series gets one value per new time step, combined over the time steps of the timeline that form it by a rule that depends on what the value is:
 
     - *Summed*: `inflow` and `energy_margin_adder` (energy per time step). A constant counts once per time step it combines.
-    - *Averaged, weighted by the durations of the time steps*: commodity `price`, `co2_price`, `other_operational_cost`, `availability` of units, connections and nodes, `min_load`, `penalty_up` / `penalty_down`, `reservation`, `self_discharge_loss`, `inertia_limit`, `non_synchronous_limit`, `max_instant_flow` / `min_instant_flow` (the limit applies to the step-average flow), `timeset_weights` and `profile`. `self_discharge_loss` compounds per hour, so its mean is a close approximation (0.01 and 0.03 give 0.02; the exact rate would be 0.019951).
+    - *Averaged, weighted by the durations of the time steps*: commodity `price`, `co2_price`, `other_operational_cost`, `availability` of units, connections and storages, `min_load`, `penalty_up` / `penalty_down`, `reservation`, `self_discharge_loss`, `inertia_limit`, `non_synchronous_limit`, `max_instant_flow` / `min_instant_flow` (the limit applies to the step-average flow), `timeset_weights` and `profile`. `self_discharge_loss` compounds per hour, so its mean is a close approximation (0.01 and 0.03 give 0.02; the exact rate would be 0.019951).
     - *Harmonic mean*: `efficiency` and `efficiency_at_min_load` take the mean of 1/efficiency (the fuel per output), so the fuel use of a flow that is constant over the step is exact: 0.4 and 0.5 give 1/efficiency 2.25, not 1/0.45. With a `min_load` that varies within a new time step, the `min_load_efficiency` curve of that step is an approximation (a warning names the units).
     - *Last*: `storage_state_reference_value` takes the value of the new time step's last time step (the state at its end).
 
@@ -343,7 +343,7 @@ result labels of that node follow it. Time steps are hours, so the node's *rate*
 | flows summed over a period (annualized) | MWh/a | m3/a | MWh_th/a |
 | prices, `penalty_up` / `penalty_down`, commodity `price` | CUR/MWh | CUR/m3 | CUR/MWh_th |
 | `invest_cost`, `fixed_cost`, `net_salvage_value` of a unit whose capacity is on the node | CUR/kW | CUR per 0.001 m3/h | CUR/kW_th |
-| the same of a storage node | CUR/kWh | CUR per 0.001 m3 | CUR/kWh_th |
+| `invest_cost_energy`, `fixed_cost_energy` of a storage on the node | CUR/kWh | CUR per 0.001 m3 | CUR/kWh_th |
 
 The rule: a unit ending in `Wh` drops the `h` for the rate (MWh → MW, MWh_th → MW_th, kWh → kW), any other unit
 gets `/h` (m3 → m3/h, t → t/h). The value is case-sensitive (`mwh` gives `mwh/h`). It is a label only: FlexTool
@@ -353,7 +353,7 @@ like a rate).
 **Costs per kW and kWh.** `invest_cost`, `fixed_cost` and `net_salvage_value` (and the group
 `penalty_capacity_margin`) are entered per kW or kWh, and FlexTool multiplies them by 1000. For a node in another
 unit they are per 0.001 of the rate or the amount. A desalination unit that costs 500 CUR per m3/h of capacity has
-`invest_cost` 0.5 (500 × 0.001); a water tank that costs 20 CUR per m3 has `invest_cost` 0.02. The capacities
+`invest_cost` 0.5 (500 × 0.001); a water tank that costs 20 CUR per m3 has `invest_cost_energy` 0.02. The capacities
 themselves are entered unchanged (2000 m3/h is 2000).
 
 **Efficiencies** are output units per input unit: a desalination unit that makes 12 m3 of water per MWh of heat has
@@ -367,7 +367,7 @@ unit's capacity follows its output nodes (its input nodes when it has no output)
 different units, the label shows how the capacity is used: `MW + MW_th` when the outputs share the capacity (a unit
 with several outputs or inputs, which FlexTool models with a sum of its outputs), `MW; MW_th` when each output is
 only capped on its own. A connection's flow to each of its nodes takes that node's unit (`connection__leftward` /
-`__rightward`). A storage node's annuity and investment cost are per its amount unit (CUR/MWh, CUR/m3): its
+`__rightward`). A storage's annuity and investment cost are per its amount unit (CUR/MWh, CUR/m3): its
 capacity is an amount, how much it holds. A unit's or connection's are per its rate unit (CUR/MW, CUR/(m3/h)): its
 capacity is a rate.
 

@@ -30,6 +30,32 @@ retirement and cumulative capacity limits (in MWh; see [Groups](groups.md)). Oth
 its node where noted below ("Groups" under [Built-in storage: round_trip](#built-in-storage-round_trip), which
 applies to both built-in methods).
 
+## What changed for my storages in 4.8.0
+
+- **Your database is upgraded when it is opened, and the original is kept.** FlexTool keeps the file as it was as
+  `<name>.v84.bak` beside it (e.g. `input.sqlite.v84.bak`; an older database gets its own version number), which
+  FlexTool 4.7 can still open. An existing copy is never overwritten. An Excel workbook is kept as
+  `<stem>.v<version>.bak.xlsx`.
+- **Each storage node becomes a storage of the same name** with `storage_method` *node_is_the_storage*, on the
+  same node, and the model is the same. The storage parameters move from the node to the storage: `existing` and
+  `virtual_unitsize` become `number_of_existing_storages` and `unit_size_energy`, `invest_cost` and `fixed_cost`
+  become `invest_cost_energy` and `fixed_cost_energy`, and state profiles become `storage__profile`. Where old
+  data give a storage sizes that no single pair can reproduce in every scenario, the upgrade prints the storage and
+  the scenarios.
+- **The storage results are in the `storage_*` tables** (`storage_state__dt`, `storage_capacity__d`, ...) and
+  under the **Storages** group of the result viewer, keyed by the storage's name; the node tables keep the node's
+  balance. Plot settings of your own that name a removed node table get warning W-0407.
+- **Results of FlexTool 4.7 are not plotted.** The result viewer, the comparison and the AI assistant refuse result
+  folders of an earlier FlexTool: run the scenarios again (the model is the same, so are the results).
+- **A new storage is *round_trip* by default.** A storage you add yourself and charge with your own units or
+  connections needs `storage_method` *node_is_the_storage*.
+- **To try the built-in methods,** run `flextool-flatten-storages` on a copy of your database (it writes a
+  converted copy and a report and never changes your file; see
+  [Converting existing storages](#converting-existing-storages)), or add a new storage with *round_trip* or
+  *separate*. The example database has two scenarios with built-in storages: *wind_battery_round_trip* (a 400 MWh,
+  100 MW battery, `round_trip_efficiency` 0.9025) and *wind_hydrogen_separate* (a hydrogen tank in kg with an
+  electrolyser and a fuel cell); see [How to add a built-in battery](../how_to/storage_hydro.md#how-to-add-a-built-in-battery-round_trip-and-size-it).
+
 ## Size of the storage
 
 - `unit_size_energy` - [MWh] Energy capacity of one unit of the storage (in the storage's unit of measure: see

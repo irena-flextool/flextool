@@ -416,7 +416,7 @@ conserves energy at both ends without any per-arc weights or filters.
 A unit or connection whose every balance node is coarse is a *coarse
 process* (`params._coarse.coarse_process_frames` → `processCoarse`,
 `process_coarse_step`): its flows, units online, start-ups / shut-downs,
-reserve and the direction of an exact connection have one column per
+reserve and the direction of an exclusive_mip connection have one column per
 coarse step (`model/_coarse_flows`, §3.6).  Only a process with a delay
 keeps the solve's steps (`flex_data.coarse_process_exclusions`), plus
 Benders cross-region arcs and master flows (§3.5), stochastic processes
@@ -606,7 +606,7 @@ Schema:
   using the parent's realised data
 - `solve.fix_storage_periods` — periods where the parent's last
   storage value becomes a target for the child
-- `node.storage_nested_fix_method` — how the child handles the
+- `storage.storage_nested_fix_method` — how the child handles the
   fix-storage target (`fix_quantity` / `fix_price` / etc.; `fix_price`
   requires `storage_state_reference_price`)
 
@@ -696,7 +696,7 @@ features. Quick map (full text in
   `solve.rolling_solve_horizon`, `solve.contains_solves`,
   `solve.fix_storage_periods`, `solve.stochastic_branches`,
   `solve.new_stepduration`, `group.new_stepduration`,
-  `group.decomposition_method`, `node.storage_nested_fix_method`.
+  `group.decomposition_method`, `storage.storage_nested_fix_method`.
 - [How-to recipes](../how_to/index.md) — practical recipes for setting up
   Benders regions, rolling windows, nested solves, and stochastic
   branches.

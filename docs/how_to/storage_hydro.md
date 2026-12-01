@@ -8,26 +8,39 @@
 In the ***Init*** SQLite database, there is a `scenario` *wind_battery*.
 In the example, the *wind_plant* alone is not able to meet the load in all conditions, but the *battery* will help it to improve the situation.
 
-In FlexTool, only `nodes` can have storage. `Nodes` can therefore be demand nodes, storage nodes or both. 
+A storage is an entity of its own (class `storage`), linked to the node it serves with `storage__node`. This
+example uses the method *node_is_the_storage*: the node *battery* holds the storage state, and the connection
+*battery_inverter* (below) charges and discharges it from *west*. The two sections after this one show the built-in
+methods, where FlexTool makes the charging and discharging itself (scenarios *wind_battery_round_trip* and
+*wind_hydrogen_separate* in the same database). An older database with storage nodes like this one can be converted
+to the built-in methods with `flextool-flatten-storages` (see
+[Storages](../reference/storages.md#converting-existing-storages)).
 
-The `node` needs to be added to an alternative in the `Entity Alternative` sheet. 
+The `node` *battery* and the `storage` *battery* both need to be added to an alternative in the `Entity Alternative`
+sheet (a storage is off where it has no entity alternative).
 
-To make a storage node one the required parameters are:
+The node *battery* keeps the balance parameters:
 
-- `node_type`: storage
-- `existing`: The maximum storage size of battery as the potential energy [MWh]
+- `node_type`: balance
 - `penalty_up`: a large number to prefer not creating energy from nowhere
-- `penalty_down`: a large number to prefer not creating energy from nowhere
+- `penalty_down`: a large number to prefer not losing energy to nowhere
+
+The storage *battery*, linked with `storage__node` (*battery*, *battery*), has the storage parameters (`storage_c` and
+`storage_t` sheets if using Excel input data):
+
+- `storage_method`: *node_is_the_storage*
+- `unit_size_energy`: The storage size of one battery [MWh]
+- `number_of_existing_storages`: How many such batteries exist (the existing storage is the product of the two)
 
 Additional parameters:
 
 - `self_discharge_loss` The fraction of energy lost in each hour (0.01: the content shrinks by 1/1.01 per hour). It is applied continuously, so it is exact for time steps of any length; energy charged within a step is treated as spread evenly over the step.
 
-Storage states can be tied to a value. For this three methods are introduced:
+Storage states can be tied to a value. For this three storage parameters are introduced:
 
 - `storage_start_end_method`: Fixes start and/or end state of the storage to a chosen value. This is for the start and the end of the whole model timeline (not for individual solves in case the model is rolling forward): the end value applies to the model's last timestep in every solve whose horizon contains it. It is meant for simple models; with several solves or rolls `storage_state_reference_value` with `storage_solve_horizon_method` *use_reference_value* is usually the better choice. A later roll or a later solve of a solve sequence starts from the storage state realised at the end of the realised part of the previous roll or solve.
     -  `storage_state_start` and `storage_state_end` set these values.
-- `storage_bind_method`: Forces the start and end values to be the same for the chosen  time interval (timeset, period or solve)
+- `storage_binding_method`: Forces the start and end values to be the same for the chosen  time interval (timeset, period or solve)
 - `storage_solve_horizon_method`: Fixes the state of the storage at the end of the solve horizon or sets a price for the stored energy at the end of the solve horizon
     - `storage_state_reference_value` and `storage_state_reference_price` set these values
   
@@ -70,6 +83,11 @@ Finally `connection_node_node` is needed between inverter, the battery and the d
 
 ## How to add a built-in battery (round_trip) and size it
 
+**(examples.sqlite, scenario: wind_battery_round_trip)**
+***init - west - wind - battery_round_trip***
+
+In the example, the storage is called *battery_built_in* and has the numbers used below.
+
 A `storage` with `storage_method` *round_trip* (the default for a new storage) charges and discharges from its node
 by itself: no storage node, unit or connection of your own is needed.
 
@@ -95,6 +113,9 @@ Give only one of them and the model invests in whole batteries (energy and power
 and it sizes energy and power on their own. See [Storages](../reference/storages.md#built-in-storage-round_trip).
 
 ## How to add a built-in storage with its own charging and discharging machines (separate)
+
+**(examples.sqlite, scenario: wind_hydrogen_separate)**
+***init - west - wind - hydrogen_separate***
 
 A `storage` with `storage_method` *separate* charges through one machine and discharges through another, each with
 its own size, efficiency and costs: a pumped hydro plant with a pump and a turbine, or an electrolyser, a tank and a
@@ -123,6 +144,13 @@ For investment, `invest_cost_energy` [CUR/kWh] prices the storage, `invest_cost_
 (note W-0316), so the storage behaves as *simultaneous_allowed*. See
 [Storages](../reference/storages.md#built-in-storage-separate).
 
+The example *hydrogen_tank* is a hydrogen storage in its own unit of measure: `unit_of_measure` *kg* and
+`unit_conversion` 0.0333 (MWh per kg) on the electricity node *west*. Its `unit_size_energy` (300 000 kg) and
+`unit_size_charge` (3000 kg/h into the tank) are in kg, its `unit_size_discharge` (a 50 MW fuel cell) in the node's
+MW. With `charge_efficiency` 0.7 the electrolyser draws 3000 × 0.0333 / 0.7 ≈ 143 MW at full power; with
+`discharge_efficiency` 0.5 the fuel cell takes 50 / (0.5 × 0.0333) ≈ 3000 kg/h. See
+[Unit of measure of a built-in storage](../reference/storages.md#unit-of-measure-of-a-built-in-storage).
+
 ## How to create a hydro reservoir
 **hydro_reservoir.sq**
 
@@ -133,13 +161,13 @@ The objective is to create a hydro power plant with a reservoir and connect it t
 
 Hydro reservoir power plant requires three components:
 
-- Reservoir `node`
+- Reservoir `node` and its `storage`
 - Hydro `unit`
 - Output `node`
 
 It can be useful to create a new alternative for these components to be able to include and exclude them from the scenarios.
 
-The reservoir is made with a node as only nodes can have storage in FlexTool. The incoming water can be represented by the inflow parameter. It can be a constant or a time variant. 
+The reservoir is a node *reservoir* with a storage *reservoir* on it (`storage__node`, `storage_method` *node_is_the_storage*): the hydro unit draws from the node, which holds the storage state. The incoming water can be represented by the inflow parameter of the node. It can be a constant or a time variant. 
 
 There are two ways to handle the water to electricity coefficient. In this example we store the water as volume and convert it to electricity in the unit. 
 This option is better when modelling river systems with multiple reservoirs. Note that in the results, the state of the reservoir is then as volume.
@@ -149,14 +177,20 @@ In this implementation of reservoir hydro power, there is an option to spill wat
 
 Add the *reservoir* node to an alternative in the `Entity Alternative` sheet. 
 
+Add the *reservoir* storage to the same alternative and link it to its node with `storage__node` (*reservoir*, *reservoir*).
+
 The required parameters of the reservoir node are (node_c and node_t sheets if using Excel input data):
 
-- `node_type`: storage
+- `node_type`: balance
 - `inflow`: Mapping of the incoming water as volume [m^3/h]
-- `existing`: The maximum size of the reservoir [m^3]
 - `penalty_up`: a larger number than with the demand node to not allow creating extra water if not enough electricity is being created
 - `penalty_down`: 0 or a large number (spilling or not)
-- a `storage_method` to set the behaviour on how the storage levels should be managed - for short duration storages *bind_within_timeblock* may be best (a rolling solve uses it as *bind_within_period*) and for seasonal storages it could be best to use *bind_within_solve*. If historical storage level time series are available, it can be beneficial to use *fix_start* in the `storage_start_end_method` together with `storage_solve_horizon_method` *use_reference_value*, which will pick the storage level at the end of each solve from the time series provided as a reference (*storage_state_reference_value*). See `flextool/schemas/spinedb_schema.json` for the full enumeration of `storage_binding_method` values and the silent-degrade behaviour of the `*_blended_weights` variants; DB migration v55 renamed several legacy names (e.g. `bind_within_timeset` → `bind_within_timeblock`).
+
+The required parameters of the reservoir storage are (storage_c and storage_t sheets if using Excel input data):
+
+- `storage_method`: *node_is_the_storage*
+- `unit_size_energy` and `number_of_existing_storages`: The size of the reservoir [m^3] is their product (e.g. the size and 1)
+- a `storage_binding_method` to set the behaviour on how the storage levels should be managed - for short duration storages *bind_within_timeblock* may be best (a rolling solve uses it as *bind_within_period*) and for seasonal storages it could be best to use *bind_within_solve*. If historical storage level time series are available, it can be beneficial to use *fix_start* in the `storage_start_end_method` together with `storage_solve_horizon_method` *use_reference_value*, which will pick the storage level at the end of each solve from the time series provided as a reference (*storage_state_reference_value*). See `flextool/schemas/spinedb_schema.json` for the full enumeration of `storage_binding_method` values and the silent-degrade behaviour of the `*_blended_weights` variants; DB migration v55 renamed several legacy names (e.g. `bind_within_timeset` → `bind_within_timeblock`).
 
 The `unit` is connected to the *reservoir* `node` and the output `node` *demand_node* (unit_c and unit_node_c in excel):
 
@@ -238,9 +272,9 @@ For a hydro pump storage one needs the following components:
 
 - Demand `node` 
 - hydro_plant `unit` with 
-- storage `node`, 
+- reservoir `node` with its `storage`, 
 - hydro_pump `unit` with 
-- pump storage `node` 
+- pump storage `node` with its `storage` 
 - a source for external energy (pumped storage plant will lose energy due to charging losses). Wind power plant will be used as a source for external energy.
 
 There are two ways to handle the water to electricity coefficient. Here, we convert the reservoir capacity and inflow to potential energy. 
@@ -251,12 +285,16 @@ The *reservoir* `node` needs to be added to an alternative in the `Entity Altern
 
 The required parameters of the reservoir node are (node_c and node_t sheets if using Excel input data):
 
-- `node_type`: storage
+- `node_type`: balance
 - `inflow`: Mapping of the incoming water as the potential energy [MWh] per time step (on hourly steps, the potential power in MW)
-- `existing`: The maximum size of the reservoir as the potential energy [MWh]
 - `penalty_up`: a large number to prefer not creating energy from nowhere
 - `penalty_down`: 0 or a large number (spilling or not)
-- a `storage_method` to set the behaviour on how the storage levels should be managed - for short duration storages *bind_within_timeblock* may be best (a rolling solve uses it as *bind_within_period*) and for seasonal storages it could be best to use *bind_within_solve*. If historical storage level time series are available, it can be beneficial to use *fix_start* in the `storage_start_end_method` together with `storage_solve_horizon_method` *use_reference_value*, which will pick the storage level at the end of each solve from the time series provided as a reference (*storage_state_reference_value*). See `flextool/schemas/spinedb_schema.json` for the full enumeration of `storage_binding_method` values and the silent-degrade behaviour of the `*_blended_weights` variants; DB migration v55 renamed several legacy names (e.g. `bind_within_timeset` → `bind_within_timeblock`).
+
+The storage *reservoir* on that node (`storage__node`, added to the same alternative; storage_c and storage_t sheets) has:
+
+- `storage_method`: *node_is_the_storage*
+- `unit_size_energy` and `number_of_existing_storages`: The size of the reservoir as the potential energy [MWh] is their product
+- a `storage_binding_method` to set the behaviour on how the storage levels should be managed - for short duration storages *bind_within_timeblock* may be best (a rolling solve uses it as *bind_within_period*) and for seasonal storages it could be best to use *bind_within_solve*. If historical storage level time series are available, it can be beneficial to use *fix_start* in the `storage_start_end_method` together with `storage_solve_horizon_method` *use_reference_value*, which will pick the storage level at the end of each solve from the time series provided as a reference (*storage_state_reference_value*). See `flextool/schemas/spinedb_schema.json` for the full enumeration of `storage_binding_method` values and the silent-degrade behaviour of the `*_blended_weights` variants; DB migration v55 renamed several legacy names (e.g. `bind_within_timeset` → `bind_within_timeblock`).
 
 The `unit` is connected to the *reservoir* `node` and the output `node` *nodeA* (unit_c and unit_node_c in excel):
 
@@ -267,20 +305,21 @@ The `unit` is connected to the *reservoir* `node` and the output `node` *nodeA* 
 
 ![Hydro reservoir for pump](../img/concept/hydro_reservoir_for_pump.png)
 
-Next create the pump_storage. This is the downstream storage from the hydro plant. Again it should be added to an alternative in the `Entity Alternative` sheet and have same the parameters as the reservoir:
+Next create the pump_storage. This is the downstream storage from the hydro plant. Again it is a node and a storage of the same name (`storage__node`), both added to an alternative in the `Entity Alternative` sheet, with the same parameters as the reservoir:
 
-- `node_type`: storage
-- `existing`: The maximum size of the storage [MWh]. Note that this really represents the mass of the water and it should be converted as the potential of the energy of the reservoir-plant system. So that 1 liter of water has the same energy in both storages.
-- `penalty_up`: a large number to avoid creating energy from nowhere
-- `penalty_down`: 0
+- node `node_type`: balance
+- node `penalty_up`: a large number to avoid creating energy from nowhere
+- node `penalty_down`: 0
+- storage `storage_method`: *node_is_the_storage*
+- storage `unit_size_energy` and `number_of_existing_storages`: The size of the storage [MWh] is their product. Note that this really represents the mass of the water and it should be converted as the potential of the energy of the reservoir-plant system. So that 1 liter of water has the same energy in both storages.
 
 In this example database, we have both a closed system and a river system. The difference is that in the closed system the inflow is zero in both reservoir and pump_storage. In river system we have the incoming water for the reservoir as in the reservoir example. In the downstream pump storage, we implement an outflow as the negative inflow representing the minimum amount of water that has to flow out of the system at each timestep to not dry out the river. The `penalty_down` is set as 0 to allow it let more water go when it needs to, otherwise the storages will keep filling up if the incoming water is larger than the minimum outgoing water.
 
-The storage level fixes should be the same in both storages (reservoir and pump storage). Here:
+The storage level fixes should be the same in both storages (reservoir and pump storage). Here, on the storages:
 
-- `fix_start_end_method`: *fix_start*
+- `storage_start_end_method`: *fix_start*
 - `storage_state_start`: 0.5
-- `bind_storage_method`: *bind_with_timeset*
+- `storage_binding_method`: *bind_within_timeblock*
 
 This sets the starting storage levels to be 50%. The binding will also constrain the state of the storage at the end of of each timeset to be the same as in the beginning of the timeset.
 

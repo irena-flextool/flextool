@@ -71,7 +71,7 @@ The yearly investment payments fall at the start of each year by default (the an
 
 ### The discount rate (per technology)
 
-Each unit, connection, and storage node can have its own `discount_rate` parameter (default: 0.05, i.e., 5%). This represents the **weighted average cost of capital (WACC)** -- the return that investors require to finance the technology.
+Each unit, connection, and storage can have its own `discount_rate` parameter (default: 0.05, i.e., 5%). This represents the **weighted average cost of capital (WACC)** -- the return that investors require to finance the technology.
 
 The discount rate converts a lump-sum investment cost into annual payments over the technology's payback time (`payback_time`, else its `lifetime_technical`) using the standard annuity formula:
 
@@ -109,7 +109,7 @@ Different technologies can have different discount rates reflecting their risk p
 
 ### Fixed costs
 
-Fixed costs (`fixed_cost` parameter on units, connections, and nodes) represent annual operation and maintenance costs that are incurred regardless of how much the asset is used. They are expressed in CUR/kW/year (or CUR/kWh/year for storage).
+Fixed costs (`fixed_cost` on units and connections; `fixed_cost_energy` on storages, and on a built-in storage also `fixed_cost_flow` or `fixed_cost_charge` / `fixed_cost_discharge`) represent annual operation and maintenance costs that are incurred regardless of how much the asset is used. They are expressed in CUR/kW/year (or CUR/kWh/year for storage).
 
 For **existing** assets, fixed costs are applied each year, discounted like the operating costs.
 
@@ -123,7 +123,7 @@ For **invested** assets, the fixed cost is paid in every period the new capacity
 | `discount_offset_investment` | Model | 0 | Where in the year the yearly investment payments and salvage credits fall (0 = start, 1 = end); the annual payment is sized for it |
 | `discount_offset_operations` | Model | 0.5 | Where in the year operating and fixed costs fall (0.5 = middle) |
 | `discount_rate` | Entity | 0.05 | Technology-specific WACC for annualizing investments; 0 gives invest_cost / payback_time |
-| `invest_cost` | Entity | - | Overnight investment cost [CUR/kW] |
+| `invest_cost` | Entity | - | Overnight investment cost [CUR/kW] (a storage: `invest_cost_energy` [CUR/kWh], and on a built-in storage `invest_cost_flow` or `invest_cost_charge` / `invest_cost_discharge` [CUR/kW]) |
 | `lifetime_technical` | Entity | - | How long the capacity operates [years]; required when the entity invests or retires with a cost and has no `payback_time` |
 | `payback_time` | Entity | `lifetime_technical` | Years over which `invest_cost` is annualized |
 | `fixed_cost` | Entity | - | Annual fixed O&M cost [CUR/kW/year] |

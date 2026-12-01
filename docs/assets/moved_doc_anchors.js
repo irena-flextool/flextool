@@ -54,7 +54,7 @@
     "reference": {
       "additional-entities-for-further-functionality": "user_constraints/",
       "behaviour-change-notices": "parameter_groups/#behaviour-change-notices",
-      "capacity-limits-for-nodes-units-and-connections": "groups/#capacity-limits-for-nodes-units-and-connections",
+      "capacity-limits-for-nodes-units-and-connections": "groups/#capacity-limits-for-storages-units-and-connections",
       "choosing-the-coefficients-typical-patterns": "units/#choosing-the-coefficients-typical-patterns",
       "co2-costs-and-limits": "groups/#co2-costs-and-limits",
       "commodities": "commodities/#commodities",

@@ -27,8 +27,8 @@ Notes about the storage options with stochastics:
 
 - The best options to use are:
 
-  - `storage_state_start_end_method`: fix_start or fix_start_end (and the their values)
-  - `storage_solve_horizon_method`: fix_value or fix_price (and their values)
+  - `storage_start_end_method`: fix_start or fix_start_end (and their values)
+  - `storage_solve_horizon_method`: use_reference_value or use_reference_price (and their values)
 
 - `storage_binding_method` works per path of the stochastic tree (a path runs from the solve's first step through the trunk periods, the shared periods before the split, to the end of one forecast branch). With *bind_within_solve* the cycle closes once per path: the last step of every forecast branch ends at the level the solve's first step starts from. When the fan opens in the solve's first period, each forecast's first step continues from the last step of its own path, and since all the paths end at the same level, all the forecasts start from it too. With *bind_forward_only* (the default) a fan that opens later continues from the trunk's last step, and the forecasts of a fan that opens in the solve's first period all start from the same level: the solve's start state (the `storage_state_start` value, or the state carried in from the previous roll or solve), or, with neither (*fix_nothing*), one free level shared by all the forecasts. With `storage_start_end_method` *fix_start* (or *fix_start_end*) the start of each forecast is pinned to the given share (`storage_state_start`) of that forecast's own storage capacity, so where the capacity differs by forecast (investment or divestment per forecast) the starting energy differs although the share is the same; without a fixed start all the forecasts start from the same level. 
 

@@ -10,11 +10,11 @@ The solve will invest only if it has an array of `invest_periods` set, telling t
 
 A period in `realized_invest_periods` must also be in the same solve's `invest_periods`; FlexTool stops with an error naming the solve and the periods otherwise. A solve dispatches a period (`realized_periods`) only once its investments are realized: when another solve lists the period in `invest_periods`, a solve up to and including the dispatching one (not a rolling one) must list it in `realized_invest_periods` (a solve without `realized_invest_periods` realizes the investments of its `realized_periods` that are also in its `invest_periods`), otherwise FlexTool stops with an error naming the solve and the period, before anything solves. A solve's own `invest_periods` count as decided for its own dispatch: a solve that dispatches a period it invests in without listing it in `realized_invest_periods` runs, with warning W-0641, since the investments that dispatch used are neither reported nor handed to later solves. Without investments, and in a chain where each solve realizes the investments and the dispatch of its own period, nothing changes. Each period's investments should be realized by only one solve: do not list the same period in the `realized_invest_periods` of two solves. If you do, FlexTool logs a warning naming both solves and the period. Dispatch timesteps, on the other hand, may be realized by more than one solve (for example an investment solve and a dispatch solve nested inside it that both have the same period in `realized_periods`). For the overlapping timesteps the solve that runs later is kept and the earlier solve's results are not reported. FlexTool logs one warning per pair of solves and period, giving the number of overlapping timesteps. Timesteps that only the earlier solve realizes are still reported from the earlier solve.
 
-First, the investment parameters need to be included both for the *battery_inverter* and *battery* entities:
+First, the investment parameters need to be included both for the connection *battery_inverter* and the storage *battery* (a *node_is_the_storage* storage on the node *battery*):
 
 - `invest_method` - the modeller has options to limit the investment and retirement. Options are *not_allowed*, invest, retire or invest and retire. These have the sub options of no limit *invest_no_limit*, limit the amount per period: *invest_period*, limit the total amount invested *invest_total* or limit both the total investment and the investment per period *invest_period_total*. 
 
-  - If the investment is limited, it requires the corresponding maximum/minimum investment (power [MW] or energy [MWh]) to the virtual capacity. This can be set to individual entities or groups of entities:
+  - If the investment is limited, it requires the corresponding maximum/minimum investment (power [MW] or energy [MWh]) in the units of capacity (`virtual_unitsize` of a unit or connection, `unit_size_energy` of a storage). This can be set to individual entities or groups of entities:
     
     - `invest_max_total`
     - `invest_max_period`
@@ -25,7 +25,7 @@ First, the investment parameters need to be included both for the *battery_inver
     - `retire_min_total`
     - `retire_min_period`
  
-- `invest_cost` - overnight investment cost new capacity [currency/kW] for the *battery_inverter* and [currency/kWh] for the *battery*. Other one can be left empty or zero, since they will be tied together in the next phase. Here we will assume a fixed relation between kW and kWh for this battery technology, but for example flow batteries could have separate investments for storage and charging capacities.
+- `invest_cost` - overnight investment cost new capacity [currency/kW] for the *battery_inverter*; for the storage *battery* it is `invest_cost_energy` [currency/kWh]. Other one can be left empty or zero, since they will be tied together in the next phase. Here we will assume a fixed relation between kW and kWh for this battery technology, but for example flow batteries could have separate investments for storage and charging capacities.
 - `discount_rate` - discount rate (WACC) [e.g. 0.05 means 5%] for the technology that reflects the financing cost and risk. In the same terms as the cost inputs (real or nominal); not the model's `social_discount_rate`, which weighs costs over time.
 - `lifetime_technical` - technical lifetime of the technology: how long new capacity operates [years]
 - `payback_time` - years over which the investment cost is annualized (together with the discount rate). Without it,
@@ -39,7 +39,7 @@ Additional parameters:
 
 - `lifetime_method`: at the end of the technical lifetime the plant is replaced automatically (`reinvest_automatic`, the default), the model chooses how much new capacity to build (`reinvest_choice`), or nothing is rebuilt (`no_reinvestment`, investment only during the first technical lifetime from the model start — for one-off additions like plant refurbishments).
 - `age_at_model_start` (or `build_year` with the `model` parameter `start_year`) and `end_of_life_method`: the age of the existing capacity, and how an end of life inside a period is rounded to a period start (`closest_seam` by default; `previous_seam` for capacity-adequacy studies). See [lifetime, age and end of life](../reference/units.md#lifetime-age-and-end-of-life).
-- `construction_lead_time` [years]: time from the investment decision until the capacity starts to operate. The start is rounded to the start of a period by `construction_lead_time_method` (below), on the periods of the whole model (all its solves). Constant or period (a map may set a different lead time per decision period). Default 0. Applies to `unit`, `connection` and `node` investments, deterministic and stochastic alike.
+- `construction_lead_time` [years]: time from the investment decision until the capacity starts to operate. The start is rounded to the start of a period by `construction_lead_time_method` (below), on the periods of the whole model (all its solves). Constant or period (a map may set a different lead time per decision period). Default 0. Applies to `unit`, `connection` and `storage` investments, deterministic and stochastic alike.
   - **Terms.** The *investment decision* is taken in a period of the solve's `invest_periods`. The capacity is *in construction* from the decision period until it *comes online* at the *start of operation*; from then on it is in service. Without a lead time, the capacity comes online in the decision period.
   - **Results.** In the capacity results (`unit_capacity__d`, `connection_capacity__d`, `storage_capacity__d`) *invested* is the capacity that comes online in the period and *in_construction* the capacity decided but not yet operating (empty without a lead time); *total* is the capacity in service and does not include capacity in construction. Over combined solves (a chain of solves, invest then dispatch) every realized investment is counted once, in the period it comes online.
   - **Limits.** `invest_max_period` / `invest_min_period` (also of groups) count the capacity coming online in the period; the investment is decided earlier. `invest_max_total` / `invest_min_total` count every investment decision.
@@ -54,7 +54,7 @@ Additional parameters:
     **Construction lead time and stochastics compose automatically.** When the investments of a stochastic investment solve are per forecast after the reveal (`invest_solve_branching_method` `investments_after_reveal_period` or `investments_at_reveal_period`, see [Stochastic investment](stochastics.md#stochastic-investment)), a long-lead technology that must be online *after* the reveal has to be *ordered* in a period whose investments are shared, so its investment is a single here-and-now decision, while a short-lead technology can be ordered in a per-forecast period and react per forecast. This staging is emergent (no extra parameter). The two stay separate: the branching method is the *information* boundary (which order periods are shared), the lead time is the *physics* (how early you must order); set both consistently for staging.
 
 - `net_salvage_value`: the value received when capacity stops operating [CUR/kW]: scrap value minus decommissioning cost (an income when positive, a cost when decommissioning costs more). Existing capacity can be retired with an `invest_method` that allows retirement (*retire_…*, *invest_retire_…*, *cumulative_limits*), and with *invest_retire_…* or *cumulative_limits* also the capacity the model builds. A retirement happens at the start of a period: the investment is sunk (a built plant pays the rest of its loan then), the full net salvage value of that period is received, and the fixed costs stop. Capacity kept to its end of life gets its salvage value as a level yearly credit in its yearly price. A period map can express a resale value that falls with age or time. See [retirements](../reference/units.md#retirements) and the example below.
-- `fixed_cost`: Annual cost for capacity [CUR/kW]
+- `fixed_cost`: Annual cost for capacity [CUR/kW] (for a storage `fixed_cost_energy` [CUR/kWh], and for a built-in storage also `fixed_cost_flow` or `fixed_cost_charge` / `fixed_cost_discharge`)
 
 In many cases some of the investment decisions are tied to each other. Here the battery capacity and the connection capacity of the *battery_inverter* will be tied as they are simultaneously limited by the choice of the battery technology to be invested in.
 
@@ -68,7 +68,7 @@ Both *battery_inverter* and *battery* need a coefficient to tell the model how t
 
 ```
 sum_i(`constraint_invested_capacity_coeff` * `v_invest`) = `constant`
-      where i is any unit, connection or node that is part of the constraint
+      where i is any unit, connection or storage that is part of the constraint
 ```
 
 When the `constraint_invested_capacity_coeff` for *battery* is set at 1 and for the *battery_inverter* at -8, then the equation will force *battery_inverter* `v_invest` to be 8 times smaller than the *battery* `v_invest`. The negative term can be arranged to the right side of the equation, which yields:
@@ -91,7 +91,7 @@ Finally, FlexTool can mix several types of constraint coefficients: `constraint_
 
 ```
   + sum_i [constraint_invested_capacity_coeff(i) * v_invest]
-           where i contains [node, unit, connection] belonging to the constraint
+           where i contains [storage, unit, connection] belonging to the constraint
   + sum_i [constraint_retired_capacity_coeff(i) * v_divest]
   + sum_i [constraint_cumulative_pre_built_capacity_coeff(i) * pre_built]
            where pre_built = existing + Σ v_invest of earlier periods still in service − Σ v_divest of earlier periods
@@ -100,7 +100,7 @@ Finally, FlexTool can mix several types of constraint coefficients: `constraint_
   + sum_j [constraint_flow_coeff(j) * capacity]
            where j contains [unit--node, connection--node] belonging to the constraint
   + sum_k [constraint_state_coeff(k) * capacity]
-           where k contains [node] belonging to the constraint
+           where k contains [storage] belonging to the constraint
   + sum_m [constraint_online_coeff(m) * v_online]
            where m contains [unit, connection] with online variables belonging to the constraint,
            and v_online is the number of units online in the time step (of virtual_unitsize;
@@ -229,7 +229,7 @@ In the examples.sqlite, the solve entities can carry solver options in the `solv
 **(examples.sqlite scenarios: csp_without, csp_existing, csp_fixed_design, csp_optimised_design, csp_gas_backup)**
 ***init - west - coal - csp_system - (plant and design alternatives)***
 
-**Three entities.** A concentrating solar power (CSP) plant with thermal storage is three generic entities: a solar *field* unit that makes heat from a profile, a heat *storage* node, and a *turbine* unit that turns the heat into electricity. Each has its own capacity and its own investment, so the model can choose the solar multiple and the storage hours itself, or you can fix them with user constraints. The heat storage is a storage node like a battery (see [How to add a storage unit](storage_hydro.md#how-to-add-a-storage-unit-battery) and [Storage state methods](../reference/storages.md#storage-state-methods)). Storing MWh of heat is the same model as a two-tank molten-salt system at fixed temperatures. To have the results say so, set `unit_of_measure` *MWh_th* on *csp_heat*: its storage is then labelled MWh_th, the field's output and the turbine's input MW_th, its price CUR/MWh_th and its investment cost CUR/kWh_th, while *west* stays in MW (see [Units of measure](../reference/entities_and_time.md#units-of-measure)). The numbers do not change.
+**Three entities.** A concentrating solar power (CSP) plant with thermal storage is three generic entities: a solar *field* unit that makes heat from a profile, a heat storage (a node *csp_heat* with a *node_is_the_storage* storage *csp_heat* on it), and a *turbine* unit that turns the heat into electricity. Each has its own capacity and its own investment, so the model can choose the solar multiple and the storage hours itself, or you can fix them with user constraints. The heat storage is modelled like the battery (see [How to add a storage unit](storage_hydro.md#how-to-add-a-storage-unit-battery) and [Storage state methods](../reference/storages.md#storage-state-methods)). Storing MWh of heat is the same model as a two-tank molten-salt system at fixed temperatures. To have the results say so, set `unit_of_measure` *MWh_th* on the node *csp_heat*: its storage is then labelled MWh_th, the field's output and the turbine's input MW_th, its price CUR/MWh_th and its investment cost CUR/kWh_th, while *west* stays in MW (see [Units of measure](../reference/entities_and_time.md#units-of-measure)). The numbers do not change.
 
 **The example system.** The alternatives *init*, *west* and *coal* are the tutorial's system: the 48-hour solve *y2020_2day_dispatch*, the node *west* and the 500 MW *coal_plant* (coal 20 CUR/MWh of fuel, `efficiency` 0.4: 50 CUR/MWh of electricity), which is the backup. The other alternatives add:
 
@@ -239,12 +239,12 @@ In the examples.sqlite, the solve entities can carry solver options in the `solv
 | *csp_system* | `profile` *csp_field_yield* | `profile` | a time series: 1.0 for t0007–t0018 and t0055–t0066 (clear days), 0.4 for t0031–t0042 (cloudy day), 0 otherwise |
 | *csp_plant* | `unit` *csp_field* | `conversion_method`, `existing` | *none*, 500 [MW_th] |
 | *csp_plant* | `unit__node__profile` (*csp_field*, *csp_heat*, *csp_field_yield*) | `profile_method` | *upper_limit* |
-| *csp_plant* | `node` *csp_heat* | `node_type`, `existing` | *storage*, 2500 [MWh_th] |
-| *csp_plant* | `node` *csp_heat* | `storage_binding_method` | *bind_within_timeblock* |
-| *csp_plant* | `node` *csp_heat* | `penalty_up`, `penalty_down` | 1000, 1000 [CUR/MWh] |
+| *csp_plant* | `node` *csp_heat* | `node_type`, `penalty_up`, `penalty_down` | *balance*, 1000, 1000 [CUR/MWh] |
+| *csp_plant* | `storage` *csp_heat* (`storage__node` *csp_heat*, *csp_heat*) | `storage_method`, `unit_size_energy`, `number_of_existing_storages` | *node_is_the_storage*, 2500 [MWh_th], 1 |
+| *csp_plant* | `storage` *csp_heat* | `storage_binding_method` | *bind_within_timeblock* |
 | *csp_plant* | `unit` *csp_turbine* | `conversion_method`, `efficiency`, `existing` | *constant_efficiency*, 0.4, 100 [MW_e] |
 
-**Entities.** *csp_plant* turns on *csp_field*, *csp_heat* and *csp_turbine* (Entity Alternative). *csp_field* has no input and one `unit__outputNode` (*csp_field*, *csp_heat*). *csp_turbine* has a `unit__inputNode` (*csp_turbine*, *csp_heat*) and a `unit__outputNode` (*csp_turbine*, *west*).
+**Entities.** *csp_plant* turns on *csp_field*, the node and the storage *csp_heat* and *csp_turbine* (Entity Alternative). *csp_field* has no input and one `unit__outputNode` (*csp_field*, *csp_heat*). *csp_turbine* has a `unit__inputNode` (*csp_turbine*, *csp_heat*) and a `unit__outputNode` (*csp_turbine*, *west*).
 
 **The field-yield profile.** The profile is the heat the field delivers to the storage per MW_th of its design output, with the optical and receiver losses already taken off. Prepare it outside FlexTool, from the direct normal irradiance (DNI) of the site or from the hourly output of a plant simulation tool. The *upper_limit* lets the field deliver less than the profile: that is curtailment (defocusing), and it costs nothing.
 
@@ -272,13 +272,13 @@ In the examples.sqlite, the solve entities can carry solver options in the `solv
 **(examples.sqlite scenario: csp_fixed_design)**
 ***init - west - coal - csp_system - csp_plant - csp_invest_common - csp_fixed_design***
 
-**Investment data.** *csp_invest_common* sets `invest_periods` [*p2020*] on the solve *y2020_2day_dispatch*, and on each of the three entities `existing` 0, `invest_method` *invest_total*, `lifetime_technical` 25 (no `payback_time`: the investment pays back over the 25 years) and `discount_rate` 0.07:
+**Investment data.** *csp_invest_common* sets `invest_periods` [*p2020*] on the solve *y2020_2day_dispatch*, and on each of the three entities `existing` 0 (for the storage `number_of_existing_storages` 0 and `unit_size_energy` 1000), `invest_method` *invest_total*, `lifetime_technical` 25 (no `payback_time`: the investment pays back over the 25 years) and `discount_rate` 0.07:
 
-| Entity | `invest_max_total` | `invest_cost` |
+| Entity | `invest_max_total` | `invest_cost` (storage: `invest_cost_energy`) |
 |---|---|---|
 | `unit` *csp_turbine* | 100 [MW_e] | 500 [CUR/kW_e] |
 | `unit` *csp_field* | 1000 [MW_th] | 150 [CUR/kW_th] |
-| `node` *csp_heat* | 5000 [MWh_th] | 15 [CUR/kWh_th] |
+| `storage` *csp_heat* | 5000 [MWh_th] | 15 [CUR/kWh_th] |
 
 **The recipe.** The solar multiple (SM) is the field's thermal capacity divided by the turbine's thermal input at design point, and the storage hours (h) are the tank capacity divided by the same input. The turbine's thermal input is its capacity divided by its design efficiency η_d. So the ties are field − (SM / η_d) × turbine = 0 and tank − (h / η_d) × turbine = 0. With SM 2, 10 hours and η_d 0.4 the coefficients are −5 and −25.
 
@@ -288,7 +288,7 @@ In the examples.sqlite, the solve entities can carry solver options in the `solv
 |---|---|---|
 | `constraint` *csp_solar_multiple*, *csp_storage_hours* | `sense`, `constant` | *equal*, 0 |
 | `unit` *csp_field* | `constraint_capacity_coeff` | (*csp_solar_multiple* \| 1) |
-| `node` *csp_heat* | `constraint_capacity_coeff` | (*csp_storage_hours* \| 1) |
+| `storage` *csp_heat* | `constraint_capacity_coeff` | (*csp_storage_hours* \| 1) |
 | `unit` *csp_turbine* | `constraint_capacity_coeff` | (*csp_solar_multiple* \| −5), (*csp_storage_hours* \| −25) |
 
 **Use the capacity, not the investment.** `constraint_capacity_coeff` ties the capacity in service: existing + invested − retired. `constraint_invested_capacity_coeff` ties only the new build of a period, so it breaks the ratio when there is existing capacity or when the parts are built in different periods. The rows have only capacity terms, so they are written once per period (see [user constraints](../reference/user_constraints.md#example-storage-size-tied-to-turbine-capacity)).
@@ -315,7 +315,7 @@ In the examples.sqlite, the solve entities can carry solver options in the `solv
 **(examples.sqlite scenario: csp_gas_backup)**
 ***init - west - coal - csp_system - csp_plant - csp_gas_backup***
 
-**The data.** *csp_gas_backup* adds a gas boiler that heats the storage node:
+**The data.** *csp_gas_backup* adds a gas boiler that heats the storage node *csp_heat*:
 
 | Entity | Parameter | Value |
 |---|---|---|

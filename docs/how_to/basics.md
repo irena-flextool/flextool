@@ -62,7 +62,7 @@ The other entities
 - `unit__outputnode`: (plant|output node) and 
 - `unit__node__profile`: (plant|output node|profile) need to be both created.
 
-The `unit__node__profile` entity needs a parameter `profile_method` that has three options: `upper_limit`, `lower_limit` and `exact`. It states how the profile is considered. In most cases the `upper_limit` option should be used as it allows the plant to curtail the production if there is more supply than demand. Otherwise the output node might have to use `downward_penalty` to spill energy.
+The `unit__node__profile` entity needs a parameter `profile_method` that has three options: `upper_limit`, `lower_limit` and `fixed`. It states how the profile is considered. In most cases the `upper_limit` option should be used as it allows the plant to curtail the production if there is more supply than demand. Otherwise the output node might have to use `downward_penalty` to spill energy.
 
 The same profile can be used for multiple `unit__outputnode`s (and that is why the profile is not a unit parameter but its own entity).
 
@@ -71,7 +71,7 @@ The same profile can be used for multiple `unit__outputnode`s (and that is why t
 ## How to connect nodes in the same energy network
 **(connections.sqlite)**
 
-Typically nodes are used to maintain an energy balance and therefore they are used to represent a location with demand or a storage. The nodes can pass energy to each other through a connection entity. This is often an electricity connection but it can be any form of energy (or matter)  moving between two nodes. To create a connection one needs:
+Typically nodes are used to maintain an energy balance and therefore they are used to represent a location with demand; a storage sits on a node (`storage__node`). The nodes can pass energy to each other through a connection entity. This is often an electricity connection but it can be any form of energy (or matter)  moving between two nodes. To create a connection one needs:
 
 - two `nodes` 
 - `connection`
@@ -90,7 +90,7 @@ Optional parameters:
 - `transfer_method`: Five options: *regular* (default), *exclusive_mip*, *variable_cost_only*, *no_losses_no_variable_cost*, *unidirectional*.
 
 In most cases *regular* should be used. The downside of it is that it allows the flows to both directions at the same time, but the model does this only in specific circumstances when its beneficial to leak energy through the connection losses. For example, if connection capacity is 500 and efficiency 0.8, both nodes can receive 500, but send 625 (500 / 0.8), reducing the incoming energy by 125 in both nodes without any cost.
-Typically the model does not want to produce extra energy as it usually has costs, but it can happen if there is a cost to curtailing energy generation from a free source or if a unit is forced to generate at some level ('e.g. using `profile_method`: 'equal'). If `non-synchronous` constraint is used with a node using this connection, use *exclusive_mip* instead as *regular* connections can circumvent this limit.
+Typically the model does not want to produce extra energy as it usually has costs, but it can happen if there is a cost to curtailing energy generation from a free source or if a unit is forced to generate at some level (e.g. using `profile_method`: *fixed*). If `non-synchronous` constraint is used with a node using this connection, use *exclusive_mip* instead as *regular* connections can circumvent this limit.
 
 *exclusive_mip* does not allow flow in both directions at the same time: it uses one binary variable per connection and time step, so in each time step the whole connection transfers in one direction only. This is computationally heavier (especially if the model would otherwise be fully linear). 
 

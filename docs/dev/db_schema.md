@@ -108,8 +108,8 @@ is the authoritative inventory):
   array-valued parameter is collapsed to a single scalar via a
   priority-based reduction. Array values were previously summed
   silently in `nodeBalance_eq`; the v54 step rejects that pattern at
-  ingestion and the single scalar enforces the one-method-per-node
-  invariant.
+  ingestion and the single scalar enforces the one-method-per-storage
+  invariant (per node before v85).
 - **v55 — `storage_binding_method` rename + value_list extension.**
   Renames the three legacy members (`bind_within_timeset` →
   `bind_within_timeblock`, `bind_using_blended_weights` →
@@ -134,11 +134,20 @@ is the authoritative inventory):
   `solver_arguments`, `solver_mip_gap`, and `solver_precommand` (not used: never run, kept only so that
   older databases still read; item 236). See
   [Solver selection](../solvers/index.md).
+- **v85 — the storage class.** Adds the `storage` class with `storage__node`,
+  `storage__profile`, `group__storage` and `reserve__upDown__storage__node`; moves the
+  storage parameters from `node` / `node__profile` to it (`existing` → `number_of_existing_storages`,
+  `virtual_unitsize` → `unit_size_energy`, `invest_cost` / `fixed_cost` → `_energy`), removes
+  `storage` from `node_type` and renames the connection `transfer_method` *exact* to
+  *exclusive_mip*. Each storage node becomes a *node_is_the_storage* storage of the same name
+  (per scenario where sizes differ); the migrated database is kept as `<name>.v84.bak`.
+  See [Storages](../reference/storages.md).
 
 A separate hand-coded step (independent of the numbered chain)
 migrates legacy databases that carried `has_storage = yes` without
 `has_balance = yes`, retagging the node as `node_type = storage` so
-the v4 single-`node_type` convention takes hold.
+the v4 single-`node_type` convention takes hold; v85 then turns such a node into a
+*node_is_the_storage* storage (`storage` is no longer a `node_type` value).
 
 ## CLI: `flextool-migrate-database`
 

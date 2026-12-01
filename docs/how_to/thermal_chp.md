@@ -16,7 +16,7 @@ The required parameters are:
 - `penalty_up`: a large number to prefer not creating energy from nowhere
 - `penalty_down`: a large number to prefer not creating energy from nowhere
 
-The heating systems tend to have some level of storage capability, so one could also add storage parameters to the node as well, but here they are not used.
+The heating systems tend to have some level of storage capability, so one could also add a storage on the node (`storage__node`) as well, but here it is not used.
 
 Then the *coal_chp* `unit` is made with a high `efficiency` parameter, since CHP units convert fuel energy to power and heat at high overall rates. In FlexTool, `efficiency` is a property of the unit - it demarcates at what rate the sum of inputs is converted to the sum of outputs. However, without any additional constraints, the `unit` is free to choose in what proportion to use inputs and in what proportion to use outputs. In units with only one input and output, this freedom does not exist, but in here, the *coal_chp* needs to be constrained as otherwise the unit could produce only electricity and no heat at 90% efficiency, which is not feasible. 
 
@@ -148,18 +148,18 @@ Again, the negative value can be turned positive by arranging it to the right si
 **(examples.sqlite scenario: desal_water_storage)**
 ***init - west - coal - desal_system - desal_water_storage***
 
-**The data.** *desal_water_storage* makes *water* a storage and gives it a demand that changes during the day:
+**The data.** *desal_water_storage* adds a storage *water* on the node *water* (`storage__node`) and gives the node a demand that changes during the day:
 
 | Entity | Parameter | Value |
 |---|---|---|
-| `node` *water* | `node_type`, `existing` | *storage*, 15 000 [m³] |
-| `node` *water* | `storage_binding_method` | *bind_within_timeblock* |
-| `node` *water* | `storage_start_end_method`, `storage_state_start` | *fix_start*, 0 |
+| `storage` *water* | `storage_method`, `unit_size_energy`, `number_of_existing_storages` | *node_is_the_storage*, 15 000 [m³], 1 |
+| `storage` *water* | `storage_binding_method` | *bind_within_timeblock* |
+| `storage` *water* | `storage_start_end_method`, `storage_state_start` | *fix_start*, 0 |
 | `node` *water* | `inflow` | a time series: in each day 12 h at −2000, then 12 h at −4000 [m³/h] |
 
 **What it does.** The mean demand is 3000 m³/h, the capacity of MED. Without the storage, MED could not cover the 4000 m³/h hours and the water slack would pay 50 CUR/m³. With it, MED runs flat at 3000 m³/h in every hour: the storage fills to 12 000 m³ in the 12 hours of low demand and empties in the 12 hours of high demand, twice. The cost is that of *desal_backpressure*. The case is tight by design (the MED capacity equals the mean demand), so the storage state is unique: see `storage_state__dt`.
 
-**Storage in m³.** A water storage is a storage node in the water's own unit. `existing` is in m³ here, and for a storage `invest_cost` enter the cost per m³ ÷ 1000 (as per kWh for an MWh storage), the same rule as for RO.
+**Storage in m³.** A *node_is_the_storage* storage is in its node's unit, here the water's. `unit_size_energy` is in m³ here, and for `invest_cost_energy` enter the cost per m³ ÷ 1000 (as per kWh for an MWh storage), the same rule as for RO.
 
 ## How to add a reserve
 **(examples.sqlite: scenario network_coal_wind_reserve)**
@@ -171,7 +171,7 @@ Next, the reserve requirement will be defined. An entity between the `reserve__u
 
 Parameters from the `reserve__upDown__unit__node` class should be used to define how different units can contribute to different reserves. Note that the entities in this class need to be added to the `Entity Alternative` sheet. Parameter `max_share` says how large a share of the unit's capacity at that node (its built capacity: existing + invested − retired; at a node the unit consumes from, its full-load input there) can be held for this reserve category (e.g. *coal_plant* may be limited by ramp constraint to provide only 1% of its capacity to an upward primary reserve.) Meanwhile, parameter `reliability` affects what portion of the reserved capacity actually contributes to the reserve (e.g. *wind_plant* may contribute only 80% of its generation to reserve due to uncertainty).
 
-If the reserve is provided by a **battery** or other storage (a unit discharging from, or a connection/charger tied to, a storage node), set `reserve_duration` (hours) on the `reserve__upDown__group` entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses `reserve_duration = 4`: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without `reserve_duration` the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.
+If the reserve is provided by a **battery** or other storage (a unit discharging from, or a connection/charger tied to, a *node_is_the_storage* storage node, or a built-in storage with its own `reserve__upDown__storage__node`), set `reserve_duration` (hours) on the `reserve__upDown__group` entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses `reserve_duration = 4`: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without `reserve_duration` the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.
 
  ![Add a reserve](../img/concept/reserves.png)
 

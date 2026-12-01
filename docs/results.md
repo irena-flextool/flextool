@@ -302,9 +302,9 @@ These are period-level tables only — there are no per-timestep per-entity cost
 ## Energy balance in nodes
 
 - `node` entity `balance` parameter — [MWh] annualized period sum of all balance contributions: *From units*, *From connections*, *To units*, *To connections*, *Self discharge*, *Loss of load* (upward slack), *Excess load* (downward slack), *Inflow*
-- In a run with a built-in storage (`storage_method` *round_trip*) the node it charges from and discharges to has two
+- In a run with a built-in storage (`storage_method` *round_trip* or *separate*) the node it charges from and discharges to has two
   more categories: *From storages* (the discharge into the node) and *To storages* (the charging draw from the
-  node, negative). Its flows are not among *From / To connections*.
+  node, negative). Its flows are not among *From / To connections* or *From / To units*.
 - `node` entity `balance_t` parameter — [MW] same categories per timestep. *Self discharge* is the energy the storage lost in the step (the loss the optimisation used) divided by the step length; the loss of a coarse step (`new_stepduration` group) or of a `bind_intraperiod_blocks` block is spread evenly over its time steps.
 
 ## Storage results
@@ -532,8 +532,8 @@ The bands (the down bands are stored as negative numbers):
   in both steps: the output of a unit that starts at t⁺, and the drop of a unit that stops at t⁺, is forced
   movement and in no band.
 - *storage_up* / *storage_down* — the same for the units and connections between a storage node and the node, also
-  limited by what the storage holds at the end of t (and the room left in it) over the duration of t⁺. Inflow,
-  self-discharge and state profiles of the storage node are not considered.
+  limited by what the storage holds at the end of t (and the room left in it) over the duration of t⁺. The
+  storage's inflow, self-discharge and state profiles are not considered.
 - *vre_up* ("curtailment release") / *vre_down* ("extra curtailment") — the VRE units' room measured against their
   potential, since the net-load line already holds the change of the potential. *vre_up* is the curtailed output
   that can be taken back at t⁺: it is 0 on every step without curtailment, however much the weather rises (the
@@ -561,7 +561,7 @@ between the line and the edge is the spare ramping capability. Where a flow was 
 what the system can really do: the line cannot reach that edge. The line can be outside the envelope when:
 
 - a unit with a flow at the node (or in the group) starts or stops at t⁺;
-- a storage node in the storage band has an inflow, a self-discharge or a state profile;
+- a storage in the storage band has an inflow, a self-discharge or a state profile;
 - the node's slack (loss of load or excess load) changes between the two steps;
 - in a node group, a unit or connection inside the group has losses: it counts 0 in the bands, so the change of its
   losses is in no band (a lossy connection between two member nodes, for example).
