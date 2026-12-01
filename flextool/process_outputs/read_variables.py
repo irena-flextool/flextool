@@ -430,6 +430,7 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     v.dual_invest_node = _read("v_dual_invest_node", ("node",), has_time=False)
     v.dual_maxInvest_period = _read("v_dual_maxInvest_period", ("entity",), has_time=False)
     v.dual_maxInvest_total = _read("v_dual_maxInvest_total", ("entity",), has_time=False)
+    v.dual_maxInvest_units = _read("v_dual_maxInvest_units", ("entity",), has_time=False)
     v.dual_maxCumulative = _read("v_dual_maxCumulative", ("entity",), has_time=False)
     v.dual_maxInvestGroup_period = _read("v_dual_maxInvestGroup_period", ("group",), has_time=False)
     v.dual_maxInvestGroup_total = _read("v_dual_maxInvestGroup_total", ("group",), has_time=False)

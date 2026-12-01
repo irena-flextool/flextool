@@ -93,6 +93,12 @@ the migration, are below), except where a connection profile meets unit profiles
   other link had a `max_share`. When none had, the limit was left out and every linked unit and connection could
   hold reserve up to its free capacity. Results change for such models: give the links a `max_share` (1 for the
   whole capacity) to keep their reserve. New warning **W-0110** names each link without `max_share`.
+- **The marginal investment value (`invest_marginal`, `dual_invest_effective_*`) counts every binding
+  investment limit.** A binding `invest_max_period` or `invest_max_total` can hold its value on a parallel limit of
+  the number of units invested, which the results did not read, so a capped unit, connection or storage showed 0
+  instead of the value of more capacity. A built-in storage whose flow capacity is invested with its energy now
+  also counts the value of that flow capacity, so an unbuilt one shows what it lacks instead of 0. Only these
+  results change; the model and its other results do not (the units limit also in 4.7).
 
 ### New features
 

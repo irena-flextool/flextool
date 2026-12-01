@@ -30,6 +30,7 @@ must each broadcast across the ``period_ref`` the same way.
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from flextool.process_outputs.out_ancillary import _synthesize_invest_dual
 
@@ -60,6 +61,7 @@ def _base_v(periods):
     # solve-only collapsed shape (RangeIndex) — populated per test.
     v.dual_maxInvest_total = pd.DataFrame(index=pd.RangeIndex(0))
     v.dual_maxInvest_total.columns.name = 'entity'
+    v.dual_maxInvest_units = _empty_entity(periods)
     v.dual_maxCumulative = _empty_entity(periods)
     v.dual_maxInvestGroup_period = _empty_group(periods)
     # solve-only collapsed shape (RangeIndex) — populated per test.
@@ -337,3 +339,15 @@ def test_no_duals_returns_empty():
     par = _par({})
     out = _synthesize_invest_dual(v, par)
     assert out.empty
+
+
+def test_units_cap_binding_is_positive_per_mw():
+    """(b) The units cap ``maxInvest_var_bound`` (v_invest ≤ max units) runs parallel to the capacity caps and may
+    carry a binding cap's dual instead.  Its raw dual is per v_invest unit: -30 per unit of 10 MW is +3 per MW,
+    /1000 → 0.003 per kW."""
+    periods = ['p1']
+    v = _base_v(periods)
+    v.dual_maxInvest_units = pd.DataFrame({'wind': [-30.0]}, index=pd.Index(periods, name='period'))
+    v.dual_maxInvest_units.columns.name = 'entity'
+    out = _synthesize_invest_dual(v, _par({'wind': 10.0}))
+    assert out.loc['p1', 'wind'] == pytest.approx(3.0 / 1000)

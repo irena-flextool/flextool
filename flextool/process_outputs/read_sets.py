@@ -1021,6 +1021,11 @@ def read_sets(
     )
     s.storage_state_node, s.storage_internal, s.storage_flow = _storage_sets(
         flex_data, s.node_state, s.process_unit.union(s.process_connection))
+    tie = getattr(flex_data, "storage_tie", None)
+    # (process, node) of the flow processes invested together with a built-in storage's state node.
+    s.storage_tie = (pd.MultiIndex.from_tuples(sorted((str(p), str(n)) for p, n in tie.select("p", "n").iter_rows()),
+                                               names=["process", "node"])
+                     if tie is not None and tie.height else pd.MultiIndex.from_arrays([[], []], names=["process", "node"]))
     conversion = getattr(flex_data, "storage_unit_conversion", None)
     # {storage: unit_conversion} of the storages that give one (node units per storage unit).
     s.storage_conversion = ({str(st): float(c) for st, c in conversion.select("storage", "value").iter_rows()}

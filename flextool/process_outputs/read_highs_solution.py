@@ -385,6 +385,12 @@ VARIABLE_SPECS: list[VariableSpec] = [
                  has_period=False,
                  derived_from=("maxInvest_entity_total",
                                 "maxInvest_entity_total_n")),
+    # The units cap ``max{Invest}_var_bound[_n]`` (core/_invest.py: v_invest ≤ max_units, the units the period and
+    # total limits leave) runs parallel to the capacity caps above, so the solver may put a binding limit's dual on
+    # it instead.  Its dual is per unit of v_invest (the synthesis divides it by the unit size).
+    _invest_dual("maxInvest_var_bound",              "entity", "maxInvest_units",
+                 derived_from=("maxInvest_var_bound",
+                                "maxInvest_var_bound_n")),
     _invest_dual("maxCumulative_capacity",           "entity", "maxCumulative",
                  derived_from=("maxCumulative_capacity_p",
                                 "maxCumulative_capacity_n")),

@@ -96,13 +96,31 @@ def investment_duals(par, s, v, r, debug):
         if connections:
             results.append((combined[connections], 'dual_invest_effective_connection_d_e'))
         if nodes:
-            storages = combined[nodes]
+            storages = _with_tied_flows(combined, nodes, par, s)
             storages.columns = by_storage(storages.columns, s, level=storages.columns.name)
             # Per unit of the storage's capacity (a round_trip storage's state node is in its node's unit).
             storages = to_storage_unit(storages, s, inverse=True)
             results.append((storages, 'dual_invest_effective_storage_d_e'))
 
     return results
+
+
+def _with_tied_flows(combined: "pd.DataFrame", nodes: list, par, s) -> "pd.DataFrame":
+    """The effective dual of each state node in *nodes*, with that of the flow processes tied to it added.
+
+    A tied built-in storage (``s.storage_tie``, ``model/_storage_ties.py``) invests one unit of each tied process
+    with each unit of energy, so one more unit of the storage is one more unit of all of them: each tied process's
+    value per MW times its unit size, per unit of energy (÷ the state node's unit size), is added to the state
+    node's value per MWh."""
+    out = combined[nodes].copy()
+    tie = getattr(s, "storage_tie", None)
+    if tie is None or not len(tie):
+        return out
+    for process, node in tie:
+        if node in out.columns and process in combined.columns:
+            ratio = float(par.entity_unitsize[process]) / float(par.entity_unitsize[node])
+            out[node] = out[node] + combined[process] * ratio
+    return out
 
 
 def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
@@ -121,6 +139,10 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
       (``maxInvest_period``/``maxInvest_total``/``maxCumulative`` and the
       group ``maxInvestGroup_*`` caps).  Their raw HiGHS dual is NEGATIVE;
       negate → POSITIVE (the cap holds the entity back, so more would help).
+      The units cap ``maxInvest_units`` (``maxInvest_var_bound[_n]``: the
+      units the period and total limits leave) runs parallel to them, so a
+      binding limit's dual may sit on it instead; it is per v_invest unit,
+      so it is divided by ``entity_unitsize`` as (a) is.
     - (c) lower-floor binds — the ``>=`` row duals
       (``minInvest_period``/``minInvest_total``/``minCumulative`` and the
       group ``minInvestGroup_*`` floors).  Their raw dual is POSITIVE;
@@ -177,6 +199,7 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
             df
             for df in (
                 v.dual_maxInvest_period,
+                v.dual_maxInvest_units,
                 v.dual_minInvest_period,
                 v.dual_maxCumulative,
                 v.dual_minCumulative,
@@ -246,6 +269,10 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
             if df is None:
                 continue
         entity_duals.append(df.mul(-1.0))
+    # The units cap is per v_invest unit: divide by entity_unitsize (obj/v_invest-unit → obj/MW) as in (a).
+    if not v.dual_maxInvest_units.empty:
+        units_cap = v.dual_maxInvest_units
+        entity_duals.append(units_cap.div(par.entity_unitsize[units_cap.columns]).mul(-1.0))
 
     # (c) Min-side ``>=`` duals: raw > 0 → negate → NEGATIVE.
     for df in (v.dual_minInvest_period, v.dual_minCumulative):

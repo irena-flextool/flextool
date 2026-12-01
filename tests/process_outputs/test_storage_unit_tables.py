@@ -216,3 +216,30 @@ def test_investment_dual_per_storage_unit(monkeypatch) -> None:
     duals = tables["dual_invest_effective_storage_d_e"]
     assert float(duals["R"].iloc[0]) == pytest.approx(2.0 * C4)
     assert float(duals["P"].iloc[0]) == pytest.approx(2.0)
+
+
+def test_investment_dual_of_a_tied_storage_counts_its_flow(monkeypatch) -> None:
+    """A tied storage invests one flow unit (22.5 MW) with each energy unit (100 MWh): its value per MWh is the
+    state node's plus the connection's per MW times 22.5 / 100.  State -1 and flow -4 per unit of capacity:
+    -1 + (-4) * 0.225 = -1.9 per MWh.  An untied part (the separate storage's charging unit) adds nothing."""
+    import pandas as pd
+
+    from flextool.process_outputs import out_ancillary
+
+    period = pd.Index(["p2020"], name="period")
+    values = {"R|state": [-1.0], "R|flow": [-4.0], "P|state": [-1.0], "P|charge": [-4.0]}
+    s = SimpleNamespace(
+        process_unit=["P|charge"], process_connection=["R|flow"], node_state=["R|state", "P|state"],
+        storage_state_node=pd.MultiIndex.from_tuples([("R", "R|state"), ("P", "P|state")], names=["storage", "node"]),
+        storage_flow=pd.MultiIndex.from_tuples([("R", "R|flow"), ("P", "P|charge")], names=["storage", "process"]),
+        process_sink=pd.MultiIndex.from_tuples([("R|flow", "R|state"), ("P|charge", "P|state")]),
+        storage_tie=pd.MultiIndex.from_tuples([("R|flow", "R|state")], names=["process", "node"]),
+        storage_conversion={})
+    par = SimpleNamespace(entity_unitsize=pd.Series({"R|state": 100.0, "R|flow": 22.5, "P|state": 100.0,
+                                                      "P|charge": 22.5}))
+    monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: pd.DataFrame(
+        values, index=period).rename_axis("entity", axis=1))
+    tables = dict((name, frame) for frame, name in out_ancillary.investment_duals(par, s, None, None, False))
+    duals = tables["dual_invest_effective_storage_d_e"]
+    assert float(duals["R"].iloc[0]) == pytest.approx(-1.9)
+    assert float(duals["P"].iloc[0]) == pytest.approx(-1.0)
