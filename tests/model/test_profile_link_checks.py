@@ -123,3 +123,45 @@ def test_explicit_none_and_profiles_with_data_are_silent(tmp_path_factory) -> No
             [["profile", "ghost", None], *STORE, ["storage__profile", ["store", "ghost"], None],
              ["unit__node__profile", ["coal_plant", "west", "ghost"], None]]))
     assert got.codes() == []
+
+
+# A built-in storage's profile links are named as entered, whatever internal part the view puts them on (D16).
+BUILT_IN_SIZES = {"round_trip": {"unit_size_flow": 1.0},
+                  "separate": {"unit_size_charge": 1.0, "unit_size_discharge": 1.0}}
+
+
+def _built_in(method: str, target: str, profile_method: str | None) -> tuple[list, list]:
+    from tests.engine._unit_db import b64_auto
+
+    raw = {"storage_method": method, "unit_size_energy": 10.0, **BUILT_IN_SIZES[method]}
+    values = [["storage", "S", k, b64_auto(v)] for k, v in raw.items()]
+    values.append(["storage__profile", ["S", "ghost"], "profile_target", b64_auto(target)])
+    if profile_method is not None:
+        values.append(["storage__profile", ["S", "ghost"], "profile_method", b64_auto(profile_method)])
+    entities = [["profile", "ghost", None], ["storage", "S", None], ["storage__node", ["S", "west"], None],
+                ["storage__profile", ["S", "ghost"], None]]
+    return entities, values
+
+
+@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("target", ["state", "charge", "discharge"])
+def test_built_in_storage_profile_without_method_warns_as_entered(tmp_path_factory, method, target) -> None:
+    entities, values = _built_in(method, target, None)
+    with capture_coded() as got:
+        _validate(*_db(tmp_path_factory, f"b104_bi_{method}_{target}", values, entities))
+    assert got.names("W-0306") == ["S, ghost"]
+    assert got.names("W-0306", cls="storage__profile") == ["S, ghost"]
+
+
+@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("target", ["state", "charge", "discharge"])
+def test_built_in_storage_profile_without_data_names_the_storage(tmp_path_factory, method, target) -> None:
+    entities, values = _built_in(method, target, "upper_limit")
+    url, scen = _db(tmp_path_factory, f"b104_bi_up_{method}_{target}", values, entities)
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(url, scen)
+    held = "the storage state" if target == "state" else "the flow"
+    assert str(err.value) == (
+        "Profile links without profile data:\n  storage__profile (S, ghost): profile 'ghost' has no value in any "
+        f"alternative, so it holds {held} at 0 (profile_method is upper_limit). Give the profile a value in an "
+        "alternative of the scenario, set profile_method lower_limit or none, or remove the link.")

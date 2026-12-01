@@ -1123,7 +1123,8 @@ def _add_connection_reserve_constraints(b: "_Build") -> None:
     # the reserve by its signed flow (C ∓ f).  Reserve at a node the connection does not link is 0.  maxFlow /
     # maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units); the profile cap
     # profile_flow_upper_limit keeps the connection's in-arc term (conservative: it does not count stopping the
-    # out-flow).
+    # out-flow), except for a round_trip storage's connection, whose net reserve within its charge or discharge
+    # profile has rows of its own (profile_flow_{upper,lower}_limit_reserve, core/_profiles.py).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     for ud in ("up", "down"):

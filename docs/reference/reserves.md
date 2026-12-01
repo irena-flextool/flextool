@@ -89,10 +89,16 @@ give the reserve to the units and connections of its node (a `reserve__upDown__s
 
 A storage's upward reserve is its free discharge capacity plus the charging it can stop, and its downward reserve
 the discharge it can stop plus its free charging capacity. After the reserve is used, charge and discharge stay
-within the storage's flow capacity: with *combined_limit* they keep sharing it, and with *exclusive_mip* the storage
+within the storage's flow capacity: with *combined_limit* they keep sharing it (not when that limit is left out
+for a *separate* storage whose machines are invested on their own, note W-0316: then each machine stays within its
+own capacity), and with *exclusive_mip* the storage
 holds reserve only in the direction it is set to in the step (while it charges, its upward reserve is the charging it
 can stop). A *round_trip* storage provides as a connection to its node does (its net position); a *separate*
-storage as its two machines (the charging machine at its input, the discharging machine at its output).
+storage as its two machines (the charging machine at its input, the discharging machine at its output). A charge or
+discharge profile of a *round_trip* storage holds after the reserve is used: with a discharge `upper_limit` its
+upward reserve is the charging it can stop plus the discharge the profile leaves free, with a charge `upper_limit`
+its downward reserve is the discharge it can stop plus the charging the profile leaves free; a `lower_limit` keeps
+the profiled flow from dropping below it, and the reserve then comes from the other direction.
 `reserve_duration` works as for a storage node: the storage holds the energy for its upward reserve (divided by the
 discharge efficiency) and the room for its downward reserve. For a *round_trip* storage the charging it can stop
 also counts as discharged energy there (as for any connection); for *separate* only the discharging machine draws

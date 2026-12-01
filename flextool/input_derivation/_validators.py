@@ -2251,8 +2251,9 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     * Warning: a ``node__profile`` / ``connection__profile`` link with no authored ``profile_method`` (the
       default is ``none``): the profile is not applied.  An explicit ``none`` is silent.
 
-    A ``node__profile`` link that the storage view projects from ``storage__profile(S, p)`` is named as the user
-    entered it: ``storage__profile (S, p)``.
+    A link that the storage view projects from ``storage__profile(S, p)`` (on the storage's node, its internal state
+    node, unit or connection) is named and judged as the user entered it: ``storage__profile (S, p)`` with that
+    link's own ``profile_method`` (no authored method: W-0306 for every ``profile_target``).
 
     ``profile_alternatives`` (:func:`value_alternatives` of ``profile.profile`` over the whole database) lets the
     error name the alternatives that hold the profile's value; without it the message says to check the
@@ -2263,7 +2264,13 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                  if pv["type"] is not None}
     present = {cls: _entity_names(db, cls) for cls in ("unit", "connection", "node", "profile")}
     view = getattr(db, "storage_view", None)
-    storage_of = {node: storage for storage, node in view.node_of.items()} if view is not None else {}
+    # The links the storage view put on a node, an internal unit or connection: ``{(class, link): (storage,
+    # profile)}``, named and judged by the storage__profile link the user entered (D16).
+    entered = ({(cls, tuple(elements)): key for key, (cls, elements, _method, _sink) in view.profile_links.items()}
+               if view is not None else {})
+    entered_method = _str_values(db, "storage__profile", "profile_method")
+    entered_default = _definition_default(db, "storage__profile", "profile_method")
+    entered_default = str(entered_default) if entered_default is not None else "none"
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
         links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=link_class)]
@@ -2277,10 +2284,12 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
             if link[0] not in present[owner] or link[-1] not in present["profile"]:
                 continue
             profile = link[-1]
-            method = authored.get(link, default)
+            method, explicit = authored.get(link, default), link in authored
             shown_class, shown = link_class, link
-            if link_class == "node__profile" and link[0] in storage_of:
-                shown_class, shown = "storage__profile", (storage_of[link[0]], *link[1:])
+            key = entered.get((link_class, link))
+            if key is not None:
+                shown_class, shown = "storage__profile", key
+                method, explicit = entered_method.get(key, entered_default), key in entered_method
             name = f"{shown_class} ({', '.join(shown)})"
             if method in ("upper_limit", "fixed") and profile not in with_data:
                 elsewhere = (profile_alternatives or {}).get(profile)
@@ -2296,10 +2305,10 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 else:
                     where = f"profile '{profile}' has no value in this scenario"
                     fix = "Give the profile a value in an alternative of the scenario"
-                how = "profile_method is " + (method if link in authored else f"{method} (the default)")
+                how = "profile_method is " + (method if explicit else f"{method} (the default)")
                 errors.append(f"{name}: {where}, so it holds {held} at 0 ({how}). {fix}, set profile_method "
                               "lower_limit or none, or remove the link.")
-            elif link not in authored and method == "none" and link_class != "unit__node__profile":
+            elif not explicit and method == "none" and (key is not None or link_class != "unit__node__profile"):
                 run_warnings.warn("W-0306", shown, cls=shown_class)
     if errors:
         raise FlexToolConfigError("Profile links without profile data:\n  " + "\n  ".join(errors))

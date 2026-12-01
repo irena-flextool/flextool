@@ -741,6 +741,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "profile_flow_upper_limit_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_lower_limit_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_fixed_coarse": CstrFamily(QuantityType.POWER),
+    # A round_trip storage's net reserve within its charge or discharge profile — core/_profiles.py.
+    "profile_flow_upper_limit_reserve": CstrFamily(QuantityType.POWER),
+    "profile_flow_lower_limit_reserve": CstrFamily(QuantityType.POWER),
+    "profile_flow_upper_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    "profile_flow_lower_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
 
     # ── Benders (Option C) hand-built master constraints.  The hand master
     # is built AUTOSCALE-OFF, so Layer 2 never scales these rows; registering

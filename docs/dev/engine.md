@@ -227,6 +227,18 @@ A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is convert
 the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a `round_trip` storage's state node)
 scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`, D60).  The outputs
 divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
+A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
+parts (ST-5).  A `round_trip` storage's one connection needs two internal classes to keep a profile or a coefficient
+to one arc: `connection__profile_sink` (connection, node, profile; read on the emit route by `emit/_arc_unions` and in
+the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
+`p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
+`flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage__node` on the connection
+(`round_trip`) or on both units (`separate`; `large_failure_ratio` on the discharging unit for upward reserve, the
+charging unit for downward reserve).  The model adds `storage_reserve_net_{up,down}` (`core/_flows.py`, after
+`combinedFlowLimit`: a `separate` storage's charge and discharge stay within the shared capacity after activation),
+the reserve terms of `maxFlow_exact_forward` / `_reverse` (`model/_exact.py`, an `exclusive_mip` `separate` storage)
+and `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a `round_trip` storage's net reserve within its
+charge or discharge profile; its profile rows carry no reserve).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's

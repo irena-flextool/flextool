@@ -151,8 +151,9 @@ the migration, are below), except where a connection profile meets unit profiles
 - **Reserves from a built-in storage.** New class `reserve__upDown__storage__node` (reserve, upDown, storage, node)
   with `max_share`, `reliability`, `increase_reserve_ratio`, `large_failure_ratio` and `is_enabled`, as for units.
   Upward reserve is the free discharge capacity plus the charging the storage can stop; after the reserve is used,
-  charge and discharge stay within the storage's flow capacity (*combined_limit*) or in one direction
-  (*exclusive_mip*). A *separate* storage holds reserve on each of its machines, each up to `max_share` of its own
+  charge and discharge stay within the storage's flow capacity (*combined_limit*, unless W-0316 left it out) or
+  in one direction (*exclusive_mip*); a *round_trip* storage's charge or discharge profile limits what its reserve
+  may add to that flow. A *separate* storage holds reserve on each of its machines, each up to `max_share` of its own
   capacity. The node must be the storage's own; a *node_is_the_storage* storage takes its reserves from its node's
   units and connections (an error otherwise). `reserve_duration` applies through the stored energy. See the
   Reserves reference page.

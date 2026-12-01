@@ -163,7 +163,8 @@ def test_r1_round_trip_twin(tmp_path_factory) -> None:
 # 1 step; elec +16 with no other outlet (spill 10 000), S empty: the storage must charge, drawing 16 (12.8 into the
 # separate storage, 14.4 into the round_trip one).  Reservation 30.  While charging, the upward reserve is the charging
 # it can stop: 16, shortfall 14 (round_trip: the connection's exact rule; separate: the discharging unit's free
-# capacity is 0 in a charging step).  simultaneous_allowed: 16 + 15 = 31, no shortfall.
+# capacity is 0 in a charging step).  simultaneous_allowed: 16 + 15 = 31, no shortfall (its split between charge and
+# discharge is a tie: test_r2_simultaneous_reserve_total).
 
 
 def _r2(tmp_path_factory, kind: str, method: str):
@@ -175,8 +176,7 @@ def _r2(tmp_path_factory, kind: str, method: str):
 
 @pytest.mark.solver
 @pytest.mark.parametrize(("kind", "method", "shortfall"), [
-    ("separate", "exclusive_mip", 14.0), ("separate", "simultaneous_allowed", 0.0),
-    ("round_trip", "exclusive_mip", 14.0)])
+    ("separate", "exclusive_mip", 14.0), ("round_trip", "exclusive_mip", 14.0)])
 def test_r2_exclusive_counts_the_set_direction(tmp_path_factory, kind, method, shortfall) -> None:
     step = _r2(tmp_path_factory, kind, method)
     charge = ("S|charge", "elec", "S|state") if kind == "separate" else ("S|flow", "elec", "S|state")
@@ -345,4 +345,129 @@ def test_r3_net_row_down(tmp_path_factory) -> None:
     (terms,) = row_terms(build(step.flex_data), "storage_reserve_net_down").values()
     assert coef(terms, "v_reserve[S|charge") == pytest.approx(0.8)
     assert coef(terms, "v_reserve[S|discharge") == pytest.approx(-1.0)
+    assert _shortfall(step) == pytest.approx(0.0, abs=1e-6)
+
+
+# ── R2 down: exclusive_mip with downward reserve ───────────────────────────────────────────────────────────────
+#
+# 1 step; elec -15 with no other source; S full (separate, exclusive_mip): it discharges 15 (D binds).  Downward
+# reservation 30, max_share 1.  While discharging, the downward reserve is the discharge it can stop: 15, shortfall
+# 15.  Without the reserve term on the forward exclusive row the charging unit would also offer its 25 of draw.
+
+
+@pytest.mark.solver
+def test_r2_down_exclusive_counts_the_set_direction(tmp_path_factory) -> None:
+    step = _run(tmp_path_factory, _base(1, [-15.0], peak=False),
+                _separate(**SIZES, charge_discharge_method="exclusive_mip", storage_state_start=1.0),
+                "rs_r2_down", _join(_group(reservation=30.0, ud="down"),
+                                    _provider(STORAGE, "S", ud="down", max_share=1.0)))
+    assert _flows(step)[("S|discharge", "S|state", "elec")][0] == pytest.approx(15.0, abs=1e-6)
+    assert _shortfall(step) == pytest.approx(15.0, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_r2_simultaneous_reserve_total(tmp_path_factory) -> None:
+    """R2 separate simultaneous_allowed: the split of the draw between charge and discharge is a tie (no cost
+    anywhere), and every optimum can hold 31 (the discharging unit's free 15 - d and the draw 16 + d), so it holds
+    the reservation 30 without a shortfall."""
+    step = _r2(tmp_path_factory, "separate", "simultaneous_allowed")
+    assert _reserve(step, "S|charge") + _reserve(step, "S|discharge") >= 30.0 - 1e-6
+    assert _shortfall(step) == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_r2_round_trip_twin(tmp_path_factory) -> None:
+    """R2 round_trip exclusive_mip against node_is_the_storage + an exclusive_mip connection with the reserve."""
+    from tests.model.test_round_trip_storage import _twin as _connection_twin
+
+    b = _run(tmp_path_factory, _base(1, [16.0], peak=False),
+             _connection_twin(energy=100.0, flow=22.5, transfer="exclusive_mip", storage_state_start=0.0),
+             "rs_r2_rt_twin", _join(_group(reservation=30.0),
+                                    _provider("reserve__upDown__connection__node", "link", max_share=1.0)))
+    _assert_twins(_r2(tmp_path_factory, "round_trip", "exclusive_mip"), b)
+
+
+@pytest.mark.solver
+def test_r5_round_trip_twin(tmp_path_factory) -> None:
+    from tests.model.test_round_trip_storage import _twin as _connection_twin
+
+    b = _run(tmp_path_factory, _base(**R1_BASE), _connection_twin(energy=100.0, flow=22.5, storage_state_start=1.0),
+             "rs_r5_rt_twin", _join(_group(method="large_failure_only"),
+                                    _provider("reserve__upDown__connection__node", "link", large_failure_ratio=1.0),
+                                    _provider("reserve__upDown__unit__node", "cheap", max_share=0.01)))
+    _assert_twins(_r5(tmp_path_factory, "round_trip"), b)
+
+
+@pytest.mark.solver
+def test_r1_round_trip_combined_limit(tmp_path_factory) -> None:
+    """R1 round_trip under combined_limit: the same values as simultaneous_allowed (d 2.5, reserve 20)."""
+    step = _run(tmp_path_factory, _base(**R1_BASE),
+                _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
+                            other_operational_cost=1.0, charge_discharge_method="combined_limit"),
+                "rs_r1_rt_combined", _join(_group(reservation=20.0), _provider(STORAGE, "S", max_share=1.0)))
+    assert _flows(step)[("S|flow", "S|state", "elec")][0] == pytest.approx(2.5, abs=1e-6)
+    assert _reserve(step, "S|flow") == pytest.approx(20.0, abs=1e-6)
+    assert _shortfall(step) == pytest.approx(0.0, abs=1e-6)
+
+
+# ── R6: increase_reserve_ratio of a storage counts its discharge and its charging draw ─────────────────────────
+#
+# 1 step; elec -50 met by cheap; dynamic_only reserve; S (max_share 0: it offers no reserve) with
+# increase_reserve_ratio 0.1 and its charge fixed by a profile at 0.5 (separate: 10 into the storage, drawing 12.5;
+# round_trip: 11.25 into the storage, drawing 12.5); the discharge costs 20 (more than cheap), so d = 0.  Nobody
+# provides: the shortfall is the requirement 0.1 * (0 + 12.5) = 1.25.
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("kind", ["separate", "round_trip"])
+def test_r6_increase_reserve_ratio_counts_the_charging_draw(tmp_path_factory, kind) -> None:
+    from tests.model.test_storage_flow_links import _profile
+
+    part = (_separate(**SIZES, charge_discharge_method="simultaneous_allowed", storage_state_start=0.5,
+                      other_operational_cost=20.0) if kind == "separate"
+            else _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
+                             other_operational_cost=20.0, charge_discharge_method="simultaneous_allowed"))
+    step = _run(tmp_path_factory, _base(**R1_BASE), part, f"rs_r6_{kind}",
+                _join(_group(method="dynamic_only"), _provider(STORAGE, "S", increase_reserve_ratio=0.1, max_share=0.0),
+                      _profile("storage__profile", ["S", "f"], [0.5], "fixed", "charge")))
+    assert _shortfall(step) == pytest.approx(1.25, abs=1e-6)
+
+
+# ── R7: a round_trip storage's charge or discharge profile and its net reserve (the reserves page) ─────────────
+#
+# 1 step; elec -50 met by cheap; S (round_trip, simultaneous_allowed) half full; max_share 1.  The upward reserve is
+# the free discharge capacity plus the charging it can stop, the downward reserve the discharge it can stop plus the
+# free charging capacity, each within the profile.
+#   up:   discharge upper_limit 0, reservation 20: only stopping a charge counts, so S charges with a draw of 20 (18 into
+#         the storage): reserve 20, no shortfall (cost 700).
+#   down: charge upper_limit 0, reservation 20, the discharge costs 50: only stopping a discharge counts, so S
+#         discharges 20: reserve 20, no shortfall.
+#   down, discharge lower_limit 0.4 (d >= 9), the discharge costs 50: d = 9 and the reserve 20 comes from the free
+#         charging capacity (25 of draw), no shortfall.
+#   up, charge lower_limit 0.4 (c >= 9 into the storage), the discharge costs 50: c = 9, d = 0 and the reserve 20
+#         comes from the free discharge capacity (22.5), no shortfall.
+
+R7 = {
+    "up_discharge_upper": ("up", "discharge", "upper_limit", 0.0, 1.0, (18.0, 0.0)),
+    "down_charge_upper": ("down", "charge", "upper_limit", 0.0, 50.0, (0.0, 20.0)),
+    "down_discharge_lower": ("down", "discharge", "lower_limit", 0.4, 50.0, (0.0, 9.0)),
+    "up_charge_lower": ("up", "charge", "lower_limit", 0.4, 50.0, (9.0, 0.0)),
+}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("case", list(R7))
+def test_r7_round_trip_profile_and_net_reserve(tmp_path_factory, case) -> None:
+    from tests.model.test_storage_flow_links import _profile
+
+    ud, target, method, value, cost, (charge, discharge) = R7[case]
+    step = _run(tmp_path_factory, _base(**R1_BASE),
+                _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
+                            other_operational_cost=cost, charge_discharge_method="simultaneous_allowed"),
+                f"rs_r7_{case}", _join(_group(reservation=20.0, ud=ud), _provider(STORAGE, "S", ud=ud, max_share=1.0),
+                                       _profile("storage__profile", ["S", "f"], [value], method, target)))
+    flows = _flows(step)
+    assert flows.get(("S|flow", "elec", "S|state"), [0.0])[0] == pytest.approx(charge, abs=1e-6)
+    assert flows.get(("S|flow", "S|state", "elec"), [0.0])[0] == pytest.approx(discharge, abs=1e-6)
+    assert _reserve(step, "S|flow") >= 20.0 - 1e-6     # it may hold more at no cost
     assert _shortfall(step) == pytest.approx(0.0, abs=1e-6)

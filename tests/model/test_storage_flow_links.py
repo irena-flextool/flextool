@@ -149,8 +149,14 @@ def test_round_trip_profiles(tmp_path_factory, case) -> None:
     step = _run(tmp_path_factory, _base(**R1_BASE), _round_trip(number_of_existing_storages=1.0, **R1_SIZES, **storage),
                 f"fl_rt_{case}", _profile("storage__profile", ["S", "f"], values, "upper_limit", target))
     flows = _flows(step)
-    assert flows[("S|flow", "elec", "S|state")][:2] == pytest.approx(charge, abs=1e-6)
-    assert flows[("S|flow", "S|state", "elec")][:2] == pytest.approx(discharge, abs=1e-6)
+    c, d = flows[("S|flow", "elec", "S|state")][:2], flows[("S|flow", "S|state", "elec")][:2]
+    if case == "signed":
+        # A tie: any (c1, d1) = (9 + x, x) with x <= 2.25 costs the same (the net charge in t1 is what counts).
+        assert c[0] - d[0] == pytest.approx(charge[0] - discharge[0], abs=1e-6)
+        assert (c[1], d[1]) == pytest.approx((charge[1], discharge[1]), abs=1e-6)
+    else:
+        assert c == pytest.approx(charge, abs=1e-6)
+        assert d == pytest.approx(discharge, abs=1e-6)
     assert _obj(step) == pytest.approx(_k_round_trip(tmp_path_factory) * cost, rel=1e-9)
     if case == "signed":
         two_way_one_var = step.flex_data.process_source_sink_2way_1var
@@ -276,6 +282,30 @@ def test_cm1_discharge_counts_by_flow(tmp_path_factory, method) -> None:
     discharge = ("S|discharge", "S|state", "elec") if method == "separate" else ("S|flow", "S|state", "elec")
     assert _flows(step)[discharge][0] == pytest.approx(10.0, abs=1e-6)
     assert step.solution.value("vq_capacity_margin")["value"].sum() == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("method", ["separate", "round_trip"])
+def test_cm1_cost(tmp_path_factory, method) -> None:
+    """CM1's cost: cheap 40 * 10 + the discharge 10 * 20 = 600, against the base's 50 * 10 = 500 without storage and
+    margin (the same op factor)."""
+    k = _obj(_run(tmp_path_factory, _cm_base(-50.0, 0.0), ([], []), "fl_cm_k")) / 500.0
+    part = (_separate(**SIZES, charge_discharge_method="simultaneous_allowed", **CM_STORAGE) if method == "separate"
+            else _round_trip(number_of_existing_storages=1.0, **R1_SIZES, **CM_STORAGE))
+    step = _run(tmp_path_factory, _cm_base(-50.0, 20.0), part, f"fl_cm1_{method}")
+    assert _obj(step) == pytest.approx(600.0 * k, rel=1e-9)
+
+
+@pytest.mark.solver
+def test_cm2_round_trip_charging_counts_as_demand(tmp_path_factory) -> None:
+    """CM2 for round_trip: the charge fixed at 0.5 * 22.5 = 11.25 into the storage draws 12.5, so d = 2.5 again."""
+    step = _run(tmp_path_factory, _cm_base(-40.0, 10.0),
+                _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
+                            other_operational_cost=20.0, charge_discharge_method="simultaneous_allowed"),
+                "fl_cm2_round_trip", _profile("storage__profile", ["S", "f"], [0.5], "fixed", "charge"))
+    flows = _flows(step)
+    assert flows[("S|flow", "elec", "S|state")][0] == pytest.approx(11.25, abs=1e-6)
+    assert flows[("S|flow", "S|state", "elec")][0] == pytest.approx(2.5, abs=1e-6)
 
 
 @pytest.mark.solver
