@@ -473,6 +473,7 @@
  "tests/model/test_energy_margin_adder_map_roundtrip.py": 3.8,
  "tests/model/test_energy_margin_integration.py": 271.3,
  "tests/model/test_examples_e2e.py": 179.6,
+ "tests/model/test_flatten_storages.py": 900.0,
  "tests/model/test_group_limit_gating.py": 144.6,
  "tests/model/test_inflow_period_error.py": 12.4,
  "tests/model/test_inflow_scaling_checks.py": 43.2,

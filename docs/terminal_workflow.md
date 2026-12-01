@@ -86,6 +86,7 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 | `flextool-migrate-database` | `flextool.cli.cmd_migrate_database:main` |
 | `flextool-freeze` | `flextool.cli.cmd_freeze_database:main` |
 | `flextool-repair-value-list` | `flextool.cli.cmd_repair_value_list:main` (repair a database that warning W-0490 names, and restore method parameter defaults an old upgrade left empty: [Repairing a value list](#repairing-a-value-list-w-0490)) |
+| `flextool-flatten-storages` | `flextool.cli.cmd_flatten_storages:main` (convert old storages, a storage node with one connection or with a charging and / or a discharging unit, into built-in storages in a copy of the database: [Converting existing storages](reference/storages.md#converting-existing-storages)) |
 | `flextool-project` | `flextool.cli.cmd_project_package:main` |
 | `flextool-time-runs` | `flextool.cli.cmd_time_runs:main` |
 | `flextool-trust-workspace` | `flextool.cli.cmd_trust_workspace:main` (trust a workspace's or project's solver option files on this computer: [Which option folders are trusted](solvers/index.md#which-option-folders-are-trusted)) |

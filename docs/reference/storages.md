@@ -260,6 +260,77 @@ A group's investment, retirement and cumulative capacity limits (`group__storage
 unit, for both methods. A limit over members in different units adds them up as one number: warning W-0107. A *node_is_the_storage* storage is in its node's unit: a
 `unit_conversion`, or a `unit_of_measure` other than its node's, is an error.
 
+## Converting existing storages
+
+Databases of FlexTool 4.7 and older have only *node_is_the_storage* storages: a storage node X and the connection or
+units that charge and discharge it from a node Y. Many of them are exactly what a built-in storage builds
+internally. The command `flextool-flatten-storages <database>` converts them:
+
+```
+flextool-flatten-storages my_model.sqlite                       # every storage that qualifies
+flextool-flatten-storages my_model.sqlite --storages battery --dry-run
+flextool-flatten-storages h2.sqlite --unit-conversion h2_tank=0.0333
+```
+
+The database you give is never changed. The command writes a converted copy (`my_model_flattened.sqlite`, or
+`--output`; an existing file is never overwritten) only when a storage converts. It also writes a report beside the
+copy (`.flatten_storages.txt`; `.flatten_storages.json` for tools): each converted storage with every value it
+wrote, and why each other storage was not converted. An older database is upgraded in the copy first.
+
+What converts (in every scenario where the storage is active):
+
+- *round_trip*: exactly one connection between X and Y.
+- *separate*: a charging unit Y → X and / or a discharging unit X → Y, each with one input, one output and a
+  constant efficiency. With one unit, the storage is *charge_only* or *discharge_only*.
+- Nothing else uses X or the connection or units: no other unit or connection, no commodity, no flow group, no
+  reserve at X. Y is not itself the node of a storage.
+- The storage, node X and the connection or units are active in the same scenarios, and Y wherever the storage is.
+
+Node X and the connection or units are removed. The storage moves to Y with the values below, written in the same
+alternatives as the old values. Each scenario is then checked: the converted storage must give exactly the old
+model. One scenario that cannot be written this way keeps the storage as it is, and the report names it.
+
+| Old | Built-in storage |
+|---|---|
+| connection `efficiency` e | `round_trip_efficiency` e² |
+| `transfer_method` *regular*, *variable_cost_only* / *exclusive_mip* | `charge_discharge_method` *simultaneous_allowed* / *exclusive_mip* |
+| *unidirectional* from X / into X | *discharge_only* / *charge_only* |
+| *no_losses_no_variable_cost* | *simultaneous_allowed* with `round_trip_efficiency` 1 (the same signed flow) |
+| unit `efficiency` | `charge_efficiency` / `discharge_efficiency` |
+| `availability` | `availability_flow` (two units: the same value) |
+| `other_operational_cost` | `other_operational_cost`, with `other_operational_cost_method` for the directions that paid it (two units: the same cost) |
+| `is_DC`; the discharging unit's `is_non_synchronous` | `is_non_synchronous` |
+| unit size and existing capacity | `unit_size_flow` / `unit_size_charge` / `unit_size_discharge`, so that `number_of_existing_storages` × size is the old existing capacity |
+| `invest_cost`, `fixed_cost` | `invest_cost_flow`, `fixed_cost_flow` (or `_charge` / `_discharge`).  A storage that may invest or retire gets an explicit invest cost on every part (0 where none was given), so that its parts are still invested on their own |
+| `constraint_flow_coeff` | `constraint_charge_coeff` / `constraint_discharge_coeff` |
+| a one-way connection's or a unit's output profile | `storage__profile` with `profile_target` *charge* / *discharge* |
+| reserve of the connection or of both units at Y | `reserve__upDown__storage__node` |
+| X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed) |
+| X in a group | the same structural group as Y (stochastics, `new_stepduration`, decomposition); `group__storage` for investment limits; output-only groups (their outputs change) |
+
+These stop the conversion: any other parameter of X, the connection or the units, except at its default value.
+That includes start-ups, minimum load, ramps, delay, investment limits of the connection or units,
+`life_extension_years`, and a lifetime or other lifecycle value that differs from the storage's. A profile on both
+directions of a connection, a reserve on only one of two units, and different unit sizes in different scenarios
+also stop it.
+
+Two things are reported but do not stop the conversion:
+
+- *Slack.* A storage node with `penalty_method` *regular* (the default) can add energy at `penalty_up` and dump it at
+  `penalty_down`. A built-in storage has no slack without `inflow`, and with `inflow` only the side the inflow needs
+  (the spill for a positive inflow). The report names the slack that is dropped: the results change only if the old
+  model used it.
+- *Unit of measure.* A *separate* storage in another unit than its node (a hydrogen tank in kg) needs
+  `--unit-conversion STORAGE=c` (node units per storage unit). The old efficiencies give the model for every c, and
+  the report gives the range of c that keeps both efficiencies at or below 1. c only decides how the losses are
+  split between charging and discharging in the results. A *round_trip* storage whose node X has another unit than
+  Y is not converted.
+
+In the converted copy the storage reports like every built-in storage: charge, discharge, losses and the flow
+capacity are in the storage tables, and the connection or units and node X leave the connection, unit and node
+tables. Node Y shows the storage under *From / To storages*. Plot or colour settings that name the removed entities
+need editing by hand. Logs may name the internal parts, for example `battery|state` and `battery|flow`.
+
 ## Investment and data for storages
 
 - `invest_method` - Choice of investment method: either *not_allowed* or then a combination of 

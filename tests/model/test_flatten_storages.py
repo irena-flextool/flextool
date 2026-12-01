@@ -1,0 +1,334 @@
+"""The storage flattening tool (``flextool-flatten-storages``, ``specs/release_4.8.0/st6/spec.md``): an old
+``node_is_the_storage`` storage on node ``bat`` with a connection or units to ``elec`` becomes a built-in storage on
+``elec``, and the model stays the same.
+
+Every case is a twin of ``tests/model/test_round_trip_storage.py`` or ``test_separate_storage.py``: the old pattern
+is that module's twin builder, and the values the tool must write are the parameters that module gives its built-in
+storage for the same hand-derived case (the hand values are in those modules).  The tool runs with
+``storages=["bat"]``, so the storages of ``tests.json`` itself are left alone.  Both databases are solved: the
+objectives agree to 1e-9 relative and the flows to 1e-7 (the old part's arcs against the internal ones).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+from spinedb_api import Map, from_database
+
+from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, b64_auto
+from tests.model import test_round_trip_storage as rt
+from tests.model import test_separate_storage as sp
+from tests.model.test_round_trip_storage import ETA, R1_BASE, _base, _flows, _obj
+
+pytestmark = pytest.mark.solver
+
+RT_NAMES = {"bat|flow": "link", "bat|state": "bat"}
+SP_NAMES = {"bat|charge": "chg", "bat|discharge": "dis", "bat|state": "bat"}
+
+
+# ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _make(tmp_path_factory, name: str, base, part, *, alts: tuple = (), activity: tuple = ()) -> tuple[Path, list]:
+    """The database of tests.json + alternative *name* (*base* + *part*) and each further ``(alternative, values)``
+    of *alts*, stacked on it; ``activity``: extra ``entity_alternatives`` rows.  Returns ``(path, scenarios)``."""
+    from flextool.update_flextool.db_migration import migrate_database
+    from tests.db_utils import json_to_db
+
+    data = json.loads(Path(BASE_FIXTURE_JSON).read_text(encoding="utf-8"))
+    chain = ["init"]
+    scenarios = [add_override_alternative(data, name, base[1] + part[1], chain, base[0] + part[0])]
+    chain.append(name)
+    for alt, values in alts:
+        scenarios.append(add_override_alternative(data, alt, values, list(chain)))
+        chain.append(alt)
+    data["entity_alternatives"] += [list(row) for row in activity]
+    work = tmp_path_factory.mktemp(f"{name}_db")
+    (work / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    url = json_to_db(work / f"{name}.json", work / f"{name}.sqlite")
+    migrate_database(url, keep_copy=False)
+    return work / f"{name}.sqlite", scenarios
+
+
+def _flatten(path: Path, **kwargs):
+    from flextool.update_flextool.flatten_storages import flatten_database
+
+    out = path.with_name(path.stem + "_flattened.sqlite")
+    return out, flatten_database(path, out, storages=["bat"], **kwargs)
+
+
+def _solve(tmp_path_factory, path: Path, scenario: str):
+    from tests.engine._unit_db import run
+
+    steps = run(tmp_path_factory, f"sqlite:///{path.as_posix()}", scenario)
+    return list(steps.values())[-1]
+
+
+def _plain(x):
+    if isinstance(x, Map):
+        return [[str(i), _plain(v)] for i, v in zip(x.indexes, x.values)]
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else x
+
+
+def _unpack(packed: list):
+    return _plain(from_database(base64.b64decode(packed[0]), packed[1]))
+
+
+def _written(path: Path, cls: str = "storage", byname: tuple = ("bat",)) -> dict[tuple[str, str], object]:
+    """``{(parameter, alternative): value}`` of the entity in the converted database."""
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        return {(pv["parameter_definition_name"], pv["alternative_name"]): _plain(pv["parsed_value"])
+                for pv in db.find_parameter_values(entity_class_name=cls) if tuple(pv["entity_byname"]) == byname}
+
+
+def _entities(path: Path, cls: str) -> set[tuple]:
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        return {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name=cls)}
+
+
+def _assert_same_model(a, b, names: dict[str, str]) -> None:
+    """*a* (old) and *b* (converted) agree: objective 1e-9 relative, every flow 1e-7 after mapping *b*'s internal
+    names to the old ones."""
+    assert _obj(b) == pytest.approx(_obj(a), rel=1e-9)
+    fa, fb = _flows(a), _flows(b)
+    mapped = {tuple(names.get(x, x) for x in key): v for key, v in fb.items()}
+    for key, values in fa.items():
+        assert mapped.get(key, [0.0] * len(values)) == pytest.approx(values, abs=1e-7), key
+    for key, values in mapped.items():
+        assert fa.get(key, [0.0] * len(values)) == pytest.approx(values, abs=1e-7), key
+
+
+def _check_written(out: Path, name: str, expected: dict) -> None:
+    written = _written(out)
+    for param, value in expected.items():
+        got = written.get((param, name))
+        want = _unpack(value) if isinstance(value, list) else _plain(value)
+        assert got == (pytest.approx(want, rel=1e-15) if isinstance(want, float) else want), param
+
+
+def _twin_case(tmp_path_factory, module, case: str, name: str, expected: dict, names: dict, **kwargs):
+    base, _built_in, twin = module.TWINS[case]
+    part = rt._twin_parts(twin) if module is rt else sp._twin(**twin)
+    path, (scenario,) = _make(tmp_path_factory, name, base, part)
+    out, result = _flatten(path, **kwargs)
+    assert list(result.converted) == ["bat"], result.report_text()
+    _check_written(out, name, expected)
+    assert ("bat",) not in _entities(out, "node")
+    assert ("bat", "elec") in _entities(out, "storage__node")
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, names)
+    return result, old, new
+
+
+# ── round_trip from a connection (the twins of test_round_trip_storage) ─────────────────────────────────────────
+
+
+def _rt_expected(case: str) -> dict:
+    """What the tool writes: the built-in case's parameters (``storage_method`` round_trip, ``round_trip_efficiency``
+    0.9² = 0.81, ``unit_size_flow`` the connection's unit size); the size and state values already on the storage
+    stay as they are."""
+    built_in = dict(rt.TWINS[case][1])
+    built_in.pop("storage_state_start", None)
+    return {"storage_method": "round_trip", "round_trip_efficiency": ETA * ETA, **built_in}
+
+
+@pytest.mark.parametrize("case", list(rt.TWINS))
+def test_round_trip_twins_convert_to_the_same_model(tmp_path_factory, case) -> None:
+    _twin_case(tmp_path_factory, rt, case, f"f_{case}", _rt_expected(case), RT_NAMES)
+
+
+def test_inflow_keeps_the_spill_and_reports_the_dropped_slack(tmp_path_factory) -> None:
+    """R5's twin: bat has penalty_method regular, so it can also add energy at 10 000; the built-in storage with a
+    positive inflow has only the spill (question 1: converted, the dropped side reported)."""
+    result, _old, _new = _twin_case(tmp_path_factory, rt, "r5", "f_r5_slack", _rt_expected("r5"), RT_NAMES)
+    assert result.converted["bat"].dropped_slack == {"up"}
+    assert "slack" in result.report_text() and "adds energy" in result.report_text()
+
+
+# R1 with the connection's no_losses_no_variable_cost: the efficiency is ignored, so rte 1.  t1 charge 22.5 (cheap
+# 22.5), t2 discharge 22.5, peak 57.5: 22.5 * 10 + 57.5 * 100 = 5975 (R1's 6225 at eta 0.9).
+# variable_cost_only with cost 2 at efficiency 0.9 is the regular connection with a cost (its internal method
+# differs only in name): R6 both_directions, 6225 + 22.5 * 2 + 20.25 * 2 = 6310.5.
+@pytest.mark.parametrize("transfer, extra, written, cost", [
+    ("no_losses_no_variable_cost", {}, {"round_trip_efficiency": 1.0}, 5975.0),
+    ("variable_cost_only", {"other_operational_cost": 2.0},
+     {"round_trip_efficiency": ETA * ETA, "other_operational_cost": 2.0,
+      "other_operational_cost_method": "both_directions"}, 6310.5),
+])
+def test_transfer_methods_without_a_built_in_name(tmp_path_factory, transfer, extra, written, cost) -> None:
+    sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)
+    path, (scenario,) = _make(tmp_path_factory, f"f_{transfer}", _base(**R1_BASE),
+                              rt._twin(transfer=transfer, connection=extra, **sizes))
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    _check_written(out, f"f_{transfer}", {"storage_method": "round_trip",
+                                          "charge_discharge_method": "simultaneous_allowed", **written})
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, RT_NAMES)
+    ref_path, (ref_scenario,) = _make(tmp_path_factory, "f_k", _base(**R1_BASE), rt._twin(**sizes))
+    k = _obj(_solve(tmp_path_factory, ref_path, ref_scenario)) / 6225.0
+    assert _obj(new) == pytest.approx(k * cost, rel=1e-9)
+
+
+def test_scenarios_keep_their_efficiency(tmp_path_factory) -> None:
+    """M1: efficiency 0.9 in f_m1, 0.8 in f_m1_low (stacked).  Written rte 0.81 and 0.64 in the same alternatives.
+    Low: t1 charge 22.5 drawing 22.5 / 0.8 = 28.125; t2 the 22.5 stored give 18 at elec, peak 62;
+    28.125 * 10 + 62 * 100 = 6481.25."""
+    sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)
+    path, scenarios = _make(tmp_path_factory, "f_m1", _base(**R1_BASE), rt._twin(**sizes),
+                            alts=(("f_m1_low", [["connection", "link", "efficiency", b64_auto(0.8)]]),))
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    written = _written(out)
+    assert written[("round_trip_efficiency", "f_m1")] == pytest.approx(0.81, rel=1e-15)
+    assert written[("round_trip_efficiency", "f_m1_low")] == pytest.approx(0.64, rel=1e-15)
+    objectives = []
+    for scenario in scenarios:
+        old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+        _assert_same_model(old, new, RT_NAMES)
+        objectives.append(_obj(new))
+    assert objectives[1] / objectives[0] == pytest.approx(6481.25 / 6225.0, rel=1e-9)
+
+
+# ── separate from units (the twins of test_separate_storage) ─────────────────────────────────────────────────────
+
+
+def _sp_expected(case: str) -> dict:
+    """What the tool writes: the built-in case's parameters (each unit's efficiency, ``unit_size_charge`` /
+    ``unit_size_discharge`` the units' sizes, the method)."""
+    built_in = dict(sp.TWINS[case][1])
+    built_in.pop("storage_state_start", None)
+    eff = {}
+    if "unit_size_charge" in built_in:
+        eff["charge_efficiency"] = sp.ETA_C
+    if "unit_size_discharge" in built_in:
+        eff["discharge_efficiency"] = sp.ETA_D
+    return {"storage_method": "separate", **eff, **built_in}
+
+
+@pytest.mark.parametrize("case", list(sp.TWINS))
+def test_separate_twins_convert_to_the_same_model(tmp_path_factory, case) -> None:
+    _twin_case(tmp_path_factory, sp, case, f"f_{case}", _sp_expected(case), SP_NAMES)
+
+
+def test_a_tank_in_kg_converts_with_the_given_conversion(tmp_path_factory) -> None:
+    """U1's twin: bat in kg, chg 21 kg/MWh (0.7 / c), dis 1/60 MWh/kg (0.5 c), c = 1/30.  With c given, the tool
+    writes charge_efficiency 21 c = 0.7 and discharge_efficiency (1/60) / c = 0.5."""
+    from tests.model.test_storage_unit_conversion import C, U1_BASE
+
+    twin = sp._twin(energy=10.0, charge=1.0, discharge=1.0 / 60.0, eta_c=0.7 / C, eta_d=0.5 * C,
+                    node={"unit_of_measure": "kg"}, storage_state_start=0.0)
+    path, (scenario,) = _make(tmp_path_factory, "f_u1", _base(**U1_BASE), twin)
+    out, result = _flatten(path, conversions={"bat": C})
+    assert list(result.converted) == ["bat"], result.report_text()
+    _check_written(out, "f_u1", {"storage_method": "separate", "charge_efficiency": 0.7, "discharge_efficiency": 0.5,
+                                 "unit_conversion": C, "unit_of_measure": "kg"})
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, SP_NAMES)
+
+
+# ── refusals ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+def _rt_twin(**kwargs):
+    return rt._twin(energy=100.0, flow=22.5, storage_state_start=0.0, **kwargs)
+
+
+def _with(part, entities=(), values=()):
+    return part[0] + [list(e) for e in entities], part[1] + [list(v) for v in values]
+
+
+def _drop(part, cls: str, name: str, param: str):
+    return part[0], [v for v in part[1] if not (v[0] == cls and v[1] == name and v[2] == param)]
+
+
+REFUSALS = {
+    "second_connection": (_with(_rt_twin(), [["connection", "link2", None],
+                                             ["connection__node__node", ["link2", "elec", "bat"], None]],
+                                [["connection", "link2", "existing", b64_auto(10.0)]]),
+                          "connection link2"),
+    "min_load": (sp._twin(unit={"min_load": 0.2}, storage_state_start=0.0), "min_load"),
+    "lifetime": (_rt_twin(connection={"lifetime_technical": 30.0}), "lifetime_technical"),
+    "part_limit": (_rt_twin(connection={"invest_method": "invest_total", "invest_max_total": 10.0}),
+                   "invest_max_total"),
+    "two_way_profile": (_with(_rt_twin(), [["connection__profile", ["link", "wind_profile"], None]],
+                              [["connection__profile", ["link", "wind_profile"], "profile_method",
+                                b64("upper_limit", "str")]]), "profile"),
+    "non_sync_group": (_with(_rt_twin(), [["group", "g_ns", None], ["group__node", ["g_ns", "bat"], None]],
+                             [["group", "g_ns", "has_non_synchronous", b64("yes", "str")]]), "has_non_synchronous"),
+    "stochastic_node_only": (_with(_rt_twin(), [["group", "g_st", None], ["group__node", ["g_st", "elec"], None]],
+                                   [["group", "g_st", "include_stochastics", b64("yes", "str")]]), "g_st"),
+    "life_extension": (_rt_twin(connection={"life_extension_years": 5.0}), "life_extension_years"),
+    "existing_flow_without_energy": (_drop(_rt_twin(connection={"existing": 2.0}), "storage", "bat",
+                                           "number_of_existing_storages"), "existing"),
+    "kg_without_conversion": (sp._twin(eta_c=21.0, eta_d=1.0 / 60.0, node={"unit_of_measure": "kg"},
+                                       storage_state_start=0.0), "--unit-conversion"),
+    "reserve_on_one_unit": (_with(sp._twin(storage_state_start=0.0),
+                                  [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], None]],
+                                  [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], "max_share",
+                                    b64_auto(0.5)]]), "reserve"),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSALS))
+def test_a_storage_that_cannot_be_carried_exactly_is_left_alone(tmp_path_factory, case) -> None:
+    part, reason = REFUSALS[case]
+    path, _scenarios = _make(tmp_path_factory, f"x_{case}", _base(**R1_BASE), part)
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    out, result = _flatten(path)
+    assert not result.converted
+    assert reason in " ".join(result.refused["bat"]), result.refused
+    assert not out.exists()                     # nothing converted: no copy
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+def test_a_conversion_factor_out_of_range_is_refused(tmp_path_factory) -> None:
+    """e_c 21 kg/MWh with c = 0.1 gives charge_efficiency 2.1 > 1: valid c is [e_d, 1/e_c] = [1/60, 1/21]."""
+    part = sp._twin(eta_c=21.0, eta_d=1.0 / 60.0, node={"unit_of_measure": "kg"}, storage_state_start=0.0)
+    path, _scenarios = _make(tmp_path_factory, "x_kg_range", _base(**R1_BASE), part)
+    _out, result = _flatten(path, conversions={"bat": 0.1})
+    assert not result.converted
+    assert "0.0167" in " ".join(result.refused["bat"]) and "0.0476" in " ".join(result.refused["bat"])
+
+
+def test_a_scenario_whose_values_cannot_be_written_per_alternative_is_named(tmp_path_factory) -> None:
+    """no_losses_no_variable_cost in x_mix_a ignores every efficiency below it, but x_mix_b (stacked above) gives
+    the efficiency 0.8: in scenario x_mix_b_test the old model has rte 1 (the method wins) while the written
+    alternatives would resolve to 0.64.  The storage is left alone and the scenario named."""
+    path, _scenarios = _make(tmp_path_factory, "x_mix", _base(**R1_BASE), _rt_twin(),
+                             alts=(("x_mix_a", [["connection", "link", "transfer_method",
+                                                 b64("no_losses_no_variable_cost", "str")]]),
+                                   ("x_mix_b", [["connection", "link", "efficiency", b64_auto(0.8)]])))
+    _out, result = _flatten(path)
+    assert not result.converted
+    assert "x_mix_b_test" in " ".join(result.refused["bat"])
+
+
+def test_a_part_active_where_the_storage_is_not_is_refused(tmp_path_factory) -> None:
+    path, _scenarios = _make(tmp_path_factory, "x_act", _base(**R1_BASE), _rt_twin(),
+                             alts=(("x_act_off", []),),
+                             activity=(["storage", ["bat"], "x_act_off", False], ["node", ["bat"], "x_act_off", False]))
+    _out, result = _flatten(path)
+    assert not result.converted
+    assert "x_act_off_test" in " ".join(result.refused["bat"]) and "link" in " ".join(result.refused["bat"])
+
+
+def test_command_line_writes_the_report_and_never_overwrites(tmp_path_factory) -> None:
+    from flextool.cli.cmd_flatten_storages import main
+
+    path, _scenarios = _make(tmp_path_factory, "x_cli", _base(**R1_BASE), _rt_twin())
+    out = path.with_name(path.stem + "_flattened.sqlite")
+    assert main([str(path), "--storages", "bat", "--dry-run"]) == 0
+    assert not out.exists()
+    report = path.with_name(path.stem + "_flattened.flatten_storages.txt").read_text(encoding="utf-8")
+    assert "converted: storage bat: round_trip on node elec (from node bat and connection link)" in report
+    out.write_bytes(b"")
+    assert main([str(path), "--storages", "bat"]) == 1
+    assert out.read_bytes() == b""

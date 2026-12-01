@@ -102,6 +102,15 @@ the migration, are below), except where a connection profile meets unit profiles
 
 ### New features
 
+- **Converting existing storages: `flextool-flatten-storages`.** The upgrade keeps every old storage as a
+  *node_is_the_storage* storage. The new command converts the ones a built-in storage can carry exactly: a
+  storage node with one connection becomes a *round_trip* storage on the other node, and one with a charging and / or
+  a discharging unit becomes a *separate* storage. It writes a converted copy, never the database you give, and a
+  report of what it converted and why each other storage was not. Each scenario is checked, so the objective and
+  the dispatch stay the same. The report names any balance slack of the storage node that the built-in storage does
+  not have. A storage in another unit than its node converts only with `--unit-conversion`. In the copy, the
+  converted storages report in the storage tables instead of the connection, unit and node tables. See
+  [Storages](docs/reference/storages.md#converting-existing-storages).
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
   `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
