@@ -39,6 +39,9 @@ from flextool.engine.input._storage_view import (
     NODE_IS_THE_STORAGE,
     ROUND_TRIP,
     SEPARATE,
+    SEPARATOR,
+    TIE_BY_UNIT_SIZE,
+    TIE_METHOD,
     _apply,
     _flow_invest_method,
     _leaves,
@@ -92,6 +95,9 @@ SIGNED = "no_losses_no_variable_cost"
 EFFICIENCIES = ("round_trip_efficiency", "charge_efficiency", "discharge_efficiency")
 #: The classes that put an entity in a group (their rows are the memberships, not roles of the group).
 MEMBERSHIP_CLASSES = frozenset({"group__node", "group__unit", "group__connection", "group__storage"})
+#: The coefficient of a tie constraint (invested power = h x invested energy, as the FlexTool 2 importer and 4.7 users
+#: write it): on the storage (its energy) and on each part.
+TIE_COEFF = "constraint_invested_capacity_coeff"
 
 
 class _Refused(Exception):
@@ -117,6 +123,11 @@ class Converted:
     notes: list[str] = field(default_factory=list)
     dropped_slack: set[str] = field(default_factory=set)
     origins: dict[tuple, str] = field(default_factory=dict)
+    #: ``(class, byname, parameter, alternative)`` of the values to remove (a tie constraint's entry of the storage's
+    #: only coefficient map).
+    removes: list[tuple] = field(default_factory=list)
+    #: The storage's name in the copy (``--rename``; its own name otherwise).
+    new_name: str = ""
 
 
 @dataclass
@@ -134,9 +145,16 @@ class FlattenResult:
         lines = ["flextool-flatten-storages", f"  input:  {self.source} (data version {self.version})",
                  f"  output: {self.output}" + ("" if self.written else " (not written)"),
                  f"  scenarios checked: {', '.join(self.scenarios) or 'none'}", ""]
+        if self.converted:
+            lines.append("converted storages (old storage node -> storage, on its new node):")
+            lines += [f"  {c.old_node} -> storage {c.new_name or name} ({c.method}) on node {c.node}"
+                      for name, c in self.converted.items()]
+            lines.append("")
         for name, c in self.converted.items():
             parts = ", ".join(f"{role} {old}" for role, old in c.parts.items())
-            lines.append(f"converted: storage {name}: {c.method} on node {c.node} (from node {c.old_node} and {parts})")
+            shown = name if not c.new_name or c.new_name == name else f"{name} (renamed {c.new_name})"
+            lines.append(f"converted: storage {shown}: {c.method} on node {c.node} (from node {c.old_node} and "
+                         f"{parts})")
             lines.append("  internal names in logs: " + ", ".join(f"{old} -> {new}" for old, new in c.renames.items()))
             for key, value in c.writes.items():
                 cls, byname, param, alt = key
@@ -154,8 +172,8 @@ class FlattenResult:
         return {"source": self.source, "output": self.output, "version": self.version, "written": self.written,
                 "scenarios": self.scenarios,
                 "converted": {name: {"method": c.method, "node": c.node, "old_node": c.old_node, "parts": c.parts,
-                                     "renames": c.renames, "dropped_slack": sorted(c.dropped_slack),
-                                     "notes": c.notes}
+                                     "new_name": c.new_name or name, "renames": c.renames,
+                                     "dropped_slack": sorted(c.dropped_slack), "notes": c.notes}
                               for name, c in self.converted.items()},
                 "refused": self.refused}
 
@@ -336,6 +354,137 @@ class _Plan:
         self.scan_references()
         self.stop()
 
+    def find_ties(self) -> None:
+        """:attr:`tie_names`: the user constraints that tie the investment of the parts to the energy's: each has
+        exactly two terms, both ``constraint_invested_capacity_coeff``, of the storage and a part or of two parts
+        (the FlexTool 2 importer ties the charger to the discharger), and nothing else names it.  Their values are
+        checked per scenario by :meth:`tie_sizes`."""
+        d = self.d
+        holders = {("storage", (self.s,)), *((cls, b) for cls, b in self.invest_parts().values())}
+        terms: dict[str, set[tuple]] = {}
+        for (cls, b, param), table in d.values.items():
+            if not (param.startswith("constraint_") and param.endswith("_coeff")):
+                continue
+            for value in table.values():
+                if isinstance(value, Map):
+                    for key in value.indexes:
+                        terms.setdefault(str(key), set()).add((cls, b, param))
+        self.tie_names = {name for name, found in terms.items()
+                          if len(found) == 2 and all(param == TIE_COEFF and (cls, b) in holders
+                                                     for cls, b, param in found)
+                          and any(cls != "storage" for cls, _b, _p in found)}
+
+    def only_ties(self, cls: str, b: tuple) -> bool:
+        """Whether every entry of the part's ``constraint_invested_capacity_coeff`` is a tie constraint."""
+        return all(str(key) in self.tie_names for value in self.d.by_alt(cls, b, TIE_COEFF).values()
+                   if isinstance(value, Map) for key in value.indexes)
+
+    def tie_sizes(self, conv: Converted) -> None:
+        """With tie constraints: every part tied to the energy, the same ratio r_p = invested part / invested
+        energy in every scenario, and the unit sizes in that ratio (``unit_size_p`` = r_p x ``unit_size_energy``:
+        written so without existing capacity, else the size from the counts must equal it), so that
+        ``tie_energy_power_ratio_method`` *tie_by_unit_size* is the same model.  The old rows tie only the
+        investment, so a storage that may retire is refused."""
+        if not self.tie_names:
+            return
+        d, s = self.d, self.s
+        roles = {(cls, b): p for p, (cls, b) in self.invest_parts().items()}
+        roles[("storage", (s,))] = "energy"
+        ratios: dict[str, set[float]] = {}
+        energy_sizes: set[float] = set()
+        problems: dict[str, list[str]] = {}
+        for scen in self.active_in:
+            alts = d.scenarios[scen]
+            method = d.resolve("storage", (s,), "invest_method", alts)
+            if method is not None and ("retire" in str(method) or method == "cumulative_limits"):
+                problems.setdefault(f"its invest_method {method} allows retirement, but constraint "
+                                    f"{', '.join(sorted(self.tie_names))} ties only the investment (a tied built-in "
+                                    "storage also retires together)", []).append(scen)
+                continue
+            edges: list[tuple[str, str, float]] = []
+            for name in sorted(self.tie_names):
+                c = ("constraint", (name,))
+                if not d.active(*c, alts):
+                    problems.setdefault(f"constraint {name} is inactive where the storage is active", []).append(scen)
+                    continue
+                sense, constant = d.resolve(*c, "sense", alts), d.resolve(*c, "constant", alts)
+                if sense != "equal" or not isinstance(constant, (int, float)) or constant != 0.0 \
+                        or d.resolve(*c, "is_enabled", alts) == "no":
+                    problems.setdefault(f"constraint {name} is not an enabled equality with constant 0", []).append(
+                        scen)
+                    continue
+                found = []
+                for (cls, b), role in roles.items():
+                    value = d.resolve(cls, b, TIE_COEFF, alts)
+                    if isinstance(value, Map) and name in map(str, value.indexes):
+                        coeff = value.values[list(map(str, value.indexes)).index(name)]
+                        found.append((role, float(coeff)))
+                if len(found) != 2 or any(coeff == 0.0 for _r, coeff in found):
+                    problems.setdefault(f"constraint {name} does not have its two terms", []).append(scen)
+                    continue
+                (a, ca), (b_, cb) = found
+                edges.append((a, b_, -cb / ca))          # ca·inv_a + cb·inv_b = 0: inv_a = (-cb / ca)·inv_b
+            ratio = {"energy": 1.0}
+            for _ in edges:
+                for a, b_, r in edges:
+                    if b_ in ratio and a not in ratio:
+                        ratio[a] = r * ratio[b_]
+                    elif a in ratio and b_ not in ratio:
+                        ratio[b_] = ratio[a] / r
+            loose = [p for p in self.invest_parts() if p not in ratio]
+            if loose:
+                problems.setdefault(f"constraint {', '.join(sorted(self.tie_names))} does not tie the "
+                                    f"{', '.join(loose)} part to the energy (a built-in storage ties all parts or "
+                                    "none)", []).append(scen)
+                continue
+            if any(not math.isclose(ratio[a], r * ratio[b_], rel_tol=1e-12) for a, b_, r in edges) \
+                    or any(ratio[p] <= 0.0 for p in self.invest_parts()):
+                problems.setdefault(f"constraint {', '.join(sorted(self.tie_names))} gives no single positive "
+                                    "ratio of each part to the energy", []).append(scen)
+                continue
+            for p in self.invest_parts():
+                ratios.setdefault(p, set()).add(ratio[p])
+            energy_sizes.add(float(d.resolve("storage", (s,), "unit_size_energy", alts)))
+        for reason, scens in problems.items():
+            self.refuse(f"{reason} ({_scenarios_text(scens)})")
+        self.stop()
+        if len(energy_sizes) > 1 or any(len(found) > 1 for found in ratios.values()):
+            self.refuse("the tie ratio or unit_size_energy differs between scenarios (one unit size per part)")
+            self.stop()
+        energy = energy_sizes.pop()
+        for p, found in ratios.items():
+            r = found.pop()
+            target = r * energy
+            if self.size_free[p]:
+                self.sizes[p] = target
+                conv.notes.append(f"unit_size_{p} {target:g} = {r:g} x unit_size_energy {energy:g} (the ratio of "
+                                  f"constraint {', '.join(sorted(self.tie_names))}; no existing capacity, so the "
+                                  "same model)")
+            elif not math.isclose(self.sizes[p], target, rel_tol=1e-12):
+                self.refuse(f"constraint {', '.join(sorted(self.tie_names))} ties the {p} part at {r:g} x the "
+                            f"energy, so unit_size_{p} would be {target:g}, but its existing capacity per storage "
+                            f"count is {self.sizes[p]:g} (the unit sizes cannot match exactly)")
+        self.stop()
+        st = ("storage", (s,))
+        for alt in self.storage_alts:
+            conv.writes[(*st, TIE_METHOD, alt)] = TIE_BY_UNIT_SIZE
+            conv.origins[(*st, TIE_METHOD, alt)] = f"constraint {', '.join(sorted(self.tie_names))}"
+        for alt, value in d.by_alt(*st, TIE_COEFF).items():
+            if not isinstance(value, Map):
+                continue
+            keep = [(k, v) for k, v in zip(value.indexes, value.values) if str(k) not in self.tie_names]
+            if len(keep) == len(value.indexes):
+                continue
+            if keep:
+                conv.writes[(*st, TIE_COEFF, alt)] = Map([k for k, _v in keep], [v for _k, v in keep],
+                                                         index_name=value.index_name)
+                conv.origins[(*st, TIE_COEFF, alt)] = "the tie constraint's entry removed"
+            else:
+                conv.removes.append((*st, TIE_COEFF, alt))
+        conv.remove_entities += [("constraint", (name,)) for name in sorted(self.tie_names)]
+        conv.notes.append(f"constraint {', '.join(sorted(self.tie_names))} (invested power = ratio x invested energy) "
+                          f"is now {TIE_METHOD} {TIE_BY_UNIT_SIZE}; the constraint is removed")
+
     def arcs(self) -> set[tuple]:
         """The unit arcs of the pattern ``(class, (unit, node))``."""
         out = set()
@@ -381,6 +530,8 @@ class _Plan:
         for cls, b in [("node", (self.x,)), *self.part_entities, *self.links]:
             allowed = ALLOWED.get(cls, frozenset())
             for param in d.params_of(cls, b):
+                if param == TIE_COEFF and (cls, b) in self.part_entities and self.only_ties(cls, b):
+                    continue
                 if allowed is not None and param not in allowed and d.non_default(cls, b, param):
                     self.refuse(f"{cls} {'__'.join(b)} has {param} (not carried by a built-in storage)")
         checks = [("node", (self.x,), "node_type", {"balance"}),
@@ -650,15 +801,18 @@ class _Plan:
         if cost_method is not None:
             for alt in self.storage_alts:
                 conv.writes[(*st, "other_operational_cost_method", alt)] = cost_method
-        # the old parts are invested on their own: give every part an explicit invest cost (D48)
-        if self.invest_any:
+        # the old parts are invested on their own: give every part an explicit invest cost (D48); a tie constraint
+        # ties them instead (tie_sizes)
+        if self.invest_any and not self.tie_names:
             self.fill(conv, (*st, "invest_cost_energy"), 0.0, d.by_alt(*st, "invest_cost_energy"))
             for p, (cls, b) in self.invest_parts().items():
                 self.fill(conv, (*st, f"invest_cost_{p}"), 0.0, d.by_alt(cls, b, "invest_cost"))
         for alt in self.storage_alts:
             for p, size in self.sizes.items():
                 conv.writes[(*st, f"unit_size_{p}", alt)] = size
-                conv.origins[(*st, f"unit_size_{p}", alt)] = "existing capacity / number_of_existing_storages"
+                conv.origins[(*st, f"unit_size_{p}", alt)] = (
+                    "the tie ratio x unit_size_energy" if self.tie_names and self.size_free[p]
+                    else "existing capacity / number_of_existing_storages")
         nx = ("node", (x,))
         no_inflow = set(map(str, d.by_alt(*nx, "inflow_method").values())) == {"no_inflow"}
         if d.by_alt(*nx, "inflow") and not no_inflow:
@@ -667,6 +821,12 @@ class _Plan:
                 src = self.pointwise(conv, (*nx, side), side)
                 if not _same(d.defaults.get(("node", side)), d.defaults.get(("storage", side))):
                     self.fill(conv, (*st, side), d.defaults.get(("node", side)), src)
+                carried = sorted({_fmt(v) for (c, b, param, _alt), v in conv.writes.items()
+                                  if (c, b, param) == (*st, side) and not _same(v, d.defaults.get(("storage", side)))})
+                if carried:
+                    conv.notes.append(f"{side} {', '.join(carried)} carried over from node {x} (a built-in storage's "
+                                      f"default is {_fmt(d.defaults.get(('storage', side)))}): check that the "
+                                      "storage's slack should cost that")
         if self.conversion is not None:
             for alt in self.storage_alts:
                 conv.writes[(*st, "unit_conversion", alt)] = float(self.conversion)
@@ -697,6 +857,8 @@ class _Plan:
         d, s, x, y = self.d, self.s, self.x, self.y
         problems: dict[str, list[str]] = {}
         sizes: dict[str, set] = {}
+        #: per part: no existing capacity in any scenario (its unit size only scales its investment variable)
+        self.size_free: dict[str, bool] = {p: True for p in self.invest_parts()}
         self.invest_any = False
         units, self.active_in = set(), []
         slack: dict[tuple[str, str], list[str]] = {}
@@ -740,6 +902,8 @@ class _Plan:
                 ex = {(None, a): v for a, v in d.by_alt(cls, b, "existing").items() if v is not None}
                 unit, cap = _old_size(alts, vu, ex)
                 count = d.explicit("storage", (s,), "number_of_existing_storages", alts)
+                if any(x != 0.0 for v in (cap, count) if v is not None for x in _values(v)):
+                    self.size_free[p] = False
                 size, why = _flow_size(cap, count, unit)
                 if why:
                     note(f"{cls} {b[0]}: {why}", scen)
@@ -871,7 +1035,9 @@ class _Plan:
                                                         else "charge_only" if a is not None else "discharge_only")
             if self.u_d:
                 out["is_non_synchronous"] = d.resolve("unit__outputNode", (self.u_d, y), "is_non_synchronous", alts)
-        if self.invest_any:
+        if self.tie_names:
+            out[TIE_METHOD] = TIE_BY_UNIT_SIZE
+        elif self.invest_any:
             for p in self.invest_parts():
                 if out.get(f"invest_cost_{p}") is None:
                     out[f"invest_cost_{p}"] = 0.0
@@ -913,17 +1079,20 @@ class _Plan:
             if self.invest_any and _flow_invest_method(d.resolve("storage", (s,), "invest_method", alts)) not in (
                     None, "not_allowed"):
                 given = {name: d.explicit("storage", (s,), name, alts, conv.writes)
-                         for name in ("invest_cost_energy", *(f"invest_cost_{p}" for p in self.invest_parts()))}
+                         for name in ("invest_cost_energy", TIE_METHOD,
+                                      *(f"invest_cost_{p}" for p in self.invest_parts()))}
                 for p in self.invest_parts():
                     tied, _why = investment_tie(given, p, tuple(o for o in self.invest_parts() if o != p))
-                    if tied:
-                        problems.setdefault(f"its {p} part would be invested together with the energy", []).append(scen)
+                    if tied != bool(self.tie_names):
+                        problems.setdefault(f"its {p} part would be invested {'together with' if tied else 'apart from'}"
+                                            " the energy", []).append(scen)
         for reason, scens in problems.items():
             self.refuse(f"{reason} ({_scenarios_text(scens)}): the values cannot be written per alternative")
         self.stop()
 
     def run(self) -> Converted:
         self.topology()
+        self.find_ties()
         self.static_values()
         conv = Converted(storage=self.s, method=self.method, node=self.y, old_node=self.x, parts=dict(self.parts),
                          renames=dict(self.renames))
@@ -931,13 +1100,14 @@ class _Plan:
         self.groups(conv)
         self.stop()
         self.per_scenario(conv)
+        self.tie_sizes(conv)
         self.write_values(conv)
         self.profiles(conv)
         self.reserves(conv)
         self.coefficients(conv)
         self.stop()
         self.verify(conv)
-        conv.remove_entities = [("node", (self.x,)), *self.part_entities]
+        conv.remove_entities = [("node", (self.x,)), *self.part_entities, *conv.remove_entities]
         conv.add_entities.insert(0, ("storage__node", (self.s, self.y)))
         conv.notes.append(f"results: the storage's charge and discharge are in the storage tables; "
                           f"{', '.join(self.parts.values())} and node {self.x} leave the connection, unit and node "
@@ -947,9 +1117,10 @@ class _Plan:
 
 # --- the database --------------------------------------------------------------------------------------------------
 
-def plan_flattening(db, *, storages: list[str] | None = None,
-                    conversions: dict[str, float] | None = None) -> FlattenResult:
-    """The conversions of the open *db* (read only): each ``node_is_the_storage`` storage, or those in *storages*."""
+def plan_flattening(db, *, storages: list[str] | None = None, conversions: dict[str, float] | None = None,
+                    renames: dict[str, str] | None = None) -> FlattenResult:
+    """The conversions of the open *db* (read only): each ``node_is_the_storage`` storage, or those in *storages*;
+    *renames* ``{storage: new name}`` of converted storages (:func:`_apply_renames`)."""
     d = _Data(db)
     result = FlattenResult(scenarios=sorted(d.scenarios))
     names = sorted(b[0] for b in d.ents("storage"))
@@ -970,11 +1141,64 @@ def plan_flattening(db, *, storages: list[str] | None = None,
             result.refused[name] = plan.reasons
     for name in conversions:
         result.refused.setdefault(name, []).append("--unit-conversion names a storage that is not converted here")
+    for name, conv in result.converted.items():
+        conv.new_name = name
+    _apply_renames(d, result, renames or {})
     return result
 
 
+def _apply_renames(d: _Data, result: FlattenResult, renames: dict[str, str]) -> None:
+    """Give each converted storage of *renames* its new name (``--rename OLD=NEW``) and the internal names that go
+    with it.  Raises :class:`ValueError` (all problems in one message) for a name that is not a storage, an empty
+    name, one with surrounding spaces or with ``|`` (the separator of the internal names), a name another storage
+    has or another rename gives, and a name whose internal names a node, unit or connection of the copy has.  A
+    storage that is not converted keeps its name (a line in its reasons)."""
+    if not renames:
+        return
+    storages = {b[0] for b in d.ents("storage")}
+    removed = {b[0] for conv in result.converted.values() for cls, b in conv.remove_entities
+               if cls in ("node", "unit", "connection")}
+    taken = {b[0] for cls in ("node", "unit", "connection") for b in d.ents(cls)} - removed
+    errors: list[str] = []
+    targets: dict[str, str] = {}
+    for old, new in renames.items():
+        if old not in storages:
+            errors.append(f"{old}: no storage of this name")
+            continue
+        if not new or new != new.strip() or SEPARATOR in new:
+            errors.append(f"{old}={new}: a storage name is not empty, has no surrounding spaces and no "
+                          f"{SEPARATOR!r} (the separator of its internal names)")
+            continue
+        if new in storages:
+            errors.append(f"{old}={new}: storage {new} exists")
+            continue
+        if new in targets:
+            errors.append(f"{old}={new}: {targets[new]} is renamed {new} too")
+            continue
+        targets[new] = old
+        if old not in result.converted:
+            result.refused.setdefault(old, []).append(f"--rename {old}={new}: not converted, so not renamed")
+            continue
+        conv = result.converted[old]
+        internal = sorted(name for name in (state_node_name(new), *(
+            {"connection": flow_connection_name(new), "charging unit": charge_unit_name(new),
+             "discharging unit": discharge_unit_name(new)}[role] for role in conv.parts)) if name in taken)
+        if internal:
+            errors.append(f"{old}={new}: the internal name {', '.join(internal)} is taken by a node, unit or "
+                          "connection")
+    if errors:
+        raise ValueError("--rename: " + "; ".join(errors))
+    for old, new in renames.items():
+        conv = result.converted.get(old)
+        if conv is None:
+            continue
+        conv.new_name = new
+        conv.renames = {source: new + target[len(old):] for source, target in conv.renames.items()}
+
+
 def apply_flattening(db, result: FlattenResult) -> None:
-    """Write the conversions of *result* into the open *db* (no commit)."""
+    """Write the conversions of *result* into the open *db* (no commit); a renamed storage is renamed last (the
+    writes name it by its old name)."""
     for conv in result.converted.values():
         for cls, byname in conv.remove_entities:
             item = db.get_entity_item(entity_class_name=cls, entity_byname=byname)
@@ -990,6 +1214,15 @@ def apply_flattening(db, result: FlattenResult) -> None:
             else:
                 db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=param,
                                        alternative_name=alt, value=val, type=typ)
+        for cls, byname, param, alt in conv.removes:
+            item = db.get_parameter_value_item(entity_class_name=cls, entity_byname=byname,
+                                               parameter_definition_name=param, alternative_name=alt)
+            if item:
+                db.remove_item("parameter_value", item["id"])
+    for name, conv in result.converted.items():
+        if conv.new_name and conv.new_name != name:
+            item = db.get_entity_item(entity_class_name="storage", entity_byname=(name,))
+            db.update_item("entity", id=item["id"], name=conv.new_name)
 
 
 def report_paths(output: Path) -> tuple[Path, Path]:
@@ -1003,9 +1236,10 @@ class NewerDatabaseError(RuntimeError):
 
 
 def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, storages: list[str] | None = None,
-                     conversions: dict[str, float] | None = None, dry_run: bool = False) -> FlattenResult:
+                     conversions: dict[str, float] | None = None, renames: dict[str, str] | None = None,
+                     dry_run: bool = False) -> FlattenResult:
     """Convert the storages of the database file *source* into a copy at *output* (written only when a storage
-    converts and not *dry_run*).  An older database is migrated in the copy; a newer one raises
+    converts and not *dry_run*); *renames* ``{storage: new name}`` (``--rename``).  An older database is migrated in the copy; a newer one raises
     :class:`NewerDatabaseError`; an existing *output* raises :class:`FileExistsError`.  The reports are written
     beside *output* in every case."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -1033,7 +1267,7 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
         if version < FLEXTOOL_DB_VERSION:
             migrate_database(f"sqlite:///{tmp.as_posix()}", backup=False, keep_copy=False)
         with open_database_mapping(f"sqlite:///{tmp.as_posix()}") as db:
-            result = plan_flattening(db, storages=storages, conversions=conversions)
+            result = plan_flattening(db, storages=storages, conversions=conversions, renames=renames)
             result.source, result.output, result.version = str(source), str(output), version
             if result.converted and not dry_run:
                 apply_flattening(db, result)

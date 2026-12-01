@@ -7,7 +7,8 @@ The rules are in :mod:`flextool.update_flextool.flatten_storages` and ``docs/ref
 
 ====  ==========================================================================================================
 0     copy written; nothing to convert (no copy); dry run
-1     an error: the output exists, the input is not a FlexTool database or was made by a newer FlexTool
+1     an error: the output exists, the input is not a FlexTool database or was made by a newer FlexTool, or a
+      ``--rename`` is not valid
 2     usage error (argparse)
 ====  ==========================================================================================================
 """
@@ -32,6 +33,13 @@ def _conversion(text: str) -> tuple[str, float]:
     return name, number
 
 
+def _rename(text: str) -> tuple[str, str]:
+    old, sep, new = text.partition("=")
+    if not sep or not old:
+        raise argparse.ArgumentTypeError(f"{text!r}: give OLD=NEW (a storage's name and its new name)")
+    return old, new
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog=PROG, description="Convert node_is_the_storage storages that one connection, or a charging and / or a "
@@ -44,6 +52,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--unit-conversion", action="append", type=_conversion, default=[], metavar="STORAGE=c",
                    help="the conversion of a separate storage in another unit than its node (node units per storage "
                    "unit, e.g. 0.0333 MWh/kg); the report gives the valid range")
+    p.add_argument("--rename", action="append", type=_rename, default=[], metavar="OLD=NEW",
+                   help="give converted storage OLD the name NEW in the copy (repeatable); after the upgrade from "
+                   "FlexTool 4.7 a storage has its old storage node's name")
     p.add_argument("--dry-run", action="store_true", help="write only the report")
     return p
 
@@ -55,9 +66,13 @@ def main(argv: list[str] | None = None) -> int:
     source = args.database
     output = args.output or source.with_name(source.stem + "_flattened.sqlite")
     storages = [s.strip() for s in args.storages.split(",") if s.strip()] if args.storages else None
+    renames = dict(args.rename)
+    if len(renames) != len(args.rename):
+        print(f"{PROG}: --rename names a storage more than once", file=sys.stderr)
+        return EXIT_ERROR
     try:
         result = flatten_database(source, output, storages=storages, conversions=dict(args.unit_conversion),
-                                  dry_run=args.dry_run)
+                                  renames=renames, dry_run=args.dry_run)
     except (FileExistsError, NewerDatabaseError, ValueError, OSError) as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_ERROR

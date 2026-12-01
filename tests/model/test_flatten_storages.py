@@ -400,3 +400,144 @@ def test_another_storage_on_the_node_blocks_only_where_both_are_active(tmp_path_
         assert f"{name}_b2_test" in " ".join(result.refused["bat"]) and "B2" in " ".join(result.refused["bat"])
     else:
         assert list(result.converted) == ["bat"], result.report_text()
+
+
+# ── a kW / kWh tie constraint becomes tie_energy_power_ratio_method ──────────────────────────────────────────────
+#
+# A 4.7 battery that ties invested power to invested energy with a user constraint (equal, constant 0), as the
+# FlexTool 2 importer writes it: the connection's (or the discharging unit's) constraint_invested_capacity_coeff 1 and
+# the storage's -h.  Converted: tie_by_unit_size with unit_size_<part> = h x unit_size_energy (no existing capacity),
+# the constraint and the storage's entry for it removed, the invest costs as they were (no zero fill).
+#   round_trip, R3 load (cheap t1-t4, elec -10 in t5-t8; E >= 44.44, F >= 11.11 on their own), h 0.5, invest costs
+#   1 on both parts: F = 0.5 E, so E 44.44, F 22.22 in both models; unit_size_flow 50.
+#   separate, H3 load (E >= 53.33, C >= 13.33, D >= 10), the importer's two rows: storage_link (dis 1, storage -0.5)
+#   and charger_link (dis 1, chg -1): D = 0.5 E, C = D, so E 53.33, C = D 26.67; unit sizes 50.
+
+
+def _tie_map(**coeffs: float) -> list:
+    return b64({"index_type": "str", "index_name": "constraint", "data": [[k, v] for k, v in coeffs.items()]}, "map")
+
+
+def _tie_constraints(*names: str):
+    return ([["constraint", n, None] for n in names],
+            [row for n in names for row in (["constraint", n, "sense", b64("equal", "str")],
+                                            ["constraint", n, "constant", b64(0.0, "float")])])
+
+
+TIE_INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0)
+
+
+def _rt_tied(h: float = 0.5, count=None, **extra):
+    part = rt._twin_parts(dict(energy=100.0, flow=100.0, count=count, invest_cost_energy=1.0, storage_state_start=0.0,
+                               constraint_invested_capacity_coeff=_tie_map(tie=-h), **TIE_INVEST, **extra,
+                               connection=dict(invest_cost=1.0, constraint_invested_capacity_coeff=_tie_map(tie=1.0),
+                                               **TIE_INVEST)))
+    cons = _tie_constraints("tie")
+    return part[0] + cons[0], part[1] + cons[1]
+
+
+def _sp_tied():
+    part = sp._twin(charge=100.0, discharge=100.0, count=None, storage_state_start=0.0, invest_cost_energy=1.0,
+                    constraint_invested_capacity_coeff=_tie_map(storage_link=-0.5), **TIE_INVEST,
+                    unit=dict(invest_cost=1.0, **TIE_INVEST))
+    values = part[1] + [["unit", "dis", "constraint_invested_capacity_coeff",
+                         _tie_map(charger_link=1.0, storage_link=1.0)],
+                        ["unit", "chg", "constraint_invested_capacity_coeff", _tie_map(charger_link=-1.0)]]
+    cons = _tie_constraints("storage_link", "charger_link")
+    return part[0] + cons[0], values + cons[1]
+
+
+@pytest.mark.parametrize("method", ["round_trip", "separate"])
+def test_a_tie_constraint_becomes_tie_by_unit_size(tmp_path_factory, method) -> None:
+    from tests.model.test_round_trip_storage import R3_BASE, _capacity
+
+    part, names, parts = ((_rt_tied(), RT_NAMES, {"bat|flow": 200.0 / 9.0}) if method == "round_trip" else
+                          (_sp_tied(), SP_NAMES, {"bat|charge": 80.0 / 3.0, "bat|discharge": 80.0 / 3.0}))
+    energy = 400.0 / 9.0 if method == "round_trip" else 160.0 / 3.0
+    path, (scenario,) = _make(tmp_path_factory, f"f_tie_{method}", _base(**R3_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    sizes = {"unit_size_flow": 50.0} if method == "round_trip" else {"unit_size_charge": 50.0,
+                                                                      "unit_size_discharge": 50.0}
+    _check_written(out, f"f_tie_{method}", {"tie_energy_power_ratio_method": "tie_by_unit_size", **sizes})
+    written = {param for param, _alt in _written(out)}
+    assert "constraint_invested_capacity_coeff" not in written
+    assert not _entities(out, "constraint") & {("tie",), ("storage_link",), ("charger_link",)}
+    assert "tie_energy_power_ratio_method" in result.report_text()
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, names)
+    assert _capacity(new, "v_invest_n", "n", "bat|state", 100.0) == pytest.approx(energy, rel=1e-6)
+    for process, value in parts.items():
+        assert _capacity(new, "v_invest_p", "p", process, 50.0) == pytest.approx(value, rel=1e-6), process
+
+
+def _with_invest_method(part, method: str):
+    """*part* with ``invest_method`` *method* on the storage and the connection."""
+    rows = [v if not (v[1] in ("bat", "link") and v[2] == "invest_method") else [*v[:3], b64(method, "str")]
+            for v in part[1]]
+    return part[0], rows
+
+
+@pytest.mark.parametrize("case, reason", [
+    # one existing unit: the connection's existing 100 MW per 100 MWh is the ratio 1, the constraint says 0.5
+    ("existing_ratio", "cannot match exactly"),
+    # the old row ties only the investment; a tied built-in storage also retires together
+    ("retire", "allows retirement"),
+])
+def test_a_tie_constraint_that_cannot_be_carried_is_refused(tmp_path_factory, case, reason) -> None:
+    from tests.model.test_round_trip_storage import R3_BASE
+
+    part = _rt_tied(count=1.0) if case == "existing_ratio" else _with_invest_method(_rt_tied(),
+                                                                                    "invest_retire_no_limit")
+    path, _scenarios = _make(tmp_path_factory, f"x_tie_{case}", _base(**R3_BASE), part)
+    _out, result = _flatten(path)
+    assert not result.converted
+    assert reason in " ".join(result.refused["bat"]), result.refused
+
+
+# ── --rename and the report ──────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_rename_gives_the_converted_storage_its_new_name(tmp_path_factory) -> None:
+    """R1's twin with --rename bat=bat_new: the copy has storage bat_new on elec (no storage bat); the report's
+    summary names the old node, the new storage and its node; the internal names follow the new name."""
+    path, (scenario,) = _make(tmp_path_factory, "f_rename", _base(**R1_BASE), _rt_twin())
+    out, result = _flatten(path, renames={"bat": "bat_new"})
+    assert list(result.converted) == ["bat"], result.report_text()
+    assert ("bat_new",) in _entities(out, "storage") and ("bat",) not in _entities(out, "storage")
+    assert ("bat_new", "elec") in _entities(out, "storage__node")
+    assert "bat -> storage bat_new (round_trip) on node elec" in result.report_text()
+    assert result.converted["bat"].renames == {"bat": "bat_new|state", "link": "bat_new|flow"}
+    assert _written(out, byname=("bat_new",))[("storage_method", "f_rename")] == "round_trip"
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, {"bat_new|flow": "link", "bat_new|state": "bat"})
+
+
+@pytest.mark.parametrize("case, renames, match", [
+    ("separator", {"bat": "B|x"}, "'|'"),
+    ("spaces", {"bat": " bat2"}, "surrounding spaces"),
+    ("empty", {"bat": ""}, "not empty"),
+    ("unknown", {"nope": "x"}, "no storage of this name"),
+    ("taken", {"bat": "elec_store"}, "storage elec_store exists"),
+    ("internal_taken", {"bat": "z"}, r"z\|state"),
+])
+def test_a_rename_that_is_not_valid_is_an_error(tmp_path_factory, case, renames, match) -> None:
+    """A name with the separator, surrounding spaces or none at all, an unknown storage, a name another storage
+    has, a name whose internal names a node has: a ValueError, and no copy."""
+    path, _scenarios = _make(tmp_path_factory, f"x_ren_{case}", _base(**R1_BASE),
+                             _with(_rt_twin(), [["storage", "elec_store", None], ["node", "z|state", None]]))
+    from flextool.update_flextool.flatten_storages import flatten_database
+
+    out = path.with_name(path.stem + "_flattened.sqlite")
+    with pytest.raises(ValueError, match=match):
+        flatten_database(path, out, storages=["bat"], renames=renames)
+    assert not out.exists()
+
+
+def test_report_notes_penalties_carried_over_from_the_node(tmp_path_factory) -> None:
+    """R5's twin: bat has inflow and the node's penalty_up default 10 000 is written on the storage (whose default is
+    10 000 too: no note), and its penalty_down 1 (the storage default 0): a note names it."""
+    result, _old, _new = _twin_case(tmp_path_factory, rt, "r5", "f_r5_penalty", _rt_expected("r5"), RT_NAMES)
+    notes = " ".join(result.converted["bat"].notes)
+    assert "penalty_down 1 carried over from node bat" in notes
+    assert "penalty_up" not in notes

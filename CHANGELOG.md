@@ -112,8 +112,12 @@ reference page has a section "What changed for my storages in 4.8.0".
   a discharging unit becomes a *separate* storage. It writes a converted copy, never the database you give, and a
   report of what it converted and why each other storage was not. Each scenario is checked, so the objective and
   the dispatch stay the same. The report names any balance slack of the storage node that the built-in storage does
-  not have. A storage in another unit than its node converts only with `--unit-conversion`. In the copy, the
-  converted storages report in the storage tables instead of the connection, unit and node tables. See
+  not have, and any penalty carried over from the node that differs from the storage's default. A storage in another
+  unit than its node converts only with `--unit-conversion`. A user constraint that ties invested power to invested
+  energy (as the FlexTool 2 importer and many 4.7 models write it) becomes `tie_energy_power_ratio_method`
+  *tie_by_unit_size* when that is the same model. `--rename OLD=NEW` gives a converted storage a new name (after the
+  upgrade it has its old storage node's name). In the copy, the converted storages report in the storage tables
+  instead of the connection, unit and node tables. See
   [Storages](reference/storages.md#converting-existing-storages).
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
@@ -144,6 +148,15 @@ reference page has a section "What changed for my storages in 4.8.0".
   `invest_cost_energy` the storage is one plant; with it, a machine with its own invest cost is invested and retired
   on its own (note W-0314 names each part), and *combined_limit* is then left out (note W-0316: the storage behaves
   as *simultaneous_allowed*). See the Storages reference page.
+- **Built-in storages: the energy / power tie and the flow capacities in user constraints.** New storage parameter
+  `tie_energy_power_ratio_method`: *tie_by_unit_size* invests and retires energy and flow together in the ratio of
+  the unit sizes even when both parts have an invest cost (each cost applies to its part of the tied unit);
+  *not_tied* invests each part on its own. Without it the invest costs decide as before (note W-0314 says which
+  applies). The flow capacities of a built-in storage take user-constraint coefficients like the energy capacity:
+  `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff`, `constraint_flow_retired_capacity_coeff`
+  (*round_trip*) and the `constraint_charge_…` / `constraint_discharge_…` versions (*separate*), for in-service,
+  invested and retired capacity. Two constraints with energy − 8 × flow ≤ 0 and energy − 2 × flow ≥ 0 keep a
+  storage invested part by part between 2 and 8 hours; one with the flow coefficient alone caps it in MW.
 - **A built-in storage in its own unit of measure.** A *round_trip* or *separate* storage takes its own
   `unit_of_measure` (e.g. kg of hydrogen on an electricity node in MWh) and `unit_conversion` (node units per storage
   unit, e.g. 0.0333 MWh/kg; lossless, default 1). Its energy size, inflow, limits and per-unit prices are in the
@@ -191,6 +204,12 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 ### Improvements
 
+- **Storage warnings and descriptions.** Warning W-0318 names a storage that has values in the scenario and whose
+  node is active while the storage itself is not (it is left out of the model, as before). Note W-0319 names a
+  storage with `storage_state_reference_value` whose `storage_solve_horizon_method` does not use it. The database
+  descriptions of `invest_cost_energy`, `lifetime_technical`, `payback_time`, `discount_rate`, `lifetime_method` and
+  `invest_method` of a storage name the storage's invest costs and limits (they still named a unit's or a node's),
+  and `charge_discharge_method` describes the limits of both built-in methods.
 - **The how-tos, the tutorial, the guides and the developer docs describe the storage class.** Storage parameters
   are given on the storage (`unit_size_energy`, `number_of_existing_storages`, `invest_cost_energy`,
   `storage_binding_method` ...), not on the node; old parameter and value names in the solve-sequence and
