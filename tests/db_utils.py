@@ -77,12 +77,17 @@ def name_at_v85(key: tuple[str, str]) -> tuple[str, str]:
 
 
 def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
-    """*text* of the definition *key* (its name before v85) as the v85 step writes it when it moves the definition to
-    ``storage`` (``v85._moved_text``: "the node's storage capacity" is "the storage capacity"); other texts as they
-    are.  The shipped text of a moved definition is the moved one."""
-    from flextool.update_flextool.db_migration.v85 import _moved_text
+    """*text* of the definition *key* (its name before v85) as the v85 step writes it: moved to ``storage``
+    (``v85._moved_text``: "the node's storage capacity" is "the storage capacity"), then the parts of
+    ``V85_TEXT_EDITS`` of its name at 85 replaced (``v85.v85_edited_text``: e.g. a storage text that named the unit's
+    ``invest_cost``).  The shipped text is this one."""
+    from flextool.update_flextool.db_migration.v85 import _moved_text, v85_edited_text
 
-    return _moved_text(text) if key in set(names_before_v85().values()) else text
+    if text is None:
+        return None
+    if key in set(names_before_v85().values()):
+        text = _moved_text(text)
+    return v85_edited_text(name_at_v85(key), text)
 
 
 def without_built_in_storages(data: dict) -> dict:

@@ -772,18 +772,23 @@ V85_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
 }
 
 
+def v85_edited_text(key: tuple[str, str], text: str) -> str:
+    """*text* of the definition *key* (its class and name at data version 85) with the parts of
+    :data:`V85_TEXT_EDITS` replaced where it has them (an edited description keeps its other text)."""
+    for old, replacement in V85_TEXT_EDITS.get(key, ()):
+        if old in text and replacement not in text:
+            text = text.replace(old, replacement)
+    return text
+
+
 def _v85_text_edits(db) -> None:
-    """The descriptions of :data:`V85_TEXT_EDITS` (each part replaced where the description has it, so an edited
-    description keeps its other text).  Idempotent."""
-    for (cls, name), parts in V85_TEXT_EDITS.items():
+    """The descriptions of :data:`V85_TEXT_EDITS` (:func:`v85_edited_text`).  Idempotent."""
+    for cls, name in V85_TEXT_EDITS:
         pdef = _pdef_or_none(db, cls, name)
         if pdef is None:
             continue
         text = pdef["description"] or ""
-        new = text
-        for old, replacement in parts:
-            if old in new and replacement not in new:
-                new = new.replace(old, replacement)
+        new = v85_edited_text((cls, name), text)
         if new != text:
             db.update_parameter_definition(id=pdef["id"], description=new)
 
