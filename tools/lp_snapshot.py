@@ -29,6 +29,13 @@ Usage::
     # restrict either tier to some fixture dirs (subset vs a full base)
     python tools/lp_snapshot.py compare BASE NEW --fixtures base,multi_year
 
+    # storage flattening (flextool-flatten-storages): NEW converts every
+    # storage that qualifies before the run (<fixture>/flatten.json is its
+    # report); compare renames BASE's old entities to the internal names and
+    # drops the slack columns the report lists, then compares canonically
+    python tools/lp_snapshot.py snapshot NEW --flatten
+    python tools/lp_snapshot.py compare BASE NEW --canonical --name-map
+
     # autoscale decisions too: OUT/<fixture>/autoscale_plan.json per solve
     # (Layer 3 exponents + tag, scaling-guard verdict), diffed by compare
     python tools/lp_snapshot.py snapshot OUT --autoscale-plan
@@ -2678,10 +2685,22 @@ PLAN_DECISION_KEYS = ("user_bound_scale", "user_objective_scale",
                       "simplex_scale_strategy", "bound_tag", "guard")
 
 
+def _flatten_fixture_db(db_path: Path, out_dir: Path) -> tuple[str, Path]:
+    """``--flatten``: convert the storages of the built DB that qualify (``flextool-flatten-storages``) and return
+    the converted copy (the DB itself when nothing converts).  The JSON report goes to ``out_dir/flatten.json``."""
+    from flextool.update_flextool.flatten_storages import flatten_database, report_paths
+
+    flat = db_path.with_name(db_path.stem + "_flattened.sqlite")
+    result = flatten_database(db_path, flat)
+    shutil.copy(report_paths(flat)[1], out_dir / "flatten.json")
+    path = flat if result.written else db_path
+    return f"sqlite:///{path.resolve().as_posix()}", path
+
+
 def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
             csv_dump: bool = False, dirty_with: str = "",
             dirty_sqlite: str = "", axis_enums: bool = False,
-            autoscale_plan: bool = False) -> int:
+            autoscale_plan: bool = False, flatten: bool = False) -> int:
     os.environ.setdefault("FLEXTOOL_SKIP_SOLVER_PROBE", "1")
     sys.path.insert(0, str(TESTS_DIR))
     import warnings
@@ -2733,6 +2752,8 @@ def _worker(json_name: str, scenario: str, patch: str, out_dir: Path, *,
     with tempfile.TemporaryDirectory(prefix="lp_snapshot_") as tmp:
         tmp_path = Path(tmp)
         url, db_path = _build_fixture_db(target, tmp_path, "fixture")
+        if flatten:
+            url, db_path = _flatten_fixture_db(db_path, out_dir)
         solver_cfg = tmp_path / "solver_config"
         solver_cfg.mkdir()
         shutil.copy(TESTS_DIR / "highs.opt", solver_cfg / "highs.opt")
@@ -2791,12 +2812,14 @@ class WorkMode:
     dirty_with: str = ""    # fixture name, "self" or "" (none)
     dirty_sqlite: str = ""  # fixture name, "self" or "" (none)
     axis_enums: bool = False  # captured run with FLEXTOOL_AXIS_ENUMS=1
+    flatten: bool = False     # storages converted by flextool-flatten-storages first
 
     def describe(self) -> str:
         parts = (["csv-dump"] if self.csv_dump else []) + (
             [f"dirty-with={self.dirty_with}"] if self.dirty_with else []) + (
             [f"dirty-sqlite={self.dirty_sqlite}"] if self.dirty_sqlite else []) + (
-            ["axis-enums"] if self.axis_enums else [])
+            ["axis-enums"] if self.axis_enums else []) + (
+            ["flatten"] if self.flatten else [])
         return " ".join(parts) or "plain"
 
     def worker_args(self, fx: Fixture) -> list[str]:
@@ -2810,6 +2833,8 @@ class WorkMode:
             out += ["--dirty-sqlite", self.dirty_sqlite]
         if self.axis_enums:
             out += ["--axis-enums"]
+        if self.flatten:
+            out += ["--flatten"]
         return out
 
 
@@ -2860,7 +2885,8 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     else:
         fixtures = list(FIXTURES)
     mode = WorkMode(csv_dump=args.csv_dump, dirty_with=args.dirty_with,
-                    dirty_sqlite=args.dirty_sqlite, axis_enums=args.axis_enums)
+                    dirty_sqlite=args.dirty_sqlite, axis_enums=args.axis_enums,
+                    flatten=args.flatten)
     bad = [n for n in (mode.dirty_with, mode.dirty_sqlite)
            if n and n != "self" and n not in by_name]
     if bad:
@@ -3094,8 +3120,59 @@ def _offsets(fixture_dir: Path) -> dict[str, float]:
             for e in json.loads(mf.read_text())}
 
 
+#: The slack columns of a storage node, by the side the flattening report names.
+SLACK_COLUMNS = {"up": "vq_state_up", "down": "vq_state_down"}
+
+
+def flatten_name_map(fixture_dir: Path) -> tuple[dict[str, str], set[tuple[str, str]]]:
+    """``(renames, dropped)`` of a ``--flatten`` snapshot's ``flatten.json``: each old entity name -> its internal
+    name, and ``(slack column family, old node)`` of each slack the converted storage no longer has."""
+    report = fixture_dir / "flatten.json"
+    if not report.is_file():
+        return {}, set()
+    renames: dict[str, str] = {}
+    dropped: set[tuple[str, str]] = set()
+    for conv in json.loads(report.read_text(encoding="utf-8"))["converted"].values():
+        renames.update(conv["renames"])
+        dropped |= {(SLACK_COLUMNS[side], conv["old_node"]) for side in conv["dropped_slack"]}
+    return renames, dropped
+
+
+def _rename(name: str, renames: dict[str, str]) -> str:
+    head, sep, rest = name.partition("[")
+    if not sep:
+        return name
+    inner, close, tail = rest.rpartition("]")
+    return f"{head}[{','.join(renames.get(t, t) for t in inner.split(','))}]{tail}" if close else name
+
+
+def renamed_model(m: MpsModel, renames: dict[str, str], dropped: set[tuple[str, str]]) -> MpsModel:
+    """*m* with every index token of its row and column names renamed by *renames*, and the columns whose
+    ``(family, first index)`` is in *dropped* removed (with their coefficients)."""
+    if not renames and not dropped:
+        return m
+
+    def gone(col: str) -> bool:
+        head, _sep, rest = col.partition("[")
+        return (head, rest.split(",")[0].rstrip("]")) in dropped
+
+    def rn(name: str) -> str:
+        return _rename(name, renames)
+
+    keep = {c for c in m.cols if not gone(c)}
+    return MpsModel(
+        m.obj_row, m.obj_sense, {rn(r): k for r, k in m.rows.items()},
+        {rn(c): v for c, v in m.cols.items() if c in keep},
+        {(rn(r), rn(c)): v for (r, c), v in m.coefs.items() if c in keep},
+        {rn(c): v for c, v in m.obj.items() if c in keep}, {rn(r): v for r, v in m.rhs.items()}, m.obj_rhs,
+        {rn(r): v for r, v in m.ranges.items()}, {rn(c): v for c, v in m.bounds.items() if c in keep})
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
     base, new = Path(args.base_dir), Path(args.new_dir)
+    if args.name_map and not args.canonical:
+        print("--name-map needs --canonical", file=sys.stderr)
+        return 2
     for d in (base, new):
         if not d.is_dir():
             print(f"not a directory: {d}", file=sys.stderr)
@@ -3141,7 +3218,11 @@ def cmd_compare(args: argparse.Namespace) -> int:
             continue
         off_a = _offsets(pa.parent).get(rel.name, 0.0)
         off_b = _offsets(pb.parent).get(rel.name, 0.0)
-        msgs = canonical_diff(parse_mps(pa), parse_mps(pb), args.rtol,
+        model_a = parse_mps(pa)
+        if args.name_map:
+            renames, dropped = flatten_name_map(pb.parent)
+            model_a = renamed_model(model_a, renames, dropped)
+        msgs = canonical_diff(model_a, parse_mps(pb), args.rtol,
                               off_a, off_b)
         if msgs:
             n_diff += 1
@@ -3403,6 +3484,10 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--autoscale-plan", action="store_true",
                     help="also write <fixture>/autoscale_plan.json: each solve's "
                          "Layer 3 decision and scaling-guard verdict")
+    sp.add_argument("--flatten", action="store_true",
+                    help="convert the storages that qualify with "
+                         "flextool-flatten-storages before the run "
+                         "(<fixture>/flatten.json is its report)")
     sp.set_defaults(func=cmd_snapshot)
 
     sp = sub.add_parser("compare", help="compare two snapshots")
@@ -3419,6 +3504,10 @@ def main(argv: list[str] | None = None) -> int:
                     help="also diff autoscale_plan.json (the Layer 3 decision and "
                          "the scaling-guard verdict per solve; a base without a "
                          "verdict matches any)")
+    sp.add_argument("--name-map", action="store_true",
+                    help="(with --canonical, NEW a --flatten snapshot) rename "
+                         "BASE's converted entities to their internal names and "
+                         "drop the slack columns each flatten.json lists")
     sp.set_defaults(func=cmd_compare)
 
     sp = sub.add_parser("coverage", help="constraint family -> fixtures")
@@ -3438,10 +3527,12 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--dirty-sqlite", default="")
     sp.add_argument("--axis-enums", action="store_true")
     sp.add_argument("--autoscale-plan", action="store_true")
+    sp.add_argument("--flatten", action="store_true")
     sp.set_defaults(func=lambda a: _worker(
         a.json, a.scenario, a.patch, Path(a.out), csv_dump=a.csv_dump,
         dirty_with=a.dirty_with, dirty_sqlite=a.dirty_sqlite,
-        axis_enums=a.axis_enums, autoscale_plan=a.autoscale_plan))
+        axis_enums=a.axis_enums, autoscale_plan=a.autoscale_plan,
+        flatten=a.flatten))
 
     args = ap.parse_args(argv)
     return int(args.func(args) or 0)
