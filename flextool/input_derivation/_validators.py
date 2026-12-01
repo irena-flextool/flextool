@@ -2249,6 +2249,31 @@ def value_alternatives(db, entity_class: str, parameter: str) -> dict[str, list[
     return out
 
 
+def storages_with_values(db, scenario_name: str | None) -> dict[str, str]:
+    """``{storage: its node}`` of the storages that have a value in an alternative of *scenario_name*, with their
+    ``storage__node`` link, read from the whole database (before the scenario filter); empty without a scenario.
+    :func:`warn_inactive_storages` compares them with the filtered database."""
+    if scenario_name is None or not db.find_entity_classes(name="storage"):
+        return {}
+    alternatives = {sa["alternative_name"] for sa in db.get_items("scenario_alternative")
+                    if sa["scenario_name"] == scenario_name}
+    with_values = {pv["entity_byname"][0] for pv in db.find_parameter_values(entity_class_name="storage")
+                   if pv["alternative_name"] in alternatives}
+    return {byname[0]: byname[1] for e in db.find_entities(entity_class_name="storage__node")
+            if (byname := tuple(e["entity_byname"]))[0] in with_values}
+
+
+def warn_inactive_storages(db, linked: dict[str, str] | None) -> None:
+    """Warning W-0318 for each storage of *linked* (:func:`storages_with_values`) that the scenario leaves out while
+    its node is in the scenario: data the user gave is silently absent from the model."""
+    if not linked:
+        return
+    active = {e["name"] for e in db.find_entities(entity_class_name="storage")}
+    nodes = {e["name"] for e in db.find_entities(entity_class_name="node")}
+    off = sorted(storage for storage, node in linked.items() if storage not in active and node in nodes)
+    run_warnings.warn_grouped("W-0318", off, details={s: f"node {linked[s]} is active" for s in off})
+
+
 _PROFILE_LINKS = (
     # (class, what the profile holds at 0)
     ("unit__node__profile", "the flow"),

@@ -8127,6 +8127,20 @@
       ]
     ],
     [
+      "tie_energy_power_ratio_methods",
+      [
+        "InRpZV9ieV91bml0X3NpemUi",
+        "str"
+      ]
+    ],
+    [
+      "tie_energy_power_ratio_methods",
+      [
+        "Im5vdF90aWVkIg==",
+        "str"
+      ]
+    ],
+    [
       "transfer_methods",
       [
         "Im5vX2xvc3Nlc19ub192YXJpYWJsZV9jb3N0Ig==",
@@ -10170,7 +10184,7 @@
         "str"
       ],
       "charge_discharge_methods",
-      "[choice] How charging and discharging share the flow capacity (built-in). combined_limit (default): charge / its capacity + discharge / its capacity at most 1; simultaneous_allowed: each up to its capacity (charging and discharging at once can burn energy through the losses); exclusive_mip: never both in one step (an integer variable per step); charge_only; discharge_only.",
+      "[choice] How charging and discharging share the flow capacity (built-in). combined_limit (default): for round_trip, charge + discharge at most the flow capacity; for separate, charge / charging capacity + discharge / discharging capacity at most 1 (left out when a unit is invested on its own, note W-0316). simultaneous_allowed: charge and discharge each up to its own capacity (round_trip: each up to the flow capacity), so charging and discharging at once can burn energy through the losses. exclusive_mip: never both in one step (an integer variable per step). charge_only; discharge_only.",
       "storage"
     ],
     [
@@ -10197,6 +10211,17 @@
     ],
     [
       "storage",
+      "constraint_charge_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW. With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
       "constraint_charge_coeff",
       [
         null,
@@ -10204,6 +10229,28 @@
       ],
       null,
       "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the charge (built-in; measured into the storage, in the storage's unit per hour) in user-defined constraints. [charge x coefficient] will be on the left side of the equation.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_charge_invested_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW. With the energy's constraint_invested_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_charge_retired_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity retired in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW. With the energy's constraint_retired_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
       "constraint"
     ],
     [
@@ -10219,6 +10266,17 @@
     ],
     [
       "storage",
+      "constraint_discharge_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW. With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
       "constraint_discharge_coeff",
       [
         null,
@@ -10226,6 +10284,61 @@
       ],
       null,
       "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the discharge (built-in; measured at the node) in user-defined constraints. [discharge x coefficient] will be on the left side of the equation.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_discharge_invested_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW. With the energy's constraint_invested_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_discharge_retired_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity retired in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW. With the energy's constraint_retired_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_flow_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW. With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_flow_invested_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity that comes online in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW. With the energy's constraint_invested_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_flow_retired_capacity_coeff",
+      [
+        null,
+        null
+      ],
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity retired in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW. With the energy's constraint_retired_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
       "constraint"
     ],
     [
@@ -10335,7 +10448,7 @@
         "float"
       ],
       null,
-      "[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and risk premium for this technology. In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's social_discount_rate, which weighs costs over time. Used to annualize investment costs over the payback time, sized so that the yearly payments are worth invest_cost at this rate when the capacity starts to operate: annuity = invest_cost x r / (1 - (1 + r)^-payback_time) x (1 + r)^(discount_offset_investment - 1). 0 gives the straight-line annuity invest_cost / payback_time. No value means 0.05. Must be 0 or above. Constant or period.",
+      "[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and risk premium for this technology. In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's social_discount_rate, which weighs costs over time. Used to annualize investment costs over the payback time, sized so that the yearly payments are worth the invest cost at this rate when the capacity starts to operate: annuity = invest cost x r / (1 - (1 + r)^-payback_time) x (1 + r)^(discount_offset_investment - 1). 0 gives the straight-line annuity invest cost / payback_time. No value means 0.05. Must be 0 or above. Constant or period.",
       "investment"
     ],
     [
@@ -10412,7 +10525,7 @@
         null
       ],
       null,
-      "[CUR/kW] Overnight investment cost of new charging capacity (separate), per kW into the storage. With invest_cost_energy, the charging capacity is invested on its own; without invest_cost_energy, the storage is one plant. Constant or period.",
+      "[CUR/kW] Overnight investment cost of new charging capacity (separate), per kW into the storage. With invest_cost_energy, the charging capacity is invested on its own; without invest_cost_energy, the storage is one plant (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
       "investment"
     ],
     [
@@ -10423,7 +10536,7 @@
         null
       ],
       null,
-      "[CUR/kW] Overnight investment cost of new discharging capacity (separate), per kW into the node. With invest_cost_energy, the discharging capacity is invested on its own; without invest_cost_energy, the storage is one plant. Constant or period.",
+      "[CUR/kW] Overnight investment cost of new discharging capacity (separate), per kW into the node. With invest_cost_energy, the discharging capacity is invested on its own; without invest_cost_energy, the storage is one plant (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
       "investment"
     ],
     [
@@ -10434,7 +10547,7 @@
         null
       ],
       null,
-      "[CUR/kWh] Overnight investment cost of new storage capacity. It is annualized over payback_time with discount_rate; with lifetime_method reinvest_choice or no_reinvestment that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service (with reinvest_automatic: each replacement at the invest_cost of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used.",
+      "[CUR/kWh] Overnight investment cost of new energy capacity of the storage. It is annualized over payback_time with discount_rate; with lifetime_method reinvest_choice or no_reinvestment that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service (with reinvest_automatic: each replacement at the invest_cost_energy of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used. A built-in storage's flow capacity has its own invest cost (invest_cost_flow, or invest_cost_charge and invest_cost_discharge); tie_energy_power_ratio_method, else the invest costs given, decides whether the parts are invested together.",
       "investment"
     ],
     [
@@ -10445,7 +10558,7 @@
         null
       ],
       null,
-      "[CUR/kW] Overnight investment cost of new flow capacity (round_trip), on top of invest_cost_energy. With only one of the two invest costs, energy and flow are invested together; with both, separately. Constant or period.",
+      "[CUR/kW] Overnight investment cost of new flow capacity (round_trip), on top of invest_cost_energy. With only one of the two invest costs, energy and flow are invested together; with both, separately (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
       "investment"
     ],
     [
@@ -10489,7 +10602,7 @@
         "str"
       ],
       "invest_methods",
-      "[choice] Choice of investment method: either not_allowed or then a combination of 1) investment or retirement and 2) investment limits per period, all periods (total) or no_limits.",
+      "[choice] Whether the storage may invest and retire: not_allowed, or a combination of 1) investment, retirement or both and 2) limits per period, over all periods (total), both, none (no_limit) or cumulative_limits. The limits (invest_max_period ... cumulative_max_capacity) count the energy capacity. A built-in storage's flow capacity invests and retires under the same method and has no limits of its own: tied to the energy it follows the energy's limits (tie_energy_power_ratio_method, else the invest costs).",
       "investment"
     ],
     [
@@ -10555,7 +10668,7 @@
         "str"
       ],
       "lifetime_methods",
-      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic (default): the plant is replaced, without a model choice, by a plant at the invest_cost, discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (existing capacity too, free without an invest_cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice: the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service.",
+      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic (default): the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's flow invest costs), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (existing capacity too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice: the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service.",
       "investment"
     ],
     [
@@ -10566,7 +10679,7 @@
         null
       ],
       null,
-      "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for existing capacity it counts from the model start minus age_at_model_start (or model.start_year - build_year). What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, invest_cost is annualized over it. Required when the storage invests or retires with a cost (invest_cost, net_salvage_value) and has no payback_time, and when lifetime_method is reinvest_choice or no_reinvestment (also for existing capacity without investment). Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period.",
+      "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for existing capacity it counts from the model start minus age_at_model_start (or model.start_year - build_year). What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, the invest costs (invest_cost_energy and a built-in storage's flow invest costs) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time, and when lifetime_method is reinvest_choice or no_reinvestment (also for existing capacity without investment). Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).",
       "investment"
     ],
     [
@@ -10621,7 +10734,7 @@
         null
       ],
       null,
-      "[years] Years over which invest_cost is annualized with discount_rate (the annuity factor): with discount_rate it sets the size of the yearly investment cost. With lifetime_method reinvest_choice or no_reinvestment the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service: with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more. With reinvest_automatic each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online. No value: lifetime_technical. Must be above 0. Constant or period: the value of the period when the storage capacity comes online is used.",
+      "[years] Years over which the invest costs (invest_cost_energy and a built-in storage's flow invest costs) are annualized with discount_rate (the annuity factor): with discount_rate it sets the size of the yearly investment cost. With lifetime_method reinvest_choice or no_reinvestment the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service: with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more. With reinvest_automatic each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online. No value: lifetime_technical. Must be above 0. Constant or period: the value of the period when the storage capacity comes online is used.",
       "investment"
     ],
     [
@@ -10797,7 +10910,7 @@
         null
       ],
       null,
-      "[-] 0-1, share of the storage capacity. Relative state of storage at then end of each solve (can be overwritten in the next solve).  Requires 'use_reference_value' in 'storage_solve_horizon_method'. Constant, period, time or period+time.",
+      "[-] 0-1, share of the storage capacity. Relative state of storage at then end of each solve (can be overwritten in the next solve).  Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note W-0319). Constant, period, time or period+time.",
       "storage"
     ],
     [
@@ -10810,6 +10923,17 @@
       null,
       "[-] 0-1, share of the storage capacity. Storage state at the start of the first solve, as a share of the storage capacity. Needed by fix_start and fix_start_end. Constant.",
       "storage"
+    ],
+    [
+      "storage",
+      "tie_energy_power_ratio_method",
+      [
+        null,
+        null
+      ],
+      "tie_energy_power_ratio_methods",
+      "[choice] Whether a built-in storage's energy and flow capacities are invested and retired together. tie_by_unit_size: together, in the ratio of the unit sizes (one storage unit is unit_size_energy with unit_size_flow, or with unit_size_charge and unit_size_discharge), also when each part has its own invest cost (each cost then applies to its part of the tied unit). not_tied: each part on its own (a part without an invest cost is then built at no investment cost). No value: the invest costs decide: without invest_cost_energy every part is tied (one plant); with it, a flow part is invested on its own only when it has its own invest cost. Retirement follows the tie. Note W-0314 says which applies.",
+      "investment"
     ],
     [
       "storage",
@@ -13246,7 +13370,25 @@
     ],
     [
       "storage",
+      "constraint_charge_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
       "constraint_charge_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_charge_invested_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_charge_retired_capacity_coeff",
       "map",
       1
     ],
@@ -13258,7 +13400,43 @@
     ],
     [
       "storage",
+      "constraint_discharge_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
       "constraint_discharge_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_discharge_invested_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_discharge_retired_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_flow_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_flow_invested_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_flow_retired_capacity_coeff",
       "map",
       1
     ],
@@ -13830,6 +14008,12 @@
       "storage",
       "storage_state_start",
       "float",
+      0
+    ],
+    [
+      "storage",
+      "tie_energy_power_ratio_method",
+      "str",
       0
     ],
     [

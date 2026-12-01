@@ -492,6 +492,7 @@
  "tests/model/test_round_trip_storage_groups.py": 120.0,
  "tests/model/test_separate_storage.py": 240.0,
  "tests/model/test_stochastic_time_params.py": 237.1,
+ "tests/model/test_storage_capacity_coeffs_and_ties.py": 120.0,
  "tests/model/test_storage_divest_history.py": 14.4,
  "tests/model/test_storage_flow_links.py": 240.0,
  "tests/model/test_storage_reserves.py": 150.0,

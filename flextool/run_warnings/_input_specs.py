@@ -382,14 +382,18 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0314", "storage energy and flow capacity: {how}",
        "How a built-in storage invests", _NODES,
        "A built-in storage that may invest or retire has an energy capacity and flow capacities: one flow capacity "
-       "for `round_trip`, a charging and a discharging capacity for `separate` (the note names each). Without "
-       "`invest_cost_energy` they are one plant, invested and retired together in the ratio of the unit sizes and "
-       "priced by the flow costs. With `invest_cost_energy`, a flow capacity is invested on its own only when it "
-       "has its own invest cost (`invest_cost_flow`, `invest_cost_charge`, `invest_cost_discharge`); without it, it "
-       "follows the energy. Parts invested on their own are also retired on their own. Fixed costs do not decide: "
-       "each part pays its own on its own capacity. The investment and retirement limits count the energy capacity "
-       "(MWh).\n\n"
-       "**How to fix:** nothing if that is what you want; otherwise give or remove one of the invest costs.",
+       "for `round_trip`, a charging and a discharging capacity for `separate` (the note names each). "
+       "`tie_energy_power_ratio_method` decides when it is given: *tie_by_unit_size* invests and retires every part "
+       "together in the ratio of the unit sizes, also when each part has its own invest cost (each cost then applies "
+       "to its part of the tied unit); *not_tied* invests each part on its own. Without it the invest costs decide. "
+       "Without `invest_cost_energy` the parts are one plant, invested and retired together in the ratio of the unit "
+       "sizes and priced by the flow costs. With `invest_cost_energy`, a flow capacity is invested on its own only "
+       "when it has its own invest cost (`invest_cost_flow`, `invest_cost_charge`, `invest_cost_discharge`); without "
+       "it, it follows the energy. Parts invested on their own are also retired on their own. Fixed costs do not "
+       "decide: each part pays its own on its own capacity. The investment and retirement limits count the energy "
+       "capacity (MWh).\n\n"
+       "**How to fix:** nothing if that is what you want; otherwise set `tie_energy_power_ratio_method`, or give or "
+       "remove one of the invest costs.",
        severity=NOTE),
     _w("W-0315", "storage pays other_operational_cost on a flow it does not have",
        "Operational cost on a missing direction", _NODES,
@@ -419,6 +423,23 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "log says which.\n\n"
        "**How to fix:** give `unit_conversion` (node units per storage unit, e.g. 0.0333 MWh/kg) with the "
        "storage's `unit_of_measure`, or give the storage the node's unit and no conversion."),
+    _w("W-0318", "storage is inactive but its node is active; left out",
+       "Storage switched off on an active node", _NODES,
+       "The storage has values in the scenario's alternatives and is linked by `storage__node` to a node that is "
+       "active in the scenario, but the storage itself is not active there (its entity alternative is off, or it "
+       "has none and the `storage` class is inactive by default). The storage is not in the model, so its node has "
+       "no storage. A database migrated from FlexTool 4.7 makes each storage active where its node had "
+       "`node_type` storage; a scenario that switches on the node in another alternative leaves the storage off.\n\n"
+       "**How to fix:** make the storage active in an alternative of the scenario (entity alternative), or switch "
+       "off its node too if the storage should not be there."),
+    _w("W-0319", "storage_state_reference_value not used by storage_solve_horizon_method",
+       "Storage reference value not used", _NODES,
+       "The storage has `storage_state_reference_value`, but its `storage_solve_horizon_method` is not "
+       "*use_reference_value* (the debug log names the method), so the value is not used: the end state of each "
+       "solve follows the method that is set.\n\n"
+       "**How to fix:** set `storage_solve_horizon_method` to *use_reference_value* if the end state should be the "
+       "reference value; otherwise nothing (or remove the value).",
+       severity=NOTE),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
     _w("W-0400", "price ladder of the commodity cannot be read; skipped",

@@ -42,7 +42,12 @@ discharge becomes ``unit__node__profile`` on the unit's output arc (``separate``
 to the arc into ``S|state`` or X by :data:`CONNECTION_PROFILE_SINK` (``round_trip``; :attr:`StorageView.profile_links`);
 ``constraint_charge_coeff`` / ``constraint_discharge_coeff`` become the ``constraint_flow_coeff`` of that output arc,
 or of ``connection__node(S|flow, S|state)`` / ``(S|flow, X)`` with :data:`CONNECTION_COEFF_SINK`.  Either turns off
-the signed-flow shortcut (it has no arc of its own for each direction).
+the signed-flow shortcut (it has no arc of its own for each direction).  The flow capacities take user-constraint
+coefficients as the energy does (:data:`FLOW_CAPACITY_COEFFS`: in service, coming online, retired): they become the
+``constraint_capacity_coeff`` / ``_invested_`` / ``_retired_`` of the connection or of each unit.
+
+Energy and flow capacities are invested and retired together (``storage__tie``) as :func:`investment_tie` decides:
+``tie_energy_power_ratio_method`` when given, else the invest costs (D48).
 
 A built-in storage may be in its own ``unit_of_measure`` (e.g. kg on an electricity node in MWh) with
 ``unit_conversion`` c (node units per storage unit, lossless, default 1; D26, D49):
@@ -150,17 +155,32 @@ STORAGE_EXCLUSIVE = "storage__exclusive"
 #: ``other_operational_cost``; a connection without a row pays it on every arc (``params/_direct.py``).
 CONNECTION_COST_SINK = "connection__cost_sink"
 
+#: ``{storage parameter: the process parameter it becomes}`` of the user-constraint coefficients of each flow part's
+#: capacity (in service, coming online, retired), as the energy's ``constraint_capacity_coeff`` / ``_invested_`` /
+#: ``_retired_``: ``flow`` on a ``round_trip`` storage's connection, ``charge`` / ``discharge`` on a ``separate``
+#: storage's units.
+FLOW_CAPACITY_COEFFS: dict[str, dict[str, str]] = {
+    part: {f"constraint_{part}{kind}_capacity_coeff": f"constraint{kind}_capacity_coeff"
+           for kind in ("", "_invested", "_retired")}
+    for part in ("flow", "charge", "discharge")}
+#: The storage parameter that overrides the investment tie rule (:func:`investment_tie`) and its values.
+TIE_METHOD = "tie_energy_power_ratio_method"
+TIE_BY_UNIT_SIZE = "tie_by_unit_size"
+NOT_TIED = "not_tied"
 #: The parameters of ``round_trip`` only, and of ``separate`` only (an explicit value on a storage of another method is
 #: an error).
-ROUND_TRIP_PARAMETERS: tuple[str, ...] = ("unit_size_flow", "invest_cost_flow", "fixed_cost_flow")
+ROUND_TRIP_PARAMETERS: tuple[str, ...] = ("unit_size_flow", "invest_cost_flow", "fixed_cost_flow",
+                                          *FLOW_CAPACITY_COEFFS["flow"])
 SEPARATE_PARAMETERS: tuple[str, ...] = (
     "charge_efficiency", "discharge_efficiency", "unit_size_charge", "unit_size_discharge", "invest_cost_charge",
-    "invest_cost_discharge", "fixed_cost_charge", "fixed_cost_discharge")
+    "invest_cost_discharge", "fixed_cost_charge", "fixed_cost_discharge", *FLOW_CAPACITY_COEFFS["charge"],
+    *FLOW_CAPACITY_COEFFS["discharge"])
 #: The parameters of the built-in methods only (an explicit value on a ``node_is_the_storage`` storage is an error).
 BUILT_IN_PARAMETERS: tuple[str, ...] = (
     "round_trip_efficiency", "charge_discharge_method", "availability_flow", "other_operational_cost",
     "other_operational_cost_method", "inflow", "penalty_up", "penalty_down", "is_non_synchronous", "unit_conversion",
-    "constraint_charge_coeff", "constraint_discharge_coeff", *ROUND_TRIP_PARAMETERS, *SEPARATE_PARAMETERS)
+    "constraint_charge_coeff", "constraint_discharge_coeff", TIE_METHOD, *ROUND_TRIP_PARAMETERS,
+    *SEPARATE_PARAMETERS)
 #: ``{storage parameter: power of unit_conversion}`` of a ``round_trip`` storage in its own unit of measure: its state
 #: node is in the node's unit, so its amounts are × c (1) and its prices per storage unit ÷ c (-1).  Shares, counts,
 #: years, choices and efficiencies are unchanged.
@@ -174,7 +194,8 @@ ROUND_TRIP_CONVERTED: dict[str, int] = {
         "net_salvage_value", "other_operational_cost", "penalty_up", "penalty_down", "storage_state_reference_price",
         "constraint_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
         "constraint_in_construction_capacity_coeff", "constraint_invested_capacity_coeff",
-        "constraint_retired_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff")}}
+        "constraint_retired_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff",
+        *FLOW_CAPACITY_COEFFS["flow"])}}
 #: ``{built-in storage parameter: (engine class, parameter)}``: the value the engine reads it as (on the internal
 #: connection, units or state node; shapes, quantity types and time aggregation follow that parameter).
 #: ``round_trip_efficiency`` becomes the connection's efficiency through a square root.
@@ -188,7 +209,9 @@ BUILT_IN_ENGINE_PARAMETERS: dict[str, tuple[str, str]] = {
         ("unit_size", "virtual_unitsize"), ("invest_cost", "invest_cost"), ("fixed_cost", "fixed_cost"))},
     "charge_efficiency": ("unit", "efficiency"), "discharge_efficiency": ("unit", "efficiency"),
     "constraint_charge_coeff": ("unit__outputNode", "constraint_flow_coeff"),
-    "constraint_discharge_coeff": ("unit__outputNode", "constraint_flow_coeff")}
+    "constraint_discharge_coeff": ("unit__outputNode", "constraint_flow_coeff"),
+    **{name: ("connection" if part == "flow" else "unit", engine)
+       for part, names in FLOW_CAPACITY_COEFFS.items() for name, engine in names.items()}}
 #: The lifecycle parameters of a built-in storage that its connection or units copy (the plant has one lifecycle,
 #: §7).  ``life_extension_years`` only when every part is tied: an extension extends the whole plant (the flow parts
 #: get ``life_extension_cost`` 0: the energy part's cost prices the extension).
@@ -366,10 +389,16 @@ def to_state_unit(name: str, value, conversion: float):
 def investment_tie(given: Mapping[str, Any], part: str = "flow", others: tuple[str, ...] = ()) -> tuple[bool, str]:
     """``(tied, why)``: whether the flow *part* (``flow``; ``charge`` / ``discharge``, whose sibling parts are
     *others*) of a built-in storage is invested and retired together with its energy, from the parameters *given*
-    (explicit values; D48, for ``round_trip`` the same as D24): an energy part without ``invest_cost_energy`` ties
-    every part (one plant, priced by the flow costs); with it, a flow part is invested on its own only with its own
-    ``invest_cost_<part>``.  Fixed costs do not decide: each part pays its own on its own capacity.  Retirement
-    follows the tie (D21)."""
+    (explicit values).  ``tie_energy_power_ratio_method`` decides when given (D66): ``tie_by_unit_size`` ties every
+    part (each invest cost then applies to its part of the tied unit), ``not_tied`` ties none.  Without it, D48 (for
+    ``round_trip`` the same as D24): an energy part without ``invest_cost_energy`` ties every part (one plant, priced
+    by the flow costs); with it, a flow part is invested on its own only with its own ``invest_cost_<part>``.  Fixed
+    costs do not decide: each part pays its own on its own capacity.  Retirement follows the tie (D21)."""
+    method = given.get(TIE_METHOD)
+    if method == TIE_BY_UNIT_SIZE:
+        return True, f"{TIE_METHOD} {TIE_BY_UNIT_SIZE}: in the ratio of the unit sizes"
+    if method == NOT_TIED:
+        return False, f"{TIE_METHOD} {NOT_TIED}: each part on its own"
     energy, own = given.get("invest_cost_energy") is not None, given.get(f"invest_cost_{part}") is not None
     if energy and own:
         return False, f"invest_cost_energy and invest_cost_{part}: each part on its own"
@@ -436,6 +465,10 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
     if method not in DIRECTIONS:
         errors.append(f"storage {storage} has charge_discharge_method {method}, which this FlexTool does not know.")
         return None
+    tie = given.get(TIE_METHOD)
+    if tie is not None and tie not in (TIE_BY_UNIT_SIZE, NOT_TIED):
+        errors.append(f"storage {storage} has {TIE_METHOD} {tie}, which this FlexTool does not know.")
+        return None
     lacking = [f"constraint_{p}_coeff" for p in ("charge", "discharge")
                if p not in DIRECTIONS[method] and given.get(f"constraint_{p}_coeff") is not None]
     if lacking:
@@ -492,7 +525,8 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     tied, why = investment_tie(given)
     if not tied and given.get("life_extension_years") is not None:
         errors.append(f"storage {storage}: life_extension_years extends the whole storage, so its energy and flow "
-                      "must be invested together (give only one of invest_cost_energy and invest_cost_flow).")
+                      "must be invested together (give only one of invest_cost_energy and invest_cost_flow, or "
+                      f"{TIE_METHOD} {TIE_BY_UNIT_SIZE}).")
         return None
     shared = _shared(storage, given, value, errors)
     if shared is None:
@@ -512,7 +546,8 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     count = given.get("number_of_existing_storages")
     if count is not None:
         conn["existing"] = count
-    for src, dst in (("invest_cost_flow", "invest_cost"), ("fixed_cost_flow", "fixed_cost")):
+    for src, dst in (("invest_cost_flow", "invest_cost"), ("fixed_cost_flow", "fixed_cost"),
+                     *FLOW_CAPACITY_COEFFS["flow"].items()):
         if given.get(src) is not None:
             conn[dst] = given[src]
     if shared["invest_method"] is not None:
@@ -563,8 +598,9 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
                       "unit_size_energy (MWh) and the size of each unit it has, unit_size_charge (MW into the "
                       "storage) and unit_size_discharge (MW into the node).")
         return None
-    extra = [f"{name}_{p}" for p in ("charge", "discharge") if p not in parts
-             for name in ("unit_size", "invest_cost", "fixed_cost") if given.get(f"{name}_{p}") is not None]
+    extra = [name for p in ("charge", "discharge") if p not in parts
+             for name in (*(f"{n}_{p}" for n in ("unit_size", "invest_cost", "fixed_cost")), *FLOW_CAPACITY_COEFFS[p])
+             if given.get(name) is not None]
     if extra:
         errors.append(f"storage {storage} is {method}, which takes no {', '.join(extra)} (it has no "
                       f"{'discharging' if method == 'charge_only' else 'charging'} unit).")
@@ -591,7 +627,7 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
     if any(not tied for _p, tied, _why in ties) and given.get("life_extension_years") is not None:
         errors.append(f"storage {storage}: life_extension_years extends the whole storage, so its energy, charge and "
                       "discharge must be invested together (no invest_cost_charge or invest_cost_discharge beside "
-                      "invest_cost_energy).")
+                      f"invest_cost_energy, or {TIE_METHOD} {TIE_BY_UNIT_SIZE}).")
         return None
     state = state_node_name(storage)
     names = {"charge": charge_unit_name(storage), "discharge": discharge_unit_name(storage)}
@@ -607,9 +643,10 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
         count = given.get("number_of_existing_storages")
         if count is not None:
             vals["existing"] = count
-        for name in ("invest_cost", "fixed_cost"):
-            if given.get(f"{name}_{p}") is not None:
-                vals[name] = given[f"{name}_{p}"]
+        for src, dst in ((f"invest_cost_{p}", "invest_cost"), (f"fixed_cost_{p}", "fixed_cost"),
+                         *FLOW_CAPACITY_COEFFS[p].items()):
+            if given.get(src) is not None:
+                vals[dst] = given[src]
         if shared["invest_method"] is not None:
             vals["invest_method"] = shared["invest_method"]
         vals.update(shared["lifecycle"])
@@ -675,8 +712,9 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     stochastic-time check).  A storage with no active node is left out with warning W-0313 when *warn* (the input
     derivation warns; the cascade reader, which reads the same scenario, does not); so is note W-0314 (how a
     built-in storage invests), warning W-0315 (a cost on a direction the storage does not have), note W-0316 (a
-    combined_limit left out) and warning W-0317 (a built-in storage in another unit than its node's without a
-    ``unit_conversion``, or with a ``unit_conversion`` other than 1 but no ``unit_of_measure``)."""
+    combined_limit left out), warning W-0317 (a built-in storage in another unit than its node's without a
+    ``unit_conversion``, or with a ``unit_conversion`` other than 1 but no ``unit_of_measure``) and note W-0319 (a
+    ``storage_state_reference_value`` that ``storage_solve_horizon_method`` does not use)."""
     from flextool import units_of_measure as uom
     from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -708,6 +746,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
         linked.setdefault(storage, []).append(node)
     unlinked: list[str] = []
     unconverted: dict[str, str] = {}
+    reference_unused: dict[str, str] = {}
     node_units = node_units or {}
     node_of: dict[str, str] = {}
     built_in: dict[str, BuiltInStorage] = {}
@@ -730,6 +769,9 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                                                           "unit_size_discharge")):
             continue
         given = {name: by[storage] for name, by in values.items() if storage in by}
+        horizon = given.get("storage_solve_horizon_method", defaults.get("storage_solve_horizon_method"))
+        if given.get("storage_state_reference_value") is not None and horizon != "use_reference_value":
+            reference_unused[storage] = str(horizon or "free")
         method = methods.get(storage, NODE_IS_THE_STORAGE)
         own_unit = given.get("unit_of_measure")
         node_unit = uom.normalise(node_units.get(node))
@@ -819,6 +861,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 run_warnings.note("W-0316", [storage])
         for storage, detail in unconverted.items():
             run_warnings.warn("W-0317", storage, details={storage: detail})
+        if reference_unused:
+            run_warnings.note("W-0319", sorted(reference_unused), details=reference_unused)
     return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())),
                        profile_links=links, reserve_links=reserves)
 

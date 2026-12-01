@@ -170,6 +170,8 @@ def run(
         validate_time_series_keys,
         validate_period_keys,
         database_time_facts,
+        storages_with_values,
+        warn_inactive_storages,
         _scenario_time_vocab,
         validate_ladder_methods,
         validate_group_output_memberships,
@@ -270,6 +272,7 @@ def run(
             except FlexToolConfigError as err:
                 input_errors.append(str(err))
         validate_zero_conversion_coeff(db)
+        warn_inactive_storages(db, whole_db.get("storages"))
         if input_errors:
             raise FlexToolConfigError("\n\n".join(input_errors))
 
@@ -394,6 +397,7 @@ def run(
             db.fetch_all("parameter_value")
             whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
             whole_db["time"] = database_time_facts(db)
+            whole_db["storages"] = storages_with_values(db, scenario_name)
             if scen_config is not None:
                 api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
             os.makedirs(wf / "input", exist_ok=True)
