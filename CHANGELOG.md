@@ -88,6 +88,11 @@ the migration, are below), except where a connection profile meets unit profiles
   dropped whenever any `unit__node__profile` was in the model (for example a wind profile), so the connection's
   flow was not limited by it. It now limits both directions of the connection, as the docs say. Results change for
   such models.
+- **A reserve link without `max_share` provides no reserve, also when no link of the model has one.** The Reserves
+  page says a unit, connection or storage link without `max_share` offers no reserve, and that held when some
+  other link had a `max_share`. When none had, the limit was left out and every linked unit and connection could
+  hold reserve up to its free capacity. Results change for such models: give the links a `max_share` (1 for the
+  whole capacity) to keep their reserve. New warning **W-0110** names each link without `max_share`.
 
 ### New features
 

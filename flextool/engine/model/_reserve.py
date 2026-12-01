@@ -927,6 +927,10 @@ def add_constraints(b: "_Build") -> None:
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     max_share = getattr(d, "p_process_reserve_upDown_node_max_share", None)
+    if max_share is None and d.prundt.height > 0:
+        # No reserve link of the model has a max_share: none may hold reserve (all rows at 0).
+        max_share = Param(("p", "r", "ud", "n"),
+                          d.prundt.select("p", "r", "ud", "n").unique().with_columns(pl.lit(0.0).alias("value")))
     existing = b.cap.existing_count_p
     if max_share is not None and d.prundt.height > 0 and existing is not None:
         edd_inv_set = b.cap.alive

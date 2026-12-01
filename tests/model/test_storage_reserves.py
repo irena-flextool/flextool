@@ -412,7 +412,7 @@ def test_r1_round_trip_combined_limit(tmp_path_factory) -> None:
 
 # ── R6: increase_reserve_ratio of a storage counts its discharge and its charging draw ─────────────────────────
 #
-# 1 step; elec -50 met by cheap; dynamic_only reserve; S (max_share 0: it offers no reserve) with
+# 1 step; elec -50 met by cheap; dynamic_only reserve; S (no max_share: it offers no reserve) with
 # increase_reserve_ratio 0.1 and its charge fixed by a profile at 0.5 (separate: 10 into the storage, drawing 12.5;
 # round_trip: 11.25 into the storage, drawing 12.5); the discharge costs 20 (more than cheap), so d = 0.  Nobody
 # provides: the shortfall is the requirement 0.1 * (0 + 12.5) = 1.25.
@@ -428,7 +428,7 @@ def test_r6_increase_reserve_ratio_counts_the_charging_draw(tmp_path_factory, ki
             else _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
                              other_operational_cost=20.0, charge_discharge_method="simultaneous_allowed"))
     step = _run(tmp_path_factory, _base(**R1_BASE), part, f"rs_r6_{kind}",
-                _join(_group(method="dynamic_only"), _provider(STORAGE, "S", increase_reserve_ratio=0.1, max_share=0.0),
+                _join(_group(method="dynamic_only"), _provider(STORAGE, "S", increase_reserve_ratio=0.1),
                       _profile("storage__profile", ["S", "f"], [0.5], "fixed", "charge")))
     assert _shortfall(step) == pytest.approx(1.25, abs=1e-6)
 

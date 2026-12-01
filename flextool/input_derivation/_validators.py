@@ -1818,6 +1818,23 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         run_warnings.warn("W-0109", key, details={key: f"reserve_method {methods.get(key)}"})
 
 
+def validate_reserve_links_without_max_share(db) -> None:
+    """Warn once per enabled reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
+    (``model._reserve``: the ``reserve_process_*`` rows cap it at 0).  ``db`` is scenario-filtered; an explicit 0 is
+    a deliberate input and is not reported."""
+    missing: list[tuple] = []
+    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
+                "reserve__upDown__storage__node"):
+        disabled = {k for k, v in _str_values(db, cls, "is_enabled").items() if v == "no"}
+        given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
+            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
+        for ent in db.find_entities(entity_class_name=cls):
+            key = tuple(ent["entity_byname"])
+            if key not in given and key not in disabled:
+                missing.append(key)
+    run_warnings.warn_grouped("W-0110", sorted(missing))
+
+
 def _min_load_floors(parsed, periods: set[str]) -> dict[str | None, float]:
     """The smallest ``min_load`` of a unit's parsed value per period: ``{period: smallest value}`` for a map whose
     level-1 keys are all periods of ``periods`` (a period map, or a period map of time series), else

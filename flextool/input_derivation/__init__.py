@@ -184,6 +184,7 @@ def run(
         validate_connection_delay,
         validate_connection_startup,
         validate_group_increase_reserve_ratio,
+        validate_reserve_links_without_max_share,
         warn_existing_not_whole_units,
         validate_unit_input_shares,
         validate_startup_inputs,
@@ -312,6 +313,7 @@ def run(
         validate_connection_delay(db, logger)
         validate_connection_startup(db, provider)
         validate_group_increase_reserve_ratio(db, logger)
+        validate_reserve_links_without_max_share(db)
         derive_commodity_ladder_cumulative(backend, provider, logger)
         derive_commodity_ladder_annual(backend, provider, logger)
         derive_commodity_ladder_sets(backend, provider)

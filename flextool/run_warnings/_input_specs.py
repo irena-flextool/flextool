@@ -104,6 +104,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is ignored.\n\n"
        "**How to fix:** use a dynamic `reserve_method` (`dynamic_only`, `timeseries_and_dynamic`, "
        "`dynamic_and_large_failure` or `all`), or remove the ratio."),
+    _w("W-0110", "reserve link has no max_share; it provides no reserve",
+       "Reserve link without max_share", _GROUPS,
+       "A `reserve__upDown__unit__node`, `reserve__upDown__connection__node` or `reserve__upDown__storage__node` "
+       "link has no `max_share`, the largest share of the capacity that may be held as that reserve. Without it the "
+       "unit, connection or storage holds none of that reserve. Before FlexTool 4.8 such a link held reserve up to "
+       "its whole capacity when no link of the model had a `max_share`.\n\n"
+       "**How to fix:** give the link a `max_share` (1 for its whole capacity), or remove the link (or set "
+       "`is_enabled` to no) if it should not provide the reserve."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
     _w("W-0200", "min_load_efficiency unit has no efficiency_at_min_load; flat curve",

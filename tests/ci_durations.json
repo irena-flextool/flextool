@@ -483,6 +483,7 @@
  "tests/model/test_online_without_min_load.py": 389.0,
  "tests/model/test_other_operational_cost_shapes.py": 162.1,
  "tests/model/test_rolling_period_maps.py": 308.6,
+ "tests/model/test_reserve_without_max_share.py": 12.0,
  "tests/model/test_round_trip_storage.py": 240.0,
  "tests/model/test_round_trip_storage_groups.py": 120.0,
  "tests/model/test_separate_storage.py": 240.0,
