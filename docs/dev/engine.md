@@ -222,6 +222,11 @@ puts a built-in storage's state node in every group of its node; only the struct
 `_region_filter.load_region_membership`) and, on the emit route, `STRUCTURAL_GROUP_NODE_CLASSES` (the coarse blocks
 in `emit/_blocks` / `params/_block_layout`, the stochastic members of `_pdt_lookup.stochastic_members`, the
 directory region filter).  Every other role reads `group_node` and sees only the storage's node.
+A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is converted in the view only
+(`to_state_unit`, `ROUND_TRIP_CONVERTED`; `separate` carries c in its units' efficiencies), and its state node takes
+the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a `round_trip` storage's state node)
+scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`, D60).  The outputs
+divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's

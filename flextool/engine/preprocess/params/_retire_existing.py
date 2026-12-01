@@ -206,13 +206,15 @@ def check_group_retirement_minimums(*,
                                     carried: Mapping[tuple[str, str], float] | None,
                                     built_total: Mapping[str, float] | None = None,
                                     built_alive: Mapping[tuple[str, str], float] | None = None,
+                                    scale: Mapping[str, float] | None = None,
                                     ) -> None:
     """Raise :class:`FlexToolConfigError` when a group's minimum retirement exceeds what its members' pre-existing
     capacity allows: ``retire_min_total[g] − Σ_{e ∈ g} prior[e] > Σ_{e ∈ g} max_retirable(e)``, or
     ``retire_min_period[g, d] > Σ_{e ∈ g} (pre_existing[e, d] − carried[e, d])``.  ``group_entity`` is ``[g, e]``,
     ``min_total`` / ``min_period`` the group Params ``[g, value]`` / ``[g, d, value]``.  Model-built capacity that
     can be retired adds ``built_total[e]`` to the total and ``built_alive[(e, d)]`` (the bounds of its cohorts with
-    a retirement option in d) to the period capacity (module docstring)."""
+    a retirement option in d) to the period capacity (module docstring).  ``scale[e]`` counts a member in the
+    group's unit (a ``round_trip`` storage's state node in its storage's unit; 1 for every other member)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
     if group_entity is None or group_entity.height == 0:
         return
@@ -222,13 +224,15 @@ def check_group_retirement_minimums(*,
     carried = carried or {}
     built_total = built_total or {}
     built_alive = built_alive or {}
+    scale = scale or {}
     prior_e = _e_values(prior)
     errors: list[str] = []
     totals = {} if min_total is None else {str(g): float(v) for g, v in min_total.frame.select(
         pl.col("g").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows() if v is not None}
     for g, need in sorted(totals.items()):
-        required = need - sum(prior_e.get(e, 0.0) for e in members.get(g, []))
-        cap = sum(max_retirable(e, windows, pre, carried)[0] + built_total.get(e, 0.0) for e in members.get(g, []))
+        required = need - sum(prior_e.get(e, 0.0) * scale.get(e, 1.0) for e in members.get(g, []))
+        cap = sum((max_retirable(e, windows, pre, carried)[0] + built_total.get(e, 0.0)) * scale.get(e, 1.0)
+                  for e in members.get(g, []))
         if required > cap + _TOL:
             errors.append(f"group {g} must retire at least {required:g} (retire_min_total) in this solve, more than "
                           f"the existing capacity of its members allows ({cap:g})")
@@ -237,8 +241,8 @@ def check_group_retirement_minimums(*,
                                                   pl.col("value").cast(pl.Float64)).iter_rows():
             if need is None or need <= _TOL or g not in members:
                 continue
-            have = sum(pre.get((e, d), 0.0) - carried.get((e, d), 0.0) + built_alive.get((e, d), 0.0)
-                       for e in members[g])
+            have = sum((pre.get((e, d), 0.0) - carried.get((e, d), 0.0) + built_alive.get((e, d), 0.0))
+                       * scale.get(e, 1.0) for e in members[g])
             if need > have + _TOL:
                 errors.append(f"group {g} must retire at least {need:g} (retire_min_period) in {d}, more than the "
                               f"existing capacity of its members there ({have:g})")

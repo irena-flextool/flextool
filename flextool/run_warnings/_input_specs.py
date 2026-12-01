@@ -402,13 +402,15 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** nothing if that is what you want; use *exclusive_mip* to forbid charging and discharging "
        "in one step, or remove the machine's own invest cost to invest it with the energy.",
        severity=NOTE),
-    _w("W-0317", "storage in another unit than its node without unit_conversion",
-       "Storage unit without a conversion", _NODES,
+    _w("W-0317", "storage unit_of_measure and unit_conversion do not go together",
+       "Storage unit without a conversion, or a conversion without a unit", _NODES,
        "A built-in storage has a `unit_of_measure` different from its node's, but no `unit_conversion`, so one unit "
        "of the storage counts as one unit of the node (conversion 1). For a hydrogen storage in kg on an "
-       "electricity node in MWh that is far off.\n\n"
-       "**How to fix:** give `unit_conversion` (node units per storage unit, e.g. 0.0333 MWh/kg), or give the "
-       "storage the node's unit."),
+       "electricity node in MWh that is far off. Or it has a `unit_conversion` other than 1 but no "
+       "`unit_of_measure`: its values are converted, but its results are labelled in its node's unit. The debug "
+       "log says which.\n\n"
+       "**How to fix:** give `unit_conversion` (node units per storage unit, e.g. 0.0333 MWh/kg) with the "
+       "storage's `unit_of_measure`, or give the storage the node's unit and no conversion."),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
     _w("W-0400", "price ladder of the commodity cannot be read; skipped",

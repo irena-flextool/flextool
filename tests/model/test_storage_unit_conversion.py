@@ -206,3 +206,163 @@ def test_round_trip_connection_takes_the_converted_size_and_prices() -> None:
     assert part.node_values["inflow"] == pytest.approx(0.1)
     assert part.node_values["penalty_up"] == pytest.approx(160.0)
     assert part.state_conversion == C4
+
+
+# ── Review fixes (D60) ───────────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("method", ["round_trip", "separate"])
+def test_a_conversion_without_a_unit_of_measure_warns(method) -> None:
+    """A unit_conversion other than 1 without unit_of_measure: the converted results would carry the node's label."""
+    from tests._support.coded_warnings import capture_coded
+
+    with capture_coded() as got:
+        _view(method, warn=True, unit_conversion=1000.0)
+    assert "S" in got.names("W-0317")
+    with capture_coded() as got:
+        _view(method, warn=True, unit_conversion=1.0)
+    assert not got.names("W-0317")
+
+
+def test_separate_discharge_cost_is_per_storage_unit() -> None:
+    """other_operational_cost is per storage unit for both methods: on the charging unit's output (kg into the tank)
+    as given, on the discharging unit's output (MWh into elec) divided by c: 2 CUR/kg is 2 · 30 = 60 CUR/MWh."""
+    view = _view("separate", other_operational_cost=2.0, other_operational_cost_method="both_directions", **KG)
+    costs = {byname[0]: v for cls, byname, name, v in view.built_in["S"].values if name == "other_operational_cost"}
+    assert costs == {"S|charge": pytest.approx(2.0), "S|discharge": pytest.approx(60.0)}
+
+
+@pytest.mark.parametrize("method, node_units, own, expected", [
+    ("round_trip", {"elec": "m3"}, KG, "m3"),            # the state node is in the node's unit (D49)
+    ("round_trip", {}, KG, None),                        # the node has no unit of its own: none written
+    ("separate", {"elec": "m3"}, KG, "kg"),              # the state node is in the storage's unit
+    ("separate", {"elec": "m3"}, {}, "m3"),              # no unit of the storage: the node's
+    ("separate", {}, {}, None),
+])
+def test_the_state_node_carries_its_unit(method, node_units, own, expected) -> None:
+    part = _view(method, node_units=node_units, **own).built_in["S"]
+    assert part.node_values.get("unit_of_measure") == expected
+
+
+# Every storage parameter a round_trip storage in kg converts, as the engine reads it through both input routes:
+# (engine class, its entity, engine parameter, the storage value 2, the value in the node's unit with c = 0.25).
+# Amounts × c = 0.5, prices per kg ÷ c = 8; the discharge coefficient is at elec (MWh), unchanged.
+_STATE, _FLOW = ("S|state",), ("S|flow",)
+CONVERTED = {
+    "unit_size_energy": ("node", _STATE, "virtual_unitsize", 0.5),
+    "unit_size_flow": ("connection", _FLOW, "virtual_unitsize", 0.5),
+    "inflow": ("node", _STATE, "inflow", 0.5),
+    **{name: ("node", _STATE, name, 0.5) for name in (
+        "invest_forced", "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
+        "retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total", "cumulative_max_capacity",
+        "cumulative_min_capacity")},
+    "invest_cost_energy": ("node", _STATE, "invest_cost", 8.0),
+    "fixed_cost_energy": ("node", _STATE, "fixed_cost", 8.0),
+    "invest_cost_flow": ("connection", _FLOW, "invest_cost", 8.0),
+    "fixed_cost_flow": ("connection", _FLOW, "fixed_cost", 8.0),
+    "other_operational_cost": ("connection", _FLOW, "other_operational_cost", 8.0),
+    **{name: ("node", _STATE, name, 8.0) for name in (
+        "life_extension_cost", "net_salvage_value", "penalty_up", "penalty_down", "storage_state_reference_price",
+        "constraint_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
+        "constraint_in_construction_capacity_coeff", "constraint_invested_capacity_coeff",
+        "constraint_retired_capacity_coeff", "constraint_state_coeff")},
+    "constraint_charge_coeff": ("connection__node", ("S|flow", "S|state"), "constraint_flow_coeff", 8.0),
+    "constraint_discharge_coeff": ("connection__node", ("S|flow", "elec"), "constraint_flow_coeff", 2.0),
+}
+_COEFFS = {name for name in CONVERTED if name.startswith("constraint_")}
+
+
+def _routes(tmp_path_factory, alt: str, parameters: dict) -> list[dict[tuple[str, tuple, str], list[float]]]:
+    """``[{(class, entity, parameter): the numbers of its value}]`` the engine reads through the cascade reader and
+    through the input derivation's proxy, for a round_trip storage S in kg (c = 0.25) on elec with *parameters*."""
+    import spinedb_api as api
+
+    from flextool.engine.input._spinedb_reader import SpineDbReader
+    from flextool.engine.input._storage_view import _leaves
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from tests.engine._unit_db import b64, make_db
+
+    coeff = b64({"index_type": "str", "index_name": "constraint", "data": [["c1", 2.0]]}, "map")
+    raw = {"unit_size_energy": 10.0, "unit_size_flow": 1.0, "unit_of_measure": "kg", "unit_conversion": C4,
+           **parameters}
+    entities, values = _storage("round_trip", **{k: (coeff if k in _COEFFS else v) for k, v in raw.items()})
+    base = _base(**U1_BASE)
+    url, scenario = make_db(tmp_path_factory, alt=alt, values=base[1] + values, base_chain=["init"],
+                            entities=base[0] + entities + [["constraint", "c1", None]])
+    wanted = {(cls, entity, name) for cls, entity, name, _v in CONVERTED.values()}
+    reader = SpineDbReader(url, scenario=scenario)
+    by_reader: dict = {}
+    for cls, entity, name in wanted:
+        frame = reader.parameter(cls, name)
+        if frame.height == 0:
+            continue
+        columns = ["name"] if len(entity) == 1 else [c for c in frame.columns if c not in ("value",)][:2]
+        rows = [r for r in frame.iter_rows(named=True) if tuple(str(r[c]) for c in columns) == entity]
+        if rows:
+            by_reader[(cls, entity, name)] = [float(r["value"]) for r in rows]
+    by_proxy: dict = {}
+    with open_database_mapping(url) as db:
+        db.fetch_all("entity")
+        db.fetch_all("parameter_value")
+        api.filters.scenario_filter.scenario_filter_from_dict(
+            db, api.filters.scenario_filter.scenario_filter_config(scenario))
+        proxy = StorageViewMapping(db)
+        for cls, entity, name in wanted:
+            for pv in proxy.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+                if tuple(pv["entity_byname"]) == entity:
+                    by_proxy[(cls, entity, name)] = _leaves(pv["parsed_value"])
+    return [by_reader, by_proxy]
+
+
+@pytest.mark.parametrize("group", ["amounts", "prices"])
+def test_every_converted_parameter_in_both_routes(tmp_path_factory, group) -> None:
+    """Each storage parameter of :data:`CONVERTED` given as 2 (in two databases: amounts, prices, so that no
+    investment method has to fit them all) reads as its hand-converted value on S|state, S|flow or its arcs."""
+    names = [n for n, (_c, _e, _p, v) in CONVERTED.items() if (v == 0.5) == (group == "amounts")
+             and n not in ("unit_size_energy", "unit_size_flow")]
+    if group == "amounts":
+        names += ["unit_size_energy", "unit_size_flow"]
+    given = {n: 2.0 for n in names}
+    if group == "amounts":
+        given.update(unit_size_energy=2.0, unit_size_flow=2.0)
+    for route in _routes(tmp_path_factory, f"conv_{group}", given):
+        for name in names:
+            cls, entity, engine, expected = CONVERTED[name]
+            assert route.get((cls, entity, engine)) == pytest.approx([expected]), name
+
+
+def test_the_default_penalty_is_per_storage_unit(tmp_path_factory) -> None:
+    """Without penalty_up / penalty_down the storage's default 10 000 CUR per kg is 40 000 CUR per MWh (c = 0.25),
+    in both routes."""
+    for route in _routes(tmp_path_factory, "conv_default_penalty", {"inflow": -1.0}):
+        assert route.get(("node", _STATE, "penalty_up")) == pytest.approx([40000.0])
+
+
+# ── G: a group's investment limit counts each storage in its own unit (D60) ─────────────────────────────────────
+#
+# R3's load (8 steps; cheap in t1-t4; elec -10 MW in t5-t8; no peak, so unserved energy costs the penalty).  S in kg,
+# c = 0.25 MWh/kg, rte 0.81 (0.9 each way), invested with its energy (invest_cost_energy 1 CUR/kWh-of-kg; the flow
+# follows the energy).  Alone S would invest 40 / 0.9 = 44.4 MWh = 177.8 kg.  Group G (invest_total) caps it at
+# invest_max_total 80, in S's unit: 80 kg = 20 MWh, for round_trip (state node in MWh) as for separate (in kg).
+
+G_SIZES = {"round_trip": dict(unit_size_flow=100.0),
+           "separate": dict(unit_size_charge=100.0, unit_size_discharge=25.0)}
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("method", ["round_trip", "separate"])
+def test_group_invest_limit_in_the_storage_unit(tmp_path_factory, method) -> None:
+    from tests.engine._unit_db import b64_auto
+    from tests.model.test_round_trip_storage import _capacity
+
+    ents, vals = _storage(method, unit_size_energy=400.0, **G_SIZES[method], round_trip_efficiency=0.81,
+                          invest_cost_energy=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                          unit_of_measure="kg", unit_conversion=C4)
+    ents += [["group", "G", None], ["group__storage", ["G", "S"], None]]
+    vals += [["group", "G", "invest_method", b64_auto("invest_total")],
+             ["group", "G", "invest_max_total", b64_auto(80.0)]]
+    step = _run(tmp_path_factory, _base(**R3_BASE), (ents, vals), f"g_{method}")
+    size = 400.0 * (C4 if method == "round_trip" else 1.0)     # the state node's unit size (MWh, or kg)
+    in_kg = _capacity(step, "v_invest_n", "n", "S|state", size) / (C4 if method == "round_trip" else 1.0)
+    assert in_kg == pytest.approx(80.0, rel=1e-6)

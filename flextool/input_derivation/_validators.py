@@ -1607,9 +1607,14 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
     warning (every node is MWh).
     """
     node_units = node_units_of_measure(db)
-    for (node, *_rest), value in sorted(_str_values(db, "node", "unit_of_measure").items()):
+    # A built-in storage's internal state node carries a unit (the projection's): its storage's row is checked and
+    # named instead (D16).
+    own_units = {(cls, tuple(pv["entity_byname"])[0]): str(pv["parsed_value"])
+                 for cls in ("node", "storage") for pv in _pv_rows(db, cls, "unit_of_measure")
+                 if pv["type"] is not None and not is_projected(pv)}
+    for (_cls, name), value in sorted(own_units.items(), key=lambda kv: kv[0][1]):
         if uom.looks_like_rate(value):
-            run_warnings.warn("W-0305", node, details={node: (
+            run_warnings.warn("W-0305", name, details={name: (
                 f"unit_of_measure '{value}': flows would be labelled '{uom.rate_of(uom.normalise(value))}'; "
                 f"set '{uom.amount_of_rate(value)}'")})
     if not node_units:
@@ -1655,9 +1660,13 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
                if pv["type"] is not None}
-    # The storages' nodes in investment limits (the storage view's group__storage_node, from group__storage).
+    # The storages in investment limits (group__storage; the storage view's group__storage_node holds the node of
+    # each), each counted in its own unit (D60): its unit_of_measure, else its state node's (its node's).
+    state_of = {ent["entity_byname"][0]: ent["entity_byname"][1]
+                for ent in db.find_entities(entity_class_name="storage__state_node")}
+    storage_units = {name: uom.normalise(value) for (cls, name), value in own_units.items() if cls == "storage"}
     storage_members: dict[str, set[str]] = {}
-    for ent in db.find_entities(entity_class_name="group__storage_node"):
+    for ent in db.find_entities(entity_class_name="group__storage"):
         storage_members.setdefault(ent["entity_byname"][0], set()).add(ent["entity_byname"][1])
     for g in sorted(set(group_nodes) | set(power_groups) | limited):
         nodes = sorted(group_nodes.get(g, []))
@@ -1670,9 +1679,14 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
                 g: f"{' and '.join(features)}; not in MWh: {_named_units(not_power, node_units)}"})
         if g in limited:
             capacity_units: dict[str, list[str]] = {}
-            for n in sorted(set(nodes) | storage_members.get(g, set())):
+            storages = sorted(st for st in storage_members.get(g, set()) if st in state_of)
+            counted = {state_of[st] for st in storages}
+            for n in sorted(set(nodes) - counted):
                 if node_types.get(n, default_node_type) == "storage":  # only storage nodes have capacity
                     capacity_units.setdefault(uom.node_unit(n, node_units), []).append(n)
+            for st in storages:
+                unit = storage_units.get(st) or uom.node_unit(state_of[st], node_units)
+                capacity_units.setdefault(unit, []).append(st)
             for cls, member in sorted(member_capacity.get(g, [])):
                 side = unit_capacity.get(member, []) if cls == "unit" else connection_ends.get(member, [])
                 capacity_units.setdefault(uom.units_of(side, node_units), []).append(member)

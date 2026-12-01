@@ -211,3 +211,38 @@ def test_group_capacity_limit_counts_storage_nodes_only(tmp_path, schema_db_url,
                  entities + [(cls, tuple(name) if isinstance(name, list) else (name,)) for cls, name in s_entities],
                  WATER + limit + [(cls, (name,), param, value) for cls, name, param, value in s_values])
     assert len(found) == 1 and found[0].startswith("W-0107 cap: ") and "water (m3)" in found[0], found
+
+
+def _built_in(storage: str, node: str, method: str, **parameters) -> tuple[list, list]:
+    """``(entities, values)`` (the row form of :func:`_db`) of a built-in storage on *node* with *parameters*."""
+    sizes = ({"unit_size_flow": 1.0} if method == "round_trip"
+             else {"unit_size_charge": 1.0, "unit_size_discharge": 1.0})
+    raw = {"storage_method": method, "unit_size_energy": 10.0, **sizes, **parameters}
+    return ([("storage", (storage,)), ("storage__node", (storage, node))],
+            [("storage", (storage,), name, value) for name, value in raw.items()])
+
+
+def test_round_trip_storage_on_a_non_mwh_node_gives_no_warning(tmp_path, schema_db_url, caplog) -> None:
+    """The internal state node of a round_trip storage takes its node's unit (water, m3): its internal connection
+    joins two m3 nodes, no W-0221."""
+    entities, values = _built_in("tank", "water", "round_trip")
+    assert _uom(tmp_path, schema_db_url, caplog, entities, WATER + values) == []
+
+
+@pytest.mark.parametrize("method", ["round_trip", "separate"])
+def test_group_limit_counts_a_storage_in_its_own_unit(tmp_path, schema_db_url, caplog, method) -> None:
+    """A group capacity limit over a storage in kg (on elec, MWh) and the unit pv (MWh): W-0107 names the storage
+    with its own unit, for both methods (the limit counts each storage in its own unit), never its internal node."""
+    s_entities, s_values = _built_in("h2", "elec", method, unit_of_measure="kg", unit_conversion=0.0333)
+    entities = [*s_entities, ("unit", ("pv",)), ("unit__outputNode", ("pv", "elec")), ("group", ("cap",)),
+                ("group__unit", ("cap", "pv")), ("group__storage", ("cap", "h2"))]
+    found = _uom(tmp_path, schema_db_url, caplog, entities,
+                 WATER + s_values + [("group", ("cap",), "invest_max_total", 10.0)])
+    assert found == ["W-0107 cap: h2 (kg), pv (MWh)"], found
+
+
+def test_storage_unit_like_a_rate_names_the_storage(tmp_path, schema_db_url, caplog) -> None:
+    """W-0305 for a storage's unit_of_measure that names a rate: the storage is named, not its internal node."""
+    entities, values = _built_in("h2", "elec", "separate", unit_of_measure="kg/h", unit_conversion=0.0333)
+    found = _uom(tmp_path, schema_db_url, caplog, entities, WATER + values)
+    assert found == ["W-0305 h2: unit_of_measure 'kg/h': flows would be labelled 'kg/h/h'; set 'kg'"], found

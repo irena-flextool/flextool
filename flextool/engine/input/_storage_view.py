@@ -48,10 +48,15 @@ A built-in storage may be in its own ``unit_of_measure`` (e.g. kg on an electric
 ``unit_conversion`` c (node units per storage unit, lossless, default 1; D26, D49):
 
 * ``separate``: ``S|state`` is in the storage's unit and the units carry c: ``S|charge`` has efficiency η_c / c
-  (storage units out per node unit in), ``S|discharge`` η_d · c (node units out per storage unit in);
+  (storage units out per node unit in), ``S|discharge`` η_d · c (node units out per storage unit in); the
+  ``other_operational_cost`` per storage unit is ÷ c on the discharging unit's output (in the node's unit);
 * ``round_trip``: ``S|state`` is in the node's unit (one connection has one efficiency for both directions, so it
   cannot convert): the storage's amounts are × c and its prices per storage unit ÷ c (:data:`ROUND_TRIP_CONVERTED`,
-  :func:`to_state_unit`), on the state node and on the connection; the outputs divide them back.
+  :func:`to_state_unit`), on the state node and on the connection; the outputs divide them back, and a group's
+  investment, retirement and cumulative limits count the state node's capacity ÷ c (``storage_group_scale``).
+
+``S|state`` takes the unit it is in as its ``unit_of_measure`` (the node's for ``round_trip``, the storage's for
+``separate``) when one is given, so that the unit checks see the right unit.
 
 For each ``group__node(g, X)``, ``group__follow_node(g, S|state)`` (:data:`GROUP_FOLLOW_NODE`): the state node
 is in X's stochastic branches, coarse step and decomposition region, and in no other role of g.
@@ -69,7 +74,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 #: The storage method whose node is the storage.
@@ -613,7 +618,12 @@ def _separate(storage: str, node: str, given: Mapping[str, Any], value, errors: 
             vals["life_extension_cost"] = 0.0
         values += [("unit", (unit,), name, v) for name, v in vals.items()]
         if shared["cost_given"] and p in shared["paying"]:
-            values.append(("unit__outputNode", (unit, sink), "other_operational_cost", given["other_operational_cost"]))
+            # Per storage unit (D60): the discharging unit's output is in the node's unit, c node units per storage
+            # unit.
+            cost = given["other_operational_cost"]
+            if p == "discharge" and conversion != 1.0:
+                cost = _apply(cost, lambda x: x / conversion)
+            values.append(("unit__outputNode", (unit, sink), "other_operational_cost", cost))
         if p == "discharge":
             values.append(("unit__outputNode", (unit, sink), "is_non_synchronous",
                            str(value("is_non_synchronous") or "no")))
@@ -666,7 +676,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     derivation warns; the cascade reader, which reads the same scenario, does not); so is note W-0314 (how a
     built-in storage invests), warning W-0315 (a cost on a direction the storage does not have), note W-0316 (a
     combined_limit left out) and warning W-0317 (a built-in storage in another unit than its node's without a
-    ``unit_conversion``)."""
+    ``unit_conversion``, or with a ``unit_conversion`` other than 1 but no ``unit_of_measure``)."""
     from flextool import units_of_measure as uom
     from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -697,7 +707,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     for storage, node in links:
         linked.setdefault(storage, []).append(node)
     unlinked: list[str] = []
-    unconverted: list[str] = []
+    unconverted: dict[str, str] = {}
     node_units = node_units or {}
     node_of: dict[str, str] = {}
     built_in: dict[str, BuiltInStorage] = {}
@@ -731,7 +741,9 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                               "the storage).")
                 continue
             if conversion is None and other_unit:
-                unconverted.append(storage)
+                unconverted[storage] = f"unit_of_measure {uom.normalise(own_unit)} on node {node} in {node_unit}"
+            elif own_unit is None and conversion not in (None, 1.0):
+                unconverted[storage] = f"unit_conversion {conversion:g} without a unit_of_measure"
             internal = ((flow_connection_name(storage),) if method == ROUND_TRIP
                         else (charge_unit_name(storage), discharge_unit_name(storage)))
             for name in (state_node_name(storage), *internal):
@@ -749,8 +761,14 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
             part = build(storage, node, {**given, "unit_size_energy": unit_sizes.get(storage)}, lambda n: (
                 given[n] if n in given else defaults.get(n)), errors, 1.0 if conversion is None else float(conversion),
                 **extra)
-            if part is not None:
-                built_in[storage] = part
+            if part is None:
+                continue
+            # The state node's unit (D49, D60): round_trip's is its node's, separate's the storage's (else its
+            # node's); none written when neither is given (the default, MWh).
+            state_unit = node_units.get(node) if method == ROUND_TRIP or own_unit is None else own_unit
+            if state_unit is not None:
+                part = replace(part, node_values={**part.node_values, "unit_of_measure": state_unit})
+            built_in[storage] = part
             continue
         if method != NODE_IS_THE_STORAGE:
             errors.append(f"storage {storage} has storage_method {method}, which this FlexTool does not know.")
@@ -799,8 +817,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 run_warnings.warn("W-0315", storage)
             if part.combined_dropped:
                 run_warnings.note("W-0316", [storage])
-        for storage in unconverted:
-            run_warnings.warn("W-0317", storage)
+        for storage, detail in unconverted.items():
+            run_warnings.warn("W-0317", storage, details={storage: detail})
     return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())),
                        profile_links=links, reserve_links=reserves)
 

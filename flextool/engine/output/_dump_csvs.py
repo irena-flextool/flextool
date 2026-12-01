@@ -195,6 +195,7 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "storage_state_node": ("input", "storage__state_node.csv", {"storage": "storage", "n": "node"}),
     "storage_internal_entity": ("input", "storage__internal_entity.csv", {"storage": "storage", "e": "entity"}),
     "storage_unit_conversion": ("input", "storage__unit_conversion.csv", {"storage": "storage", "value": "value"}),
+    "storage_group_scale": ("input", "storage__group_scale.csv", {"n": "node", "value": "value"}),
     "storage_tie": ("input", "storage__tie.csv", {"p": "process", "n": "node"}),
     "group_follow_node": ("input", "group__follow_node.csv", {"g": "group", "n": "node"}),
     "storage_combined_limit": ("input", "storage__combined_limit.csv", {"storage": "storage", "p": "process"}),

@@ -107,6 +107,26 @@ def minus_prior(cap: pl.DataFrame, key: str, prior: "pl.DataFrame | None") -> pl
             .drop("value_prior"))
 
 
+def group_scale(d) -> dict[str, float]:
+    """``{state node: factor}`` of the capacity a group's investment, retirement and cumulative limits count for a
+    ``round_trip`` storage in its own unit of measure: 1 / its ``unit_conversion`` (its state node is in its node's
+    unit, the limit in the storage's; D60).  Empty without one (every other member counts as it is)."""
+    frame = getattr(d, "storage_group_scale", None)
+    if not _has_rows(frame):
+        return {}
+    return {str(n): float(v) for n, v in frame.select(pl.col("n").cast(pl.Utf8), "value").iter_rows()}
+
+
+def group_scaled(frame: pl.DataFrame, d, key: str) -> pl.DataFrame:
+    """*frame*'s ``value`` with each state node of :func:`group_scale` (its *key* column) counted in its storage's
+    unit; *frame* itself when no storage converts."""
+    scale = group_scale(d)
+    if not scale or frame.height == 0:
+        return frame
+    factor = pl.col(key).cast(pl.Utf8).replace_strict(scale, default=1.0, return_dtype=pl.Float64)
+    return frame.with_columns(value=pl.col("value") * factor)
+
+
 def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axis: str) -> pl.DataFrame:
     """``[g, value] = Σ_{e ∈ g, e of axis kind} prior[e]``.
 
@@ -114,7 +134,7 @@ def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axi
     (``axis="n"``) — **not** restricted to entities with a variable in this solve: their earlier
     investment/divestment still counts towards the group's chain-cumulative total.
     Returns an empty ``[g, value]`` frame when ``prior`` is ``None``/empty or no member of
-    the axis kind has a prior entry.
+    the axis kind has a prior entry.  A storage member counts in its own unit (:func:`group_scaled`).
     """
     out_schema = {"g": group_entity.schema["g"], "value": pl.Float64}
     if prior is None or prior.height == 0:
@@ -125,7 +145,7 @@ def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axi
     dtype = members.schema["e"]
     if prior.schema["e"] != dtype:
         prior = prior.with_columns(pl.col("e").cast(dtype, strict=False))
-    out = (members.join(prior, on="e", how="inner")
+    out = (members.join(group_scaled(prior, d, "e"), on="e", how="inner")
            .sort("g", "e")  # fixed summation order over the members
            .group_by("g", maintain_order=True).agg(pl.col("value").sum()))
     return out if out.height > 0 else pl.DataFrame(schema=out_schema)

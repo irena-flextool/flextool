@@ -228,11 +228,14 @@ electricity node in MWh:
 - `unit_conversion` - [node unit per storage unit] how many node units one storage unit is, e.g. 0.0333 MWh/kg
   (the lower heating value of hydrogen, 33.3 kWh/kg). Lossless: the efficiencies stay dimensionless losses. Needed
   only when the units differ; default 1. Above 0, constant. A storage whose `unit_of_measure` differs from its
-  node's without a `unit_conversion` gets warning W-0317 (one storage unit is then one node unit).
+  node's without a `unit_conversion` gets warning W-0317 (one storage unit is then one node unit); so does a
+  storage with a `unit_conversion` other than 1 but no `unit_of_measure` (its results would be labelled in its
+  node's unit).
 
 In the storage's unit are `unit_size_energy`, `inflow`, the investment, retirement and cumulative limits, the
 storage state and the per-kWh costs (per 0.001 of the storage's unit); `penalty_up`, `penalty_down`,
-`storage_state_reference_price` and `other_operational_cost` are per storage unit. The flow sizes are measured
+`storage_state_reference_price` and `other_operational_cost` are per storage unit (for a *separate* storage's
+discharge too: per storage unit of the discharge, `other_operational_cost` / `unit_conversion` per node unit). The flow sizes are measured
 where they arrive (see the sizes above):
 
 - *round_trip*: `unit_size_flow` is in the storage's unit per hour, as the charge into the storage and as the
@@ -253,8 +256,8 @@ For example, a hydrogen storage of 10 kg on an electricity node, `unit_conversio
 (drawn from the node) in the node's unit. The column and row labels (and `units.csv`) say which; the node's
 *From storages* / *To storages* are in the node's unit.
 
-A group's investment, retirement and cumulative capacity limits (`group__storage`) count a *round_trip* storage in
-its node's unit and a *separate* storage in its own unit. A *node_is_the_storage* storage is in its node's unit: a
+A group's investment, retirement and cumulative capacity limits (`group__storage`) count each storage in its own
+unit, for both methods. A limit over members in different units adds them up as one number: warning W-0107. A *node_is_the_storage* storage is in its node's unit: a
 `unit_conversion`, or a `unit_of_measure` other than its node's, is an error.
 
 ## Investment and data for storages

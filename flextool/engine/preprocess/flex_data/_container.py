@@ -498,6 +498,9 @@ class FlexData:
     storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
     # The storages' explicit unit_conversion (node units per storage unit), for the outputs (D57).
     storage_unit_conversion: pl.DataFrame | None = None  # (storage, value)
+    # 1 / unit_conversion of a round_trip storage's state node: a group's capacity limits count it in the storage's
+    # unit (model/_common.group_scale, D60).
+    storage_group_scale: pl.DataFrame | None = None      # (n, value)
     # The built-in storages' internal processes p (connection or units) and state node n invested and retired
     # together, their combined_limit processes, the two units of an exclusive_mip separate storage and the arcs that
     # pay a connection's variable cost (model/_storage_ties.py, core/_flows.py, model/_exact.py,

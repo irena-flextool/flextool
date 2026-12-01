@@ -29,6 +29,8 @@ from flextool.engine.model._common import (
     check_max_cap,
     d_period_path,
     group_prior,
+    group_scale,
+    group_scaled,
     leaf_rows,
     minus_prior,
     on_paths,
@@ -80,6 +82,15 @@ def _unitsize(d, axis: str) -> Param | None:
     if axis == "p":
         return d.p_unitsize
     return None if d.p_state_unitsize is None else Param(("n",), d.p_state_unitsize.frame)
+
+
+def _group_unitsize(d, axis: str) -> Param | None:
+    """:func:`_unitsize` as a group's investment, retirement and cumulative limits count it: a ``round_trip``
+    storage's state node in the storage's own unit (``group_scaled``, D60)."""
+    unitsize = _unitsize(d, axis)
+    if unitsize is None or axis == "p" or not group_scale(d):
+        return unitsize
+    return Param(("n",), group_scaled(unitsize.frame, d, "n"))
 
 
 def _on_var_axis(frame: pl.DataFrame, axis: str, var: "Var | pl.DataFrame") -> pl.DataFrame:
@@ -228,7 +239,7 @@ def _check_group_retire_minimums(b: _Build) -> None:
         pre=ed_values(b.cap.existing_cohort_size_e),
         prior=chain_prior(d, "divest"),
         carried=ed_values(getattr(d, "p_entity_retired_carried", None)),
-        built_total=built_total, built_alive=built_alive)
+        built_total=built_total, built_alive=built_alive, scale=group_scale(d))
 
 
 def _eq_min_entity_period(b: _Build) -> None:
@@ -491,7 +502,7 @@ def _eq_group_entity_period(b: _Build) -> None:
     #   is left out where the group's limit is inf (no limit in that period)
     #   Divest: R_p[p,d] = v_divest_p[p,d] + Σ_c v_divest_built_p[p,c,d] (existing and model-built capacity retired
     #   in d) with group_retire_{max,min}_period over gd_divest_period (same restriction)
-    #   _n: the node analogues with v_invest_n / v_divest_n and state_unitsize[n]
+    #   _n: the node analogues with v_invest_n / v_divest_n and state_unitsize[n] · σ[n] (σ: see _eq_group_invest_cumulative)
     # With a construction lead time the invest rows count capacity coming online in d:
     #   Σ_{p : (g,p) ∈ group_entity} (Σ_{(p,o,d) ∈ edd_invest_commission} v_invest_p[p,o] · unitsize[p]
     #                                 + carried_commission[p,d])  ≤ / ≥ group_invest_{max,min}_period[g,d]
@@ -520,7 +531,7 @@ def _eq_group_entity_period(b: _Build) -> None:
         if not _has_rows(gd_idx) or cap is None:
             continue
         for name, var, axis in sides:
-            unitsize = _unitsize(d, axis)
+            unitsize = _group_unitsize(d, axis)
             # A group's retirement also counts the retirements of model-built capacity (_retire_built).
             built = _retire_built.decided(b, axis) if kind == "divest" else None
             if (var is None and built is None) or unitsize is None:
@@ -590,6 +601,7 @@ def _group_period_limit_online(b: _Build, name: str, axis: str, var, unitsize, m
                                                   "__at_online_g", (axis, "d_invest"))}
     car = _lead_time.carried(d, "commission", axis, members.select(axis).unique())
     if car is not None:
+        car = group_scaled(car, d, axis)
         car, mem = align_join_dtypes(car, members.select("g", axis), [axis])
         # Fixed summation order over the members (the join leaves row order unspecified).
         car_g = (car.join(mem, on=axis, how="inner").sort("g", "d", axis)
@@ -626,7 +638,7 @@ def _eq_group_invest_total(b: _Build) -> None:
     #   prior_inv[p] = p_entity_invested[p]  (capacity realized by all earlier solves of the
     #     chain); the group's prior sums every member of the axis kind, not only those with the
     #     variable in THIS solve — their earlier investment still counts
-    #   _n: storage-node members, state_unitsize[n]
+    #   _n: storage-node members, state_unitsize[n] · σ[n], prior_inv[n] · σ[n]
     #   max: _path (one row per (g, leaf)) only under recourse, like the entity max side.
     #   min: always _path — a plain per-group row, summed across alternative branches, would let
     #     one branch meet the floor for every branch (Q3, same reason as the entity min side)
@@ -644,7 +656,7 @@ def _eq_group_invest_total(b: _Build) -> None:
         (">=", d.p_group_invest_min_total, b.v_invest_n, "n",
          None, "minInvestGroup_entity_total_path_n", True, None),
     ):
-        unitsize = _unitsize(d, axis)
+        unitsize = _group_unitsize(d, axis)
         if cap is None or var is None or unitsize is None:
             continue
         members = (_entities_of_kind(d, group_entity, axis).pipe(rename_to_axis, {"e": axis})
@@ -688,7 +700,7 @@ def _eq_group_divest_total(b: _Build) -> None:
     #   ∀ g ∈ g_divest_total (, leaf)
     #   prior_div[p] = p_entity_divested[p]  (capacity retired by earlier solves of the chain, at
     #     realized non-branch periods only); the group's prior sums every member of the axis kind
-    #   _n: storage-node members, state_unitsize[n]
+    #   _n: storage-node members, state_unitsize[n] · σ[n], prior_div[n] · σ[n]
     #   max: _path (one row per (g, leaf)) only under recourse, as before — the cap applies to
     #     each scenario path instead of adding up divestments of alternative branches.
     #   min: always _path (new — Q3, same reason as every other min-total family: a plain
@@ -709,7 +721,7 @@ def _eq_group_divest_total(b: _Build) -> None:
         (">=", d.p_group_retire_min_total, b.v_divest_n, "n",
          None, "minDivestGroup_entity_total_path_n", True, None),
     ):
-        unitsize = _unitsize(d, axis)
+        unitsize = _group_unitsize(d, axis)
         built = _retire_built.decided(b, axis)
         if cap is None or (var is None and built is None) or unitsize is None:
             continue
@@ -756,11 +768,15 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     # ─── EQ. ─── {max,min}InvestGroup_entity_cumulative ──────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{p : (g,p) ∈ group_entity} invested[p,d] · unitsize[p]
-    #   + Σ_{n : (g,n) ∈ group_entity} invested[n,d] · state_unitsize[n]
+    #   + Σ_{n : (g,n) ∈ group_entity} invested[n,d] · state_unitsize[n] · σ[n]
     #   − Σ_{p : (g,p) ∈ group_entity} retired[p,d] · unitsize[p]
-    #   − Σ_{n : (g,n) ∈ group_entity} retired[n,d] · state_unitsize[n]
-    #   ≤ cumulative_max_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d]   (max…)
-    #   ≥ cumulative_min_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d]   (min…)
+    #   − Σ_{n : (g,n) ∈ group_entity} retired[n,d] · state_unitsize[n] · σ[n]
+    #   ≤ cumulative_max_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d] · σ[e]   (max…)
+    #   ≥ cumulative_min_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d] · σ[e]   (min…)
+    #   σ[e] = 1 / unit_conversion for the state node of a round_trip storage in its own unit of measure
+    #     (storage_group_scale: its state node is in its node's unit, a group counts each storage in its own
+    #     unit, D60), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
+    #     and carried capacity take it
     #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits, #5/B-Q3), d with a cap value
     #   and some member alive (invest) or retirable (divest) in d; a max row is left out where
     #   cumulative_max_capacity is inf (no limit in that period)
@@ -802,7 +818,7 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
         lhs: dict = {}
         for key, var, divest, axis in (("invest_p", b.v_invest_p, b.v_divest_p, "p"),
                                         ("invest_n", b.v_invest_n, b.v_divest_n, "n")):
-            unitsize = _unitsize(d, axis)
+            unitsize = _group_unitsize(d, axis)
             if var is None or unitsize is None:
                 continue
             terms = (_on_var_axis(group_entity, axis, var).filter(in_groups)
@@ -839,7 +855,7 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
             continue
         rhs: dict = {"cap": cap}
         if b.cap.existing_mw_e is not None:
-            group_existing = (b.cap.existing_mw_e.frame
+            group_existing = (group_scaled(b.cap.existing_mw_e.frame, d, "e")
                               .join(group_entity, on="e", how="inner")
                               # Fixed summation order over the members.
                               .sort("g", "d", "e")

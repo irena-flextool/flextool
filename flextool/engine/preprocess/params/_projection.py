@@ -1384,6 +1384,25 @@ def storage_unit_conversion(source: "InputSource") -> pl.DataFrame:
               .collect())
 
 
+def storage_group_scale(source: "InputSource") -> pl.DataFrame:
+    """``[n, value]``: 1 / ``unit_conversion`` of the state node of each ``round_trip`` storage with a conversion other
+    than 1 (its internal connection is a connection): the state node is in its node's unit and a group's investment,
+    retirement and cumulative limits count the storage in its own (D60; ``model/_common.group_scale``).  A
+    ``separate`` storage's state node is in its own unit already."""
+    empty = _empty({"n": pl.Utf8, "value": pl.Float64})
+    conversion = storage_unit_conversion(source).filter(pl.col("value") != 1.0)
+    connections = _try_entities(source, "connection")
+    if conversion.height == 0 or connections is None:
+        return empty
+    names = connections.select(pl.col("name").cast(pl.Utf8))["name"]
+    round_trip = (storage_internal_entity(source).filter(pl.col("e").is_in(names.implode()))
+                  .select("storage").unique())
+    out = (storage_state_node(source).join(round_trip, on="storage", how="semi")
+           .join(conversion, on="storage", how="inner")
+           .select("n", value=1.0 / pl.col("value")).sort("n"))
+    return out if out.height > 0 else empty
+
+
 def storage_internal_entity(source: "InputSource") -> pl.DataFrame:
     """The internal entities of the built-in storages (the storage view's ``storage__internal_entity``), which the
     outputs hide from the node, unit and connection tables.  Schema: ``[storage, e]``."""
@@ -2127,6 +2146,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "storage_state_node": storage_state_node,
     "storage_internal_entity": storage_internal_entity,
     "storage_unit_conversion": storage_unit_conversion,
+    "storage_group_scale": storage_group_scale,
     "storage_tie": storage_tie,
     "storage_combined_limit": storage_combined_limit,
     "storage_exclusive": storage_exclusive,
@@ -2225,7 +2245,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 # Set projections whose empty result means "no member" (field set to None), not "keep the seed".
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # Complete reads of the storage view's classes (outputs only): no row means no storage.
-    "storage_state_node", "storage_internal_entity", "storage_unit_conversion", "storage_tie", "storage_combined_limit", "storage_exclusive",
+    "storage_state_node", "storage_internal_entity", "storage_unit_conversion", "storage_group_scale", "storage_tie", "storage_combined_limit", "storage_exclusive",
     "connection_cost_sink", "group_follow_node",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",

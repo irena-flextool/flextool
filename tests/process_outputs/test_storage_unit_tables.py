@@ -19,11 +19,13 @@ results are divided back by c:
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from flextool.lean_parquet import read_lean_parquet_column_meta, read_lean_parquet_row_units
 from tests.model.test_round_trip_storage import _base
-from tests.model.test_storage_unit_conversion import C, KG, U1, U1_BASE, U2, _storage
+from tests.model.test_storage_unit_conversion import C, C4, KG, U1, U1_BASE, U2, _storage
 from tests.process_outputs.test_round_trip_tables import _OUT, _RUNS, _outputs, _steps, _table
 
 
@@ -127,3 +129,90 @@ def test_results_database_has_the_storage_unit(tmp_path_factory) -> None:
     with open_database_mapping(_OUT["unit_u1_url"]) as db:
         values = db.find_parameter_values(entity_class_name="storage", parameter_definition_name="unit_of_measure")
         assert [(v["entity_byname"], v["parsed_value"]) for v in values] == [(("S",), "kg")]
+
+
+# ── Every divided-back result (D60): a round_trip storage in kg against its twin in MWh ─────────────────────────
+#
+# tests/model/test_storage_unit_conversion.py's twin (R3's load; c = 0.25 MWh/kg; amounts x c and prices / c by hand),
+# with the investment limit binding (100 kg = 25 MWh of the 44.4 MWh the load would take) so that the investment
+# dual is not 0, and a spilled inflow (0.4 kg/h = 0.1 MW on the down slack).  The retirement pair: one existing
+# storage of 400 kg = 100 MWh that may retire, paying a fixed cost, needs 44.4 MWh and retires the rest.
+# Each amount of the kg run is the MWh run's / 0.25; the investment dual (per unit of capacity) x 0.25.
+
+def _kg_mwh(cut: dict, kg: dict, mwh: dict):
+    from tests.model.test_storage_unit_conversion import TWIN_KG, TWIN_MWH
+
+    return ({**TWIN_KG, **cut, **kg}, {**TWIN_MWH, **cut, **mwh})
+
+
+INVEST_PAIR = _kg_mwh(dict(invest_cost_flow=None, invest_max_total=None, invest_method="invest_period"),
+                      dict(invest_max_period=100.0, inflow=160.0), dict(invest_max_period=25.0, inflow=40.0))
+RETIRE_PAIR = _kg_mwh(
+    dict(invest_cost_energy=None, invest_cost_flow=None, invest_max_total=None, inflow=None, penalty_down=None,
+         other_operational_cost=None, invest_method="retire_no_limit", number_of_existing_storages=1.0),
+    dict(fixed_cost_energy=0.4), dict(fixed_cost_energy=1.6))
+AMOUNT_TABLES = {"storage_capacity_ed_p": ("existing", "invested", "divested", "total"),
+                 "storage_cohort_capacity_ed_p": ("capacity",), "storage_slack_down_dt_e": None,
+                 "storage_slack_down_d_e": None, "storage_state_dt_e": None, "storage_flow_capacity_ed_p": None,
+                 "storage_retirement_ed_p": None}
+
+
+def _pair(tmp_path_factory, name: str, pair):
+    from tests.model.test_round_trip_storage import R3_BASE
+
+    return [_outputs(tmp_path_factory, f"{name}_{unit}", _base(**R3_BASE), _storage("round_trip", **storage))
+            for unit, storage in zip(("kg", "mwh"), pair)]
+
+
+def _numbers(folder, table: str, columns):
+    path = folder / f"{table}.parquet"
+    if not path.exists():
+        return None
+    frame = _table(folder, table)
+    frame = frame[list(columns)] if columns else frame
+    return frame.astype(float).fillna(0.0)
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize("name, pair, nonzero", [
+    ("div_invest", INVEST_PAIR, {"storage_capacity_ed_p": "invested", "storage_slack_down_dt_e": None,
+                                 "storage_cohort_capacity_ed_p": "capacity"}),
+    ("div_retire", RETIRE_PAIR, {"storage_capacity_ed_p": "divested", "storage_retirement_ed_p": None}),
+])
+def test_results_divided_back_to_the_storage_unit(tmp_path_factory, name, pair, nonzero) -> None:
+    kg, mwh = _pair(tmp_path_factory, name, pair)
+    for table, columns in AMOUNT_TABLES.items():
+        a, b = _numbers(kg, table, columns), _numbers(mwh, table, columns)
+        assert (a is None) == (b is None), table
+        if a is None:
+            continue
+        assert a.shape == b.shape, table
+        assert a.to_numpy() == pytest.approx(b.to_numpy() / C4, abs=1e-6), table
+        if table in nonzero:
+            col = nonzero[table]
+            assert abs((a[col] if col else a).to_numpy()).max() > 1.0, table
+    for table in nonzero:
+        assert (kg / f"{table}.parquet").exists(), table
+
+
+def test_investment_dual_per_storage_unit(monkeypatch) -> None:
+    """The investment dual of a round_trip storage's state node (per MWh of the node's unit) is reported per kg:
+    times c = 0.25 (2 CUR per MWh of capacity is 0.5 CUR per kg); a separate storage's state is in kg already."""
+    import pandas as pd
+
+    from flextool.process_outputs import out_ancillary
+
+    period = pd.Index(["p2020"], name="period")
+    monkeypatch.setattr(out_ancillary, "_synthesize_invest_dual", lambda v, par, s: pd.DataFrame(
+        {"R|state": [2.0], "P|state": [2.0]}, index=period).rename_axis("entity", axis=1))
+    s = SimpleNamespace(
+        process_unit=["P|charge", "P|discharge"], process_connection=["R|flow"], node_state=["R|state", "P|state"],
+        storage_state_node=pd.MultiIndex.from_tuples([("R", "R|state"), ("P", "P|state")], names=["storage", "node"]),
+        storage_flow=pd.MultiIndex.from_tuples([("R", "R|flow"), ("P", "P|charge"), ("P", "P|discharge")],
+                                               names=["storage", "process"]),
+        process_sink=pd.MultiIndex.from_tuples([("R|flow", "R|state"), ("P|charge", "P|state"), ("P|discharge", "e")]),
+        storage_conversion={"R": C4, "P": C4})
+    tables = dict((name, frame) for frame, name in out_ancillary.investment_duals(None, s, None, None, False))
+    duals = tables["dual_invest_effective_storage_d_e"]
+    assert float(duals["R"].iloc[0]) == pytest.approx(2.0 * C4)
+    assert float(duals["P"].iloc[0]) == pytest.approx(2.0)
