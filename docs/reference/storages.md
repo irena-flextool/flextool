@@ -309,7 +309,8 @@ What converts (in every scenario where the storage is active):
 - *separate*: a charging unit Y → X and / or a discharging unit X → Y, each with one input, one output and a
   constant efficiency. With one unit, the storage is *charge_only* or *discharge_only*.
 - Nothing else uses X or the connection or units: no other unit or connection, no commodity, no flow group, no
-  reserve at X. Y is a balance node and not itself the node of a storage.
+  reserve at X. Y is a balance node, and no other storage on X or Y is active in a scenario where this one is
+  (a chain of storages is not converted).
 - The storage, node X and the connection or units are active in the same scenarios, and Y wherever the storage is.
 
 Node X and the connection or units are removed. The storage moves to Y with the values below, written in the same

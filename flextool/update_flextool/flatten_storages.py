@@ -315,12 +315,10 @@ class _Plan:
         y = self.y
         if y == x:
             self.refuse(f"its connection or unit links node {x} to itself")
-        others = sorted(b[0] for b in d.ents("storage__node") if b[1] == y)
-        if others:
-            self.refuse(f"node {y} is the node of storage {', '.join(others)} (a chain of storages is not converted)")
-        shared = sorted(b[0] for b in d.ents("storage__node") if b[1] == x and b[0] != s)
-        if shared:
-            self.refuse(f"node {x} is also the node of storage {', '.join(shared)}")
+        # The other storages on Y or X block the conversion only in the scenarios where they are active with S
+        # (checked per scenario in :meth:`per_scenario`).
+        self.neighbours = {node: sorted(b[0] for b in d.ents("storage__node") if b[1] == node and b[0] != s)
+                           for node in (y, x)}
         self.parts = ({"connection": self.c} if self.method == ROUND_TRIP else
                       {role: u for role, u in (("charging unit", self.u_c), ("discharging unit", self.u_d)) if u})
         self.part_entities = ([("connection", (self.c,))] if self.method == ROUND_TRIP
@@ -719,6 +717,11 @@ class _Plan:
             self.active_in.append(scen)
             if not a_y:
                 note(f"node {y} is inactive where the storage is active", scen)
+            for node, others in self.neighbours.items():
+                for other in others:
+                    if d.active("storage", (other,), alts):
+                        note(f"node {node} is also the node of storage {other}"
+                             + (" (a chain of storages is not converted)" if node == y else ""), scen)
             if d.resolve("node", (y,), "node_type", alts) != "balance":
                 note(f"node {y} is not a balance node (a storage needs one)", scen)
             st_method = _flow_invest_method(d.resolve("storage", (s,), "invest_method", alts))

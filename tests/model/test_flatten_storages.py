@@ -32,9 +32,11 @@ SP_NAMES = {"bat|charge": "chg", "bat|discharge": "dis", "bat|state": "bat"}
 # ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _make(tmp_path_factory, name: str, base, part, *, alts: tuple = (), activity: tuple = ()) -> tuple[Path, list]:
+def _make(tmp_path_factory, name: str, base, part, *, alts: tuple = (), activity: tuple = (),
+          entities: tuple = ()) -> tuple[Path, list]:
     """The database of tests.json + alternative *name* (*base* + *part*) and each further ``(alternative, values)``
-    of *alts*, stacked on it; ``activity``: extra ``entity_alternatives`` rows.  Returns ``(path, scenarios)``."""
+    of *alts*, stacked on it; ``activity``: extra ``entity_alternatives`` rows; ``entities``: extra entities (no
+    activity of their own).  Returns ``(path, scenarios)``."""
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
 
@@ -46,6 +48,7 @@ def _make(tmp_path_factory, name: str, base, part, *, alts: tuple = (), activity
         scenarios.append(add_override_alternative(data, alt, values, list(chain)))
         chain.append(alt)
     data["entity_alternatives"] += [list(row) for row in activity]
+    data["entities"] += [list(row) for row in entities]
     work = tmp_path_factory.mktemp(f"{name}_db")
     (work / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
     url = json_to_db(work / f"{name}.json", work / f"{name}.sqlite")
@@ -370,3 +373,30 @@ def test_values_the_old_model_ignores_or_defaults(tmp_path_factory, case) -> Non
     assert not written & unwanted
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
     _assert_same_model(old, new, SP_NAMES if case == "units_without_efficiency" else RT_NAMES)
+
+
+# A built-in storage B2 on elec, active only in the stacked alternative <name>_b2.  Where bat is active in that
+# scenario too, B2 and the converted bat would share elec only there; where bat is off in it, nothing blocks.
+B2_ENTITIES = (["storage", "B2", None], ["storage__node", ["B2", "elec"], None])
+
+
+def _b2_values() -> list:
+    return [["storage", "B2", k, b64_auto(v)] for k, v in (("storage_method", "round_trip"),
+                                                           ("unit_size_energy", 10.0), ("unit_size_flow", 1.0))]
+
+
+@pytest.mark.parametrize("bat_in_b2_scenario", [False, True])
+def test_another_storage_on_the_node_blocks_only_where_both_are_active(tmp_path_factory, bat_in_b2_scenario) -> None:
+    name = f"x_b2_{bat_in_b2_scenario}"
+    off = () if bat_in_b2_scenario else tuple([cls, [ent], f"{name}_b2", False]
+                                             for cls, ent in (("storage", "bat"), ("node", "bat"),
+                                                              ("connection", "link")))
+    path, scenarios = _make(tmp_path_factory, name, _base(**R1_BASE), _rt_twin(),
+                            alts=((f"{name}_b2", _b2_values()),), entities=B2_ENTITIES,
+                            activity=(["storage", ["B2"], f"{name}_b2", True], *off))
+    _out, result = _flatten(path)
+    if bat_in_b2_scenario:
+        assert not result.converted
+        assert f"{name}_b2_test" in " ".join(result.refused["bat"]) and "B2" in " ".join(result.refused["bat"])
+    else:
+        assert list(result.converted) == ["bat"], result.report_text()
