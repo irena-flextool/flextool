@@ -101,6 +101,25 @@ def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
     return pd.Index([names.get(str(n), n) for n in index], name="storage", dtype=object)
 
 
+def processes_by_storage(frame: pd.DataFrame, s, level: str = "process") -> pd.DataFrame:
+    """*frame* with the internal processes of its column *level* (a built-in storage's connection or units) re-keyed
+    to their storage, the columns that then repeat summed (a ``separate`` storage's two units); the level keeps its
+    name, so the storage is one provider among the units and connections (the process reserve tables, D59).
+    *frame* itself when it has no internal process."""
+    names = {p: storage for storage, p in storage_flows(s)}
+    if frame is None or frame.empty or not names or level not in frame.columns.names:
+        return frame
+    position = frame.columns.names.index(level)
+    labels = frame.columns.get_level_values(position)
+    if not any(str(x) in names for x in labels):
+        return frame
+    out = frame.copy()
+    out.columns = pd.MultiIndex.from_tuples(
+        [tuple(names.get(str(x), x) if i == position else x for i, x in enumerate(c)) for c in frame.columns],
+        names=frame.columns.names)
+    return out.T.groupby(level=list(range(out.columns.nlevels)), sort=False).sum(min_count=1).T
+
+
 def storage_state(par, s, v, r, debug):
     """The stored energy of each storage at each step (MWh): its state node's ``v_state`` × unit size."""
     state = v.state.mul(par.entity_unitsize[s.node_state], level="node")

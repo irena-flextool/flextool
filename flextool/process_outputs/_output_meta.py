@@ -1007,17 +1007,18 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "reserve_prices_dt_ppg": "Price of each reserve, direction and group in each time step: the cost of one more "
                              "MW of every requirement of the group held for the step.",
     # Reserves
-    "process_reserve_upDown_node_dt_eppe": "Reserve held by each unit or connection for each reserve, direction "
-                                           "and node in each time step.",
-    "process_reserve_average_d_eppe": "Reserve held by each unit or connection for each reserve, direction and "
-                                      "node, the time-step-weighted average MW over the period's realized steps.",
+    "process_reserve_upDown_node_dt_eppe": "Reserve held by each unit, connection or built-in storage for each "
+                                           "reserve, direction and node in each time step.",
+    "process_reserve_average_d_eppe": "Reserve held by each unit, connection or built-in storage for each reserve, "
+                                      "direction and node, the time-step-weighted average MW over the period's "
+                                      "realized steps.",
     "nodeGroup_reserve_dt_eegp": "Reserve requirement of each reserve, direction and group in each time step: the "
                                  "need of the binding requirement row and the reserve it counts (for an n-1 row "
                                  "without the failing process's own reserve, so requirement − counted is the "
                                  "shortfall), the need of each method, the reserve provided and the shortfall.",
     "nodeGroup_reserve_d_eegp": "Reserve requirement, provision and shortfall of each reserve, direction and group "
                                 "in each period: time-step-weighted averages and step maxima.",
-    "nodeGroup_reserve_provider_dt_eegee": "Counted reserve (× reliability) of each unit or connection at each "
+    "nodeGroup_reserve_provider_dt_eegee": "Counted reserve (× reliability) of each unit, connection or storage at each "
                                            "node for each reserve, direction and group in each time step, summing "
                                            "to the group's provided reserve.",
     # Inertia

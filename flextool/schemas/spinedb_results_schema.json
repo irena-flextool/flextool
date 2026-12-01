@@ -101,6 +101,18 @@
       true
     ],
     [
+      "storage__reserve__upDown__node",
+      [
+        "storage",
+        "reserve",
+        "upDown",
+        "node"
+      ],
+      null,
+      null,
+      true
+    ],
+    [
       "unit__reserve__upDown__node",
       [
         "unit",
@@ -728,6 +740,22 @@
       null,
       null,
       "energy that the start-ups of the unit take from the node (startup_input_method) in each time step.",
+      null
+    ],
+    [
+      "storage__reserve__upDown__node",
+      "reservation_average",
+      null,
+      null,
+      "how much upward or downward reserve a built-in storage was providing to a particular node in average during the period (a separate storage's charging and discharging machines together).",
+      null
+    ],
+    [
+      "storage__reserve__upDown__node",
+      "reservation_t",
+      null,
+      null,
+      "how much upward or downward reserve a built-in storage was providing to a particular node in given timestep (a separate storage's charging and discharging machines together).",
       null
     ],
     [

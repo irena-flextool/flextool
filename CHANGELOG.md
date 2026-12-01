@@ -136,7 +136,9 @@ the migration, are below), except where a connection profile meets unit profiles
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance
   (`node__dt`) shows it as *From storages* / *To storages*, a node group's dispatch as *from_storage* /
   *to_storage* under the storage's name; `results.sqlite` has the storage parameters `flow_t`, `flow_capacity`,
-  `slack_up_t` and `slack_down_t`. A *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
+  `slack_up_t` and `slack_down_t`. Its reserve is under its name in the process reserve tables (a *separate*
+  storage's two machines summed) and in `results.sqlite` as `storage__reserve__upDown__node`. A
+  *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
   cost uses one signed flow variable internally (a smaller model, the same results).
 
 - **Profiles and user constraints on a built-in storage's charge and discharge.** `storage__profile` gets

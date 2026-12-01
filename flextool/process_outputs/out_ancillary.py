@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flextool.process_outputs.out_storage import by_storage, to_storage_unit
+from flextool.process_outputs.out_storage import by_storage, processes_by_storage, to_storage_unit
 
 
 def connection(par, s, v, r, debug):
@@ -65,11 +65,11 @@ def reserves(par, s, v, r, debug):
     """Process reserves for timesteps and periods"""
     results = []
 
-    # Timestep-level reserves
-    results.append((r.reserves_dt, 'process_reserve_upDown_node_dt_eppe'))
+    # Timestep-level reserves; a built-in storage's under its name (its internal connection or units summed).
+    results.append((processes_by_storage(r.reserves_dt, s), 'process_reserve_upDown_node_dt_eppe'))
 
     # Period-level reserves (average)
-    results.append((r.reserves_d, 'process_reserve_average_d_eppe'))
+    results.append((processes_by_storage(r.reserves_d, s), 'process_reserve_average_d_eppe'))
 
     # Reserve price results
     results.append((v.dual_reserve_balance, 'reserve_prices_dt_ppg'))
@@ -639,8 +639,8 @@ def reserve_requirement(par, s, v, r, debug):
 
     provider = getattr(v, "reserve_group_provider", None)
     if provider is not None and provider.height > 0:
-        results.append((_reserve_wide(provider, [*_RESERVE_GROUP, "process", "node"], ["value"], dt_index),
-                        'nodeGroup_reserve_provider_dt_eegee'))
+        wide = _reserve_wide(provider, [*_RESERVE_GROUP, "process", "node"], ["value"], dt_index)
+        results.append((processes_by_storage(wide, s), 'nodeGroup_reserve_provider_dt_eegee'))
     return results
 
 

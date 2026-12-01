@@ -98,6 +98,11 @@ discharge efficiency) and the room for its downward reserve. For a *round_trip* 
 also counts as discharged energy there (as for any connection); for *separate* only the discharging machine draws
 on the stored energy.
 
+In the results, a storage's reserve is under the storage's name in the process reserve tables
+(`process__reserve__upDown__node__dt`, `process__reserve__upDown__node__d_average` and the group providers in
+`reserve__group__provider__dt`; a *separate* storage's two machines summed), and in `results.sqlite` as
+`storage__reserve__upDown__node` (`reservation_t`, `reservation_average`).
+
 ## Reserve transfer by connections
 
 For `reserve__upDown__connection__node` entities:

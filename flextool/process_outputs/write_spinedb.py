@@ -51,6 +51,7 @@ from spinedb_api.parameter_value import Map
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
 from flextool.process_outputs.solve_order import period_solve_labels
+from flextool.process_outputs.out_storage import storage_flows
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -332,7 +333,7 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                       entity_dims=3, has_time=True, category="header"),
     "nodeGroup_reserve_d_eegp": dict(ec="group__reserve__upDown", param="requirement",
                                      entity_dims=3, has_time=False, category="header"),
-    # --- unit/connection__reserve__upDown__node --------------------------
+    # --- unit/connection/storage__reserve__upDown__node (the class from the process; reserve_split) ---
     "process_reserve_upDown_node_dt_eppe": dict(
         ec="unit__reserve__upDown__node", param="reservation_t",
         entity_dims=4, has_time=True, category=None, reserve_split=True),
@@ -858,6 +859,7 @@ def _member_class_map(s):
         "unit__reserve__upDown__node": ("unit", "reserve", "upDown", "node"),
         "connection__reserve__upDown__node":
             ("connection", "reserve", "upDown", "node"),
+        "storage__reserve__upDown__node": ("storage", "reserve", "upDown", "node"),
     }
 
 
@@ -987,6 +989,7 @@ def _iter_columns(df, spec, s):
 
     units = set(getattr(s, "process_unit", []))
     connections = set(getattr(s, "process_connection", []))
+    storages = set(storage_flows(s).get_level_values("storage")) if reserve_split else set()
 
     # Fixed-entity (cost) frames: every column is a category.
     if entity_dims == 0:
@@ -1030,8 +1033,11 @@ def _iter_columns(df, spec, s):
             if process in connections:
                 yield byname, None, df[col], "connection__reserve__upDown__node"
                 continue
-            logger.debug("spinedb: reserve process '%s' neither unit nor "
-                         "connection — skipped", process)
+            if process in storages:  # a built-in storage, its parts summed under its name (out_storage)
+                yield byname, None, df[col], "storage__reserve__upDown__node"
+                continue
+            logger.debug("spinedb: reserve process '%s' neither unit, "
+                         "connection nor storage — skipped", process)
             continue
 
         if entity_filter == "unit" and col_t[0] not in units:
