@@ -6,7 +6,6 @@ scenario.  The connection and group ``transfer_method`` value ``exact`` becomes 
 from __future__ import annotations
 
 import json
-import math
 
 from spinedb_api import Map, from_database, to_database
 
@@ -19,6 +18,10 @@ from flextool.update_flextool.db_migration.common import (
     _ensure_parameter_group,
     _pdef_or_none,
     _remove_items_bounded,
+    _same,
+    _times,
+    _values,
+    _count_of,
 )
 from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
 from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO, _scenario_alternatives, _v77_winner
@@ -349,26 +352,6 @@ def _v85_definitions(db) -> None:
 
 # --- sizes ------------------------------------------------------------------------------------------------------
 
-def _values(v) -> list[float]:
-    return [float(x) for x in v.values] if isinstance(v, Map) else [float(v)]
-
-
-def _times(n, u: float):
-    """``n × u``: the engine's existing capacity of a count ``n`` (a scalar or a period Map) and a unit size."""
-    if isinstance(n, Map):
-        return Map(list(n.indexes), [float(x) * u for x in n.values], index_name=n.index_name)
-    return float(n) * u
-
-
-def _count_of(e: float, u: float) -> float:
-    """A float ``n`` with ``n × u == e`` exactly (``e / u`` or a neighbour of it); ``e / u`` when there is none."""
-    n = e / u
-    for cand in (n, math.nextafter(n, math.inf), math.nextafter(n, -math.inf)):
-        if cand * u == e:
-            return cand
-    return n
-
-
 def _capacity_form(e) -> tuple[float, object]:
     """``(unit size, count)`` of an ``existing`` read as a capacity: the unit size is its largest value (the
     fallback when that is 0), the count each value's share of it."""
@@ -378,13 +361,6 @@ def _capacity_form(e) -> tuple[float, object]:
     if isinstance(e, Map):
         return u, Map(list(e.indexes), [_count_of(float(x), u) for x in e.values], index_name=e.index_name)
     return u, _count_of(float(e), u)
-
-
-def _same(a, b) -> bool:
-    if isinstance(a, Map) or isinstance(b, Map):
-        return (isinstance(a, Map) and isinstance(b, Map) and list(map(str, a.indexes)) == list(map(str, b.indexes))
-                and [float(x) for x in a.values] == [float(x) for x in b.values])
-    return a == b
 
 
 def _old_size(scenario, vu: dict, ex: dict):

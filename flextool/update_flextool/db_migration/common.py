@@ -1,8 +1,9 @@
 """The helpers the migration steps share: commits, bounded removals, definitions, value lists, texts."""
 import json
 import logging
+import math
 
-from spinedb_api import from_database, import_data, SpineDBAPIError, to_database
+from spinedb_api import Map, from_database, import_data, SpineDBAPIError, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -596,3 +597,35 @@ def _replace_superseded_pairs(db, superseded: dict[tuple[str, str], tuple[str | 
         else:
             db.update_parameter_definition(id=pdef["id"], default_value=fields["default_value"],
                                            default_type=fields["default_type"], description=fields["description"])
+
+
+# --- unit sizes and counts (v85, the storage flattening tool) -----------------------------------------------------
+
+def _values(v) -> list[float]:
+    return [float(x) for x in v.values] if isinstance(v, Map) else [float(v)]
+
+
+def _times(n, u: float):
+    """``n × u``: the engine's existing capacity of a count ``n`` (a scalar or a period Map) and a unit size."""
+    if isinstance(n, Map):
+        return Map(list(n.indexes), [float(x) * u for x in n.values], index_name=n.index_name)
+    return float(n) * u
+
+
+def _count_of(e: float, u: float) -> float:
+    """A float ``n`` with ``n × u == e`` exactly (``e / u`` or a neighbour of it); ``e / u`` when there is none."""
+    n = e / u
+    for cand in (n, math.nextafter(n, math.inf), math.nextafter(n, -math.inf)):
+        if cand * u == e:
+            return cand
+    return n
+
+
+def _same(a, b) -> bool:
+    """Equal parsed values: Maps by their indexes and (nested) values, numbers as floats."""
+    if isinstance(a, Map) or isinstance(b, Map):
+        return (isinstance(a, Map) and isinstance(b, Map) and list(map(str, a.indexes)) == list(map(str, b.indexes))
+                and all(_same(x, y) for x, y in zip(a.values, b.values)))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        return float(a) == float(b)
+    return a == b
