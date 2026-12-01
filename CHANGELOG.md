@@ -165,6 +165,11 @@ the migration, are below), except where a connection profile meets unit profiles
   says to update FlexTool (once per database in a session). Before, the newer database was listed silently and
   only its run failed. The database is left as it is and the other sources load as before.
 
+### Fixes
+
+- **The results of a run of one time step with a storage are written.** Writing them stopped with
+  `'numpy.float64' object has no attribute 'reindex'` in the storage state change (also in 4.7).
+
 ## Unreleased
 
 ### Fixes

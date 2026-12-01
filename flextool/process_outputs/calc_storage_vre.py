@@ -81,10 +81,10 @@ def node_state_change_dt(s, v, unitsize, start=None) -> pd.DataFrame:
         # shape as ``mask`` — otherwise pandas raises
         # "Array conditional must be same shape as self" on rolling /
         # nested-multi-invest scenarios.
-        v_current = pd.Series(v.state[n].squeeze().reindex(current_idx).values, index=current_idx)
-        v_prev_period = pd.Series(v.state[n].squeeze().reindex(prev_period_idx).values, index=current_idx)
-        v_prev_timeblock = pd.Series(v.state[n].squeeze().reindex(prev_timeset_idx).values, index=current_idx)
-        v_forward = pd.Series(v.state[n].squeeze().reindex(prev_forward_only_idx).values, index=current_idx)
+        v_current = pd.Series(v.state[n].reindex(current_idx).values, index=current_idx)
+        v_prev_period = pd.Series(v.state[n].reindex(prev_period_idx).values, index=current_idx)
+        v_prev_timeblock = pd.Series(v.state[n].reindex(prev_timeset_idx).values, index=current_idx)
+        v_forward = pd.Series(v.state[n].reindex(prev_forward_only_idx).values, index=current_idx)
         v_start = None
         if start is not None and n in start.columns:
             v_start = pd.Series(start[n].reindex(current_idx).to_numpy(dtype=float) / unitsize[n], index=current_idx)
@@ -106,7 +106,7 @@ def node_state_change_dt(s, v, unitsize, start=None) -> pd.DataFrame:
             v_within_solve = v_forward
             if ws_prev_idx is not None:
                 v_within_solve = v_forward.copy()
-                v_within_solve[ws_relinked] = v.state[n].squeeze().reindex(ws_prev_idx).to_numpy()
+                v_within_solve[ws_relinked] = v.state[n].reindex(ws_prev_idx).to_numpy()
             if v_start is not None:
                 v_within_solve = v_within_solve.fillna(v_start)
             state_change += (v_current - v_within_solve) * unitsize[n]

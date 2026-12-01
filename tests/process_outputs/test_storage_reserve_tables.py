@@ -2,8 +2,7 @@
 storage's name (a ``separate`` storage's two units summed) and in ``results.sqlite`` (``storage__reserve__upDown__node``).
 
 Model: ``tests/model/test_storage_reserves.py``'s R1 (elec -50 met by cheap; S half full; reservation 30 for separate,
-20 for round_trip; max_share 1), over two steps (the outputs of a one-step run with a storage fail in
-``calc_storage_vre``, a separate problem).  In the first step, separate: the discharging unit holds 15 and the charging
+20 for round_trip; max_share 1), over two steps.  In the first step, separate: the discharging unit holds 15 and the charging
 unit 15 (its whole draw), so S holds 30.  Round_trip: its connection holds 20.  Reliability 1, so the counted reserve is
 the same.  The period average is the steps' mean (1-h steps of equal weight).
 """

@@ -180,3 +180,16 @@ def test_signed_flow_storage_tables(tmp_path_factory) -> None:
     group_flows = _table(folder, "nodeGroup_flows_dt_gpe")
     assert _steps(group_flows[("g", "from_storage", "S")]) == pytest.approx([0.0, 22.5], abs=1e-6)
     assert _steps(group_flows[("g", "to_storage", "S")]) == pytest.approx([-22.5, 0.0], abs=1e-6)
+
+
+@pytest.mark.solver
+def test_one_step_run(tmp_path_factory) -> None:
+    """A run of one step writes the storage results (the state of a one-step solve is one row): S starts at 50 MWh
+    and covers elec's 10 MWh (cheaper than ``cheap`` at 10 CUR/MWh), drawing 10 / 0.9 = 11.111 from its state, which
+    ends at 50 − 11.111 = 38.889 MWh."""
+    folder = _outputs(tmp_path_factory, "rt_one_step", _base(steps=1, inflow=[-10.0], cheap_avail=[1.0], peak=False),
+                      _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5))
+    assert float(_table(folder, "storage_state_dt_e")["S"].iloc[0]) == pytest.approx(350.0 / 9.0, abs=1e-6)
+    flows = _table(folder, "storage_flow_dt_ep")
+    assert float(flows[("S", "discharge")].iloc[0]) == pytest.approx(10.0, abs=1e-6)
+    assert float(flows[("S", "discharge_loss")].iloc[0]) == pytest.approx(10.0 / 9.0, abs=1e-6)
