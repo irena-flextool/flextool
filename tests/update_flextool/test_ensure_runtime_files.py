@@ -236,3 +236,26 @@ def test_seeded_file_is_writable_when_the_template_is_read_only(workspace, monke
     seeded = workspace / "solver_config" / "gurobi.opt"
     assert seeded.read_bytes() == _template_bytes("gurobi")
     assert seeded.stat().st_mode & stat.S_IWUSR
+
+
+def test_template_workbook_older_than_its_sqlite_is_rebuilt(workspace):
+    """A project folder from an earlier FlexTool: materialize rebuilds ``templates/examples.sqlite`` (an older data
+    version), so the workbook made from it must follow; a workbook newer than its sqlite is left alone."""
+    import os
+    import zipfile
+
+    ensure_runtime_files()
+    xlsx = workspace / "templates" / "example_input_template.xlsx"
+    sqlite = workspace / "templates" / "examples.sqlite"
+    xlsx.write_bytes(b"a workbook of an earlier FlexTool")
+    older = sqlite.stat().st_mtime - 100
+    os.utime(xlsx, (older, older))
+
+    ensure_runtime_files()
+    with zipfile.ZipFile(xlsx) as book:
+        assert "storage_c" in book.read("xl/workbook.xml").decode("utf-8")
+
+    newer = sqlite.stat().st_mtime + 100
+    os.utime(xlsx, (newer, newer))
+    ensure_runtime_files()
+    assert xlsx.stat().st_mtime == newer

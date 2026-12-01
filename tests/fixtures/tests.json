@@ -1731,6 +1731,32 @@
         "west"
       ],
       null
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      null
+    ],
+    [
+      "storage__node",
+      [
+        "battery_built_in",
+        "west"
+      ],
+      null
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      null
+    ],
+    [
+      "storage__node",
+      [
+        "hydrogen_tank",
+        "west"
+      ],
+      null
     ]
   ],
   "entity_alternatives": [
@@ -1957,6 +1983,14 @@
     [
       "storage",
       [
+        "battery_built_in"
+      ],
+      "battery_round_trip",
+      true
+    ],
+    [
+      "storage",
+      [
         "csp_heat"
       ],
       "csp_plant",
@@ -1976,6 +2010,14 @@
         "ev_battery"
       ],
       "ev",
+      true
+    ],
+    [
+      "storage",
+      [
+        "hydrogen_tank"
+      ],
+      "hydrogen_separate",
       true
     ],
     [
@@ -15910,6 +15952,166 @@
         "float"
       ],
       "must_run_system"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "storage_method",
+      [
+        "InJvdW5kX3RyaXAi",
+        "str"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "unit_size_energy",
+      [
+        "NDAwLjA=",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "unit_size_flow",
+      [
+        "MTAwLjA=",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "round_trip_efficiency",
+      [
+        "MC45MDI1",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "number_of_existing_storages",
+      [
+        "MS4w",
+        "float"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "battery_built_in",
+      "storage_binding_method",
+      [
+        "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
+        "str"
+      ],
+      "battery_round_trip"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "storage_method",
+      [
+        "InNlcGFyYXRlIg==",
+        "str"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_of_measure",
+      [
+        "ImtnIg==",
+        "str"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_conversion",
+      [
+        "MC4wMzMz",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_size_energy",
+      [
+        "MzAwMDAwLjA=",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_size_charge",
+      [
+        "MzAwMC4w",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "unit_size_discharge",
+      [
+        "NTAuMA==",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "charge_efficiency",
+      [
+        "MC43",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "discharge_efficiency",
+      [
+        "MC41",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "number_of_existing_storages",
+      [
+        "MS4w",
+        "float"
+      ],
+      "hydrogen_separate"
+    ],
+    [
+      "storage",
+      "hydrogen_tank",
+      "storage_binding_method",
+      [
+        "ImJpbmRfd2l0aGluX3RpbWVibG9jayI=",
+        "str"
+      ],
+      "hydrogen_separate"
     ]
   ],
   "alternatives": [
@@ -15952,6 +16154,10 @@
     [
       "battery_invest",
       ""
+    ],
+    [
+      "battery_round_trip",
+      "A built-in round_trip battery on west: 400 MWh, 100 MW (measured after the losses), round_trip_efficiency 0.9025."
     ],
     [
       "bind_battery_forward",
@@ -16112,6 +16318,10 @@
     [
       "heat",
       ""
+    ],
+    [
+      "hydrogen_separate",
+      "A built-in separate hydrogen storage on west in kg (unit_conversion 0.0333 MWh/kg): an electrolyser of 3000 kg/h (charge_efficiency 0.7), a 300 000 kg tank and a 50 MW fuel cell (discharge_efficiency 0.5)."
     ],
     [
       "hyphenated",
@@ -16699,6 +16909,16 @@
       "wind_battery_invest_lifetime_renew_inflation_2pct",
       false,
       null
+    ],
+    [
+      "wind_battery_round_trip",
+      false,
+      ""
+    ],
+    [
+      "wind_hydrogen_separate",
+      false,
+      ""
     ],
     [
       "wind_weighted",
@@ -19965,6 +20185,46 @@
     [
       "years_represented_half",
       "half_year",
+      null
+    ],
+    [
+      "wind_battery_round_trip",
+      "init",
+      "west"
+    ],
+    [
+      "wind_battery_round_trip",
+      "west",
+      "wind"
+    ],
+    [
+      "wind_battery_round_trip",
+      "wind",
+      "battery_round_trip"
+    ],
+    [
+      "wind_battery_round_trip",
+      "battery_round_trip",
+      null
+    ],
+    [
+      "wind_hydrogen_separate",
+      "init",
+      "west"
+    ],
+    [
+      "wind_hydrogen_separate",
+      "west",
+      "wind"
+    ],
+    [
+      "wind_hydrogen_separate",
+      "wind",
+      "hydrogen_separate"
+    ],
+    [
+      "wind_hydrogen_separate",
+      "hydrogen_separate",
       null
     ]
   ]

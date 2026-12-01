@@ -481,6 +481,7 @@
  "tests/model/test_invest_chain_regression.py": 6.6,
  "tests/model/test_invest_cost_period_shapes.py": 59.1,
  "tests/model/test_invest_limit_period_shapes.py": 151.8,
+ "tests/model/test_lp_snapshot_storage_fixtures.py": 40.0,
  "tests/model/test_online_without_min_load.py": 389.0,
  "tests/model/test_other_operational_cost_shapes.py": 162.1,
  "tests/model/test_rolling_period_maps.py": 308.6,

@@ -2194,6 +2194,85 @@ def _patch_reduce_online_w2(data: dict) -> dict:
     return _reduce_online(data, "reduce_online_w2", 2.0)
 
 
+# Built-in storages (data version 85) on a small model of their own: tests.json alternative ``init`` (period p2020,
+# solve y2020_2day_dispatch) with the timeset cut to ``steps`` 1-h steps, balance node ``elec`` (penalties 10 000),
+# unit ``cheap`` (1000 MW, 10 CUR/MWh, available where ``cheap_avail`` says) and, unless ``peak`` is off, unit
+# ``peak`` (200 MW, 100 CUR/MWh).  The storage ``S`` (or the battery node ``bat``) starts empty.  The hand-derived
+# values of each are in tests/model/test_lp_snapshot_storage_fixtures.py.
+
+def _storage_base(steps: int, inflow: list[float], cheap_avail: list[float], *, peak: bool = True,
+                  invest: bool = False) -> tuple[list, list]:
+    entities = [("node", "elec"), ("unit", "cheap"), ("unit__outputNode", ["cheap", "elec"])]
+    values = [["timeset", "2day", "timeset_duration", _pmap({"t0001": float(steps)}, "time")],
+              ["node", "elec", "node_type", "balance"],
+              ["node", "elec", "inflow", _tmap(inflow)],
+              ["unit", "cheap", "existing", 1000.0],
+              ["unit", "cheap", "availability", _tmap(cheap_avail)],
+              ["unit__outputNode", ["cheap", "elec"], "other_operational_cost", 10.0]]
+    if peak:
+        entities += [("unit", "peak"), ("unit__outputNode", ["peak", "elec"])]
+        values += [["unit", "peak", "existing", 200.0],
+                   ["unit__outputNode", ["peak", "elec"], "other_operational_cost", 100.0]]
+    if invest:
+        values.append(["solve", "y2020_2day_dispatch", "invest_periods", {"type": "array", "value_type": "str",
+                                                                         "data": ["p2020"]}])
+    return entities, values
+
+
+def _builtin_storage(data: dict, name: str, base: tuple[list, list], **parameters) -> dict:
+    """Storage ``S`` on ``elec`` with *parameters* (its state fixed empty at the start) over *base*."""
+    entities, values = base
+    raw = {"storage_start_end_method": "fix_start", "storage_state_start": 0.0, **parameters}
+    return _overlay(data, name=name, base=["init"],
+                    entities=[*entities, ("storage", "S"), ("storage__node", ["S", "elec"])],
+                    values=[*values, *(["storage", "S", k, v] for k, v in raw.items())])
+
+
+_INVEST_LOAD = dict(steps=8, inflow=[0.0] * 4 + [-10.0] * 4, cheap_avail=[1.0] * 4 + [0.0] * 4, peak=False,
+                    invest=True)
+
+
+def _patch_st_round_trip_invest(data: dict) -> dict:
+    """round_trip invested from nothing with invest costs on the energy and the flow (each part on its own, D48)."""
+    return _builtin_storage(data, "st_round_trip_invest", _storage_base(**_INVEST_LOAD),
+                            storage_method="round_trip", round_trip_efficiency=0.81, unit_size_energy=100.0,
+                            unit_size_flow=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                            invest_cost_energy=1.0, invest_cost_flow=1.0)
+
+
+def _patch_st_separate_invest_tv(data: dict) -> dict:
+    """separate (two internal units) invested per part, with a time-varying discharge efficiency."""
+    return _builtin_storage(data, "st_separate_invest_tv", _storage_base(**_INVEST_LOAD),
+                            storage_method="separate", charge_efficiency=0.8,
+                            discharge_efficiency=_tmap([0.75] * 4 + [0.5, 0.5, 0.625, 0.625]),
+                            unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0,
+                            invest_method="invest_no_limit", lifetime_technical=20.0, invest_cost_energy=1.0,
+                            invest_cost_charge=1.0, invest_cost_discharge=1.0)
+
+
+def _patch_st_separate_kg(data: dict) -> dict:
+    """separate hydrogen tank in kg on the MWh node (unit_conversion 1/30 MWh/kg), existing."""
+    return _builtin_storage(data, "st_separate_kg", _storage_base(2, [0.0, -1.0], [1.0, 0.0]),
+                            storage_method="separate", unit_of_measure="kg", unit_conversion=1.0 / 30.0,
+                            unit_size_energy=10.0, unit_size_charge=1.0, unit_size_discharge=1.0 / 60.0,
+                            number_of_existing_storages=1.0, charge_efficiency=0.7, discharge_efficiency=0.5)
+
+
+def _patch_st_flatten_battery(data: dict) -> dict:
+    """node_is_the_storage battery: node ``bat`` (no slack) and a regular connection ``link`` elec - bat that
+    ``flextool-flatten-storages`` converts into a round_trip storage on elec (``snapshot --flatten``)."""
+    entities, values = _storage_base(2, [0.0, -80.0], [1.0, 0.0])
+    ents, vals = _storage("bat", unit_size_energy=100.0, number_of_existing_storages=1.0,
+                          storage_start_end_method="fix_start", storage_state_start=0.0)
+    return _overlay(data, name="st_flatten_battery", base=["init"],
+                    entities=[*entities, ("node", "bat"), *ents, ("connection", "link"),
+                              ("connection__node__node", ["link", "elec", "bat"])],
+                    values=[*values, ["node", "bat", "node_type", "balance"], ["node", "bat", "penalty_method", "off"],
+                            *vals, ["connection", "link", "efficiency", 0.9],
+                            ["connection", "link", "virtual_unitsize", 22.5], ["connection", "link", "existing", 1.0],
+                            ["connection", "link", "transfer_method", "regular"]])
+
+
 PATCHES: dict[str, Callable[[dict], dict]] = {
     "none": _no_patch,
     "reduce_online_w1": _patch_reduce_online_w1,
@@ -2322,6 +2401,10 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "rk_jump1": _patch_rk_jump1,
     "lp_mapex": _patch_lp_mapex,
     "lp_vu_alt": _patch_lp_vu_alt,
+    "st_round_trip_invest": _patch_st_round_trip_invest,
+    "st_separate_invest_tv": _patch_st_separate_invest_tv,
+    "st_separate_kg": _patch_st_separate_kg,
+    "st_flatten_battery": _patch_st_flatten_battery,
 }
 
 
@@ -2418,6 +2501,8 @@ _PLAIN: tuple[tuple[str, str, str], ...] = (
      "curtailment"),
     ("howto_ramp_and_start_up", _H + "howto_ramp_and_start_up.json",
      "ramp_and_start_up"),
+    ("wind_battery_round_trip", _T, "wind_battery_round_trip"),
+    ("wind_hydrogen_separate", _T, "wind_hydrogen_separate"),
     ("howto_hydro_with_pump", _H + "howto_hydro_reservoir_with_pump.json",
      "hydro_with_pump"),
 )
@@ -2551,6 +2636,10 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("rk_jump1", _F + "stochastics.json"),
     ("lp_mapex", _T),
     ("lp_vu_alt", _T),
+    ("st_round_trip_invest", _T),
+    ("st_separate_invest_tv", _T),
+    ("st_separate_kg", _T),
+    ("st_flatten_battery", _T),
 )
 
 FIXTURES: tuple[Fixture, ...] = (

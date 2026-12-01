@@ -131,7 +131,7 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/process_outputs/write_outputs.py": 1566,
     "flextool/project_package.py": 1647,
     "tools/assistant_eval.py": 3531,
-    "tools/lp_snapshot.py": 3403,
+    "tools/lp_snapshot.py": 3490,
 }
 
 _VALUE_CAST = re.compile(r"""col\(\s*["']value["']\s*\)\s*\.cast\(\s*(pl\.)?(Utf8|String)\b""")

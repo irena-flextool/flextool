@@ -308,7 +308,8 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     """Idempotently materialize the per-installation runtime files that
     FlexTool needs but does not track in git.
 
-    Every step is **create-if-missing**, except that a
+    Every step is **create-if-missing**, except that the XLSX templates are
+    also rebuilt when their template SQLite is newer than them, and that a
     ``solver_config/<solver>.opt`` that is an unedited copy of an earlier
     FlexTool default is replaced by the current one (item 233,
     :func:`_refresh_solver_config`): an existing user-edited file is never
@@ -370,8 +371,9 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     except Exception as exc:
         logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
 
-    # 2. Canonical example DBs, the XLSX templates derived from them, and
-    #    the user-facing example_input.xlsx — all create-if-missing.
+    # 2. Canonical example DBs, the XLSX templates derived from them (also
+    #    rebuilt when older than their SQLite), and the user-facing
+    #    example_input.xlsx (create-if-missing).
     try:
         canonical_databases.materialize(overwrite=False)
         from flextool.export_to_tabular import export_to_excel
@@ -379,7 +381,10 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
             ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
             ("templates/input_data_template.sqlite", "templates/empty_input_template.xlsx"),
         ):
-            if os.path.exists(sqlite_rel) and not os.path.exists(xlsx_rel):
+            # Also when the sqlite is newer: materialize rebuilds a template sqlite left by an earlier FlexTool,
+            # and its workbook must follow (the binaries are generated, never edited by users).
+            if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
+                                               or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel)):
                 export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel)
         if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
             shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
