@@ -21,7 +21,7 @@ from spinedb_api import Map, from_database
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, b64_auto
 from tests.model import test_round_trip_storage as rt
 from tests.model import test_separate_storage as sp
-from tests.model.test_round_trip_storage import ETA, R1_BASE, _base, _flows, _obj
+from tests.model.test_round_trip_storage import ETA, R1_BASE, _base, _flows, _obj, _tmap
 
 pytestmark = pytest.mark.solver
 
@@ -274,13 +274,28 @@ REFUSALS = {
                                   [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], None]],
                                   [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], "max_share",
                                     b64_auto(0.5)]]), "reserve"),
+    # an efficiency above 1 between two nodes in the same unit is a unit conversion: no storage efficiency
+    "efficiency_above_one": (sp._twin(eta_c=21.0, eta_d=1.0 / 60.0, storage_state_start=0.0), "outside (0, 1]"),
+    "storage_life_extension": (_rt_twin(life_extension_years=5.0), "life_extension_years"),
+    # a reserve requirement on a group of bat's (the group's demand counts bat's inflow)
+    "reserve_group": (_with(_rt_twin(), [["group", "g_res", None], ["group__node", ["g_res", "bat"], None],
+                                         ["reserve__upDown__group", ["primary", "up", "g_res"], None]]),
+                      "reserve__upDown__group"),
+    # bat without slack and with an inflow: the built-in storage would get a spill
+    "slack_added": (_rt_twin(node={"inflow": _tmap([10.0, 10.0])}), "penalty_method off"),
+    "node_not_balance": (_rt_twin(), "not a balance node"),
 }
+#: The base of a refusal case when it is not R1's.
+REFUSAL_BASES = {"node_not_balance": (_base(**R1_BASE)[0], [v if v[:3] != ["node", "elec", "node_type"] else
+                                                            ["node", "elec", "node_type",
+                                                             b64("balance_within_period", "str")]
+                                                            for v in _base(**R1_BASE)[1]])}
 
 
 @pytest.mark.parametrize("case", list(REFUSALS))
 def test_a_storage_that_cannot_be_carried_exactly_is_left_alone(tmp_path_factory, case) -> None:
     part, reason = REFUSALS[case]
-    path, _scenarios = _make(tmp_path_factory, f"x_{case}", _base(**R1_BASE), part)
+    path, _scenarios = _make(tmp_path_factory, f"x_{case}", REFUSAL_BASES.get(case, _base(**R1_BASE)), part)
     before = hashlib.sha256(path.read_bytes()).hexdigest()
     out, result = _flatten(path)
     assert not result.converted
@@ -332,3 +347,26 @@ def test_command_line_writes_the_report_and_never_overwrites(tmp_path_factory) -
     out.write_bytes(b"")
     assert main([str(path), "--storages", "bat"]) == 1
     assert out.read_bytes() == b""
+
+
+@pytest.mark.parametrize("case", ["signed_with_cost", "no_inflow", "units_without_efficiency"])
+def test_values_the_old_model_ignores_or_defaults(tmp_path_factory, case) -> None:
+    """A no_losses_no_variable_cost connection's cost is ignored (W-0590): none is written.  An inflow under
+    inflow_method no_inflow is not read: none is written.  A unit without an efficiency has 1, as the storage's
+    missing efficiency."""
+    sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)
+    part = {"signed_with_cost": rt._twin(transfer="no_losses_no_variable_cost",
+                                         connection={"other_operational_cost": 2.0}, **sizes),
+            "no_inflow": rt._twin(node={"inflow": _tmap([10.0, 10.0]), "inflow_method": "no_inflow"}, **sizes),
+            "units_without_efficiency": _drop(_drop(sp._twin(storage_state_start=0.0), "unit", "chg", "efficiency"),
+                                              "unit", "dis", "efficiency")}[case]
+    path, (scenario,) = _make(tmp_path_factory, f"f_{case}", _base(**R1_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    written = {param for param, _alt in _written(out)}
+    unwanted = {"signed_with_cost": {"other_operational_cost", "other_operational_cost_method"},
+                "no_inflow": {"inflow"},
+                "units_without_efficiency": {"charge_efficiency", "discharge_efficiency"}}[case]
+    assert not written & unwanted
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, SP_NAMES if case == "units_without_efficiency" else RT_NAMES)

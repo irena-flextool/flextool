@@ -48,9 +48,9 @@ from flextool.engine.input._storage_view import (
     investment_tie,
     state_node_name,
 )
-from flextool.update_flextool.db_migration.common import _same, _times, _values
-from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO, _scenario_alternatives
-from flextool.update_flextool.db_migration.v85 import V85_UNITSIZE_FALLBACK
+from flextool.update_flextool.db_migration.common import _same, _values
+from flextool.update_flextool.db_migration.v77 import _scenario_alternatives, _v77_winner
+from flextool.update_flextool.db_migration.v85 import _fmt, _is_active, _old_size, _scenarios_text
 
 #: The parameters each class of the old pattern may carry (anything else must equal its class default).  ``None``:
 #: every parameter (the reserve links copy all of theirs).
@@ -88,6 +88,10 @@ OUTPUT_ROLES = frozenset({"print_dispatch", "print_indicators"})
 TRANSFER_TO_METHOD = {"regular": "simultaneous_allowed", "variable_cost_only": "simultaneous_allowed",
                       "no_losses_no_variable_cost": "simultaneous_allowed", "exclusive_mip": "exclusive_mip"}
 SIGNED = "no_losses_no_variable_cost"
+#: The storage efficiencies (a missing one is 1 in the storage view; each must be in (0, 1]).
+EFFICIENCIES = ("round_trip_efficiency", "charge_efficiency", "discharge_efficiency")
+#: The classes that put an entity in a group (their rows are the memberships, not roles of the group).
+MEMBERSHIP_CLASSES = frozenset({"group__node", "group__unit", "group__connection", "group__storage"})
 
 
 class _Refused(Exception):
@@ -112,7 +116,7 @@ class Converted:
     remove_entities: list[tuple] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     dropped_slack: set[str] = field(default_factory=set)
-    added_slack: set[str] = field(default_factory=set)
+    origins: dict[tuple, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -123,18 +127,21 @@ class FlattenResult:
     scenarios: list[str] = field(default_factory=list)
     source: str = ""
     output: str = ""
+    version: int | None = None
     written: bool = False
 
     def report_text(self) -> str:
-        lines = ["flextool-flatten-storages", f"  input:  {self.source}", f"  output: {self.output}"
-                 + ("" if self.written else " (not written)"),
+        lines = ["flextool-flatten-storages", f"  input:  {self.source} (data version {self.version})",
+                 f"  output: {self.output}" + ("" if self.written else " (not written)"),
                  f"  scenarios checked: {', '.join(self.scenarios) or 'none'}", ""]
         for name, c in self.converted.items():
             parts = ", ".join(f"{role} {old}" for role, old in c.parts.items())
             lines.append(f"converted: storage {name}: {c.method} on node {c.node} (from node {c.old_node} and {parts})")
             lines.append("  internal names in logs: " + ", ".join(f"{old} -> {new}" for old, new in c.renames.items()))
-            for (cls, byname, param, alt), value in c.writes.items():
-                lines.append(f"  {cls} {'__'.join(byname)}: {param} = {_fmt(value)} ({alt})")
+            for key, value in c.writes.items():
+                cls, byname, param, alt = key
+                origin = f" <- {c.origins[key]}" if key in c.origins else ""
+                lines.append(f"  {cls} {'__'.join(byname)}: {param} = {_fmt(value)} ({alt}){origin}")
             lines += [f"  note: {n}" for n in c.notes]
         for name, reasons in self.refused.items():
             lines.append(f"not converted: storage {name}")
@@ -144,29 +151,17 @@ class FlattenResult:
         return "\n".join(lines) + "\n"
 
     def report_json(self) -> dict:
-        return {"source": self.source, "output": self.output, "written": self.written, "scenarios": self.scenarios,
+        return {"source": self.source, "output": self.output, "version": self.version, "written": self.written,
+                "scenarios": self.scenarios,
                 "converted": {name: {"method": c.method, "node": c.node, "old_node": c.old_node, "parts": c.parts,
                                      "renames": c.renames, "dropped_slack": sorted(c.dropped_slack),
-                                     "added_slack": sorted(c.added_slack), "notes": c.notes}
+                                     "notes": c.notes}
                               for name, c in self.converted.items()},
                 "refused": self.refused}
 
 
-def _fmt(x) -> str:
-    if isinstance(x, Map):
-        return "{" + ", ".join(f"{i}: {_fmt(v)}" for i, v in zip(x.indexes, x.values)) + "}"
-    return f"{x:g}" if isinstance(x, float) else str(x)
-
-
 def _depth(x) -> int:
     return 1 + max((_depth(v) for v in x.values), default=0) if isinstance(x, Map) else 0
-
-
-def _win(alternatives: list[str], table: dict):
-    for alternative in reversed(alternatives):
-        if alternative in table:
-            return alternative
-    return None
 
 
 # --- the data ------------------------------------------------------------------------------------------------------
@@ -206,7 +201,7 @@ class _Data:
         table = dict(self.by_alt(cls, byname, param))
         if writes:
             table.update({alt: v for (c, b, p, alt), v in writes.items() if (c, b, p) == (cls, byname, param)})
-        w = _win(alternatives, table)
+        w = _v77_winner(alternatives, {(None, alt): v for alt, v in table.items()}, None)
         return None if w is None else table[w]
 
     def resolve(self, cls: str, byname: tuple, param: str, alternatives: list[str], writes: dict | None = None):
@@ -214,9 +209,8 @@ class _Data:
         return self.defaults.get((cls, param)) if value is None else value
 
     def active(self, cls: str, byname: tuple, alternatives: list[str]) -> bool:
-        rows = self.activity.get((cls, byname), {})
-        w = _win(alternatives, rows)
-        return rows[w] if w is not None else self.active_default.get(cls, True)
+        rows = {(byname, alt): v for alt, v in self.activity.get((cls, byname), {}).items()}
+        return _is_active(alternatives, self.active_default.get(cls, True), rows, byname)
 
     def non_default(self, cls: str, byname: tuple, param: str) -> bool:
         default = self.defaults.get((cls, param))
@@ -224,23 +218,6 @@ class _Data:
 
 
 # --- the plan of one storage ---------------------------------------------------------------------------------------
-
-def _scen_text(names) -> str:
-    names = sorted(names)
-    if names == [_V77_NO_SCENARIO]:
-        return "the database"
-    return f"scenario{'s' if len(names) > 1 else ''} {', '.join(names)}"
-
-
-def _engine_size(vu, ex):
-    """``(unit size, existing capacity or None)`` of a unit or connection: ``virtual_unitsize`` (above 0), else the
-    largest ``existing`` (above 0), else the fallback; with a ``virtual_unitsize``, ``existing`` is a count."""
-    if isinstance(vu, (int, float)) and vu > 0:
-        return float(vu), (None if ex is None else _times(ex, float(vu)))
-    if ex is not None and max(_values(ex)) != 0.0:
-        return max(_values(ex)), ex
-    return V85_UNITSIZE_FALLBACK, ex
-
 
 def _flow_size(cap, count, unit: float):
     """The built-in flow size F with ``count × F`` = the part's existing capacity *cap*, or a reason."""
@@ -408,7 +385,8 @@ class _Plan:
             for param in d.params_of(cls, b):
                 if allowed is not None and param not in allowed and d.non_default(cls, b, param):
                     self.refuse(f"{cls} {'__'.join(b)} has {param} (not carried by a built-in storage)")
-        checks = [("node", (self.x,), "node_type", {"balance"}), ("node", (self.x,), "inflow_method", {"use_original"})]
+        checks = [("node", (self.x,), "node_type", {"balance"}),
+                  ("node", (self.x,), "inflow_method", {"use_original", "no_inflow"})]
         for cls, b in self.part_entities:
             if cls == "unit":
                 checks.append((cls, b, "conversion_method", {"constant_efficiency"}))
@@ -425,6 +403,9 @@ class _Plan:
             if d.by_alt(cls, b, "life_extension_years"):
                 self.refuse(f"{cls} {b[0]} has life_extension_years (an extension of a built-in storage extends all of "
                             "it together)")
+        if d.by_alt("storage", (self.s,), "life_extension_years"):
+            self.refuse("it has life_extension_years (a built-in storage extends all of its parts together; the old "
+                        "connection or units were not extended)")
         if self.u_c and d.non_default("unit__outputNode", (self.u_c, self.x), "is_non_synchronous"):
             self.refuse(f"unit {self.u_c} has is_non_synchronous on its output into node {self.x}")
         if self.c is not None:
@@ -444,7 +425,18 @@ class _Plan:
     # -- groups, profiles, reserves, coefficients -------------------------------------------------------------------
 
     def roles(self, group: str) -> set[str]:
-        return {p for p in self.d.params_of("group", (group,)) if self.d.non_default("group", (group,), p)}
+        """The roles of *group*: its parameters off their default, and each other class that names it (a reserve
+        requirement ``reserve__upDown__group`` ...)."""
+        d = self.d
+        roles = {p for p in d.params_of("group", (group,)) if d.non_default("group", (group,), p)}
+        for cls, rows in d.entities.items():
+            dims = d.dims.get(cls, ())
+            if cls in MEMBERSHIP_CLASSES or "group" not in dims or len(dims) < 2:
+                continue
+            at = [i for i, dim in enumerate(dims) if dim == "group"]
+            if any(b[i] == group for b in rows for i in at):
+                roles.add(cls)
+        return roles
 
     def groups(self, conv: Converted) -> None:
         d, x, y, s = self.d, self.x, self.y, self.s
@@ -503,6 +495,7 @@ class _Plan:
             src = d.by_alt(cls, b, "profile_method")
             for alt, v in src.items():
                 conv.writes[("storage__profile", (s, profile), "profile_method", alt)] = v
+                conv.origins[("storage__profile", (s, profile), "profile_method", alt)] = f"{cls} {'__'.join(b)}"
             if method_default is not None:
                 self.fill(conv, ("storage__profile", (s, profile), "profile_method"), method_default, src)
             self.checked.append((("storage__profile", (s, profile), "profile_method"), (cls, b, "profile_method"), None))
@@ -551,6 +544,7 @@ class _Plan:
             for p, row in src_of.items():
                 for alt, v in d.by_alt(*row, p).items():
                     conv.writes[(*target, p, alt)] = v
+                    conv.origins[(*target, p, alt)] = f"{row[0]} {'__'.join(row[1])}"
                 self.checked.append(((*target, p), (*row, p), None))
 
     def coefficients(self, conv: Converted) -> None:
@@ -573,6 +567,7 @@ class _Plan:
             key = ("storage", (s,), f"constraint_{p}_coeff")
             for alt, v in d.by_alt(cls, b, "constraint_flow_coeff").items():
                 conv.writes[(*key, alt)] = v
+                conv.origins[(*key, alt)] = f"{cls} {'__'.join(b)} constraint_flow_coeff"
             self.checked.append((key, (cls, b, "constraint_flow_coeff"), None))
 
     # -- the values -------------------------------------------------------------------------------------------------
@@ -586,11 +581,14 @@ class _Plan:
                           for alts in self.d.scenarios.values() if alt in alts for src in source)
             if not reached and (*key, alt) not in conv.writes:
                 conv.writes[(*key, alt)] = value
+                conv.origins[(*key, alt)] = "the old default"
 
     def pointwise(self, conv: Converted, src: tuple, dst: str, fn=lambda v: v) -> dict:
         table = self.d.by_alt(*src)
+        cls, byname, param = src
         for alt, v in table.items():
             conv.writes[("storage", (self.s,), dst, alt)] = fn(v)
+            conv.origins[("storage", (self.s,), dst, alt)] = f"{cls} {'__'.join(byname)} {param} {_fmt(v)}"
         return table
 
     def write_values(self, conv: Converted) -> None:
@@ -598,20 +596,25 @@ class _Plan:
         st = ("storage", (s,))
         for alt in self.storage_alts:
             conv.writes[(*st, "storage_method", alt)] = self.method
+            conv.origins[(*st, "storage_method", alt)] = NODE_IS_THE_STORAGE
         if self.method == ROUND_TRIP:
             c = ("connection", (self.c,))
             self.pointwise(conv, (*c, "efficiency"), "round_trip_efficiency", lambda v: _apply(v, lambda e: e * e))
             transfers = d.by_alt(*c, "transfer_method")
             for alt, t in transfers.items():
+                origin = f"connection {self.c} transfer_method {t}"
                 if t == SIGNED:
                     conv.writes[(*st, "round_trip_efficiency", alt)] = 1.0
+                    conv.origins[(*st, "round_trip_efficiency", alt)] = origin
                 conv.writes[(*st, "charge_discharge_method", alt)] = self.method_of(t)
+                conv.origins[(*st, "charge_discharge_method", alt)] = origin
             self.fill(conv, (*st, "charge_discharge_method"), self.method_of("regular"), transfers)
-            for src, dst in (("availability", "availability_flow"), ("other_operational_cost", "other_operational_cost"),
-                             ("is_DC", "is_non_synchronous"), ("invest_cost", "invest_cost_flow"),
-                             ("fixed_cost", "fixed_cost_flow")):
+            for src, dst in (("availability", "availability_flow"), ("is_DC", "is_non_synchronous"),
+                             ("invest_cost", "invest_cost_flow"), ("fixed_cost", "fixed_cost_flow")):
                 self.pointwise(conv, (*c, src), dst)
-            costs = d.by_alt(*c, "other_operational_cost")
+            # no_losses_no_variable_cost ignores the cost (W-0590): none is written when every alternative says so
+            signed_only = bool(transfers) and set(transfers.values()) == {SIGNED}
+            costs = {} if signed_only else self.pointwise(conv, (*c, "other_operational_cost"), "other_operational_cost")
             cost_method = "both_directions" if costs else None
         else:
             conv_c = self.conversion if self.conversion is not None else 1.0
@@ -657,8 +660,10 @@ class _Plan:
         for alt in self.storage_alts:
             for p, size in self.sizes.items():
                 conv.writes[(*st, f"unit_size_{p}", alt)] = size
+                conv.origins[(*st, f"unit_size_{p}", alt)] = "existing capacity / number_of_existing_storages"
         nx = ("node", (x,))
-        if d.by_alt(*nx, "inflow"):
+        no_inflow = set(map(str, d.by_alt(*nx, "inflow_method").values())) == {"no_inflow"}
+        if d.by_alt(*nx, "inflow") and not no_inflow:
             self.pointwise(conv, (*nx, "inflow"), "inflow")
             for side in ("penalty_up", "penalty_down"):
                 src = self.pointwise(conv, (*nx, side), side)
@@ -669,6 +674,12 @@ class _Plan:
                 conv.writes[(*st, "unit_conversion", alt)] = float(self.conversion)
                 if not d.by_alt(*st, "unit_of_measure"):
                     conv.writes[(*st, "unit_of_measure", alt)] = self.unit
+
+    def inflow(self, alts: list[str]):
+        """Node X's inflow in a scenario (none under ``inflow_method`` no_inflow)."""
+        if self.d.resolve("node", (self.x,), "inflow_method", alts) == "no_inflow":
+            return None
+        return self.d.resolve("node", (self.x,), "inflow", alts)
 
     def invest_parts(self) -> dict[str, tuple]:
         if self.method == ROUND_TRIP:
@@ -708,6 +719,8 @@ class _Plan:
             self.active_in.append(scen)
             if not a_y:
                 note(f"node {y} is inactive where the storage is active", scen)
+            if d.resolve("node", (y,), "node_type", alts) != "balance":
+                note(f"node {y} is not a balance node (a storage needs one)", scen)
             st_method = _flow_invest_method(d.resolve("storage", (s,), "invest_method", alts))
             if st_method not in (None, "not_allowed"):
                 self.invest_any = True
@@ -719,7 +732,10 @@ class _Plan:
                     if not _same(d.resolve(cls, b, name, alts), d.resolve("storage", (s,), name, alts)):
                         note(f"{cls} {b[0]} has another {name} than the storage (a built-in storage has one lifecycle)",
                              scen)
-                unit, cap = _engine_size(d.resolve(cls, b, "virtual_unitsize", alts), d.explicit(cls, b, "existing", alts))
+                vu = {(None, a): v for a, v in d.by_alt(cls, b, "virtual_unitsize").items()
+                      if isinstance(v, (int, float)) and v > 0}
+                ex = {(None, a): v for a, v in d.by_alt(cls, b, "existing").items() if v is not None}
+                unit, cap = _old_size(alts, vu, ex)
                 count = d.explicit("storage", (s,), "number_of_existing_storages", alts)
                 size, why = _flow_size(cap, count, unit)
                 if why:
@@ -733,7 +749,7 @@ class _Plan:
             if ux != uy:
                 units.add(str(ux))
             pm = d.resolve("node", (x,), "penalty_method", alts)
-            inflow = d.resolve("node", (x,), "inflow", alts)
+            inflow = self.inflow(alts)
             signs = _leaves(inflow) if inflow is not None else []
             old = {"up", "down"} if pm != "off" else set()
             new = {side for side, has in (("up", any(v < 0 for v in signs)), ("down", any(v > 0 for v in signs))) if has}
@@ -742,7 +758,7 @@ class _Plan:
             for side in new - old:
                 slack.setdefault(("added", side), []).append(scen)
         for reason, scens in problems.items():
-            self.refuse(f"{reason} ({_scen_text(scens)})")
+            self.refuse(f"{reason} ({_scenarios_text(scens)})")
         if not self.active_in:
             self.refuse("it is active in no scenario")
         for p, found in sizes.items():
@@ -755,12 +771,12 @@ class _Plan:
             what = "adds energy" if side == "up" else "dumps energy"
             if kind == "dropped":
                 conv.dropped_slack.add(side)
-                conv.notes.append(f"the slack of node {x} that {what} is dropped ({_scen_text(scens)}): the results "
+                conv.notes.append(f"the slack of node {x} that {what} is dropped ({_scenarios_text(scens)}): the results "
                                   "change only if it was used")
             else:
-                conv.added_slack.add(side)
-                conv.notes.append(f"the storage gets a slack that {what} (its inflow needs one; node {x} had "
-                                  f"penalty_method off) ({_scen_text(scens)})")
+                self.refuse(f"node {x} has penalty_method off and an inflow: the built-in storage would get a slack "
+                            f"that {what} ({_scenarios_text(scens)})")
+        self.stop()
         conv.notes = list(dict.fromkeys(conv.notes))
 
     def units(self, units: set[str]) -> None:
@@ -856,7 +872,7 @@ class _Plan:
             for p in self.invest_parts():
                 if out.get(f"invest_cost_{p}") is None:
                     out[f"invest_cost_{p}"] = 0.0
-        inflow = d.resolve("node", (x,), "inflow", alts)
+        inflow = self.inflow(alts)
         out["inflow"] = inflow
         if inflow is not None:
             out["penalty_up"] = d.resolve("node", (x,), "penalty_up", alts)
@@ -873,8 +889,15 @@ class _Plan:
             except _Mismatch as e:
                 problems.setdefault(str(e), []).append(scen)
                 continue
+            for param in EFFICIENCIES:
+                if param in exp and any(not 0.0 < v <= 1.0 for v in _leaves(exp[param])):
+                    problems.setdefault(f"its {param} would be {_fmt(exp[param])}, outside (0, 1] (an efficiency "
+                                        "above 1 is a unit conversion: give node "
+                                        f"{self.x} its unit_of_measure)", []).append(scen)
             for param, value in exp.items():
                 got = d.resolve("storage", (s,), param, alts, conv.writes)
+                if got is None and param in EFFICIENCIES:
+                    got = 1.0               # the storage view reads a missing efficiency as 1
                 if not _same(got, value):
                     problems.setdefault(f"its {param} would be {_fmt(got)} where the old model has {_fmt(value)}",
                                         []).append(scen)
@@ -893,7 +916,7 @@ class _Plan:
                     if tied:
                         problems.setdefault(f"its {p} part would be invested together with the energy", []).append(scen)
         for reason, scens in problems.items():
-            self.refuse(f"{reason} ({_scen_text(scens)}): the values cannot be written per alternative")
+            self.refuse(f"{reason} ({_scenarios_text(scens)}): the values cannot be written per alternative")
         self.stop()
 
     def run(self) -> Converted:
@@ -1008,7 +1031,7 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
             migrate_database(f"sqlite:///{tmp.as_posix()}", backup=False, keep_copy=False)
         with open_database_mapping(f"sqlite:///{tmp.as_posix()}") as db:
             result = plan_flattening(db, storages=storages, conversions=conversions)
-            result.source, result.output = str(source), str(output)
+            result.source, result.output, result.version = str(source), str(output), version
             if result.converted and not dry_run:
                 apply_flattening(db, result)
                 db.commit_session("flextool-flatten-storages: " + ", ".join(result.converted))

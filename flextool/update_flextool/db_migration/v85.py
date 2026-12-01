@@ -478,9 +478,12 @@ def _is_active(scenario, by_default: bool, rows: dict, byname: tuple) -> bool:
 
 
 def _fmt(x) -> str:
+    """A parsed value for a message: numbers ``:g``, Maps as ``{index: value, ...}`` (nested too)."""
     if isinstance(x, Map):
-        return "{" + ", ".join(f"{i}: {v:g}" for i, v in zip(x.indexes, x.values)) + "}"
-    return "none" if x is None else f"{x:g}"
+        return "{" + ", ".join(f"{i}: {_fmt(v)}" for i, v in zip(x.indexes, x.values)) + "}"
+    if x is None:
+        return "none"
+    return f"{x:g}" if isinstance(x, (int, float)) and not isinstance(x, bool) else str(x)
 
 
 def _scenarios_text(names) -> str:

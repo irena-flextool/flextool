@@ -283,7 +283,7 @@ What converts (in every scenario where the storage is active):
 - *separate*: a charging unit Y → X and / or a discharging unit X → Y, each with one input, one output and a
   constant efficiency. With one unit, the storage is *charge_only* or *discharge_only*.
 - Nothing else uses X or the connection or units: no other unit or connection, no commodity, no flow group, no
-  reserve at X. Y is not itself the node of a storage.
+  reserve at X. Y is a balance node and not itself the node of a storage.
 - The storage, node X and the connection or units are active in the same scenarios, and Y wherever the storage is.
 
 Node X and the connection or units are removed. The storage moves to Y with the values below, written in the same
@@ -305,14 +305,21 @@ model. One scenario that cannot be written this way keeps the storage as it is, 
 | `constraint_flow_coeff` | `constraint_charge_coeff` / `constraint_discharge_coeff` |
 | a one-way connection's or a unit's output profile | `storage__profile` with `profile_target` *charge* / *discharge* |
 | reserve of the connection or of both units at Y | `reserve__upDown__storage__node` |
-| X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed) |
+| X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed; no `inflow` under `inflow_method` *no_inflow*) |
 | X in a group | the same structural group as Y (stochastics, `new_stepduration`, decomposition); `group__storage` for investment limits; output-only groups (their outputs change) |
 
 These stop the conversion: any other parameter of X, the connection or the units, except at its default value.
 That includes start-ups, minimum load, ramps, delay, investment limits of the connection or units,
-`life_extension_years`, and a lifetime or other lifecycle value that differs from the storage's. A profile on both
-directions of a connection, a reserve on only one of two units, and different unit sizes in different scenarios
-also stop it.
+`life_extension_years` (on the storage or its parts), and a lifetime or other lifecycle value that differs from the
+storage's. These also stop it:
+
+- a profile on both directions of a connection;
+- a reserve on only one of two units;
+- different unit sizes in different scenarios;
+- X in a group with any other role (a reserve requirement, capacity margin, non-synchronous or CO2 limits ...);
+- an efficiency above 1 between nodes in the same unit (a unit conversion: give X its `unit_of_measure`);
+- a node X with `penalty_method` *off* and an `inflow` (the built-in storage would get a slack the old model did not
+  have).
 
 Two things are reported but do not stop the conversion:
 
