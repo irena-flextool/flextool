@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import atexit
 import logging
 import os
@@ -1031,7 +1032,7 @@ class ExecutionManager:
             )
         if not has_pending:
             return
-        db_url = sqlite_url_string(self.project_path / "results.sqlite")
+        db_url = sqlite_url_string(self.project_path / _test_branch.out_file("results.sqlite"))
         try:
             from flextool.process_outputs.write_spinedb import ensure_results_db
             ensure_results_db(db_url)
@@ -1408,7 +1409,7 @@ class ExecutionManager:
                 kill_reason = job.kill_reason or KILL_REASON_WINDOW
             expected = None
             if proc is not None and launch is not None and job.output_subdir:
-                folder = self.project_path / "output_parquet" / job.output_subdir
+                folder = self.project_path / _test_branch.out("output_parquet") / job.output_subdir
                 expected = ExpectedRun(
                     folder=folder, pid=proc.pid, launched_at=launch[0], argv=launch[1],
                     input={"db_url": job.input_db_url, "scenario": job.scenario_name},
@@ -1628,7 +1629,7 @@ class ExecutionManager:
                 # Never passed to the command: it would not be one plain argument (flextool.safe_names).
                 left_out.append((describe_name(subdir), f"its folder name {why}"))
                 continue
-            status = read_status_settled(self.project_path / "output_parquet" / subdir)
+            status = read_status_settled(self.project_path / _test_branch.out("output_parquet") / subdir)
             if results_usable(status):
                 usable.append(subdir)
             else:
@@ -1646,11 +1647,11 @@ class ExecutionManager:
             SAFE_PATH_FLAG, "-m",
             "flextool.cli.cmd_scenario_results",
             "--parquet-base-dir",
-            str(self.project_path / "output_parquet"),
+            str(self.project_path / _test_branch.out("output_parquet")),
             "--alternatives",
             *all_scenarios,
             "--plot-dir",
-            str(self.project_path / "output_plot_comparisons"),
+            str(self.project_path / _test_branch.out("output_plot_comparisons")),
         ]
 
         comp = settings.comparison_plot_settings

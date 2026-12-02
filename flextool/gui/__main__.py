@@ -70,6 +70,10 @@ def _install_exception_logging() -> None:
 
 
 def main() -> None:
+    # Test branch only (D67): use copies of the input sources and separate result folders.
+    from flextool import _test_branch
+    _test_branch.activate()
+
     # Ensure projects directory exists and load global settings for theme
     from flextool.gui.project_utils import get_projects_dir
     from flextool.gui.settings_io import load_global_settings

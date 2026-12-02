@@ -15,6 +15,8 @@ import os
 os.environ.setdefault("MALLOC_ARENA_MAX", "4")
 
 import argparse
+
+from flextool import _test_branch
 import sys
 import logging
 import math
@@ -121,7 +123,7 @@ def _start_run_record(*, args, run_options, scenario_name, output_location, outp
     """
     owner = os.environ.pop(run_record.RUN_LOG_OWNER_ENV, None)
     log_capture = "parent" if owner == "1" else "python"
-    parquet_dir = Path(output_location) / "output_parquet" / output_subdir
+    parquet_dir = Path(output_location) / _test_branch.out("output_parquet") / output_subdir
     try:
         rec = run_record.RunRecorder.start(
             parquet_dir=parquet_dir,
@@ -1365,9 +1367,9 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
     # write_outputs used).
     try:
         _final_csv_dir = (
-            Path(output_location) / 'output_csv' / output_subdir
+            Path(output_location) / _test_branch.out('output_csv') / output_subdir
             if output_subdir else
-            Path(output_location) / 'output_csv'
+            Path(output_location) / _test_branch.out('output_csv')
         )
         timing_recorder.finalize(_final_csv_dir)
     except Exception as _exc:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import logging
 import subprocess
 import sys
@@ -120,7 +121,7 @@ class OutputActionManager:
             cmd = self._build_comparison_cmd(scenario_ids, plots=True, excel=False)
             ok = self._run_subprocess(cmd, job)
             if ok:
-                comp_dir = self.project_path / "output_plot_comparisons"
+                comp_dir = self.project_path / _test_branch.out("output_plot_comparisons")
                 first_png = self.find_first_plot(comp_dir)
                 if first_png is not None:
                     try:
@@ -202,7 +203,7 @@ class OutputActionManager:
         subdir = resolve_subdir_for_read(
             settings.bare_output_owners, source_number, scenario_name
         )
-        parquet_dir = self.project_path / "output_parquet" / subdir
+        parquet_dir = self.project_path / _test_branch.out("output_parquet") / subdir
 
         cmd: list[str] = [
             sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_write_outputs",
@@ -240,8 +241,8 @@ class OutputActionManager:
     ) -> list[str]:
         settings = self.settings
         comp = settings.comparison_plot_settings
-        parquet_base = self.project_path / "output_parquet"
-        plot_dir = self.project_path / "output_plot_comparisons"
+        parquet_base = self.project_path / _test_branch.out("output_parquet")
+        plot_dir = self.project_path / _test_branch.out("output_plot_comparisons")
 
         # Only folders whose latest run succeeded and wrote its parquet (their run record says so, or they
         # have none): a failed run's folder may still hold an earlier run's parquet, which is not offered.
@@ -262,7 +263,7 @@ class OutputActionManager:
             "--plot-dir", str(plot_dir),
         ]
 
-        comparison_parquet_dir = self.project_path / "output_parquet_comparison"
+        comparison_parquet_dir = self.project_path / _test_branch.out("output_parquet_comparison")
         cmd.extend(["--comparison-parquet-dir", str(comparison_parquet_dir)])
 
         if comp.config_file:

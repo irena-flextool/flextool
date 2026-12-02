@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import logging
 import os
 from pathlib import Path
@@ -350,7 +351,7 @@ def run(
     # only when the user did not pass an explicit ``--plot-dir`` and a sensible
     # project root exists.  An explicit ``--plot-dir`` always wins.
     if plot_dir_is_default and project_root is not None:
-        plot_dir = str(project_root / "output_plot_comparisons")
+        plot_dir = str(project_root / _test_branch.out("output_plot_comparisons"))
 
     os.makedirs(plot_dir, exist_ok=True)
 

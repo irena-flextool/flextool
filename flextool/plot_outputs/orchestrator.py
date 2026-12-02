@@ -15,6 +15,7 @@ prepare_plot_data() — public, returns Figures without saving
   - Dispatches to build_*_figures() functions
   - Returns list of (filename_stem, Figure) pairs
 """
+from flextool import _test_branch
 import os
 from pathlib import Path
 import pandas as pd
@@ -1158,7 +1159,7 @@ def compute_all_plot_plans(
     # ``<scenario>_<source_number>`` when another source does).
     manifest_accumulator = None
     manifest_scenario_name: str | None = None
-    if output_dir.parent.name == "output_parquet":
+    if output_dir.parent.name == _test_branch.out("output_parquet"):
         # project_path is two levels up: <project>/output_parquet/<scenario>
         project_path = output_dir.parent.parent
         manifest_scenario_name = output_dir.name

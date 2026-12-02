@@ -11,6 +11,7 @@ Functions:
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import json
 import os
 import tempfile
@@ -383,10 +384,10 @@ def combine_scenario_parquets(
         The output directory.
     """
     project_path = Path(project_path)
-    parquet_base = project_path / "output_parquet"
+    parquet_base = project_path / _test_branch.out("output_parquet")
 
     if output_dir is None:
-        output_dir = project_path / "output_parquet_comparison"
+        output_dir = project_path / _test_branch.out("output_parquet_comparison")
     output_dir = Path(output_dir)
 
     # 1. Build scenario folder mapping

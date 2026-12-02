@@ -1,5 +1,6 @@
 """Dispatch area plots: render and save stacked-area dispatch plots for nodeGroups and nodes."""
 
+from flextool import _test_branch
 import logging
 
 import pandas as pd
@@ -488,7 +489,7 @@ def union_dispatch_metadata(
 
     for scenario in scenarios:
         meta_path = (
-            project_path / "output_parquet" / scenario / "_dispatch_metadata.json"
+            project_path / _test_branch.out("output_parquet") / scenario / "_dispatch_metadata.json"
         )
         if not meta_path.is_file():
             continue

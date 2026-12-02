@@ -31,6 +31,7 @@ This module does not judge success: it returns the raw
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import subprocess
 import time
 from dataclasses import dataclass
@@ -115,7 +116,7 @@ def run_solve(
         url, scenario, work_dir=work_dir, out_root=out_root, cache_dir=cache_dir, threads=threads, launcher=launcher,
         solver_config_dir=solver_config_dir, workspace_solver_config_dir=workspace_solver_config_dir,
     )
-    assess_dir = Path(out_root) / "output_parquet" / scenario
+    assess_dir = Path(out_root) / _test_branch.out("output_parquet") / scenario
 
     started_at = time.time()
     proc = subprocess.run(

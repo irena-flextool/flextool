@@ -24,6 +24,7 @@ Two helpers live here:
 """
 from __future__ import annotations
 
+from flextool import _test_branch
 import dataclasses
 import logging
 from pathlib import Path
@@ -216,7 +217,7 @@ def union_raw_data(
     pieces: list[pd.DataFrame] = []
     found: list[str] = []
     for s in scenarios:
-        path = Path(project_path) / "output_parquet" / s / f"{result_key}.parquet"
+        path = Path(project_path) / _test_branch.out("output_parquet") / s / f"{result_key}.parquet"
         if not path.is_file():
             continue
         try:

@@ -16,6 +16,7 @@ from the current successful runs (P0 §5.6).
 """
 from __future__ import annotations
 
+from flextool import _test_branch
 import json
 import os
 import threading
@@ -208,7 +209,7 @@ def _ranked_alternatives(ctx: AssistantContext, source: project.Source, scenario
 
 
 def results_dir(ctx: AssistantContext) -> Path:
-    return ctx.project_path / RESULTS_DIR
+    return ctx.project_path / _test_branch.out(RESULTS_DIR)
 
 
 def run_folders(ctx: AssistantContext) -> list[Path]:
@@ -547,7 +548,7 @@ def comparison_state(ctx: AssistantContext) -> dict | None:
     metadata-only update, released FlexTool) or of an older format is never usable: the tools then read each
     scenario's own folder.
     """
-    path = ctx.project_path / COMPARISON_DIR / COMPARISON_METADATA
+    path = ctx.project_path / _test_branch.out(COMPARISON_DIR) / COMPARISON_METADATA
     try:
         meta = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

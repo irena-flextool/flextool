@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import logging
 import threading
 import time
@@ -67,7 +68,7 @@ def _scenario_unit_context(viewer, scenario: str):
         from flextool.process_outputs._output_meta import load_unit_context
 
         project = getattr(viewer, "_project_path", None)
-        cache[scenario] = (load_unit_context(Path(project) / "output_parquet" / scenario)
+        cache[scenario] = (load_unit_context(Path(project) / _test_branch.out("output_parquet") / scenario)
                            if project is not None else None)
     return cache[scenario]
 
@@ -768,7 +769,7 @@ class ResultViewer(tk.Toplevel):
         """
         from flextool.gui.scenario_key import resolve_source_number, format_key
         from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
-        parquet_dir = self._project_path / "output_parquet"
+        parquet_dir = self._project_path / _test_branch.out("output_parquet")
         if not parquet_dir.is_dir():
             return []
         on_disk = sorted(
@@ -950,7 +951,7 @@ class ResultViewer(tk.Toplevel):
         sees the most accurate available picture without erroring out.
         """
         comparison_plan_dir = (
-            self._project_path / "output_parquet_comparison" / "plot_plans"
+            self._project_path / _test_branch.out("output_parquet_comparison") / "plot_plans"
         )
         comparison_avail_path = comparison_plan_dir / "_availability.json"
 
@@ -968,7 +969,7 @@ class ResultViewer(tk.Toplevel):
         union: set[tuple[str, str]] = set()
         for scenario in viewer_scenarios:
             plan_dir = (
-                self._project_path / "output_parquet" / scenario / "plot_plans"
+                self._project_path / _test_branch.out("output_parquet") / scenario / "plot_plans"
             )
             union |= self._load_availability_from_dir(plan_dir)
         return union
@@ -996,7 +997,7 @@ class ResultViewer(tk.Toplevel):
             # Merge availability across all selected scenarios
             available_pairs: set[tuple[str, str]] = set()
             for scenario in scenarios:
-                plan_dir = self._project_path / "output_parquet" / scenario / "plot_plans"
+                plan_dir = self._project_path / _test_branch.out("output_parquet") / scenario / "plot_plans"
                 available_pairs |= self._load_availability_from_dir(plan_dir)
 
         self._current_availability = available_pairs
@@ -1337,7 +1338,7 @@ class ResultViewer(tk.Toplevel):
             scenarios = self._get_selected_scenarios()
         except (AttributeError, tk.TclError):
             return None
-        return self._project_path / "output_parquet" / scenarios[0] if scenarios else None
+        return self._project_path / _test_branch.out("output_parquet") / scenarios[0] if scenarios else None
 
     def _hide_tooltip(self, _event: tk.Event | None = None) -> None:
         """Destroy the tooltip if it exists."""
@@ -2523,7 +2524,7 @@ class ResultViewer(tk.Toplevel):
         import json as _json
         meta_path = (
             self._project_path
-            / "output_parquet_comparison"
+            / _test_branch.out("output_parquet_comparison")
             / "_metadata.json"
         )
         if not meta_path.is_file():
@@ -2883,7 +2884,7 @@ class ResultViewer(tk.Toplevel):
         """
         manifest_path = (
             self._project_path
-            / "output_parquet"
+            / _test_branch.out("output_parquet")
             / "_axis_bounds.json"
         )
         try:
@@ -2982,7 +2983,7 @@ class ResultViewer(tk.Toplevel):
 
         meta_path = (
             self._project_path
-            / "output_parquet_comparison"
+            / _test_branch.out("output_parquet_comparison")
             / "_metadata.json"
         )
         if meta_path.is_file():
@@ -3067,7 +3068,7 @@ class ResultViewer(tk.Toplevel):
         cache_key = (scenario, result_key)
         if cache_key == self._parquet_cache_key and self._parquet_cache_df is not None:
             return self._parquet_cache_df
-        path = self._project_path / "output_parquet" / scenario / f"{result_key}.parquet"
+        path = self._project_path / _test_branch.out("output_parquet") / scenario / f"{result_key}.parquet"
         if not path.exists():
             return None
         df = read_lean_parquet(path)
@@ -3083,7 +3084,7 @@ class ResultViewer(tk.Toplevel):
             return self._break_times_cache[scenario]
         from flextool.plot_outputs.format_helpers import load_timeline_breaks
 
-        breaks = load_timeline_breaks(self._project_path / "output_parquet" / scenario)
+        breaks = load_timeline_breaks(self._project_path / _test_branch.out("output_parquet") / scenario)
         result = breaks if len(breaks) else None
         self._break_times_cache[scenario] = result
         return result
@@ -3144,7 +3145,7 @@ class ResultViewer(tk.Toplevel):
                 plan = None
                 if not force_recompute:
                     plan_dir = (
-                        self._project_path / "output_parquet" / scenario
+                        self._project_path / _test_branch.out("output_parquet") / scenario
                         / "plot_plans"
                     )
                     plan = load_plot_plan(
@@ -3613,9 +3614,9 @@ class ResultViewer(tk.Toplevel):
         if cache_key in self._break_times_cache:
             return self._break_times_cache[cache_key]
         if scenarios:
-            dirs = [self._project_path / "output_parquet" / scen for scen in scenarios]
+            dirs = [self._project_path / _test_branch.out("output_parquet") / scen for scen in scenarios]
         else:
-            dirs = [self._project_path / "output_parquet_comparison"]
+            dirs = [self._project_path / _test_branch.out("output_parquet_comparison")]
         breaks = load_timeline_breaks(*dirs)
         result = breaks if len(breaks) else None
         self._break_times_cache[cache_key] = result
@@ -3664,7 +3665,7 @@ class ResultViewer(tk.Toplevel):
             checked_set: set[str] = set(checked_from_settings)
         else:
             import json
-            meta_path = self._project_path / "output_parquet_comparison" / "_metadata.json"
+            meta_path = self._project_path / _test_branch.out("output_parquet_comparison") / "_metadata.json"
             checked_set = set()
             if meta_path.exists():
                 try:
@@ -3837,7 +3838,7 @@ class ResultViewer(tk.Toplevel):
         import json
         import tempfile
 
-        comp_dir = self._project_path / "output_parquet_comparison"
+        comp_dir = self._project_path / _test_branch.out("output_parquet_comparison")
         comp_dir.mkdir(parents=True, exist_ok=True)
         meta_path = comp_dir / "_metadata.json"
         payload = {"scenarios": list(scenario_names)}
@@ -3931,7 +3932,7 @@ class ResultViewer(tk.Toplevel):
             return
 
         scenario = scenarios[0]
-        parquet_dir = self._project_path / "output_parquet" / scenario
+        parquet_dir = self._project_path / _test_branch.out("output_parquet") / scenario
         if not parquet_dir.is_dir():
             return
 
@@ -4007,7 +4008,7 @@ class ResultViewer(tk.Toplevel):
         if self._dispatch_scenario == scenario and self._dispatch_mappings is not None:
             return True  # Already loaded
 
-        parquet_dir = self._project_path / "output_parquet" / scenario
+        parquet_dir = self._project_path / _test_branch.out("output_parquet") / scenario
         if not parquet_dir.is_dir():
             return False
 
@@ -4037,7 +4038,7 @@ class ResultViewer(tk.Toplevel):
 
         # Load TimeSeriesResults
         scenario_folders = build_scenario_folders_from_dir(
-            self._project_path / "output_parquet", [scenario]
+            self._project_path / _test_branch.out("output_parquet"), [scenario]
         )
         files_by_name = collect_parquet_files(scenario_folders, output_subdir="")
         combined = combine_parquet_files(files_by_name, num_scenarios=1)
@@ -4076,7 +4077,7 @@ class ResultViewer(tk.Toplevel):
 
         combined_path = (
             self._project_path
-            / "output_parquet_comparison"
+            / _test_branch.out("output_parquet_comparison")
             / "_dispatch_metadata.json"
         )
         if combined_path.exists():

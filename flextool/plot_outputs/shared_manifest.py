@@ -54,6 +54,7 @@ new per-scenario schema.
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import json
 import logging
 import tempfile
@@ -94,7 +95,7 @@ class ManifestAccumulator:
     def __init__(self, project_path: Path):
         self.project_path = Path(project_path)
         self._manifest_path = (
-            self.project_path / "output_parquet" / "_axis_bounds.json"
+            self.project_path / _test_branch.out("output_parquet") / "_axis_bounds.json"
         )
         # Four-level nested dict:
         #   result_key -> sub_config -> subplot_key -> scenario_name -> [lo, hi]
@@ -320,7 +321,7 @@ def load_axis_bounds_manifest(project_path: Path) -> dict | None:
     ``<project_path>/output_parquet/_axis_bounds.json``.
     """
     manifest_path = (
-        Path(project_path) / "output_parquet" / "_axis_bounds.json"
+        Path(project_path) / _test_branch.out("output_parquet") / "_axis_bounds.json"
     )
     if not manifest_path.is_file():
         return None
@@ -499,7 +500,7 @@ def remove_scenario_from_manifest(
     if not scenario_name:
         return False
     manifest_path = (
-        Path(project_path) / "output_parquet" / "_axis_bounds.json"
+        Path(project_path) / _test_branch.out("output_parquet") / "_axis_bounds.json"
     )
     if not manifest_path.is_file():
         return False

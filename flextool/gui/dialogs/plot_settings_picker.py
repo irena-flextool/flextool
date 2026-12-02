@@ -26,6 +26,7 @@ discovery does not itself write the file (only user actions do).
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import base64
 import colorsys
 import copy
@@ -1761,7 +1762,7 @@ class PlotSettingsPicker(tk.Toplevel):
             if not db_dir.is_dir():
                 continue
             for path in sorted(db_dir.glob("*.sqlite")):
-                if path.is_file():
+                if path.is_file() and _test_branch.is_used(path):
                     urls.append(sqlite_url_string(path))
         return urls
 
@@ -1773,7 +1774,7 @@ class PlotSettingsPicker(tk.Toplevel):
         them verbatim makes picker-set colors line up with the plot labels.
         ``_``-prefixed manifest dirs are skipped; order is stable (sorted).
         """
-        parquet_dir = self._settings_path.parent / "output_parquet"
+        parquet_dir = self._settings_path.parent / _test_branch.out("output_parquet")
         if not parquet_dir.is_dir():
             return []
         return [
@@ -1860,7 +1861,7 @@ class PlotSettingsPicker(tk.Toplevel):
         raising.  Returns ``({class -> names}, {entity -> std})`` with empty
         sets/map when nothing is discoverable.
         """
-        parquet_dir = self._settings_path.parent / "output_parquet"
+        parquet_dir = self._settings_path.parent / _test_branch.out("output_parquet")
         per_class: dict[str, set[str]] = {
             "nodeGroup": set(),
             "flowGroup": set(),

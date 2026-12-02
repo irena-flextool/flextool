@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from flextool import _test_branch
 import hashlib
 import logging
 import os
@@ -2673,7 +2674,7 @@ class MainWindow(tk.Tk):
         except (ValueError, IndexError):
             return
         subdir = resolve_subdir_for_read(self.project_settings.bare_output_owners, src_num, values[2])
-        log_path = get_projects_dir() / self.current_project / "output_parquet" / subdir / RUN_LOG_FILE
+        log_path = get_projects_dir() / self.current_project / _test_branch.out("output_parquet") / subdir / RUN_LOG_FILE
         window = OutputLogWindow(self, f"Run log: {subdir}")
         if info is not None and info.unusable_reason:
             window.append_line(f"# {info.unusable_reason}")
@@ -6510,7 +6511,7 @@ class MainWindow(tk.Tk):
         # underscore-prefixed manifest entries.
         executed_subdirs: set[str] = set()
         project_path = get_projects_dir() / self.current_project
-        parquet_root = project_path / "output_parquet"
+        parquet_root = project_path / _test_branch.out("output_parquet")
         if parquet_root.is_dir():
             for entry in parquet_root.iterdir():
                 if entry.is_dir() and not entry.name.startswith("_"):
@@ -6711,7 +6712,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        plots_dir = project_path / "output_plots"
+        plots_dir = project_path / _test_branch.out("output_plots")
         if plots_dir.is_dir():
             try:
                 open_folder(plots_dir)
@@ -6724,7 +6725,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        excel_dir = project_path / "output_excel"
+        excel_dir = project_path / _test_branch.out("output_excel")
         if excel_dir.is_dir():
             try:
                 open_folder(excel_dir)
@@ -6745,9 +6746,9 @@ class MainWindow(tk.Tk):
             subdir = resolve_subdir_for_read(
                 self.project_settings.bare_output_owners, *ids[0]
             )
-            csv_dir = project_path / "output_csv" / subdir
+            csv_dir = project_path / _test_branch.out("output_csv") / subdir
         else:
-            csv_dir = project_path / "output_csv"
+            csv_dir = project_path / _test_branch.out("output_csv")
         if csv_dir.is_dir():
             try:
                 open_folder(csv_dir)
@@ -6760,7 +6761,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        comp_dir = project_path / "output_plot_comparisons"
+        comp_dir = project_path / _test_branch.out("output_plot_comparisons")
         if comp_dir.is_dir():
             try:
                 open_folder(comp_dir)
@@ -6796,7 +6797,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        results_db = project_path / "results.sqlite"
+        results_db = project_path / _test_branch.out_file("results.sqlite")
         if not results_db.is_file():
             message_box.tell(
                 self, "Run the scenarios again to make the results database",

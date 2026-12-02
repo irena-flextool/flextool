@@ -28,6 +28,7 @@ letting the calibrator step on numbers it cannot trust.
 
 from __future__ import annotations
 
+from flextool import _test_branch
 import shutil
 import time
 from dataclasses import dataclass, field
@@ -358,7 +359,7 @@ def _prepare_out_root(out_root: Path, scenario: str, iteration: int, debug: bool
     folder is preserved under ``out_iter_<k-1>/<scenario>/`` for inspection; a
     stray folder present before the baseline (k=0) is simply removed.
     """
-    parquet_root = Path(out_root) / "output_parquet"
+    parquet_root = Path(out_root) / _test_branch.out("output_parquet")
     prior = parquet_root / scenario
     if not prior.exists():
         return
