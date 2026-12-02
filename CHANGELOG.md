@@ -9,6 +9,10 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 ### Behaviour changes — read before upgrading
 
+- **Test branch only (removed before the release):** the FlexTool window works on a copy
+  `<name>.v85test.sqlite` (`.xlsx`) of each input source, made once next to it, keeps its settings in
+  `settings.v85test.yaml` and writes results to `output_*.v85test/` folders and `results.v85test.sqlite`, so a
+  tester's FlexTool 4.7 files are never changed. Delete a copy to copy the original again.
 - **Storages are a class of their own.** A storage is now a `storage` entity linked to its balance node by
   `storage__node`; its parameters (`availability`, `self_discharge_loss`, the `storage_*` state settings, the
   investment, retirement, lifetime and cumulative capacity parameters, the `constraint_*_coeff` maps) are on the
