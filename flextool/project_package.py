@@ -23,7 +23,7 @@ What a package holds:
   them as they are).  A run that is still being written is refused;
 * never: what FlexTool makes again from the results or uses as scratch (:data:`REGENERATED`), such as
   ``output_csv/``, ``output_plots/`` and ``results.sqlite``, nor SQLite ``-journal`` / ``-wal`` / ``-shm`` files
-  and Office lock files.
+  and Office lock files, nor the input-source copies of a FlexTool test build (``<name>.v<NN>test.<ext>``).
 
 A ``.sqlite`` input is copied byte for byte (so a released database keeps its SHA-256) unless a ``-journal`` or
 ``-wal`` file next to it says a writer may be at work; then a consistent copy is taken with the :mod:`sqlite3`
@@ -533,6 +533,12 @@ def _files_under(folder: Path) -> list[Path]:
     return sorted(p for p in folder.rglob("*") if p.is_file() and not _is_lock_or_journal(p.name))
 
 
+def _input_files(project_dir: Path) -> list[Path]:
+    """The files under ``input_sources/`` a package carries: all but the test copies of a FlexTool test build
+    (``project_paths.is_test_copy``), in every build."""
+    return [p for p in _files_under(project_dir / INPUT_DIR) if not project_paths.is_test_copy(p)]
+
+
 def _folder_bytes(folder: Path) -> int:
     total = 0
     for path in _files_under(folder):
@@ -749,7 +755,7 @@ def always_included(project_dir: str | Path, solver_config_dir: object = None) -
     project_dir = Path(project_dir)
     settings = _load_settings(project_dir)
     inputs = [(p.relative_to(project_dir / INPUT_DIR).as_posix(), p.stat().st_size)
-              for p in _files_under(project_dir / INPUT_DIR)]
+              for p in _input_files(project_dir)]
     external = []
     for name, rel in (settings.get("external_refs") or {}).items():
         path = (project_dir / rel).resolve()
@@ -924,7 +930,7 @@ def _export(
 
     warnings: list[str] = []
     entries: list[_Entry] = []
-    inputs = _files_under(project_dir / INPUT_DIR)
+    inputs = _input_files(project_dir)
     taken = {p.relative_to(project_dir / INPUT_DIR).as_posix().lower() for p in inputs}
     for path in inputs:
         if path.suffix.lower() in EXECUTABLE_SUFFIXES:
