@@ -226,6 +226,10 @@ reference page has a section "What changed for my storages in 4.8.0".
   its input sources shows a warning that names the database, its data version and this FlexTool's version, and
   says to update FlexTool (once per database in a session). Before, the newer database was listed silently and
   only its run failed. The database is left as it is and the other sources load as before.
+- **Copies made by a FlexTool test version are not listed as input sources.** A test version of FlexTool works on
+  copies of the input sources named with a test mark (`<name>.v85test.sqlite`, `<name>.v85test.xlsx`; any
+  `.v<number>test.` mark); the FlexTool window leaves those files out of a project's input sources, so a test copy
+  is never upgraded, edited or run by mistake. Delete them when the test is over.
 
 ### Fixes
 
