@@ -118,7 +118,9 @@ reference page has a section "What changed for my storages in 4.8.0".
   blocks that peak at different hours (Kotzur et al. 2018; the same bounds as Tulipa's
   `inter_and_intra_rep_period`). Consecutive blocks that each stand for their own base period now continue where
   the previous one ended. Results change for such models: more storage built, or more slack, where the old model
-  drew on energy not in store.
+  drew on energy not in store. The new solve parameter `representative_period_storage_window` (hours) bounds blends
+  per window of that duration instead of per whole block: tighter for daily-cycling batteries, at the cost of a
+  larger model. New warning **W-0595**: a blend of blocks of different lengths, where the window is not used.
 
 ### New features
 

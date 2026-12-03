@@ -98,6 +98,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         storage_fix_end = None,
         storage_solve_at_model_end = True,
         storage_rp_chain_at_model_end = True,
+        rp_storage_window = None,
         storage_roll_end = None,
         storage_use_reference_value = None,
         p_storage_state_reference_value = None,
@@ -370,6 +371,12 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
                              sd / "storage_rp_chain_at_model_end.csv")
         if rce.height > 0 and "value" in rce.columns:
             rp_chain_at_model_end = bool(rce["value"].cast(pl.Boolean)[0])
+    # The window of the representative-period storage bounds (hours), None for whole blocks.
+    rp_storage_window = None
+    if _provider_has(provider, K.SOLVE_DATA_RP_STORAGE_WINDOW, sd / "rp_storage_window.csv"):
+        rsw = _provider_read(provider, K.SOLVE_DATA_RP_STORAGE_WINDOW, sd / "rp_storage_window.csv")
+        if rsw.height > 0 and "value" in rsw.columns:
+            rp_storage_window = float(rsw["value"].cast(pl.Float64)[0])
 
     # The horizon-end condition of the rolling bind_within_solve nodes continued from a carried state (_run_model).
     roll_end = None
@@ -822,6 +829,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         storage_fix_end = fix_end,
         storage_solve_at_model_end = at_model_end,
         storage_rp_chain_at_model_end = rp_chain_at_model_end,
+        rp_storage_window = rp_storage_window,
         storage_roll_end = roll_end,
         storage_use_reference_value = use_reference_value,
         p_storage_state_reference_value = p_ssrv,

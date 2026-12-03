@@ -314,7 +314,8 @@ def _eq_rp_envelope(b: _Build, nodes: pl.DataFrame, typed) -> None:
 FIRST_WINDOW = "1"
 
 
-def rp_block_steps(d, window: "float | None" = None) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
+def rp_block_steps(d, window: "float | None" = None,
+                   solve: "str | None" = None) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
     """``(steps, windows)`` of the representative blocks of a solve; ``(None, None)`` without blocks.
 
     steps (d, t, r, k): every step t of every block (the steps of ``dt`` from the block's first step r, a row of
@@ -323,7 +324,9 @@ def rp_block_steps(d, window: "float | None" = None) -> "tuple[pl.DataFrame | No
     label ("1", "2", ...).  The level at the end of step t lies τ hours after the block start (the step durations
     of the block through t); with a ``window`` of W hours it is in window ⌈τ/W⌉ (at least 1), so the block is cut
     into consecutive windows of W hours from its start, the last one possibly shorter.  Without a window every step
-    is in window 1.
+    is in window 1.  Windows are aligned by their position in the block, which needs the blocks of each base period
+    to be equally long: where some base period blends blocks of different durations the solve takes every block
+    whole (warning W-0595 for ``solve``).
     """
     if not (_has_rows(d.rp_block_first) and _has_rows(d.p_rp_last_step) and _has_rows(d.dt)):
         return None, None
@@ -347,6 +350,18 @@ def rp_block_steps(d, window: "float | None" = None) -> "tuple[pl.DataFrame | No
              .join(duration, on=["_d", "_t"], how="left")
              .sort("_d", "_i0", "_i")
              .with_columns(_tau=pl.col("_h").fill_null(1.0).cum_sum().over("_d", "_i0")))
+    if window is not None and d.rp_base__rep is not None:
+        length = steps.group_by("_d", "r").agg(_len=pl.col("_tau").max()).with_columns(_r=pl.col("r").cast(pl.Utf8))
+        blends = (d.rp_base__rep.frame.select(_d=pl.col("d").cast(pl.Utf8), _b=pl.col("b").cast(pl.Utf8),
+                                              _r=pl.col("r").cast(pl.Utf8))
+                  .join(length.select("_d", "_r", "_len"), on=["_d", "_r"], how="inner")
+                  .group_by("_d", "_b").agg(pl.col("_len").round(9).n_unique().alias("_n"))
+                  .filter(pl.col("_n") > 1).sort("_d", "_b"))
+        if blends.height > 0:
+            from flextool import run_warnings
+            run_warnings.warn_grouped("W-0595", [f"{p}/{b}" for p, b in blends.select("_d", "_b").iter_rows()],
+                                      solve=solve or "")
+            window = None
     if window is None:
         steps = steps.with_columns(k=pl.lit(FIRST_WINDOW))
     else:

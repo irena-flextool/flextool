@@ -226,7 +226,7 @@ def _prepare(b: _Build) -> None:
         _warn_storage_slack_bypass(b)
     if b.has_rp:
         b.rp_start_idx = compute_nodeState_rp_block_first_dt(d)
-        b.rp_block_steps, b.rp_block_windows = rp_block_steps(d)
+        b.rp_block_steps, b.rp_block_windows = rp_block_steps(d, d.rp_storage_window, b.solve_name)
     if b.has_online_lin:
         b.p_olin_idx = d.p_online_dt.join(d.process_online_linear, on="p",
                                           how="inner")

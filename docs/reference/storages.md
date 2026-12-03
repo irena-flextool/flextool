@@ -500,8 +500,13 @@ There are three methods associated with storage start and end values: `storage_b
     hours can use less than its full swing. Seasonal storages, whose swing within a block is small next to their
     capacity, are hardly affected. The deviation of a block with `self_discharge_loss` decays from the block's own
     start, not from the base period's level, as in the net change the chain adds up (a small error for usual loss
-    rates). The results show the levels inside the representative blocks; they are relative to each block's own
-    start.
+    rates). The solve's `representative_period_storage_window` (hours) tightens the bound for blends: each block
+    is cut into consecutive windows of that duration from its start (the last one may be shorter), the windows of
+    the blended blocks are lined up by position, and the highest and lowest levels are taken per window, so blocks
+    that peak in different windows no longer add up. A shorter window comes closer to the real level at the cost
+    of a larger model (two variables per window and block, two rows per window and base period); one time step per
+    window is exact. Without it each block is taken whole. The results show the levels inside the representative
+    blocks; they are relative to each block's own start.
 
   - Silent-degrade behaviour: any `*_blended_weights` method on a storage in a solve whose active timeset has no `representative_period_weights` is automatically downgraded to the corresponding non-RP variant for that solve. The same storage entity can therefore drive an RP investment solve and a chronological dispatch solve back-to-back without changing the parameter value.
 

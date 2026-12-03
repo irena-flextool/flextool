@@ -82,6 +82,15 @@ _UNIT_SIZE_TEXT = (
 _COUNT_TEXT = (
     "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x "
     "unit_size_energy. Default 0. Constant or period.")
+#: The parameter of the representative-period storage bounds (RP-1).
+RP_STORAGE_WINDOW = "representative_period_storage_window"
+_RP_STORAGE_WINDOW_TEXT = (
+    "[hours] Optional. With representative periods, a *_blended_weights storage stays within its capacity at every "
+    "step of every base period through each representative block's highest and lowest level. Without this value "
+    "they are taken over the whole block; with it, over consecutive windows of this duration from the block start "
+    "(the last one may be shorter), aligned by their position in the block. The whole-block bound over-restricts a "
+    "blend of blocks whose levels peak at different hours (e.g. daily-cycling batteries); a shorter window comes "
+    "closer to the real level at the cost of a larger model, and one time step per window is exact.")
 _METHOD_TEXT = (
     "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage "
     "from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own "
@@ -273,6 +282,8 @@ def _v85_new_definitions() -> dict[tuple[str, str], dict]:
         **{("storage", name): {"parameter_type_list": types, "parameter_group_name": group, "description": text,
                                **({"parameter_value_list_name": vlist} if vlist else {})}
            for name, types, group, _default, vlist, text in _V85_BUILT_IN},
+        ("solve", RP_STORAGE_WINDOW): {"parameter_type_list": ("float",), "parameter_group_name": "solve_advanced",
+                                       "description": _RP_STORAGE_WINDOW_TEXT},
         ("storage__profile", "profile_target"): {
             "parameter_type_list": ("str",), "parameter_value_list_name": "profile_targets",
             "parameter_group_name": "basics", "description": _PROFILE_TARGET_TEXT},
@@ -356,7 +367,7 @@ def _v85_definitions(db) -> None:
         _append_list_members(db, "yes_no", ("yes", "no"))
     for group, color, priority in (("basics", "6fa8c7", 10), ("investment", "7fb095", 20), ("storage", "a598c7", 30),
                                    ("reserve", "7aaeb0", 40), ("network", "d9a8a0", 50),
-                                   ("constraint", "a36784", 70)):
+                                   ("constraint", "a36784", 70), ("solve_advanced", "b56f6f", 87)):
         _ensure_parameter_group(db, group, color, priority)
     copies = [("node", old, "storage", new) for old, new in V85_MOVED.items()]
     copies.append(("node__profile", "profile_method", "storage__profile", "profile_method"))

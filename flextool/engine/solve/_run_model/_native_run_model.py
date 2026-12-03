@@ -981,6 +981,10 @@ def native_run_model(state, solver) -> int:
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_RP_CHAIN_AT_MODEL_END,
                                pl.DataFrame({"value": [storage_rp_chain_at_model_end[i]]},
                                             schema={"value": pl.Boolean}))
+        _rp_window = state.solve.rp_storage_window_for(cs)
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_RP_STORAGE_WINDOW,
+                               pl.DataFrame({"value": [] if _rp_window is None else [_rp_window]},
+                                            schema={"value": pl.Float64}))
         pb_time, pb_succ = make_period_block(active_time_lists[solve])
         solve_writers.emit_period_block(
             pb_time, pb_succ,

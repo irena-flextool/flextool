@@ -530,6 +530,9 @@ class FlexData:
     # Whether the base-period chain of a representative-period solve ends at the end of the model (the solve holds
     # the model's last period; solve_data/storage_rp_chain_at_model_end, default True).
     storage_rp_chain_at_model_end: bool = True
+    # The solve's representative_period_storage_window (hours; solve_data/rp_storage_window): the representative
+    # blocks' envelopes are taken per window of this duration from the block start; None = whole blocks.
+    rp_storage_window: float | None = None
     # (n, kind, value): the horizon-end condition of the bind_within_solve nodes of a rolling roll that continues
     # from a carried state (solve_data/storage_roll_end, _run_model._rolling_storage._anchor_cyclic_in_rolling): kind
     # anchor /

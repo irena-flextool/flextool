@@ -220,6 +220,8 @@ def _fingerprint(data: "FlexData") -> tuple:
     # constraint family in/out — track it explicitly.
     out.append(("p_nested_solve_first",
                 getattr(data, "p_nested_solve_first", None)))
+    # The window of the representative-period storage bounds sets how many envelope variables each block has.
+    out.append(("rp_storage_window", getattr(data, "rp_storage_window", None)))
     # The storage nodes that continue from a carried state swap their start rows (fix_start pin / carry terms).
     carry = getattr(data, "p_roll_continue_state", None)
     out.append(("storage_carried_nodes",

@@ -73,6 +73,9 @@ SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END = "solve_data/storage_solve_at_model_end"
 # holds the
 # model's last step; fix_end pins the chain end there (rp_inter_period_end_fix).
 SOLVE_DATA_STORAGE_RP_CHAIN_AT_MODEL_END = "solve_data/storage_rp_chain_at_model_end"
+# (value) the solve's representative_period_storage_window in hours: one Float64 row, none when not authored (the
+# representative-period storage bounds take each block whole; model/core/_rp_storage.rp_block_steps).
+SOLVE_DATA_RP_STORAGE_WINDOW = "solve_data/rp_storage_window"
 # (node, kind, value) the horizon-end condition of the bind_within_solve storage nodes of a rolling_window roll
 # that the cascade continues from a carried state (_run_model._rolling_storage._anchor_cyclic_in_rolling): kind
 # ``anchor`` (end ≥

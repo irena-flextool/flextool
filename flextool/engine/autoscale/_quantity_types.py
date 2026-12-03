@@ -541,6 +541,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('retire_min_total', 'unit'): QuantityType.POWER,
     # [MW] Smallest required total retirement over all solves. Investments and existing capacity do not change it. Constant.
     ('rolling_duration', 'solve'): QuantityType.DURATION,
+    ('representative_period_storage_window', 'solve'): QuantityType.DURATION,
     # Hours (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve
     ('rolling_solve_horizon', 'solve'): QuantityType.DURATION,
     # Hours (Required if rolling_window solve). How long into the future the roll sees

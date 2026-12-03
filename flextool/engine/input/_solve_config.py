@@ -270,6 +270,7 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "scaling",
     "reduce_unit_detail_method",
     "reduce_system_detail_method",
+    "rp_storage_window",
     "use_row_scaling",
     "scale_the_objective",
     "solver_configs",
@@ -427,6 +428,7 @@ class SolveConfig:
         dispatch_realization_method: dict | None = None,
         reduce_unit_detail_method: dict | None = None,
         reduce_system_detail_method: dict | None = None,
+        rp_storage_window: dict | None = None,
     ) -> None:
         # Base fields (read directly from DB in load_from_db).
         self.model = model
@@ -509,6 +511,9 @@ class SolveConfig:
         self.reduce_system_detail_method: dict = (
             reduce_system_detail_method if reduce_system_detail_method is not None else {}
         )
+        # solve-name → representative_period_storage_window (hours; the window of the representative-period
+        # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
+        self.rp_storage_window: dict = rp_storage_window if rp_storage_window is not None else {}
 
         # Computed fields — populated by load_from_db after construction.
         self.roll_counter: dict[str, int] = {}
@@ -767,6 +772,9 @@ class SolveConfig:
         reduce_system_detail_method: dict = params_to_dict(
             db=db, cl="solve", par="reduce_system_detail_method", mode=DictMode.DICT,
         )
+        rp_storage_window: dict = params_to_dict(
+            db=db, cl="solve", par="representative_period_storage_window", mode=DictMode.DICT,
+        )
 
         # rolling_times: assemble per-solve [jump, horizon, duration].
         rolling_duration: dict = params_to_dict(
@@ -860,6 +868,7 @@ class SolveConfig:
             dispatch_realization_method=dispatch_realization_method,
             reduce_unit_detail_method=reduce_unit_detail_method,
             reduce_system_detail_method=reduce_system_detail_method,
+            rp_storage_window=rp_storage_window,
         )
 
         # Computed fields.  Every per-solve parameter is read under the database solve names first; a 2-D
@@ -1841,6 +1850,23 @@ class SolveConfig:
         """Resolve ``solve.reduce_system_detail_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`."""
         return self._reduce_detail_for(solve_name, self.reduce_system_detail_method,
                                        "reduce_system_detail_method", REDUCE_SYSTEM_DETAIL_METHODS)
+
+    def rp_storage_window_for(self, solve_name: str) -> "float | None":
+        """``solve.representative_period_storage_window`` of *solve_name* (hours), None when not authored (the
+        representative-period storage bounds take each block whole).  A value that is not a positive number stops
+        the run."""
+        raw = self.rp_storage_window.get(solve_name)
+        if raw is None or str(raw).strip() == "":
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = float("nan")
+        if not value > 0.0:
+            raise FlexToolConfigError(
+                f"solve '{solve_name}': representative_period_storage_window = '{raw}' is not a positive number of "
+                "hours (leave it empty to bound each representative block whole).")
+        return value
 
     def benders_config_for(self, solve_name: str) -> tuple[int, float, float]:
         """Resolve ``(max_iter, tol, in_out_weight)`` for *solve_name*.

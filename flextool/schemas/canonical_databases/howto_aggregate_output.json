@@ -2273,6 +2273,14 @@
     ],
     [
       "solve",
+      "representative_period_storage_window",
+      null,
+      null,
+      "[hours] Optional. With representative periods, a *_blended_weights storage stays within its capacity at every step of every base period through each representative block's highest and lowest level. Without this value they are taken over the whole block; with it, over consecutive windows of this duration from the block start (the last one may be shorter), aligned by their position in the block. The whole-block bound over-restricts a blend of blocks whose levels peak at different hours (e.g. daily-cycling batteries); a shorter window comes closer to the real level at the cost of a larger model, and one time step per window is exact.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "rolling_duration",
       null,
       null,
@@ -5186,6 +5194,12 @@
       "solve",
       "reduce_unit_detail_method",
       "str",
+      0
+    ],
+    [
+      "solve",
+      "representative_period_storage_window",
+      "float",
       0
     ],
     [

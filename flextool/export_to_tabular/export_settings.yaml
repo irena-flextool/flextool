@@ -99,7 +99,7 @@ split_params:
                "contains_solves", "solver_precommand",
                "solver_arguments", "new_stepduration",
                "solver_mip_gap", "scaling",
-               "timeline_hole_multiplier",
+               "timeline_hole_multiplier", "representative_period_storage_window",
                "decomposition", "benders_tolerance",
                "benders_max_iter", "benders_in_out_weight",
                "invest_solve_branching_method", "dispatch_realization_method",

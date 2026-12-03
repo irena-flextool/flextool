@@ -193,3 +193,33 @@ def test_blend_within_its_bounds_needs_no_slack(tmp_path_factory):
     step = _run(tmp_path_factory, **CASE2, storage=_blend_storage(0.5))
     assert _slack(step, "vq_state_up", "s") == pytest.approx(0.0, abs=TOL)
     assert _slack(step, "vq_state_down", "s") == pytest.approx(0.0, abs=TOL)
+
+
+# ── Case 2 with a window (representative_period_storage_window) ─────────────────────────────────────────────────
+
+def test_window_bounds_each_dip_on_its_own(tmp_path_factory):
+    """12 h windows: X dips in its first window (hour 6), Y in its second (hour 18), so each window row sees one dip
+    of 0.5·40 = 20: 10 + 0.5·qX − 20 ≥ 0 (window 1) and 10 + 0.5·(qX + qY) − 20 ≥ 0 (window 2) ⇒ qX = 20, qY = 0, a
+    weighted 10 MWh into Z: exact (the real level dips to 0 at hours 6 and 18).  The whole block demanded 30."""
+    step = _run(tmp_path_factory, **CASE2, storage=_blend_storage(0.1),
+                solve={"representative_period_storage_window": 12.0})
+    assert _weighted_up(step) == pytest.approx(10.0, abs=TOL)
+
+
+def test_window_as_long_as_the_block_is_the_whole_block(tmp_path_factory):
+    """A 24 h window on 24 h blocks is one window per block: the whole-block value, 30."""
+    step = _run(tmp_path_factory, **CASE2, storage=_blend_storage(0.1),
+                solve={"representative_period_storage_window": 24.0})
+    assert _weighted_up(step) == pytest.approx(30.0, abs=TOL)
+
+
+def test_blend_of_blocks_of_different_lengths_takes_whole_blocks(tmp_path_factory, coded_log):
+    """X (24 h) dips at its hour 18, Y (12 h, t0025-t0036) at its hour 6.  Aligned 12 h windows would see the dips
+    apart (demand 20, slack 10); with blocks of different lengths the solve takes whole blocks (W-0595): both dips
+    add up, 10 + 0.5·(qX + qY) − 20 − 20 ≥ 0 ⇒ a weighted 30 MWh into Z."""
+    step = _run(tmp_path_factory, steps=72, blocks={"t0001": 24.0, "t0025": 12.0},
+                weights={"t0049": {"t0001": 0.5, "t0025": 0.5}},
+                inflow={"t0018": -40.0, "t0019": 40.0, "t0030": -40.0, "t0031": 40.0},
+                storage=_blend_storage(0.1), solve={"representative_period_storage_window": 12.0})
+    assert _weighted_up(step) == pytest.approx(30.0, abs=TOL)
+    assert any(ln.endswith("[W-0595]") and "p1/t0049" in ln for ln in coded_log().splitlines())

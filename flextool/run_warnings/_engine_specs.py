@@ -1206,4 +1206,19 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** nothing, if that is meant. For the look-ahead, model the units without `delay`."
         ),
     ),
+    WarningSpec(
+        code="W-0595",
+        message="blend of unequal blocks in '{solve}': storage window not used",
+        title="Storage window ignored: a blend of blocks of different lengths",
+        topic=_STORAGE,
+        body=(
+            "The solve has a `representative_period_storage_window`, and some base period (named as "
+            "period/base period) is blended from representative blocks of different durations. The window cuts "
+            "each block from its start and lines the blocks up by position, which needs blocks of one length, so "
+            "the solve bounds its *_blended_weights storages with each block's highest and lowest level over the "
+            "whole block, as without a window (valid for any lengths, less tight).\n\n"
+            "**How to fix:** give the blocks of each blend the same length (`timeset_duration`), or leave "
+            "`representative_period_storage_window` empty."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS
