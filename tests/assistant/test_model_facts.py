@@ -505,6 +505,8 @@ def test_the_session_sends_the_facts_and_gives_them_to_the_window(facts_project:
 ENGINE_CHECK = """
 import json, sys
 sys.path.insert(0, {root!r})
+from flextool import project_paths
+project_paths.TEST_BUILD_TAG = ""  # a normal build, as every test is (tests/conftest.py)
 import flextool_assistant_entry
 try:
     flextool_assistant_entry.main(["--project-path", {project!r}, "--input-source", "tests.sqlite", "--scenario",
