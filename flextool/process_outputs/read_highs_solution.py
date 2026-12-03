@@ -1679,6 +1679,86 @@ def write_v_self_discharge(
     return path
 
 
+def write_v_state_rp_level(
+    h: "highspy.Highs",
+    *,
+    solve_name: str,
+    output_dir: Path | str,
+    flex_data: "FlexData | None",
+    realized_dispatch_csv: Path | str | None = None,
+    realized_periods_csv: Path | str | None = None,
+    provider: "object | None" = None,
+    col_names_cache: Sequence[str] | None = None,
+    col_value: "object | None" = None,
+) -> "Path | None":
+    """Write ``v_state_rp_level__{solve}.parquet``: the stored level of each blended-weight storage node rebuilt on
+    the timeline steps of its base periods (state units, as ``v_state``).
+
+    # ─── OUTPUT. ─── v_state_rp_level ─────────────────────────────────────────
+    # level[n,d,τ_j(b)] = v_state_inter[n,d,b] + Σ_r rp_weight[d,b,r] · (v_state[n,d,t_r(j)] − v_state[n,d,last_r])
+    #   ∀ n ∈ nodeState_rp, (d,b,τ_j(b),j) ∈ rp_base_step (the j-th timeline step of base period b), d a realized
+    #   period of the solve; t_r(j) = the j-th step of block r, its last step where r is shorter than j
+    # The level the representative-period storage bounds keep within [0, capacity] (rp_inter_period_max_state /
+    # _min_state; whole-block or windowed envelopes bound it, so it may sit inside the bounds): the base period's
+    # chain level plus the weighted deviation of its blocks from their own ends.  At the last step of b it is the
+    # chain level v_state_inter[n,d,b].  Rows (solve, period, time = the base period's timeline step).
+
+    None (no file) without blended-weight storage or base-period steps.
+    """
+    from flextool.engine.model.core._rp_storage import rp_block_steps
+
+    fd = flex_data
+    if (fd is None or fd.nodeState_rp is None or fd.nodeState_rp.height == 0 or fd.rp_base_step is None
+            or fd.rp_base__rep is None):
+        return None
+    steps, _windows = rp_block_steps(fd)
+    if steps is None:
+        return None
+    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
+    values = col_value if col_value is not None else h.getSolution().col_value
+    state = _solution_frame(names, values, "v_state", ("n", "d", "t"))
+    inter = _solution_frame(names, values, "v_state_inter", ("n", "d", "b"))
+    nodes = sorted(str(x) for x in fd.nodeState_rp["n"].cast(pl.Utf8).to_list())
+    # Block r's step at each position j (d, r, j, t) and its last position.
+    blocks = steps.select(d=pl.col("d").cast(pl.Utf8), r=pl.col("r").cast(pl.Utf8), t=pl.col("t").cast(pl.Utf8), j="j")
+    length = blocks.group_by("d", "r").agg(n_r=pl.col("j").max())
+    weights = fd.rp_base__rep.frame.select(d=pl.col("d").cast(pl.Utf8), b=pl.col("b").cast(pl.Utf8),
+                                           r=pl.col("r").cast(pl.Utf8), w=pl.col("value").cast(pl.Float64))
+    base = fd.rp_base_step.select(d=pl.col("d").cast(pl.Utf8), b=pl.col("b").cast(pl.Utf8),
+                                  time=pl.col("t_base").cast(pl.Utf8), j=pl.col("position").cast(pl.Int64))
+    at = (base.join(weights, on=["d", "b"], how="inner").join(length, on=["d", "r"], how="inner")
+          .with_columns(j_r=pl.min_horizontal("j", "n_r"))
+          .join(blocks.rename({"j": "j_r"}), on=["d", "r", "j_r"], how="inner")
+          .join(blocks.rename({"j": "n_r", "t": "t_last"}), on=["d", "r", "n_r"], how="inner"))
+    x = state.filter(pl.col("n").is_in(nodes))
+    dev = (at.join(x.rename({"value": "x_t"}), on=["d", "t"], how="inner")
+           .join(x.rename({"t": "t_last", "value": "x_last"}), on=["n", "d", "t_last"], how="inner")
+           .group_by("n", "d", "b", "time")
+           .agg(dev=(pl.col("w") * (pl.col("x_t") - pl.col("x_last"))).sum()))
+    level = (dev.join(inter.rename({"value": "inter"}), on=["n", "d", "b"], how="inner")
+             .with_columns(value=pl.col("inter") + pl.col("dev")))
+    state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,
+                                realized_dispatch_csv=realized_dispatch_csv,
+                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider,
+                                col_names_cache=names, col_value=values)
+    realized = {str(d) for _s, d, _t in state_df.index}
+    level = level.filter(pl.col("d").is_in(sorted(realized)))
+    if level.height == 0:
+        return None
+    order = base.select("d", "time", "j", "b").unique(subset=["d", "time"], keep="first")
+    wide = (level.join(order.select("d", "time", "b", "j"), on=["d", "time", "b"], how="inner")
+            .sort("d", "b", "j").to_pandas()
+            .pivot_table(index=["d", "time"], columns="n", values="value", sort=False))
+    rows = list(dict.fromkeys(tuple(r) for r in level.join(order, on=["d", "time", "b"], how="inner")
+                              .sort("d", "b", "j").select("d", "time").iter_rows()))
+    wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
+    index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
+    out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
+    path = Path(output_dir) / f"v_state_rp_level__{solve_name}.parquet"
+    write_lean_parquet(out, path)
+    return path
+
+
 def write_v_dual_reserve_balance(
     h: "highspy.Highs",
     *,
@@ -2104,6 +2184,15 @@ def write_all_variables(
             provider=provider,
         )),
         ("v_self_discharge", lambda: write_v_self_discharge(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
+            realized_dispatch_csv=realized_dispatch_csv,
+            realized_periods_csv=realized_periods_csv,
+            provider=provider,
+            col_names_cache=col_names_cache,
+            col_value=col_value,
+        )),
+        ("v_state_rp_level", lambda: write_v_state_rp_level(
             h, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv,

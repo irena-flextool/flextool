@@ -127,6 +127,18 @@ def storage_state(par, s, v, r, debug):
     return [(to_storage_unit(state, s), 'storage_state_dt_e')]
 
 
+def storage_state_rp(par, s, v, r, debug):
+    """The stored energy of each blended-weight storage on the timeline steps of its base periods (MWh): the base
+    period's chain level plus the weighted deviation of its representative blocks (``v_state_rp_level`` × unit
+    size).  Nothing without representative periods."""
+    level = v.state_rp_level
+    if level is None or level.empty:
+        return []
+    level = level.mul(par.entity_unitsize[level.columns], level="node")
+    level.columns = by_storage(level.columns, s)
+    return [(to_storage_unit(level, s), 'storage_state_rp_dt_e')]
+
+
 def storage_usage(par, s, v, r, debug):
     """Net use of each storage with storage_nested_fix_method fix_usage in each realised step (MWh: the flows out
     of its node minus the flows into it, times the step duration), the quantity an upper-level fix_usage caps."""

@@ -99,6 +99,7 @@ OLD_LABELS = {
     ('node_slack_up_dt_e', 'default', 'comparison', 'ylabel'): 'MWh',
     ('storage_state_dt_e', 'chunks', '', 'ylabel'): 'MWh',
     ('storage_state_dt_e', 'default', '', 'ylabel'): 'MWh',
+    ('storage_state_rp_dt_e', 'default', '', 'ylabel'): 'MWh',
     ('unit_VRE_potential_outputNode_d_ee', 'debug', '', 'xlabel'): 'MWh (annualized)',
     ('unit_VRE_potential_outputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
     ('unit_VRE_potential_outputNode_dt_ee', 'debug', '', 'ylabel'): 'MWh/h',

@@ -120,6 +120,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         p_rp_last_step = None,
         rp_base__rep = None,
         rp_period_previous = None,
+        rp_base_step = None,
         flow_from_nodeBalance_eff = flow_from_nb_eff,
         flow_from_nodeBalance_noEff = flow_from_nb_noEff,
         p_nested_solve_first = None,
@@ -551,6 +552,10 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``rp_period_previous`` (d, d_prev): the across-solve chain of the rp periods in solve order.
     rp_period_previous = _rp_frame(_K_rp.SOLVE_DATA_RP_PERIOD_PREVIOUS, "rp_period_previous.csv",
                                    {"period": "d"}, {"prev_period": "d_prev"}, ("d", "d_prev"))
+    # ``rp_base_step`` (d, b, t_base, position): the timeline steps of each base period (labels as text: they need
+    # not be steps of the solve), read by the output that rebuilds the stored level of blended storage.
+    rp_base_step = _rp_frame(_K_rp.SOLVE_DATA_RP_BASE_STEP, "rp_base_step.csv",
+                             {"period": "d"}, {"base_start": "b", "step": "t_base"}, ("d", "b", "t_base", "position"))
 
     # ``rp_base__rep`` — Param keyed by (d, b, r) with the weight of rep block r in base period b of period d
     # (``rp_weights.csv``: period, base_start, rep_start, weight as a stringified float).
@@ -853,6 +858,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         p_rp_last_step = p_rp_last_step,
         rp_base__rep = rp_base__rep,
         rp_period_previous = rp_period_previous,
+        rp_base_step = rp_base_step,
         flow_from_nodeBalance_eff = flow_from_nb_eff,
         flow_from_nodeBalance_noEff = flow_from_nb_noEff,
         p_nested_solve_first = p_nested_solve_first,

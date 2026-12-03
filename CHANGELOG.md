@@ -120,7 +120,8 @@ reference page has a section "What changed for my storages in 4.8.0".
   the previous one ended. Results change for such models: more storage built, or more slack, where the old model
   drew on energy not in store. The new solve parameter `representative_period_storage_window` (hours) bounds blends
   per window of that duration instead of per whole block: tighter for daily-cycling batteries, at the cost of a
-  larger model. New warning **W-0595**: a blend of blocks of different lengths, where the window is not used.
+  larger model. New warning **W-0595**: a blend of blocks of different lengths, where the window is not used. New
+  result table `storage_state_rp__dt`: the level of such storages rebuilt on the time steps of each base period.
 
 ### New features
 

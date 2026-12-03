@@ -620,6 +620,8 @@ class FlexData:
     p_rp_last_step: pl.DataFrame | None = None             # set: (d, r, last_step)
     rp_base__rep: Param | None = None                      # (d, b, r) → weight
     rp_period_previous: pl.DataFrame | None = None         # set: (d, d_prev) — across-solve rp period chain
+    # (d, b, t_base, position): the timeline steps of each base period (text labels), for the rebuilt stored level
+    rp_base_step: pl.DataFrame | None = None
     flow_from_nodeBalance_eff: pl.DataFrame | None = None
     flow_from_nodeBalance_noEff: pl.DataFrame | None = None
     p_state_upper: Param | None = None           # (n, d) — capacity / unitsize

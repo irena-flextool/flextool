@@ -76,6 +76,7 @@ from flextool.process_outputs.out_storage import (
     storage_flow,
     storage_slack,
     storage_state,
+    storage_state_rp,
     storage_usage,
 )
 from flextool.process_outputs.process_results import post_process_results
@@ -750,6 +751,7 @@ ALL_OUTPUTS = [
     node_summary,
     node_additional_results,
     storage_state,
+    storage_state_rp,
     storage_flow,
     storage_slack,
     investment_duals,

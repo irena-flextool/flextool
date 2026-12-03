@@ -384,6 +384,9 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     # Self-discharge per step (MWh) as the balance rows used it (engine writer write_v_self_discharge); empty
     # frame without the parquet.
     v.self_discharge = _read("v_self_discharge", ("node",))
+    # The stored level of the blended-weight storage nodes rebuilt on the timeline steps of their base periods
+    # (state units; engine writer write_v_state_rp_level); empty frame without representative periods.
+    v.state_rp_level = _read("v_state_rp_level", ("node",))
     v.online_linear = _read("v_online_linear", ("process",))
     v.startup_linear = _read("v_startup_linear", ("process",))
     v.shutdown_linear = _read("v_shutdown_linear", ("process",))

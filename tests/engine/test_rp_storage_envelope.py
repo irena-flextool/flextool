@@ -54,9 +54,10 @@ def _steps(n: int) -> list[str]:
 
 def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dict[str, dict[str, float]],
          inflow: dict[str, float], storage: dict, round_trip: bool = False, invest: bool = False,
-         solve: dict | None = None):
+         solve: dict | None = None, outputs: bool = False):
     """Build, solve and return the step.  ``inflow`` (MWh per 1 h step, 0 elsewhere) is on the storage node ``s``
-    (``node_is_the_storage``) or, with ``round_trip``, on balance node ``e`` whose built-in storage is ``S``."""
+    (``node_is_the_storage``) or, with ``round_trip``, on balance node ``e`` whose built-in storage is ``S``.  With
+    ``outputs`` also writes the result tables and returns ``(step, parquet folder)``."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -112,6 +113,10 @@ def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dic
     steps_out = run_chain_from_db(url, "tiny_s", work_folder=work / "w", keep_solutions=True)
     step = steps_out["sol"]
     assert step.solution is not None and step.solution.optimal
+    if outputs:
+        from tests.engine._unit_db import write_run_outputs
+        out = tmp_path_factory.mktemp("rp_envelope_out")
+        return step, write_run_outputs(steps_out, work / "w", "tiny_s", out)
     return step
 
 
@@ -223,3 +228,32 @@ def test_blend_of_blocks_of_different_lengths_takes_whole_blocks(tmp_path_factor
                 storage=_blend_storage(0.1), solve={"representative_period_storage_window": 12.0})
     assert _weighted_up(step) == pytest.approx(30.0, abs=TOL)
     assert any(ln.endswith("[W-0595]") and "p1/t0049" in ln for ln in coded_log().splitlines())
+
+
+# ── The stored level rebuilt on the base period's time steps (storage_state_rp_dt_e) ────────────────────────────
+
+def _level(folder):
+    from flextool.lean_parquet import read_lean_parquet
+
+    df = read_lean_parquet(folder / "storage_state_rp_dt_e.parquet")
+    df = df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df
+    return df["s"]
+
+
+@pytest.mark.parametrize(("window", "end"), [(None, 40.0), (12.0, 20.0)], ids=["whole_block", "window_12h"])
+def test_rebuilt_level_of_the_blended_base_period(tmp_path_factory, window, end):
+    """Z's level on its 24 time steps t0049-t0072: the chain level at its end (10 + the weighted slack: 40 whole
+    block, 20 with 12 h windows) and never below empty; with 12 h windows the bound is exact, so the level reaches 0
+    at the dips (hours 6 and 18: 20 + 0.5·(−40) = 0)."""
+    step, folder = _run(tmp_path_factory, **CASE2, storage=_blend_storage(0.1), outputs=True,
+                        solve={} if window is None else {"representative_period_storage_window": window})
+    level = _level(folder)
+    times = [str(t) for t in level.index.get_level_values("time")]
+    assert times == [f"t{i:04d}" for i in range(49, 73)]
+    assert float(level.iloc[-1]) == pytest.approx(end, abs=TOL)
+    assert float(level.min()) >= -TOL
+    inter = _values(step, "v_state_inter")
+    assert inter[("s", "p1", "t0049")] == pytest.approx(end, abs=TOL)
+    if window is not None:
+        assert float(level.iloc[5]) == pytest.approx(0.0, abs=TOL)
+        assert float(level.iloc[17]) == pytest.approx(0.0, abs=TOL)

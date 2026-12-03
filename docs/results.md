@@ -336,6 +336,11 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
 - The costs of a built-in storage's flow parts (`invest_cost_flow`, `fixed_cost_flow`, the charge and discharge
   costs of a *separate* storage, `other_operational_cost`) are in its rows of `cost_storage_*`, added to the energy
   part's in each category.
+- `storage_state_rp__dt.csv` (table `storage_state_rp_dt_e`, not in the results database) — [MWh] with representative
+  periods, the stored energy of each `*_blended_weights` storage on the time steps of its base periods (the original
+  periods of the timeline the representative blocks stand for): the base period's level plus the weighted deviation
+  of its blocks from their ends, the level FlexTool keeps between empty and full. `storage_state__dt` holds the
+  levels inside the representative blocks, relative to each block's own start.
 - `storage_usage__dt.csv` (table `storage_usage_dt_e`, not in the results database) — [MWh] net use of each storage with `storage_nested_fix_method` *fix_usage* in each realised step: the flows out of its node minus the flows into it, times the step duration (the quantity an upper-level *fix_usage* caps)
 
 ## Unit online and startup

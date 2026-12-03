@@ -505,8 +505,9 @@ There are three methods associated with storage start and end values: `storage_b
     the blended blocks are lined up by position, and the highest and lowest levels are taken per window, so blocks
     that peak in different windows no longer add up. A shorter window comes closer to the real level at the cost
     of a larger model (two variables per window and block, two rows per window and base period); one time step per
-    window is exact. Without it each block is taken whole. The results show the levels inside the representative
-    blocks; they are relative to each block's own start.
+    window is exact. Without it each block is taken whole. `storage_state__dt` shows the levels inside the
+    representative blocks, relative to each block's own start; `storage_state_rp__dt` shows the level rebuilt on the
+    time steps of each base period (its level plus the weighted deviation of its blocks).
 
   - Silent-degrade behaviour: any `*_blended_weights` method on a storage in a solve whose active timeset has no `representative_period_weights` is automatically downgraded to the corresponding non-RP variant for that solve. The same storage entity can therefore drive an RP investment solve and a chronological dispatch solve back-to-back without changing the parameter value.
 

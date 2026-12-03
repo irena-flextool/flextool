@@ -572,6 +572,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "nodeGroup_flows_dt_gpe": ENERGY_PERSTEP,
     "node_inflow__dt": ENERGY_PERSTEP,
     "storage_state_dt_e": STORAGE_STATE,
+    "storage_state_rp_dt_e": STORAGE_STATE,
     "storage_usage_dt_e": ENERGY_PERSTEP,
     "storage_flow_dt_ep": RATE,
     "storage_flow_d_ep": ENERGY_ANNUAL,
@@ -889,6 +890,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                            "mean of the two step durations), the divisor of the ramp histogram's rate; empty "
                            "where the ramp envelope row is empty.",
     "storage_state_dt_e": "Stored energy of each storage at each time step.",
+    "storage_state_rp_dt_e": "Stored energy of each *_blended_weights storage of a solve on representative periods "
+                             "on the timeline steps of its base periods: the base period's level plus the weighted "
+                             "deviation of its representative blocks (storage_state_dt_e holds the levels inside "
+                             "the blocks, relative to each block's own start).",
     "storage_flow_dt_ep": "Flows of each built-in storage in each time step: the charge into the storage, the "
                           "discharge into its node, what the losses take on each way (the draw less the flow) and "
                           "the self discharge.",
@@ -1112,6 +1117,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "transition_hours_dt": OutputDims(_DT, ("param",), kinds=_PARAM_QUANTITY),
     "node_d_ep": OutputDims(_D, ("node", "category"), "node_dt_ep", _NODE_CATEGORY),
     "storage_state_dt_e": OutputDims(_DT, ("storage",)),
+    "storage_state_rp_dt_e": OutputDims(_DT, ("storage",)),
     "storage_flow_dt_ep": OutputDims(_DT, ("storage", "parameter"), "storage_flow_d_ep", _PARAMETER_QUANTITY),
     "storage_flow_d_ep": OutputDims(_D, ("storage", "parameter"), "storage_flow_dt_ep", _PARAMETER_QUANTITY),
     "storage_slack_up_dt_e": OutputDims(_DT, ("storage",), "storage_slack_up_d_e"),
@@ -1674,6 +1680,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "nodeGroup_ramp_envelope_dt_gp": UnitSource("group", _U.GROUP_MEMBERS),
     "node_d_ep": UnitSource("node", _U.NODE),
     "storage_state_dt_e": UnitSource("storage", _U.STORAGE),
+    "storage_state_rp_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_usage_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_flow_dt_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
     "storage_flow_d_ep": UnitSource("storage", _U.STORAGE, side="parameter"),

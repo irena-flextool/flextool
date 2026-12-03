@@ -1098,7 +1098,8 @@ def _compute_rp_frames(
     ``rp_base_first.csv`` / ``rp_base_last.csv`` (period, base_start), ``rp_period_previous.csv``
     (period, prev_period), ``rp_block_first.csv`` / ``rp_block_last.csv`` (period, step),
     ``rp_block_start_last.csv`` (period, rep_start, last_step), ``rp_base_period_set.csv``
-    (period, base_start), ``rp_rep_period_set.csv`` (period: the rep starts), ``timestep_weight.csv``
+    (period, base_start), ``rp_rep_period_set.csv`` (period: the rep starts), ``rp_base_step.csv`` (period,
+    base_start, step, position: the timeline steps of each base period), ``timestep_weight.csv``
     (period, time, weight).
     """
     chain_rows: list[tuple[Any, ...]] = []
@@ -1110,6 +1111,7 @@ def _compute_rp_frames(
     base_period_rows: list[tuple[Any, ...]] = []
     rep_period_rows: list[tuple[Any, ...]] = []
     weights_rows: list[tuple[Any, ...]] = []
+    base_step_rows: list[tuple[Any, ...]] = []
     cost_rows: list[tuple[Any, ...]] = []
     for p_name, p_rp_w, p_ts_dur, p_tl_steps in per_period_inputs:
         sub = _compute_rp_period_frames(p_rp_w, p_ts_dur, p_name, p_tl_steps)
@@ -1122,6 +1124,7 @@ def _compute_rp_frames(
         base_period_rows.extend((p_name,) + r for r in sub["rp_base_period_set.csv"].iter_rows())
         rep_period_rows.extend(sub["rp_rep_period_set.csv"].iter_rows())
         weights_rows.extend((p_name,) + r for r in sub["rp_weights.csv"].iter_rows())
+        base_step_rows.extend((p_name,) + r for r in sub["rp_base_step.csv"].iter_rows())
         cost_rows.extend(sub["timestep_weight.csv"].iter_rows())
     out: dict[str, pl.DataFrame] = {}
     out["rp_weights.csv"] = _to_utf8_frame(("period", "base_start", "rep_start", "weight"), weights_rows)
@@ -1135,6 +1138,7 @@ def _compute_rp_frames(
     out["rp_base_period_set.csv"] = _to_utf8_frame(("period", "base_start"), base_period_rows)
     out["rp_rep_period_set.csv"] = _to_utf8_frame(("period",), rep_period_rows)
     out["timestep_weight.csv"] = _to_utf8_frame(("period", "time", "weight"), cost_rows)
+    out["rp_base_step.csv"] = _to_utf8_frame(("period", "base_start", "step", "position"), base_step_rows)
     return out
 
 
@@ -1246,6 +1250,19 @@ def _compute_rp_period_frames(
         ("period",), [(r,) for r in rp_starts],
     )
 
+    # 5c. rp_base_step.csv — the timeline steps of each base period with their position (1, 2, ...): from the
+    # base start up to the next base start (or the end of the timeline), at most as many steps as the longest
+    # representative block of its blend.  The output rebuilds the stored level on these steps.
+    rp_len = {start: last - first + 1 for (first, last), start in zip(rp_ranges, rp_starts)}
+    base_step_rows: list[tuple[Any, ...]] = []
+    for i, base in enumerate(base_starts):
+        first = step_to_idx[base]
+        end = step_to_idx[base_starts[i + 1]] if i + 1 < n_base else len(timeline_steps)
+        longest = max((rp_len[r] for r, w in rp_weights[base].items() if w > 1e-10 and r in rp_len), default=0)
+        for pos in range(min(end - first, longest)):
+            base_step_rows.append((base, timeline_steps[first + pos], str(pos + 1)))
+    out["rp_base_step.csv"] = _to_utf8_frame(("base_start", "step", "position"), base_step_rows)
+
     # 6. timestep_weight.csv — normalised per-timestep weight.
     w_r: dict[str, float] = {r: 0.0 for r in rp_starts}
     for base_weights in rp_weights.values():
@@ -1285,6 +1302,7 @@ _RP_BASENAME_TO_PROVIDER_KEY: dict[str, str] = {
     "rp_base_period_set.csv": K.SOLVE_DATA_RP_BASE_PERIOD_SET,
     "rp_rep_period_set.csv": K.SOLVE_DATA_RP_REP_PERIOD_SET,
     "rp_period_previous.csv": K.SOLVE_DATA_RP_PERIOD_PREVIOUS,
+    "rp_base_step.csv": K.SOLVE_DATA_RP_BASE_STEP,
     "timestep_weight.csv": "solve_data/timestep_weight",
 }
 
@@ -1398,6 +1416,7 @@ _EMPTY_RP_HEADERS: dict[str, tuple[str, ...]] = {
     "rp_block_start_last.csv": ("period", "rep_start", "last_step"),
     "rp_base_period_set.csv": ("period", "base_start"),
     "rp_rep_period_set.csv": ("period",),
+    "rp_base_step.csv": ("period", "base_start", "step", "position"),
     "timestep_weight.csv": ("period", "time", "weight"),
 }
 

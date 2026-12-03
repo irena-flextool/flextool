@@ -1933,6 +1933,21 @@ plots:
         scenario_rule: g
         comparison_overrides:
           max_subplots_per_file: 2
+  'Storage level of representative periods':
+    group: 10
+    order: 3
+    storage_state_rp_dt_e:
+      default:
+        variant: h
+        map_dimensions_for_plots: [dt_e, tt_l]
+        color_entity_class: storage
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        ylabel: '{A}'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_se, tt_lu]
+          skip_data_with_only_zeroes: true
+          legend: shared
 
   # Unit and connection (process) details
   'Unit cf for inputs':
@@ -2463,6 +2478,7 @@ rename:
   storage_slack_up_d_e: [slack__upward__storage__d, true]
   storage_slack_up_dt_e: [slack__upward__storage__dt, true]
   storage_state_dt_e: [storage_state__dt, true]
+  storage_state_rp_dt_e: [storage_state_rp__dt, true]
   storage_usage_dt_e: [storage_usage__dt, true]
   process_co2_d_eee: [process__d_co2, true]
   years_represented__d: [years_represented__d, false]

@@ -318,8 +318,9 @@ def rp_block_steps(d, window: "float | None" = None,
                    solve: "str | None" = None) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
     """``(steps, windows)`` of the representative blocks of a solve; ``(None, None)`` without blocks.
 
-    steps (d, t, r, k): every step t of every block (the steps of ``dt`` from the block's first step r, a row of
-    ``rp_block_first``, through its ``p_rp_last_step``), with the window k it falls in; windows (d, t, k): the windows
+    steps (d, t, r, k, j): every step t of every block (the steps of ``dt`` from the block's first step r, a row of
+    ``rp_block_first``, through its ``p_rp_last_step``), with the window k it falls in and its position j in the
+    block (1 for the first step, Int64); windows (d, t, k): the windows
     of each block, t = r (the index of v_state_rp_max / v_state_rp_min).  d, t and r take ``dt``'s dtypes, k is a
     label ("1", "2", ...).  The level at the end of step t lies τ hours after the block start (the step durations
     of the block through t); with a ``window`` of W hours it is in window ⌈τ/W⌉ (at least 1), so the block is cut
@@ -367,7 +368,7 @@ def rp_block_steps(d, window: "float | None" = None,
     else:
         steps = steps.with_columns(
             k=pl.max_horizontal((pl.col("_tau") / window - 1e-9).ceil(), pl.lit(1.0)).cast(pl.Int64).cast(pl.Utf8))
-    steps = steps.select("d", "t", "r", "k")
+    steps = steps.with_columns(j=(pl.col("_i") - pl.col("_i0") + 1).cast(pl.Int64)).select("d", "t", "r", "k", "j")
     windows = steps.select("d", pl.col("r").alias("t"), "k").unique(maintain_order=True)
     return steps, windows
 

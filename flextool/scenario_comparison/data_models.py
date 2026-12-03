@@ -108,6 +108,7 @@ class TimeSeriesResults:
     node_slack_down_dt_e: pd.DataFrame | None = None
     node_slack_down_d_e: pd.DataFrame | None = None
     storage_state_dt_e: pd.DataFrame | None = None
+    storage_state_rp_dt_e: pd.DataFrame | None = None
     storage_usage_dt_e: pd.DataFrame | None = None
     storage_capacity_ed_p: pd.DataFrame | None = None
     storage_cohort_capacity_ed_p: pd.DataFrame | None = None
