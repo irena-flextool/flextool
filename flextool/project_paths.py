@@ -1,0 +1,203 @@
+"""The names of a project's results folders, results database, settings file and input-source copies.
+
+Every per-project name FlexTool writes or reads goes through this module, so a test build can keep its files apart
+from those of the released FlexTool on the same projects.
+
+:data:`TEST_BUILD_TAG` is empty on ``main`` and in every release: each name is then exactly the base name
+(``output_parquet``, ``results.sqlite``, ``settings.yaml`` …).  A release-candidate test branch sets it (e.g.
+``"v85test"``); the side-by-side mode is then on in the FlexTool window, which calls :func:`activate`, and in the
+runs it starts (they inherit :data:`ENV_VAR`).  Command-line runs never set the switch, so they read and write
+exactly what their arguments name.  While the mode is on:
+
+* an input source ``<name>.<ext>`` in a project is used through its copy ``<name>.<tag>.<ext>`` next to it, made
+  once (:func:`input_files`, :func:`external_refs`); the original is only read, to copy it.  Deleting the copy makes
+  the next refresh copy the original again;
+* the project settings are ``settings.<tag>.yaml``, seeded once from ``settings.yaml`` (:func:`settings_file`);
+* result folders and the results database carry the tag (:func:`name`): ``output_parquet.<tag>/``,
+  ``results.<tag>.sqlite``.
+
+Outside the mode every test copy (``*.v<NN>test.*``, of any test build) is left out of the input sources.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+from collections.abc import Iterable
+from pathlib import Path, PurePath
+
+logger = logging.getLogger(__name__)
+
+#: Empty on ``main`` and in releases; ``v<NN>test`` on a release-candidate test branch.  ``publish.yml`` refuses to
+#: build a release while it is set (``tests/test_project_paths.py``).
+TEST_BUILD_TAG = "v85test"
+
+#: Set to ``1`` by the FlexTool window of a test build (:func:`activate`) and inherited by the runs it starts.
+ENV_VAR = "FLEXTOOL_TEST_BUILD"
+
+# Base names: the names of a normal build, and the names inside a project package.
+PARQUET = "output_parquet"
+CSV = "output_csv"
+PLOTS = "output_plots"
+EXCEL = "output_excel"
+PLOT_COMPARISONS = "output_plot_comparisons"
+PARQUET_COMPARISON = "output_parquet_comparison"
+RESULTS_DB = "results.sqlite"
+SETTINGS = "settings.yaml"
+
+#: A test copy of any test build, or a file made from one (``a.v85test_v85.sqlite``): the mark in the file stem.
+_TEST_COPY = re.compile(r"\.v\d+test(?:[._]|$)")
+#: The form a non-empty :data:`TEST_BUILD_TAG` must have, so that every other build recognises its copies.
+TAG_FORM = re.compile(r"v\d+test")
+
+#: Copies already announced in the log this session (one line per file, not one per refresh).
+_announced: set[Path] = set()
+
+
+def activate() -> None:
+    """Switch the side-by-side mode on for this process and the runs it starts (a test build only)."""
+    if TEST_BUILD_TAG:
+        os.environ[ENV_VAR] = "1"
+
+
+def active() -> bool:
+    return bool(TEST_BUILD_TAG) and os.environ.get(ENV_VAR) == "1"
+
+
+def name(base: str) -> str:
+    """The name of the project folder or file *base* in this build: ``<stem>.<tag><suffix>`` while the mode is on
+    (``output_parquet.v85test``, ``results.v85test.sqlite``), else *base*."""
+    if not active():
+        return base
+    p = PurePath(base)
+    return f"{p.stem}.{TEST_BUILD_TAG}{p.suffix}"
+
+
+def parquet_dir(root: str | os.PathLike) -> Path:
+    return Path(root) / name(PARQUET)
+
+
+def csv_dir(root: str | os.PathLike) -> Path:
+    return Path(root) / name(CSV)
+
+
+def plots_dir(root: str | os.PathLike) -> Path:
+    return Path(root) / name(PLOTS)
+
+
+def excel_dir(root: str | os.PathLike) -> Path:
+    return Path(root) / name(EXCEL)
+
+
+def plot_comparisons_dir(root: str | os.PathLike) -> Path:
+    return Path(root) / name(PLOT_COMPARISONS)
+
+
+def parquet_comparison_dir(root: str | os.PathLike) -> Path:
+    return Path(root) / name(PARQUET_COMPARISON)
+
+
+def results_db(root: str | os.PathLike) -> Path:
+    return Path(root) / name(RESULTS_DB)
+
+
+def project_subdirs() -> list[str]:
+    """The folders of a new project."""
+    return ["input_sources", "converted", "intermediate", "work",
+            *(name(base) for base in (PLOTS, PARQUET, CSV, EXCEL, PLOT_COMPARISONS))]
+
+
+def settings_file(project_path: Path) -> Path:
+    """The project settings file to read and write: while the mode is on ``settings.<tag>.yaml``, seeded once from
+    ``settings.yaml`` so the project keeps its settings."""
+    path = Path(project_path) / name(SETTINGS)
+    original = Path(project_path) / SETTINGS
+    if path != original and not path.exists() and original.is_file():
+        try:
+            shutil.copy2(original, path)
+        except OSError as exc:
+            logger.error("Test build: could not copy %s to %s (%s).", original, path, exc)
+    return path
+
+
+def is_test_copy(path: PurePath) -> bool:
+    """Whether *path* is a test copy of any test build (``a.v85test.sqlite``) or a file made from one."""
+    return _TEST_COPY.search(path.stem) is not None
+
+
+def is_copy(path: PurePath) -> bool:
+    """Whether *path* is a copy of this test build (or a file made from one, e.g. ``a.v85test_v85.sqlite``)."""
+    return bool(TEST_BUILD_TAG) and f".{TEST_BUILD_TAG}" in path.stem
+
+
+def is_used(path: PurePath) -> bool:
+    """Whether this build reads the project database *path* (input source or its conversion): while the mode is on
+    only its own copies, otherwise everything but test copies."""
+    return is_copy(path) if active() else not is_test_copy(path)
+
+
+def copy_path(original: Path) -> Path:
+    return original.with_name(f"{original.stem}.{TEST_BUILD_TAG}{original.suffix}")
+
+
+def _ensure_copy(original: Path) -> Path | None:
+    """The copy of *original*, made now when it does not exist; ``None`` when it cannot be made."""
+    copy = copy_path(original)
+    if not copy.exists():
+        try:
+            shutil.copy2(original, copy)
+        except OSError as exc:
+            logger.error("Test build: could not copy %s to %s (%s); the source is left out.", original, copy, exc)
+            return None
+        logger.warning("Test build: copied %s to %s.", original.name, copy.name)
+    if copy not in _announced:
+        _announced.add(copy)
+        logger.warning(
+            "Test build: input source %s is used through its copy %s; %s itself is never changed.  "
+            "Delete the copy to copy the original again.", original.name, copy, original.name,
+        )
+    return copy
+
+
+def input_files(files: Iterable[Path]) -> list[Path]:
+    """The input-source files to list in place of *files* (one folder's files, sorted).
+
+    While the mode is on each original is replaced by its copy (made when missing), a copy whose original is gone
+    stays and copies of other test builds are left out; otherwise every test copy is left out.
+    """
+    files = list(files)
+    if not active():
+        return [path for path in files if not is_test_copy(path)]
+    used: list[Path] = []
+    for path in files:
+        if is_copy(path):
+            target = path
+        elif is_test_copy(path):
+            continue
+        else:
+            target = _ensure_copy(path)
+        if target is not None and target not in used:
+            used.append(target)
+    return sorted(used)
+
+
+def external_refs(refs: dict[str, str], project_path: Path) -> None:
+    """Point each external reference of *refs* (name → project-relative POSIX path) at its copy, made when missing.
+
+    Rewrites *refs* in place; they live in ``settings.<tag>.yaml`` (:func:`settings_file`), never in the released
+    build's settings.  Unchanged while the mode is off.
+    """
+    if not active():
+        return
+    for ref_name, rel in list(refs.items()):
+        if is_copy(PurePath(ref_name)):
+            continue
+        path = (project_path / rel).resolve()
+        if not path.is_file():
+            continue
+        copy = _ensure_copy(path)
+        if copy is None:
+            continue
+        del refs[ref_name]
+        refs[copy.name] = (PurePath(rel).parent / copy.name).as_posix()

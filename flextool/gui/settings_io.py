@@ -6,7 +6,7 @@ from typing import Callable
 
 import yaml
 
-from flextool import _test_branch
+from flextool import project_paths
 from flextool.gui.data_models import (
     SOLVER_SETTINGS_REVISION,
     ExecutionLimits,
@@ -18,7 +18,6 @@ from flextool.gui.data_models import (
     ViewerSettings,
 )
 
-SETTINGS_FILENAME = "settings.yaml"
 GLOBAL_SETTINGS_FILENAME = "projects.yaml"
 
 # Values the Solver options dialog can store; ``None`` (not in the tuples) is the dialog's "Default" entry.
@@ -95,7 +94,7 @@ def load_project_settings(
     of an earlier GUI and the update changes how its runs solve, *on_solver_defaults_reset* is called (the
     caller prints :func:`solver_defaults_notice`, lists the message and saves, which records the update).
     """
-    settings_file = _test_branch.settings_file(project_path, SETTINGS_FILENAME)
+    settings_file = project_paths.settings_file(project_path)
     if not settings_file.exists():
         return ProjectSettings()
 
@@ -347,7 +346,7 @@ def load_project_settings(
 
 def save_project_settings(project_path: Path, settings: ProjectSettings) -> None:
     """Save project settings to settings.yaml in the project directory."""
-    settings_file = _test_branch.settings_file(project_path, SETTINGS_FILENAME)
+    settings_file = project_paths.settings_file(project_path)
     project_path.mkdir(parents=True, exist_ok=True)
 
     data = asdict(settings)

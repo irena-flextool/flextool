@@ -62,6 +62,8 @@ from typing import Callable
 
 import yaml
 
+from flextool import project_paths
+
 logger = logging.getLogger(__name__)
 
 FORMAT = "flextool.project"
@@ -69,10 +71,11 @@ FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 PACKAGE_SUFFIX = ".flextool.zip"
 
-SETTINGS_FILE = "settings.yaml"
+#: A package holds the base names of a normal build (``flextool.project_paths``), also when a test build makes it.
+SETTINGS_FILE = project_paths.SETTINGS
 PLOT_SETTINGS_FILE = "plot_settings.yaml"
 INPUT_DIR = "input_sources"
-RESULTS_DIR = "output_parquet"
+RESULTS_DIR = project_paths.PARQUET
 SOLVER_CONFIG_DIR = "solver_config"
 #: Where an earlier 4.4 development build's import put the shipped solver option files inside the project (not read
 #: by a run); the FlexTool window renames it to ``solver_config/`` (:func:`adopt_imported_solver_config`).
@@ -84,13 +87,9 @@ HELD_SUFFIX = ".review"
 DROPPED_SETTINGS = ("execution_limits", "max_workers", "scenario_resource_history", "external_refs")
 #: Project folders and files never packaged: FlexTool makes them again from the results, or they are scratch.
 REGENERATED = (
-    "output_plots", "output_csv", "output_excel", "output_plot_comparisons", "output_parquet_comparison",
-    "results.sqlite", "results.sqlite.lock", "work", "converted", "intermediate",
-)
-#: The folders of a new project (``flextool.gui.project_utils.PROJECT_SUBDIRS``); import makes the missing ones.
-_PROJECT_SUBDIRS = (
-    "input_sources", "converted", "intermediate", "work", "output_plots", "output_parquet", "output_csv",
-    "output_excel", "output_plot_comparisons",
+    project_paths.PLOTS, project_paths.CSV, project_paths.EXCEL, project_paths.PLOT_COMPARISONS,
+    project_paths.PARQUET_COMPARISON, project_paths.RESULTS_DB, f"{project_paths.RESULTS_DB}.lock", "work", "converted",
+    "intermediate",
 )
 _CHUNK = 1 << 20
 #: The run record and the run log of a result run (``flextool.run_record``).
@@ -1502,7 +1501,7 @@ def _import(
                 mtime_ns = facts.get("mtime_ns")
                 if isinstance(mtime_ns, int):
                     os.utime(dest, ns=(mtime_ns, mtime_ns))
-            for sub in _PROJECT_SUBDIRS:
+            for sub in project_paths.project_subdirs():
                 (partial / sub).mkdir(exist_ok=True)
             dropped_refs = _drop_outside_refs(partial)
             held, dropped = settle_shipped_solver_config(partial / SOLVER_CONFIG_DIR, drop_templates=True)

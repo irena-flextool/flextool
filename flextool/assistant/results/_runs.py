@@ -16,7 +16,6 @@ from the current successful runs (P0 §5.6).
 """
 from __future__ import annotations
 
-from flextool import _test_branch
 import json
 import os
 import threading
@@ -26,14 +25,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from flextool import project_paths
 from flextool import run_record
 from flextool.assistant import project
 from flextool.assistant.context import NO_RECORD_STATE, AssistantContext
 from flextool.assistant.caps import Rendered
 from flextool.assistant.errors import ToolError, close_names, message, name_list, quoted
 
-RESULTS_DIR = "output_parquet"
-COMPARISON_DIR = "output_parquet_comparison"
 COMPARISON_METADATA = "_metadata.json"
 #: The ``format`` of ``_metadata.json`` whose members can be fresh (``db_reader.COMPARISON_METADATA_FORMAT``).
 COMPARISON_FORMAT = 2
@@ -209,7 +207,7 @@ def _ranked_alternatives(ctx: AssistantContext, source: project.Source, scenario
 
 
 def results_dir(ctx: AssistantContext) -> Path:
-    return ctx.project_path / _test_branch.out(RESULTS_DIR)
+    return project_paths.parquet_dir(ctx.project_path)
 
 
 def run_folders(ctx: AssistantContext) -> list[Path]:
@@ -548,7 +546,7 @@ def comparison_state(ctx: AssistantContext) -> dict | None:
     metadata-only update, released FlexTool) or of an older format is never usable: the tools then read each
     scenario's own folder.
     """
-    path = ctx.project_path / _test_branch.out(COMPARISON_DIR) / COMPARISON_METADATA
+    path = project_paths.parquet_comparison_dir(ctx.project_path) / COMPARISON_METADATA
     try:
         meta = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

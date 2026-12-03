@@ -8,7 +8,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from flextool import _test_branch
+from flextool import project_paths
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
 from flextool.sqlite_url import sqlite_url_string
@@ -129,7 +129,7 @@ class InputSourceManager:
         if self.input_dir.is_dir():
             files = [f for f in sorted(self.input_dir.iterdir())
                      if f.suffix.lower() in SUPPORTED_EXTENSIONS and f.is_file()]
-            for filepath in _test_branch.input_files(files):
+            for filepath in project_paths.input_files(files):
                 file_type = filepath.suffix.lstrip(".").lower()
                 sources.append(
                     InputSourceInfo(
@@ -140,7 +140,7 @@ class InputSourceManager:
                     )
                 )
 
-        _test_branch.external_refs(self.settings.external_refs, self.project_path)
+        project_paths.external_refs(self.settings.external_refs, self.project_path)
         for ext_name, rel_path in self.settings.external_refs.items():
             ext = Path(ext_name).suffix.lower()
             if ext not in SUPPORTED_EXTENSIONS:
@@ -334,7 +334,7 @@ class InputSourceManager:
         """
         from flextool.gui.scenario_key import resolve_source_number, LEGACY_SOURCE_NUMBER
 
-        parquet_dir = self.project_path / _test_branch.out("output_parquet")
+        parquet_dir = project_paths.parquet_dir(self.project_path)
         counts: dict[int, int] = {}
         if not parquet_dir.is_dir():
             return counts
@@ -521,7 +521,7 @@ class InputSourceManager:
         """
         from flextool.gui.scenario_key import resolve_source_number
 
-        parquet = self.project_path / _test_branch.out("output_parquet")
+        parquet = project_paths.parquet_dir(self.project_path)
         out: list[tuple[Path, str]] = []
         if not parquet.is_dir():
             return out
@@ -567,7 +567,7 @@ class InputSourceManager:
         """
         from flextool.gui.scenario_key import format_subdir
 
-        parquet = self.project_path / _test_branch.out("output_parquet")
+        parquet = project_paths.parquet_dir(self.project_path)
         moved = 0
         conflicts: list[str] = []
         for folder, scen in self.result_folders_for_number(old_number):
@@ -700,10 +700,10 @@ class InputSourceManager:
 
         candidates: list[tuple[str, Path, bool]] = []
         if self.input_dir.is_dir():
-            for filepath in _test_branch.input_files(
+            for filepath in project_paths.input_files(
                     f for f in sorted(self.input_dir.iterdir()) if f.suffix.lower() == ".sqlite" and f.is_file()):
                 candidates.append((filepath.name, filepath, False))
-        _test_branch.external_refs(self.settings.external_refs, self.project_path)
+        project_paths.external_refs(self.settings.external_refs, self.project_path)
         for ext_name, rel_path in self.settings.external_refs.items():
             if Path(ext_name).suffix.lower() != ".sqlite":
                 continue
@@ -796,11 +796,11 @@ class InputSourceManager:
     def _registered_sqlite_paths(self) -> list[Path]:
         paths: list[Path] = []
         if self.input_dir.is_dir():
-            paths.extend(_test_branch.input_files(
+            paths.extend(project_paths.input_files(
                 p for p in sorted(self.input_dir.iterdir())
                 if p.suffix.lower() == ".sqlite" and p.is_file()
             ))
-        _test_branch.external_refs(self.settings.external_refs, self.project_path)
+        project_paths.external_refs(self.settings.external_refs, self.project_path)
         for ext_name, rel_path in self.settings.external_refs.items():
             if Path(ext_name).suffix.lower() == ".sqlite":
                 abs_path = (self.project_path / rel_path).resolve()

@@ -1,6 +1,5 @@
 """Dispatch area plots: render and save stacked-area dispatch plots for nodeGroups and nodes."""
 
-from flextool import _test_branch
 import logging
 
 import pandas as pd
@@ -10,6 +9,7 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 import numpy as np
 
+from flextool import project_paths
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import TimeSeriesResults, DispatchMappings
 from flextool.scenario_comparison.dispatch_data import (
@@ -489,7 +489,7 @@ def union_dispatch_metadata(
 
     for scenario in scenarios:
         meta_path = (
-            project_path / _test_branch.out("output_parquet") / scenario / "_dispatch_metadata.json"
+            project_paths.parquet_dir(project_path) / scenario / "_dispatch_metadata.json"
         )
         if not meta_path.is_file():
             continue

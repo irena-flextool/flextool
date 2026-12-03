@@ -24,13 +24,14 @@ Two helpers live here:
 """
 from __future__ import annotations
 
-from flextool import _test_branch
 import dataclasses
 import logging
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+
+from flextool import project_paths
 
 try:
     from flextool.lean_parquet import read_lean_parquet
@@ -217,7 +218,7 @@ def union_raw_data(
     pieces: list[pd.DataFrame] = []
     found: list[str] = []
     for s in scenarios:
-        path = Path(project_path) / _test_branch.out("output_parquet") / s / f"{result_key}.parquet"
+        path = project_paths.parquet_dir(project_path) / s / f"{result_key}.parquet"
         if not path.is_file():
             continue
         try:

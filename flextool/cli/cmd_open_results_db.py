@@ -31,6 +31,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from flextool import project_paths
 from flextool.cli._console import run_tool
 from flextool.cli.cmd_run_flextool import resolve_output_path
 from flextool.gui.platform_utils import spine_db_editor_argv
@@ -50,7 +51,7 @@ def resolve_results_db_path(project_folder_file, output_location=None):
         cwd=Path.cwd(),
         project_folder_file=project_folder_file,
     )
-    return Path(output_root) / "results.sqlite"
+    return project_paths.results_db(output_root)
 
 
 def output_locations_from_db(output_info_db_url):
@@ -144,7 +145,7 @@ def _open_from_output_info(output_info_db_url):
         return 1
     urls, missing = [], []
     for loc in locations:
-        path = Path(loc) / "results.sqlite"
+        path = project_paths.results_db(loc)
         if path.exists():
             urls.append(_to_sqlite_url(path))
         else:

@@ -19,10 +19,10 @@ import yaml
 
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.settings_io import (
-    SETTINGS_FILENAME,
     load_project_settings,
     save_project_settings,
 )
+from flextool.project_paths import SETTINGS
 
 _CALIB_FIELDS = (
     "calib_rp_n_rp",
@@ -69,7 +69,7 @@ def test_calib_settings_round_trip(tmp_path: Path):
 
 def test_calib_settings_defaults_when_absent(tmp_path: Path):
     """A settings.yaml lacking the calib_* keys yields the defaults."""
-    (tmp_path / SETTINGS_FILENAME).write_text(
+    (tmp_path / SETTINGS).write_text(
         yaml.safe_dump({"scaling": "basic"}), encoding="utf-8"
     )
     loaded = load_project_settings(tmp_path)
@@ -82,7 +82,7 @@ def test_calib_settings_defaults_when_absent(tmp_path: Path):
 def test_calib_settings_malformed_tolerated(tmp_path: Path):
     """Malformed calib_* values load without raising, falling back to
     defaults and dropping bad list elements."""
-    (tmp_path / SETTINGS_FILENAME).write_text(
+    (tmp_path / SETTINGS).write_text(
         yaml.safe_dump(
             {
                 "calib_sizing": "bogus",
@@ -110,7 +110,7 @@ def test_calib_settings_malformed_tolerated(tmp_path: Path):
 def test_calib_legacy_add_to_scenario_migrates(tmp_path: Path):
     """A pre-3-way settings.yaml migrates the old bool to the new mode string."""
     for flag, expected in ((False, "detached"), (True, "add")):
-        (tmp_path / SETTINGS_FILENAME).write_text(
+        (tmp_path / SETTINGS).write_text(
             yaml.safe_dump({"calib_rp_add_to_scenario": flag}), encoding="utf-8"
         )
         loaded = load_project_settings(tmp_path)
