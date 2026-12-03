@@ -49,6 +49,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from flextool import project_paths
 from flextool._child_python import child_env, python_module_argv
 from flextool._resources import package_data_path
 from flextool._solver_config_source import gui_solver_config_ladder, solver_config_dir_flags
@@ -230,7 +231,7 @@ def read_timings(path: Path) -> list[dict[str, str]]:
 
 
 def _verdict(output_location: Path, subdir: str) -> str:
-    status = output_location / "output_parquet" / subdir / "_run_status.json"
+    status = project_paths.parquet_dir(output_location) / subdir / "_run_status.json"
     try:
         data = json.loads(status.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -269,7 +270,7 @@ def run_one(run: Run, folder: Path, threads: int = GUI_DEFAULT_THREADS) -> RunRe
         t0 = time.perf_counter()
         proc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, check=False)
         wall_s = time.perf_counter() - t0
-    rows = read_timings(out / "output_csv" / run.scenario / "timings.csv") or read_timings(
+    rows = read_timings(project_paths.csv_dir(out) / run.scenario / "timings.csv") or read_timings(
         work / "solve_data" / "timings.csv")
     verdict = _verdict(out, run.scenario) or ("failed" if proc.returncode else "")
     return RunResult(run=run, wall_s=wall_s, ok=proc.returncode == 0, verdict=verdict,

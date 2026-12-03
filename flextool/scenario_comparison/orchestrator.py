@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from flextool import _test_branch
 import logging
 import os
 from pathlib import Path
@@ -10,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+from flextool import project_paths
 from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
@@ -351,7 +351,7 @@ def run(
     # only when the user did not pass an explicit ``--plot-dir`` and a sensible
     # project root exists.  An explicit ``--plot-dir`` always wins.
     if plot_dir_is_default and project_root is not None:
-        plot_dir = str(project_root / _test_branch.out("output_plot_comparisons"))
+        plot_dir = str(project_paths.plot_comparisons_dir(project_root))
 
     os.makedirs(plot_dir, exist_ok=True)
 

@@ -252,13 +252,13 @@ def fingerprint(source_sha256: str, run_ids: list[str | None]) -> str:
 
 # --- the project ----------------------------------------------------------------------------------------------
 def _new_project(root: Path) -> Path:
-    from flextool.gui.project_utils import PROJECT_SUBDIRS
+    from flextool.project_paths import project_subdirs
 
     project = Path(root) / PROJECT_NAME
     if project.exists():
         raise GroundingBuildError(f"{project} exists already; build into an empty folder")
     project.mkdir(parents=True)
-    for sub in PROJECT_SUBDIRS:
+    for sub in project_subdirs():
         (project / sub).mkdir()
     return project
 

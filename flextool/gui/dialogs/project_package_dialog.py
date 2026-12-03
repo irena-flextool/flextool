@@ -240,7 +240,7 @@ class ExportDialog(tk.Toplevel):
             for _name, path, exists in self._fixed["external"]:
                 if exists:
                     total += path.stat().st_size
-        for name in ("settings.yaml", "plot_settings.yaml"):
+        for name in (pp.SETTINGS_FILE, pp.PLOT_SETTINGS_FILE):
             path = self._project_dir / name
             if path.is_file():
                 total += path.stat().st_size

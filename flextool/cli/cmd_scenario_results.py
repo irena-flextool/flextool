@@ -9,6 +9,7 @@ from pathlib import Path
 
 import matplotlib
 from spinedb_api import from_database, Array
+from flextool import project_paths
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.sqlite_url import sqlite_file_path
 from spinedb_api.filters.alternative_filter import alternative_filter_config
@@ -35,7 +36,7 @@ def main() -> None:
              '(alternative to db_url; requires --alternatives)')
     parser.add_argument(
         '--parquet-subdir',
-        default='output_parquet',
+        default=project_paths.PARQUET,
         help='Subdirectory containing parquet files (default: output_parquet)')
     parser.add_argument('--settings-db-url', default=None,
                         help='Settings database URL (fills in unset params; CLI overrides DB)')
@@ -282,7 +283,7 @@ def main() -> None:
     # Carry the bare CWD-relative default so an explicit value still wins and
     # the no-common-root fallback is byte-identical to the old behaviour.
     plot_dir_is_default = args.plot_dir is None
-    plot_dir = 'output_plot_comparisons' if plot_dir_is_default else args.plot_dir
+    plot_dir = project_paths.PLOT_COMPARISONS if plot_dir_is_default else args.plot_dir
 
     from flextool.run_record import EarlierResultsError
     try:

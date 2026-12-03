@@ -8,21 +8,9 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
+from flextool import project_paths
+
 logger = logging.getLogger(__name__)
-
-# Subdirectories created inside every new project
-PROJECT_SUBDIRS = [
-    "input_sources",
-    "converted",
-    "intermediate",
-    "work",
-    "output_plots",
-    "output_parquet",
-    "output_csv",
-    "output_excel",
-    "output_plot_comparisons",
-]
-
 
 def get_projects_dir() -> Path:
     """Return the path to the top-level ``projects/`` directory.
@@ -60,7 +48,7 @@ def create_project(name: str) -> Path:
     project_path = projects_dir / name
     project_path.mkdir(parents=True, exist_ok=True)
 
-    for subdir in PROJECT_SUBDIRS:
+    for subdir in project_paths.project_subdirs():
         (project_path / subdir).mkdir(exist_ok=True)
 
     # Seed the per-project plot color template from the bundled default so

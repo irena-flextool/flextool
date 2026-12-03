@@ -1,4 +1,3 @@
-from flextool import _test_branch
 import io
 import logging
 import os
@@ -15,6 +14,7 @@ import polars as pl
 import yaml
 from spinedb_api import from_database, Array
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool import project_paths
 from flextool import run_record
 # The lines around the solve summary printed at the end of a run (the GUI folds similar rows between them).
 from flextool.console_markers import SOLVE_SUMMARY_END, SOLVE_SUMMARY_START
@@ -1108,14 +1108,16 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         with open(output_config_path, 'r', encoding='utf-8') as f:
             settings = yaml.safe_load(f)
 
+    parquet_root = str(project_paths.parquet_dir(output_location))
+    csv_root = str(project_paths.csv_dir(output_location))
     if subdir:
-        parquet_dir = os.path.join(output_location, _test_branch.out('output_parquet'), subdir)
-        csv_dir = os.path.join(output_location, _test_branch.out('output_csv'), subdir)
-        plot_dir = os.path.join(output_location, _test_branch.out('output_plots'), subdir)
+        parquet_dir = os.path.join(parquet_root, subdir)
+        csv_dir = os.path.join(csv_root, subdir)
+        plot_dir = os.path.join(project_paths.plots_dir(output_location), subdir)
     else:
-        parquet_dir = os.path.join(output_location, _test_branch.out('output_parquet'))
-        csv_dir = os.path.join(output_location, _test_branch.out('output_csv'))
-        plot_dir = os.path.join(output_location, _test_branch.out('output_plots'))
+        parquet_dir = parquet_root
+        csv_dir = csv_root
+        plot_dir = str(project_paths.plots_dir(output_location))
 
     # Read and process data
     start = log_time("Read configuration files", start, timing_recorder)
@@ -1244,7 +1246,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             # Only ever the scenario's own folder under output_parquet/ (without a subdir, an API call, the
             # folder itself on purpose).
             (require_strictly_inside if subdir else require_inside)(
-                parquet_dir, os.path.join(output_location, _test_branch.out('output_parquet')))
+                parquet_dir, parquet_root)
             for filename in os.listdir(parquet_dir):
                 if _is_run_record_file(filename):
                     continue
@@ -1405,7 +1407,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Only empty csv dir when not processing single result
         if not single_result:
             # Only ever the scenario's own folder under output_csv/ (without a subdir, the folder itself).
-            (require_strictly_inside if subdir else require_inside)(csv_dir, os.path.join(output_location, _test_branch.out('output_csv')))
+            (require_strictly_inside if subdir else require_inside)(csv_dir, csv_root)
             for filename in os.listdir(csv_dir):
                 file_path = os.path.join(csv_dir, filename)
                 if os.path.isfile(file_path):
@@ -1513,7 +1515,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # Write to excel
     if 'excel' in write_methods:
         rename_raw = settings.get('rename', {})
-        excel_dir = os.path.join(output_location, _test_branch.out('output_excel'))
+        excel_dir = str(project_paths.excel_dir(output_location))
         os.makedirs(excel_dir, exist_ok=True)
         # Named after the result folder (the window's are <scenario>_<source number>), so that each folder has
         # its own workbook; the command line and Spine Toolbox write subdir == scenario_name.
@@ -1543,7 +1545,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # Write to SpineDB results database
     if 'spinedb' in write_methods:
         db_url = results_db_url or (
-            sqlite_url_string(os.path.join(output_location or '.', _test_branch.out_file('results.sqlite')))
+            sqlite_url_string(os.path.join(output_location or '.', project_paths.name(project_paths.RESULTS_DB)))
         )
         if read_parquet_dir:
             # Replay path: ``s`` / ``par`` are UNDEFINED here (assigned only

@@ -23,7 +23,7 @@ What a package holds:
   them as they are).  A run that is still being written is refused;
 * never: what FlexTool makes again from the results or uses as scratch (:data:`REGENERATED`), such as
   ``output_csv/``, ``output_plots/`` and ``results.sqlite``, nor SQLite ``-journal`` / ``-wal`` / ``-shm`` files
-  and Office lock files.
+  and Office lock files, nor the input-source copies of a FlexTool test build (``<name>.v<NN>test.<ext>``).
 
 A ``.sqlite`` input is copied byte for byte (so a released database keeps its SHA-256) unless a ``-journal`` or
 ``-wal`` file next to it says a writer may be at work; then a consistent copy is taken with the :mod:`sqlite3`
@@ -62,6 +62,8 @@ from typing import Callable
 
 import yaml
 
+from flextool import project_paths
+
 logger = logging.getLogger(__name__)
 
 FORMAT = "flextool.project"
@@ -69,10 +71,11 @@ FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
 PACKAGE_SUFFIX = ".flextool.zip"
 
-SETTINGS_FILE = "settings.yaml"
+#: A package holds the base names of a normal build (``flextool.project_paths``), also when a test build makes it.
+SETTINGS_FILE = project_paths.SETTINGS
 PLOT_SETTINGS_FILE = "plot_settings.yaml"
 INPUT_DIR = "input_sources"
-RESULTS_DIR = "output_parquet"
+RESULTS_DIR = project_paths.PARQUET
 SOLVER_CONFIG_DIR = "solver_config"
 #: Where an earlier 4.4 development build's import put the shipped solver option files inside the project (not read
 #: by a run); the FlexTool window renames it to ``solver_config/`` (:func:`adopt_imported_solver_config`).
@@ -84,13 +87,9 @@ HELD_SUFFIX = ".review"
 DROPPED_SETTINGS = ("execution_limits", "max_workers", "scenario_resource_history", "external_refs")
 #: Project folders and files never packaged: FlexTool makes them again from the results, or they are scratch.
 REGENERATED = (
-    "output_plots", "output_csv", "output_excel", "output_plot_comparisons", "output_parquet_comparison",
-    "results.sqlite", "results.sqlite.lock", "work", "converted", "intermediate",
-)
-#: The folders of a new project (``flextool.gui.project_utils.PROJECT_SUBDIRS``); import makes the missing ones.
-_PROJECT_SUBDIRS = (
-    "input_sources", "converted", "intermediate", "work", "output_plots", "output_parquet", "output_csv",
-    "output_excel", "output_plot_comparisons",
+    project_paths.PLOTS, project_paths.CSV, project_paths.EXCEL, project_paths.PLOT_COMPARISONS,
+    project_paths.PARQUET_COMPARISON, project_paths.RESULTS_DB, f"{project_paths.RESULTS_DB}.lock", "work", "converted",
+    "intermediate",
 )
 _CHUNK = 1 << 20
 #: The run record and the run log of a result run (``flextool.run_record``).
@@ -534,6 +533,12 @@ def _files_under(folder: Path) -> list[Path]:
     return sorted(p for p in folder.rglob("*") if p.is_file() and not _is_lock_or_journal(p.name))
 
 
+def _input_files(project_dir: Path) -> list[Path]:
+    """The files under ``input_sources/`` a package carries: all but the test copies of a FlexTool test build
+    (``project_paths.is_test_copy``), in every build."""
+    return [p for p in _files_under(project_dir / INPUT_DIR) if not project_paths.is_test_copy(p)]
+
+
 def _folder_bytes(folder: Path) -> int:
     total = 0
     for path in _files_under(folder):
@@ -750,7 +755,7 @@ def always_included(project_dir: str | Path, solver_config_dir: object = None) -
     project_dir = Path(project_dir)
     settings = _load_settings(project_dir)
     inputs = [(p.relative_to(project_dir / INPUT_DIR).as_posix(), p.stat().st_size)
-              for p in _files_under(project_dir / INPUT_DIR)]
+              for p in _input_files(project_dir)]
     external = []
     for name, rel in (settings.get("external_refs") or {}).items():
         path = (project_dir / rel).resolve()
@@ -925,7 +930,7 @@ def _export(
 
     warnings: list[str] = []
     entries: list[_Entry] = []
-    inputs = _files_under(project_dir / INPUT_DIR)
+    inputs = _input_files(project_dir)
     taken = {p.relative_to(project_dir / INPUT_DIR).as_posix().lower() for p in inputs}
     for path in inputs:
         if path.suffix.lower() in EXECUTABLE_SUFFIXES:
@@ -1502,7 +1507,7 @@ def _import(
                 mtime_ns = facts.get("mtime_ns")
                 if isinstance(mtime_ns, int):
                     os.utime(dest, ns=(mtime_ns, mtime_ns))
-            for sub in _PROJECT_SUBDIRS:
+            for sub in project_paths.project_subdirs():
                 (partial / sub).mkdir(exist_ok=True)
             dropped_refs = _drop_outside_refs(partial)
             held, dropped = settle_shipped_solver_config(partial / SOLVER_CONFIG_DIR, drop_templates=True)

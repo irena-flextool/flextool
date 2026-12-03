@@ -50,7 +50,6 @@ All subprocess work happens off the Tk thread. ``append_stdout`` and
 """
 from __future__ import annotations
 
-from flextool import _test_branch
 import logging
 import queue
 import re
@@ -62,6 +61,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from flextool import project_paths
 from flextool._child_python import child_env
 from flextool._solver_config_source import gui_solver_config_ladder
 from flextool.gui.calibrate_commands import (
@@ -205,7 +205,7 @@ def _calib_dirs(
     warm_start = work_dir / "warm_start_cache"
     output_location = project_path
     if create:
-        for d in (work_dir, warm_start, output_location / _test_branch.out("output_parquet")):
+        for d in (work_dir, warm_start, project_paths.parquet_dir(output_location)):
             d.mkdir(parents=True, exist_ok=True)
     return str(warm_start), str(work_dir), str(output_location)
 
@@ -404,7 +404,7 @@ def _refuse_other_sources_folder(
     (or from a source the window cannot name) would delete those results and leave a run record of the other
     database there (item 240 review b1 F3)."""
     owner = bare_output_owners.get(spec.scenario)
-    folder = project_path / _test_branch.out("output_parquet") / spec.scenario
+    folder = project_paths.parquet_dir(project_path) / spec.scenario
     if owner is None or owner == spec.source_number or not folder.exists():
         return False
     from flextool.safe_names import describe_name

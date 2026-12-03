@@ -28,12 +28,12 @@ letting the calibrator step on numbers it cannot trust.
 
 from __future__ import annotations
 
-from flextool import _test_branch
 import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from flextool import project_paths
 from flextool.calibrate._db_alt import calib_alt_name, write_calib_alt
 from flextool.calibrate._guard import guard_freeze
 from flextool.calibrate._readers import (
@@ -359,7 +359,7 @@ def _prepare_out_root(out_root: Path, scenario: str, iteration: int, debug: bool
     folder is preserved under ``out_iter_<k-1>/<scenario>/`` for inspection; a
     stray folder present before the baseline (k=0) is simply removed.
     """
-    parquet_root = Path(out_root) / _test_branch.out("output_parquet")
+    parquet_root = project_paths.parquet_dir(out_root)
     prior = parquet_root / scenario
     if not prior.exists():
         return

@@ -345,6 +345,19 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 - At least one review approval is recommended before merging.
 - Prefer merge commits over squash to preserve commit history.
 
+## Release-candidate test builds
+
+Testers run a release candidate next to the released FlexTool on the same projects.  On the candidate's branch set
+`TEST_BUILD_TAG` in `flextool/project_paths.py` to `v<data version>test` (e.g. `"v85test"`); `main` and releases keep
+it `""`.  With the tag set, the FlexTool window (and the runs it starts, through `FLEXTOOL_TEST_BUILD`) works on a
+copy `<name>.<tag>.<ext>` of each input source, made once next to it, keeps its settings in `settings.<tag>.yaml`
+and writes its results to `output_*.<tag>/` and `results.<tag>.sqlite`; command-line runs use the names they are
+given.  Every build leaves `*.v<NN>test.*` files out of a project's input sources.
+
+All per-project names (result folders, results database, settings file, input copies) come from
+`flextool/project_paths.py`; never write those names as literals.  Tests that depend on the tag set it themselves
+(`tests/gui/test_test_build_copies.py`), so they hold on every branch.
+
 ## Releasing
 
 A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads it to PyPI.  Checklist:
@@ -357,11 +370,15 @@ A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads
    `tests/engine/test_behaviour_change_registry.py` fails while an entry is unfilled under a released CHANGELOG,
    or names a version/date with no matching heading; `publish.yml` runs it before building, so such a release
    never reaches PyPI.
-4. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
-5. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
+4. **Test-build tag** — `TEST_BUILD_TAG` in `flextool/project_paths.py` is `""`, and the notes for testers of the
+   release candidate (marked "Test version only" in the CHANGELOG and the user docs) are removed.
+   `publish.yml` refuses to build while the tag is set (`.github/scripts/check_test_build_tag.py`), and
+   `tests/test_project_paths.py` fails the suite while the tag is set under a released CHANGELOG.
+5. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
+6. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
    first when the pin moved past its last release.  The pin is now `>=3.12.2` (the thread budget needs it):
    release polar-high 3.12.2 before FlexTool is pushed, or CI installs fail.
-6. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
+7. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
    reported, run `python tools/solver_catalogue.py --write` in a virtual environment with the solver packages
    (none needs a licence).  It merges the new names into `flextool/engine/solve/solver_catalogue/*.json` (names
    are never removed) and stops on every name without a reviewed class in `tools/solver_catalogue_review.json`:

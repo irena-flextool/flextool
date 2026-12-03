@@ -62,10 +62,13 @@ jobs:
 
       # Behaviour-change notices name the release and its date: a release whose CHANGELOG heading is set but
       # whose registry entries (flextool/engine/_behaviour_changes.py) are not filled in fails here, before PyPI.
-      - name: Behaviour-change registry matches the CHANGELOG
+      # A release-candidate test build (TEST_BUILD_TAG set in flextool/project_paths.py) is never published, whatever
+      # the CHANGELOG says (check_test_build_tag.py).
+      - name: Behaviour-change registry matches the CHANGELOG; no test-build tag
         run: |
           python -m pip install -e ".[dev]"
-          python -m pytest tests/engine/test_behaviour_change_registry.py -q -p no:cacheprovider --noconftest -o addopts="--import-mode=importlib"
+          python .github/scripts/check_test_build_tag.py
+          python -m pytest tests/engine/test_behaviour_change_registry.py tests/test_project_paths.py -q -p no:cacheprovider --noconftest -o addopts="--import-mode=importlib"
 
       - name: Build sdist + wheel
         run: |
