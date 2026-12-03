@@ -33,6 +33,7 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import b64, make_db, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
 OUTPUT_CONFIG = str(REPO / "flextool" / "schemas" / "default_plots.yaml")
@@ -195,7 +196,6 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
     """With the database's ``invest_without_cost_offered`` marker, the run names the entities offered without a
     cost (``g``: no invest_cost; ``r``: no net_salvage_value), not those the old rule offered too (``c``: a non-zero
     invest_cost; ``k``: a user-constraint capacity coefficient)."""
-    from spinedb_api import DatabaseMapping
 
     coeff = b64({"index_type": "str", "data": [["cap_c", 1.0]]}, "map")
     url, scen = make_db(tmp_path_factory, alt="i218_notice", base_chain=CHAIN, values=BASE + [
@@ -210,7 +210,7 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
         ["unit", "r", "existing", _f(100.0)],
         ["unit", "r", "invest_method", _s("retire_no_limit")],
     ], entities=_unit("g") + _unit("c") + _unit("k") + _unit("r") + [["constraint", "cap_c", None]])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name="flextool_behaviour_change:invest_without_cost_offered", value="{}")
         db.commit_session("marker")
     run(tmp_path_factory, url, scen)

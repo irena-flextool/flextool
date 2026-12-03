@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 import spinedb_api as api
-from spinedb_api import Array, DatabaseMapping, Map, import_data
+from spinedb_api import Array, Map, import_data
 
 import flextool.representative_periods.netload_iterate as ni
 from flextool.calibrate._readers import (
@@ -38,6 +38,7 @@ from flextool.representative_periods.netload_iterate import (
     run_netload_iteration,
 )
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _SCHEMA = (
     Path(__file__).resolve().parents[3]
@@ -292,7 +293,7 @@ def _build_iter_db(
              scenario_name]
         )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             alternatives=[[scenario_name, ""]],
@@ -328,7 +329,7 @@ def _build_iter_db(
 
 def _count_timeset_alternatives(url: str) -> tuple[int, int]:
     """Return (n_timeset_entities, n_alts_carrying_timeset_duration)."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("parameter_value")
         timesets = {e["name"] for e in db.get_entity_items(entity_class_name="timeset")}
         alts = {
@@ -379,7 +380,7 @@ def test_stable_alt_name_leaves_one_timeset(tmp_path, monkeypatch):
     assert n_alts == 1, f"expected 1 timeset-bearing alternative, got {n_alts}"
 
     # And the single timeset carries exactly n_rp representative periods.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("parameter_value")
         pvs = [
             api.from_database(pv["value"], pv["type"])

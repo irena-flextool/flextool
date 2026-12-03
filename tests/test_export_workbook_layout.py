@@ -13,13 +13,14 @@ from pathlib import Path
 import openpyxl
 import pytest
 from openpyxl.utils import get_column_letter, range_boundaries
-from spinedb_api import Array, DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Array, Map, from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 EXAMPLES_JSON = package_data_path("schemas/canonical_databases/templates_examples.json")
 SCHEMA_JSON = package_data_path("schemas/spinedb_schema.json")
@@ -144,7 +145,7 @@ def test_columns_never_narrower_than_their_names(wb: openpyxl.Workbook) -> None:
 
 
 def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> None:
-    with DatabaseMapping(f"sqlite:///{examples_db}") as db:
+    with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="unit", name="conversion_method")["description"]
     ws = wb["unit_c"]
@@ -169,12 +170,12 @@ def _plain(value: object) -> object:
 
 
 def _scenario_ranks(url: str) -> dict[tuple[str, str], int]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {(s["scenario_name"], s["alternative_name"]): s["rank"] for s in db.get_scenario_alternative_items()}
 
 
 def _snapshot(url: str) -> tuple[dict, set, dict]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         values = {}
         for p in db.get_parameter_value_items():
             value = _plain(from_database(p["value"], p["type"]))
@@ -271,7 +272,7 @@ def test_empty_parameter_groups_start_collapsed(tmp_path: Path) -> None:
     initialize_database(str(RAMP_JSON), str(db))
     out = tmp_path / "ramp.xlsx"
     export_to_excel(f"sqlite:///{db}", str(out))
-    with DatabaseMapping(f"sqlite:///{db}") as mapping:
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
         group_of = {d["name"]: d["parameter_group_name"]
                     for d in mapping.get_parameter_definition_items(entity_class_name="unit")}
     book = openpyxl.load_workbook(out)
@@ -365,7 +366,7 @@ def test_floats_survive_the_workbook_exactly(tmp_path: Path) -> None:
     assert exact != 0.3 and float("%.16g" % third) != third
     db = tmp_path / "floats.sqlite"
     initialize_database(str(SCHEMA_JSON), str(db))
-    with DatabaseMapping(f"sqlite:///{db}") as mapping:
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
         mapping.add_entity(entity_class_name="unit", entity_byname=("u",))
         for name, value in (("existing", exact), ("efficiency", third)):
             v, t = to_database(value)
@@ -483,7 +484,7 @@ def test_index_names_survive_the_workbook(tmp_path: Path) -> None:
         ("profile", ("pr",), "profile"): ("x",),
         ("unit", ("u",), "piecewise_linear_efficiency"): ("period", "load"),
     }
-    with DatabaseMapping(url) as mapping:
+    with open_database_mapping(url) as mapping:
         for cls, byname in {(c, b) for c, b, _p in values}:
             mapping.add_entity(entity_class_name=cls, entity_byname=byname)
         for (cls, byname, name), value in values.items():
@@ -497,7 +498,7 @@ def test_index_names_survive_the_workbook(tmp_path: Path) -> None:
     initialize_database(str(SCHEMA_JSON), str(target))
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{target}") as mapping:
+    with open_database_mapping(f"sqlite:///{target}") as mapping:
         parsed = {(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"]):
                   from_database(p["value"], p["type"]) for p in mapping.get_parameter_value_items()}
     got = {k: _index_name_path(v) for k, v in parsed.items()}
@@ -533,7 +534,7 @@ def test_entity_activity_of_every_class_survives_the_workbook(tmp_path: Path) ->
         ("constraint", ("c1",)): False,
         ("group__node", ("g", "n")): False,
     }
-    with DatabaseMapping(url) as mapping:
+    with open_database_mapping(url) as mapping:
         mapping.add_alternative(name="off")
         for cls, byname in (("reserve", ("r",)), ("group", ("g",)), ("node", ("n",)), ("node", ("m",)),
                             ("constraint", ("c1",)), ("reserve__upDown__group", ("r", "up", "g")),
@@ -549,7 +550,7 @@ def test_entity_activity_of_every_class_survives_the_workbook(tmp_path: Path) ->
     initialize_database(str(SCHEMA_JSON), str(target))
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{target}") as mapping:
+    with open_database_mapping(f"sqlite:///{target}") as mapping:
         got = {(e["entity_class_name"], tuple(e["entity_byname"])): e["active"]
                for e in mapping.get_entity_alternative_items() if e["alternative_name"] == "off"}
         links = {tuple(e["entity_byname"]) for e in mapping.get_entity_items(entity_class_name="group__node")}
@@ -567,7 +568,7 @@ def test_sheet_names_fit_excel(tmp_path: Path) -> None:
         "piecewise_linear_efficiency": Map(["p2020"], [Map([0.25, 1.0], [0.3, 0.4])]),
         "availability": Map(["f1"], [Map(["t0001"], [Map(["t0001"], [0.9])])]),
     }
-    with DatabaseMapping(url) as mapping:
+    with open_database_mapping(url) as mapping:
         mapping.add_entity(entity_class_name="unit", entity_byname=("u",))
         for name, value in values.items():
             v, t = to_database(value)
@@ -587,7 +588,7 @@ def test_sheet_names_fit_excel(tmp_path: Path) -> None:
     initialize_database(str(SCHEMA_JSON), str(target))
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{target}") as mapping:
+    with open_database_mapping(f"sqlite:///{target}") as mapping:
         got = {p["parameter_definition_name"]: _plain(from_database(p["value"], p["type"]))
                for p in mapping.get_parameter_value_items(entity_class_name="unit")}
     assert got == {name: _plain(value) for name, value in values.items()}

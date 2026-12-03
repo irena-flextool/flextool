@@ -37,6 +37,7 @@ from spinedb_api import DatabaseMapping, to_database
 
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import PLANT, PLANT_CHAIN, b64, make_db, time_map, uc, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[3]
 T0_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
@@ -105,7 +106,7 @@ def test_startup_default_without_a_time_builds(tmp_path_factory) -> None:
     values = [["unit", PLANT, "min_load", b64(0.5, "float")]] + _steps_of(3) + [
         ["node", "west", "inflow", time_map({"t0001": -500.0, "t0002": 0.0, "t0003": -500.0}, 0.0)]]
     url, scen = make_db(tmp_path_factory, alt="startup_dflt", values=values, base_chain=PLANT_CHAIN)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _set_default(db, "startup_method", "linear")
         db.commit_session("startup_method default")
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("startup_dflt_w"), keep_solutions=True)
@@ -165,7 +166,7 @@ def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, method
     path = tmp_path / "w0231.sqlite"
     shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
     url = f"sqlite:///{path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_entity(entity_class_name="node", entity_byname=("elec",))
         for unit, params in units.items():
             db.add_entity(entity_class_name="unit", entity_byname=(unit,))
@@ -191,7 +192,7 @@ def _w0231(schema_db_url: str, tmp_path: Path, units: dict[str, dict], *, method
             con.close()
     bc.start_run(markers or {})
     try:
-        with capture_coded() as got, DatabaseMapping(url) as db:
+        with capture_coded() as got, open_database_mapping(url) as db:
             derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
     finally:
         bc.start_run({})

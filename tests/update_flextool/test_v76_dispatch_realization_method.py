@@ -35,6 +35,7 @@ from flextool.update_flextool.sync_master_json_template import (
 )
 
 from tests.db_utils import json_to_db
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -61,7 +62,7 @@ def _migrated_db(tmp_path: Path) -> DatabaseMapping:
 
 def _db_version(url: str) -> int:
     """Read the migrated ``model.version`` parameter-definition default."""
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         sq = db.object_parameter_definition_sq
         row = (
             db.query(sq)
@@ -114,7 +115,7 @@ def _build_v75_description_db(url: str) -> None:
     Built from scratch (never the auto-migrated corpus, which already sits
     AT v76 so the v76 block is skipped and no description refresh runs).
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _count, errors = import_data(
             db,
             entity_classes=[
@@ -148,7 +149,7 @@ def test_dispatch_realization_method_description_corrected(
     url = f"sqlite:///{db_path.resolve()}"
     _build_v75_description_db(url)
     migrate_database(url, up_to=76)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         pdef = db.get_parameter_definition_item(
             entity_class_name="solve",
@@ -171,7 +172,7 @@ def test_stochastic_branches_description_corrected(tmp_path: Path) -> None:
     url = f"sqlite:///{db_path.resolve()}"
     _build_v75_description_db(url)
     migrate_database(url, up_to=76)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         pdef = db.get_parameter_definition_item(
             entity_class_name="solve",
@@ -214,7 +215,7 @@ def _build_v75_solve_db(url: str) -> None:
     even as later migrations extend the chain.  The v76 step is designed
     to tolerate such minimal DBs (it creates ``solve_advanced`` if absent).
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _count, errors = import_data(
             db,
             entity_classes=[
@@ -258,7 +259,7 @@ def test_migration_reaches_v76_and_is_idempotent(tmp_path: Path) -> None:
 
     # Idempotent re-run of the v76 step — no crash, parameter still present.
     migrate_database(url, up_to=76)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         pdef = db.get_parameter_definition_item(
             entity_class_name="solve",

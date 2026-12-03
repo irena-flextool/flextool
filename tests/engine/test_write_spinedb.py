@@ -11,7 +11,7 @@ import sys
 
 import pandas as pd
 import pytest
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import from_database
 
 from flextool.process_outputs.spinedb_replay import (
     _CONNECTION_PREFIX,
@@ -23,6 +23,7 @@ from flextool.process_outputs.write_spinedb import (
     ensure_results_db,
     write_spinedb,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 # ---------------------------------------------------------------------------
@@ -125,13 +126,13 @@ def _read_value(db, ec, byname, param, alternative):
 def test_ensure_results_db_creates_schema(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     ensure_results_db(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
         assert len(db.get_parameter_definition_items()) == 81
         assert [a["name"] for a in db.get_alternative_items()] == ["Base"]
     # idempotent: second call is a no-op and does not raise
     ensure_results_db(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
 
 
@@ -145,7 +146,7 @@ def test_round_trip_scalar_and_map(tmp_path):
     count = write_spinedb(results, s, url, "scenA", "s1")
     assert count > 0
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # alternative present
         alt_names = {a["name"] for a in db.get_alternative_items()}
         assert "scenA" in alt_names
@@ -192,7 +193,7 @@ def test_cost_breakdown_by_entity_round_trips(tmp_path):
     count = write_spinedb(results, s, url, "scenC", "s1")
     assert count > 0
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for ec, byname, param in (
             ("unit", ("u1",), "cost_annualized"),
             ("unit", ("u1",), "cost_discounted"),
@@ -232,7 +233,7 @@ def test_capacity_margin_tables_round_trip(tmp_path):
     summary, entity = _capacity_margin_frames()
     results = {"nodeGroup_capacity_margin_d_g": summary, "nodeGroup_capacity_margin_entity_d_g": entity}
     assert write_spinedb(results, StubS(), url, "scenCM", "s1") > 0
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         margin = _read_value(db, "group", ("g1",), "capacity_margin", "scenCM")
         assert set(margin.indexes) == {"requirement", "firm", "shortfall"}
         assert margin.get_value("shortfall").get_value("s1").get_value("p2020") == 50.0
@@ -253,7 +254,7 @@ def test_ramp_envelope_tables_round_trip(tmp_path):
                          columns=pd.MultiIndex.from_product([["g1"], bands], names=["group", "band"]))
     results = {"node_ramp_envelope_dt_ep": node, "nodeGroup_ramp_envelope_dt_gp": group}
     assert write_spinedb(results, StubS(), url, "scenRE", "s1") > 0
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         at_node = _read_value(db, "node", ("n1",), "ramp_envelope_t", "scenRE")
         assert set(at_node.indexes) == set(bands)
         assert at_node.get_value("units_down").get_value("s1").get_value("p2020").get_value("t01") == -20.0
@@ -268,7 +269,7 @@ def test_timestep_hours_round_trip(tmp_path):
     hours = pd.DataFrame({"timestep_hours": [100.0, 50.0]}, index=_dt_index())
     hours.columns.name = "param"
     assert write_spinedb({"timestep_hours_dt": hours}, StubS(), url, "scenTH", "s1") > 0
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         value = _read_value(db, "model", ("model",), "timestep_hours_t", "scenTH")
         assert list(value.indexes) == ["s1"]
         assert value.get_value("s1").get_value("p2020").get_value("t01") == 100.0
@@ -281,7 +282,7 @@ def test_transition_hours_round_trip(tmp_path):
     hours = pd.DataFrame({"transition_hours": [2.0, 1.5]}, index=_dt_index())
     hours.columns.name = "param"
     assert write_spinedb({"transition_hours_dt": hours}, StubS(), url, "scenTR", "s1") > 0
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         value = _read_value(db, "model", ("model",), "transition_hours_t", "scenTR")
         assert value.get_value("s1").get_value("p2020").get_value("t01") == 2.0
         assert value.get_value("s1").get_value("p2020").get_value("t02") == 1.5
@@ -303,7 +304,7 @@ def test_reserve_requirement_tables_round_trip(tmp_path):
     results = {"nodeGroup_reserve_dt_eegp": dt, "nodeGroup_reserve_d_eegp": period}
     assert write_spinedb(results, StubS(), url, "scenR", "s1") > 0
     assert "nodeGroup_reserve_provider_dt_eegee" not in SPINEDB_OUTPUT_SPEC
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         per_step = _read_value(db, "group__reserve__upDown", ("r1", "up", "g1"), "requirement_t", "scenR")
         assert set(per_step.indexes) == {"requirement", "shortfall"}
         assert per_step.get_value("shortfall").get_value("s1").get_value("p2020").get_value("t02") == 30.0
@@ -319,7 +320,7 @@ def test_two_runs_two_alternatives(tmp_path):
     write_spinedb({"unit_outputNode_dt_ee": _flow_df(99.0, 1.0)}, s, url,
                   "scenB", "s1")
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt_names = {a["name"] for a in db.get_alternative_items()}
         assert {"scenA", "scenB"} <= alt_names
 
@@ -337,7 +338,7 @@ def test_rerun_purges_alternative(tmp_path):
     write_spinedb({"unit_outputNode_dt_ee": _flow_df(55.0, 7.0)}, s, url,
                   "scenA", "s1")
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pvs = [
             pv for pv in db.get_parameter_value_items(
                 entity_class_name="unit__node", alternative_name="scenA")
@@ -363,7 +364,7 @@ def test_unknown_table_ignored(tmp_path):
     count = write_spinedb(results, s, url, "scenA", "s1")
     assert count > 0
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # only the whitelisted table produced params
         flow = _read_value(db, "unit__node", ("u1", "n1"), "flow_t", "scenA")
         assert flow is not None
@@ -498,14 +499,14 @@ def test_concurrent_cold_start_creates_one_valid_db(tmp_path):
     assert path.exists()
     leftovers = list(tmp_path.glob(".results-*.sqlite.tmp"))
     assert not leftovers, f"leftover temp DBs: {leftovers}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
         assert len(db.get_parameter_definition_items()) == 81
 
     # The DB stays usable for an append after the concurrent create.
     write_spinedb({"unit_outputNode_dt_ee": _flow_df()}, StubS(), url,
                   "scenA", "s1")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         flow = _read_value(db, "unit__node", ("u1", "n1"), "flow_t", "scenA")
         assert flow is not None
 
@@ -616,7 +617,7 @@ def test_csv_solve_injection_entity_first_dt():
 
 def _remove_param_def(url, ec, name):
     """Delete one parameter definition and commit; return its removal."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         it = db.get_parameter_definition_item(entity_class_name=ec, name=name)
         assert it, f"expected {ec}/{name} to exist before removal"
         db.remove_item("parameter_definition", it["id"])
@@ -636,14 +637,14 @@ def test_top_up_restores_missing_param_def(tmp_path):
 
     # Simulate staleness: drop the param def a newer schema would add.
     _remove_param_def(url, "node", "cost_annualized")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert not db.get_parameter_definition_item(
             entity_class_name="node", name="cost_annualized")
 
     # Top-up restores it.
     ensure_results_db(url)
     expected_unit = _unit_tag(derived_param_unit_map()[("node", "cost_annualized")])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         it = db.get_parameter_definition_item(
             entity_class_name="node", name="cost_annualized")
         assert it, "top-up did not restore node/cost_annualized"
@@ -656,7 +657,7 @@ def test_top_up_restores_missing_param_def(tmp_path):
     s = StubS()
     write_spinedb({"cost_node_annualized_d_ec": _cost_by_entity_df("node")},
                   s, url, "scenD", "s1")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         val = _read_value(db, "node", ("n1",), "cost_annualized", "scenD")
         assert val is not None
         assert (val.get_value("commodity_cost")
@@ -670,7 +671,7 @@ def test_top_up_steady_state_no_write(tmp_path, monkeypatch):
 
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     ensure_results_db(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         ec_before = len(db.get_entity_class_items())
         pd_before = len(db.get_parameter_definition_items())
 
@@ -680,7 +681,7 @@ def test_top_up_steady_state_no_write(tmp_path, monkeypatch):
     monkeypatch.setattr(ws, "import_data", _boom)
     ensure_results_db(url)  # must not raise -> no write attempted
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == ec_before
         assert len(db.get_parameter_definition_items()) == pd_before
 
@@ -691,18 +692,18 @@ def test_top_up_restores_missing_entity_class(tmp_path):
     url = "sqlite:///" + str(tmp_path / "results.sqlite")
     ensure_results_db(url)
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         ec = db.get_entity_class_item(name="group")
         assert ec
         db.remove_item("entity_class", ec["id"])
         db.commit_session("test: remove entity class")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert not db.get_entity_class_item(name="group")
         assert not any(p["entity_class_name"] == "group"
                        for p in db.get_parameter_definition_items())
 
     ensure_results_db(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert db.get_entity_class_item(name="group")
         assert any(p["entity_class_name"] == "group"
                    for p in db.get_parameter_definition_items())
@@ -724,7 +725,7 @@ def test_top_up_excludes_alternatives(tmp_path):
     _remove_param_def(url, "node", "cost_annualized")
     ensure_results_db(url)
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt_names = {a["name"] for a in db.get_alternative_items()}
         assert alt_names == {"Base", "scenA", "scenB"}, (
             f"top-up disturbed alternatives: {alt_names}")
@@ -739,7 +740,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
     url = "sqlite:///" + str(tmp_path / "shared_results.sqlite")
     ensure_results_db(url)
     _remove_param_def(url, "node", "cost_annualized")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert len(db.get_parameter_definition_items()) == 80
 
     ctx = mp.get_context("spawn")
@@ -748,7 +749,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
         outcomes = pool.map(_ensure_worker, [url] * n)
     assert all(o == "ok" for o in outcomes), f"worker failures: {outcomes}"
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         defs = db.get_parameter_definition_items(
             entity_class_name="node", name="cost_annualized")
         assert len(defs) == 1, f"expected exactly one def, got {len(defs)}"

@@ -54,6 +54,7 @@ import pytest
 from tests._support.fields import field_diff
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
+from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -370,7 +371,7 @@ def test_flexdata_fields_match_without_any_seed_on_the_generated_timeset_shape(t
     Twin: the identical model (same YAML, same seed -> identical topology) with
     ``generated_timeset.timeset_duration`` authored explicitly as the whole 48-step timeline."""
     from flextool.model_builder.encoding import make_map
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     yaml_path = tmp_path / "m.yaml"
     yaml_path.write_text(_GENERATED_YAML)
@@ -378,7 +379,7 @@ def test_flexdata_fields_match_without_any_seed_on_the_generated_timeset_shape(t
     case_url = _build_generated_db(tmp_path, "case", yaml_path)
     twin_url = _build_generated_db(tmp_path, "twin", yaml_path)
 
-    with DatabaseMapping(twin_url) as db:
+    with open_database_mapping(twin_url) as db:
         duration = make_map(["t0001"], [48.0], index_name="t")
         _num, errors = import_data(db, parameter_values=[
             ("timeset", "generated_timeset", "timeset_duration", duration, "generated")])

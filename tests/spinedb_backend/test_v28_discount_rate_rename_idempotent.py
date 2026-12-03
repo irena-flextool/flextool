@@ -43,6 +43,7 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_ROOT = Path(__file__).resolve().parent.parent
 if str(_TESTS_ROOT) not in sys.path:
@@ -71,7 +72,7 @@ def _stage_mixed_state_at_v27(db_path: Path) -> str:
     # Stop just before v28 — interest_rate is still present at v27.
     migrate_database(url, up_to=27)
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # Sanity: pre-collision the entity classes have interest_rate only.
         for cls in ("unit", "connection", "node"):
             assert _param_def(db, cls, "interest_rate") is not None, (
@@ -102,7 +103,7 @@ def test_v28_rename_is_collision_safe(tmp_path):
     # Before the fix this raises SpineDBAPIError at the v28 rename.
     migrate_database(url, up_to=28)
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls in ("unit", "connection", "node"):
             assert _param_def(db, cls, "discount_rate") is not None, (
                 f"{cls}.discount_rate should exist after v28"
@@ -124,7 +125,7 @@ def test_v28_collision_full_chain_reaches_current_version(tmp_path):
 
     migrate_database(url)  # all the way to FLEXTOOL_DB_VERSION
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         sq = db.object_parameter_definition_sq
         sp = (
             db.query(sq)

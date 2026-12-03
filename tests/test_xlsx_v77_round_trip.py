@@ -9,7 +9,7 @@ round-trip, as the xlsx "update version" flow relies on it.
 from __future__ import annotations
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Array, Map, from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
@@ -22,6 +22,7 @@ from flextool.process_inputs.write_self_describing_to_db import (
     write_sheet_data_to_db,
 )
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 MARKER = ("flextool_behaviour_change:user_constraint_prebuilt_nets_retirements", "77")
@@ -90,7 +91,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list,
     src = out / "src.sqlite"
     initialize_database(str(MASTER_TEMPLATE), str(src))
     src_url = f"sqlite:///{src}"
-    with DatabaseMapping(src_url) as db:
+    with open_database_mapping(src_url) as db:
         for cls, byname, _, _ in VALUES:
             if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
                 db.add_entity(entity_class_name=cls, entity_byname=byname)
@@ -115,7 +116,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list,
     restore_behaviour_markers(rt_url, read_behaviour_markers(str(xlsx)))
 
     result: dict = {}
-    with DatabaseMapping(rt_url) as db:
+    with open_database_mapping(rt_url) as db:
         for p in db.get_parameter_value_items():
             result[(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"],
                     p["alternative_name"])] = from_database(p["value"], p["type"])
@@ -182,12 +183,12 @@ def test_restored_markers_keep_one_item_per_name(tmp_path) -> None:
     restored = {"since": 77,
                 "rewrites": [["ev", "A", "fix_start", "fix_nothing"], ["bat", "B", "fix_end", "fix_nothing"]],
                 "undecided": [["n", "C", "fix_start", ["S1", "S2"]]]}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name=rewritten, value=json.dumps(stored))
         db.add_item("metadata", name=MARKER[0], value="76")
         db.commit_session("markers of the import's own upgrade")
     restore_behaviour_markers(url, [(rewritten, json.dumps(restored)), MARKER])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         items = [(m["name"], m["value"]) for m in db.get_items("metadata")
                  if m["name"] in (rewritten, MARKER[0])]
     assert sorted(name for name, _ in items) == sorted([rewritten, MARKER[0]])

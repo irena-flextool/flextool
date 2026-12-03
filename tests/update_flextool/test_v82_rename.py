@@ -32,7 +32,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, import_data, to_database
+from spinedb_api import Map, import_data, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -44,6 +44,7 @@ from tests.db_utils import as_v85_writes, name_at_v85
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 OLD = tuple(v82.V82_PARAMETER_RENAMES)
 NEW = tuple(v82.V82_PARAMETER_RENAMES.values())
@@ -70,7 +71,7 @@ def _values(db) -> dict:
 
 
 def _state(url: str) -> dict:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {"defs": _defs(db), "values": _values(db)}
 
 
@@ -104,7 +105,7 @@ def _seed(tmp_path_factory, tag: str, up_to: int) -> str:
 
 
 def _set_version(url: str, version: int) -> None:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         import_data(db, object_parameters=[["model", "version", version, None,
                                             "[version number] Contains database version information."]])
         db.commit_session("test: set version")
@@ -113,7 +114,7 @@ def _set_version(url: str, version: int) -> None:
 @pytest.fixture(scope="module")
 def renamed(tmp_path_factory) -> dict:
     url = _seed(tmp_path_factory, "v82", 80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _plant(db)
         db.commit_session("v80 discount settings")
     migrate_database(url, up_to=81)
@@ -184,7 +185,7 @@ def test_development_v81_database_reaches_the_same_state(tmp_path_factory, renam
     """A database migrated to 81 by a development build of v81: the superseded shipped ``payback_time`` description
     on unit and a missing ``node.build_year``.  Migrated to 82 it equals the database above."""
     url = _seed(tmp_path_factory, "v82_dev81", 81)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _plant(db)
         pdef = db.get_item("parameter_definition", entity_class_name="unit", name="payback_time")
         db.update_parameter_definition(id=pdef["id"], description=v81._v81_superseded()[("unit", "payback_time")][1])
@@ -221,7 +222,7 @@ def test_rerun_commits_nothing(renamed, part, monkeypatch) -> None:
     database migrated on to it."""
     url = renamed["current" if part == "_refresh_head_schema" else "url"]
     before = _state(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _no_commit(db, getattr(head if part == "_refresh_head_schema" else v82, part), monkeypatch)
     assert _state(url) == before
     if part != "_refresh_head_schema":
@@ -242,7 +243,7 @@ def test_version_reset_migrates_to_the_same_state(tmp_path_factory, renamed, ver
     silent no-op on them) and v82 finds no old name: the discount parameters end as they were (v56 and later steps
     rerun on the rest of the schema rewrite some defaults of their own, which is not v82's)."""
     url = _seed(tmp_path_factory, f"v82_reset_{version}", 80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _plant(db)
         db.commit_session("v80 discount settings")
     migrate_database(url, up_to=82)
@@ -259,7 +260,7 @@ def test_old_definition_back_beside_the_new_one(tmp_path_factory, capsys, monkey
     alternative is kept out and printed, the other one moves, ``inflation_offset_investment`` (no collision) is
     renamed, and the old ``inflation_rate`` goes.  A rerun commits nothing."""
     url = _seed(tmp_path_factory, "v82_collision", 81)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _plant(db, user_default=False)
         alts = sorted(a["name"] for a in db.get_items("alternative"))
         entity = _model_entity(db)
@@ -277,7 +278,7 @@ def test_old_definition_back_beside_the_new_one(tmp_path_factory, capsys, monkey
     assert ("v82: model social_discount_rate already had a value where inflation_rate had one; kept the "
             "social_discount_rate value, the inflation_rate value was not moved to social_discount_rate:\n"
             f"  model {entity} [{alts[0]}] = 0.02\n") in printed
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = _values(db)
         assert not [d for d in db.get_items("parameter_definition", entity_class_name="model") if d["name"] in OLD]
         assert _defs(db)[("model", "social_discount_rate")][:3] == (_shipped()[("model", "social_discount_rate")],
@@ -287,7 +288,7 @@ def test_old_definition_back_beside_the_new_one(tmp_path_factory, capsys, monkey
     assert after[(*rate, alts[1])] == before[("model", (entity,), "inflation_rate", alts[1])]
     assert (after[("model", (entity,), "discount_offset_investment", alts[0])]
             == before[("model", (entity,), "inflation_offset_investment", alts[0])])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _no_commit(db, v82._migrate_v82_schema_batch, monkeypatch)
 
 
@@ -295,11 +296,11 @@ def test_empty_old_definition_back_at_82_is_removed(tmp_path_factory, renamed) -
     """An empty ``inflation_offset_investment`` re-added (a template re-applied) and the version reset to 81: the
     step removes it, and the database ends as it was."""
     url = _seed(tmp_path_factory, "v82_empty_old", 80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _plant(db)
         db.commit_session("v80 discount settings")
     migrate_database(url, up_to=82)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_parameter_definition(entity_class_name="model", name="inflation_offset_investment",
                                     parameter_type_list=("float",))
         db.commit_session("an old definition re-added")
@@ -326,7 +327,7 @@ def test_head_refresh_writes_the_v82_text_for_a_superseded_pair(tmp_path_factory
     """A database stamped 84 whose ``payback_time`` still has the description a development build of v82 shipped gets
     the v82 description (by text alone) on its way to the current version, where it is not stale."""
     url = _seed(tmp_path_factory, "v82_head_superseded", 84)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls in ("unit", "connection", "node"):
             pdef = db.get_item("parameter_definition", entity_class_name=cls, name="payback_time")
             db.update_parameter_definition(id=pdef["id"], description=v82._v82_superseded()[(cls, "payback_time")][1])
@@ -334,7 +335,7 @@ def test_head_refresh_writes_the_v82_text_for_a_superseded_pair(tmp_path_factory
     path = Path(url.removeprefix("sqlite:///"))
     _not_current(path)
     migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         texts = _payback_texts(db)
     for cls, text in texts.items():
         key = (cls, "payback_time")
@@ -358,7 +359,7 @@ def test_head_refresh_replaces_the_superseded_operations_offset_text(tmp_path_fa
     At the current version it is not stale."""
     url = _seed(tmp_path_factory, f"v82_ops_text_{edited}", 84)
     old = _DEV_V82_OPERATIONS_TEXT + (" My note." if edited else "")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="model", name="discount_offset_operations")
         db.update_parameter_definition(id=pdef["id"], description=old)
         db.commit_session("the operations offset text of a development build")
@@ -366,7 +367,7 @@ def test_head_refresh_replaces_the_superseded_operations_offset_text(tmp_path_fa
     # Edited or not, a database at 84 is migrated (the edited text is told apart by the refresh, below).
     _not_current(path)
     migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="model", name="discount_offset_operations")
         if edited:
             assert pdef["description"] == old
@@ -391,7 +392,7 @@ def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> 
     old = {key: pair[1] for key, pair in v82._v82_superseded().items() if key[1] in _REPLACEMENT_TEXTS}
     assert len(old) == 3 * len(_REPLACEMENT_TEXTS)
     defaults = {key: pair[0] for key, pair in v82._v82_superseded().items() if key in old}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for (cls, name), text in old.items():
             pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
             mine = edited and (cls, name) == ("unit", "lifetime_method")
@@ -403,7 +404,7 @@ def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> 
     path = Path(url.removeprefix("sqlite:///"))
     _not_current(path)
     migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for (cls, name), text in old.items():
             now_cls, now_name = name_at_v85((cls, name))
             got = db.get_item("parameter_definition", entity_class_name=now_cls, name=now_name)["description"]

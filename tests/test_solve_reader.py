@@ -14,11 +14,12 @@ investment solve (non-empty ``invest_periods``) followed by a dispatch solve
 from __future__ import annotations
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, import_data
+from spinedb_api import Array, import_data
 
 from flextool._resources import package_data_path
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.update_flextool import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 SCENARIO = "calib_scen"
 ALT = "calib_base"
@@ -47,7 +48,7 @@ def _build_db(db_path: str) -> str:
         # Dispatch solve: invest_periods intentionally absent.
     ]
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db,
             alternatives=[(ALT, "calibrate fixture")],

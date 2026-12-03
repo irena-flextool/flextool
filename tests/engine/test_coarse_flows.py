@@ -25,6 +25,7 @@ from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (FLEXTOOL_ROOT, axis_vocabulary, b64, b64_auto, build, last_stochastic, make_db,
                                    record_roll_carry, replay_roll_carry, run, utf8, without_realization)
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -683,7 +684,6 @@ def test_behaviour_notice(tmp_path_factory, coded_log, marker) -> None:
     """An upgraded database (marker present) prints one notice naming each coarse process whose results can
     change and why (here hpipe's varying cost and src's varying efficiency; src2 is exact and not named).
     Without the marker, nothing."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
 
@@ -691,7 +691,7 @@ def test_behaviour_notice(tmp_path_factory, coded_log, marker) -> None:
     url, scen = make_db(tmp_path_factory, alt=alt, values=_hand_values(_half(1.0, 5.0), _half(0.5, 1.0)),
                         base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     coded_log()

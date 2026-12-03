@@ -35,10 +35,11 @@ from unittest.mock import patch
 
 import polars as pl
 import pytest
-from spinedb_api import DatabaseMapping, import_data
+from spinedb_api import import_data
 
 from polar_high import Problem, Sum
 from polar_high.solvers._base import SolverResult, SolverStatus
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(TESTS_DIR) not in sys.path:
@@ -109,7 +110,7 @@ def _set_solver_param(
     Python value (str / float / int / :class:`Map`) and the helper
     routes it through ``to_database`` for the correct on-disk encoding.
     """
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         count, errors = import_data(
             db,
             parameter_values=[

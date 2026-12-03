@@ -14,7 +14,6 @@ control-flow contract:
 from __future__ import annotations
 
 import pytest
-import spinedb_api as api
 
 from flextool.engine import run_chain_from_db
 from flextool.engine.solve._acceptance import (
@@ -22,12 +21,13 @@ from flextool.engine.solve._acceptance import (
     classify_acceptance as _real_classify,
 )
 from flextool.engine.input._solve_state import FlexToolSolveError
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
 
 def _first_scenario(sqlite) -> str:
-    with api.DatabaseMapping("sqlite:///" + str(sqlite)) as db:
+    with open_database_mapping("sqlite:///" + str(sqlite)) as db:
         return sorted(s.name for s in db.query(db.scenario_sq).all())[0]
 
 

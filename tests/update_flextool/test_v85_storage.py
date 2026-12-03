@@ -16,10 +16,11 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, to_database
+from spinedb_api import Map, to_database
 
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v85 import v85_sizes
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 # --- the size rules, hand-derived ---------------------------------------------------------------------------------
@@ -88,7 +89,7 @@ def v84_db(tmp_path_factory) -> Path:
     with contextlib.redirect_stdout(io.StringIO()):
         initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
         migrate_database(f"sqlite:///{path}", up_to=84)
-    with DatabaseMapping(f"sqlite:///{path}") as db:
+    with open_database_mapping(f"sqlite:///{path}") as db:
         for alt in ("A", "B"):
             db.add_item("alternative", name=alt)
         for name in ("bat", "bal"):
@@ -125,7 +126,7 @@ def migrated(v84_db: Path, tmp_path_factory) -> dict:
     with contextlib.redirect_stdout(out):
         migrate_database(str(dst))
     url = f"sqlite:///{dst}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         values = {(pv["entity_class_name"], pv["entity_byname"], pv["parameter_definition_name"],
                    pv["alternative_name"]): pv["parsed_value"] for pv in db.find_parameter_values()}
         entities = {(e["entity_class_name"], e["entity_byname"]) for e in db.get_items("entity")}
@@ -194,7 +195,7 @@ def test_unit_availability_text_describes_the_derated_capacity(v84_db: Path, mig
     since 4.7.3 availability derates the built capacity and a unit online keeps its full capacity.  v85 replaces that
     sentence and keeps the rest of the text."""
     def text(path: Path) -> str:
-        with DatabaseMapping(f"sqlite:///{path}") as db:
+        with open_database_mapping(f"sqlite:///{path}") as db:
             return db.item(db.mapped_table("parameter_definition"), entity_class_name="unit",
                            name="availability")["description"]
     old = "For online units, the online variable is multiplied by the availability."
@@ -208,7 +209,7 @@ def test_unit_availability_text_describes_the_derated_capacity(v84_db: Path, mig
 def test_rerun_changes_nothing(migrated: dict) -> None:
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(migrated["url"])
-    with DatabaseMapping(migrated["url"]) as db:
+    with open_database_mapping(migrated["url"]) as db:
         values = {(pv["entity_class_name"], pv["entity_byname"], pv["parameter_definition_name"],
                    pv["alternative_name"]): pv["parsed_value"] for pv in db.find_parameter_values()}
     assert values.keys() == migrated["values"].keys()
@@ -256,7 +257,7 @@ def test_head_refresh_adds_a_missing_storage_definition(migrated: dict, tmp_path
     dst = tmp_path / "db.sqlite"
     shutil.copy(migrated["path"], dst)
     url = f"sqlite:///{dst}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         (pdef,) = db.get_items("parameter_definition", entity_class_name="storage", name="self_discharge_loss")
         db.remove_item("parameter_definition", pdef["id"])
         db.commit_session("a database at 85 without a v85 definition")

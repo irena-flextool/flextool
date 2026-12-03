@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -37,9 +38,8 @@ pytestmark = [pytest.mark.solver, pytest.mark.slow]
 
 
 def _alt_exists(url: str, alt: str) -> bool:
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return any(a.name == alt for a in db.query(db.alternative_sq).all())
 
 

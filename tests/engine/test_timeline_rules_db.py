@@ -28,6 +28,7 @@ from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
 from tests.engine.test_years_represented_default import SOLVE, _solve_config
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "tests.json"
 ACTIVE_SOLVE = "y2020_2day_dispatch"
@@ -461,14 +462,13 @@ def test_price_ladder_without_periods_applies_without_period_timeset(tmp_path_fa
     """A period-less ``price_ladder_annual`` expands over the Rule 5b periods: the case builds the twin's LP
     (before the fix the ladder was skipped, with a warning, and the LP lacked it).  An upgraded database prints
     the behaviour-change notice naming the commodity."""
-    from spinedb_api import DatabaseMapping
 
     case = _build_and_run(tmp_path_factory, _ladder_case, "ladder_ann_depth2")
     twin = _build_and_run(tmp_path_factory, _ladder_case, "ladder_rule5b_twin")
     _assert_same_lp(case, twin)
 
     url = _build(tmp_path_factory, _ladder_case, "ladder_notice")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name="flextool_behaviour_change:price_ladder_periods_from_solve_periods", value="77")
         db.commit_session("behaviour-change marker")
     from flextool.engine import run_chain_from_db

@@ -22,6 +22,7 @@ import pytest
 
 from tests.engine._unit_db import RunCache, b64, b64_auto, last_stochastic, utf8
 from tests.model.test_round_trip_storage import ETA, STEPS, _base, _flows, _obj, _round_trip, _tmap, _value
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -505,7 +506,6 @@ def test_representative_periods_twin(tmp_path_factory) -> None:
 
 def _selection_inputs(tmp_path_factory, which: str, flagged: bool):
     import spinedb_api as api
-    from spinedb_api import DatabaseMapping
 
     from flextool.representative_periods.netload_inputs import read_netload_inputs
     from flextool.representative_periods.preprocess import _read_region_maps, _read_time_series
@@ -521,7 +521,7 @@ def _selection_inputs(tmp_path_factory, which: str, flagged: bool):
         values.append(["group", "g_rp", "use_for_representative_periods", b64("yes", "str")])
     url, scen = make_db(tmp_path_factory, alt=f"st3c_sel_{which}_{flagged}", values=values, base_chain=["init"],
                         entities=entities)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         api.filters.scenario_filter.scenario_filter_from_dict(
             db, api.filters.scenario_filter.scenario_filter_config(scen))
         db.fetch_all("parameter_value")

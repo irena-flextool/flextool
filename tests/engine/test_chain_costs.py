@@ -33,6 +33,7 @@ from tests.engine.test_construction_lead_time_calendar import ROLLING, ROLLING_V
 from tests.engine.test_construction_lead_time_limits import ENTITIES, _values
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, PLANT, SINGLE
 from flextool.engine.preprocess.params._cost_lines import TABLE_LINES
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIODS = ["p2020", "p2025", "p2030", "p2035"]
 YEARS = {"p2020": 0.0, "p2025": 5.0, "p2030": 10.0, "p2035": 15.0}
@@ -624,7 +625,6 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
     built from the schema JSON."""
     import spinedb_api as api
 
-    from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
 
     def m(d: dict, name: str):
@@ -871,14 +871,13 @@ NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 def _printed(tmp_path_factory, log, alt: str, values: list, chain: list[str], marker: bool,
              entities: list | None = None) -> list[str]:
     """The notice lines a run prints."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=NOTICE_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     log()

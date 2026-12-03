@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _build_db(sqlite_path: Path) -> str:
@@ -19,7 +20,6 @@ def _build_db(sqlite_path: Path) -> str:
     * ``silent``           — a Map with Spine's silent default index name (``"x"``).
     * ``scalar``            — a plain float (not a map at all).
     """
-    from spinedb_api import DatabaseMapping
     from spinedb_api.parameter_value import Map, to_database
 
     url = f"sqlite:///{sqlite_path}"
@@ -29,7 +29,7 @@ def _build_db(sqlite_path: Path) -> str:
         "silent": Map(["p1", "p2"], [5.0, 6.0]),
         "scalar": 7.0,
     }
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_scenario_item(name="Base")
         db.add_scenario_alternative_item(scenario_name="Base", alternative_name="Base", rank=1)
         db.add_entity_class_item(name="widget")

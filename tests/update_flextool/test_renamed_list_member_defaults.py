@@ -21,7 +21,7 @@ import io
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database, to_database
+from spinedb_api import from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -29,6 +29,7 @@ from flextool.update_flextool.db_migration import v01_v25 as m
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.db_utils import json_to_db, name_at_v85
+from flextool.update_flextool.db_handle import open_database_mapping
 
 SEED = Path(__file__).resolve().parent / "data" / "v75_seed_stoch_two_period.json"
 V25_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v25.json")
@@ -61,7 +62,7 @@ def _members(db, cls: str, name: str) -> list:
 
 
 def _set_default(url: str, cls: str, name: str, value: str) -> None:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
         assert value in _members(db, cls, name)
         val, typ = to_database(value)
@@ -70,7 +71,7 @@ def _set_default(url: str, cls: str, name: str, value: str) -> None:
 
 
 def _snapshot(url: str) -> dict:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {(d["entity_class_name"], d["name"]): (d["parsed_value"], d["parameter_value_list_name"], d["description"])
                 for d in db.get_items("parameter_definition")}
 
@@ -89,7 +90,7 @@ def test_old_member_default_reads_the_new_member(tmp_path_factory, step, cls, na
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
     now = name_at_v85((cls, name))
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
         assert _default(db, *now) == new
         assert new in _members(db, *now) and old not in _members(db, *now)
@@ -108,7 +109,7 @@ def test_v25_renamed_storage_binding_default_survives_a_later_update(tmp_path_fa
         initialize_database(str(V2_TEMPLATE), str(path))
         migrate_database(url, up_to=24)
     _set_default(url, "node", "storage_binding_method", "bind_within_timeblock")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         m.update_timestructure(db)
         db.commit_session("v25 time structure")
         pdef = db.get_item("parameter_definition", entity_class_name="node", name="storage_binding_method")
@@ -131,7 +132,7 @@ def test_v25_renamed_storage_binding_default_through_the_whole_chain(tmp_path_fa
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
     now = name_at_v85(("node", "storage_binding_method"))
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
         assert _default(db, *now) == "bind_within_timeblock"
         assert "bind_within_timeblock" in _members(db, *now)

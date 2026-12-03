@@ -21,6 +21,7 @@ import spinedb_api as api
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import PLANT_CHAIN, b64, last_stochastic, make_db, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PREFIX = "Map keys that are not periods of any solve in the database:\n  "
 ESCAPE = "\nIf a key is a period of data you keep for other models, add it to model.periods_available."
@@ -45,7 +46,7 @@ def _check(url: str, scenario: str) -> str:
     from flextool.input_derivation import _validators as v
     from flextool.spinedb_backend import SpineDBBackend
 
-    with api.DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         whole = v.database_time_facts(db)
@@ -287,7 +288,7 @@ def test_rule_5b_solve_timeline_is_checked(tmp_path) -> None:
     from flextool.input_derivation import _validators as v
 
     url = f"sqlite:///{tmp_path / 'rule5b.sqlite'}"
-    with api.DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         api.import_data(
             db,
             entity_classes=[(c,) for c in ("model", "solve", "timeset", "timeline")],
@@ -308,7 +309,7 @@ def test_rule_5b_solve_timeline_is_checked(tmp_path) -> None:
                 ("timeline", "tl1", "timestep_duration", api.Map(["t1", "t2"], [1.0, 1.0]))],
             alternatives=[("Base",)])
         db.commit_session("rule 5b")
-    with api.DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with pytest.raises(FlexToolConfigError) as err:
             v.validate_timeline_timestep_duration(db)
     assert str(err.value) == (

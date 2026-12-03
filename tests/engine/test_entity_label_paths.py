@@ -21,6 +21,7 @@ from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
 from tests._support.fields import field_diff
 from tests.engine._unit_db import CHP, PLANT, PLANT_CHAIN, TIMESTEPS, b64, make_db, run, solve
 from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
+from flextool.update_flextool.db_handle import open_database_mapping
 
 CHAIN = ["init", "west", "coal_chp", "heat", "coal"]
 
@@ -139,7 +140,6 @@ def test_upgrade_marks_unnamed_mixed_depths_and_runs_name_the_time_maps(tmp_path
     """The database upgrade marks a database with unnamed maps of one and of two levels in one parameter (not
     one whose levels are named); with the marker, a run prints the notice naming coal_chp, whose one-level map
     is now read over time."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.update_flextool import db_migration as m
     from flextool.update_flextool.db_migration import v77
@@ -150,7 +150,7 @@ def test_upgrade_marks_unnamed_mixed_depths_and_runs_name_the_time_maps(tmp_path
     url, scen = make_db(tmp_path_factory, alt=alt, base_chain=CHAIN,
                         values=[["unit", PLANT, "availability", map2(*labels, _PT)],
                                 ["unit", CHP, "availability", chp]])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v77._v77_unnamed_mixed_depth_marker(db)
         names = {md["name"] for md in db.get_items("metadata")}
         if not named:

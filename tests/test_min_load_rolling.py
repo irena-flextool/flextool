@@ -33,6 +33,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 if str(TEST_DIR) not in sys.path:
@@ -56,10 +57,10 @@ def _add_min_load_rolling_scenario(db_url: str) -> None:
     min_load_efficiency``, making ``process_min_load_eff`` non-empty so the
     ``MINLOAD_EFF`` check requires ``p_section``.
     """
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     scenario = "coal_min_load_fullYear_roll"
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         _, errors = import_data(
             db_map,
             scenarios=[(scenario, False, "")],

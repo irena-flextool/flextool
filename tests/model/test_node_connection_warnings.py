@@ -17,6 +17,7 @@ from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import PLANT_CHAIN, make_db, run
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 
@@ -44,7 +45,7 @@ def _warnings(tmp_path: Path, schema_db_url: str, entities: list, values: list =
     sqlite = tmp_path / f"{name}.sqlite"
     shutil.copy(schema_db_url.removeprefix("sqlite:///"), sqlite)
     url = f"sqlite:///{sqlite}"
-    with api.DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         api.import_functions.import_data(
             db,
             alternatives=[["base", ""]],
@@ -56,7 +57,7 @@ def _warnings(tmp_path: Path, schema_db_url: str, entities: list, values: list =
             parameter_values=[[cls, ent, par, val, "base"] for cls, ent, par, val in values],
         )
         db.commit_session("node connection warnings fixture")
-    with api.DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         api.filters.scenario_filter.scenario_filter_from_dict(

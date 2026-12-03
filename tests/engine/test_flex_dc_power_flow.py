@@ -21,6 +21,7 @@ from polar_high import Problem
 from flextool.engine import build_flextool
 from tests._support.load import load_scenario
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -73,9 +74,8 @@ DC_LINES_MARKER = "flextool_behaviour_change:dc_power_flow_lines_beside_dc_links
 
 def _add_marker(url: str) -> None:
     """Mark the database as upgraded from before the change, so its notice can print."""
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name=DC_LINES_MARKER, value="77")
         db.commit_session("behaviour-change marker")
 

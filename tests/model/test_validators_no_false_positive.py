@@ -26,6 +26,7 @@ import spinedb_api as api
 
 from flextool._resources import package_data_path
 from tests._support.coded_warnings import capture_coded
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL = sorted(Path(str(package_data_path("schemas/canonical_databases"))).glob("*.json"))
@@ -85,7 +86,7 @@ def _check(url: str, scenario: str) -> str:
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
-    with api.DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         alternatives = v.value_alternatives(db, "profile", "profile")
@@ -111,7 +112,7 @@ def _check(url: str, scenario: str) -> str:
 def test_shipped_scenarios_pass_the_input_checks(tmp_path_factory, source: Path) -> None:
     with contextlib.redirect_stdout(io.StringIO()):
         url = _build(source, tmp_path_factory.mktemp(source.stem))
-    with api.DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         scenarios = sorted(s["name"] for s in db.find_scenarios())
     assert scenarios, source
     messages = {}

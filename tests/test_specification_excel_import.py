@@ -27,12 +27,13 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from spinedb_api import DatabaseMapping, Map
+from spinedb_api import Map
 from spinedb_api.parameter_value import Array
 
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _PKG = Path(__file__).resolve().parent.parent / "flextool"
 _SPEC = _PKG / "process_inputs" / "import_old_excel_input.json"
@@ -196,7 +197,7 @@ def _import(xlsx: Path, db: Path) -> TabularReader:
 def _values(db: Path) -> dict:
     """{(class, entity, parameter, alternative): parsed value} and entity activities."""
     out = {}
-    with DatabaseMapping(f"sqlite:///{db}") as m:
+    with open_database_mapping(f"sqlite:///{db}") as m:
         for pv in m.find_parameter_values():
             key = (pv["entity_class_name"], "__".join(pv["entity_byname"]),
                    pv["parameter_definition_name"], pv["alternative_name"])

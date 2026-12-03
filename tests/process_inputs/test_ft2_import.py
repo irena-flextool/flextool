@@ -32,7 +32,7 @@ from pathlib import Path
 
 import openpyxl
 import pytest
-from spinedb_api import DatabaseMapping, Map
+from spinedb_api import Map
 
 from flextool.process_inputs.write_old_flextool_to_db import (
     ImportReport,
@@ -40,6 +40,7 @@ from flextool.process_inputs.write_old_flextool_to_db import (
     import_old_flextool_xlsm,
 )
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool.db_handle import open_database_mapping
 
 STEPS = [f"t{i:04d}" for i in range(24)]
 FIX_SHARE = [0.5 if i % 2 == 0 else 0.6 for i in range(24)]
@@ -208,7 +209,7 @@ def write_master_workbook(path: Path) -> Path:
 
 
 def _values(url: str, cls: str, param: str) -> dict[tuple[tuple[str, ...], str], object]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {
             (tuple(pv["entity_byname"]), pv["alternative_name"]): pv["parsed_value"]
             for pv in db.get_items("parameter_value", entity_class_name=cls,
@@ -218,7 +219,7 @@ def _values(url: str, cls: str, param: str) -> dict[tuple[tuple[str, ...], str],
 
 def _storage_active(url: str, name: str) -> dict[str, bool]:
     """``{alternative: active}`` of storage *name*."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {ea["alternative_name"]: ea["active"]
                 for ea in db.get_items("entity_alternative", entity_class_name="storage", entity_byname=(name,))}
 
@@ -290,7 +291,7 @@ def test_import_reaches_current_version_without_markers(
     imported_with_report: tuple[str, ImportReport],
 ) -> None:
     imported, report = imported_with_report
-    with DatabaseMapping(imported) as db:
+    with open_database_mapping(imported) as db:
         version = db.get_parameter_definition_item(entity_class_name="model", name="version")
         from spinedb_api import from_database
         assert int(from_database(version["default_value"], version["default_type"])) == FLEXTOOL_DB_VERSION
@@ -419,7 +420,7 @@ def test_existing_current_version_target_refused(imported: str, tmp_path: Path) 
 def test_non_flextool_database_target_refused_and_kept(tmp_path: Path) -> None:
     target = tmp_path / "other.sqlite"
     url = f"sqlite:///{target}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_entity_class(name="thing")
         db.commit_session("a user's database")
     xlsm = write_workbook(tmp_path / "model.xlsx", ft2_sheets())
@@ -1396,7 +1397,7 @@ def test_node_level_capacity_margin_and_non_synchronous_share(tmp_path: Path) ->
     url = f"sqlite:///{tmp_path / 'model.sqlite'}"
     report = import_old_flextool_xlsm(str(xlsm), url, master=str(master), strict=True)
     assert not report.failed
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         members = {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name="group__node")}
     assert ("nodeA_group", "nodeA") in members
     assert _values(url, "group", "capacity_margin_method")[(("nodeA_group",), "base")] == "absolute"

@@ -13,11 +13,11 @@ this chain does not include.
 from __future__ import annotations
 
 import pytest
-import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
+from flextool.update_flextool.db_handle import open_database_mapping
 
 COAL_OBJECTIVE = 1_144_037_750.0
 
@@ -38,7 +38,7 @@ def _validate(url: str, scenario: str) -> None:
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
-    with api.DatabaseMapping(url) as whole:
+    with open_database_mapping(url) as whole:
         alternatives = value_alternatives(whole, "profile", "profile")
     with SpineDBBackend(url, scenario) as backend:
         validate_profile_links(StorageViewMapping(backend._db), alternatives)

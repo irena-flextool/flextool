@@ -17,9 +17,10 @@ import importlib
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 
 from flextool.process_outputs.write_outputs import _resolve_settings
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _build_settings_db(tmp_path: Path, output_flags: dict, results_db_url: str | None = None) -> str:
@@ -34,7 +35,7 @@ def _build_settings_db(tmp_path: Path, output_flags: dict, results_db_url: str |
     values = {f"output-{method}": bool(enabled) for method, enabled in output_flags.items()}
     if results_db_url is not None:
         values["output-results-db-url"] = results_db_url
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_or_update_entity_class(name="settings")
         db.add_or_update_entity(entity_class_name="settings", name="the_settings")
         for pname, parameter_value in values.items():
@@ -151,7 +152,7 @@ def test_settings_results_db_url_blank_is_not_set(tmp_path, results_url):
 def test_settings_results_db_url_none_value_is_not_set(tmp_path):
     """A None (null) output-results-db-url value is "not set" too."""
     url = _build_settings_db(tmp_path, {"spinedb": True}, results_db_url=None)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_or_update_parameter_definition(entity_class_name="settings", name="output-results-db-url")
         value, type_ = to_database(None)
         db.add_or_update_parameter_value(

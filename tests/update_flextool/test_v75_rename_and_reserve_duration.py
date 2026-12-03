@@ -29,6 +29,7 @@ from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.sync_master_json_template import (
     sync_master_template,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 
@@ -60,7 +61,7 @@ def _migrated_db(tmp_path: Path) -> DatabaseMapping:
 
 def _db_version(url: str) -> int:
     """Read the migrated ``model.version`` parameter-definition default."""
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         sq = db.object_parameter_definition_sq
         row = (
             db.query(sq)
@@ -128,7 +129,7 @@ def _build_v74_db(url: str, reserve: bool = True) -> None:
         ["group", ()],
         ["reserve__upDown__group", ("reserve", "upDown", "group")],
     ] if reserve else []
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _count, errors = import_data(
             db,
             entity_classes=[
@@ -198,13 +199,13 @@ def test_migration_renames_adds_and_is_idempotent(tmp_path: Path) -> None:
         assert rd["default_type"] is None
         assert not rd["parameter_value_list_name"]
 
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         _assert_state(db)
 
     # Idempotent re-run of the v75 step.
     migrate_database(url, up_to=75)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         _assert_state(db)
 

@@ -20,7 +20,6 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -32,6 +31,7 @@ from tests.db_utils import as_v85_writes, name_at_v85
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 NAMES = ("life_extension_cost", "life_extension_years")
 CLASSES = ("unit", "connection", "node")
@@ -49,7 +49,7 @@ def _defs(db) -> dict:
 
 
 def _state(url: str) -> dict:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {"defs": _defs(db),
                 "values": {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"],
                             v["alternative_name"]): (bytes(v["value"]), v["type"])
@@ -93,7 +93,7 @@ def migrated(tmp_path_factory) -> dict:
     head = _seed(tmp_path_factory, "le_at84", 84)
     complete = _copy(head, "complete.sqlite")
     migrate_database(complete)
-    with DatabaseMapping(head) as db:
+    with open_database_mapping(head) as db:
         for (cls, name) in SIX:
             db.remove_item("parameter_definition",
                            db.get_item("parameter_definition", entity_class_name=cls, name=name)["id"])
@@ -105,7 +105,7 @@ def migrated(tmp_path_factory) -> dict:
     # probe fed, is None.
     flagged = runner._current_version_ro(path, None) is None
     head84 = _copy(head, "refreshed_at84.sqlite")
-    with DatabaseMapping(head84) as db:
+    with open_database_mapping(head84) as db:
         dm_head._refresh_v84_release(db)
         db.commit_session("the 4.7.0 refresh")
     migrate_database(head)
@@ -199,14 +199,14 @@ def test_rerun_commits_nothing(migrated, part, which, monkeypatch) -> None:
     else:
         url = migrated["url" if which == "url" else "head84"]
     before = _state(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _no_commit(db, getattr(dm_head if part == "_refresh_head_schema" else v82, part), monkeypatch)
     assert _state(url) == before
 
 
 def test_a_class_the_database_lacks_gets_no_definition() -> None:
     """The part adds a definition only on a class the database has (a database without ``node``)."""
-    with DatabaseMapping("sqlite://", create=True) as db:
+    with open_database_mapping("sqlite://", create=True) as db:
         for cls in ("unit", "connection", "model"):
             db.add_item("entity_class", name=cls)
         v82._v82_definitions_part(db)
@@ -224,7 +224,7 @@ def test_head_refresh_replaces_the_superseded_extension_text(tmp_path_factory, e
     url = _seed(tmp_path_factory, f"le_dev_text_{edited}", 84)
     old = {cls: v82._v82_superseded()[(cls, "life_extension_cost")][1] + (" My note." if edited else "")
            for cls in CLASSES}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls, text in old.items():
             pdef = db.get_item("parameter_definition", entity_class_name=cls, name="life_extension_cost")
             db.update_parameter_definition(id=pdef["id"], description=text)
@@ -235,7 +235,7 @@ def test_head_refresh_replaces_the_superseded_extension_text(tmp_path_factory, e
     # text apart, below), so runner._current_version_ro, which the staleness probe fed, is None.
     assert runner._current_version_ro(path, None) is None
     migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls in CLASSES:
             key = name_at_v85((cls, "life_extension_cost"))
             got = db.get_item("parameter_definition", entity_class_name=key[0], name=key[1])["description"]

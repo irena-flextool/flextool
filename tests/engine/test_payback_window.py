@@ -36,6 +36,7 @@ from tests.engine._unit_db import BASE_FIXTURE_JSON, PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import MEGA, _no_battery_invest, _results
 from tests.engine.test_intraperiod_blocks import _chain
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIODS = ["p2020", "p2025", "p2030", "p2035"]
 R = 1.05
@@ -333,7 +334,6 @@ FIXED_NOTICE_ID = "fixed_cost_per_operating_period"
 def test_fixed_cost_notice_names_entities_whose_fixed_cost_changes(tmp_path_factory, coded_log) -> None:
     """With the upgrade's marker naming coal_plant, the fixed_cost map above changes its lifetime fixed cost and the
     notice names it once; a map with the same value in every period changes nothing and prints no notice."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
@@ -342,7 +342,7 @@ def test_fixed_cost_notice_names_entities_whose_fixed_cost_changes(tmp_path_fact
     def lines(alt: str, fixed) -> list[str]:
         url, scen = make_db(tmp_path_factory, alt=alt, values=_with_fixed_cost(fixed),
                             base_chain=_no_battery_invest(SINGLE))
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=MARKER_PREFIX + FIXED_NOTICE_ID,
                         value='{"since": 81, "entities": ["coal_plant"]}')
             db.commit_session("behaviour-change marker")
@@ -549,14 +549,13 @@ NOTICE_ID = "annuity_over_payback_time"
 
 
 def _notice_lines(tmp_path_factory, log, alt: str, values: list) -> list[str]:
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
     from tests.engine._unit_db import make_db
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_no_battery_invest(SINGLE))
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name=MARKER_PREFIX + NOTICE_ID, value='{"since": 81, "entities": ["coal_plant"]}')
         db.commit_session("behaviour-change marker")
     log()

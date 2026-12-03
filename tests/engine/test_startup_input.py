@@ -42,6 +42,7 @@ from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import (
     FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8, write_run_outputs,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -220,7 +221,7 @@ def test_results_database_has_the_start_up_energy(tmp_path_factory) -> None:
                       results_db_url=db_url)
     finally:
         os.chdir(cwd)
-    with api.DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         found = {pv["parameter_definition_name"]: api.from_database(pv["value"], pv["type"])
                  for pv in db.get_parameter_value_items(entity_class_name="unit__node")
                  if tuple(pv["entity_byname"]) == ("cp", "oil_n")}
@@ -554,7 +555,6 @@ def _check(tmp_path_factory, alt: str, values: list, entities: list, methods: di
     """``check(db, provider)`` on the scenario-filtered database of the model."""
     import spinedb_api as api
 
-    from flextool.update_flextool.db_handle import open_database_mapping
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
     with open_database_mapping(url) as db:

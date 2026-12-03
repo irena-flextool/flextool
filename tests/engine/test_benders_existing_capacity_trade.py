@@ -46,6 +46,7 @@ from flextool.engine import build_flextool
 from flextool.engine.solve import _region_filter
 from flextool.engine.solve._benders import solve_benders
 from tests._support.load import load_scenario, run_scenario
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -219,7 +220,7 @@ def _set_single_solve(db_url: str, solve: str) -> None:
     carries the invest sets for a direct ``solve_benders`` call."""
     import spinedb_api as api
 
-    with api.DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         arr = {
             "type": "array", "value_type": "str",
             "data": [solve], "index_name": "sequence_index",

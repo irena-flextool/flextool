@@ -38,6 +38,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import polars as pl
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -75,7 +76,7 @@ MAP_1D = {"p1": 1500.0, "p2": 2500.0}
 def _build_db_with_map(tmp_path: Path, *, dim: int) -> str:
     """Fresh SQLite from the JSON fixture with a ``dim``-d Map
     ``energy_margin_adder`` (+ ``inflow_adder`` method) set on ``NODE``."""
-    from spinedb_api import DatabaseMapping, Map, import_data
+    from spinedb_api import Map, import_data
 
     from flextool.update_flextool.db_migration import migrate_database
 
@@ -96,7 +97,7 @@ def _build_db_with_map(tmp_path: Path, *, dim: int) -> str:
     else:  # pragma: no cover - guard
         raise ValueError(dim)
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             parameter_values=[

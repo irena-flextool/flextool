@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 
 import pytest
-from spinedb_api import DatabaseMapping
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -25,6 +24,7 @@ from flextool.update_flextool.db_migration import v78 as m
 from flextool.update_flextool.db_migration import migrate_database
 
 from tests.update_flextool._rerun import v75b_url
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 ABSENT = ("unit", "min_load")  # deleted before the step: it must not be re-created
@@ -53,7 +53,7 @@ def _set(db, cls: str, name: str, text: str) -> None:
 def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp("v78") / "seed.sqlite")
     migrate_database(url, up_to=77)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls, name, text in (OWN_BRACKET, NO_BRACKET, OLD_BRACKET, OLDER_EXISTING, OLDER_TEMPLATE_BRACKET):
             _set(db, cls, name, text)
         db.remove_item("parameter_definition",
@@ -61,7 +61,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
         db.commit_session("pre-78 content")
         before = _descriptions(db)
     migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = _descriptions(db)
         version = db.get_item("parameter_definition", entity_class_name="model", name="version")
         m._migrate_v78_unit_prefixes(db)

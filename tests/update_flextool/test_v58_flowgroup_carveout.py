@@ -21,15 +21,16 @@ This keeps the test robust to the committed schema's version (it never reads
 """
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database, to_database
+from spinedb_api import from_database, to_database
 
 from flextool.update_flextool import migrate_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _db_version(url):
     """Read the ``model.version`` parameter-DEFINITION default (the value
     ``migrate_database`` itself keys off — proposal Finding 1)."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         sq = db.object_parameter_definition_sq
         row = (
             db.query(sq)
@@ -62,7 +63,7 @@ def _build_v57_base(url):
     """
     no_v, no_t = to_database("no")
     fiftyseven_v, fiftyseven_t = to_database(57.0)
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         # the seed (and the migration's EA copy) keys off a lowercase ``base``
         # alternative; a fresh create=True DB ships only the default ``Base``.
         db.add_alternative(name="base")
@@ -166,7 +167,7 @@ def migrated_url(tmp_path_factory):
     assert _db_version(url) == 57, "explicitly built base DB must read as v57 before migration"
 
     yes_v, yes_t = to_database("yes")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # member entities for the 3-dim / node memberships
         for n in ("u1", "u2"):
             db.add_entity(entity_class_name="unit", name=n)
@@ -245,7 +246,7 @@ def migrated_url(tmp_path_factory):
 
 def test_v58_carveout(migrated_url):
     url = migrated_url
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # --- structural classes ---
         for cls in ("flowGroup", "flowGroup__unit__node", "flowGroup__connection__node"):
             assert db.find_entity_classes(name=cls), f"{cls} class missing"
@@ -336,7 +337,7 @@ def test_v58_rerun_is_noop(migrated_url):
     migrate_database(url, up_to=58)
     assert _db_version(url) == 58
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # No duplication of entities / classes from the re-run.
         assert sorted(e["name"] for e in db.find_entities(entity_class_name="flowGroup")) == ["dual", "pure_flow"]
         assert sorted(e["name"] for e in db.find_entities(entity_class_name="group")) == ["dual", "pure_node", "vacuous"]
@@ -357,7 +358,7 @@ def test_v58_scattered_memberships_of_a_large_database(tmp_path_factory):
     ``flow_only`` leaves ``group``, ``dual`` keeps its node membership, the old 3-dim classes are gone."""
     url = "sqlite:///" + str(tmp_path_factory.mktemp("v58_large") / "v58_large.sqlite")
     _build_v57_base(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_entity(entity_class_name="node", name="n")
         for g in ("flow_only", "dual"):
             db.add_entity(entity_class_name="group", name=g)
@@ -370,7 +371,7 @@ def test_v58_scattered_memberships_of_a_large_database(tmp_path_factory):
         db.commit_session("scattered flow memberships")
     migrate_database(url, up_to=58)
     assert _db_version(url) == 58
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert {e["entity_byname"] for e in db.find_entities(entity_class_name="flowGroup__unit__node")} == {
             ("flow_only", f"u{i}", "n") for i in range(LARGE)}
         assert {e["entity_byname"] for e in db.find_entities(entity_class_name="flowGroup__connection__node")} == {

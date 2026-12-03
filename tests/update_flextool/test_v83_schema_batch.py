@@ -23,7 +23,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from spinedb_api import DatabaseMapping, import_data, to_database
+from spinedb_api import import_data, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -36,6 +36,7 @@ from tests.db_utils import as_node_storage_data, name_at_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._value_list_cases import add_commit, make_lost_defaults, repair_part_b, sql
 from tests.update_flextool.test_v83_startup_method import NEW, OLD_UNIT_STARTUP
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SCHEMA = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"
@@ -115,7 +116,7 @@ def _commit_count(url: str) -> int:
 
 def _assert_second_refresh_commits_nothing(url: str, values_before: dict) -> None:
     """The values are unchanged, a direct second refresh has nothing to commit, and a second open adds no commit."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _values(db) == values_before
         with pytest.raises(NothingToCommit):
             head._refresh_head_schema(db)
@@ -133,7 +134,7 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
     the defaults of plan §2 / §2a, and the file is current."""
     url = _copy(v82_schema_db_url, tmp_path)
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "model", "version")["parsed_value"] == FLEXTOOL_DB_VERSION
         assert [(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")
                 if "binary" in (d["description"] or "")] == []
@@ -156,15 +157,15 @@ def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
                   "'startup_method' AND entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')")
     else:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             raw, typ = to_database("binary")
             db.update_item("parameter_definition", id=_definition(db, "unit", "startup_method")["id"],
                            default_value=raw, default_type=typ)
             db.commit_session("binary default")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "unit", "startup_method")["description"] == OLD_UNIT_STARTUP
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = _definition(db, "unit", "startup_method")
         assert pdef["description"] == NEW[("unit", "startup_method")]
         assert pdef["parsed_value"] == (None if default == "null" else "integer_fix_in_uc")
@@ -176,7 +177,7 @@ def test_v75_seed_to_83_writes_within_solve(tmp_path: Path, tmp_path_factory) ->
     ``stoch`` and nowhere else; the ``within_solve`` default becomes ``deterministic``."""
     url = v75b_url(tmp_path_factory, tmp_path / "seed.sqlite")
     printed = _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         written = {(pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
                    for pv in db.find_parameter_values(entity_class_name="solve",
                                                       parameter_definition_name="dispatch_realization_method")}
@@ -195,7 +196,7 @@ def test_v75_seed_to_83_lists_no_realization_notice(tmp_path: Path, tmp_path_fac
     _migrate(url)
     names = {f"flextool_behaviour_change:{v83.V83_WITHIN_SOLVE_MARKER}",
              f"flextool_behaviour_change:{v83.V83_SEPARATE_DISPATCH_MARKER}"}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert db.get_item("parameter_value", entity_class_name="solve", entity_byname=("stoch_2p",),
                            parameter_definition_name="solve_mode", alternative_name="init")["parsed_value"] \
             == "single_solve"
@@ -211,7 +212,7 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     ``NULL``, an edited text is kept, the values are unchanged), and a second open is current, takes no lock and
     commits nothing (S5)."""
     url = _copy(v84_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for (cls, name), text in ((("unit", "startup_method"), OLD_UNIT_STARTUP),
                                   (("model", "discount_offset_operations"), DEV_V82_OPERATIONS_TEXT),
                                   (("connection", "startup_method"), "my own text")):
@@ -227,7 +228,7 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     shipped = _shipped_texts()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         unit = _definition(db, "unit", "startup_method")
         assert unit["description"] == NEW[("unit", "startup_method")] and unit["parsed_value"] is None
         assert (_definition(db, "model", "discount_offset_operations")["description"]
@@ -252,7 +253,7 @@ def test_missing_member_at_83_is_not_current(v84_schema_db_url: str, tmp_path: P
     default is written: a ``within_solve`` default stays, the values are unchanged), and a second refresh commits
     nothing."""
     url = _copy(v84_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         if name == "dispatch_realization_methods":
             raw, typ = to_database("within_solve")
             db.update_item("parameter_definition", id=_definition(db, "solve", "dispatch_realization_method")["id"],
@@ -268,7 +269,7 @@ def test_missing_member_at_83_is_not_current(v84_schema_db_url: str, tmp_path: P
     # version runs whatever the members: the precondition is the one it fed, below.
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db, name) == [x for x in before if x != member] + [member]
         if name == "dispatch_realization_methods":
             assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "within_solve"
@@ -287,7 +288,7 @@ def test_missing_v82_definition_at_83_is_added(schema_db_url: str, v84_schema_db
     assert _stale_version(_path(_copy(schema_db_url, tmp_path, "current.sqlite"))) is None
     url = _copy(v84_schema_db_url, tmp_path)
     path = _path(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.remove_item("parameter_definition", _definition(db, "unit", "life_extension_cost")["id"])
         db.update_parameter_definition(id=_definition(db, "node", "life_extension_cost")["id"],
                                        description="my own text")
@@ -295,7 +296,7 @@ def test_missing_v82_definition_at_83_is_added(schema_db_url: str, v84_schema_db
     # head._head_schema_missing_ro flagged this at the current version; at 84 the file is stale by its version.
     assert runner._current_version_ro(path, None) is None and _stale_version(path) == 84
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         unit = _definition(db, "unit", "life_extension_cost")
         assert (unit["description"], tuple(unit["parameter_type_list"]), unit["parameter_group_name"],
                 unit["default_value"]) == (_shipped_texts()[("unit", "life_extension_cost")], ("float", "1d_map"),
@@ -322,14 +323,14 @@ def test_part_b_record_stays_valid_across_the_upgrade(v82_schema_db_url: str, tm
         (ldr.PART_B_RECORD_KEY, ldr.part_b_record_value("2026-11-23", 0, 4, 0, empty), commit))
     url = f"sqlite:///{case.path.resolve().as_posix()}"
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "model", "version")["parsed_value"] == FLEXTOOL_DB_VERSION
     with contextlib.closing(sqlite3.connect(case.path)) as con:
         assert ldr.empty_shipped_defaults(con) == sorted(names)
         assert ldr.parse_part_b_record(con).empty == empty
     assert ldr.list_defaults_lost_ro(case.path) is None
     repaired = repair_part_b(case.path, tmp_path / "out" / "repaired.sqlite")
-    with DatabaseMapping(f"sqlite:///{repaired.resolve().as_posix()}") as db:
+    with open_database_mapping(f"sqlite:///{repaired.resolve().as_posix()}") as db:
         assert {n: _definition(db, *n.split("."))["parsed_value"] for n in names} == {
             "solve.dispatch_realization_method": "deterministic", "solve.solve_mode": "single_solve",
             "unit.conversion_method": "constant_efficiency", "unit.startup_method": "no_startup"}
@@ -369,7 +370,7 @@ def test_migrated_min_downtime_unit_keeps_its_result(v82_schema_db_url: str, tmp
                                    chain + ["m2"])
     alternatives = set(chain) | {"m2", "off"}
     url = _copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db, unparse_value=unpack_value,
             alternatives=[a for a in data["alternatives"] if a[0] in alternatives and a[0] != "Base"],
@@ -381,7 +382,7 @@ def test_migrated_min_downtime_unit_keeps_its_result(v82_schema_db_url: str, tmp
         assert not errors, errors[:3]
         db.commit_session("tests.json data at 82")
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         written = {pv["alternative_name"]: pv["parsed_value"]
                    for pv in db.find_parameter_values(entity_class_name="unit", entity_byname=("coal_plant",),
                                                       parameter_definition_name="minimum_time_method")}

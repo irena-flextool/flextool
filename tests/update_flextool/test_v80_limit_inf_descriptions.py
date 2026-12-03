@@ -28,7 +28,7 @@ import json
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Map, from_database, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -37,6 +37,7 @@ from flextool.update_flextool.db_migration import migrate_database
 from tests.db_utils import json_to_db, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 RENAMED = {("group", old): ("group", new) for old, new in v80.V80_CAPACITY_MARGIN_RENAMES.items()}
 #: Stored before the step: (alternative index, parameter, value) on group stoch_g.
@@ -87,7 +88,7 @@ def _shipped() -> tuple[dict, dict[str, list[str]]]:
 def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp("v80") / "seed.sqlite")
     migrate_database(url, up_to=79)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alts = sorted(a["name"] for a in db.get_items("alternative"))
         for i, param, value in STORED:
             val, typ = to_database(value)
@@ -98,7 +99,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         migrate_database(url, up_to=80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = {"defs": _defs(db), "lists": _lists(db), "values": _values(db)}
     return {"url": url, "alts": alts, "before": before, "after": after, "printed": printed.getvalue()}
 
@@ -185,14 +186,14 @@ def test_an_old_method_default_is_renamed(tmp_path_factory, old, new) -> None:
     stopped the migration at 79: the later description update found the old name), and a rerun commits nothing."""
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp(f"v80_default_{old}") / "seed.sqlite")
     migrate_database(url, up_to=79)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="group", name="capacity_margin_method")
         val, typ = to_database(old)
         db.update_parameter_definition(id=pdef["id"], default_value=val, default_type=typ)
         db.commit_session(f"a {old} default")
         before = _defs(db)
     migrate_database(url, up_to=80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         version = db.get_item("parameter_definition", entity_class_name="model", name="version")
         assert from_database(version["default_value"], version["default_type"]) == 80
         after = _defs(db)
@@ -200,7 +201,7 @@ def test_an_old_method_default_is_renamed(tmp_path_factory, old, new) -> None:
         assert from_database(*after[key][4:]) == new
         assert after[key][1:4] == before[key][1:4]
         assert after[key][0] == v80._v80_texts()[key]
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with pytest.raises(NothingToCommit):
             v80._v80_capacity_margin_rename(db)
             v80._v80_descriptions(db)
@@ -308,7 +309,7 @@ def test_rerun_commits_nothing(migrated, monkeypatch) -> None:
         commits.append(message)
 
     patch_migration(monkeypatch, "_commit_step", commit_must_be_empty)
-    with DatabaseMapping(migrated["url"]) as db:
+    with open_database_mapping(migrated["url"]) as db:
         v80._migrate_v80_schema_batch(db)
         assert len(commits) == 1
         assert _defs(db) == migrated["after"]["defs"] and _values(db) == migrated["after"]["values"]
@@ -331,7 +332,7 @@ def test_current_template_with_an_older_stamp_gets_no_duplicate_member(tmp_path_
     (work / "f.json").write_text(json.dumps(data))
     url = json_to_db(work / "f.json", work / "f.sqlite")
     migrate_database(url, up_to=79)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert {"share_of_peak", "absolute", "relative_of_peak_demand"} <= set(
             _lists(db)["capacity_margin_methods"])
         group = sorted(e["name"] for e in db.get_items("entity", entity_class_name="group"))[0]
@@ -345,7 +346,7 @@ def test_current_template_with_an_older_stamp_gets_no_duplicate_member(tmp_path_
         db.commit_session("an old-name method value and default")
     migrate_database(url, up_to=80)
     _, shipped_lists = _shipped()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         members = _lists(db)["capacity_margin_methods"]
         assert sorted(members) == sorted(shipped_lists["capacity_margin_methods"])
         assert len(members) == len(set(members))
@@ -355,5 +356,5 @@ def test_current_template_with_an_older_stamp_gets_no_duplicate_member(tmp_path_
         pdef = db.get_item("parameter_definition", entity_class_name="group", name="capacity_margin_method")
         assert from_database(pdef["default_value"], pdef["default_type"]) == "relative_of_peak_demand"
     migrate_database(url, up_to=80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _lists(db)["capacity_margin_methods"] == members

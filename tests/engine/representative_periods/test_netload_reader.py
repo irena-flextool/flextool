@@ -11,10 +11,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, Map, import_data
+from spinedb_api import Array, Map, import_data
 
 from flextool.representative_periods.netload_inputs import VreUnit, _print_unit_count_capacity_note, read_netload_inputs
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _SCHEMA = (
     Path(__file__).resolve().parents[3]
@@ -51,7 +52,7 @@ def netload_db(tmp_path: Path) -> str:
     gas_pf = Map(_KEYS, [1.0, 1.0, 1.0, 1.0])
     timeline = Map(_KEYS, [1.0, 1.0, 1.0, 1.0])
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             alternatives=[["base", ""]],
@@ -108,7 +109,7 @@ def netload_db(tmp_path: Path) -> str:
 
 def test_reader_node_granularity_fallback(netload_db: str):
     """No group flag exists yet → per-node granularity, each node its own unit."""
-    with DatabaseMapping(netload_db) as db:
+    with open_database_mapping(netload_db) as db:
         inputs = read_netload_inputs(db)
 
     assert inputs.granularity == "node"
@@ -125,7 +126,7 @@ def test_reader_vre_set_and_default_upper_limit(netload_db: str, capsys):
     With virtual_unitsize, existing is the number of units: wind's capacity is 3 × 1.5 = 4.5.  solar has no
     virtual_unitsize, so its existing 2.0 is the capacity.  The reader names wind (virtual_unitsize ≠ 1) in a note.
     """
-    with DatabaseMapping(netload_db) as db:
+    with open_database_mapping(netload_db) as db:
         inputs = read_netload_inputs(db)
     notes = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("Note: net-load clustering")]
     assert len(notes) == 1, notes
@@ -150,7 +151,7 @@ def test_reader_vre_set_and_default_upper_limit(netload_db: str, capsys):
 
 
 def test_reader_demand_and_profiles(netload_db: str):
-    with DatabaseMapping(netload_db) as db:
+    with open_database_mapping(netload_db) as db:
         inputs = read_netload_inputs(db)
 
     # Demand: time-varying inflow on n_load, no scalar demand.
@@ -183,7 +184,7 @@ def test_reader_end_to_end_builds_matrix(netload_db: str):
         demand_match_default_caps,
     )
 
-    with DatabaseMapping(netload_db) as db:
+    with open_database_mapping(netload_db) as db:
         inputs = read_netload_inputs(db)
 
     default_caps = demand_match_default_caps(inputs, _KEYS)
@@ -220,7 +221,7 @@ def test_reader_array_inflow_skipped(tmp_path, capsys):
     initialize_database(str(_SCHEMA), str(db_path))
     url = f"sqlite:///{db_path}"
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             alternatives=[["base", ""]],
@@ -238,7 +239,7 @@ def test_reader_array_inflow_skipped(tmp_path, capsys):
         assert not errors, errors
         db.commit_session("array inflow fixture")
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         inputs = read_netload_inputs(db)  # must not raise
 
     out = capsys.readouterr().out
@@ -268,7 +269,7 @@ def _build_grouped_db(tmp_path: Path) -> str:
     initialize_database(str(_SCHEMA), str(db_path))
     url = f"sqlite:///{db_path}"
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             alternatives=[["base", ""]],
@@ -301,7 +302,7 @@ def test_reader_group_granularity(tmp_path: Path, capsys):
     """Flagged groups become aggregation units; 'no' groups are excluded, a
     shared node is counted in each flagged group and triggers a warning."""
     url = _build_grouped_db(tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         inputs = read_netload_inputs(db)
 
     # (a) granularity flips to group.
@@ -327,7 +328,7 @@ def test_reader_flag_present_but_all_no_falls_back(tmp_path: Path):
     initialize_database(str(_SCHEMA), str(db_path))
     url = f"sqlite:///{db_path}"
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             alternatives=[["base", ""]],
@@ -344,7 +345,7 @@ def test_reader_flag_present_but_all_no_falls_back(tmp_path: Path):
         assert not errors, errors
         db.commit_session("all-no fixture")
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         inputs = read_netload_inputs(db)
 
     # (d) no flagged group → per-node; every node is its own unit.
@@ -364,7 +365,7 @@ def test_reader_flag_undefined_falls_back(tmp_path: Path):
     initialize_database(str(_SCHEMA), str(db_path))
     url = f"sqlite:///{db_path}"
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             alternatives=[["base", ""]],
@@ -383,7 +384,7 @@ def test_reader_flag_undefined_falls_back(tmp_path: Path):
         db.remove_items("parameter_definition", pdef["id"])
         db.commit_session("drop rp flag definition")
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         # Definition gone → probe returns falsy → per-node, no raise.
         assert not db.get_parameter_definition_item(
             entity_class_name="group",

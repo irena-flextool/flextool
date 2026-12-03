@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from spinedb_api import DatabaseMapping
 
 from flextool.gui.data_models import ProjectSettings, ScenarioInfo
 from flextool.gui.execution_manager import ExecutionManager
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _make_project(tmp_path: Path) -> Path:
@@ -33,7 +33,7 @@ def _make_project(tmp_path: Path) -> Path:
 
 def _build_input_db(path: Path, units: list[str]) -> None:
     url = "sqlite:///" + str(path)
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_update_item("entity_class", name="unit")
         for u in units:
             db.add_update_item(

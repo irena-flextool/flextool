@@ -18,12 +18,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, Map, to_database
+from spinedb_api import Array, Map, to_database
 
 from flextool.engine.input._solve_config import INVEST_SOLVE_BRANCHING_METHODS
 from flextool.update_flextool import db_migration as dm
 from flextool.update_flextool.db_migration import v84_branching as m
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 AFTER = "investments_after_reveal_period"
 OPS = "operations_only"
@@ -71,7 +72,7 @@ def v83_db(tmp_path_factory) -> Path:
     with contextlib.redirect_stdout(io.StringIO()):
         initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
         migrate_database(f"sqlite:///{path}", up_to=83)
-    with DatabaseMapping(f"sqlite:///{path}") as db:
+    with open_database_mapping(f"sqlite:///{path}") as db:
         db.add_item("alternative", name="high")
         for solve in dict.fromkeys(r[0] for r in ROWS):
             db.add_item("entity", entity_class_name="solve", name=solve)
@@ -102,7 +103,7 @@ def _values(db, name: str) -> dict:
 
 def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: Path, tmp_path: Path) -> None:
     url, printed = _migrate_copy(v83_db, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         written = _values(db, "invest_solve_branching_method")
         dispatch = _values(db, "dispatch_realization_method")
         names = {d["name"] for d in db.get_items("parameter_definition", entity_class_name="solve")}
@@ -119,7 +120,7 @@ def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: 
     # A second run changes nothing.
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _values(db, "invest_solve_branching_method") == written
 
 
@@ -131,13 +132,13 @@ def test_a_database_at_84_without_the_v84_definition_gets_it(v83_db: Path, tmp_p
     url = f"sqlite:///{dst}"
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url, up_to=84)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         (pdef,) = db.get_items("parameter_definition", entity_class_name="solve",
                                name="invest_solve_branching_method")
         db.remove_item("parameter_definition", pdef["id"])
         db.commit_session("a database at 84 without the v84 definition")
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert db.get_items("parameter_definition", entity_class_name="solve", name="invest_solve_branching_method")
 

@@ -90,6 +90,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "rolling_separate_dispatch.json"
@@ -169,10 +170,10 @@ def _build_db(tmp_path: Path) -> str:
 def _retune(url: str) -> None:
     """Overlay of this module: demand ``DEMAND`` and, in the stored wind profile Map, the ``realized`` branch of
     each analysis time replaced by ``REALIZED_WIND`` (three 8-hour blocks); the forecasts are kept as stored."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     from spinedb_api.parameter_value import Map, from_database
 
-    with DatabaseMapping(url) as dm:
+    with open_database_mapping(url) as dm:
         item = dm.get_parameter_value_item(
             entity_class_name="profile", entity_byname=("wind",),
             parameter_definition_name="profile", alternative_name="1week_rolling")
@@ -589,7 +590,7 @@ def peak_chain(tmp_path_factory):
     """The fixture with a demand of 300 MW except 7000 MW in the first four hours of each later day
     (t0024-t0027, t0048-t0051, t0072): each realized dispatch roll starts units at its last step, t0024 / t0048,
     whose minimum up times reach into the next roll."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     from spinedb_api.parameter_value import Map
     from flextool.engine import run_chain_from_db
 
@@ -597,7 +598,7 @@ def peak_chain(tmp_path_factory):
     url = _build_db(tmp)
     steps_t = [f"t{i:04d}" for i in range(1, 73)]
     demand = [-7000.0 if i % 24 in (0, 1, 2, 3) and i > 3 else -300.0 for i in range(1, 73)]
-    with DatabaseMapping(url) as dm:
+    with open_database_mapping(url) as dm:
         import_data(dm, parameter_values=[("node", "demand_node", "inflow",
                                            Map(steps_t, demand, index_name="time"), "system")])
         dm.commit_session("demand peak at the roll seams")

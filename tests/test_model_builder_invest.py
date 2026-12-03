@@ -5,6 +5,7 @@ investment), so the builder must not write one for a spec without a cost.
 """
 
 from flextool.model_builder.build_model import ModelBuilder
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _BASE = {
     "profile_lengths": 4,
@@ -61,7 +62,7 @@ def test_a_storage_is_written_in_the_storage_class(tmp_path):
     (invest_cost as invest_cost_energy, no size in the spec: the engine's unit size 1000) and the tie
     coefficient +1 on the storage.  Imported into a database at the current version, the storage reads as a
     storage node with those values (as the node the builder wrote before data version 85)."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     from flextool._resources import package_data_path
     from flextool.engine.input._spinedb_reader import SpineDbReader
@@ -92,7 +93,7 @@ def test_a_storage_is_written_in_the_storage_class(tmp_path):
     db_path = tmp_path / "built.sqlite"
     initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(db_path))
     url = f"sqlite:///{db_path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(db, **result)
         assert errors == []
         db.commit_session("built model")

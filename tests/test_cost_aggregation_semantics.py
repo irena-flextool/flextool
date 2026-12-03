@@ -61,6 +61,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
@@ -789,7 +790,7 @@ class TestMinLoadEfficiencySectionTerm:
         up the new value without having to modify the JSON fixture.
         """
         import shutil
-        from spinedb_api import DatabaseMapping, import_data
+        from spinedb_api import import_data
 
         src_path = Path(test_db_url.replace("sqlite:///", ""))
         dst_dir = tmp_path_factory.mktemp("min_load_section_db")
@@ -797,7 +798,7 @@ class TestMinLoadEfficiencySectionTerm:
         shutil.copy(src_path, dst_path)
         url = f"sqlite:///{dst_path.resolve()}"
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             count, errors = import_data(
                 db,
                 parameter_values=[

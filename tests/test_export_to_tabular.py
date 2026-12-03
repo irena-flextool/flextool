@@ -15,6 +15,7 @@ from flextool.export_to_tabular.export_to_excel import export_to_excel
 
 from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
@@ -775,7 +776,7 @@ class TestLadderRouting:
         import subprocess
         import sys
 
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         out_dir = tmp_path_factory.mktemp("ladder_rt")
         xlsx = out_dir / "rt.xlsx"
@@ -795,7 +796,7 @@ class TestLadderRouting:
 
         def _ladder_values(url: str) -> dict:
             out = {}
-            with DatabaseMapping(url) as db:
+            with open_database_mapping(url) as db:
                 for p in db.get_parameter_value_items():
                     if p["parameter_definition_name"] not in (
                         "price_ladder_annual",
@@ -890,7 +891,7 @@ class TestLadderReaderUnit:
     ) -> None:
         """Feed price/quantity records to write_sheet_data_to_db; expect
         a single ``commodity.price_ladder_cumulative`` nested Map."""
-        from spinedb_api import DatabaseMapping, from_database
+        from spinedb_api import from_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             EntityClassDef,
@@ -925,7 +926,7 @@ class TestLadderReaderUnit:
         write_sheet_data_to_db(
             [sheet], db_url, purge_first=False, keep_entities=True,
         )
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             ladder = [
                 p for p in db.get_parameter_value_items()
                 if p["parameter_definition_name"] == "price_ladder_cumulative"
@@ -958,7 +959,7 @@ class TestRoundTripGenericRegressions:
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
         from spinedb_api import (
-            Array, DatabaseMapping, Map, from_database, to_database,
+            Array, Map, from_database, to_database,
         )
 
         out = tmp_path_factory.mktemp("generic_rt")
@@ -978,7 +979,7 @@ class TestRoundTripGenericRegressions:
                 index_name="tier",
             )
 
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="override")
             for ent in ("h2_a", "co2_a"):
                 db.add_entity(entity_class_name="commodity", entity_byname=(ent,))
@@ -1022,7 +1023,7 @@ class TestRoundTripGenericRegressions:
         write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
 
         result: dict = {}
-        with DatabaseMapping(f"sqlite:///{rt}") as db:
+        with open_database_mapping(f"sqlite:///{rt}") as db:
             for p in db.get_parameter_value_items():
                 key = (
                     p["parameter_definition_name"],
@@ -1117,7 +1118,7 @@ class TestGenericNestedMapRoundTrip:
         float leaves intact (byte-identical Spine JSON)."""
         import json
 
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         from flextool.export_to_tabular.export_to_excel import export_to_excel
         from flextool.process_inputs.read_self_describing_excel import (
@@ -1131,7 +1132,7 @@ class TestGenericNestedMapRoundTrip:
         src = out / "src.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(src))
         src_url = f"sqlite:///{src}"
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="profile", entity_byname=("wind1",))
             value, type_ = to_database(self._profile_3d())
@@ -1166,7 +1167,7 @@ class TestGenericNestedMapRoundTrip:
         )
 
         def _profile(url: str):
-            with DatabaseMapping(url) as db:
+            with open_database_mapping(url) as db:
                 for p in db.get_parameter_value_items():
                     if (p["parameter_definition_name"] == "profile"
                             and p["entity_byname"] == ("wind1",)):
@@ -1197,7 +1198,7 @@ class TestGenericNestedMapRoundTrip:
         rebuilds ``Map(idx0 -> Map(idx1 -> float))`` with the correct
         per-level index names, float leaves, and authoring (insertion) order
         for the string outer axis."""
-        from spinedb_api import DatabaseMapping, from_database
+        from spinedb_api import from_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             EntityClassDef,
@@ -1212,7 +1213,7 @@ class TestGenericNestedMapRoundTrip:
         db_path = out / "rt.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(db_path))
         db_url = f"sqlite:///{db_path}"
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="profile", entity_byname=("w1",))
             db.commit_session("setup")
@@ -1240,7 +1241,7 @@ class TestGenericNestedMapRoundTrip:
             [sheet], db_url, purge_first=False, keep_entities=True,
         )
 
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             vals = [
                 from_database(p["value"], p["type"])
                 for p in db.get_parameter_value_items()
@@ -1264,7 +1265,7 @@ class TestGenericNestedMapRoundTrip:
     ) -> None:
         """An integer-like outer axis orders 1,2,…,10 (numeric), not the
         lexical 1,10,2 a plain string sort would yield."""
-        from spinedb_api import DatabaseMapping, from_database
+        from spinedb_api import from_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             EntityClassDef,
@@ -1279,7 +1280,7 @@ class TestGenericNestedMapRoundTrip:
         db_path = out / "rt.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(db_path))
         db_url = f"sqlite:///{db_path}"
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="profile", entity_byname=("w1",))
             db.commit_session("setup")
@@ -1302,7 +1303,7 @@ class TestGenericNestedMapRoundTrip:
         write_sheet_data_to_db(
             [sheet], db_url, purge_first=False, keep_entities=True,
         )
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             top = next(
                 from_database(p["value"], p["type"])
                 for p in db.get_parameter_value_items()
@@ -1344,7 +1345,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             read_self_describing_excel,
@@ -1357,7 +1358,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
         src = out / "src.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(src))
         src_url = f"sqlite:///{src}"
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="timeset", entity_byname=("rp_set",))
             value, type_ = to_database(self._weights_map())
@@ -1380,7 +1381,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
         write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
 
         got = None
-        with DatabaseMapping(rt_url) as db:
+        with open_database_mapping(rt_url) as db:
             for p in db.get_parameter_value_items():
                 if p["parameter_definition_name"] == "representative_period_weights":
                     got = from_database(p["value"], p["type"])
@@ -1441,7 +1442,7 @@ class TestRepGroupFlagRoundTrip:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             read_self_describing_excel,
@@ -1454,7 +1455,7 @@ class TestRepGroupFlagRoundTrip:
         src = out / "src.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(src))
         src_url = f"sqlite:///{src}"
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
             # One flagged group, one explicitly-unflagged group — both the
             # "yes" and an explicit "no" override must survive.
@@ -1481,7 +1482,7 @@ class TestRepGroupFlagRoundTrip:
         write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
 
         got: dict = {}
-        with DatabaseMapping(rt_url) as db:
+        with open_database_mapping(rt_url) as db:
             for p in db.get_parameter_value_items():
                 if p["parameter_definition_name"] == "use_for_representative_periods":
                     got[p["entity_byname"][0]] = from_database(

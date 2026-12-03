@@ -39,6 +39,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 if str(TEST_DIR) not in sys.path:
@@ -63,9 +64,9 @@ def _add_scenario(db_url: str) -> None:
     ``min_downtime=5`` / ``minimum_time_method="both"`` on ``coal_plant``).
     Built from JSON per CLAUDE.md invariant #3 (never a checked-in .sqlite).
     """
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         _, errors = import_data(
             db_map,
             scenarios=[(SCENARIO, False, "")],

@@ -20,10 +20,10 @@ import logging
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping
 
 from flextool import run_warnings
 from flextool.input_derivation._validators import validate_group_output_memberships
+from flextool.update_flextool.db_handle import open_database_mapping
 
 # Parameter names whose class is ``flowGroup`` (the v58 carve-out); every
 # other parameter checked by the validator lives on ``group``.
@@ -62,7 +62,7 @@ def _build_db(tmp_path: Path, parameter_values: list[tuple[str, str, str]],
             else:
                 group_names.add(row[0])
 
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         # Minimal entity classes.
         db.add_update_item("entity_class", name="group")
         db.add_update_item("entity_class", name="flowGroup")
@@ -146,7 +146,7 @@ def _run_validation(url: str, caplog, level: int = logging.WARNING) -> list[logg
     logger = logging.getLogger("test_group_output_warnings")
     caplog.set_level(level, logger=run_warnings.LOGGER_NAME)
     run_warnings.start_run()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         validate_group_output_memberships(db, logger)

@@ -71,6 +71,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parents[2]
 if str(TEST_DIR) not in sys.path:
@@ -89,11 +90,11 @@ def _add_direct_output_profile_scenario(db_url: str) -> None:
     plus a ``fixed`` OUTPUT profile on the DIRECT ``coal_plant`` and a
     ``fixed`` profile on the source-less ``fusion_plant``.
     """
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     scenario = "coal_fixed_out_profile"
     alt = "coal_fixed_out_profile_alt"
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         _, errors = import_data(
             db_map,
             alternatives=[alt],

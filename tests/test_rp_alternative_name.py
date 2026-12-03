@@ -17,13 +17,14 @@ never read a checked-in ``.sqlite``).
 
 from __future__ import annotations
 
-from spinedb_api import DatabaseMapping, Map, import_data
+from spinedb_api import Map, import_data
 
 from flextool._resources import package_data_path
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
 from flextool.update_flextool import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIOD_LENGTH = 24
 N_PERIODS = 6
@@ -77,7 +78,7 @@ def _build_controlled_db(db_path: str) -> str:
             ("solve", solve_name, "period_timeset", period_timeset_map, ALT)
         )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db,
             alternatives=[(ALT, "altname fixture")],
@@ -93,18 +94,18 @@ def _build_controlled_db(db_path: str) -> str:
 
 
 def _alternative_names(url: str) -> set[str]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {a["name"] for a in db.get_items("alternative")}
 
 
 def _alternative_description(url: str, name: str) -> str:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         item = db.get_alternative_item(name=name)
         return item["description"] if item else ""
 
 
 def _timeset_entity_names(url: str) -> set[str]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {
             e["name"]
             for e in db.get_items("entity")
@@ -115,7 +116,7 @@ def _timeset_entity_names(url: str) -> set[str]:
 def _solve_timesets_in_alt(url: str, alt: str) -> dict[str, bytes]:
     """Map solve name -> serialised period_timeset bytes written in ``alt``."""
     out: dict[str, bytes] = {}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("parameter_value")
         for pv in db.find_parameter_values(
             entity_class_name="solve", parameter_definition_name="period_timeset"

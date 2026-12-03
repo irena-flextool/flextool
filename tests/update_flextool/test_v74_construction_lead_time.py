@@ -30,6 +30,7 @@ from flextool.update_flextool.sync_master_json_template import (
 )
 
 from tests.db_utils import json_to_db
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parents[1]
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -59,7 +60,7 @@ def _migrated_db(tmp_path: Path) -> DatabaseMapping:
 
 def _db_version(url: str) -> int:
     """Read the migrated ``model.version`` parameter-definition default."""
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         sq = db.object_parameter_definition_sq
         row = (
             db.query(sq)
@@ -177,7 +178,7 @@ def _build_v73_invest_db(url: str) -> None:
     """Create a minimal v73 DB with the three invest entity classes carrying
     no construction_lead_time — so the v74 block is the ONLY path that can
     add it.  ``model.version`` default pinned to 73."""
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _count, errors = import_data(
             db,
             entity_classes=[
@@ -215,7 +216,7 @@ def test_migration_reaches_v74_and_is_idempotent(tmp_path: Path) -> None:
 
     # Idempotent re-run of the v74 step.
     migrate_database(url, up_to=74)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         for cls in _CLASSES:
             pdef = db.get_parameter_definition_item(

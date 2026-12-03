@@ -47,6 +47,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from spinedb_api import Array, Map
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
@@ -92,7 +93,7 @@ def _add_cumulative_ladder_scenarios(
     * ``coal_cum_single``  — single solve, non-rolling, with ladder.
     * ``coal_cum_rolling`` — two-period rolling (one roll per period).
     """
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     price_ladder = Map(
         ["1", "2"],
@@ -112,7 +113,7 @@ def _add_cumulative_ladder_scenarios(
         ["p2020", "p2025"], [1.0, 1.0], index_name="period",
     )
 
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         _, errors = import_data(
             db_map,
             alternatives=[
@@ -178,7 +179,7 @@ def _add_within_period_rolling_scenarios(
     accumulators and ``f_d_k[d]``, a roll's ``f_d_k`` is the fraction of
     d filled (≤ 1) and the cap is partitioned correctly.
     """
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     price_ladder = Map(
         ["1", "2"],
@@ -198,7 +199,7 @@ def _add_within_period_rolling_scenarios(
         ["p2020", "p2025"], [1.0, 1.0], index_name="period",
     )
 
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         _, errors = import_data(
             db_map,
             alternatives=[

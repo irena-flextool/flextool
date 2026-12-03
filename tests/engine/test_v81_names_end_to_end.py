@@ -16,13 +16,14 @@ import json
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import from_database
 
 from tests.db_utils import as_node_storage_data
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build
 from tests.engine.test_constraint_constant_period_map import ROLL_LONG_JUMP
 from tests.engine.test_lifetime_shapes import ROLL_CHAIN, STOCH_CHAIN, STOCH_JSON, _lp
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
 NEW_TO_OLD = {"lifetime_technical": "lifetime", "net_salvage_value": "salvage_value"}
@@ -69,7 +70,7 @@ def _as_version_80(data: dict) -> dict:
 
 
 def _schema_and_values(url: str) -> dict:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {
             "defs": {(d["entity_class_name"], d["name"]): (d["description"], tuple(d["parameter_type_list"] or ()),
                                                            d["parameter_group_name"], d["parameter_value_list_name"],
@@ -95,7 +96,7 @@ def test_v80_database_builds_the_same_lp_after_migration(tmp_path_factory, scena
     data = json.loads(TESTS_JSON.read_text(encoding="utf-8"))
     (work / "old.json").write_text(json.dumps(_as_version_80(data)), encoding="utf-8")
     old_url = json_to_db(work / "old.json", work / "old.sqlite")
-    with DatabaseMapping(old_url) as db:
+    with open_database_mapping(old_url) as db:
         assert db.get_items("parameter_definition", entity_class_name="unit", name="lifetime")
         assert not db.get_items("parameter_definition", entity_class_name="unit", name="payback_time")
     migrate_database(old_url)

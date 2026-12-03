@@ -45,11 +45,11 @@ import sys
 from pathlib import Path
 
 from spinedb_api import (
-    DatabaseMapping,
     from_database,
     to_database,
 )
 from spinedb_api.exception import NothingToCommit
+from flextool.update_flextool.db_handle import open_database_mapping
 
 # ``db_utils.json_to_db`` is the standard chain-integrity entry point
 # used by ``test_v52_migration.py`` and other v* migration tests.  It
@@ -142,7 +142,7 @@ def _stage_v54_db_with_planted_rows(
 
     # Un-wire the value_list so we can plant legacy names.  v53 wired
     # it; v54 does not touch the wiring.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         defs = list(db.find_parameter_definitions(
             entity_class_name="node", name="storage_binding_method",
         ))
@@ -154,7 +154,7 @@ def _stage_v54_db_with_planted_rows(
         db.commit_session("temporarily un-wire value list to plant legacy names")
 
     if rows:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             for entity_name, scalar_value in rows:
                 val_bytes, val_type = to_database(scalar_value)
                 db.add_update_item(
@@ -187,7 +187,7 @@ def _stage_v54_db_with_planted_rows(
     # value_list validates every update_parameter_value; the
     # H2_trade.sqlite end-to-end check exercises that path on a real
     # 18-row DB.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         defs = list(db.find_parameter_definitions(
             entity_class_name="node", name="storage_binding_method",
         ))
@@ -206,7 +206,7 @@ def _stage_v54_db_with_planted_rows(
 def _read_storage_binding_value(url: str, entity_name: str):
     """Return ``(type, parsed_value)`` for the named node's
     ``storage_binding_method`` row, or ``(None, None)`` if absent."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for pv in db.find_parameter_values(
             entity_class_name="node",
             parameter_definition_name="storage_binding_method",
@@ -219,7 +219,7 @@ def _read_storage_binding_value(url: str, entity_name: str):
 def _value_list_members(url: str, list_name: str) -> set[str]:
     """Return the set of string members of the named value_list."""
     members: set[str] = set()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for lv in db.find_list_values(parameter_value_list_name=list_name):
             members.add(from_database(lv["value"], lv["type"]))
     return members
@@ -308,7 +308,7 @@ def test_v55_post_migration_description_matches_canonical(tmp_path: Path) -> Non
         rows=[],
     )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         item = db.item(
             db.mapped_table("parameter_definition"),
             entity_class_name="node",
@@ -381,7 +381,7 @@ def test_v55_no_rows_path(tmp_path: Path) -> None:
     # stochastics fixture is a small toy model that does not define
     # storage_binding_method on any node; if that ever changes this
     # test stops exercising the no-rows path and we want to know.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pvs = list(db.find_parameter_values(
             entity_class_name="node",
             parameter_definition_name="storage_binding_method",

@@ -22,6 +22,7 @@ import pytest
 
 from tests.engine._unit_db import RunCache, b64, build, utf8
 from tests.engine.test_construction_lead_time_calendar import _same_lp
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -320,7 +321,6 @@ def _notice_lines(tmp_path_factory, log, alt: str, values: list, solves: tuple[s
                   marker: bool = True) -> list[str]:
     """The printed lines of the ``end_of_life_closest_seam`` notice of a run of ``solves`` whose database carries
     the upgrade's marker naming coal_plant and wind_plant (none with ``marker`` False)."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
@@ -329,7 +329,7 @@ def _notice_lines(tmp_path_factory, log, alt: str, values: list, solves: tuple[s
     url, scen = make_db(tmp_path_factory, alt=alt, values=[model_solves(list(solves))] + values, base_chain=CHAIN,
                         entities=[["solve", s, None] for s in solves])
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=MARKER_PREFIX + NOTICE_ID,
                         value='{"since": 81, "entities": ["coal_plant", "wind_plant"]}')
             db.commit_session("behaviour-change marker")
@@ -515,7 +515,6 @@ def test_zero_cost_notice_reads_the_cost_of_the_online_period(tmp_path_factory, 
     time comes online in p2025 and pays the invest_cost of p2025 (the plant as constructed): an invest_cost map
     with 0 only in p2020 has a cost, so wind_plant is not named; a map with 0 from p2025 on has none, so it is named
     with its decision period p2020.  (Before, the notice read the decision period's cost: the other way round.)"""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import MARKER_PREFIX
@@ -531,7 +530,7 @@ def test_zero_cost_notice_reads_the_cost_of_the_online_period(tmp_path_factory, 
     alt = f"zero_cost_online_{named}"
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=CHAIN,
                         entities=[["solve", SOLVE, None]])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name=MARKER_PREFIX + "invest_without_cost_offered", value="{}")
         db.commit_session("behaviour-change marker")
     coded_log()

@@ -29,6 +29,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 if str(TEST_DIR) not in sys.path:
@@ -131,10 +132,10 @@ def updown_run(tmp_path_factory):
     """``coal_min_updown_roll``: min_uptime = min_downtime = 5, method=both,
     on the fullYear rolling timeline (horizon=8, jump=4) of p2020.  Exercises BOTH
     Carrier 1 (``roll_end_online``, inherent to rolling UC) and Carrier 2."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     url = _db(tmp_path_factory, "db_c2_updown")
     scen = "coal_min_updown_roll"
-    with DatabaseMapping(url) as dm:
+    with open_database_mapping(url) as dm:
         _import_periods(dm, ["p2020"])
         import_data(dm, scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),
@@ -191,10 +192,10 @@ def cross_period_run(tmp_path_factory):
     boundary; a NAIVE cross-period carry makes that roll infeasible even with
     node slack.  The timeline-aware carry (only where the next step continues
     the timeline) keeps it feasible."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     url = _db(tmp_path_factory, "db_c2_xp")
     scen = "coal_min_up6_roll"
-    with DatabaseMapping(url) as dm:
+    with open_database_mapping(url) as dm:
         _import_periods(dm, ["p2020", "p2025"])
         import_data(dm, scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),
@@ -291,7 +292,7 @@ def downtime_run(tmp_path_factory):
     illegally re-starts coal at t0021; WITH it the obligation is honoured
     (``v_online + carried_shutdown ≤ existing`` ⇒ v_online ≤ ~0.2).  The rolls
     run over p2020, where the witness lies."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     from spinedb_api.parameter_value import Map
     url = _db(tmp_path_factory, "db_c2_dn")
     scen = "coal_min_dn_roll"
@@ -300,7 +301,7 @@ def downtime_run(tmp_path_factory):
            for i, s in enumerate(steps_t, start=1)]
     demand_map = Map([s for s, _ in dem], [v for _, v in dem],
                      index_name="time")
-    with DatabaseMapping(url) as dm:
+    with open_database_mapping(url) as dm:
         _import_periods(dm, ["p2020"])
         import_data(dm, alternatives=["dn_witness"],
                     scenarios=[(scen, False, "")], scenario_alternatives=[
@@ -373,10 +374,10 @@ def test_downtime_carry_is_timeline_aware_and_present(downtime_run):
 def _no_mintime_rolling(tmp_path_factory):
     """A rolling solve (p2020) WITHOUT any min-up/down.  Carrier 2 must be fully
     inert: no ``online_history`` stored, no carry built."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     url = _db(tmp_path_factory, "db_c2_nomin")
     scen = "coal_nomin_roll"
-    with DatabaseMapping(url) as dm:
+    with open_database_mapping(url) as dm:
         _import_periods(dm, ["p2020"])
         import_data(dm, scenarios=[(scen, False, "")], scenario_alternatives=[
             (scen, "init", "west"), (scen, "west", "coal"),

@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import from_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -32,6 +32,7 @@ from flextool.update_flextool.db_migration import v77, v78
 from flextool.update_flextool.db_migration import migrate_database
 from tests.db_utils import as_node_storage_data, json_to_db
 from tests.engine._unit_db import b64, build, run
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
 CHAIN = ["init", "west", "coal", "wind", "battery", "ev"]
@@ -107,7 +108,7 @@ def _first_lp(tmp_path_factory, url: str, scenario: str) -> str:
 def _markers(url: str) -> dict[str, str]:
     """The behaviour-change markers of the database (``PREFIX`` metadata; v85 also writes the origins of the values
     it moved, which is not a marker)."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {md["name"]: md["value"] for md in db.get_items("metadata") if md["name"].startswith(PREFIX)}
 
 
@@ -349,7 +350,7 @@ def test_storage_steps_rerun_change_nothing(tmp_path_factory):
     _scenario(upgraded, "case", CHAIN)
     _as_v76(upgraded)
     url = _db(tmp_path_factory, "rerun", upgraded, up_to=77)  # the v77 step only: v78 changes the description
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v77._v77_storage_fix_rewrite(db)
         v77._v77_storage_default_explicit(db)
         v77._v77_storage_default(db)
@@ -367,7 +368,7 @@ def test_storage_default_marker_only_where_the_old_default_fixed(tmp_path_factor
     # up to v78, whose description of the node definition is checked (v85 moves the definition to storage)
     url = _db(tmp_path_factory, f"marker_{default}", data, up_to=78)
     assert (PREFIX + "storage_default_fix_nothing" in _markers(url)) is marked
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="node", name="storage_start_end_method")
         assert pdef["description"] == v78._v78_new_description(
             "node", "storage_start_end_method", v77._V77_STORAGE_START_END_DESCRIPTION)
@@ -465,7 +466,7 @@ def test_database_without_scenarios_is_one_scenario_of_all_alternatives(tmp_path
     work = tmp_path_factory.mktemp("noscen")
     (work / "f.json").write_text(json.dumps(data))
     url = json_to_db(work / "f.json", work / "f.sqlite")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _methods, _starts, _ends, scenarios, _inactive = v77._v77_storage_inputs(db)
         alternatives = [a["name"] for a in db.get_items("alternative")]
     assert scenarios == {v77._V77_NO_SCENARIO: alternatives}

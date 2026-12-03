@@ -15,6 +15,7 @@ from tests.engine._unit_db import RunCache, b64
 from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _obj, _round_trip
 from tests.model.test_round_trip_storage import _twin_parts as _rt_twin
 from tests.model.test_separate_storage import _separate
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _RUNS = RunCache()
 INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0)
@@ -256,7 +257,6 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     import json
     from pathlib import Path
 
-    from spinedb_api import DatabaseMapping
     from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
 
     from flextool.input_derivation._validators import storages_with_values, warn_inactive_storages
@@ -277,7 +277,7 @@ def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:
     (work / "w318.json").write_text(json.dumps(data), encoding="utf-8")
     url = json_to_db(work / "w318.json", work / "w318.sqlite")
     migrate_database(url, keep_copy=False)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         linked = storages_with_values(db, scenario)
         assert linked == {"S": "n_on", "T": "n_off"}
         scenario_filter_from_dict(db, scenario_filter_config(scenario))

@@ -9,6 +9,8 @@
 - **Databases come from JSON** in `tmp_path` (`json_to_db`, the session-scoped `schema_db_url`).  Never read a
   template `.sqlite` in place: it lags the schema, and concurrent xdist opens of one SQLite file can hang a Windows
   shard.  If one must be read, open it read-only or from a `tmp_path` copy (`tests/test_invariant_guards.py`).
+  Open a mapping with `open_database_mapping`, never `with DatabaseMapping(...)`: that block leaves the engine's
+  SQLite connection open, and its finalisation fails whichever later test the garbage collector runs in (guarded).
 - **Expected values are derived independently** — from the fixture JSON, the docs and the EQ headers, written down in
   a comment — never copied from the new code's output.  Prefer relational assertions (twin == case, warm == cold,
   constant == map, conservation).  A regression test fails before the fix and passes after.

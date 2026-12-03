@@ -26,13 +26,14 @@ import sys
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, import_data
+from spinedb_api import import_data
 
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.spinedb_backend import SpineDBBackend
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 logger = logging.getLogger("test_dc_power_flow")
@@ -87,7 +88,7 @@ def _create_test_db(db_path: str) -> str:
     Returns the sqlite:/// URL.
     """
     url = f"sqlite:///{db_path}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         entity_classes = [
             ("node", ()),
             ("unit", ()),
@@ -126,7 +127,7 @@ def _create_test_db(db_path: str) -> str:
 
 def _add_data(url: str, **kwargs) -> None:
     """Open the DB and import additional data (entities, parameter_values, etc.)."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         count, errors = import_data(db, **kwargs)
         assert not errors, f"import_data errors: {errors}"
         db.commit_session("add test data")
@@ -231,7 +232,7 @@ class TestDCPowerFlowDataPipeline:
         """All 3 nodes in the DC PF group appear on the Provider's
         input/node_dc_power_flow frame.
         """
-        with DatabaseMapping(triangle_db) as db:
+        with open_database_mapping(triangle_db) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -243,7 +244,7 @@ class TestDCPowerFlowDataPipeline:
         """All 3 connections appear on the Provider's
         input/connection_dc_power_flow frame.
         """
-        with DatabaseMapping(triangle_db) as db:
+        with open_database_mapping(triangle_db) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -253,7 +254,7 @@ class TestDCPowerFlowDataPipeline:
 
     def test_susceptance_computation(self, triangle_db: str) -> None:
         """Susceptance = base_MVA / reactance = 100 / 0.1 = 1000 for each line."""
-        with DatabaseMapping(triangle_db) as db:
+        with open_database_mapping(triangle_db) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -264,7 +265,7 @@ class TestDCPowerFlowDataPipeline:
 
     def test_reference_node_auto_detection(self, triangle_db: str) -> None:
         """Auto-selected reference node is bus_A (largest existing=200)."""
-        with DatabaseMapping(triangle_db) as db:
+        with open_database_mapping(triangle_db) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -276,7 +277,7 @@ class TestDCPowerFlowDataPipeline:
         """With virtual_unitsize, existing is the number of units: bus_C's 50 × 10 = 500 is larger than bus_A's 200,
         so bus_C is the reference node."""
         _add_data(triangle_db, parameter_values=[("node", "bus_C", "virtual_unitsize", 10.0)])
-        with DatabaseMapping(triangle_db) as db:
+        with open_database_mapping(triangle_db) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -285,7 +286,7 @@ class TestDCPowerFlowDataPipeline:
 
     def test_ct_method_overrides_returned(self, triangle_db: str) -> None:
         """DC PF connections get ct_method override to no_losses_no_variable_cost."""
-        with DatabaseMapping(triangle_db) as db:
+        with open_database_mapping(triangle_db) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             _, overrides = _run_dc_pf(db)
@@ -330,7 +331,7 @@ class TestReferenceNodeSelection:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -367,7 +368,7 @@ class TestReferenceNodeSelection:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -404,7 +405,7 @@ class TestSusceptanceComputation:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -435,7 +436,7 @@ class TestSusceptanceComputation:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -465,7 +466,7 @@ class TestSusceptanceComputation:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, _ = _run_dc_pf(db)
@@ -506,7 +507,7 @@ class TestIsDCExclusion:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, overrides = _run_dc_pf(db)
@@ -547,7 +548,7 @@ class TestGroupTransferMethodOverride:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, overrides = _run_dc_pf(db)
@@ -580,7 +581,7 @@ class TestGroupTransferMethodOverride:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             _, overrides = _run_dc_pf(db)
@@ -617,7 +618,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             method_map = _run_process_method(
@@ -643,7 +644,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             method_map = _run_process_method(db)
@@ -667,7 +668,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             method_map = _run_process_method(db)
@@ -694,7 +695,7 @@ class TestProcessMethodWithOverrides:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             method_map = _run_process_method(db)
@@ -732,7 +733,7 @@ class TestConnectionOutsideGroup:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, overrides = _run_dc_pf(db)
@@ -765,7 +766,7 @@ class TestNoDCPowerFlow:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, overrides = _run_dc_pf(db)
@@ -841,7 +842,7 @@ class TestMultipleDCPFGroups:
             ],
         )
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             provider, overrides = _run_dc_pf(db)
@@ -1053,7 +1054,6 @@ class TestMatpowerConverterRegression:
     """
 
     def test_converter_writes_node_type_commodity(self, tmp_path: Path) -> None:
-        from spinedb_api import DatabaseMapping
 
         from flextool.process_inputs.read_matpower import (
             create_flextool_db_from_matpower,
@@ -1064,7 +1064,7 @@ class TestMatpowerConverterRegression:
         db_path = str(tmp_path / "case14.sqlite")
         url = create_flextool_db_from_matpower(case, db_path)
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             # Inspect every commodity_gen* node, plus collect the gen_*
             # unit parameters and the fuel_gen* commodity prices.
             commodity_nodes: dict[str, dict] = {}

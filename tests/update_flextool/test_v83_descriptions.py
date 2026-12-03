@@ -16,7 +16,7 @@ import importlib
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner
@@ -24,6 +24,7 @@ from flextool.update_flextool.db_migration import head, runner
 from tests.db_utils import name_at_v85
 from tests.update_flextool.test_v83_schema_batch import (
     _assert_second_refresh_commits_nothing, _copy, _definition, _migrate, _path, _raw, _shipped_texts, _values)
+from flextool.update_flextool.db_handle import open_database_mapping
 
 NEW_CO2_METHOD = ("[choice] Choice of the CO2 method: none, price, period, total, price_period, price_total, "
                   "period_total, price_period_total")
@@ -38,7 +39,7 @@ OLD_NODE_AVAILABILITY = "[-] e.g. 0.9 means 90%. Fraction of capacity available 
 
 def _add_solver_list(url: str) -> None:
     """The unused ``solver`` value list a template older than v52 shipped (members glpsol, highs, cplex)."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_parameter_value_list(name="solver")
         for i, member in enumerate(("glpsol", "highs", "cplex")):
             raw, typ = to_database(member)
@@ -52,7 +53,7 @@ def test_v25_to_83_descriptions_are_the_shipped_ones(v82_schema_db_url: str, tmp
     user edited is kept."""
     url = _copy(v82_schema_db_url, tmp_path)
     _add_solver_list(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "unit", "virtual_unitsize")["description"] == OLD_UNIT_SIZE
         assert _definition(db, "node", "availability")["description"] == OLD_NODE_AVAILABILITY
         pdef = _definition(db, "node", "penalty_up")
@@ -60,7 +61,7 @@ def test_v25_to_83_descriptions_are_the_shipped_ones(v82_schema_db_url: str, tmp
         db.commit_session("user text")
     _migrate(url)
     shipped = _shipped_texts()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         held = {(d["entity_class_name"], d["name"]): d["description"] or ""
                 for d in db.get_items("parameter_definition")}
         lists = {x["name"] for x in db.get_items("parameter_value_list")}
@@ -83,15 +84,15 @@ def test_co2_method_text_whatever_the_default(v82_schema_db_url: str, tmp_path: 
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
                   "'co2_method' AND entity_class_id = (SELECT id FROM entity_class WHERE name = 'group')")
     else:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             raw, typ = to_database(default)
             db.update_item("parameter_definition", id=_definition(db, "group", "co2_method")["id"],
                            default_value=raw, default_type=typ)
             db.commit_session("user default")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "group", "co2_method")["description"] == OLD_CO2_METHOD
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = _definition(db, "group", "co2_method")
         assert pdef["description"] == NEW_CO2_METHOD
         assert pdef["parsed_value"] == (None if default == "null" else default)
@@ -102,7 +103,7 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     current; one open replaces both (the values are unchanged; the node one is ``storage.availability`` at the
     current version), and a second open is current, takes no lock and commits nothing."""
     url = _copy(v84_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for (cls, name), text in ((("node", "availability"), OLD_NODE_AVAILABILITY),
                                   (("unit", "virtual_unitsize"), OLD_UNIT_SIZE)):
             db.update_parameter_definition(id=_definition(db, cls, name)["id"], description=text)
@@ -114,7 +115,7 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     shipped = _shipped_texts()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         moved = name_at_v85(("node", "availability"))
         assert _definition(db, *moved)["description"] == shipped[moved]
         assert _definition(db, "unit", "virtual_unitsize")["description"] == NEW_UNIT_SIZE
@@ -155,7 +156,7 @@ RELEASE_OLD_TEXTS: dict[tuple[str, str], tuple[str, ...]] = {
 
 
 def _write_texts(url: str, texts: dict[tuple[str, str], str]) -> None:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for (cls, name), text in texts.items():
             db.update_parameter_definition(id=_definition(db, cls, name)["id"], description=text or None)
         db.commit_session("old texts")
@@ -169,7 +170,7 @@ def test_release_texts_at_82_become_the_shipped_ones(v82_schema_db_url: str, tmp
     _write_texts(url, {key: olds[which] for key, olds in RELEASE_OLD_TEXTS.items()})
     _migrate(url)
     shipped = _shipped_texts()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         held = {key: _definition(db, *key)["description"] for key in RELEASE_OLD_TEXTS}
         values_before = _values(db)
     assert held == {key: shipped[key] for key in RELEASE_OLD_TEXTS}
@@ -182,7 +183,7 @@ def test_release_text_edited_by_the_user_is_kept(v82_schema_db_url: str, tmp_pat
     edited = RELEASE_OLD_TEXTS[("unit", "minimum_time_method")][0] + " Mine."
     _write_texts(url, {("unit", "minimum_time_method"): edited})
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "unit", "minimum_time_method")["description"] == edited
 
 
@@ -198,7 +199,7 @@ def test_release_text_at_83_is_refreshed(v84_schema_db_url: str, tmp_path: Path)
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     shipped = _shipped_texts()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "unit", "minimum_time_method")["description"] == shipped[("unit", "minimum_time_method")]
         assert _definition(db, "connection", "reactance")["description"] == shipped[("connection", "reactance")]
     assert not head._head_defaults_stale_ro(path)

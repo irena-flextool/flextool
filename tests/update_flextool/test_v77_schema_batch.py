@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, export_data, import_data, to_database
+from spinedb_api import export_data, import_data, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -26,6 +26,7 @@ from flextool.update_flextool.db_migration import migrate_database
 
 from tests.db_utils import json_to_db
 from tests.update_flextool._rerun import v75b_url
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 MARKER = "flextool_behaviour_change:user_constraint_prebuilt_nets_retirements"
@@ -72,7 +73,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     tmp = tmp_path_factory.mktemp("v77")
     url = v75b_url(tmp_path_factory, tmp / "seed.sqlite")
     migrate_database(url, up_to=76)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt = db.get_items("alternative")[0]["name"]
         unit = db.get_items("entity", entity_class_name="unit")[0]["name"]
         node = db.get_items("entity", entity_class_name="node")[0]["name"]
@@ -102,7 +103,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
         db.commit_session("pre-77 content")
         before = _snapshot(db)
     migrate_database(url, up_to=77)  # the v77 step only: later steps rewrite descriptions again
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = _snapshot(db)
         data = export_data(db)
         # Re-running every sub-step changes nothing.
@@ -117,7 +118,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
         except NothingToCommit:
             rerun_idempotent = True
     fresh = tmp / "fresh.sqlite"
-    with DatabaseMapping(f"sqlite:///{fresh}", create=True) as db:
+    with open_database_mapping(f"sqlite:///{fresh}", create=True) as db:
         _count, import_errors = import_data(db, **data)
         db.commit_session("import")
     return {"before": before, "after": after, "alt": alt, "solve": solve, "free": free, "taken": taken,
@@ -213,7 +214,7 @@ def test_rerun_is_idempotent(migrated) -> None:
 def test_stale_values_are_listed(tmp_path: Path, tmp_path_factory, capsys) -> None:
     url = v75b_url(tmp_path_factory, tmp_path / "seed.sqlite")
     migrate_database(url, up_to=76)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         solve = db.get_items("entity", entity_class_name="solve")[0]["name"]
         _add_stale_definitions(db)
         _put(db, "solve", (solve,), "discount_years", db.get_items("alternative")[0]["name"], 3.0)
@@ -265,7 +266,7 @@ def _set_description(db, cls: str, name: str, text: str) -> None:
 
 
 def _descriptions(url: str) -> tuple[dict, int]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         defs = {(d["entity_class_name"], d["name"]): d["description"] for d in db.get_items("parameter_definition")}
         commits = db.query(db.commit_sq).count()
     return defs, commits
@@ -275,7 +276,7 @@ def test_current_version_database_gets_unit_count_texts(tmp_path: Path) -> None:
     """A database already at the current version, carrying superseded existing / virtual_unitsize
     descriptions, gets the unit-count texts; an edited description is kept; a rerun commits nothing."""
     url = json_to_db(FIXTURES / "stoch_two_period.json", tmp_path / "current.sqlite")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _set_description(db, "unit", "existing", _OLD_EXISTING)
         _set_description(db, "unit", "virtual_unitsize", _OLD_UNIT_UNITSIZE)
         _set_description(db, "connection", "existing", _CUSTOM)

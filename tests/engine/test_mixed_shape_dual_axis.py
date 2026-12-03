@@ -32,6 +32,7 @@ from flextool.engine.input._param_shapes import (
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.spinedb_backend._axis_enums import FlexDataIntegrityError
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIODS = ["p2025", "p2030"]
 TIMESTEPS = ["t01", "t02"]
@@ -68,13 +69,12 @@ def _build_db(
     order: str = "as_is",
 ) -> str:
     """Build a one-class / one-parameter Spine DB; return the sqlite URL."""
-    from spinedb_api import DatabaseMapping
     from spinedb_api.parameter_value import to_database
 
     if order == "reversed":
         rows = list(reversed(rows))
     url = f"sqlite:///{path}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_entity_class(name=class_name)
         db.add_parameter_definition(entity_class_name=class_name, name=param)
         db.add_scenario(name="s")

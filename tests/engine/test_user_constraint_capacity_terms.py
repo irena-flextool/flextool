@@ -20,6 +20,7 @@ import pytest
 
 from tests.engine._lp_rows import expand_divested_built, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PLANT = "coal_plant"
 SINGLE = ["init", "west", "wind", "coal", "coal_invest", "battery", "battery_invest", "5weeks",
@@ -91,11 +92,11 @@ def test_capacity_equals_prebuilt_plus_invested_minus_retired(tmp_path_factory, 
 def _add_values(url: str, alt: str, values: list) -> None:
     """Add parameter values in ``alt`` to the migrated database at ``url`` (for parameters newer than the
     fixture's database version)."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     from tests.db_utils import _unpack_value
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(db, unparse_value=_unpack_value,
                                 parameter_values=[[c, e, p, v, alt] for c, e, p, v in values])
         assert not errors, errors

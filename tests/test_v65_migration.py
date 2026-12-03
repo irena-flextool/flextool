@@ -21,6 +21,7 @@ from spinedb_api import DatabaseMapping, from_database, import_data
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def test_v65_version_constant_is_at_least_65() -> None:
@@ -159,7 +160,7 @@ def _build_v64_group_flag_db(url: str) -> None:
     ``model.version`` default is pinned to 64 so ``migrate_database`` runs
     only the v65 step.
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         count, errors = import_data(
             db,
             entity_classes=[

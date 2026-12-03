@@ -9,7 +9,6 @@ from pathlib import Path
 
 import openpyxl
 import pandas as pd
-from spinedb_api import DatabaseMapping
 
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
@@ -17,6 +16,7 @@ from flextool.process_outputs._excel_writer import write_excel_with_metadata
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 NAMES = ["=1+1", "+A1", "@SUM(A1)", '=HYPERLINK("http://example.invalid","x")', "http://example.invalid"]
 
@@ -42,7 +42,7 @@ def test_input_export_keeps_names_starting_with_equals(tmp_path: Path) -> None:
     template = package_data_path("schemas/spinedb_schema.json")
     src = tmp_path / "src.sqlite"
     initialize_database(str(template), str(src))
-    with DatabaseMapping(f"sqlite:///{src}") as db:
+    with open_database_mapping(f"sqlite:///{src}") as db:
         for name in NAMES[:3]:
             db.add_entity(entity_class_name="node", name=name, description=f"{name} description")
         db.commit_session("names")
@@ -55,6 +55,6 @@ def test_input_export_keeps_names_starting_with_equals(tmp_path: Path) -> None:
     initialize_database(str(template), str(rt))
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{rt}") as db:
+    with open_database_mapping(f"sqlite:///{rt}") as db:
         nodes = {e["name"] for e in db.get_items("entity", entity_class_name="node")}
     assert set(NAMES[:3]) <= nodes

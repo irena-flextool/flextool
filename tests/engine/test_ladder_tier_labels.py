@@ -22,6 +22,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.fields import field_diff
 from tests.db_utils import json_to_db
 from tests.engine.test_ladder_by_shape import TESTS_JSON, _lps, _tier
+from flextool.update_flextool.db_handle import open_database_mapping
 
 #: (price, quantity) of the three tiers, cheapest first; the last tier is unlimited.
 ANN_TIERS = [(20.0, 100000.0), (25.0, 100000.0), (30.0, float("inf"))]
@@ -158,7 +159,6 @@ def test_tier_without_quantity_is_unlimited(tmp_path_factory) -> None:
 def test_upgrade_marks_relabelled_ladders_and_runs_name_them(tmp_path_factory, coded_log, labels, marked) -> None:
     """The database upgrade marks a database whose ladder has a tier label earlier releases read as another tier
     (``01``), not one with plain whole-number labels; with the marker, a run prints the notice naming coal."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool import db_migration as m
@@ -169,7 +169,7 @@ def test_upgrade_marks_relabelled_ladders_and_runs_name_them(tmp_path_factory, c
     (work / "f.json").write_text(json.dumps(_data("annual", tag, _ladder(labels, ANN_TIERS))))
     url = json_to_db(work / "f.json", work / "f.sqlite")
     m.migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v77._v77_ladder_tier_marker(db)
         names = {md["name"] for md in db.get_items("metadata")}
         if marked:

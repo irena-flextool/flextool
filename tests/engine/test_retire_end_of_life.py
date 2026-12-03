@@ -26,6 +26,7 @@ from tests.engine.test_chain_costs import (
     _results,
 )
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, PLANT, SINGLE
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FAN = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
 
@@ -689,14 +690,13 @@ NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 
 
 def _notice_lines(tmp_path_factory, log, alt: str, values: list, chain: list[str], marker: bool) -> list[str]:
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=NOTICE_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     log()

@@ -22,6 +22,7 @@ import pytest
 
 from tests.engine._lp_rows import coef, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, make_db, no_ratio_constraint, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -729,7 +730,6 @@ def test_branch_point_shutdown_share_counted_once(tmp_path_factory) -> None:
 def test_branch_point_shutdown_notice(tmp_path_factory, coded_log, marker) -> None:
     """The mid-horizon branch-point model above: an upgraded database (marker present) prints the behaviour notice
     naming base, the unit whose downward ramp rows meet the branch point; without the marker, nothing."""
-    from spinedb_api import DatabaseMapping
 
     rel = ["base", "elec"]
     vals = [["unit", "base", "startup_method", b64("linear", "str")], ["unit", "base", "min_load", b64(0.4, "float")],
@@ -739,7 +739,7 @@ def test_branch_point_shutdown_notice(tmp_path_factory, coded_log, marker) -> No
                         fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json")
     name = "flextool_behaviour_change:ramp_branch_point_shutdown_once"
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=name, value="77")
             db.commit_session("behaviour-change marker")
     coded_log()

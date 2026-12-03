@@ -21,10 +21,11 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, to_database
+from spinedb_api import Map, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.update_flextool.db_migration import v83 as m
+from flextool.update_flextool.db_handle import open_database_mapping
 
 W635 = "flextool_behaviour_change:rolling_within_solve_one_solve"
 W636 = "flextool_behaviour_change:separate_dispatch_realization_looks_ahead"
@@ -112,7 +113,7 @@ def _add(db, solve: str, name: str, alternative: str, value) -> None:
 
 
 def _markers(url: str) -> dict[str, dict]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {md["name"]: json.loads(md["value"]) for md in db.get_items("metadata")
                 if md["name"] in (W635, W636)}
 
@@ -132,7 +133,7 @@ def _seed(url: str) -> None:
     - ``default_rolling``: no solve_mode of its own under a ``rolling_window`` definition default, within_solve →
       not rolling (the default is not read) → nothing.
     """
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("alternative", name="E")
         for scenario, alts in {"S1": ["base"], "S2": ["E", "base"]}.items():
             db.add_item("scenario", name=scenario)
@@ -157,9 +158,9 @@ def test_batch_lists_the_solves(v82_schema_db_url: str, tmp_path: Path) -> None:
     """The batch (part 5, then part 3) on :func:`_seed`; the rerun on its own result changes no marker."""
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         m._migrate_v83_schema_batch(db)
-    with DatabaseMapping(url) as db:  # part 5 wrote within_solve on roll_ws and single_ws; default_rolling's is seeded
+    with open_database_mapping(url) as db:  # part 5 wrote within_solve on roll_ws and single_ws; default_rolling's is seeded
         written = {pv["entity_byname"][0] for pv in db.find_parameter_values(
             entity_class_name="solve", parameter_definition_name="dispatch_realization_method")
             if pv["parsed_value"] == WS and pv["alternative_name"] == "base"}
@@ -167,7 +168,7 @@ def test_batch_lists_the_solves(v82_schema_db_url: str, tmp_path: Path) -> None:
     expected = {W635: {"since": 83, "solves": ["roll_ws"]},
                 W636: {"since": 83, "solves": ["roll_sd", "single_sd", "undecided"]}}
     assert _markers(url) == expected
-    with DatabaseMapping(url) as db, pytest.raises(NothingToCommit):
+    with open_database_mapping(url) as db, pytest.raises(NothingToCommit):
         m._v83_realization_notices(db)
         db.commit_session("rerun")
     assert _markers(url) == expected
@@ -177,7 +178,7 @@ def test_no_marker_without_a_listed_solve(v82_schema_db_url: str, tmp_path: Path
     """A single within_solve solve and a rolling within_solve one without stochastic_branches: nothing listed, no
     marker written."""
     url = _copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for solve in ("a", "b"):
             db.add_item("entity", entity_class_name="solve", name=solve)
         _add(db, "a", "stochastic_branches", "base", _one_forecast())
@@ -185,7 +186,7 @@ def test_no_marker_without_a_listed_solve(v82_schema_db_url: str, tmp_path: Path
         _add(db, "b", "solve_mode", "base", R)
         _add(db, "b", "dispatch_realization_method", "base", WS)
         db.commit_session("seed")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         m._migrate_v83_schema_batch(db)
     assert _markers(url) == {}
 
@@ -193,12 +194,12 @@ def test_no_marker_without_a_listed_solve(v82_schema_db_url: str, tmp_path: Path
 def test_a_stored_list_is_kept(v82_schema_db_url: str, tmp_path: Path) -> None:
     """A marker already holding another solve keeps it; the new solve is appended."""
     url = _copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("entity", entity_class_name="solve", name="v")
         _add(db, "v", "stochastic_branches", "base", _one_forecast())
         _add(db, "v", "dispatch_realization_method", "base", SD)
         db.add_item("metadata", name=W636, value=json.dumps({"since": 83, "solves": ["old"]}))
         db.commit_session("seed")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         m._migrate_v83_schema_batch(db)
     assert _markers(url) == {W636: {"since": 83, "solves": ["old", "v"]}}

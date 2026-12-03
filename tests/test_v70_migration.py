@@ -35,6 +35,7 @@ from flextool.update_flextool.db_migration.v70_v76 import (
 from flextool.update_flextool.db_migration.v78 import _v78_new_description
 
 from tests.db_utils import json_to_db
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parent
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -51,7 +52,7 @@ def _build_v69_db(url: str) -> None:
     default is pinned to 69 so ``migrate_database`` runs from the v70
     step.
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         count, errors = import_data(
             db,
             entity_classes=[
@@ -170,7 +171,7 @@ def _build_v69_output_db(url: str) -> None:
     """v69 DB with output ``capacity_min_coeff`` values of every kind."""
     bad_map = Map(["t1", "t2"], [0.5, 1.5], index_name="time")
     bad_map_val, bad_map_type = to_database(bad_map)
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         count, errors = import_data(
             db,
             entity_classes=[
@@ -286,7 +287,7 @@ def test_existing_input_share_min_keeps_values(tmp_path: Path) -> None:
     """A DB that already has ``input_share_min`` (created from a current
     template) keeps its values: only the default / description change."""
     url = f"sqlite:///{(tmp_path / 'cur.sqlite').resolve()}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _, errors = import_data(
             db,
             entity_classes=[["node", ()], ["unit", ()],
@@ -343,7 +344,7 @@ def test_penalty_reserve_default_restored(tmp_path: Path) -> None:
     """The v56-cleared ``penalty_reserve`` default comes back as 5000 with
     the new description; an authored value stays; re-running keeps it."""
     url = f"sqlite:///{(tmp_path / 'pen.sqlite').resolve()}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _, errors = import_data(
             db,
             entity_classes=[["reserve", ()], ["upDown", ()], ["group", ()],

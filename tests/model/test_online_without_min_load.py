@@ -34,6 +34,7 @@ import pytest
 
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import b64, build, last_stochastic, make_db, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
@@ -319,7 +320,6 @@ def test_efficiency_at_min_load_map_leaves_cells_out(tmp_path_factory, veh) -> N
 def test_min_load_efficiency_warning_folds_maps(tmp_path_factory) -> None:
     """The warning sees ``min_load > 0`` in a period map and in a stochastic-time map, and not in a map of
     zeros or when ``efficiency_at_min_load`` is given."""
-    from spinedb_api import DatabaseMapping
     from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
 
     from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
@@ -338,7 +338,7 @@ def test_min_load_efficiency_warning_folds_maps(tmp_path_factory) -> None:
                         base_chain=["init", "west", "coal", "coal_chp", "wind", "fusion"])
     logger = logging.getLogger("c11c_warn")
     with capture_coded() as got:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             scenario_filter_from_dict(db, scenario_filter_config(scen))
@@ -351,13 +351,12 @@ def test_min_load_efficiency_warning_folds_maps(tmp_path_factory) -> None:
 
 
 def _validate(tmp_path_factory, alt: str, values: list) -> None:
-    from spinedb_api import DatabaseMapping
     from spinedb_api.filters.scenario_filter import scenario_filter_config, scenario_filter_from_dict
 
     from flextool.input_derivation._validators import validate_min_load_efficiency_inputs
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init", "west", "coal"])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         scenario_filter_from_dict(db, scenario_filter_config(scen))

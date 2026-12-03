@@ -52,7 +52,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Array, Map, from_database, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -63,6 +63,7 @@ from flextool.update_flextool.db_migration import migrate_database
 from tests.db_utils import as_v85_writes, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 PREFIX = m.BEHAVIOUR_CHANGE_MARKER_PREFIX
@@ -188,7 +189,7 @@ def _set(db, cls: str, name: str, param: str, value, alt: str) -> None:
 def _migrate(tmp_path_factory, tag: str, values: dict) -> dict:
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp(tag) / "seed.sqlite")
     migrate_database(url, up_to=78)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt = sorted(a["name"] for a in db.get_items("alternative"))[0]
         solve = sorted(e["name"] for e in db.get_items("entity", entity_class_name="solve"))[0]
         node = sorted(e["name"] for e in db.get_items("entity", entity_class_name="node"))[0]
@@ -232,7 +233,7 @@ def _migrate(tmp_path_factory, tag: str, values: dict) -> dict:
             db.commit_session("test values")
         before, lists_before, markers_before = _defs(db), _lists(db), _markers(db)
     migrate_database(url, up_to=79)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after, lists_after, markers = _defs(db), _lists(db), _markers(db)
     return {"url": url, "before": before, "after": after, "lists_before": lists_before, "lists_after": lists_after,
             "markers_before": markers_before, "markers": markers, "solve": solve, "node": node, "unit": unit}
@@ -301,7 +302,7 @@ def test_completes_a_partial_list(tmp_path_factory) -> None:
     no value twice, and the added values take indexes after the largest one present."""
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp("v79_partial") / "seed.sqlite")
     migrate_database(url, up_to=78)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_parameter_value_list(name="reduce_unit_detail_methods")
         for index, value in ((0, "none"), (5, "online")):
             val, typ = to_database(value)
@@ -309,7 +310,7 @@ def test_completes_a_partial_list(tmp_path_factory) -> None:
                               index=index)
         db.commit_session("partial list")
     migrate_database(url, up_to=79)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         items = sorted(db.get_items("list_value", parameter_value_list_name="reduce_unit_detail_methods"),
                        key=lambda x: x["index"])
     values = [x["parsed_value"] for x in items]
@@ -367,9 +368,9 @@ def test_markers_name_the_solves_and_nodes(tmp_path_factory, monkeypatch) -> Non
     both = _migrate(tmp_path_factory, "v79_both", {"solve": 2.0, "node": 10.0})
     assert json.loads(both["markers"]["energy_margin_adder_per_original_step"]) == {
         "since": 79, "solves": [both["solve"]], "nodes": [both["node"]]}
-    with DatabaseMapping(both["url"]) as db:
+    with open_database_mapping(both["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._v79_solve_step_series, monkeypatch)
-    with DatabaseMapping(both["url"]) as db:
+    with open_database_mapping(both["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._migrate_v79_schema_batch, monkeypatch)
 
 
@@ -396,7 +397,7 @@ def test_capacity_margin_marker_only_with_a_manual_group(tmp_path_factory, plain
     assert "capacity_margin_counts_by_flow" not in none["markers"]
     manual = _migrate(tmp_path_factory, "v79_cm_manual", {"group": "manual"})
     assert json.loads(manual["markers"]["capacity_margin_counts_by_flow"]) == {"since": 79, "groups": ["stoch_g"]}
-    with DatabaseMapping(manual["url"]) as db:
+    with open_database_mapping(manual["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._v79_capacity_margin, monkeypatch)
 
 
@@ -432,7 +433,7 @@ def test_discount_rate_marker_only_for_an_explicit_zero(tmp_path_factory, plain,
     assert "discount_rate_zero_is_zero" not in five["markers"]
     zero = _migrate(tmp_path_factory, "v79_disc_zero", {"unit_disc": 0.0})
     assert json.loads(zero["markers"]["discount_rate_zero_is_zero"]) == {"since": 79, "entities": [zero["unit"]]}
-    with DatabaseMapping(zero["url"]) as db:
+    with open_database_mapping(zero["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._v79_discount_rate_zero, monkeypatch)
 
 
@@ -449,7 +450,7 @@ def test_invest_without_cost_marker_only_without_a_cost(tmp_path_factory, plain,
         free = _migrate(tmp_path_factory, tag, {"unit_invest_cost": cost})
         assert json.loads(free["markers"]["invest_without_cost_offered"]) == {"since": 79,
                                                                               "entities": [free["unit"]]}
-    with DatabaseMapping(free["url"]) as db:
+    with open_database_mapping(free["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._v79_invest_without_cost, monkeypatch)
 
 
@@ -483,7 +484,7 @@ def test_stochastic_storage_marker_only_with_plain_storage(tmp_path_factory, pla
             tied = run
         else:
             assert "stochastic_storage_paths_tied" not in run["markers"], tag
-    with DatabaseMapping(tied["url"]) as db:
+    with open_database_mapping(tied["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._v79_stochastic_storage_paths, monkeypatch)
 
 
@@ -524,7 +525,7 @@ def test_discount_marker_only_with_inflation_and_a_later_or_fractional_solve(tmp
         else:
             assert json.loads(run["markers"][DISCOUNT_MARKER]) == {"since": 79, "solves": solves}, tag
             marked = run
-    with DatabaseMapping(marked["url"]) as db:
+    with open_database_mapping(marked["url"]) as db:
         _rerun_changes_nothing(db, dm_v79._v79_discount_from_run_start, monkeypatch)
 
 
@@ -613,7 +614,7 @@ def test_changes_nothing_else(plain) -> None:
     "_v79_rp_stochastic_descriptions", "_v79_stochastic_storage_paths", "_v79_solver_precommand_descriptions",
     "_v79_discount_from_run_start", "_migrate_v79_schema_batch"])
 def test_rerun_is_idempotent(plain, part: str, monkeypatch) -> None:
-    with DatabaseMapping(plain["url"]) as db:
+    with open_database_mapping(plain["url"]) as db:
         _rerun_changes_nothing(db, getattr(dm_v79, part), monkeypatch)
 
 
@@ -621,7 +622,7 @@ def test_rerun_check_fails_when_the_batch_changes_something(tmp_path_factory, mo
     """The batch rerun check can fail: a batch rerun that changes a description is caught (on a database of its
     own, since the check commits the change)."""
     own = _migrate(tmp_path_factory, "v79_rerun_check", {})
-    with DatabaseMapping(own["url"]) as db:
+    with open_database_mapping(own["url"]) as db:
         def changing_batch(db_) -> None:
             pdef = db_.get_item("parameter_definition", entity_class_name="solve", name="reduce_unit_detail_method")
             db_.update_parameter_definition(id=pdef["id"], description="changed")

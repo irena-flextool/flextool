@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import json
 
-from spinedb_api import DatabaseMapping, import_data
+from spinedb_api import import_data
 
 from flextool._resources import package_data_path
+from flextool.update_flextool.db_handle import open_database_mapping
 
 RESULTS_SCHEMA = package_data_path("schemas") / "spinedb_results_schema.json"
 
@@ -52,13 +53,13 @@ def test_results_schema_roundtrip(tmp_path):
     assert "alternatives" in schema
 
     db_url = f"sqlite:///{tmp_path / 'results.sqlite'}"
-    with DatabaseMapping(db_url, create=True) as db:
+    with open_database_mapping(db_url, create=True) as db:
         count, errors = import_data(db, **schema)
         assert errors == [], f"import_data reported errors: {errors}"
         assert count > 0
         db.commit_session("Imported results schema")
 
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         class_names = {ec["name"] for ec in db.find_entity_classes()}
         param_defs = list(db.find_parameter_definitions())
     defined = {(d["entity_class_name"], d["name"]) for d in param_defs}

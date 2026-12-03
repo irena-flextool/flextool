@@ -19,13 +19,14 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 
 from flextool.engine.preprocess.params._projection import process_online_fix_in_uc
 from flextool.input_derivation._method_constants import startup_class
 from flextool.input_derivation._process_method import derive_process_method
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import b64, make_db, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -105,7 +106,7 @@ def test_w0228_names_the_stored_member(tmp_path: Path, schema_db_url: str) -> No
     names the stored member, not its class."""
     path = tmp_path / "w0228.sqlite"
     shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
-    with DatabaseMapping(f"sqlite:///{path}") as db:
+    with open_database_mapping(f"sqlite:///{path}") as db:
         for cls, byname in [("node", ("a",)), ("node", ("b",)), ("node", ("c",)), ("connection", ("x",)),
                             ("connection__node__node", ("x", "a", "b")),
                             ("connection__node__node", ("x", "a", "c"))]:
@@ -130,7 +131,7 @@ def test_w0228_names_the_stored_member(tmp_path: Path, schema_db_url: str) -> No
         def put(self, key: str, frame: pl.DataFrame) -> None:
             self.frames[key] = frame
 
-    with capture_coded() as got, DatabaseMapping(f"sqlite:///{path}") as db:
+    with capture_coded() as got, open_database_mapping(f"sqlite:///{path}") as db:
         derive_process_method(db, _Provider(), logging.getLogger(__name__), ct_method_overrides={})
     assert [(c.code, n, c.details.get(n)) for c in got.calls for n in c.names if c.code == "W-0228"] == [
         ("W-0228", "x", "ct_method regular, startup_method integer, fork_method fork_yes")]

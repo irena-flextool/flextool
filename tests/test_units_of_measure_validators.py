@@ -10,12 +10,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 
 from flextool.input_derivation._validators import node_units_of_measure, validate_units_of_measure
 from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
 from tests.db_utils import storage_rows
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 
@@ -25,7 +26,7 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list[tuple[str, tuple[str,
     path = tmp_path / "uom.sqlite"
     shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
     url = f"sqlite:///{path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls, byname in entities:
             db.add_entity(entity_class_name=cls, entity_byname=byname)
         for cls, byname, param, value in values:
@@ -39,7 +40,7 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list[tuple[str, tuple[str,
 def _warnings(url: str, caplog) -> list[str]:
     """The coded warnings of ``validate_units_of_measure``: ``<code> <name>: <details>`` per case."""
     logger = logging.getLogger("test_units_of_measure_validators")
-    with capture_coded() as got, DatabaseMapping(url) as db:
+    with capture_coded() as got, open_database_mapping(url) as db:
         validate_units_of_measure(StorageViewMapping(db), logger)  # the storages as the run reads them
     return [f"{call.code} {name}: {call.details.get(name, '')}" for call in got.calls for name in call.names]
 
@@ -60,7 +61,7 @@ def test_default_gives_no_warning(tmp_path, schema_db_url, caplog) -> None:
 
 def test_node_units_map(tmp_path, schema_db_url) -> None:
     url = _db(tmp_path, schema_db_url, NODES, WATER + [("node", ("east",), "unit_of_measure", "MWh")])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert node_units_of_measure(db) == {"water": "m3", "heat": "MWh_th"}
 
 
@@ -164,12 +165,12 @@ def test_a_capital_w_in_a_name_is_not_a_rate(tmp_path, schema_db_url, caplog) ->
 def test_database_without_the_definition(tmp_path, caplog) -> None:
     """Critique S6: a database that lacks the definition (or classes) reads as all MWh, no warning, no error."""
     url = f"sqlite:///{tmp_path / 'bare.sqlite'}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_entity_class(name="node")
         db.add_entity(entity_class_name="node", name="n")
         db.commit_session("bare")
     assert _warnings(url, caplog) == []
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert node_units_of_measure(db) == {}
 
 

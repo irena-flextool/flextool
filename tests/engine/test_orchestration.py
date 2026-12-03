@@ -28,7 +28,6 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-import spinedb_api as api
 
 from flextool.engine import (
     OrchestrationStep,
@@ -46,6 +45,7 @@ from flextool.engine.input._solve_state import (
     PathConfig,
     RunnerState,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 HERE = Path(__file__).resolve().parent
@@ -124,7 +124,7 @@ def test_run_chain_from_db_single_solve_smoke(scenario_workdir)-> None:
     """
     sqlite = scenario_workdir("base") / "tests.sqlite"
     # Discover the scenario (first one alphabetically — same convention).
-    with api.DatabaseMapping("sqlite:///" + str(sqlite)) as db:
+    with open_database_mapping("sqlite:///" + str(sqlite)) as db:
         scenarios = sorted(s.name for s in db.query(db.scenario_sq).all())
     scenario = scenarios[0]
 

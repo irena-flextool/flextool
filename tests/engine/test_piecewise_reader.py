@@ -17,10 +17,11 @@ import logging
 
 import polars as pl
 import pytest
-from spinedb_api import DatabaseMapping, Map, to_database
+from spinedb_api import Map, to_database
 
 from flextool.engine.input._piecewise_curve import curve_lines, unit_flags, unit_flags_frame
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.update_flextool.db_handle import open_database_mapping
 
 O1 = [(0.4, 0.30), (0.7, 0.40), (1.0, 0.42)]
 ELECTROLYSER = [(0.2, 0.70), (0.6, 0.66), (1.0, 0.60)]
@@ -48,7 +49,7 @@ def _db(tmp_path_factory, curves: dict) -> str:
     path = tmp_path_factory.mktemp("piecewise_reader") / "db.sqlite"
     initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path))
     url = f"sqlite:///{path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_scenario(name="s")
         db.add_scenario_alternative(scenario_name="s", alternative_name="base", rank=1)
         ents = [("node", ("fuel",)), ("node", ("elec",)), ("solve", ("s1",))]
@@ -123,7 +124,7 @@ def test_both_classifiers_agree(built) -> None:
     from flextool.input_derivation._process_method import derive_process_method
 
     url, reader, _enums = built
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         parsed = parse_piecewise_curves(db)
         frames: dict[str, pl.DataFrame] = {}
 

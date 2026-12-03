@@ -17,11 +17,18 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * ``node_type`` in the ``Base`` alternative of a fixture or shipped example JSON: an old migration step wrote
   ``commodity`` there for every node, and a scenario that ranks ``Base`` above the real type turns the node into a
   commodity node.  Give a node its type in the alternative that defines it.
+* ``with DatabaseMapping(...)``: leaving the block closes only the session; the engine's pooled SQLite connection
+  stays open until the garbage collector finalises it.  On Windows the file cannot be deleted meanwhile, and Python
+  3.13+ reports the finalised connection as an unclosed-database ``ResourceWarning`` in whichever test the collection
+  happens to run (pytest turns it into that test's failure).  Open with ``open_database_mapping``, which also
+  disposes the engine.
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -214,3 +221,34 @@ def test_no_example_json_sets_node_type_in_base():
     assert not hits, (
         f"node_type set in the Base alternative: {hits}.  A scenario that ranks Base above the node's own "
         "alternative makes the node a commodity node.  Set node_type in the alternative that defines the node.")
+
+
+def _tracked_python(*folders: str) -> list[Path]:
+    """The tracked ``.py`` files under *folders* (a local, git-ignored module is the owner's own); every file when
+    git cannot list them."""
+    try:
+        out = subprocess.run(["git", "ls-files", "--", *folders], cwd=ROOT, capture_output=True, text=True,
+                             encoding="utf-8", check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return sorted(p for folder in folders for p in (ROOT / folder).rglob("*.py"))
+    return sorted(ROOT / line for line in out.splitlines() if line.endswith(".py"))
+
+
+def test_no_database_mapping_is_opened_as_a_bare_context():
+    hits = []
+    for path in _tracked_python("flextool", "tests", "tools"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.With, ast.AsyncWith)):
+                continue
+            for item in node.items:
+                call = item.context_expr
+                func = call.func if isinstance(call, ast.Call) else None
+                name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                if name == "DatabaseMapping":
+                    hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    assert not hits, (
+        f"with DatabaseMapping(...) at {hits}.  Leaving the block closes only the session: the SQLite connection stays "
+        "open until garbage collection (a Windows file lock, and an unclosed-database ResourceWarning that fails a "
+        "later test on Python 3.13+).  Use flextool.update_flextool.db_handle.open_database_mapping, which closes "
+        "the engine too.")

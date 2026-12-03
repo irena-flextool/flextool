@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-import spinedb_api as api
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +28,7 @@ def work_base_db_with_scenario(tmp_path, scenario_workdir):
     disk (e.g. in a sparse checkout).
     """
     sqlite = scenario_workdir("base") / "tests.sqlite"
-    with api.DatabaseMapping("sqlite:///" + str(sqlite)) as db:
+    with open_database_mapping("sqlite:///" + str(sqlite)) as db:
         scenarios = sorted(s.name for s in db.query(db.scenario_sq).all())
     return sqlite, scenarios[0]
 

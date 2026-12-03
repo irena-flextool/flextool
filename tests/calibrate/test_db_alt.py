@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -47,12 +48,12 @@ def _materialized(url: str, scenario: str, node: str, param: str):
     so this is exactly the value the engine's scenario read would see —
     i.e. it reflects alternative ranking (the winner of the stack).
     """
-    from spinedb_api import DatabaseMapping, export_data
+    from spinedb_api import export_data
     from spinedb_api.filters.scenario_filter import (
         apply_scenario_filter_to_subqueries,
     )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         apply_scenario_filter_to_subqueries(db, scenario)
         data = export_data(db)
         for cls, ent, p, *_rest in data.get("parameter_values", []):
@@ -64,9 +65,8 @@ def _materialized(url: str, scenario: str, node: str, param: str):
 
 def _ranked_alts(url: str, scenario: str) -> list[tuple[str, int]]:
     """The scenario's ``(alt_name, rank)`` links, ascending by rank."""
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         scen_id = next(
             s.id for s in db.query(db.scenario_sq).all() if s.name == scenario
         )
@@ -81,9 +81,8 @@ def _ranked_alts(url: str, scenario: str) -> list[tuple[str, int]]:
 
 def _row_count(url: str, alt: str, node: str, param: str) -> int:
     """Number of stored parameter_value rows for (alt, node, param)."""
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt_id = next(
             a.id for a in db.query(db.alternative_sq).all() if a.name == alt
         )
@@ -168,9 +167,8 @@ def _shift_stack_zero_based(url: str, scenario: str) -> None:
     commits as one batch, so the transient ``(scenario, rank)`` states collide
     on the unique key regardless of update order.)
     """
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         items = db.get_scenario_alternative_items(scenario_name=scenario)
         ordered = [it["alternative_name"] for it in sorted(items, key=lambda x: x["rank"])]
         for it in list(items):
@@ -233,13 +231,13 @@ def _materialized_map(url: str, scenario: str, node: str):
     ``period → time → float`` Map, flattens it to a per-cell dict so the test
     can assert the authored values round-tripped.
     """
-    from spinedb_api import DatabaseMapping, export_data
+    from spinedb_api import export_data
     from spinedb_api.filters.scenario_filter import (
         apply_scenario_filter_to_subqueries,
     )
     from spinedb_api.parameter_value import Map
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         apply_scenario_filter_to_subqueries(db, scenario)
         data = export_data(db)
         for cls, ent, p, value, *_rest in data.get("parameter_values", []):
