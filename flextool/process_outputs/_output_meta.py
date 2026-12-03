@@ -892,8 +892,8 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "storage_state_dt_e": "Stored energy of each storage at each time step.",
     "storage_state_rp_dt_e": "Stored energy of each *_blended_weights storage of a solve on representative periods "
                              "on the timeline steps of its base periods: the base period's level plus the weighted "
-                             "deviation of its representative blocks (storage_state_dt_e holds the levels inside "
-                             "the blocks, relative to each block's own start).",
+                             "deviation of its representative blocks (storage_state_dt_e holds each block's own "
+                             "level, from a start the solve chooses for the block).",
     "storage_flow_dt_ep": "Flows of each built-in storage in each time step: the charge into the storage, the "
                           "discharge into its node, what the losses take on each way (the draw less the flow) and "
                           "the self discharge.",

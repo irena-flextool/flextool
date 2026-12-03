@@ -52,11 +52,12 @@ much of the reservation is counted towards the requirement.
 
 Limitation under representative periods: the constraints reference the
 state inside each representative block (`v_state`) only. Under the
-representative-period *blended-weights* storage modes that state is relative to
-the block's own start; the level of the base periods the block stands for is
+representative-period *blended-weights* storage modes that state is the block's
+own level, from a start the solve chooses for the block: it can be high while
+the level of the base periods the block stands for is low.  That level is
 bounded through the block's highest and lowest state (see Storages), not at
-the reserve's time steps, so `reserve_duration` couples reserve to the state
-inside the block only.
+the reserve's time steps, so `reserve_duration` couples reserve to the block's
+own level only.
 
 ## Reserve provision by units
 

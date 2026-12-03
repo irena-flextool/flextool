@@ -51,8 +51,8 @@ See [Capacity and investment results](results.md#capacity-and-investment-results
 - `node__dt` [MW] and `node__d` [MWh per year]: the energy balance of each node by category (units, connections, storage losses, inflow, loss of load).
 - `storage_state__dt` [MWh]: the content of each storage.
 - `storage_state_rp__dt` [MWh]: with representative periods, the content of each `*_blended_weights` storage on the
-  time steps of the base periods its blocks stand for (in `storage_state__dt` its levels inside a block are relative
-  to the block's own start).
+  time steps of the base periods its blocks stand for (`storage_state__dt` holds each block's own level, from a
+  start the solve chooses for the block, not the level of the base periods it stands for).
 - `storage_usage__dt` [MWh]: the net use (outflows of its node minus inflows) in each realised time step of each storage with `storage_nested_fix_method` *fix_usage*, the quantity an upper-level solve caps.
 - The dispatch plots of a node group with `print_dispatch` *yes* stack all flows into and out of the group.
 

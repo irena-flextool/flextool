@@ -264,9 +264,15 @@ def _eq_rp_envelope(b: _Build, nodes: pl.DataFrame, typed) -> None:
     base_periods = base_periods.select("d", "b")
     cohort = _rp_cohort(b) if has_envelope else None
     if cohort is not None:
-        windows = b.rp_block_windows.select(pl.col("d").cast(pl.Utf8).cast(cohort.schema["d"], strict=False),
-                                            pl.col("t").cast(cohort.schema["r"], strict=False).alias("r"), "k")
+        # Every block of the cohort has its windows (both come from rp_block_first and dt): a strict cast and a
+        # check, since a block without windows would leave its base periods without a max row.
+        windows = b.rp_block_windows.select(pl.col("d").cast(pl.Utf8).cast(cohort.schema["d"]),
+                                            pl.col("t").cast(pl.Utf8).cast(cohort.schema["r"]).alias("r"), "k")
         cohort_k = cohort.join(windows, on=["d", "r"], how="inner")
+        missing = cohort.select("d", "r").unique().join(windows.select("d", "r").unique(), on=["d", "r"], how="anti")
+        if missing.height > 0:
+            raise RuntimeError("representative blocks without envelope windows (rp_block_steps): "
+                               f"{sorted(missing.select(pl.col(c).cast(pl.Utf8) for c in ('d', 'r')).iter_rows())}")
         blended = cohort_k.select("d", "b", "k").unique()
         bare = (base_periods.join(cohort.select("d", "b").unique(), on=["d", "b"], how="anti")
                 .with_columns(k=pl.lit(FIRST_WINDOW)))
