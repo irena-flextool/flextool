@@ -4,7 +4,8 @@ Data version 85. A migrated database solves the same model (the exceptions, prin
 and the numbers of its results do not change, but the storage results move to tables of their own and results of
 FlexTool 4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit
 profiles, where no reserve link of the model has a `max_share` (both fixed, see below), and in the marginal
-investment value of capped investments and of built-in storages (an output fix, below). Testers: the Storages
+investment value of capped investments and of built-in storages (an output fix, below), and with
+representative periods for `*_blended_weights` storages (bounded within their capacity in every base period, below). Testers: the Storages
 reference page has a section "What changed for my storages in 4.8.0".
 
 ### Behaviour changes — read before upgrading
@@ -107,6 +108,17 @@ reference page has a section "What changed for my storages in 4.8.0".
   instead of the value of more capacity. A built-in storage whose flow capacity is invested with its energy now
   also counts the value of that flow capacity, so an unbuilt one shows what it lacks instead of 0. Only these
   results change; the model and its other results do not (the units limit also in 4.7).
+- **Blended-weight storages stay within their capacity in every base period.** With representative periods and a
+  `*_blended_weights` `storage_binding_method`, the level of each base period followed the weighted net change of
+  its representative blocks, but the hourly path inside a block was bounded only by the capacity on its own, not
+  relative to that level: a block could start full while the level of the base period it stands for was low, so an
+  investment solve used stored energy that was not there (and could underbuild storage that a full-year dispatch
+  then lacked). Now the level at every step of a base period (its level plus the weighted deviation of its blocks)
+  stays between empty and full: exactly where one block stands for a base period, conservatively for blends of
+  blocks that peak at different hours (Kotzur et al. 2018; the same bounds as Tulipa's
+  `inter_and_intra_rep_period`). Consecutive blocks that each stand for their own base period now continue where
+  the previous one ended. Results change for such models: more storage built, or more slack, where the old model
+  drew on energy not in store.
 
 ### New features
 

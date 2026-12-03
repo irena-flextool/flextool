@@ -293,6 +293,10 @@ class _Build:
     nodeState_dt: pl.DataFrame | None = None         # (n, d, t) of v_state
     process_indirect_dt: pl.DataFrame | None = None  # (p, d, t) of conversion_indirect
     rp_start_idx: pl.DataFrame | None = None         # (n, d, t) of v_state_rp_start
+    # (d, t, r, k): each step of a representative block with its block r (the block's first step) and window k
+    # (_rp_storage.rp_block_steps); (d, t, k): each block's windows, t = r (the index of v_state_rp_max / _min)
+    rp_block_steps: pl.DataFrame | None = None
+    rp_block_windows: pl.DataFrame | None = None
     p_olin_idx: pl.DataFrame | None = None           # (p, d, t) of the linear online vars
     p_oint_idx: pl.DataFrame | None = None           # (p, d, t) of the integer online vars
     # (p, d, t) of the online rows and of the registered online / startup / shutdown columns: p_olin_idx /
@@ -320,6 +324,8 @@ class _Build:
     v_state: Var | None = None
     v_state_inter: Var | None = None
     v_state_rp_start: Var | None = None
+    v_state_rp_max: Var | None = None
+    v_state_rp_min: Var | None = None
     v_online_linear: Var | None = None
     v_startup_linear: Var | None = None
     v_shutdown_linear: Var | None = None

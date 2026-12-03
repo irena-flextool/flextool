@@ -174,35 +174,56 @@ def _eq_rp_storage_chain(b: _Build) -> None:
                     rhs_terms = {},
                 )
 
-    # ─── EQ. ─── rp_inter_period_max_state / maxState_rp_start ───────────────
+    _eq_rp_envelope(b, nodes, typed)
+
+
+def _eq_rp_envelope(b: _Build, nodes: pl.DataFrame, typed) -> None:
+    """Representative-period storage: the capacity bounds of the base-period levels and of the blocks, through
+    each block's envelope (its highest and lowest state per window)."""
+    m, d = b.m, b.d
+    v_inter = b.v_state_inter
+    v_max, v_min = b.v_state_rp_max, b.v_state_rp_min
+    has_envelope = v_max is not None and _has_rows(b.rp_block_steps)
+
+    # ─── EQ. ─── rp_block_state_max / rp_block_state_min ─────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_state_inter[n,d,b] + retired[n,d]
-    #   − invested[n,d]  ≤  state_upper[n,d]
-    #   ∀ n ∈ nodeState_rp, (d,b) ∈ rp_base_period, d ∈ periods of dt
-    # v_state_rp_start[n,d,t] + (same invest/divest terms)  ≤  state_upper[n,d]
+    # v_state[n,d,t] − v_state_rp_max[n,d,r,k]  ≤  0
+    # v_state[n,d,t] − v_state_rp_min[n,d,r,k]  ≥  0
+    #   ∀ n ∈ nodeState_rp, (d,t,r,k) ∈ rp_block_steps (t a step of block r, in window k of the block)
+    # The envelope of each window of a representative block: the highest and the lowest state of the block in the
+    # window (the states at the ends of its steps; the block's start is the end of the base period before, bounded
+    # there).  The base-period bounds below read the block's path only through it.  In state units.
+    if has_envelope:
+        steps = nodes.join(b.rp_block_steps, how="cross").select("n", "d", "t", "r", "k")
+        at_r = {"t": "r"}
+        m.add_cstr("rp_block_state_max", over=steps, sense="<=",
+                   lhs_terms={"state": Where(b.v_state, steps),
+                              "neg_state_rp_max": -Where(_var_view(v_max, "__blk", at_r), steps)},
+                   rhs_terms={})
+        m.add_cstr("rp_block_state_min", over=steps, sense=">=",
+                   lhs_terms={"state": Where(b.v_state, steps),
+                              "neg_state_rp_min": -Where(_var_view(v_min, "__blk", at_r), steps)},
+                   rhs_terms={})
+
+        # ─── EQ. ─── rp_block_max_state ──────────────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────
+        # v_state_rp_max[n,d,r,k] + retired[n,d] − invested[n,d]  ≤  state_upper[n,d]
+        #   ∀ n ∈ nodeState_rp, (d,r,k) ∈ rp_block_windows
+        # Capacity bound of every block state (in place of maxState on the block's steps and of the block start):
+        # each block is a physical path on its own.  state_upper = capacity / state_unitsize, state units.
+        # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
+        # existing capacity counting until its end of life (none for reinvest_automatic).
+        over = nodes.join(b.rp_block_windows, how="cross").select("n", "d", "t", "k")
+        lhs: dict = {"state_rp_max": Where(v_max, over)}
+        lhs.update(_capacity.node_capacity_change_terms(b, nodes, "_rp_blk"))
+        m.add_cstr("rp_block_max_state", over=over, sense="<=", lhs_terms=lhs,
+                   rhs_terms={"upper": d.p_state_upper})
+
+    # ─── EQ. ─── maxState_rp_start ───────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_state_rp_start[n,d,t] + retired[n,d] − invested[n,d]  ≤  state_upper[n,d]
     #   ∀ (n,d,t) ∈ nodeState_rp × rp_block_first
-    # Capacity bounds of the boundary and block-start states, as maxState
-    # bounds v_state: a base period of d is bounded by d's capacity.
-    # state_upper = capacity / state_unitsize, so every term is in state units.
-    # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
-    # existing capacity counting until its end of life (none for reinvest_automatic).
-    if _has_rows(d.rp_base_period_set):
-        base_periods = typed(d.rp_base_period_set)
-        if _has_rows(d.period_in_use_set):
-            base_periods = base_periods.join(
-                dispatch_periods(d).select(pl.col("d").cast(pl.Utf8).cast(d_dtype, strict=False)).unique(),
-                on="d", how="inner")
-        over = nodes.join(base_periods.select("d", "b"), how="cross").select("n", "d", "b")
-        if over.height > 0:
-            lhs: dict = {"state_inter": Where(v_inter, over)}
-            lhs.update(_capacity.node_capacity_change_terms(b, nodes, "_rp"))
-            m.add_cstr(
-                "rp_inter_period_max_state",
-                over      = over,
-                sense     = "<=",
-                lhs_terms = lhs,
-                rhs_terms = {"upper": d.p_state_upper},
-            )
+    # Capacity bound of the block start (the block's own path is physical, with rp_block_max_state).
     if _has_rows(b.rp_start_idx):
         lhs = {"state_rp_start": b.v_state_rp_start}
         lhs.update(_capacity.node_capacity_change_terms(b, nodes, "_rp"))
@@ -213,6 +234,127 @@ def _eq_rp_storage_chain(b: _Build) -> None:
             lhs_terms = lhs,
             rhs_terms = {"upper": d.p_state_upper},
         )
+
+    # ─── EQ. ─── rp_inter_period_max_state / rp_inter_period_min_state ───────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_state_inter[n,d,b] + Σ_r rp_weight[d,b,r] · (v_state_rp_max[n,d,r,k] − v_state[n,d,last_step[d,r]])
+    #   + retired[n,d] − invested[n,d]  ≤  state_upper[n,d]
+    # v_state_inter[n,d,b] − Σ_r rp_weight[d,b,r] · (v_state[n,d,last_step[d,r]] − v_state_rp_min[n,d,r,k])  ≥  0
+    #   ∀ n ∈ nodeState_rp, (d,b) ∈ rp_base_period, d ∈ periods of dt, k ∈ the windows of the blocks of b (the
+    #   blocks' windows are aligned by their position from the block start); Σ_r over (d,b,r) ∈ rp_base__rep;
+    #   a base period without blocks: the max row only, without the sum, k = 1
+    # The stored level at step t of base period b is the chain level at the end of b plus the weighted deviation of
+    # its blocks from their own ends, v_state_inter[n,d,b] + Σ_r w·(v_state[n,d,t_r] − v_state[n,d,last_step]): at
+    # the end of b it is the chain level, at its start v_state_inter − drift, the level the chain rows
+    # (rp_inter_period_balance, _cyclic, _fan_start, _start_fix, _start_carry) give the start of b, with or
+    # without a predecessor.  The rows bound it with each block's envelope in the window: max_t Σ_r w·dev_r(t) ≤
+    # Σ_r w·max_t dev_r(t) for any w ≥ 0, so the level stays within [0, capacity] at every step of every base
+    # period: exact where one block stands for b (weight 1), conservative for a blend whose blocks peak at
+    # different times in a window (a shorter window tightens it).  Kotzur et al. 2018 (superposition); the same
+    # rows as Tulipa's inter_and_intra_rep_period bounds.  Self-discharge: the chain has no loss term and the
+    # blocks decay from their own starts (the convention of the chain's drift), so both rows have factor 1.
+    # state_upper = capacity / state_unitsize, so every term is in state units.
+    if not _has_rows(d.rp_base_period_set):
+        return
+    base_periods = typed(d.rp_base_period_set)
+    if _has_rows(d.period_in_use_set):
+        base_periods = base_periods.join(
+            dispatch_periods(d).select(pl.col("d").cast(pl.Utf8).cast(v_inter.frame.schema["d"], strict=False)).unique(),
+            on="d", how="inner")
+    base_periods = base_periods.select("d", "b")
+    cohort = _rp_cohort(b) if has_envelope else None
+    if cohort is not None:
+        windows = b.rp_block_windows.select(pl.col("d").cast(pl.Utf8).cast(cohort.schema["d"], strict=False),
+                                            pl.col("t").cast(cohort.schema["r"], strict=False).alias("r"), "k")
+        cohort_k = cohort.join(windows, on=["d", "r"], how="inner")
+        blended = cohort_k.select("d", "b", "k").unique()
+        bare = (base_periods.join(cohort.select("d", "b").unique(), on=["d", "b"], how="anti")
+                .with_columns(k=pl.lit(FIRST_WINDOW)))
+        base_k = pl.concat([base_periods.join(blended, on=["d", "b"], how="inner").select("d", "b", "k"),
+                            bare.select("d", "b", "k")], how="vertical")
+    else:
+        cohort_k = None
+        base_k = base_periods.with_columns(k=pl.lit(FIRST_WINDOW))
+    over = nodes.join(base_k, how="cross").select("n", "d", "b", "k")
+    if over.height == 0:
+        return
+    lhs = {"state_inter": Where(v_inter, over)}
+    end_terms: dict = {}
+    if cohort_k is not None:
+        idx = nodes.select("n").unique().join(cohort_k.select("d", "b", "r", "k"), how="cross")
+        weight_k = Param(("d", "b", "r", "k"), cohort_k.select("d", "b", "r", "k", "value"))
+        at_r = {"t": "r"}
+        env_max = Sum(Where(_var_view(v_max, "__env", at_r), idx) * weight_k, over=("r",))
+        env_min = Sum(Where(_var_view(v_min, "__env", at_r), idx) * weight_k, over=("r",))
+        ends = _rp_weighted_end(b, nodes, cohort)
+        end_terms = {"rp_envelope": Where(env_max, over), "neg_rp_end": -Where(ends, over)}
+        lower = {"state_inter": Where(v_inter, over), "rp_envelope": Where(env_min, over),
+                 "neg_rp_end": -Where(ends, over)}
+    lhs.update(end_terms)
+    lhs.update(_capacity.node_capacity_change_terms(b, nodes, "_rp"))
+    m.add_cstr(
+        "rp_inter_period_max_state",
+        over      = over,
+        sense     = "<=",
+        lhs_terms = lhs,
+        rhs_terms = {"upper": d.p_state_upper},
+    )
+    if cohort_k is not None:
+        _notice_nodes("rp_storage_block_envelope", nodes, b)
+        over_min = over.join(cohort_k.select("d", "b").unique(), on=["d", "b"], how="semi")
+        m.add_cstr(
+            "rp_inter_period_min_state",
+            over      = over_min,
+            sense     = ">=",
+            lhs_terms = lower,
+            rhs_terms = {},
+        )
+
+
+FIRST_WINDOW = "1"
+
+
+def rp_block_steps(d, window: "float | None" = None) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
+    """``(steps, windows)`` of the representative blocks of a solve; ``(None, None)`` without blocks.
+
+    steps (d, t, r, k): every step t of every block (the steps of ``dt`` from the block's first step r, a row of
+    ``rp_block_first``, through its ``p_rp_last_step``), with the window k it falls in; windows (d, t, k): the windows
+    of each block, t = r (the index of v_state_rp_max / v_state_rp_min).  d, t and r take ``dt``'s dtypes, k is a
+    label ("1", "2", ...).  The level at the end of step t lies τ hours after the block start (the step durations
+    of the block through t); with a ``window`` of W hours it is in window ⌈τ/W⌉ (at least 1), so the block is cut
+    into consecutive windows of W hours from its start, the last one possibly shorter.  Without a window every step
+    is in window 1.
+    """
+    if not (_has_rows(d.rp_block_first) and _has_rows(d.p_rp_last_step) and _has_rows(d.dt)):
+        return None, None
+    dt = d.dt.select("d", "t").with_columns(
+        _d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
+        _i=pl.int_range(pl.len()).over("d"))
+    first = (d.rp_block_first.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8))
+             .join(dt.select("_d", "_t", "_i", pl.col("t").alias("r")), on=["_d", "_t"], how="inner")
+             .select("_d", "_t", "r", _i0="_i"))
+    last = (d.p_rp_last_step.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("r").cast(pl.Utf8),
+                                    _l=pl.col("last_step").cast(pl.Utf8))
+            .join(dt.select("_d", pl.col("_t").alias("_l"), _i1="_i"), on=["_d", "_l"], how="inner")
+            .select("_d", "_t", "_i1"))
+    ranges = first.join(last, on=["_d", "_t"], how="inner").drop("_t")
+    if ranges.height == 0:
+        return None, None
+    duration = d.p_step_duration.frame.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
+                                              _h=pl.col("value").cast(pl.Float64))
+    steps = (dt.join(ranges, on="_d", how="inner")
+             .filter((pl.col("_i") >= pl.col("_i0")) & (pl.col("_i") <= pl.col("_i1")))
+             .join(duration, on=["_d", "_t"], how="left")
+             .sort("_d", "_i0", "_i")
+             .with_columns(_tau=pl.col("_h").fill_null(1.0).cum_sum().over("_d", "_i0")))
+    if window is None:
+        steps = steps.with_columns(k=pl.lit(FIRST_WINDOW))
+    else:
+        steps = steps.with_columns(
+            k=pl.max_horizontal((pl.col("_tau") / window - 1e-9).ceil(), pl.lit(1.0)).cast(pl.Int64).cast(pl.Utf8))
+    steps = steps.select("d", "t", "r", "k")
+    windows = steps.select("d", pl.col("r").alias("t"), "k").unique(maintain_order=True)
+    return steps, windows
 
 
 def _rp_typed(b: _Build, frame: pl.DataFrame) -> pl.DataFrame:
@@ -607,13 +749,10 @@ def _eq_rp_chain_ends(b: _Build) -> None:
             )
 
 
-def _rp_weighted_drift(b: _Build, nodes: pl.DataFrame, *, at_prev: bool = False):
-    """drift[n,d,b] = Σ_r rp_weight[d,b,r] · (v_state[n,d,last_step[d,r]] − v_state_rp_start[n,d,r]).
-
-    Block r of period d starts at (d, t = r) ∈ rp_block_first and ends at last_step[d,r].  Dims (n, d, b);
-    with ``at_prev`` dims (n, d_prev, b_prev), the drift of the other side of a period-to-period row.
-    None when no representative block is in use.
-    """
+def _rp_cohort(b: _Build) -> "pl.DataFrame | None":
+    """``(d, b, r, last_step, value)``: the blocks r of each base period b with their weight (rp_base__rep) and last
+    step, typed onto v_state_inter (b), rp_block_first (d, r) and v_state (last_step); the periods of ``dt`` only.
+    None when no representative block is in use."""
     d = b.d
     t_dtype = d.rp_block_first.schema["t"]
     d_dtype = d.rp_block_first.schema["d"]
@@ -634,7 +773,18 @@ def _rp_weighted_drift(b: _Build, nodes: pl.DataFrame, *, at_prev: bool = False)
     if d.period_in_use_set is not None:
         cohort = cohort.join(dispatch_periods(d).with_columns(pl.col("d").cast(pl.Utf8).cast(d_dtype, strict=False)),
                              on="d", how="inner")
-    if cohort.height == 0:
+    return cohort if cohort.height > 0 else None
+
+
+def _rp_weighted_drift(b: _Build, nodes: pl.DataFrame, *, at_prev: bool = False):
+    """drift[n,d,b] = Σ_r rp_weight[d,b,r] · (v_state[n,d,last_step[d,r]] − v_state_rp_start[n,d,r]).
+
+    Block r of period d starts at (d, t = r) ∈ rp_block_first and ends at last_step[d,r].  Dims (n, d, b);
+    with ``at_prev`` dims (n, d_prev, b_prev), the drift of the other side of a period-to-period row.
+    None when no representative block is in use.
+    """
+    cohort = _rp_cohort(b)
+    if cohort is None:
         return None
     keys = ("d", "b", "r", "last_step")
     if at_prev:
@@ -649,3 +799,12 @@ def _rp_weighted_drift(b: _Build, nodes: pl.DataFrame, *, at_prev: bool = False)
     idx = nodes.select("n").unique().join(cohort.select(*keys), how="cross")
     return Sum((Where(state_at_last, idx) - Where(start_at_r, idx)) * rp_weight,
                over=("r", "last_step"))
+
+
+def _rp_weighted_end(b: _Build, nodes: pl.DataFrame, cohort: pl.DataFrame):
+    """Σ_r rp_weight[d,b,r] · v_state[n,d,last_step[d,r]]: the weighted end states of the blocks of each base period
+    (``cohort`` of :func:`_rp_cohort`).  Dims (n, d, b)."""
+    keys = ("d", "b", "r", "last_step")
+    state_at_last = _var_view(b.v_state, "__rp_end", {"t": "last_step"})
+    idx = nodes.select("n").unique().join(cohort.select(*keys), how="cross")
+    return Sum(Where(state_at_last, idx) * Param(keys, cohort.select(*keys, "value")), over=("r", "last_step"))

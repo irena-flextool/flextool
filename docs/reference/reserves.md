@@ -51,11 +51,12 @@ deliberately excluded, since the physical energy required is independent of how
 much of the reservation is counted towards the requirement.
 
 Limitation under representative periods: the constraints reference the
-intra-representative-period storage state (`v_state`) only. Under the
-representative-period *blended-weights* storage modes the seasonal inter-period
-state is bounded separately and is not aligned to the reserve's time index, so
-`reserve_duration` couples reserve to intra-period state only — matching
-FlexTool's own intra-period capacity approximation.
+state inside each representative block (`v_state`) only. Under the
+representative-period *blended-weights* storage modes that state is relative to
+the block's own start; the level of the base periods the block stands for is
+bounded through the block's highest and lowest state (see Storages), not at
+the reserve's time steps, so `reserve_duration` couples reserve to the state
+inside the block only.
 
 ## Reserve provision by units
 

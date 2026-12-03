@@ -451,6 +451,16 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "change: check invest_solve_branching_method on them."),
         _delete_marker("stochastic_invest_controls_rewritten"),
     ),
+    "rp_storage_block_envelope": (
+        "W-0638", "blended storage bounded in every base period",
+        ("In a solve on representative periods, the level of a *_blended_weights storage at every step of every base "
+         "period (the base period's level plus the weighted deviation of its representative blocks) now stays "
+         "between empty and full. Before, the path inside a block was bounded by the capacity on its own, so a "
+         "block could start full while the level of the base period it stands for was low and an investment solve "
+         "used energy that was not stored. Exact where one block stands for a base period; conservative for blends "
+         "of blocks that peak at different hours (results change)."),
+        _delete_marker("rp_storage_block_envelope"),
+    ),
 }
 
 #: The changes whose upgrade keeps the results (the upgrade wrote values that keep the old behaviour); every

@@ -375,7 +375,7 @@ def derive_node_state_subset(
        "bind_forward_only_blended_weights")`` so the resulting set is
     the UNION of every node carrying either RP-flavoured method — the
     SHARED RP machinery in ``model/core/`` (``rp_inter_period_balance``,
-    ``rp_inter_period_max_state``, ``maxState_rp_start``, and the
+    ``rp_inter_period_max_state``, the block envelopes, and the
     intra-period state-change branches in ``nodeBalance_eq``) fires
     over this union; only ``rp_inter_period_cyclic`` further filters
     back to the within_solve subset.  For ``nodeStateBlock`` the caller
@@ -530,7 +530,7 @@ def emit_node_state_subsets(solve_data_dir: Path,
     (no closure).  The shared RP machinery in ``model/core/``
     (intra-period state-change branches in ``nodeBalance_eq``,
     ``rp_inter_period_balance``, ``rp_inter_period_max_state``,
-    ``maxState_rp_start``) fires over this union; only the
+    the block envelopes) fires over this union; only the
     ``rp_inter_period_cyclic`` constraint further filters to the
     within_solve ∪ within_period subset, with per-period pairing on
     the optional ``d`` column carried on ``rp_base_first`` /

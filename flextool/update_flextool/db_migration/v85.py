@@ -24,7 +24,12 @@ from flextool.update_flextool.db_migration.common import (
     _count_of,
 )
 from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
-from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO, _scenario_alternatives, _v77_winner
+from flextool.update_flextool.db_migration.v77 import (
+    _V77_NO_SCENARIO,
+    _scenario_alternatives,
+    _v77_set_marker,
+    _v77_winner,
+)
 
 #: The node parameters replaced by the storage's unit size and count.
 V85_SIZE_PARAMETERS: tuple[str, ...] = ("existing", "virtual_unitsize")
@@ -816,15 +821,36 @@ def _v85_transfer_method_rename(db) -> None:
         _attach_list_defaults(db, pending)
 
 
+def _v85_rp_envelope_marker(db) -> None:
+    """The behaviour-change marker ``rp_storage_block_envelope`` (``{"since": 85, "storages": [...]}``) when a
+    timeset has ``representative_period_weights`` and a storage has a ``*_blended_weights``
+    ``storage_binding_method`` (in some alternative): the level of every base period now stays within the storage
+    capacity at every step (each block's path bounded through the base-period level).  No value is rewritten;
+    idempotent.  Broader than the change (alternatives are not combined into scenarios); a run names the storages
+    whose rows change."""
+    if not (db.get_item("entity_class", name="storage") and db.get_item("entity_class", name="timeset")):
+        return
+    if not any(from_database(pv["value"], pv["type"]) is not None for pv in db.find_parameter_values(
+            entity_class_name="timeset", parameter_definition_name="representative_period_weights")):
+        return
+    storages = sorted({pv["entity_byname"][0] for pv in db.find_parameter_values(
+        entity_class_name="storage", parameter_definition_name="storage_binding_method")
+        if str(from_database(pv["value"], pv["type"])).endswith("_blended_weights")})
+    if storages:
+        _v77_set_marker(db, "rp_storage_block_envelope", json.dumps({"since": 85, "storages": storages}))
+
+
 def _migrate_v85_schema_batch(db) -> None:
     """All schema changes of database version 85 (v84 -> v85), in one step committed at the end; each part is
-    idempotent: the classes and definitions, the storages with their values and profiles, the node cleanup."""
+    idempotent: the classes and definitions, the storages with their values and profiles, the behaviour-change
+    marker of the representative-period storage bounds, the node cleanup."""
     if not db.get_item("entity_class", name="node"):
         return
     rerun = bool(db.get_item("entity_class", name="storage"))
     _v85_classes(db)
     _v85_definitions(db)
     _v85_storages(db, rerun=rerun)
+    _v85_rp_envelope_marker(db)
     _v85_node_cleanup(db)
     _v85_transfer_method_rename(db)
     _v85_text_edits(db)

@@ -28,7 +28,7 @@ def registry_problems(changelog_text: str, changes) -> list[str]:
     """What stops a release: unfilled entries under a released CHANGELOG, filled ones without their heading."""
     headings = _headings(changelog_text)
     problems = []
-    if headings and headings[0].startswith("## Release"):
+    if headings and headings[0].startswith("## Release") and "(unreleased)" not in headings[0]:
         problems += [f"{c.id}: since / published not filled (newest heading {headings[0]!r})"
                      for c in changes if c.since is None or c.published is None]
     releases = {m.groups() for m in (RELEASE.match(h) for h in headings) if m}
@@ -48,6 +48,9 @@ def test_guard_catches_a_release_without_filled_entries() -> None:
     unreleased = "## Unreleased\n\n## Release 4.1.1 (21.10.2026) - t\n"
     released = "## Release 4.2.0 (1.12.2026) - t\n\n## Release 4.1.1 (21.10.2026) - t\n"
     assert registry_problems(unreleased, [change]) == []
+    # The release being built is headed "## Release <version> (unreleased)" until the release fills its date.
+    building = "## Release 4.2.0 (unreleased) - t\n\n## Release 4.1.1 (21.10.2026) - t\n"
+    assert registry_problems(building, [change]) == []
     assert registry_problems(released, [change])
     assert registry_problems(released, [filled]) == []
     wrong_date = BehaviourChange(id="x", summary="s", silence="q", since="4.2.0", published="2.12.2026")
@@ -81,6 +84,7 @@ def test_migration_markers_are_registered() -> None:
                                                               "storage_end_matches_start",
                                                               "storage_reference_start",
                                                               "minimum_time_method_written",
+                                                              "rp_storage_block_envelope",
                                                               v83.V83_WITHIN_SOLVE_MARKER,
                                                               v83.V83_SEPARATE_DISPATCH_MARKER}
     assert written <= set(BEHAVIOUR_CHANGES)

@@ -287,11 +287,16 @@ def test_h4_tied_block_start_costs_slack(tmp_path_factory):
 
 
 def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
-    """H3 (C = 3.75): drifts p1 b1 3, b2 0.75, b3 −2, p2_high −1, p2_low +1; every branch's first base period
+    """H3 (C = 4.2): drifts p1 b1 3, b2 0.75, b3 −2, p2_high −1, p2_low +1; every branch's first base period
     continues from the trunk period's last.  The chain start X = v_inter[b1] − 3 is a level in [0, C]
-    (rp_inter_period_start_min_state / _max_state) and v_inter[b2] = X + 3.75 ≤ C ⇒ X = 0: unique v_inter 3.0,
-    3.75, 1.75, 0.75 (high), 2.75 (low); both leaves end above the start (rp_inter_period_end_match).  (Before, the
-    chain start had no bound: with C = 3 it was −0.75.)  H5: the domains carry no label (p2) row."""
+    (rp_inter_period_start_min_state / _max_state).  Base period b2 blends block A (0.55; steps +1.5, +1.5: its
+    highest state is its end) and block B (0.45; steps −1, −1: its highest state, after the first step, is 1 above
+    its end), so the whole-block envelope gives v_inter[b2] + 0.55·0 + 0.45·1 = X + 3.75 + 0.45 ≤ C ⇒ X = 0 (the real
+    level of b2 peaks at X + 3.75 at its end: the envelope over-restricts by 0.45, see the module of
+    test_rp_storage_envelope).  The other envelopes are slack: b1 X + 3 ≤ C; b3 1.75 + 1 ≤ C; p2_high 0.75 + 0.5 ≤ C;
+    lower rows b2 3.75 − 0.55·1.5 ≥ 0, p2_low 2.75 − 0.5 ≥ 0.  Unique v_inter 3.0, 3.75, 1.75, 0.75 (high), 2.75
+    (low); both leaves end above the start (rp_inter_period_end_match).  (Before the forward start bound, with C = 3
+    the chain start was −0.75.)  H5: the domains carry no label (p2) row."""
     K, D = 4.0, 2.0
     trunk = _series(_steps(6), [1.5, 1.5, -1.0, -1.0, 0.0, 0.0], K, D)
     steps = _tiny(
@@ -301,7 +306,7 @@ def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
                            "t0005": {"t0003": 1.0}}),
                   "ts2": ({"t0007": 2.0}, {"t0007": {"t0007": 1.0}})},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0007"), K=K, D=D,
-        s={"number_of_existing_storages": 3.75, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"},
+        s={"number_of_existing_storages": 4.2, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"},
         profile={"high": {"t0007": _series(["t0007", "t0008"], [-0.5, -0.5], K, D)},
                  "low": {"t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)},
                  "real": {"t0001": trunk, "t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)}},

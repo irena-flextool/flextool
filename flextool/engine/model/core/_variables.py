@@ -87,20 +87,28 @@ def _declare_variables(b: _Build) -> None:
     if b.has_storage:
         b.v_state = m.add_var("v_state", ("n", "d", "t"), b.nodeState_dt, lower=0.0)
 
-    # ─── VAR. ─── v_state_inter / v_state_rp_start ───────────────────────────
+    # ─── VAR. ─── v_state_inter / v_state_rp_start / v_state_rp_max / v_state_rp_min ─
     # ─────────────────────────────────────────────────────────────────────────
     # v_state_inter[n,d,b] ≥ 0        ∀ n ∈ nodeState_rp, (d,b) ∈ rp_base_period
     # v_state_rp_start[n,d,t] ≥ 0     ∀ n ∈ nodeState_rp, (d,t) ∈ rp_block_first
+    # v_state_rp_max[n,d,t,k] ≥ 0, v_state_rp_min[n,d,t,k] ≥ 0
+    #   ∀ n ∈ nodeState_rp, (d,t,k) ∈ rp_block_windows (t = the block's first step, k = a window of the block)
     # Representative-period storage, in state units: the state at the end of
-    # base period b of period d, and the free starting state of each
-    # representative block.  Every period has its own base periods (two
-    # periods may share base-period names).  Upper bounds are the rows
-    # rp_inter_period_max_state and maxState_rp_start.
+    # base period b of period d, the free starting state of each
+    # representative block, and the highest and lowest state of each window of
+    # a block (its envelope; _rp_storage).  Every period has its own base
+    # periods (two periods may share base-period names).  Upper bounds are the
+    # rows rp_inter_period_max_state, maxState_rp_start and rp_block_max_state;
+    # the block states lie within the envelope (rp_block_state_max / _min).
     if b.has_rp:
         b.v_state_inter = m.add_var("v_state_inter", ("n", "d", "b"),
                                     d.nodeState_rp.join(d.rp_base_period_set, how="cross").select("n", "d", "b"),
                                     lower=0.0)
         b.v_state_rp_start = m.add_var("v_state_rp_start", ("n", "d", "t"), b.rp_start_idx, lower=0.0)
+        if _has_rows(b.rp_block_windows):
+            envelope = d.nodeState_rp.join(b.rp_block_windows, how="cross").select("n", "d", "t", "k")
+            b.v_state_rp_max = m.add_var("v_state_rp_max", ("n", "d", "t", "k"), envelope, lower=0.0)
+            b.v_state_rp_min = m.add_var("v_state_rp_min", ("n", "d", "t", "k"), envelope, lower=0.0)
 
     # Unit commitment (v_online, v_startup, v_shutdown): declared by _online.
     _online.add_variables(b)

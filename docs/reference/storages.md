@@ -488,6 +488,21 @@ There are three methods associated with storage start and end values: `storage_b
 
   - In a solve on representative periods, *bind_within_solve*, *bind_within_period* and *bind_intraperiod_blocks* (without *fix_start_end*, see above) move the storage level from the end of one representative period into the start of the next without their weights, while the flows of each representative period count with its weight; the run prints a warning naming how many storages and the first. This is reasonable when the representative periods have equal weights, or when the timing of the storage's inflows does not matter (e.g. pumped hydro, a large heat storage). Otherwise energy stored in a period of low weight can serve a period of high weight: the *_blended_weights* variants weight the transfer, and *bind_within_timeblock* cycles the storage within each representative period (each representative period is one timeset block).
 
+  - How a `*_blended_weights` storage stays within its capacity: the level of each base period (an original period
+    of the full timeline) moves by the weighted net change of the representative blocks that stand for it, and the
+    level at each hour of the base period is that level plus the weighted deviation of its blocks' hourly paths.
+    FlexTool bounds it between empty and full with each block's highest and lowest level (Kotzur et al. 2018,
+    *Time series aggregation for energy system design: modeling seasonal storage*; Parolin et al. 2024; the same
+    bounds as the `inter_and_intra_rep_period` option of TulipaEnergyModel). A base period that one block stands for
+    (weight 1) gets its exact hourly path, so consecutive such blocks continue where the previous one ended. For a
+    base period blended from several blocks the bound is conservative: it adds the blocks' highest (lowest) levels
+    as if they came at the same hour, so a daily-cycling battery in a blend of days whose peaks come at different
+    hours can use less than its full swing. Seasonal storages, whose swing within a block is small next to their
+    capacity, are hardly affected. The deviation of a block with `self_discharge_loss` decays from the block's own
+    start, not from the base period's level, as in the net change the chain adds up (a small error for usual loss
+    rates). The results show the levels inside the representative blocks; they are relative to each block's own
+    start.
+
   - Silent-degrade behaviour: any `*_blended_weights` method on a storage in a solve whose active timeset has no `representative_period_weights` is automatically downgraded to the corresponding non-RP variant for that solve. The same storage entity can therefore drive an RP investment solve and a chronological dispatch solve back-to-back without changing the parameter value.
 
   - Older databases: the parameter used to take an array of methods, and three methods had other names (*bind_within_timeset* → *bind_within_timeblock*, *bind_using_blended_weights* → *bind_within_solve_blended_weights*, *bind_within_model* → *bind_within_solve*). Migration reduces an array to one method, by priority, and renames the old methods.

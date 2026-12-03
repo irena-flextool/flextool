@@ -31,16 +31,21 @@ def _eq_max_state(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t] + retired[n,d]
     #   − invested[n,d]  ≤  state_upper[n,d]
-    #   ∀ (n,d,t) ∈ nodeState_dt
+    #   ∀ (n,d,t) ∈ nodeState_dt, not a step of a representative block of n ∈ nodeState_rp (rp_block_steps)
     # Caps the storage state by the built storage capacity.  state_upper = capacity / state_unitsize, so
-    # every term is in state units.
+    # every term is in state units.  A representative block of a blended-weights node is capped through its
+    # envelope instead (rp_block_state_max ≤ v_state_rp_max, rp_block_max_state; _rp_storage).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     lhs: dict = {"state": b.v_state}
     lhs.update(_capacity.node_capacity_change_terms(b, d.nodeState, ""))
+    over = b.nodeState_dt
+    if _has_rows(b.rp_block_steps) and _has_rows(d.nodeState_rp):
+        blocks = d.nodeState_rp.join(b.rp_block_steps.select("d", "t"), how="cross")
+        over = over.join(blocks, on=["n", "d", "t"], how="anti")
     m.add_cstr(
         "maxState",
-        over      = b.nodeState_dt,
+        over      = over,
         sense     = "<=",
         lhs_terms = lhs,
         rhs_terms = {"upper": d.p_state_upper},

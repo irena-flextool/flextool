@@ -55,6 +55,7 @@ from flextool.engine.model.core._context import (
     _check_covers_dt_steps,
 )
 from flextool.engine.model.core._storage_links import _nested_fixed_end, _start_decision_periods
+from flextool.engine.model.core._rp_storage import rp_block_steps
 from flextool.engine.model.core._flows import _max_flow_rhs
 from flextool.engine.model.core._conversion import _validate_startup_inputs
 from flextool.engine.model.core._user_constraints import _collected
@@ -225,6 +226,7 @@ def _prepare(b: _Build) -> None:
         _warn_storage_slack_bypass(b)
     if b.has_rp:
         b.rp_start_idx = compute_nodeState_rp_block_first_dt(d)
+        b.rp_block_steps, b.rp_block_windows = rp_block_steps(d)
     if b.has_online_lin:
         b.p_olin_idx = d.p_online_dt.join(d.process_online_linear, on="p",
                                           how="inner")

@@ -22,6 +22,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_state[n,d,t]                       storage state; × state_unitsize = MWh
   v_state_inter[n,d,b]                 representative-period storage state at base-period boundaries of d
   v_state_rp_start[n,d,t]              free start state of each representative block
+  v_state_rp_max / _min[n,d,t,k]       highest / lowest state of window k of the block starting at t
   v_{online,startup,shutdown}_{linear,integer}[p,d,t]
                                        units (connections) online / starting / stopping, count of unitsize
                                                                                               [_online]
@@ -44,7 +45,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
                                        group floor slacks, fraction of the group's scale      [_group_slack]
 
 Equation families, in emit order (module of model/ in brackets when not this package):
-  Balance & storage   rp_inter_period_{balance,cyclic,fan_start,max_state}, maxState_rp_start;
+  Balance & storage   rp_inter_period_{balance,cyclic,fan_start}; rp_block_{state_max,state_min,max_state},
+                      rp_inter_period_{max_state,min_state} (the block envelopes), maxState_rp_start;
                       rp_inter_period_{start_fix,start_carry,end_fix,start_max_state,start_min_state,end_match,start_match,
                       reference_value} (the ends of the base-period chain); nodeBalance_eq;
                       nodeBalanceCoarse_eq, stateConstantCoarse_eq (coarse new_stepduration groups);

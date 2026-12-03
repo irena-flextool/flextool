@@ -116,6 +116,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "v_state_inter": VarFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_state_rp_start": VarFamily(QuantityType.ENERGY),
+    # flextool/engine/model/core/_variables.py _declare_variables (the envelope of each window of a block)
+    "v_state_rp_max": VarFamily(QuantityType.ENERGY),
+    "v_state_rp_min": VarFamily(QuantityType.ENERGY),
 
     # ── Unit-commitment families.  Column counts a number of units
     # online / starting / shutting; DIMENSIONLESS.  The matrix coef
@@ -251,7 +254,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # ── Storage state max / state ladder.  ENERGY.
     # flextool/engine/model/core/_storage_state.py _eq_max_state
     "maxState": CstrFamily(QuantityType.ENERGY),
-    # flextool/engine/model/core/_rp_storage.py _eq_rp_storage_chain
+    # flextool/engine/model/core/_rp_storage.py _eq_rp_envelope (block envelopes and their capacity bound)
+    "rp_block_state_max": CstrFamily(QuantityType.ENERGY),
+    "rp_block_state_min": CstrFamily(QuantityType.ENERGY),
+    "rp_block_max_state": CstrFamily(QuantityType.ENERGY),
     "maxState_rp_start": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_node_balance.py _eq_block_coupling
     "stateConstantWithinBlock_eq": CstrFamily(QuantityType.ENERGY),
@@ -263,8 +269,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "rp_inter_period_cyclic": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_rp_storage.py _eq_rp_storage_chain (first-period fan of forward-only blended nodes)
     "rp_inter_period_fan_start": CstrFamily(QuantityType.ENERGY),
-    # flextool/engine/model/core/_rp_storage.py _eq_rp_storage_chain
+    # flextool/engine/model/core/_rp_storage.py _eq_rp_envelope
     "rp_inter_period_max_state": CstrFamily(QuantityType.ENERGY),
+    "rp_inter_period_min_state": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_rp_storage.py _eq_rp_chain_ends (the absolute level at the ends of the base-period chain)
     "rp_inter_period_start_fix": CstrFamily(QuantityType.ENERGY),
     "rp_inter_period_end_fix": CstrFamily(QuantityType.ENERGY),

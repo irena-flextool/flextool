@@ -358,6 +358,7 @@
  "tests/engine/test_rp_blended_weights_unitsize.py": 0.0,
  "tests/engine/test_rp_label_roundtrip.py": 4.5,
  "tests/engine/test_rp_multi_period.py": 98.7,
+ "tests/engine/test_rp_storage_envelope.py": 45.0,
  "tests/engine/test_rp_weight_applied.py": 17.0,
  "tests/engine/test_run_releases_database.py": 14.6,
  "tests/engine/test_scenario_workdir.py": 0.0,
@@ -636,5 +637,6 @@
  "tests/update_flextool/test_v83_schema_batch.py": 41.7,
  "tests/update_flextool/test_v83_startup_method.py": 21.8,
  "tests/update_flextool/test_v84_branching.py": 24.4,
+ "tests/update_flextool/test_v85_rp_envelope_marker.py": 0.5,
  "tests/update_flextool/test_value_list_repair_block.py": 1.8
 }
