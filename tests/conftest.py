@@ -1078,7 +1078,7 @@ def _user_folders_stay_redirected() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def _normal_build_by_default() -> Iterator[None]:
+def _normal_build_by_default() -> Iterator[str]:
     """Each test runs in-process as a normal build: ``project_paths.TEST_BUILD_TAG`` empty and the test-build switch
     (``project_paths.ENV_VAR``) unset, on every branch; a test of the test-build mode sets the tag and the switch
     itself.  A command the test runs in-process (``flextool-assistant``'s ``main``) may switch the mode on for its
@@ -1089,9 +1089,16 @@ def _normal_build_by_default() -> Iterator[None]:
     build_tag = project_paths.TEST_BUILD_TAG
     project_paths.TEST_BUILD_TAG = ""
     os.environ.pop(project_paths.ENV_VAR, None)
-    yield
+    yield build_tag
     project_paths.TEST_BUILD_TAG = build_tag
     os.environ.pop(project_paths.ENV_VAR, None)
+
+
+@pytest.fixture
+def source_build_tag(_normal_build_by_default: str) -> str:
+    """The ``project_paths.TEST_BUILD_TAG`` of the source: the tag of a FlexTool process the test starts (in the
+    test process it is empty)."""
+    return _normal_build_by_default
 
 
 @pytest.fixture(autouse=True)

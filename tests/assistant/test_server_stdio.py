@@ -209,7 +209,7 @@ def test_stray_output_and_input_never_reach_the_protocol(assistant_project: Path
         assert text in stderr
 
 
-def test_mcp_client_over_stdio(assistant_project: Path) -> None:
+def test_mcp_client_over_stdio(assistant_project: Path, source_build_tag: str) -> None:
     import anyio
     from mcp import Client
     from mcp.client.stdio import StdioServerParameters
@@ -226,7 +226,9 @@ def test_mcp_client_over_stdio(assistant_project: Path) -> None:
     instructions, tools, sources = anyio.run(session)
     assert DATA_NOTICE in instructions
     assert len(tools) == 19 and all(t.annotations.read_only_hint for t in tools)
-    assert "tests.sqlite" in sources
+    # The installed command reads the project as the FlexTool window of its build does: on a test build through
+    # the test copy of the input source.
+    assert (f"tests.{source_build_tag}.sqlite" if source_build_tag else "tests.sqlite") in sources
 
 
 # ---------------------------------------------------------------------------
