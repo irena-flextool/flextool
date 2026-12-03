@@ -401,6 +401,8 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("FLEXTOOL_RUN_STOP_FILE", "set by the GUI for a calibration / representative-period job and inherited "
              "by its flextool-run supervisors: the file whose appearance stops their engine runs (recorded as "
              "killed); the supervisor leaves it out of the engine's environment"),
+        _dev("FLEXTOOL_V85TEST", "set to 1 by the test-branch GUI and inherited by the runs it starts: input sources "
+             "are used through <name>.v85test copies, results go to output_*.v85test folders"),
         # --- dev: user folders ----------------------------------------------------------------------------
         _dev("FLEXTOOL_USER_HOME", "folder in place of FlexTool's user config and cache folders (config/, cache/); "
              "the test suite sets it for every test"),
