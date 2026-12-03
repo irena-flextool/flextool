@@ -10,6 +10,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
 
+from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG, child_env
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
@@ -70,10 +71,27 @@ def _tell_added(parent: tk.Misc, names: list[str], one: str, several: str) -> No
         message_box.tell(parent, "Files added", several, message_box.name_list(names))
 
 
+def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
+    """True when an input source named *filename* would be listed; otherwise say why it would not (a name with a
+    test version's mark, ``project_paths.is_test_copy``) and return False."""
+    if project_paths.is_listed(Path(filename)):
+        return True
+    message_box.tell(
+        parent, "Choose another file name",
+        f"'{filename}' has the mark of a copy made by a FlexTool test version ('.v<number>test.' in the name), "
+        "and FlexTool does not list such files as input sources.",
+        "Give the file a name without that mark and add it again.",
+        kind="warning",
+    )
+    return False
+
+
 def _check_new_name(parent: tk.Misc, name: str, dest: Path) -> bool:
-    """#72 / #73: True when *name* is given and *dest* is free."""
+    """#72 / #73: True when *name* is given, would be listed and *dest* is free."""
     if not name:
         message_box.tell(parent, "Type a file name", "Type a name for the new file, then try again.", kind="warning")
+        return False
+    if not _listed_or_tell(parent, dest.name):
         return False
     if dest.exists():
         message_box.tell(
@@ -423,6 +441,8 @@ class AddDialog(tk.Toplevel):
                     if migration_choice == "cancel":
                         continue
 
+            if not _listed_or_tell(self, fp.name):
+                continue
             dest = self._input_dir / fp.name
             if dest.exists() and not _ask_replace(self, fp.name):
                 continue
@@ -729,6 +749,8 @@ class AddDialog(tk.Toplevel):
             return
 
         dest_name = filepath.stem + ".sqlite"
+        if not _listed_or_tell(self, dest_name):
+            return
         dest = self._input_dir / dest_name
 
         if dest.exists() and not _ask_replace(

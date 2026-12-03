@@ -314,3 +314,43 @@ def test_gui_run_writes_this_builds_result_folders(tmp_path, test_db_url, test_s
     else:
         assert not [p.name for p in project.iterdir() if project_paths.is_test_copy(p)]
     assert _fingerprint(original) == before
+
+
+def _add_files(tmp_path: Path, monkeypatch, names: list[str]) -> tuple[Path, list[tuple]]:
+    """The Add dialog's "copy files into the project" step on *names* (Tk-free: the method runs unbound on a
+    stand-in host); returns the input folder and the messages shown."""
+    from types import SimpleNamespace
+
+    from flextool.gui.dialogs import add_dialog
+
+    picked = []
+    for name in names:
+        (tmp_path / "picked").mkdir(exist_ok=True)
+        (tmp_path / "picked" / name).write_bytes(b"db")
+        picked.append(str(tmp_path / "picked" / name))
+    told: list[tuple] = []
+    monkeypatch.setattr(add_dialog, "FilePickerDialog", lambda *a, **k: SimpleNamespace(result=picked))
+    monkeypatch.setattr(add_dialog.message_box, "tell", lambda _parent, title, *text, **_k: told.append((title, text)))
+    input_dir = tmp_path / "P" / "input_sources"
+    input_dir.mkdir(parents=True)
+    host = SimpleNamespace(_flextool_root=tmp_path, _input_dir=input_dir, result=False, files_to_convert=[],
+                           files_to_update_xlsx=[])
+    add_dialog.AddDialog._on_choose_and_copy(host)
+    return input_dir, told
+
+
+def test_add_dialog_refuses_a_name_with_a_test_mark(tmp_path, monkeypatch, normal_build):
+    """Normal build: a picked ``plan.v2test.sqlite`` would never be listed, so it is not copied and the message
+    says why; ``plan.sqlite`` next to it is copied as before."""
+    input_dir, told = _add_files(tmp_path, monkeypatch, ["plan.v2test.sqlite", "plan.sqlite"])
+    assert sorted(p.name for p in input_dir.iterdir()) == ["plan.sqlite"]
+    titles = [title for title, _text in told]
+    assert titles == ["Choose another file name", "File added"]
+    assert "'plan.v2test.sqlite' has the mark of a copy made by a FlexTool test version" in told[0][1][0]
+
+
+def test_add_dialog_refuses_another_test_builds_name(tmp_path, monkeypatch, active):
+    """Test build v85test: another build's ``plan.v84test.sqlite`` is refused as well (it would not be listed)."""
+    input_dir, told = _add_files(tmp_path, monkeypatch, ["plan.v84test.sqlite"])
+    assert list(input_dir.iterdir()) == []
+    assert [title for title, _text in told] == ["Choose another file name"]

@@ -131,6 +131,13 @@ def is_copy(path: PurePath) -> bool:
     return bool(TEST_BUILD_TAG) and f".{TEST_BUILD_TAG}" in path.stem
 
 
+def is_listed(path: PurePath) -> bool:
+    """Whether a file named like *path* in ``input_sources/`` is listed as an input source by this build: everything
+    but test copies, and while the mode is on also this build's own copies (an original is listed through its
+    copy)."""
+    return not is_test_copy(path) or (active() and is_copy(path))
+
+
 def is_used(path: PurePath) -> bool:
     """Whether this build reads the project database *path* (input source or its conversion): while the mode is on
     only its own copies, otherwise everything but test copies."""
@@ -168,15 +175,12 @@ def input_files(files: Iterable[Path]) -> list[Path]:
     """
     files = list(files)
     if not active():
-        return [path for path in files if not is_test_copy(path)]
+        return [path for path in files if is_listed(path)]
     used: list[Path] = []
     for path in files:
-        if is_copy(path):
-            target = path
-        elif is_test_copy(path):
+        if not is_listed(path):
             continue
-        else:
-            target = _ensure_copy(path)
+        target = path if is_copy(path) else _ensure_copy(path)
         if target is not None and target not in used:
             used.append(target)
     return sorted(used)
