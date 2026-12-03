@@ -372,8 +372,8 @@ A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads
    never reaches PyPI.
 4. **Test-build tag** — `TEST_BUILD_TAG` in `flextool/project_paths.py` is `""`, and the notes for testers of the
    release candidate (marked "Test branch only" in the CHANGELOG and the user docs) are removed.
-   `tests/test_project_paths.py` fails while the tag is set under a released CHANGELOG; `publish.yml` runs it
-   before building.
+   `publish.yml` refuses to build while the tag is set (`.github/scripts/check_test_build_tag.py`), and
+   `tests/test_project_paths.py` fails the suite while the tag is set under a released CHANGELOG.
 5. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
 6. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
    first when the pin moved past its last release.  The pin is now `>=3.12.2` (the thread budget needs it):
