@@ -65,14 +65,15 @@ def _rp_weights(weights: dict) -> api.Map:
 def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dict, fan: tuple,
           profile: dict, s: dict, K: float, D: float, s_in_group: bool = False,
           inflow: dict | None = None, branch_weights: dict | None = None,
-          realized: str | None = None, with_work: bool = False) -> dict:
+          realized: str | None = None, with_work: bool = False, solve: dict | None = None) -> dict:
     """Build, solve and return the steps of the tiny model.
 
     ``timesets`` = {name: (timeset_duration, representative_period_weights or None)}; ``fan`` = (period, start step);
     ``profile`` = {branch: {analysis_time: {step: p}}}; ``s`` = extra parameters of node ``s``; ``inflow`` (same
     nesting as ``profile``) replaces the constant inflow −D of ``s`` by a stochastic one; ``branch_weights``
     {branch: weight} (default 0.5 each); ``realized``: the branch of ``profile`` marked realized: yes (weight 0, not
-    a forecast; it gives the data before a mid-horizon fan); ``with_work``: return (steps, work folder)."""
+    a forecast; it gives the data before a mid-horizon fan); ``with_work``: return (steps, work folder); ``solve``:
+    extra parameters of solve ``sol``."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -115,6 +116,7 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
         # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
         ("solve", "sol", "dispatch_realization_method", "within_solve"),
     ]
+    values += [("solve", "sol", k, v) for k, v in (solve or {}).items()]
     for ts, (duration, weights) in timesets.items():
         values += [("timeset", ts, "timeline", "tl"),
                    ("timeset", ts, "timeset_duration", _m(duration, "time"))]
@@ -297,25 +299,39 @@ def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
     lower rows b2 3.75 − 0.55·1.5 ≥ 0, p2_low 2.75 − 0.5 ≥ 0.  Unique v_inter 3.0, 3.75, 1.75, 0.75 (high), 2.75
     (low); both leaves end above the start (rp_inter_period_end_match).  (Before the forward start bound, with C = 3
     the chain start was −0.75.)  H5: the domains carry no label (p2) row."""
+    steps = _h3(tmp_path_factory, capacity=4.2)
+    step = steps["sol"]
+    inter = _values(step, "v_state_inter")
+    assert inter == pytest.approx(_H3_INTER, abs=TOL)
+    _h3_rest(step)
+
+
+#: H3's chain levels where X = 0 holds and no slack is used.
+_H3_INTER = {("s", "p1", "t0001"): 3.0, ("s", "p1", "t0003"): 3.75, ("s", "p1", "t0005"): 1.75,
+             ("s", "p2_high", "t0007"): 0.75, ("s", "p2_low", "t0007"): 2.75}
+
+
+def _h3(tmp_path_factory, *, capacity: float, solve: dict | None = None) -> dict:
+    """The H3 model with storage capacity ``capacity``."""
     K, D = 4.0, 2.0
     trunk = _series(_steps(6), [1.5, 1.5, -1.0, -1.0, 0.0, 0.0], K, D)
-    steps = _tiny(
-        tmp_path_factory, n_steps=8,
+    return _tiny(
+        tmp_path_factory, n_steps=8, solve=solve,
         timesets={"ts1": ({"t0001": 2.0, "t0003": 2.0},
                           {"t0001": {"t0001": 1.0}, "t0003": {"t0001": 0.55, "t0003": 0.45},
                            "t0005": {"t0003": 1.0}}),
                   "ts2": ({"t0007": 2.0}, {"t0007": {"t0007": 1.0}})},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0007"), K=K, D=D,
-        s={"number_of_existing_storages": 4.2, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"},
+        s={"number_of_existing_storages": capacity, "storage_binding_method": FO_B,
+           "storage_start_end_method": "fix_nothing"},
         profile={"high": {"t0007": _series(["t0007", "t0008"], [-0.5, -0.5], K, D)},
                  "low": {"t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)},
                  "real": {"t0001": trunk, "t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)}},
         realized="real")
-    step = steps["sol"]
-    inter = _values(step, "v_state_inter")
-    assert inter == pytest.approx({("s", "p1", "t0001"): 3.0, ("s", "p1", "t0003"): 3.75,
-                                   ("s", "p1", "t0005"): 1.75, ("s", "p2_high", "t0007"): 0.75,
-                                   ("s", "p2_low", "t0007"): 2.75}, abs=TOL)
+
+
+def _h3_rest(step) -> None:
+    """The H3 assertions besides the chain levels: no slack, the rp domains, weights and row sets."""
     assert float(step.solution.obj) == pytest.approx(0.0, abs=TOL)
     fd = step.flex_data
     assert set(_values(step, "v_state_rp_start")) == {("s", "p1", "t0001"), ("s", "p1", "t0003"),
@@ -337,8 +353,40 @@ def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
     assert _rows(pb, "rp_inter_period_start_max_state") == ["rp_inter_period_start_max_state[s,p1,t0001]"]
     assert _rows(pb, "rp_inter_period_end_match") == [
         "rp_inter_period_end_match[s,p1,t0001,p2_high,t0007]", "rp_inter_period_end_match[s,p1,t0001,p2_low,t0007]"]
-    assert len(_rows(pb, "rp_inter_period_max_state")) == 5
+    assert len(_rows(pb, "rp_inter_period_max_state")) == len(_rows(pb, "rp_inter_period_min_state")) == \
+        5 * len({k for *_x, k in _values(step, "v_state_rp_max")})
     assert len(_rows(pb, "maxState_rp_start")) == 4
+
+
+def test_h3_whole_block_envelope_over_restricts_the_blend(tmp_path_factory):
+    """H3 at C = 3.75, where the real level of b2 peaks at exactly C at its end (X = 0): the whole-block envelope
+    asks X + 3.75 + 0.45 ≤ 3.75 (see H3), so the model spills.  The cheapest spill is q in block A (weight 1 in b1,
+    0.55 in b2): A's highest state stays its end, drift[A] = 3 − q, so v_inter[b1] = X + 3 − q and v_inter[b2] =
+    X + 3 − q + 0.55·(3 − q) − 0.45·2 = X + 3.75 − 1.55·q; the b2 row X + 3.75 − 1.55·q + 0.45 ≤ 3.75 ⇒ q =
+    0.45 / 1.55 with X = 0.  (A spill in B: at its first step it needs q = 1 at weight 0.45, at its second it
+    raises B's peak above its end by as much as it lowers the chain: no help; A's timestep weight 1.55·2/3 against
+    B's 1.45·2/3 makes A the cheaper.)  So v_inter b1 = 3 − 0.29032, b2 = 3.3, b3 = 1.3, p2_high 0.3, p2_low 2.3."""
+    q = 0.45 / 1.55
+    step = _h3(tmp_path_factory, capacity=3.75)["sol"]
+    inter = _values(step, "v_state_inter")
+    assert inter == pytest.approx({("s", "p1", "t0001"): 3.0 - q, ("s", "p1", "t0003"): 3.3,
+                                   ("s", "p1", "t0005"): 1.3, ("s", "p2_high", "t0007"): 0.3,
+                                   ("s", "p2_low", "t0007"): 2.3}, abs=TOL)
+    spill = {k: v for k, v in _values(step, "vq_state_down").items() if abs(v) > TOL}
+    assert {k[2] for k in spill} <= {"t0001", "t0002"} and {k[1] for k in spill} == {"p1"}
+    assert sum(spill.values()) == pytest.approx(q, abs=TOL)
+
+
+def test_h3_one_hour_windows_bound_the_blend_exactly(tmp_path_factory):
+    """H3 at C = 3.75 with representative_period_storage_window 1 h (each step its own window, the exact bound):
+    the b2 rows are X + 3.75 + 0.55·(−1.5) + 0.45·1 = X + 3.375 ≤ 3.75 (end of the first steps) and X + 3.75 ≤ 3.75
+    (the ends), so X = 0 and no spill: the chain levels of H3 at C = 4.2.  The branch periods' blocks get their
+    windows too (two per block, both rows per window)."""
+    steps = _h3(tmp_path_factory, capacity=3.75, solve={"representative_period_storage_window": 1.0})
+    step = steps["sol"]
+    assert _values(step, "v_state_inter") == pytest.approx(_H3_INTER, abs=TOL)
+    _h3_rest(step)
+    assert {k for *_x, k in _values(step, "v_state_rp_max")} == {"1", "2"}
 
 
 def test_h2b_within_solve_blended_every_branch_closes_on_the_trunk_start(tmp_path_factory):

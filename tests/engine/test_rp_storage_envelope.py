@@ -14,8 +14,10 @@ cumulative inflow runs 10, 0, −10, 0: a range of 20 MWh in a 10 MWh store, so 
 (over t0002-t0003) and, the cycle closing, 10 MWh go to the downward slack.  Before, block 2 started full from its
 own free start while the chain level was 0: no slack at all.
   1b: storage investment at 1 per MWh (slack 10000): the solve builds the missing 10 MWh, no slack (before: none).
-  1c: a ``round_trip`` storage (efficiency 1, flow 20 MW) on balance node ``e`` that carries the inflow: the rows act
-      on its state node; 10 MWh up and 10 MWh down slack on ``e``.
+  1c: a ``round_trip`` storage (efficiency 1, flow 20 MW), and a ``separate`` one (charge / discharge 20 MW), on
+      balance node ``e`` that carries the inflow: the rows act on its state node; 10 MWh up and 10 down slack on ``e``.
+  1d: 5 of the 10 MWh retired in the period: the capacity in service is 5, so 15 up and 15 down.
+  Also with ``bind_within_period_blended_weights`` (one period: the same cycle).
 
 Case 2 — a blend (the X/Y example).  72 h timeline: blocks X = t0001-t0024 and Y = t0025-t0048, one base period Z
 (t0049) = 0.5 X + 0.5 Y.  A 100 MWh storage, inflow −40 at X's hour 6 (t0006) and +40 at hour 7, −40 at Y's hour 18
@@ -40,6 +42,7 @@ from tests.db_utils import storage_rows
 REPO = Path(__file__).resolve().parents[2]
 SCHEMA_JSON = REPO / "flextool" / "schemas" / "spinedb_schema.json"
 WS_B, FO_B = "bind_within_solve_blended_weights", "bind_forward_only_blended_weights"
+WP_B = "bind_within_period_blended_weights"
 PENALTY = 10000.0
 TOL = 1e-6
 
@@ -53,10 +56,11 @@ def _steps(n: int) -> list[str]:
 
 
 def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dict[str, dict[str, float]],
-         inflow: dict[str, float], storage: dict, round_trip: bool = False, invest: bool = False,
+         inflow: dict[str, float], storage: dict, built_in: str | None = None, invest: bool = False,
          solve: dict | None = None, outputs: bool = False):
     """Build, solve and return the step.  ``inflow`` (MWh per 1 h step, 0 elsewhere) is on the storage node ``s``
-    (``node_is_the_storage``) or, with ``round_trip``, on balance node ``e`` whose built-in storage is ``S``.  With
+    (``node_is_the_storage``) or, with ``built_in`` (a storage_method), on balance node ``e`` whose built-in storage
+    is ``S``.  With
     ``outputs`` also writes the result tables and returns ``(step, parquet folder)``."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
@@ -67,7 +71,7 @@ def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dic
     initialize_database(str(SCHEMA_JSON), str(db_path))
     url = f"sqlite:///{db_path.resolve().as_posix()}"
     names = _steps(steps)
-    node = "e" if round_trip else "s"
+    node = "e" if built_in else "s"
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "ts"), ("node", node), ("solve", "sol")]
     values = [
         ("model", "flextool", "solves", api.Array(["sol"])),
@@ -89,11 +93,10 @@ def _run(tmp_path_factory, *, steps: int, blocks: dict[str, float], weights: dic
         values += [("solve", "sol", "invest_periods", api.Array(["p1"])),
                    ("solve", "sol", "realized_invest_periods", api.Array(["p1"]))]
     entity_alternatives = [("node", (node,), "tiny", True)]
-    if round_trip:
+    if built_in:
         entities += [("storage", "S"), ("storage__node", ("S", "e"))]
         values += [("node", "e", "node_type", "balance")]
-        values += [("storage", "S", k, v) for k, v in {"storage_method": "round_trip", "round_trip_efficiency": 1.0,
-                                                       **storage}.items()]
+        values += [("storage", "S", k, v) for k, v in {"storage_method": built_in, **storage}.items()]
         entity_alternatives.append(("storage", ("S",), "tiny", True))
     else:
         s_entities, s_values = storage_rows("s", unit_size_energy=1.0,
@@ -141,10 +144,12 @@ CASE1 = dict(steps=4, blocks={"t0001": 2.0, "t0003": 2.0},
              inflow={"t0001": 10.0, "t0002": -10.0, "t0003": -10.0, "t0004": 10.0})
 
 
-def test_consecutive_blocks_share_the_stored_energy(tmp_path_factory):
-    """10 MWh in store cannot serve the two discharges of 10 in consecutive blocks: 10 up, 10 down (before: 0)."""
+@pytest.mark.parametrize("method", [WS_B, WP_B])
+def test_consecutive_blocks_share_the_stored_energy(tmp_path_factory, method):
+    """10 MWh in store cannot serve the two discharges of 10 in consecutive blocks: 10 up, 10 down (before: 0).
+    One period, so bind_within_period_blended_weights closes the same cycle as bind_within_solve_blended_weights."""
     step = _run(tmp_path_factory, **CASE1,
-                storage={"number_of_existing_storages": 10.0, "storage_binding_method": WS_B})
+                storage={"number_of_existing_storages": 10.0, "storage_binding_method": method})
     assert _slack(step, "vq_state_up", "s") == pytest.approx(10.0, abs=TOL)
     assert _slack(step, "vq_state_down", "s") == pytest.approx(10.0, abs=TOL)
 
@@ -161,10 +166,33 @@ def test_consecutive_blocks_buy_the_missing_storage(tmp_path_factory):
     assert _slack(step, "vq_state_down", "s") == pytest.approx(0.0, abs=TOL)
 
 
+def test_consecutive_blocks_on_retired_capacity(tmp_path_factory):
+    """5 of the 10 MWh retired in p1 (retire_period, retire_min_period = retire_max_period = 5): the capacity in
+    service, 5 MWh, is what rp_block_max_state and rp_inter_period_max_state hold (their retired term).  The
+    discharges over t0002-t0003 take 20 with at most 5 in store: 15 up, and the cycle returns the 15 as down slack."""
+    step = _run(tmp_path_factory, **CASE1, invest=True,
+                storage={"number_of_existing_storages": 10.0, "storage_binding_method": WS_B,
+                         "invest_method": "retire_period", "retire_min_period": 5.0, "retire_max_period": 5.0})
+    assert sum(_values(step, "v_divest_n").values()) == pytest.approx(5.0, abs=TOL)
+    assert _slack(step, "vq_state_up", "s") == pytest.approx(15.0, abs=TOL)
+    assert _slack(step, "vq_state_down", "s") == pytest.approx(15.0, abs=TOL)
+
+
 def test_consecutive_blocks_bound_a_round_trip_storage(tmp_path_factory):
     """The same on a built-in round_trip storage (10 MWh, 20 MW, efficiency 1): the slack is on its node e."""
-    step = _run(tmp_path_factory, **CASE1, round_trip=True,
+    step = _run(tmp_path_factory, **CASE1, built_in="round_trip",
                 storage={"unit_size_energy": 10.0, "unit_size_flow": 20.0, "number_of_existing_storages": 1.0,
+                         "round_trip_efficiency": 1.0, "storage_binding_method": WS_B})
+    assert _slack(step, "vq_state_up", "e") == pytest.approx(10.0, abs=TOL)
+    assert _slack(step, "vq_state_down", "e") == pytest.approx(10.0, abs=TOL)
+
+
+def test_consecutive_blocks_bound_a_separate_storage(tmp_path_factory):
+    """The same on a built-in separate storage (10 MWh, charge and discharge 20 MW, efficiencies 1): the rows act on
+    its state node S|state; 10 MWh up and 10 down slack on e."""
+    step = _run(tmp_path_factory, **CASE1, built_in="separate",
+                storage={"unit_size_energy": 10.0, "unit_size_charge": 20.0, "unit_size_discharge": 20.0,
+                         "charge_efficiency": 1.0, "discharge_efficiency": 1.0, "number_of_existing_storages": 1.0,
                          "storage_binding_method": WS_B})
     assert _slack(step, "vq_state_up", "e") == pytest.approx(10.0, abs=TOL)
     assert _slack(step, "vq_state_down", "e") == pytest.approx(10.0, abs=TOL)
