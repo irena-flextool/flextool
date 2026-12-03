@@ -513,7 +513,7 @@ There are three methods associated with storage start and end values: `storage_b
 -Meaning:
 
   - The `storage_binding_method` is ignored (exeption *bind_forward_only*), if `storage_start_end_method` has the value *fix_start_end*: such a storage chains forward like *bind_forward_only* (a *_blended_weights* method like *bind_forward_only_blended_weights*), so that the start and the end can take different values. A *bind_intraperiod_blocks* storage keeps its timeset blocks, which then chain forward from period to period instead of looping within each period,
-  - The `storage_solve_horizon_method` *use_reference_value* is ignored, if other storage state methods are used. Only exeptions are *fix_start* or *bind_forward_only*
+  - The `storage_solve_horizon_method` *use_reference_value* is ignored, if other storage state methods are used. Only exeptions are *fix_start* or *bind_forward_only* (and *bind_forward_only_blended_weights*). Note W-0319 names each storage whose `storage_state_reference_value` has no effect and why: another `storage_solve_horizon_method`, `storage_start_end_method` *fix_end* or *fix_start_end*, or a `storage_binding_method` that ties the end to the start
 
 -Nested Parameters:
 

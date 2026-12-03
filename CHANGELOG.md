@@ -210,7 +210,10 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 - **Storage warnings and descriptions.** Warning W-0318 names a storage that has values in the scenario and whose
   node is active while the storage itself is not (it is left out of the model, as before). Note W-0319 names a
-  storage with `storage_state_reference_value` whose `storage_solve_horizon_method` does not use it. The database
+  storage whose `storage_state_reference_value` has no effect, and why: its `storage_solve_horizon_method` is not
+  *use_reference_value*, `storage_start_end_method` *fix_end* or *fix_start_end* fixes the end, or its
+  `storage_binding_method` ties the end to the start (*bind_within_solve*, *bind_within_period*, *bind_within_timeblock*,
+  the cyclic *_blended_weights* methods and *bind_intraperiod_blocks*). The database
   descriptions of `invest_cost_energy`, `lifetime_technical`, `payback_time`, `discount_rate`, `lifetime_method` and
   `invest_method` of a storage name the storage's invest costs and limits (they still named a unit's or a node's),
   and `charge_discharge_method` describes the limits of both built-in methods.

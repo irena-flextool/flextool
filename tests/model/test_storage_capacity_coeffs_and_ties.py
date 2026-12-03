@@ -236,18 +236,61 @@ def test_w0314_names_the_tie_method(method, params, how) -> None:
     assert got.names("W-0314", how=how) == ["S"]
 
 
-@pytest.mark.parametrize(("params", "noted"), [
-    (dict(storage_state_reference_value=0.5), True),
-    (dict(storage_state_reference_value=0.5, storage_solve_horizon_method="use_reference_price"), True),
-    (dict(storage_state_reference_value=0.5, storage_solve_horizon_method="use_reference_value"), False),
-    (dict(storage_solve_horizon_method="use_reference_value"), False),
+_HORIZON = "storage_solve_horizon_method {} is not use_reference_value"
+_FIXED_END = "storage_start_end_method {} fixes the end of the model"
+_TIED_END = "storage_binding_method {} ties the end to the start"
+_USE = dict(storage_state_reference_value=0.5, storage_solve_horizon_method="use_reference_value")
+
+
+@pytest.mark.parametrize(("params", "why"), [
+    (dict(storage_state_reference_value=0.5), _HORIZON.format("free")),
+    (dict(storage_state_reference_value=0.5, storage_solve_horizon_method="use_reference_price"),
+     _HORIZON.format("use_reference_price")),
+    (dict(storage_state_reference_value=0.5, storage_start_end_method="fix_end"), _HORIZON.format("free")),
+    (_USE, None),
+    (dict(storage_solve_horizon_method="use_reference_value"), None),
+    (dict(storage_solve_horizon_method="use_reference_value", storage_start_end_method="fix_end"), None),
+    (dict(_USE, storage_start_end_method="fix_end"), _FIXED_END.format("fix_end")),
+    (dict(_USE, storage_start_end_method="fix_start_end"), _FIXED_END.format("fix_start_end")),
+    (dict(_USE, storage_start_end_method="fix_start"), None),
+    (dict(_USE, storage_start_end_method="fix_nothing"), None),
+    *[(dict(_USE, storage_binding_method=m), _TIED_END.format(m))
+      for m in ("bind_within_solve", "bind_within_period", "bind_within_timeblock",
+                "bind_within_solve_blended_weights", "bind_within_period_blended_weights")],
+    (dict(_USE, storage_binding_method="bind_intraperiod_blocks"),
+     _TIED_END.format("bind_intraperiod_blocks") + " (except where a rolling_window solve holds the last period in "
+     "part)"),
+    (dict(_USE, storage_binding_method="bind_forward_only"), None),
+    (dict(_USE, storage_binding_method="bind_forward_only_blended_weights"), None),
+    (dict(_USE, storage_start_end_method="fix_end", storage_binding_method="bind_within_period"),
+     _FIXED_END.format("fix_end")),
 ])
-def test_w0319_reference_value_without_its_method(params, noted) -> None:
+def test_w0319_names_why_the_reference_value_has_no_effect(params, why) -> None:
+    """W-0319 names the storage whose storage_state_reference_value the engine does not use, and why: the horizon
+    method is not use_reference_value, or the end is fixed (fix_end, fix_start_end) or tied to the start (the cyclic
+    binding methods), which drop the reference end pin."""
     from tests._support.coded_warnings import capture_coded
 
     with capture_coded() as got:
         _view("node_is_the_storage", warn=True, **params)
-    assert got.names("W-0319") == (["S"] if noted else [])
+    assert got.names("W-0319") == ([] if why is None else ["S"])
+    if why is not None:
+        assert got.names("W-0319", method=why.split()[1]) == ["S"]
+        assert got.detail("W-0319", "S") == why
+
+
+def test_w0319_takes_the_methods_from_the_defaults() -> None:
+    """A storage class default binding method that is cyclic drops the reference of a storage without its own."""
+    from flextool.engine.input._storage_view import build_storage_view
+    from tests._support.coded_warnings import capture_coded
+
+    values = {"unit_size_energy": {"S": 100.0}, **{k: {"S": v} for k, v in _USE.items()}}
+    with capture_coded() as got:
+        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "node_is_the_storage"},
+                           node_types={"elec": "balance"}, unit_sizes=values["unit_size_energy"], values=values,
+                           defaults={"storage_binding_method": "bind_within_timeblock"}, warn=True)
+    assert got.names("W-0319", method="bind_within_timeblock") == ["S"]
+    assert got.detail("W-0319", "S") == _TIED_END.format("bind_within_timeblock")
 
 
 def test_w0318_storage_off_on_an_active_node(tmp_path_factory) -> None:

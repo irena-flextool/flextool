@@ -432,13 +432,20 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "`node_type` storage; a scenario that switches on the node in another alternative leaves the storage off.\n\n"
        "**How to fix:** make the storage active in an alternative of the scenario (entity alternative), or switch "
        "off its node too if the storage should not be there."),
-    _w("W-0319", "storage_state_reference_value not used by storage_solve_horizon_method",
+    _w("W-0319", "storage_state_reference_value unused with {method}",
        "Storage reference value not used", _NODES,
-       "The storage has `storage_state_reference_value`, but its `storage_solve_horizon_method` is not "
-       "*use_reference_value* (the debug log names the method), so the value is not used: the end state of each "
-       "solve follows the method that is set.\n\n"
-       "**How to fix:** set `storage_solve_horizon_method` to *use_reference_value* if the end state should be the "
-       "reference value; otherwise nothing (or remove the value).",
+       "The storage has `storage_state_reference_value`, but the engine does not use it because of the method the "
+       "note names (the debug log gives the reason per storage): its `storage_solve_horizon_method` is not *use_reference_value*; or `storage_start_end_method` "
+       "*fix_end* or *fix_start_end* fixes the end of the model (the `storage_state_end` share applies); or "
+       "`storage_binding_method` ties the end of each solve to its start (*bind_within_solve*, *bind_within_period*, "
+       "*bind_within_timeblock*, *bind_within_solve_blended_weights*, *bind_within_period_blended_weights*, and "
+       "*bind_intraperiod_blocks* except where a rolling_window solve holds the last period of the roll in part, "
+       "where its blocks chain forward and the reference applies). The end state of each solve follows the method "
+       "that is set.\n\n"
+       "**How to fix:** if the end state of each solve should be the reference value, set "
+       "`storage_solve_horizon_method` to *use_reference_value* with `storage_start_end_method` *fix_nothing* or "
+       "*fix_start* and a forward `storage_binding_method` (*bind_forward_only*, "
+       "*bind_forward_only_blended_weights*); otherwise nothing (or remove the value).",
        severity=NOTE),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------

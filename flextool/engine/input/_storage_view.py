@@ -78,7 +78,7 @@ in-memory test reader (``InMemoryReader``) is below the view: unit tests write t
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -729,7 +729,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     built-in storage invests), warning W-0315 (a cost on a direction the storage does not have), note W-0316 (a
     combined_limit left out), warning W-0317 (a built-in storage in another unit than its node's without a
     ``unit_conversion``, or with a ``unit_conversion`` other than 1 but no ``unit_of_measure``) and note W-0319 (a
-    ``storage_state_reference_value`` that ``storage_solve_horizon_method`` does not use)."""
+    ``storage_state_reference_value`` the engine does not use: another ``storage_solve_horizon_method``, or an end fixed
+    by ``storage_start_end_method`` or tied to the start by ``storage_binding_method``)."""
     from flextool import units_of_measure as uom
     from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -761,7 +762,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
         linked.setdefault(storage, []).append(node)
     unlinked: list[str] = []
     unconverted: dict[str, str] = {}
-    reference_unused: dict[str, str] = {}
+    reference_unused: dict[str, tuple[str, str]] = {}
     node_units = node_units or {}
     node_of: dict[str, str] = {}
     built_in: dict[str, BuiltInStorage] = {}
@@ -784,9 +785,10 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                                                           "unit_size_discharge")):
             continue
         given = {name: by[storage] for name, by in values.items() if storage in by}
-        horizon = given.get("storage_solve_horizon_method", defaults.get("storage_solve_horizon_method"))
-        if given.get("storage_state_reference_value") is not None and horizon != "use_reference_value":
-            reference_unused[storage] = str(horizon or "free")
+        if given.get("storage_state_reference_value") is not None:
+            why = _reference_unused_why(lambda n: given.get(n, defaults.get(n)))
+            if why is not None:
+                reference_unused[storage] = why
         method = methods.get(storage, NODE_IS_THE_STORAGE)
         own_unit = given.get("unit_of_measure")
         node_unit = uom.normalise(node_units.get(node))
@@ -876,10 +878,38 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                 run_warnings.note("W-0316", [storage])
         for storage, detail in unconverted.items():
             run_warnings.warn("W-0317", storage, details={storage: detail})
-        if reference_unused:
-            run_warnings.note("W-0319", sorted(reference_unused), details=reference_unused)
+        for method in sorted({method for method, _why in reference_unused.values()}):
+            group = {s: why for s, (m, why) in reference_unused.items() if m == method}
+            run_warnings.note("W-0319", sorted(group), method=method, details=group)
     return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())),
                        profile_links=links, reserve_links=reserves)
+
+
+#: ``storage_start_end_method`` values that fix the end of the model, and ``storage_binding_method`` values that tie
+#: the end to the start: the engine drops the use_reference_value end pin of such a storage
+#: (``preprocess.params._derived._storage.storage_use_reference_value_from_source``; in a solve with representative
+#: periods only the forward chain takes it, ``model.core._rp_storage``).
+_END_FIXED = ("fix_end", "fix_start_end")
+_END_TIED = ("bind_within_solve", "bind_within_period", "bind_within_timeblock", "bind_within_solve_blended_weights",
+             "bind_within_period_blended_weights", "bind_intraperiod_blocks")
+
+
+def _reference_unused_why(value: Callable[[str], Any]) -> tuple[str, str] | None:
+    """``(method, why)``: the method that makes the engine not use the ``storage_state_reference_value`` of a storage
+    whose parameter values (its own, else the class default) *value* gives, and why, for note W-0319; ``None`` when it
+    uses it."""
+    horizon = value("storage_solve_horizon_method") or "free"
+    if horizon != "use_reference_value":
+        return horizon, f"storage_solve_horizon_method {horizon} is not use_reference_value"
+    start_end = value("storage_start_end_method")
+    if start_end in _END_FIXED:
+        return start_end, f"storage_start_end_method {start_end} fixes the end of the model"
+    binding = value("storage_binding_method")
+    if binding in _END_TIED:
+        return binding, f"storage_binding_method {binding} ties the end to the start" + (
+            " (except where a rolling_window solve holds the last period in part)"
+            if binding == "bind_intraperiod_blocks" else "")
+    return None
 
 
 def _reserve_links(reserve_links: Iterable[tuple[str, str, str, str]], node_of: Mapping[str, str],
