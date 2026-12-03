@@ -34,9 +34,21 @@ def tag_problems(changelog_text: str, tag: str) -> list[str]:
     return problems
 
 
+def _build_tag() -> str:
+    """The tag in the source (the suite runs in-process with it emptied, ``tests/conftest.py``)."""
+    spec = importlib.util.spec_from_file_location("_project_paths_as_built", project_paths.__file__)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.TEST_BUILD_TAG
+
+
 def test_release_has_no_test_build_tag() -> None:
-    problems = tag_problems(CHANGELOG.read_text(encoding="utf-8"), project_paths.TEST_BUILD_TAG)
+    problems = tag_problems(CHANGELOG.read_text(encoding="utf-8"), _build_tag())
     assert not problems, "; ".join(problems)
+
+
+def test_tag_has_the_test_copy_form() -> None:
+    assert tag_problems("", _build_tag()) == []
 
 
 def test_guard_catches_a_tagged_release() -> None:

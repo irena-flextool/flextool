@@ -1078,6 +1078,23 @@ def _user_folders_stay_redirected() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _normal_build_by_default() -> Iterator[None]:
+    """Each test runs in-process as a normal build: ``project_paths.TEST_BUILD_TAG`` empty and the test-build switch
+    (``project_paths.ENV_VAR``) unset, on every branch; a test of the test-build mode sets the tag and the switch
+    itself.  A command the test runs in-process (``flextool-assistant``'s ``main``) may switch the mode on for its
+    own process, which here is the test process: both are put back after the test, so the later tests never see the
+    test build's names.  Processes a test starts read the build's own tag from the source."""
+    from flextool import project_paths
+
+    build_tag = project_paths.TEST_BUILD_TAG
+    project_paths.TEST_BUILD_TAG = ""
+    os.environ.pop(project_paths.ENV_VAR, None)
+    yield
+    project_paths.TEST_BUILD_TAG = build_tag
+    os.environ.pop(project_paths.ENV_VAR, None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_global_axis_enums() -> None:
     """Reset the cascade-wide axis_enums ContextVar before every test.
 

@@ -278,7 +278,12 @@ def test_gui_run_writes_this_builds_result_folders(tmp_path, test_db_url, test_s
     and mtime either way."""
     from flextool._child_python import child_env
 
-    tag = project_paths.TEST_BUILD_TAG
+    # The tag the run process reads: the build's own (the suite runs in-process as a normal build, conftest.py).
+    tag = subprocess.run(
+        [sys.executable, "-c", "from flextool.project_paths import TEST_BUILD_TAG; print(TEST_BUILD_TAG)"],
+        capture_output=True, text=True, encoding="utf-8", cwd=tmp_path, env=child_env(), check=True,
+    ).stdout.strip()
+    monkeypatch.setattr(project_paths, "TEST_BUILD_TAG", tag)
     monkeypatch.setenv(project_paths.ENV_VAR, "1")
     project = tmp_path / "P"
     (project / "input_sources").mkdir(parents=True)
