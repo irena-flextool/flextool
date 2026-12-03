@@ -9,10 +9,11 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 ### Behaviour changes — read before upgrading
 
-- **Test branch only (removed before the release):** the FlexTool window works on a copy
-  `<name>.v85test.sqlite` (`.xlsx`) of each input source, made once next to it, keeps its settings in
-  `settings.v85test.yaml` and writes results to `output_*.v85test/` folders and `results.v85test.sqlite`, so a
-  tester's FlexTool 4.7 files are never changed. Delete a copy to copy the original again.
+- **Test version only (removed before the release):** the test version's FlexTool window, the runs it starts and
+  `flextool-assistant` work on a copy `<name>.v85test.sqlite` (`.xlsx`) of each input source, made once next to it,
+  keep the project settings in `settings.v85test.yaml` and write results to `output_*.v85test/` folders and
+  `results.v85test.sqlite`, so a tester's FlexTool 4.7 files are never changed. Delete a copy to copy the original
+  again. Command-line runs use the files you name.
 - **Storages are a class of their own.** A storage is now a `storage` entity linked to its balance node by
   `storage__node`; its parameters (`availability`, `self_discharge_loss`, the `storage_*` state settings, the
   investment, retirement, lifetime and cumulative capacity parameters, the `constraint_*_coeff` maps) are on the
@@ -228,8 +229,9 @@ reference page has a section "What changed for my storages in 4.8.0".
   only its run failed. The database is left as it is and the other sources load as before.
 - **Copies made by a FlexTool test version are not listed as input sources.** A test version of FlexTool works on
   copies of the input sources named with a test mark (`<name>.v85test.sqlite`, `<name>.v85test.xlsx`; any
-  `.v<number>test.` mark); the FlexTool window leaves those files out of a project's input sources, so a test copy
-  is never upgraded, edited or run by mistake. Delete them when the test is over.
+  `.v<number>test.` mark); the FlexTool window leaves those files out of a project's input sources and project
+  packages leave them out, so a test copy is never upgraded, edited, run or shared by mistake. Delete them when the
+  test is over. The Add dialog refuses a file whose name has such a mark and says why.
 
 ### Fixes
 
