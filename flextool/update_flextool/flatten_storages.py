@@ -20,7 +20,8 @@ One failing scenario keeps the storage as it is, and the report names it.  The r
 ``docs/reference/storages.md`` ("Converting existing storages").  One exception is reported, not refused: a balance
 slack of X that the built-in storage lacks (the slack it has follows the sign of its inflow).
 
-:func:`flatten_database` works on a copy: the database it is given is never changed.
+:func:`flatten_database` works on a copy: the database it is given is never changed.  :func:`flatten_in_place`
+(the FlexTool window) converts a copy beside the database and then puts it in the database's place in one rename.
 """
 from __future__ import annotations
 
@@ -1245,32 +1246,16 @@ class NewerDatabaseError(RuntimeError):
     pass
 
 
-def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, storages: list[str] | None = None,
-                     conversions: dict[str, float] | None = None, renames: dict[str, str] | None = None,
-                     dry_run: bool = False) -> FlattenResult:
-    """Convert the storages of the database file *source* into a copy at *output* (written only when a storage
-    converts and not *dry_run*); *renames* ``{storage: new name}`` (``--rename``; an invalid one raises
-    :class:`ValueError` before anything is written, with no report).  An older database is migrated in the copy; a newer one raises
-    :class:`NewerDatabaseError`; an existing *output* raises :class:`FileExistsError`.  The reports are written
-    beside *output* in every case."""
+def _convert_copy(source: Path, folder: Path, version: int, *, storages, conversions, renames,
+                  dry_run: bool) -> tuple[FlattenResult, Path | None]:
+    """Plan (and unless *dry_run* apply) the conversions of *source* (data version *version*) on a copy in
+    *folder*: an older database is migrated in the copy first.  Returns the result and the converted copy (``None``
+    when nothing was written; the copy is then removed).  The caller moves the copy into place."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.frozen import read_db_version_ro
 
-    source, output = Path(source).resolve(), Path(output).resolve()
-    if output == source:
-        raise ValueError("the output must be another file than the input")
-    if output.exists():
-        raise FileExistsError(f"{output} exists; the tool never overwrites a file")
-    version = read_db_version_ro(source)
-    if version is None:
-        raise ValueError(f"{source} is not a FlexTool database")
-    if version > FLEXTOOL_DB_VERSION:
-        raise NewerDatabaseError(f"{source} has data version {version}, made by a newer FlexTool (this one reads up "
-                                 f"to {FLEXTOOL_DB_VERSION})")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(suffix=".sqlite", dir=output.parent)
+    fd, tmp_name = tempfile.mkstemp(suffix=".sqlite", dir=folder)
     os.close(fd)
     tmp = Path(tmp_name)
     try:
@@ -1279,17 +1264,100 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
             migrate_database(f"sqlite:///{tmp.as_posix()}", backup=False, keep_copy=False)
         with open_database_mapping(f"sqlite:///{tmp.as_posix()}") as db:
             result = plan_flattening(db, storages=storages, conversions=conversions, renames=renames)
-            result.source, result.output, result.version = str(source), str(output), version
+            result.version = version
             if result.converted and not dry_run:
                 apply_flattening(db, result)
                 db.commit_session("flextool-flatten-storages: " + ", ".join(result.converted))
                 result.written = True
-        if result.written:
-            os.replace(tmp, output)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    if not result.written:
+        tmp.unlink(missing_ok=True)
+        return result, None
+    return result, tmp
+
+
+def _check_version(source: Path) -> int:
+    """The data version of *source*; raises for a file that is not a FlexTool database or is newer than this one."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.frozen import read_db_version_ro
+
+    version = read_db_version_ro(source)
+    if version is None:
+        raise ValueError(f"{source} is not a FlexTool database")
+    if version > FLEXTOOL_DB_VERSION:
+        raise NewerDatabaseError(f"{source} has data version {version}, made by a newer FlexTool (this one reads up "
+                                 f"to {FLEXTOOL_DB_VERSION})")
+    return version
+
+
+def _write_reports(result: FlattenResult, output: Path) -> None:
     text, js = report_paths(output)
     text.write_text(result.report_text(), encoding="utf-8")
     js.write_text(json.dumps(result.report_json(), indent=1), encoding="utf-8")
+
+
+def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, storages: list[str] | None = None,
+                     conversions: dict[str, float] | None = None, renames: dict[str, str] | None = None,
+                     dry_run: bool = False) -> FlattenResult:
+    """Convert the storages of the database file *source* into a copy at *output* (written only when a storage
+    converts and not *dry_run*); *renames* ``{storage: new name}`` (``--rename``; an invalid one raises
+    :class:`ValueError` before anything is written, with no report).  An older database is migrated in the copy; a newer one raises
+    :class:`NewerDatabaseError`; an existing *output* raises :class:`FileExistsError`.  The reports are written
+    beside *output* in every case."""
+    source, output = Path(source).resolve(), Path(output).resolve()
+    if output == source:
+        raise ValueError("the output must be another file than the input")
+    if output.exists():
+        raise FileExistsError(f"{output} exists; the tool never overwrites a file")
+    version = _check_version(source)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    result, converted = _convert_copy(source, output.parent, version, storages=storages, conversions=conversions,
+                                      renames=renames, dry_run=dry_run)
+    result.source, result.output = str(source), str(output)
+    if converted is not None:
+        try:
+            os.replace(converted, output)
+        finally:
+            converted.unlink(missing_ok=True)
+    _write_reports(result, output)
     return result
+
+
+def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False) -> FlattenResult:
+    """Convert the storages of the current database *path* in place (the FlexTool window: a test copy, or a database
+    the user agreed to convert), by the rules of :func:`flatten_database`.  The conversion is made on a copy beside
+    it, which then replaces *path* in one rename (``os.replace``), all under the database's migration lock, so
+    *path* is either as it was or fully converted.  The reports are written beside *path* (not for *dry_run*, which
+    only plans, on a copy, what a conversion would do).  A database older or newer than this FlexTool raises
+    :class:`ValueError` / :class:`NewerDatabaseError` (the window upgrades it first)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.migrate_before_run import migration_lock
+
+    path = Path(path).resolve()
+    with migration_lock(path):
+        version = _check_version(path)
+        if version < FLEXTOOL_DB_VERSION:
+            raise ValueError(f"{path} has data version {version}: upgrade it before converting its storages")
+        result, converted = _convert_copy(path, path.parent, version, storages=None, conversions=None,
+                                          renames=None, dry_run=dry_run)
+        result.source = result.output = str(path)
+        if converted is not None:
+            try:
+                os.replace(converted, path)
+            finally:
+                converted.unlink(missing_ok=True)
+    if not dry_run:
+        _write_reports(result, path)
+    return result
+
+
+def summary_lines(result: FlattenResult) -> list[str]:
+    """The report in short, for a log: the converted storages with their method and node, and each storage not
+    converted with its reasons."""
+    lines = [f"converted: storage {c.new_name or name} ({c.method}) on node {c.node}, from node {c.old_node}"
+             for name, c in result.converted.items()]
+    for name, reasons in result.refused.items():
+        lines.append(f"not converted: storage {name}: " + "; ".join(reasons))
+    return lines or ["no node_is_the_storage storage in the database"]
