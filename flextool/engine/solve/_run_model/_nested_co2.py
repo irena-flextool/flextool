@@ -79,8 +79,8 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
     if not groups:
         _put(provider, [])
         return
-    roll_periods = _real_periods(active_time_lists.get(solve), period_branch)
-    solve_periods = _real_periods(complete_active_time_list, period_branch) or roll_periods
+    solve_periods = (_real_periods(complete_active_time_list, period_branch)
+                     or _real_periods(active_time_lists.get(solve), period_branch))
     plan = getattr(parent_handoff, "co2_plan", None) if parent_handoff is not None else None
     allowance = getattr(parent_handoff, "co2_plan_allowance", None) if parent_handoff is not None else None
     handed = (state.solve.plan_periods_handed(parent_complete, complete_solve_name)
@@ -125,7 +125,10 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
     upper = _upper_steps(parent, active_time_lists, time_index)
     _check_span(state=state, solve_periods=[d for d in solve_periods if d in in_plan],
                 complete_solve_name=complete_solve_name, parent_complete=parent_complete, upper=upper,
-                complete_active_time_list=complete_active_time_list, time_index=time_index, warned=warned)
+                complete_active_time_list=complete_active_time_list, time_index=time_index, warned=warned,
+                stochastic=bool((state.solve.stochastic_branches or {}).get(parent_complete)))
+    # The plan this sub-solve follows, in its provider (the CSV dump writes it as solve_data/co2_plan.csv).
+    provider.put("solve_data/co2_plan", plan)
     if ("co2_follows", complete_solve_name) not in warned:
         warned.add(("co2_follows", complete_solve_name))
         state.logger.info(f"CO2 limits of {', '.join(following)} in solve '{complete_solve_name}' follow the plan "
@@ -144,26 +147,34 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             if w is not None:
                 weight[(str(g), str(d))] = (float(w), float(y if y is not None else 1.0))
 
-    # The horizon end of the roll in each of its periods, and the hours reached of each plan period.
+    # The horizon end of the roll in each of its periods, a forecast branch period too (its own last step: the
+    # forecast's horizon end), and the latest of them per real period (α(d)).
+    anchor = {str(b): str(p) for p, b in period_branch or () if b != p}
     ends: dict[str, tuple] = {}
-    for d in roll_periods:
-        steps = active_time_lists[solve][d]
-        span = time_index.span(d, str(steps[-1].timestep), steps[-1].duration)
+    for d, steps in (active_time_lists.get(solve) or {}).items():
+        if not steps:
+            continue
+        span = time_index.span(str(d), str(steps[-1].timestep), steps[-1].duration)
         if span is not None:
-            ends[d] = (span[0], span[3])
+            ends[str(d)] = (span[0], span[3])
+    latest: dict[str, tuple] = {}
+    for d, at in ends.items():
+        a = anchor.get(d, d)
+        latest[a] = max(latest.get(a, at), at)
     first_rank = min((at[0] for at in ends.values()), default=None)
     rank_of = {u[4]: u[0] for u in upper}
     hours_cache: dict[str, tuple] = {}
 
-    def reached(g: str, d: str) -> tuple[float, float]:
-        """``(Pl[g,d](h_d), f[d](h_d))`` for a period of U (module docstring)."""
+    def reached(g: str, d: str, at: "tuple | None") -> tuple[float, float]:
+        """``(Pl[g,d](h), f[d](h))`` for a period d of U and the horizon end ``at`` of the roll in it (None: the roll
+        has no step of d; module docstring)."""
         values = planned[g][d]
-        if d in ends:
+        if at is not None:
             if d not in hours_cache:
                 hours_cache[d] = _hours_points(upper, d, time_index)
             hpoints, total = hours_cache[d]
-            level = _plan_level(_points(upper, d, values), ends[d], time_index)
-            hours = _plan_level(hpoints, ends[d], time_index)
+            level = _plan_level(_points(upper, d, values), at, time_index)
+            hours = _plan_level(hpoints, at, time_index)
             return (level or 0.0), ((hours or 0.0) / total if total > 0 else 1.0)
         if first_rank is not None and d in rank_of and rank_of[d] < first_rank:
             last = [u for u in upper if u[4] == d][-1][5]
@@ -172,10 +183,11 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
 
     rows: list[tuple] = []
     for g in sorted(period_groups):
-        for d in roll_periods:
-            if has_plan(g, d) and d in ends:
-                level, share = reached(g, d)
-                rows.append((g, d, level + unused_per.get((g, d), 0.0) * share))
+        for d, at in ends.items():
+            a = anchor.get(d, d)
+            if has_plan(g, a):
+                level, share = reached(g, a, at)
+                rows.append((g, d, level + unused_per.get((g, a), 0.0) * share))
     for g in sorted(total_groups):
         if g in missing or g not in unused_tot:
             continue
@@ -185,7 +197,7 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
             if (g, d) not in weight:
                 continue
             w, y = weight[(g, d)]
-            level, share = reached(g, d)
+            level, share = reached(g, d, latest.get(d))
             total += w * level
             years_reached += y * share
             years_all += y
@@ -194,7 +206,8 @@ def co2_plan_quota(*, state, solve: str, complete_solve_name: str, parent: "str 
 
 
 def _check_span(*, state, solve_periods: list, complete_solve_name: str, parent_complete: "str | None",
-                upper: list, complete_active_time_list: dict, time_index, warned: set) -> None:
+                upper: list, complete_active_time_list: dict, time_index, warned: set,
+                stochastic: bool = False) -> None:
     """Raise once per solve when U's steps of a planned period do not span the same hours of the same base timeline
     as the solve's complete steps of it: the plan cannot be placed on the solve's time (another timeline), or the
     solve holds only part of the period (a chain of solves that splits it)."""
@@ -215,22 +228,45 @@ def _check_span(*, state, solve_periods: list, complete_solve_name: str, parent_
             f"Solve '{parent_complete}' hands its CO2 plan for {', '.join(bad)} to solve '{complete_solve_name}' "
             "(co2_max_nested_method cap_from_upper_level), but the two solves do not cover the same hours of "
             f"{'that period' if len(bad) == 1 else 'those periods'} on the same timeline. Give both solves the same "
-            "timeline and the whole period, or set co2_max_nested_method to evenly_over_time.")
+            "timeline and the whole period, or set co2_max_nested_method to evenly_over_time."
+            + (f" A stochastic solve plans the realised branch only: give the period a branch realized: yes in the "
+               f"stochastic_branches of '{parent_complete}'." if stochastic else ""))
 
 
-def check_co2_plan_sources(solve_cfg, provider, rp_weights) -> None:
+def _period_capped(source, groups: set, periods: list) -> set:
+    """The ``groups`` with a finite ``co2_max_period`` in some of ``periods`` (a constant, or a period map's value;
+    ``inf`` is no limit)."""
+    if not groups or source is None:
+        return set()
+    from flextool.engine.input._param_shapes import resolve_param_shape
+
+    resolved = resolve_param_shape(source, "group", "co2_max_period")
+    frame = resolved.frame if resolved is not None else None
+    if frame is None or frame.height == 0:
+        return set()
+    name = resolved.entity_dim_columns[0]
+    value = pl.col("value").cast(pl.Float64, strict=False)
+    rows = frame.filter(pl.col(name).cast(pl.Utf8).is_in(sorted(groups)) & value.is_finite())
+    if resolved.period_index_column is not None:
+        rows = rows.filter(pl.col(resolved.period_index_column).cast(pl.Utf8).is_in(periods))
+    return set(rows[name].cast(pl.Utf8).to_list())
+
+
+def check_co2_plan_sources(solve_cfg, provider, rp_weights, source=None) -> None:
     """Raise :class:`FlexToolConfigError` before anything solves when a solve that contains other solves lists
-    periods in its ``plans_to_lower_solve_periods`` while some group has ``co2_max_nested_method``
-    *cap_from_upper_level* and a CO2 limit, and the solve cannot plan CO2 for a roll: it uses representative periods
-    (its emissions are per representative block, not per hour of the period) or it is a rolling solve (no single plan
-    of the whole period)."""
+    periods in its ``plans_to_lower_solve_periods`` while a group capped in one of them (a finite ``co2_max_period``
+    there, or a ``co2_max_total``) has ``co2_max_nested_method`` *cap_from_upper_level*, and the solve cannot plan
+    CO2 for a roll: it uses representative periods (its emissions are per representative block, not per hour of the
+    period) or it is a rolling solve (no single plan of the whole period).  ``source``: the run's input reader."""
     period_groups, total_groups = capped_plan_groups(provider)
-    groups = sorted(period_groups | total_groups)
-    if not groups:
+    if not period_groups and not total_groups:
         return
     for upper, rows in (solve_cfg.plans_to_lower_solve_periods or {}).items():
         periods = sorted({str(p) for _k, p in rows or ()})
         if not periods or not solve_cfg.contains_solves.get(upper):
+            continue
+        groups = sorted(total_groups | _period_capped(source, period_groups, periods))
+        if not groups:
             continue
         timesets = [ts for _p, ts in solve_cfg.timesets_used_by_solves.get(upper, ()) or ()]
         if any(ts in rp_weights for ts in timesets):

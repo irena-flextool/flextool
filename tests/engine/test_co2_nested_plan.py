@@ -191,6 +191,15 @@ def _quota(roll, total: bool = False) -> dict:
     return {tuple(r[:-1]): r[-1] for r in frame.select(*keys, "value").iter_rows()}
 
 
+def _period_rhs(roll) -> float:
+    """The right-hand side of the roll's co2_max_period row of (cg, p1), from the roll's own data."""
+    from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
+
+    frame = _co2_period_cap_with_carry(roll.flex_data).frame
+    frame = frame.with_columns(pl.col("g").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
+    return float(frame.filter((pl.col("g") == "cg") & (pl.col("d") == "p1"))["value"][0])
+
+
 def test_period_cap_follows_the_plan(tmp_path_factory, coded_log):
     """A1."""
     steps = _run(tmp_path_factory)
@@ -208,7 +217,8 @@ def test_unused_allowance_spread_by_hours(tmp_path_factory):
     realised = rolls[1].flex_data.p_co2_cum_realized_tonnes.frame
     r0 = float(realised.filter(pl.col("g").cast(pl.Utf8) == "cg")["value"][0])
     assert r0 == pytest.approx(168.0, abs=TOL)
-    assert (349.5 - r0) / SHARE == pytest.approx(16561.875, abs=1e-3)
+    assert _period_rhs(rolls[0]) == pytest.approx(19846.875, abs=1e-3)
+    assert _period_rhs(rolls[1]) == pytest.approx(16561.875, abs=1e-3)
     assert _gas(steps) == pytest.approx(336.0, abs=TOL)
 
 
@@ -256,6 +266,13 @@ def test_representative_period_upper_refused(tmp_path_factory):
         _run(tmp_path_factory, shape="rp_direct", rp_plans=True)
 
 
+def test_representative_period_upper_without_a_cap_in_its_periods(tmp_path_factory):
+    """A5 (a) with co2_max_period inf (no limit in p1): no group is capped in the listed period, so the
+    representative-period ``inv`` may list it (e.g. for its storage plans); nothing limits the gas: 336 t."""
+    assert _gas(_run(tmp_path_factory, shape="rp_direct", rp_plans=True,
+                     cap_period=float("inf"))) == pytest.approx(336.0, abs=TOL)
+
+
 @pytest.mark.parametrize("kwargs", [dict(shape="rp_direct"), dict(plans=False), dict(shape="alone")],
                          ids=["rp_without_plans", "upper_lists_nothing", "top_level"])
 def test_no_plan_falls_back_with_a_warning(tmp_path_factory, coded_log, kwargs):
@@ -263,7 +280,8 @@ def test_no_plan_falls_back_with_a_warning(tmp_path_factory, coded_log, kwargs):
     steps = _run(tmp_path_factory, **kwargs)
     assert _gas(steps) == pytest.approx(135.0, abs=TOL)
     log = coded_log()
-    assert "W-0650" in log and "cg" in log
+    assert log.count("[W-0650]") == 1
+    assert "'disp'" in log and "W-0650 cg: no CO2 plan for period(s) p1" in log
 
 
 def test_evenly_over_time_unchanged(tmp_path_factory, coded_log):

@@ -476,7 +476,8 @@ def native_run_model(state, solver) -> int:
     # A total CO2 limit needs every solve that has it to see all the model's periods (D54): an error before anything
     # solves.
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
-    check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights)
+    check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
+                           getattr(state, "input_source", None))
     # A solve instance whose total-capped groups all follow the plan of the solve that contains it, and which gets
     # that plan for every period it sees, is exempt: that solve still sees every period.
     _co2_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, _rdp_map)
