@@ -25,18 +25,20 @@
   `plans_to_lower_solve_periods`, a solve whose `contains_solves` lists more than one solve now hands its
   `storage_nested_method` levels to every one of them; before, it handed them to none (only a solve that contained a
   single solve handed them on). Results change for such databases.
-
-### New features
-
 - **Long-term storage levels from a representative-period investment solve.** An investment solve on representative
   periods with `plans_to_lower_solve_periods` now hands each storage with a `*_blended_weights`
   `storage_binding_method` and `storage_nested_method` *fix_quantity* a chronological level plan for each period:
   the level its chain of base periods starts the period from and the rebuilt level at every hour. The rolling
-  dispatch it contains ends each horizon at the planned level of that hour, and the roll that begins a period starts
-  from the plan's start of the period, so no storage solve is needed between them. A planned level above the
-  dispatch's capacity is clipped (warning W-0645); a stochastic investment solve hands its `realized: yes` branch
-  (without one: a configuration error). Before, the states of the representative periods were matched to the
-  dispatch by compressed time, which gave wrong targets.
+  dispatch it contains ends each horizon at the planned level of that hour, and the roll that begins a period of a
+  storage that closes on itself each period (*bind_within_period*) starts from the plan's start of the period, so no
+  storage solve is needed between them. A planned level above the dispatch's capacity is clipped (warning W-0645); a
+  stochastic investment solve hands its `realized: yes` branch (without one: a configuration error). Before, the
+  states of the representative periods were matched to the dispatch by compressed time, which gave wrong targets:
+  results change for such databases. A storage without a `*_blended_weights` method in such a solve now gets no
+  target from it (before: the wrong one).
+
+### New features
+
 - **`storage_nested_method` *follow_quantity*.** The lower solve's storage level at each horizon end is at least the
   upper solve's planned level; each MWh below it costs the new `storage_nested_shortfall_penalty` (CUR/MWh, constant
   or per period; empty: half the `penalty_up` of the storage's node, note W-0646, warning W-0647 when a value is at

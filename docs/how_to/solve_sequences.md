@@ -129,7 +129,7 @@ and the level at every hour, rebuilt from the base period's chain level and the 
 periods. Each roll of the dispatch ends its horizon at the planned level of that hour (*fix_quantity*), or at least
 there with each MWh below it priced by `storage_nested_shortfall_penalty` and never below the plan at the end of the
 model (*follow_quantity*: the dispatch keeps what the representative periods cannot see, such as a cloudier week, and
-pays for the energy it leaves out), and a roll that begins a period starts from the plan's start of the period. A planned level above the capacity the dispatch has in that period is
+pays for the energy it leaves out), and a roll that begins a period of a storage that closes on itself each period (*bind_within_period*) starts from the plan's start of the period. A planned level above the capacity the dispatch has in that period is
 clipped to it (warning W-0645). A stochastic investment solve hands the plan of the `realized: yes` branch of each
 period; without one it stops with a configuration error.
 

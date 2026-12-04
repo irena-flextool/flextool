@@ -221,6 +221,11 @@ def _follow_price(b: _Build, target: pl.DataFrame) -> pl.DataFrame:
             if _has_rows(sre) else
             pl.DataFrame(schema={"_n": pl.Utf8, "_d": pl.Utf8, "user": pl.Float64}))
     by_period = user.filter(pl.col("_d").is_not_null())
+    if d.period_branch is not None:
+        # A forecast branch period takes the value of the period it branches from (period_branch: d_upper → d).
+        branches = d.period_branch.select(_d=pl.col("d_upper").cast(pl.Utf8), _db=pl.col("d").cast(pl.Utf8))
+        by_period = (by_period.join(branches, on="_d", how="left")
+                     .select("_n", _d=pl.coalesce("_db", "_d"), user="user").unique(subset=["_n", "_d"]))
     constant = user.filter(pl.col("_d").is_null()).select("_n", user_all="user")
     out = (keys.join(penalty, on=["_n", "_d", "_t"], how="left")
            .join(by_period, on=["_n", "_d"], how="left")

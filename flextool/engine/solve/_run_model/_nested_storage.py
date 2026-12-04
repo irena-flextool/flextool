@@ -197,10 +197,11 @@ BOUND_OVER_PERIODS: frozenset[str] = frozenset({"bind_within_solve", "bind_forwa
 _NSM_KEY = "input/node__storage_nested_method"
 
 
-def follow_nodes(parent_handoff, provider) -> set[str]:
+def follow_nodes(parent_handoff, provider, handed) -> set[str]:
     """The storage nodes with ``storage_nested_method`` follow_quantity whose plan the upper solve hands down: in its
-    level plan (a representative-period upper solve) or in its planned levels (``storage_level``)."""
-    if parent_handoff is None:
+    level plan (a representative-period upper solve) or in its planned levels (``storage_level``); none when the
+    upper solve hands no period to this solve (``handed``: ``SolveConfig.plan_periods_handed``)."""
+    if parent_handoff is None or not handed:
         return set()
     follow = {n for n, m in _node_methods(provider, _NSM_KEY, "storage_nested_method").items()
               if m == "follow_quantity"}
@@ -232,7 +233,7 @@ def _shortfall_penalties(provider, nodes: set) -> list:
 
 def _follow_rows(*, solve: str, parent: str, parent_handoff, provider, lower: dict, h: tuple, upper: list,
                  time_index, store: "_RollingStorage", period_branch: list, complete_active_time_list: dict,
-                 at_model_end: bool) -> list:
+                 at_model_end: bool, handed: frozenset) -> list:
     """The ``storage_roll_end`` rows of the follow_quantity nodes (:func:`follow_nodes`) of ``solve``:
 
     * ``follow_quantity`` (MWh): the planned level at the horizon end ``h`` (the level plan, :func:`_plan_level`, or
@@ -240,9 +241,11 @@ def _follow_rows(*, solve: str, parent: str, parent_handoff, provider, lower: di
     * ``follow_floor`` (MWh, with its period): the planned level at the end of each period whose last step the
       horizon holds, for a storage bound over periods (:data:`BOUND_OVER_PERIODS`), and at the end of the model:
       storage_follow_quantity_floor; ``follow_floor_user_end`` instead where a fix_end / fix_start_end of the user
-      ends the model (it wins, the floor is only compared with it);
-    * ``follow_price`` (CUR/MWh, period or None): the user's storage_nested_shortfall_penalty."""
-    follow = follow_nodes(parent_handoff, provider)
+      ends the model (it wins over the floor and over the horizon-end target there: neither is written);
+    * ``follow_price`` (CUR/MWh, period or None): the user's storage_nested_shortfall_penalty.
+
+    Only for the periods the upper solve hands to this solve (``handed``)."""
+    follow = follow_nodes(parent_handoff, provider, handed)
     if not follow:
         return []
     planned = plan_nodes(parent_handoff)
@@ -258,14 +261,18 @@ def _follow_rows(*, solve: str, parent: str, parent_handoff, provider, lower: di
         return None if hit is None else hit[0]
 
     rows: list = []
-    for node in sorted(follow):
-        value = level(node, h)
-        if value is not None:
-            rows.append((node, "follow_quantity", value))
+    user_end = {n for n in follow if at_model_end and sse.get(n) in ("fix_end", "fix_start_end")}
+    if last_base in handed:
+        for node in sorted(follow - user_end):
+            value = level(node, h)
+            if value is not None:
+                rows.append((node, "follow_quantity", value))
     for period, steps in lower.items():
         if not steps:
             continue
         base = anchor.get(str(period), str(period))
+        if base not in handed:
+            continue
         full = complete_active_time_list.get(base) or complete_active_time_list.get(str(period)) or []
         if not full or str(full[-1].timestep) != str(steps[-1].timestep):
             continue
@@ -279,21 +286,22 @@ def _follow_rows(*, solve: str, parent: str, parent_handoff, provider, lower: di
             value = level(node, (end[0], end[2]))
             if value is None:
                 continue
-            user_end = model_end and sse.get(node) in ("fix_end", "fix_start_end")
-            rows.append((node, "follow_floor_user_end" if user_end else "follow_floor", value, str(period)))
+            rows.append((node, "follow_floor_user_end" if model_end and node in user_end else "follow_floor", value,
+                         str(period)))
     return rows + _shortfall_penalties(provider, follow)
 
 
 def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active_time_lists: dict, time_index,
                      instance: tuple, store: "_RollingStorage", period_branch: list, rolling: bool = False,
                      provider=None, complete_active_time_list: "dict | None" = None,
-                     at_model_end: bool = False) -> list:
+                     at_model_end: bool = False, handed: frozenset = frozenset()) -> list:
     """``storage_roll_end`` rows that restate an upper-level storage fix at the horizon end of ``solve``.
 
     * ``plan_fix_quantity`` (MWh): the level a representative-period upper solve planned for the horizon end
       (``storage_level_plan``, :func:`_plan_level`), for every horizon (node_balance_fix_quantity_eq_lower).
     * follow_quantity nodes: :func:`_follow_rows` (``provider``, ``complete_active_time_list``: the complete
-      solve's steps per period, ``at_model_end``: the horizon holds the last step of the model).
+      solve's steps per period, ``at_model_end``: the horizon holds the last step of the model, ``handed``: the
+      periods the upper solve hands to this solve).
     * ``fix_quantity`` (MWh): where the horizon ends inside an upper step, the upper level interpolated at that
       instant (:func:`_upper_level_interp`) replaces the containing step's end level
       (node_balance_fix_quantity_eq_lower).
@@ -322,7 +330,7 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
         return []
     h = (end[0], end[2])
     upper = _upper_steps(parent, active_time_lists, time_index)
-    follow = follow_nodes(parent_handoff, provider) if provider is not None else set()
+    follow = follow_nodes(parent_handoff, provider, handed) if provider is not None else set()
     # A representative-period upper solve's level plan: the planned level at the horizon end, for every roll.
     plan_rows = [(node, "plan_fix_quantity", value) for node in sorted(plan_nodes(parent_handoff) - follow)
                  if (value := _plan_level(_plan_points(parent_handoff, node, time_index, store), h,
@@ -332,7 +340,7 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
                                   lower=lower, h=h, upper=upper, time_index=time_index, store=store,
                                   period_branch=period_branch,
                                   complete_active_time_list=complete_active_time_list or {},
-                                  at_model_end=at_model_end)
+                                  at_model_end=at_model_end, handed=handed)
     if not upper:
         return plan_rows
     rows: list = []
@@ -480,7 +488,8 @@ def _record_usage(store: "_RollingStorage", instance: tuple, handoff, period_bra
 
 def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: "str | None", parent_handoff,
                         provider, routed_state: "pl.DataFrame | None", active_time_lists: dict, time_index,
-                        model_start, is_rp: bool, store: _RollingStorage) -> "pl.DataFrame | None":
+                        model_start, is_rp: bool, store: _RollingStorage,
+                        handed: frozenset = frozenset()) -> "pl.DataFrame | None":
     """``routed_state`` with the start a nested lower level borrows from its upper solve (borrowed end ⇒ borrowed
     start).
 
@@ -504,7 +513,7 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     planned = plan_nodes(parent_handoff)
     quantity_usage = (_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
                       | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None)) | planned
-                      | follow_nodes(parent_handoff, provider))
+                      | follow_nodes(parent_handoff, provider, handed))
     nested = quantity_usage | _frame_nodes(getattr(parent_handoff, "fix_storage_price", None))
     if not nested:
         return routed_state

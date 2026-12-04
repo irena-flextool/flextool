@@ -67,7 +67,8 @@ def _rp_weights(prefix: str) -> api.Map:
 
 def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unrealized: bool = False,
            second_period: bool = False, swapped: bool = False, cloudy: tuple[int, int] | None = None,
-           gas: float = 20.0, price: float | None = None, node_storage_off: bool = False, flow: float = 20.0):
+           gas: float = 20.0, price: float | None = None, node_storage_off: bool = False, flow: float = 20.0,
+           upper_full: bool = False, plans: bool = True, user_end: float | None = None):
     """The toy U database; returns its URL and work folder."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -125,6 +126,15 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
     values.append(("storage", "S", "number_of_existing_storages", 1.0))
     if price is not None:
         values.append(("storage", "S", "storage_nested_shortfall_penalty", price))
+    if upper_full:
+        # The investment solve on the full timeline (no representative periods): follow_quantity reads its levels.
+        values = [("solve", "inv", "period_timeset", _m({"p1": "ts_full"}, "period"))
+                  if v[:3] == ("solve", "inv", "period_timeset") else v for v in values]
+    if not plans:
+        values = [v for v in values if v[:3] != ("solve", "inv", "plans_to_lower_solve_periods")]
+    if user_end is not None:
+        values += [("storage", "S", "storage_start_end_method", "fix_end"),
+                   ("storage", "S", "storage_state_end", user_end)]
     if node_storage_off:
         # The storage is its node e (node_is_the_storage), and e has no balance slack.
         values = [v for v in values if not (v[0] == "storage" and v[2] in (
@@ -395,3 +405,59 @@ def test_long_duration_storage_without_plan_noted(tmp_path_factory, coded_log):
     url, work = _build(tmp_path_factory, method="fix_nothing", flow=0.5)
     run_chain_from_db(url, "s", work_folder=work / "w", keep_solutions=True)
     assert "W-0649" in coded_log()
+
+
+
+def test_user_end_wins_over_the_plan(tmp_path_factory):
+    """Toy V (D1) with fix_end at 0.5 (60 MWh): the user's end wins at the end of the model over the floor and the
+    horizon-end target, so the closing roll writes neither (only follow_floor_user_end, which W-0648 compares) and
+    ends at 60.  (The investment solve reaches the end of the model too and ends there at 60, so its plan ends at
+    the user's end as well.)"""
+    steps = _run(tmp_path_factory, method="follow_quantity", price=50.0, swapped=True, cloudy=(73, 84),
+                 user_end=0.5)
+    last = _rolls(steps)[-1]
+    state = _values(last, "v_state")
+    assert state[(STATE, "p1", "t0096")] * _state_unitsize(last) == pytest.approx(60.0, abs=1e-5)
+    kinds = set(last.flex_data.storage_roll_end["kind"].to_list())
+    assert "follow_floor_user_end" in kinds
+    assert "follow_floor" not in kinds and "follow_quantity" not in kinds
+
+
+def test_follow_quantity_below_a_full_timeline_upper_solve(tmp_path_factory):
+    """Design 8.4: below an upper solve without representative periods, follow_quantity reads its planned levels
+    (storage_level).  Toy U on the full timeline: the investment solve's path is the plan B1, so the horizon ends
+    are 90 / 105 / 45 / 0 and no roll falls short.  Without plans_to_lower_solve_periods it hands nothing: no
+    follow_quantity rows."""
+    steps = _run(tmp_path_factory, method="follow_quantity", price=50.0, upper_full=True)
+    rolls = _rolls(steps)
+    targets = {}
+    for roll in rolls:
+        sre = roll.flex_data.storage_roll_end
+        hit = sre.filter(pl.col("kind") == "follow_quantity")
+        if hit.height:
+            targets[max(t for (n, _d, t) in _values(roll, "v_state") if n == STATE)] = float(hit["value"][0])
+    # t0096: the end of the plan; the closing roll also has the floor there, which the model keeps instead.
+    assert targets == pytest.approx({"t0030": 90.0, "t0054": 105.0, "t0078": 45.0, "t0096": 0.0}, abs=1e-5)
+    assert _short(steps) == pytest.approx(0.0, abs=1e-5)
+    none = _run(tmp_path_factory, method="follow_quantity", price=50.0, upper_full=True, plans=False)
+    for roll in _rolls(none):
+        sre = roll.flex_data.storage_roll_end
+        assert sre is None or sre.filter(pl.col("kind").str.starts_with("follow")).height == 0
+
+
+def test_follow_price_of_a_forecast_branch():
+    """A per-period shortfall price reaches the forecast branch periods of the period (period_branch)."""
+    from types import SimpleNamespace
+
+    from polar_high import Param
+
+    from flextool.engine.model.core._storage_links import _follow_price
+
+    d = SimpleNamespace(
+        storage_roll_end=pl.DataFrame({"n": ["S"], "kind": ["follow_price"], "value": [50.0], "period": ["p1"]}),
+        period_branch=pl.DataFrame({"d_upper": ["p1", "p1"], "d": ["p1", "p1_b"]}),
+        p_penalty_up=Param(("n", "d", "t"), pl.DataFrame({"n": ["S", "S"], "d": ["p1", "p1_b"],
+                                                          "t": ["t0030", "t0030"], "value": [10000.0, 10000.0]})))
+    target = pl.DataFrame({"n": ["S", "S"], "d": ["p1", "p1_b"], "t": ["t0030", "t0030"], "value": [90.0, 90.0]})
+    price = _follow_price(SimpleNamespace(d=d, solve_name="disp"), target)
+    assert dict(zip(price["d"].to_list(), price["value"].to_list())) == {"p1": 50.0, "p1_b": 50.0}

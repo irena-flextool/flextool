@@ -1490,10 +1490,13 @@ def native_run_model(state, solver) -> int:
         # A nested level starts the nodes its upper solve fixes from the upper plan (borrowed end ⇒ borrowed start):
         # the shallower-state warning of the router does not name them.
         _upper_fixed = set()
+        # The periods the upper solve hands its plans for to this solve (plans_to_lower_solve_periods, D20).
+        _handed = (state.solve.plan_periods_handed(complete_solve[parent_roll[solve]], complete_solve[solve])
+                   if parent_roll.get(solve) is not None else frozenset())
         if parent_handoff is not None:
             _upper_fixed = {str(n) for _f in ("fix_storage_quantity", "fix_storage_usage", "fix_storage_price")
                             for n in (_frame_nodes(getattr(parent_handoff, _f, None)))} | plan_nodes(parent_handoff)
-            _upper_fixed |= follow_nodes(parent_handoff, sub_solve_provider)
+            _upper_fixed |= follow_nodes(parent_handoff, sub_solve_provider, _handed)
             note_long_duration(state=state, complete_solve_name=complete_solve[solve],
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
                                parent_handoff=parent_handoff, store=_rolling_storage)
@@ -1509,7 +1512,7 @@ def native_run_model(state, solver) -> int:
             state=state, solve=solve, complete_solve_name=complete_solve[solve], parent=parent_roll.get(solve),
             parent_handoff=parent_handoff, provider=sub_solve_provider, routed_state=_routed_state,
             active_time_lists=active_time_lists, time_index=_time_index, model_start=_model_start,
-            is_rp=_is_rp_solve, store=_rolling_storage)
+            is_rp=_is_rp_solve, store=_rolling_storage, handed=_handed)
         # An upper-level fix restated at the horizon end: the level interpolated inside an upper step, the fix_usage
         # cap cumulative over the instance.
         _nested_rows = _nested_end_rows(
@@ -1518,7 +1521,7 @@ def native_run_model(state, solver) -> int:
             store=_rolling_storage, period_branch=period__branch_lists[solve],
             rolling=state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window",
             provider=sub_solve_provider, complete_active_time_list=complete_active_time_lists,
-            at_model_end=storage_solve_at_model_end[i])
+            at_model_end=storage_solve_at_model_end[i], handed=_handed)
         # A later solve of a sequence that reaches the end of the model returns the free start the model began
         # forward chains at (the rolls of a rolling solve do so in _anchor_cyclic_in_rolling).
         if state.solve.solve_modes.get(complete_solve[solve]) != "rolling_window":
@@ -1533,7 +1536,7 @@ def native_run_model(state, solver) -> int:
             closing=storage_solve_at_solve_end[i], instance_at_model_end=_instance_at_model_end[_instance_of[solve]],
             nested_fixed=(_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
                           | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None))
-                          | plan_nodes(parent_handoff) | follow_nodes(parent_handoff, sub_solve_provider))
+                          | plan_nodes(parent_handoff) | follow_nodes(parent_handoff, sub_solve_provider, _handed))
             if parent_handoff is not None else set(),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
