@@ -89,8 +89,6 @@ def run(
     _ck("group_loss_share")
     _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
     _ck("node_type_sets")
-    _mid.emit_entity_lifetime_method(input_dir, solve_data_dir, provider=provider)
-    _ck("entity_lifetime_method")
     _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)
     _ck("process_ct_method")
     _mid.emit_process_startup_method(input_dir, solve_data_dir, provider=provider)

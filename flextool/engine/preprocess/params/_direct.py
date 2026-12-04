@@ -2996,6 +2996,9 @@ def apply_direct_params_b(source: "InputSource",
     # investment starts to operate; with a construction lead time that is known only once the lead-time sets
     # are built, so a model with a lead time checks them there (:func:`require_invest_period_coverage`).
     need_dispatch = PeriodNeed(frozenset(_periods_of(dt)), "solve", active_solve)
+    # A per-period existing capacity (a schedule) must give every period of the solve.
+    from flextool.engine.preprocess.params._existing import check_existing_period_coverage
+    check_existing_period_coverage(source, need_dispatch)
     need_invest = _invest_period_need(flex_data, dt, dt_invest, active_solve)
     need_margin = PeriodNeed(need_invest.periods & need_dispatch.periods, "invest", active_solve)
     need_online = None if _construction_lag_configured(source) else need_invest

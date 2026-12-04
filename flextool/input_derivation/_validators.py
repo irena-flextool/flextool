@@ -41,12 +41,15 @@ from flextool.engine.input._lifetime_roles import (
     BUILD_YEAR,
     LIFE_EXTENSION_COST,
     LIFE_EXTENSION_YEARS,
+    LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
     NET_SALVAGE_VALUE,
     NO_REINVESTMENT,
     PAYBACK_TIME,
+    REINVEST_CHOICE,
     START_YEAR,
     existing_age,
+    resolve_lifetime_method,
     role_sources,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -2581,7 +2584,7 @@ _NEGATIVE_EXISTING = ("unit", "connection", "node")
 # invest_method values that forbid investing / retiring: the one definition in preprocess/params/_existing.py.
 _NO_INVEST = INVEST_NOT_ALLOWED
 _NO_RETIRE = DIVEST_NOT_ALLOWED
-_BOUNDED_LIFETIME = frozenset(("reinvest_choice", NO_REINVESTMENT))
+_BOUNDED_LIFETIME = frozenset((REINVEST_CHOICE, NO_REINVESTMENT))
 
 
 def _nonzero_names(src, cls: str, param: str, bad=lambda v: v != 0.0) -> set[str]:
@@ -2643,41 +2646,26 @@ def _existing_age_errors(src) -> list[str]:
 
 
 def _missing_lifetime(src, cls: str, methods: dict[str, str]) -> list[str]:
-    """Errors for the ``cls`` entities that need a lifetime and have none.
-
-    The payback time (``payback_time``, else the technical lifetime) is needed when the annuity uses it (investing
-    with a non-zero ``invest_cost``, retiring with a non-zero net salvage value); the technical lifetime
-    (``lifetime_technical``) when the lifetime window does: ``lifetime_method`` ``reinvest_choice`` /
-    ``no_reinvestment`` on an entity that invests or retires, or has ``existing`` capacity (its end of life is
-    start + lifetime).  The default ``reinvest_automatic`` without investment needs none.  The payback time is read
-    under the name the entity gives it (:func:`role_sources`).
+    """Errors for the ``cls`` entities whose annuity needs a payback time and has none: investing with a non-zero
+    ``invest_cost``, or retiring with a non-zero net salvage value, without ``payback_time`` or
+    ``lifetime_technical`` (read under the name the entity gives it, :func:`role_sources`).  An entity without a
+    ``lifetime_technical`` never reaches an end of life, whatever its ``lifetime_method``
+    (:func:`._lifetime_roles.resolve_lifetime_method`), so the lifetime window needs none.
     """
-    entities_with = _entities_with(src, cls)
-    with_payback = set(role_sources(PAYBACK_TIME, entities_with))
-    with_technical = set(entities_with(LIFETIME_TECHNICAL))
-    db = getattr(src, "_db", src)
-    default_method = str(_definition_default(db, cls, "lifetime_method") or "reinvest_automatic")
-    life_methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
+    with_payback = set(role_sources(PAYBACK_TIME, _entities_with(src, cls)))
     invest_cost = _nonzero_names(src, cls, "invest_cost")
     salvage = _nonzero_names(src, cls, NET_SALVAGE_VALUE)
-    bounded = {e for e in set(methods) | set(life_methods)
-               if life_methods.get(e, default_method) in _BOUNDED_LIFETIME}
-    existing = _nonzero_names(src, cls, "existing", lambda v: v > 0.0) & bounded if bounded else set()
     errors: list[str] = []
-    for ent in sorted(set(methods) | existing):
-        method = methods.get(ent, "not_allowed")
+    for ent in sorted(methods):
+        method = methods[ent]
         why = None
         if ent not in with_payback and method not in _NO_INVEST and ent in invest_cost:
-            why, name = f"it can invest (invest_method {method}) and has an invest_cost", LIFETIME_TECHNICAL
+            why = f"it can invest (invest_method {method}) and has an invest_cost"
         elif ent not in with_payback and method not in _NO_RETIRE and ent in salvage:
-            why, name = f"it can retire (invest_method {method}) and has a {NET_SALVAGE_VALUE}", LIFETIME_TECHNICAL
-        elif ent not in with_technical and ent in bounded and (method != "not_allowed" or ent in existing):
-            what = "invests or retires" if method != "not_allowed" else "has existing capacity"
-            why = (f"its lifetime_method is {life_methods.get(ent, default_method)} and it {what}, so its capacity "
-                   "ends after the lifetime")
-            name = LIFETIME_TECHNICAL
+            why = f"it can retire (invest_method {method}) and has a {NET_SALVAGE_VALUE}"
         if why is not None:
-            errors.append(f"{cls} '{ent}' has no {name}, but {why}. Give the {name} in years.")
+            errors.append(f"{cls} '{ent}' has no {LIFETIME_TECHNICAL}, but {why}. Give the {LIFETIME_TECHNICAL} in "
+                          "years.")
     return errors
 
 
@@ -2689,10 +2677,13 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
     capacity never reaches an end of life, so there is nothing to extend: W-0225)."""
     entities_with = _entities_with(src, cls)
     cost, years = entities_with(LIFE_EXTENSION_COST), entities_with(LIFE_EXTENSION_YEARS)
+    with_life = entities_with(LIFETIME_TECHNICAL)
     db = getattr(src, "_db", src)
-    default_method = str(_definition_default(db, cls, "lifetime_method") or "reinvest_automatic")
+    default_method = str(_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
     methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
-    automatic = sorted(e for e in cost | years if methods.get(e, default_method) not in _BOUNDED_LIFETIME)
+    automatic = sorted(e for e in (cost | years) & with_life
+                       if resolve_lifetime_method(methods.get(e, default_method), e in with_life)
+                       not in _BOUNDED_LIFETIME)
     for ent in automatic:
         method = methods.get(ent, default_method)
         given = " and ".join(name for name, ents in ((LIFE_EXTENSION_COST, cost), (LIFE_EXTENSION_YEARS, years))
@@ -2729,10 +2720,9 @@ def validate_basic_sanity(src) -> None:
       ``retire_min/max_total`` (unit, connection, node, group); the problem would be infeasible;
     * ``lifetime_technical`` or ``payback_time`` ≤ 0 on a unit / connection / node that can invest or retire
       (``invest_method`` other than ``not_allowed``): the investment would be charged for no years.
-    * no ``lifetime_technical`` on a unit / connection / node whose annuity or lifetime window needs it
-      (:func:`_missing_lifetime`): investing with an ``invest_cost`` or retiring with a ``net_salvage_value``
-      (without ``payback_time``), or a ``lifetime_method`` ``reinvest_choice`` / ``no_reinvestment`` with
-      investment, retirement or ``existing``;
+    * no ``lifetime_technical`` on a unit / connection / node whose annuity needs it (:func:`_missing_lifetime`):
+      investing with an ``invest_cost`` or retiring with a ``net_salvage_value`` (without ``payback_time``); without
+      a ``lifetime_technical`` the capacity never reaches an end of life, whatever its ``lifetime_method``;
     * ``discount_rate`` < 0 (unit / connection / node); 0 is the straight-line annuity.
     * ``life_extension_years`` ≤ 0 (charged for no years), ``life_extension_cost`` < 0, only one of the two on an
       entity, or either on a ``reinvest_automatic`` entity (:func:`_life_extension_pairs`; an extension needs both,

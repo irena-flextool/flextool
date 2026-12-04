@@ -1221,4 +1221,19 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "`representative_period_storage_window` empty."
         ),
     ),
+    WarningSpec(
+        code="W-0596",
+        message="age ignored: existing capacity is given per period",
+        title="Age ignored: existing capacity given per period",
+        topic=_LIFETIME,
+        body=(
+            "The entity has an `age_at_model_start` or a `build_year`, and its `existing` (a storage's "
+            "`number_of_existing_storages`) is a period map. A period map is the existing capacity of each period: "
+            "lifetime and age never end it, so the age is not used. The age and `lifetime_technical` end only a "
+            "constant `existing`. The warning names a storage once, by its storage name, and is printed once per "
+            "run.\n\n"
+            "**How to fix:** remove the age if the period map is the schedule you want; or give a constant "
+            "`existing` with its age, to let the capacity end at the end of its life."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

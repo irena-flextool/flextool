@@ -336,6 +336,14 @@ class StorageView:
     def storage_nodes(self) -> set[str]:
         return set(self.node_of.values())
 
+    def storage_of(self) -> dict[str, str]:
+        """``{engine entity: storage}``: the node of a ``node_is_the_storage`` storage, and the state node and
+        processes of a built-in storage, each to its storage (the name a message about the storage gives)."""
+        out = {node: s for s, node in self.node_of.items()}
+        for s, b in self.built_in.items():
+            out.update(dict.fromkeys((b.state, *b.processes), s))
+        return out
+
     def state_node_of(self) -> dict[str, str]:
         """``{storage: the node that holds its state}`` (:data:`STORAGE_STATE_NODE`): for ``node_is_the_storage``
         its node, for a built-in storage its internal state node.  The storage parameters, profiles and group

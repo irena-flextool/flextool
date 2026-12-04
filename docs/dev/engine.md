@@ -464,7 +464,18 @@ For a unit, connection or storage node `e` in period `d`:
     (`_run_calendar.round_end_of_life`: the nearer period start for
     `closest_seam`, the default, a tie to the later one; the one at or after
     it for `next_seam`, at or before it for `previous_seam`; within
-    `YEAR_TOL`; `+inf` for `reinvest_automatic`);
+    `YEAR_TOL`; `+inf` for `reinvest_automatic`).  The existing cohort of an
+    entity whose `existing` is a period map (`_cohorts.scheduled_existing`;
+    a storage's `number_of_existing_storages` map reaches its node or parts
+    through the storage view) is the schedule: `age = 0`, `y_on = y[d0]`,
+    `y_eol = +inf`, no replacement chain, no salvage
+    (`_existing_salvage`); its age is ignored (W-0596) and every period of a
+    solve must be in the map (`_existing.check_existing_period_coverage`).
+    The `lifetime_method` of an entity is its own, else `reinvest_choice`
+    (`_lifetime_roles.LIFETIME_METHOD_DEFAULT`); without a
+    `lifetime_technical` it is `reinvest_automatic`, the capacity never ends
+    (`_lifetime_roles.resolve_lifetime_method`, applied per entity by
+    `_lifetime_inputs._lifetime_method_with_default_lf` and the validators);
   - `prebuilt[e,d]`: the same over the cohorts in service from the start of
     `d` (`y[d] > y_on`), not starting to operate in `d`;
   - `retired[e,d] = Σ_{d′ : (e,d′,d) ∈ retired} v_divest[e,d′] + v_divested_built[e,d]`: a retirement
