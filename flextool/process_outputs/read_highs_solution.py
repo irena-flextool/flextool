@@ -1705,38 +1705,18 @@ def write_v_state_rp_level(
 
     None (no file) without blended-weight storage or base-period steps.
     """
-    from flextool.engine.model.core._rp_storage import rp_block_steps
+    from flextool.engine.model._rp_level import rebuild_rp_level
 
     fd = flex_data
-    if (fd is None or fd.nodeState_rp is None or fd.nodeState_rp.height == 0 or fd.rp_base_step is None
-            or fd.rp_base__rep is None):
-        return None
-    steps, _windows = rp_block_steps(fd)
-    if steps is None:
+    if fd is None:
         return None
     names = col_names_cache if col_names_cache is not None else h.allVariableNames()
     values = col_value if col_value is not None else h.getSolution().col_value
-    state = _solution_frame(names, values, "v_state", ("n", "d", "t"))
-    inter = _solution_frame(names, values, "v_state_inter", ("n", "d", "b"))
+    level = rebuild_rp_level(fd, _solution_frame(names, values, "v_state", ("n", "d", "t")),
+                             _solution_frame(names, values, "v_state_inter", ("n", "d", "b")))
+    if level is None:
+        return None
     nodes = sorted(str(x) for x in fd.nodeState_rp["n"].cast(pl.Utf8).to_list())
-    # Block r's step at each position j (d, r, j, t) and its last position.
-    blocks = steps.select(d=pl.col("d").cast(pl.Utf8), r=pl.col("r").cast(pl.Utf8), t=pl.col("t").cast(pl.Utf8), j="j")
-    length = blocks.group_by("d", "r").agg(n_r=pl.col("j").max())
-    weights = fd.rp_base__rep.frame.select(d=pl.col("d").cast(pl.Utf8), b=pl.col("b").cast(pl.Utf8),
-                                           r=pl.col("r").cast(pl.Utf8), w=pl.col("value").cast(pl.Float64))
-    base = fd.rp_base_step.select(d=pl.col("d").cast(pl.Utf8), b=pl.col("b").cast(pl.Utf8),
-                                  time=pl.col("t_base").cast(pl.Utf8), j=pl.col("position").cast(pl.Int64))
-    at = (base.join(weights, on=["d", "b"], how="inner").join(length, on=["d", "r"], how="inner")
-          .with_columns(j_r=pl.min_horizontal("j", "n_r"))
-          .join(blocks.rename({"j": "j_r"}), on=["d", "r", "j_r"], how="inner")
-          .join(blocks.rename({"j": "n_r", "t": "t_last"}), on=["d", "r", "n_r"], how="inner"))
-    x = state.filter(pl.col("n").is_in(nodes))
-    dev = (at.join(x.rename({"value": "x_t"}), on=["d", "t"], how="inner")
-           .join(x.rename({"t": "t_last", "value": "x_last"}), on=["n", "d", "t_last"], how="inner")
-           .group_by("n", "d", "b", "time")
-           .agg(dev=(pl.col("w") * (pl.col("x_t") - pl.col("x_last"))).sum()))
-    level = (dev.join(inter.rename({"value": "inter"}), on=["n", "d", "b"], how="inner")
-             .with_columns(value=pl.col("inter") + pl.col("dev")))
     state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,
                                 realized_dispatch_csv=realized_dispatch_csv,
                                 realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider,
@@ -1745,12 +1725,9 @@ def write_v_state_rp_level(
     level = level.filter(pl.col("d").is_in(sorted(realized)))
     if level.height == 0:
         return None
-    order = base.select("d", "time", "j", "b").unique(subset=["d", "time"], keep="first")
-    wide = (level.join(order.select("d", "time", "b", "j"), on=["d", "time", "b"], how="inner")
-            .sort("d", "b", "j").to_pandas()
+    wide = (level.sort("d", "b", "j").to_pandas()
             .pivot_table(index=["d", "time"], columns="n", values="value", sort=False))
-    rows = list(dict.fromkeys(tuple(r) for r in level.join(order, on=["d", "time", "b"], how="inner")
-                              .sort("d", "b", "j").select("d", "time").iter_rows()))
+    rows = list(dict.fromkeys(tuple(r) for r in level.sort("d", "b", "j").select("d", "time").iter_rows()))
     wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
     index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))

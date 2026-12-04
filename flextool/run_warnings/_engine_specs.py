@@ -1252,4 +1252,21 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "can be extended."
         ),
     ),
+    WarningSpec(
+        code="W-0645",
+        message="storage plan above the capacity of '{solve}': clipped",
+        title="Nested solve: the storage plan exceeds the capacity",
+        topic=_STORAGE,
+        body=(
+            "A solve with representative periods hands its storage level plan to this solve "
+            "(`plans_to_lower_solve_periods`, `storage_nested_method`), and at a horizon end the planned level is "
+            "above the storage capacity this solve has in that period (or below 0). The target is clipped to the "
+            "capacity. The debug log gives the planned level, the capacity and the difference per node (MWh). "
+            "Typically the upper solve invests in the storage in a period it does not realise "
+            "(`realized_invest_periods`), so this solve does not have that capacity, or the capacity data differ "
+            "between the solves.\n\n"
+            "**How to fix:** realise the upper solve's investments in the periods it hands plans for, or give both "
+            "solves the same storage capacity."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

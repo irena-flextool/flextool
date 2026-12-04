@@ -249,9 +249,20 @@ class SolveHandoff:
 
     # The planned storage level (v_state × state_unitsize, MWh, the end of each step) of the nodes this solve hands a
     # nested fix to (any storage_nested_method), at every step of the solve: ``[node, period, step, value]``.
-    # The start a nested lower level that first appears after this solve's first step borrows.  Producer and
-    # consumer as ``cycle_start_state``.  Not a carrier.
+    # The start a nested lower level that first appears after this solve's first step borrows.  None for a
+    # representative-period solve (its states are relative to each block: ``storage_level_plan`` instead).  Producer
+    # and consumer as ``cycle_start_state``.  Not a carrier.
     storage_level: pl.DataFrame | None = None
+
+    # The chronological level plan (MWh) of a representative-period solve, on the base timeline, for the
+    # blended-weight storage nodes with a plan method (fix_quantity) and the periods of its
+    # plans_to_lower_solve_periods: ``[node, period, step, start, value]``; ``start`` true: the level at the start
+    # of ``step`` (the period's first step: where its base-period chain starts), else at its end (the rebuilt level
+    # of every base-period step the blocks cover).  Replaces fix_storage_quantity and storage_level of such a
+    # solve, whose block states are relative to each block.  Producer: ``build_handoff_from_solution``
+    # (``_handoff_storage._storage_level_plan``); consumer: ``solve._run_model._nested_storage`` (the target at each
+    # horizon end of a lower solve, the start it borrows).  Not a carrier.
+    storage_level_plan: pl.DataFrame | None = None
 
     # The level (MWh) each cyclic scope that starts in this solve starts from: every period of a bind_within_period
     # node, every timeblock of a bind_within_timeblock node (the state of its first step's wrap target) and every

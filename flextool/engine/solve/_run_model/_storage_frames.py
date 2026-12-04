@@ -76,6 +76,8 @@ class _RollingStorage:
         # model_start[(nesting level, node)]: the level (MWh) the node started the model from at that nesting level
         # (the first sub-solve of the level at the model start, :func:`_record_model_start`).
         self.model_start: dict = {}
+        # plan_points[node]: (the level plan, its known levels by period rank) (:func:`_nested_storage._plan_points`).
+        self.plan_points: dict = {}
 
     def model_start_of(self, level: int, node: str) -> "float | None":
         """The level (MWh) ``node`` started the model from at nesting ``level``; a level that did not start it

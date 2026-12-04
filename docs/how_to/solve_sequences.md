@@ -120,6 +120,17 @@ storage. With several investment solves (myopic investment, set with 2D maps of 
 `realized_invest_periods`), the same dispatch solve runs after each of them for the periods that investment solve
 realized. See [How to use Nested Rolling window solves](#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage).
 
+**Long-term storage from the representative-period investment solve.** The investment solve can also hand the
+level of its long-term storages straight to the rolling dispatch, without a storage solve between them: give it
+`plans_to_lower_solve_periods` (the milestones it hands plans for) and give the storages a `*_blended_weights`
+`storage_binding_method` and `storage_nested_method` *fix_quantity*. The investment solve then builds a level plan of
+each such storage on the full timeline of the period: the level its chain of base periods starts the period from,
+and the level at every hour, rebuilt from the base period's chain level and the hours of its representative
+periods. Each roll of the dispatch ends its horizon at the planned level of that hour, and a roll that begins a period
+starts from the plan's start of the period. A planned level above the capacity the dispatch has in that period is
+clipped to it (warning W-0645). A stochastic investment solve hands the plan of the `realized: yes` branch of each
+period; without one it stops with a configuration error.
+
 **Leave detail out of the investment solve.** Set `reduce_unit_detail_method` and `reduce_system_detail_method`
 on the investment solve and keep the full detail in the dispatch solves, as in
 [How to make an LP investment and a detailed dispatch check](#how-to-make-an-lp-investment-and-a-detailed-dispatch-check)

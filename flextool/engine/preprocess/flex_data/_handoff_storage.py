@@ -312,3 +312,74 @@ def _storage_start_and_level(sol, flex_data, nsm_df, unitsize: dict):
             [start.select("node", pl.col("value").cast(pl.Float64)),
              chain.select("node", pl.col("value").cast(pl.Float64))], how="vertical")
     return start, level, scopes
+
+
+#: The ``storage_nested_method`` values whose storages follow the level plan of a representative-period upper solve.
+PLAN_METHODS: tuple[str, ...] = ("fix_quantity",)
+
+
+def is_rp_solve(flex_data) -> bool:
+    """Whether the solve of ``flex_data`` runs on representative periods (its storage states are relative to each
+    representative block): it has base-period steps (``rp_base_step``)."""
+    frame = getattr(flex_data, "rp_base_step", None) if flex_data is not None else None
+    return frame is not None and frame.height > 0
+
+
+def _storage_level_plan(sol, flex_data, nsm_df, periods: set) -> "pl.DataFrame | None":
+    """``storage_level_plan`` ``[node, period, step, start, value]`` (:class:`SolveHandoff`) of a solved
+    representative-period solve: the chronological level (MWh) of each blended-weight storage node (``nodeState_rp``)
+    with a :data:`PLAN_METHODS` ``storage_nested_method`` (``nsm_df``), for each period of ``periods`` (the periods
+    of its ``plans_to_lower_solve_periods``).
+
+    Per (node, period): one row with ``start`` true at the period's first base-period step, the level the period's
+    base-period chain starts from (:func:`_rp_level.rp_period_start_levels`), then the rebuilt level at the end of
+    every base-period step the blocks cover (:func:`_rp_level.rebuild_rp_level`), ``start`` false.  At the last
+    covered step of a base period the rebuilt level is the chain level ``v_state_inter``.  Steps on the base
+    timeline; a stochastic solve hands the periods of its real names (the realised branch).  None when empty."""
+    from flextool.engine.model._rp_level import rebuild_rp_level, rp_period_start_levels
+
+    if not periods or nsm_df is None or nsm_df.height == 0 or "method" not in nsm_df.columns:
+        return None
+    rp = getattr(flex_data, "nodeState_rp", None)
+    su = getattr(flex_data, "p_state_unitsize", None)
+    base = getattr(flex_data, "rp_base_step", None)
+    if rp is None or rp.height == 0 or su is None or base is None or base.height == 0:
+        return None
+    nodes = sorted(set(nsm_df.filter(pl.col("method").is_in(list(PLAN_METHODS)))["node"].cast(pl.Utf8).to_list())
+                   & set(rp["n"].cast(pl.Utf8).to_list()))
+    if not nodes:
+        return None
+
+    def values(var: str) -> "pl.DataFrame | None":
+        if var not in getattr(sol, "_vars", {}):
+            return None
+        frame = sol.value(var)
+        if frame is None or frame.height == 0:
+            return None
+        return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"])
+
+    state, inter = values("v_state"), values("v_state_inter")
+    if state is None or inter is None:
+        return None
+    wanted = sorted(str(p) for p in periods)
+    level = rebuild_rp_level(flex_data, state, inter)
+    starts = rp_period_start_levels(flex_data, values)
+    if level is None or starts is None:
+        return None
+    scale = su.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("su"))
+    # The base-period steps in timeline order: the first one of a period is where its chain starts.
+    order = (base.select(period=pl.col("d").cast(pl.Utf8), step=pl.col("t_base").cast(pl.Utf8))
+             .with_row_index("_i"))
+    first = order.group_by("period").agg(pl.col("step").sort_by("_i").first())
+    steps = (level.filter(pl.col("n").is_in(nodes) & pl.col("d").is_in(wanted))
+             .join(scale, on="n", how="inner")
+             .select(node=pl.col("n"), period=pl.col("d"), step=pl.col("time"), start=pl.lit(False),
+                     value=pl.col("value") * pl.col("su")))
+    begin = (starts.filter(pl.col("node").is_in(nodes) & pl.col("period").is_in(wanted))
+             .join(first, on="period", how="inner")
+             .select("node", "period", "step", start=pl.lit(True), value=pl.col("value").cast(pl.Float64)))
+    plan = pl.concat([begin, steps], how="vertical")
+    if plan.height == 0:
+        return None
+    return (plan.join(order.select("period", "step", "_i"), on=["period", "step"], how="left")
+            .sort("node", "period", "_i", pl.col("start").not_()).drop("_i"))

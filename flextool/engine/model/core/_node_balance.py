@@ -443,11 +443,16 @@ def _eq_node_balance_fix_quantity(b: _Build) -> None:
     #   = Σ_{(d_up,d) ∈ period_branch, (d,t,t_up) ∈ dtt_timeline_matching} fix_storage_quantity[n,d_up,t_up]
     #     (storage_roll_end(fix_quantity)[n] instead, where it is given)
     #   ∀ n ∈ n_fix_storage_quantity, d ∈ period_last, (n,d,t) ∈ nodeState_last_dt
+    # v_state[n,d,t] · state_unitsize[n] = max(0, min(L[n], state_upper[n,d] · state_unitsize[n]))
+    #   ∀ n with storage_roll_end(plan_fix_quantity) L[n], d ∈ period_last, (n,d,t) ∈ nodeState_last_dt
     # Pins the storage state (MWh) at the last step of each last period to the
     # state an upper-level (coarser) solve reached at the matching time.  Where
     # the horizon ends inside an upper step, the cascade restates the target as
     # the upper level interpolated at that instant (the upper solve's level is
     # linear within its step; _run_model._nested_storage._nested_end_rows), not the step's end.
+    # L[n] is the level a representative-period upper solve planned for the horizon end (its level plan, by
+    # position on the base timeline: _run_model._nested_storage._plan_level), clipped to the capacity in the period
+    # (warning W-0645).
     # Despite the name, the row is an equality.
     target = _fix_quantity_target(b)
     if target is None:

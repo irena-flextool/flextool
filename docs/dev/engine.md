@@ -1269,6 +1269,22 @@ on the child solve:
   parent's allowance, indexed over the n_fix_storage_usage subset of
   nodes.
 
+A parent on representative periods hands none of these from its block
+states (relative to each block): `build_handoff_from_solution` leaves
+`fix_storage_quantity` and `storage_level` None and builds
+`SolveHandoff.storage_level_plan` (`[node, period, step, start, value]`,
+`_handoff_storage._storage_level_plan`, from `model._rp_level`) for the
+blended-weight nodes with a plan method.  The cascade reads it by
+position on the base timeline (`_nested_storage._plan_points` /
+`_plan_level`, `_carry_routing._TimeIndex.timeline_position`): each
+horizon end gets a `storage_roll_end` row `plan_fix_quantity`, which
+`_storage_links._plan_target` turns into a
+`node_balance_fix_quantity_eq_lower` target clipped to
+`p_state_upper · p_state_unitsize`; the start a lower level borrows, and
+the start of every roll that begins a `bind_within_period` period, come
+from the plan too.  `SolveConfig.hands_plans(upper, period, lower)` says
+whether a solve hands its plans for a period to a solve it contains.
+
 On the producer side `build_handoff_from_solution` sources each metric
 independently — quantity from `v_state` at fix-storage timesteps, price
 from the `fix_storage_*` row duals, usage from the realised flow integrals

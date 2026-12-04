@@ -44,8 +44,11 @@ def _invest_at_start_nodes(b: _Build, nodes: "pl.DataFrame | None", periods: lis
 
 def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
     """``(n, d, t, value)``: the storage state (MWh) an upper-level solve fixes at the last step of each last
-    period (node_balance_fix_quantity_eq_lower); None when the solve has no such fix."""
+    period (node_balance_fix_quantity_eq_lower): the upper level at the matching step (``fix_storage_quantity``),
+    or the level plan of a representative-period upper solve (:func:`_plan_target`); None when the solve has no
+    such fix."""
     d = b.d
+    plan = _plan_target(b)
     if not (b.has_storage
             and _has_rows(d.n_fix_storage_quantity)
             and _has_rows(d.ndt_fix_storage_quantity)
@@ -55,7 +58,7 @@ def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
             and d.p_fix_storage_quantity is not None
             and d.p_state_unitsize is not None
             and d.nodeState_last_dt is not None):
-        return None
+        return plan
     target = (d.n_fix_storage_quantity
               .join(d.p_fix_storage_quantity.frame.pipe(rename_to_axis, {"d": "d_upper", "t": "t_upper"}),
                     on="n", how="inner")
@@ -69,7 +72,45 @@ def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
               .agg(pl.col("value").sum())
               .select("n", "d", "t", "value"))
     target = _restated(d, target, "fix_quantity")
+    if plan is not None:
+        target = pl.concat([target, plan.join(target.select("n"), on="n", how="anti")], how="vertical")
     return target if target.height > 0 else None
+
+
+def _plan_target(b: _Build) -> "pl.DataFrame | None":
+    """``(n, d, t, value)``: the level (MWh) a representative-period upper solve planned for the horizon end of
+    this solve (``storage_roll_end`` ``plan_fix_quantity``, _run_model._nested_storage._nested_end_rows), at the
+    last step of each last period, clipped to [0, the storage capacity in the period] (``p_state_upper`` ×
+    ``state_unitsize``; warning W-0645); None when there is none."""
+    d = b.d
+    rows = _roll_end_rows(d, ("plan_fix_quantity",))
+    if not (b.has_storage and rows is not None and d.period_last is not None and d.nodeState_last_dt is not None
+            and d.p_state_upper is not None and d.p_state_unitsize is not None):
+        return None
+    planned = rows.select(_n=pl.col("n").cast(pl.Utf8), plan=pl.col("value").cast(pl.Float64))
+    upper = d.p_state_upper.frame.select(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8),
+                                         upper=pl.col("value").cast(pl.Float64))
+    unitsize = d.p_state_unitsize.frame.select(_n=pl.col("n").cast(pl.Utf8), us=pl.col("value").cast(pl.Float64))
+    target = (d.nodeState_last_dt.join(d.period_last, on="d", how="inner")
+              .with_columns(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8))
+              .join(planned, on="_n", how="inner")
+              .join(upper, on=["_n", "_d"], how="left")
+              .join(unitsize, on="_n", how="left")
+              .with_columns(cap=pl.col("upper") * pl.col("us").fill_null(1.0))
+              .with_columns(value=pl.max_horizontal(pl.lit(0.0), pl.min_horizontal("plan", pl.col("cap")
+                                                                                     .fill_null(pl.col("plan")))))
+              .sort("_n", "_d", pl.col("t").cast(pl.Utf8)))
+    if target.height == 0:
+        return None
+    clipped = target.filter((pl.col("plan") - pl.col("value")).abs() > 1e-6 * pl.max_horizontal(
+        pl.lit(1.0), pl.col("plan").abs()))
+    if clipped.height > 0:
+        from flextool import run_warnings
+        run_warnings.warn_grouped(
+            "W-0645", sorted(set(clipped["_n"].to_list())), solve=b.solve_name,
+            details={n: f"planned {p:.6g} MWh, capacity {c if c is not None else 0.0:.6g} MWh, clipped by "
+                        f"{p - v:.6g} MWh" for n, p, c, v in clipped.select("_n", "plan", "cap", "value").iter_rows()})
+    return target.select("n", "d", "t", "value")
 
 
 def _restated(d, target: pl.DataFrame, kind: str) -> pl.DataFrame:

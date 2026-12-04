@@ -97,6 +97,8 @@ from flextool.engine.solve._run_model._nested_storage import (
     _borrow_upper_start,
     _check_borrowed_start,
     _nested_end_rows,
+    check_plan_periods,
+    plan_nodes,
     _record_model_start,
     _record_usage,
     _sequence_match_rows,
@@ -1487,7 +1489,11 @@ def native_run_model(state, solver) -> int:
         _upper_fixed = set()
         if parent_handoff is not None:
             _upper_fixed = {str(n) for _f in ("fix_storage_quantity", "fix_storage_usage", "fix_storage_price")
-                            for n in (_frame_nodes(getattr(parent_handoff, _f, None)))}
+                            for n in (_frame_nodes(getattr(parent_handoff, _f, None)))} | plan_nodes(parent_handoff)
+            check_plan_periods(state=state, solve=solve, complete_solve_name=complete_solve[solve],
+                               parent=parent_roll.get(solve),
+                               parent_complete=complete_solve.get(parent_roll.get(solve)),
+                               parent_handoff=parent_handoff, active_time_lists=active_time_lists)
         _routed_state = carry_router.roll_end_state(solve, _first_step, quiet=_upper_fixed)
         _is_rp_solve = any(ts in state.timeline.rp_weights for ts in active_timeset_names)
         if state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window" and not _is_rp_solve:
@@ -1517,11 +1523,13 @@ def native_run_model(state, solver) -> int:
             level_key=_level_key, provider=sub_solve_provider, routed_state=_routed_state,
             closing=storage_solve_at_solve_end[i], instance_at_model_end=_instance_at_model_end[_instance_of[solve]],
             nested_fixed=(_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
-                          | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None)))
+                          | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None))
+                          | plan_nodes(parent_handoff))
             if parent_handoff is not None else set(),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
-            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve))
+            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve),
+            planned=plan_nodes(parent_handoff))
         for _key in (_provider_keys.HANDOFF_ROLL_END_STATE, _provider_keys.HANDOFF_UPWARD_ROLL_END_STATE):
             sub_solve_provider.put(
                 _key, _routed_state if _routed_state is not None

@@ -268,6 +268,9 @@ class _TimeIndex:
         # (two solves putting the same period on different base timelines) has no end position (end_of).
         self._placed: dict[tuple[str, str], "tuple[str, int] | None"] = {}
         self._hours: dict[str, list[float]] = {}
+        # base period → its base timeline; base timeline → {step name: index}.
+        self._root_of: dict[str, str] = {}
+        self._names: dict[str, dict[str, int]] = {}
 
         def base_of(timeline: str) -> str:
             seen: set = set()
@@ -297,6 +300,7 @@ class _TimeIndex:
                     base_index[root] = {str(name): i for i, (name, _dur) in enumerate(timelines.get(root, []))}
                     base_hours[root] = [float(dur) for _name, dur in timelines.get(root, [])]
                 names = base_index[root]
+                self._root_of.setdefault(base, root)
                 for entry in steps:
                     pos = names.get(str(entry.timestep))
                     if pos is not None:
@@ -313,6 +317,7 @@ class _TimeIndex:
                         ends.append((self._rank[base], _covered_to(base_hours[root], pos, float(last.duration))))
             self._ends[solve] = max(ends) if ends else None
         self._hours = base_hours
+        self._names = base_index
 
     def position(self, period: str, step: str) -> "Position | None":
         """``(period rank, base-timeline index)`` of the start of the step; None when it cannot be placed."""
@@ -320,6 +325,17 @@ class _TimeIndex:
         if base not in self._rank or (base, str(step)) not in self._index:
             return None
         return self._rank[base], self._index[(base, str(step))]
+
+    def timeline_position(self, period: str, step: str) -> "tuple[int, str, int] | None":
+        """``(period rank, base timeline, index)`` of the start of any step of the period's base timeline, also one
+        that no sub-solve uses (a step of a representative-period solve's level plan); None when the period or the
+        step is unknown."""
+        base = self._anchor.get(str(period), str(period))
+        root = self._root_of.get(base)
+        if root is None or base not in self._rank:
+            return None
+        index = self._names.get(root, {}).get(str(step))
+        return None if index is None else (self._rank[base], root, index)
 
     def end_of(self, period: str, step: str, duration: float) -> "EndPosition | None":
         """Where a step ends on the base timeline: ``(period rank, base timeline, base index after the step, branch)``.

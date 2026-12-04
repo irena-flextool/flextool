@@ -27,7 +27,12 @@ from flextool.engine.preprocess.flex_data._handoff_commodity import (
     _extract_cum_sim_hours,
     _extract_cumulative_commodity,
 )
-from flextool.engine.preprocess.flex_data._handoff_storage import _storage_start_and_level, _storage_usage_mwh
+from flextool.engine.preprocess.flex_data._handoff_storage import (
+    _storage_level_plan,
+    _storage_start_and_level,
+    _storage_usage_mwh,
+    is_rp_solve,
+)
 
 
 def build_handoff_from_solution(
@@ -767,6 +772,18 @@ def build_handoff_from_solution(
                     if fq_rows.height > 0:
                         fix_storage_quantity_df = fq_rows
 
+    # ---- storage_level_plan: the chronological level plan of a representative-period solve (not a carrier: the
+    # cascade reads it, solve._run_model._nested_storage).  Its block states are relative to each representative
+    # block, so they never reach a lower solve as a fix_storage_quantity or a storage_level. ----
+    storage_level_plan_df = None
+    rp_solve = is_rp_solve(flex_data)
+    if rp_solve:
+        fix_storage_quantity_df = None
+        # plan_timesteps (period, step): the engine's own frame (emit_plan_timesteps).
+        plan_periods = (set(fs_steps_df["period"].cast(pl.Utf8).to_list())
+                        if fs_steps_df is not None and fs_steps_df.height > 0 else set())
+        storage_level_plan_df = _storage_level_plan(sol, flex_data, nsm_df, plan_periods)
+
     # ---- cumulative_co2: per-(group, period) running total ----
     # Gap F final close-out — native compute via
     # ``_co2_accumulators.compute_co2_rolling_accumulator`` when
@@ -1006,6 +1023,8 @@ def build_handoff_from_solution(
     # nodes handed a nested fix (not carriers: the cascade reads them, solve._run_model) ----
     cycle_start_state_df, storage_level_df, scope_start_state_df = _storage_start_and_level(
         sol, flex_data, nsm_df, unitsize)
+    if rp_solve:
+        storage_level_df = None
 
     return SolveHandoff(
         realized_commission=pl.DataFrame(
@@ -1032,6 +1051,7 @@ def build_handoff_from_solution(
         cumulative_flowgroup=_fg.flowgroup_handoff(flex_data, sol, prior_handoff, _is_dispatch_sibling_parent),
         cycle_start_state=cycle_start_state_df,
         storage_level=storage_level_df,
+        storage_level_plan=storage_level_plan_df,
         scope_start_state=scope_start_state_df,
         realised_storage_usage=realised_storage_usage_df,
     )
