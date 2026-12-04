@@ -17,6 +17,8 @@ A1 ``co2_max_period`` 21900 t/a (240 t): ``up`` burns 240 t in t1-48 (P(30) ∈ 
 A2 ``co2_max_period`` 32850 t/a (360 t): ``up`` is unique, P(h) = 7·min(h, 48), unused allowance M = 360 − 336 = 24.
   Roll 0 quota 210 + 24·30/96 = 217.5 t (row RHS 217.5·91.25 = 19846.875), roll 1 quota 336 + 24·54/96 = 349.5 t
   (RHS (349.5 − 168)·91.25 = 16561.875): gas 336 t.  evenly_over_time: 112.5 by t30, 202.5 by t54: 202.5 t.
+    A stochastic ``disp`` that forks at the start of p2 (p2 like p1): each forecast period's row in roll 0 ends at
+    the forecast's last step u0006, limit 42 + 24·6/96 = 43.5 t.
 A3 two periods p1 (as above) and p2 (availability 1.0: no need), ``co2_max_total`` 21900 t represented (240 t).
   ``up`` burns 240 t in p1; the lower realises 240 t in p1.  evenly_over_time: 240·(54/96)/2 = 67.5 t.
     With ``disp`` over p1 only, the plan exempts it from seeing every period (``up`` does): 240 t.
@@ -62,9 +64,11 @@ def _rp_weights() -> api.Map:
 
 def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: float | None = None,
            method: str = "cap_from_upper_level", second_period: bool = False, plans: bool = True,
-           shape: str = "nested", rp_plans: bool = False, lower_periods: "list[str] | None" = None):
+           shape: str = "nested", rp_plans: bool = False, lower_periods: "list[str] | None" = None,
+           stochastic_p2: bool = False):
     """Toy C; ``shape``: ``nested`` (up ⊃ disp), ``alone`` (disp top-level), ``rp_direct`` (RP inv ⊃ disp),
-    ``three`` (RP inv ⊃ up ⊃ disp)."""
+    ``three`` (RP inv ⊃ up ⊃ disp).  ``stochastic_p2``: p2 has p1's data (gas 7 MW in u1-48), and ``disp`` forks
+    into two forecasts (no realised one) at the start of p2."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
 
@@ -97,12 +101,14 @@ def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: f
         ("unit__outputNode", ("gas", "e"), "other_operational_cost", 100.0),
         ("unit__node__profile", ("pv", "e", "pvp"), "profile_method", "upper_limit"),
         ("profile", "pvp", "profile", _m({**availability,
-                                          **({u: 1.0 for u in _steps("u")} if second_period else {})}, "time")),
+                                          **({u: (0.2 if stochastic_p2 and i < 48 else 1.0)
+                                              for i, u in enumerate(_steps("u"))} if second_period else {})},
+                                         "time")),
         ("group", "cg", "co2_method", "period" if cap_total is None else "total"),
         ("group", "cg", "co2_max_nested_method", method),
         ("solve", "disp", "solve_mode", "rolling_window"),
-        ("solve", "disp", "rolling_solve_horizon", 30.0),
-        ("solve", "disp", "rolling_solve_jump", 24.0),
+        ("solve", "disp", "rolling_solve_horizon", 102.0 if stochastic_p2 else 30.0),
+        ("solve", "disp", "rolling_solve_jump", 96.0 if stochastic_p2 else 24.0),
         ("solve", "disp", "period_timeset", _m({p: timesets[p] for p in lower}, "period")),
         ("solve", "disp", "years_represented", _m({p: 1.0 for p in lower}, "period")),
         ("solve", "disp", "realized_periods", api.Array(lower)),
@@ -136,6 +142,11 @@ def _build(tmp_path_factory, *, cap_period: float | None = 21900.0, cap_total: f
             values.append(("solve", "inv", "plans_to_lower_solve_periods", api.Array(["p1"])))
         top = "inv"
     values.append(("model", "flextool", "solves", api.Array([top])))
+    if stochastic_p2:
+        values += [("solve", "disp", "stochastic_branches",
+                    _m({"p2": _m({b: _m({"u0001": _m({"no": 1.0}, "realized")}, "analysis_time")
+                                  for b in ("fa", "fb")}, "branch")}, "period")),
+                   ("solve", "disp", "dispatch_realization_method", "within_solve")]
     if second_period:
         entities += [("timeline", "tl2"), ("timeset", "ts_full2")]
         values += [("timeline", "tl2", "timestep_duration", _m({u: 1.0 for u in _steps("u")}, "time")),
@@ -191,13 +202,13 @@ def _quota(roll, total: bool = False) -> dict:
     return {tuple(r[:-1]): r[-1] for r in frame.select(*keys, "value").iter_rows()}
 
 
-def _period_rhs(roll) -> float:
-    """The right-hand side of the roll's co2_max_period row of (cg, p1), from the roll's own data."""
+def _period_rhs(roll, period: str = "p1") -> float:
+    """The right-hand side of the roll's co2_max_period row of (cg, period), from the roll's own data."""
     from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
 
     frame = _co2_period_cap_with_carry(roll.flex_data).frame
     frame = frame.with_columns(pl.col("g").cast(pl.Utf8), pl.col("d").cast(pl.Utf8))
-    return float(frame.filter((pl.col("g") == "cg") & (pl.col("d") == "p1"))["value"][0])
+    return float(frame.filter((pl.col("g") == "cg") & (pl.col("d") == period))["value"][0])
 
 
 def test_period_cap_follows_the_plan(tmp_path_factory, coded_log):
@@ -226,6 +237,22 @@ def test_unused_allowance_evenly_over_time(tmp_path_factory):
     """A2 with evenly_over_time."""
     assert _gas(_run(tmp_path_factory, cap_period=32850.0, method="evenly_over_time")) == pytest.approx(
         202.5, abs=TOL)
+
+
+def test_forecast_branches_follow_the_plan(tmp_path_factory):
+    """A2 over two periods with p2 like p1 (``up`` unique: P_p2(h) = 7·min(h, 48), M_p2 = 360 − 336 = 24) and a
+    stochastic ``disp`` (horizon 102 h, jump 96 h) that forks into forecasts fa, fb at the start of p2.  Roll 0
+    holds p1 (t1-96) and the forecasts' u1-6: the row of each forecast period ends at u0006, so its limit is
+    P_p2(6) + 24·6/96 = 42 + 1.5 = 43.5 t, RHS 43.5·91.25 = 3969.375 (the hours share would give 32850·6/96 =
+    2053.125); p1: (336 + 24)·91.25 = 32850.  Roll 1 (u1-96 per forecast): (336 + 24)·91.25 = 32850 each."""
+    steps = _run(tmp_path_factory, cap_period=32850.0, second_period=True, stochastic_p2=True)
+    rolls = _rolls(steps)
+    assert len(rolls) == 2 and all(r.solution is not None and r.solution.optimal for r in rolls)
+    for branch in ("p2_fa", "p2_fb"):
+        assert _quota(rolls[0])[("cg", branch)] == pytest.approx(43.5, abs=TOL)
+        assert _period_rhs(rolls[0], branch) == pytest.approx(3969.375, abs=1e-3)
+        assert _period_rhs(rolls[1], branch) == pytest.approx(32850.0, abs=1e-3)
+    assert _period_rhs(rolls[0], "p1") == pytest.approx(32850.0, abs=1e-3)
 
 
 def test_total_cap_follows_the_plan(tmp_path_factory):
