@@ -1344,7 +1344,7 @@ BUSY_TIMEOUT_S = 10.0
 
 
 def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False,
-                     busy_timeout: float = BUSY_TIMEOUT_S) -> FlattenResult:
+                     busy_timeout: float | None = None) -> FlattenResult:
     """Convert the storages of the current database *path* in the database itself (the FlexTool window: a test copy,
     or a database the user agreed to convert), by the rules of :func:`flatten_database`.
 
@@ -1353,7 +1353,8 @@ def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False,
     own locking orders it with any other writer (a database editor, a run), and a failure or a crash rolls it back,
     so the database is either as it was or fully converted.  When another program committed since the plan was
     read, :class:`DatabaseChangedError` is raised and nothing is written; a database another program keeps locked
-    for longer than *busy_timeout* seconds raises SQLite's "database is locked" error the same way.  The reports are written beside *path* (not for *dry_run*, which only
+    for longer than *busy_timeout* seconds (default :data:`BUSY_TIMEOUT_S`) raises SQLite's "database is locked" error
+    the same way.  The reports are written beside *path* (not for *dry_run*, which only
     plans).  A database older or newer than this FlexTool raises :class:`ValueError` / :class:`NewerDatabaseError`
     (the window upgrades it first)."""
     from datetime import date
@@ -1369,7 +1370,7 @@ def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False,
         if version < FLEXTOOL_DB_VERSION:
             raise ValueError(f"{path} has data version {version}: upgrade it before converting its storages")
         planned_at = _last_commit_ro(path)
-        with open_database_mapping(f"sqlite:///{path.as_posix()}", sqlite_timeout=busy_timeout) as db:
+        with open_database_mapping(f"sqlite:///{path.as_posix()}", sqlite_timeout=BUSY_TIMEOUT_S if busy_timeout is None else busy_timeout) as db:
             result = plan_flattening(db)
             result.source, result.output, result.version = str(path), str(path), version
             if not dry_run:

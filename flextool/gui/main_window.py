@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import glob
 import hashlib
 import logging
 import os
@@ -218,7 +219,8 @@ def upgrade_one(
     *mode* ``"plain"``, ``"frozen_in_place"`` or ``"frozen_copy"`` (then *copy_path* is the copy).  The data
     version is read read-only before (from *path*) and after (from the copy for a frozen copy); an after-read
     that fails on an upgraded file counts as the target version.  The behaviour-change markers are read the same
-    way (plain SQLite, while no mapping is open): the result names the notices the upgrade added and, with the
+    way (plain SQLite, while no mapping is open), and the kept copies beside *path* (the new one is the copy the
+    upgrade kept): the result names the notices the upgrade added and, with the
     minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes;
     either read failing lists none.
     """
@@ -229,6 +231,7 @@ def upgrade_one(
 
     before = _read_flextool_version(sqlite_url_string(path))
     before_m = read_markers_ro(path)
+    kept_before = set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak"))
     if mode == "frozen_copy":
         assert copy_path is not None
         upgraded, failed, messages = _migrate_frozen_copy(
@@ -258,8 +261,9 @@ def upgrade_one(
                 undecided = undecided_names(after_m, "minimum_time_method_written")
             if "storage_fix_method_rewritten" in notices:
                 undecided_nodes = undecided_names(after_m, "storage_fix_method_rewritten")
+    kept = sorted(set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak")) - kept_before)
     return UpgradeResult(name, result_path, before, after, copy_of, upgraded, failed, list(messages),
-                         notices, undecided, undecided_nodes)
+                         notices, undecided, undecided_nodes, kept[0] if kept else None)
 
 
 def _is_ghost_iid(iid: str) -> bool:
@@ -3194,10 +3198,16 @@ class MainWindow(tk.Tk):
         assert self.input_source_mgr is not None
         mgr = self.input_source_mgr
 
+        from flextool.gui import storage_conversion
+
         internal_to_migrate, external_to_migrate, frozen_to_migrate, _notes = mgr.plan_db_migrations()
         copy_errors: list[str] = []
+        # A test build converts the storages of its copies once (those upgraded below, and any left unconverted).
+        test_copies = ([p for p in mgr._registered_sqlite_paths() if project_paths.is_copy(p)]
+                       if project_paths.active() else [])
+        to_convert = storage_conversion.pending_test_copies(test_copies)
 
-        if not internal_to_migrate and not external_to_migrate and not frozen_to_migrate:
+        if not internal_to_migrate and not external_to_migrate and not frozen_to_migrate and not to_convert:
             return [], copy_errors
 
         consent: str = "in_place"
@@ -3244,10 +3254,13 @@ class MainWindow(tk.Tk):
                 mgr.decline_frozen(entry.path)
                 logger.info("%s is frozen and was not migrated (the user chose Cancel).", entry.source_name)
 
-        if not final_list:
+        if not final_list and not to_convert:
             return [], copy_errors
 
         total = len(final_list)
+        title, note = (("Migrating databases", None) if final_list else
+                       ("Converting storages", "The interface is locked until the storages of the test copies are "
+                                               "converted. The summary is shown in the Execution window."))
 
         # Stream step-level progress to the Execution window (like conversion),
         # set up before the modal gate grabs input.
@@ -3262,7 +3275,8 @@ class MainWindow(tk.Tk):
             )
             job_id = job.job_id
             exec_mgr.append_stdout(
-                job_id, f"Migrating {total} database file(s) to the current version.\n"
+                job_id, f"Migrating {total} database file(s) to the current version.\n" if total
+                else "Converting the storages of test copies.\n"
             )
             self._open_or_raise_execution_window()
             if self.execution_window is not None:
@@ -3270,8 +3284,9 @@ class MainWindow(tk.Tk):
 
         dialog = MigrationProgressDialog(
             self,
-            title="Migrating databases",
-            initial_status=f"Preparing to migrate {total} file(s)…",
+            title=title,
+            initial_status=f"Preparing to migrate {total} file(s)…" if total else "Preparing…",
+            note=note,
         )
 
         def _emit(line: str) -> None:
@@ -3279,8 +3294,6 @@ class MainWindow(tk.Tk):
                 exec_mgr.append_stdout(job_id, line)
 
         from datetime import datetime
-
-        from flextool.gui import storage_conversion
 
         run_id = datetime.now().isoformat(timespec="seconds")
         results: list[UpgradeResult] = []
@@ -3324,10 +3337,16 @@ class MainWindow(tk.Tk):
                         _emit(f"[{i}/{total}] {name}: already up to date.")
                     if result.failed:
                         outcome["failed"] = True
-                    # A test build converts its copy's storages here; a normal build keeps what it would convert.
-                    found = storage_conversion.after_upgrade(result, mode, _emit)
+                    # A normal build keeps what it would convert, to ask below.
+                    found = storage_conversion.after_upgrade(result, mode)
                     if found is not None:
                         offers.append(found)
+                # A test build converts each copy once: those just upgraded, and any a busy database held back.
+                for path in storage_conversion.pending_test_copies(test_copies):
+                    if dialog.cancel_requested:
+                        break
+                    dialog.update_status(f"Converting the storages of {path.name}…")
+                    storage_conversion.convert_test_copy(path, _emit)
             finally:
                 if exec_mgr is not None and job_id is not None:
                     if outcome["failed"]:

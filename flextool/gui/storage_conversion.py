@@ -1,22 +1,25 @@
-"""Converting old storages into built-in storages from the FlexTool window, right after the upgrade to data version 85
-(decision D76; the rules are ``flextool-flatten-storages``'s, :mod:`flextool.update_flextool.flatten_storages`).
+"""Converting old storages into built-in storages from the FlexTool window (decision D76; the rules are
+``flextool-flatten-storages``'s, :mod:`flextool.update_flextool.flatten_storages`).  The conversion is made in the
+database itself, in one write transaction (:func:`~flextool.update_flextool.flatten_storages.flatten_in_place`).
 
-* A test build converts each of its test copies (``<name>.v85test.sqlite``) once: when the window upgrades the
-  copy across version 85, which happens once per copy (a deleted copy is copied, upgraded and converted again).
-  The summary goes to the Execution window and the GUI log, the full report beside the copy.
+* A test build converts each of its test copies (``<name>.v85test.sqlite``) once: every migration run of the
+  window converts the current, not frozen copies that do not carry the conversion marker yet (the conversion writes
+  it, also when nothing converts).  So a copy is converted right after its upgrade, and a copy another program
+  kept busy is converted at the next refresh; a deleted copy is copied, upgraded and converted again.  The summary
+  goes to the Execution window and the GUI log, the full report beside the copy.  Excel copies are not converted.
 * A normal build offers the conversion of a database it has just upgraded across version 85, when a storage would
   convert: Convert / Not now, the report one click away.  The offer comes only with that upgrade, so a database the
   user said "Not now" to is not asked about again (it is current from then on; the storages page names the command
   for later); within a session a database is asked about at most once.
 
-Frozen sources are never converted (only ``"plain"`` upgrades count).  :func:`after_upgrade` runs on the migration
-worker (no Tk); :func:`offer` on the Tk thread.
+Frozen sources are never converted.  :func:`after_upgrade`, :func:`pending_test_copies` and
+:func:`convert_test_copy` run on the migration worker (no Tk); :func:`offer` on the Tk thread.
 """
 from __future__ import annotations
 
 import logging
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,10 +35,11 @@ _declined: set[Path] = set()
 
 @dataclass(frozen=True)
 class Offer:
-    """A database a normal build has just upgraded, whose storages *plan* (a dry run) would convert."""
+    """A database a normal build has just upgraded, whose storages *plan* (a dry run) would convert; *kept_copy*: the
+    copy the upgrade kept of it, if any."""
     name: str
     path: Path
-    before: int
+    kept_copy: Path | None
     plan: object                # flatten_storages.FlattenResult
 
 
@@ -49,32 +53,15 @@ def crossed_storage_class(upgrade) -> bool:
             and upgrade.before < KEPT_COPY_VERSION <= upgrade.after)
 
 
-def after_upgrade(upgrade, mode: str, emit: Callable[[str], None]) -> Offer | None:
-    """After the window upgraded one file (*mode* as ``main_window.upgrade_one``): convert a test build's copy, or
-    return the :class:`Offer` of a normal build's database with storages to convert; *emit* writes a line to the
-    Execution window.  Nothing for a frozen source, an upgrade that did not cross version 85, or a failure (logged
-    and emitted; the database is as the upgrade left it)."""
-    from flextool.update_flextool.flatten_storages import flatten_in_place, report_paths, summary_lines
+def after_upgrade(upgrade, mode: str) -> Offer | None:
+    """After a normal build's window upgraded one file (*mode* as ``main_window.upgrade_one``): the :class:`Offer` of a
+    database upgraded across version 85 with storages to convert.  Nothing in a test build (its copies are converted
+    by :func:`convert_test_copy`), for a frozen source, or when the plan cannot be read (logged)."""
+    from flextool.update_flextool.flatten_storages import flatten_in_place
 
-    if mode != "plain" or not crossed_storage_class(upgrade):
+    if project_paths.active() or mode != "plain" or not crossed_storage_class(upgrade):
         return None
     path = Path(upgrade.path)
-    if project_paths.active():
-        if not project_paths.is_copy(path):
-            return None
-        try:
-            result = flatten_in_place(path)
-        except Exception as exc:
-            logger.error("Test build: the storages of %s were not converted (%s); it is as the upgrade left it.",
-                         path.name, exc, exc_info=True)
-            emit(f"{path.name}: the storages were not converted: {exc}")
-            return None
-        lines = [f"Test build: converted the storages of {path.name} into built-in storages where they qualify "
-                 f"(full report: {report_paths(path)[0]}):", *(f"  {line}" for line in summary_lines(result))]
-        for line in lines:
-            emit(line)
-        logger.warning("\n".join(lines))
-        return None
     try:
         plan = flatten_in_place(path, dry_run=True)
     except Exception as exc:
@@ -82,7 +69,51 @@ def after_upgrade(upgrade, mode: str, emit: Callable[[str], None]) -> Offer | No
         return None
     if not plan.converted:
         return None
-    return Offer(upgrade.name, path, upgrade.before, plan)
+    return Offer(upgrade.name, path, upgrade.kept_copy, plan)
+
+
+def pending_test_copies(paths: Iterable[Path]) -> list[Path]:
+    """The test copies among the sqlite sources *paths* that a test build converts now: current (upgraded), not
+    frozen and without the conversion marker.  ``[]`` outside a test build."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.flatten_storages import converted_marker
+    from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, read_frozen
+
+    if not project_paths.active():
+        return []
+    pending: list[Path] = []
+    for path in paths:
+        if path.suffix.lower() != ".sqlite" or not project_paths.is_copy(path) or not path.is_file():
+            continue
+        try:
+            if (read_db_version_ro(path) == FLEXTOOL_DB_VERSION and read_frozen(path) is None
+                    and converted_marker(path) is None):
+                pending.append(path)
+        except FrozenCheckError as exc:
+            logger.info("Test build: %s cannot be read now (%s); its storages are converted at a later refresh.",
+                        path.name, exc)
+    return pending
+
+
+def convert_test_copy(path: Path, emit: Callable[[str], None]) -> bool:
+    """Convert the storages of the test copy *path* (:func:`pending_test_copies`); the summary goes to *emit* (the
+    Execution window) and the GUI log.  Returns whether it was done; a failure leaves the copy as it was (one
+    transaction) and the next refresh tries again."""
+    from flextool.update_flextool.flatten_storages import flatten_in_place, report_paths, summary_lines
+
+    try:
+        result = flatten_in_place(path)
+    except Exception as exc:
+        logger.warning("Test build: the storages of %s were not converted (%s); it is as it was, and the next "
+                       "refresh tries again.", path.name, exc, exc_info=True)
+        emit(f"{path.name}: the storages were not converted ({exc}); the next refresh tries again.")
+        return False
+    lines = [f"Test build: converted the storages of {path.name} into built-in storages where they qualify "
+             f"(full report: {report_paths(path)[0]}):", *(f"  {line}" for line in summary_lines(result))]
+    for line in lines:
+        emit(line)
+    logger.warning("\n".join(lines))
+    return True
 
 
 def offer(parent: tk.Misc, item: Offer) -> bool:
@@ -104,8 +135,9 @@ def offer(parent: tk.Misc, item: Offer) -> bool:
         message_box.name_list(f"{c.new_name or name}: {c.method} on node {c.node}"
                               for name, c in plan.converted.items()),
         "Convert replaces each by a built-in storage on its node: the storage node and its connection or units "
-        "go, and the model stays the same. The report lists every change. The copy of the database from before "
-        f"the upgrade ({item.path.name}.v{item.before}.bak) stays as it is.",
+        "go, and the model stays the same. The report lists every change. "
+        + (f"The copy of the database from before the upgrade, {item.kept_copy.name}, stays as it is."
+           if item.kept_copy is not None else "The upgrade kept no copy of the database from before it."),
     ]
     if plan.refused:
         other = len(plan.refused)

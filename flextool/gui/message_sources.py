@@ -69,7 +69,8 @@ class UpgradeResult:
     the frozen file's name when *path* is its upgraded copy; *messages*: those of ``check_and_upgrade_database``;
     *notices*: the behaviour-change ids whose markers the upgrade added; *undecided*: the units the upgrade could
     not decide a ``minimum_time_method`` for; *undecided_nodes*: the storages it could not decide a
-    ``storage_start_end_method`` for.
+    ``storage_start_end_method`` for; *kept_copy*: the copy of the database from before the upgrade that the upgrade
+    kept (``<name>.v84.bak``, ``<name>.v84.2.bak`` ...), ``None`` when it kept none.
     """
     name: str
     path: Path
@@ -82,6 +83,7 @@ class UpgradeResult:
     notices: tuple[str, ...] = ()
     undecided: tuple[str, ...] = ()
     undecided_nodes: tuple[str, ...] = ()
+    kept_copy: Path | None = None
 
 
 def post_upgrades(center: MessageCenter | None, results: Iterable[UpgradeResult], run: str) -> None:
