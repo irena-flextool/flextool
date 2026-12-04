@@ -22,6 +22,8 @@ class MigrationProgressDialog(tk.Toplevel):
       - ``cancel_requested`` — read-only ``bool`` property; True after
         the user clicked Cancel (worker polls this via ``cancel_check``).
 
+    *note* replaces the paragraph about the migration (another job of the same run, e.g. converting storages).
+
     The dialog is shown by constructing it and then calling
     ``parent.wait_window(self)``.  It does not spawn the worker thread
     itself — the caller is responsible for that.
@@ -32,6 +34,7 @@ class MigrationProgressDialog(tk.Toplevel):
         parent: tk.Misc,
         title: str = "Migrating database…",
         initial_status: str = "Preparing…",
+        note: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.title(title)
@@ -69,7 +72,7 @@ class MigrationProgressDialog(tk.Toplevel):
 
         note_lbl = ttk.Label(
             self,
-            text=(
+            text=note or (
                 "The interface is locked until the migration finishes. "
                 "Detailed progress is shown in the Execution window. "
                 "Click Cancel to stop after the current step — a cancelled "

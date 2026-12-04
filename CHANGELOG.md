@@ -139,6 +139,14 @@ reference page has a section "What changed for my storages in 4.8.0".
   upgrade it has its old storage node's name). In the copy, the converted storages report in the storage tables
   instead of the connection, unit and node tables. See
   [Storages](reference/storages.md#converting-existing-storages).
+- **The FlexTool window offers the conversion after the upgrade.** When the window upgrades a database to data
+  version 85 and some of its storages would convert, it asks once: "N storages can be converted to built-in
+  storages", with **Convert**, **Not now** and **Show report**. Convert converts that database by the same rules
+  as `flextool-flatten-storages`, in one database transaction (all or nothing; the copy kept before the upgrade,
+  `<name>.v84.bak`, stays as it is), and writes the report beside it; Not now leaves it as it is and the question
+  does not come back (the command still converts it later). A test version of FlexTool converts its database test
+  copies itself, once, right after it upgrades them (a copy another program keeps busy at the next refresh), and
+  writes the summary to the log and the full report beside the copy; Excel test copies are not converted.
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
   `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
@@ -255,6 +263,13 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 ### Fixes
 
+- **A database upgrade no longer leaves `<database>.migrate.lock` files beside the database.** The lock that keeps
+  two upgrades of one database apart is removed when the upgrade ends (also when it fails or is cancelled). A lock
+  file left by FlexTool 4.7 and older goes at the next upgrade of its database, and the FlexTool window removes the
+  ones no FlexTool is using when it lists a project's input sources.
+- **The copy of a workbook kept by an upgrade (`<stem>.v84.bak.xlsx`) is not listed as an input source.**
+- **A FlexTool test version keeps no `.v84.bak` of its test copies** (`<name>.v85test.sqlite.v84.bak`): the original
+  file is the copy of the database before the upgrade.
 - **The results of a run of one time step with a storage are written.** Writing them stopped with
   `'numpy.float64' object has no attribute 'reindex'` in the storage state change (also in 4.7).
 - **The description of unit `availability` in the database describes the 4.7.3 behaviour.** It said the online

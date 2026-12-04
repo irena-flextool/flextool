@@ -48,6 +48,8 @@ SETTINGS = "settings.yaml"
 
 #: A test copy of any test build, or a file made from one (``a.v85test_v85.sqlite``): the mark in the file stem.
 _TEST_COPY = re.compile(r"\.v\d+test(?:[._]|$)")
+#: A copy an upgrade keeps: the mark in the file name (:func:`is_kept_copy`).
+_KEPT_COPY = re.compile(r"\.v\d+(?:\.\d+)?\.bak(?:\.|$)")
 #: The form a non-empty :data:`TEST_BUILD_TAG` must have, so that every other build recognises its copies.
 TAG_FORM = re.compile(r"v\d+test")
 
@@ -121,6 +123,12 @@ def settings_file(project_path: Path) -> Path:
     return path
 
 
+def is_kept_copy(path: PurePath) -> bool:
+    """Whether *path* is a copy an upgrade keeps (``migration_backup.kept_copy_path`` / ``kept_workbook_path``:
+    ``a.sqlite.v84.bak``, ``a.v84.2.bak.xlsx``)."""
+    return _KEPT_COPY.search(path.name) is not None
+
+
 def is_test_copy(path: PurePath) -> bool:
     """Whether *path* is a test copy of any test build (``a.v85test.sqlite``) or a file made from one."""
     return _TEST_COPY.search(path.stem) is not None
@@ -133,8 +141,10 @@ def is_copy(path: PurePath) -> bool:
 
 def is_listed(path: PurePath) -> bool:
     """Whether a file named like *path* in ``input_sources/`` is listed as an input source by this build: everything
-    but test copies, and while the mode is on also this build's own copies (an original is listed through its
-    copy)."""
+    but the copies an upgrade keeps (``a.v84.bak.xlsx``) and test copies, and while the mode is on also this build's
+    own copies (an original is listed through its copy)."""
+    if is_kept_copy(path):
+        return False
     return not is_test_copy(path) or (active() and is_copy(path))
 
 

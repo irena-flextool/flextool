@@ -354,3 +354,22 @@ def test_add_dialog_refuses_another_test_builds_name(tmp_path, monkeypatch, acti
     input_dir, told = _add_files(tmp_path, monkeypatch, ["plan.v84test.sqlite"])
     assert list(input_dir.iterdir()) == []
     assert [title for title, _text in told] == ["Choose another file name"]
+
+
+@pytest.mark.parametrize("build", ["normal_build", "active"])
+def test_lock_files_and_kept_copies_are_not_sources(tmp_path, schema_db_url, build, request):
+    """A migration lock file (``a.sqlite.migrate.lock``) and the copies an upgrade keeps (``a.sqlite.v84.bak``,
+    ``b.v84.bak.xlsx``, ``b.v84.2.bak.xlsx``) are never input sources, and a test build makes no copy of them."""
+    request.getfixturevalue(build)
+    project = _project(tmp_path, schema_db_url)
+    src = project / "input_sources"
+    shutil.copy2(src / "a.sqlite", src / "a.sqlite.v84.bak")
+    (src / "a.sqlite.migrate.lock").write_text("", encoding="utf-8")
+    shutil.copy2(src / "b.xlsx", src / "b.v84.bak.xlsx")
+    shutil.copy2(src / "b.xlsx", src / "b.v84.2.bak.xlsx")
+    names = [s.name for s in _mgr(project).refresh()]
+    if build == "active":
+        assert names == ["a.v85test.sqlite", "b.v85test.xlsx"]
+        assert not [p.name for p in src.iterdir() if ".bak" in p.name and "v85test" in p.name]
+    else:
+        assert names == ["a.sqlite", "b.xlsx"]

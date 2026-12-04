@@ -5,7 +5,7 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from flextool import project_paths
@@ -680,7 +680,8 @@ class InputSourceManager:
         first two lists: it is in *frozen_to_migrate*, unless the user
         declined it this session or a registered source is already its
         migrated copy.  Every probe reads the file with sqlite3 read-only,
-        so planning never changes a file.  The notes (files that could not
+        so planning never changes a database; it removes the migration lock
+        files no one holds (:meth:`_remove_leftover_locks`).  The notes (files that could not
         be planned, :class:`PlanningNote`) are also kept in
         :attr:`planning_notes` until the next plan.
         """
@@ -712,6 +713,7 @@ class InputSourceManager:
                 continue
             candidates.append((ext_name, abs_path, True))
 
+        self._remove_leftover_locks(path for _name, path, _external in candidates)
         from flextool.update_flextool.frozen import read_db_version_ro
 
         newer_databases: list[NewerDatabase] = []
@@ -765,6 +767,19 @@ class InputSourceManager:
         self.planning_notes = list(planning_notes)
         self.newer_databases = newer_databases
         return internal_to_migrate, external_to_migrate, frozen_to_migrate, planning_notes
+
+    def _remove_leftover_locks(self, databases: Iterable[Path]) -> None:
+        """Remove the migration lock files in ``input_sources/`` and beside *databases* that no one holds: FlexTool
+        4.7 and older left them after every migration, and a crash still does."""
+        from flextool._file_lock import remove_if_free
+        from flextool.update_flextool.migrate_before_run import LOCK_SUFFIX, migration_lock_path
+
+        locks = {migration_lock_path(path.resolve()) for path in databases}
+        if self.input_dir.is_dir():
+            locks.update(f.resolve() for f in self.input_dir.iterdir() if f.name.endswith(LOCK_SUFFIX))
+        for lock in sorted(locks):
+            if lock.is_file() and remove_if_free(lock):
+                logger.info("Removed the leftover migration lock file %s.", lock)
 
     def newer_to_warn(self) -> list[NewerDatabase]:
         """The newer databases of the latest plan not yet warned about this session; they count as warned now."""

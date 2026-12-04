@@ -466,6 +466,7 @@
  "tests/gui/test_settings_io_calibrate.py": 0.0,
  "tests/gui/test_solver_fix_offer.py": 0.0,
  "tests/gui/test_solver_options_dialog.py": 0.0,
+ "tests/gui/test_storage_conversion.py": 25.0,
  "tests/gui/test_test_build_copies.py": 10.0,
  "tests/gui/test_upgrade_notices.py": 0.8,
  "tests/gui/test_warm_markers.py": 0.0,
@@ -639,5 +640,7 @@
  "tests/update_flextool/test_v83_startup_method.py": 21.8,
  "tests/update_flextool/test_v84_branching.py": 24.4,
  "tests/update_flextool/test_v85_rp_envelope_marker.py": 0.5,
- "tests/update_flextool/test_value_list_repair_block.py": 1.8
+ "tests/update_flextool/test_value_list_repair_block.py": 1.8,
+ "tests/update_flextool/test_flatten_in_place.py": 35.0,
+ "tests/update_flextool/test_migration_lock_files.py": 20.0
 }

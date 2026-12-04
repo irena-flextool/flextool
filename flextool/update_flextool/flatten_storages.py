@@ -20,7 +20,8 @@ One failing scenario keeps the storage as it is, and the report names it.  The r
 ``docs/reference/storages.md`` ("Converting existing storages").  One exception is reported, not refused: a balance
 slack of X that the built-in storage lacks (the slack it has follows the sign of its inflow).
 
-:func:`flatten_database` works on a copy: the database it is given is never changed.
+:func:`flatten_database` works on a copy: the database it is given is never changed.  :func:`flatten_in_place`
+(the FlexTool window) converts the database itself in one write transaction.
 """
 from __future__ import annotations
 
@@ -1245,6 +1246,26 @@ class NewerDatabaseError(RuntimeError):
     pass
 
 
+def _check_version(source: Path) -> int:
+    """The data version of *source*; raises for a file that is not a FlexTool database or is newer than this one."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.frozen import read_db_version_ro
+
+    version = read_db_version_ro(source)
+    if version is None:
+        raise ValueError(f"{source} is not a FlexTool database")
+    if version > FLEXTOOL_DB_VERSION:
+        raise NewerDatabaseError(f"{source} has data version {version}, made by a newer FlexTool (this one reads up "
+                                 f"to {FLEXTOOL_DB_VERSION})")
+    return version
+
+
+def _write_reports(result: FlattenResult, output: Path) -> None:
+    text, js = report_paths(output)
+    text.write_text(result.report_text(), encoding="utf-8")
+    js.write_text(json.dumps(result.report_json(), indent=1), encoding="utf-8")
+
+
 def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, storages: list[str] | None = None,
                      conversions: dict[str, float] | None = None, renames: dict[str, str] | None = None,
                      dry_run: bool = False) -> FlattenResult:
@@ -1256,19 +1277,13 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.frozen import read_db_version_ro
 
     source, output = Path(source).resolve(), Path(output).resolve()
     if output == source:
         raise ValueError("the output must be another file than the input")
     if output.exists():
         raise FileExistsError(f"{output} exists; the tool never overwrites a file")
-    version = read_db_version_ro(source)
-    if version is None:
-        raise ValueError(f"{source} is not a FlexTool database")
-    if version > FLEXTOOL_DB_VERSION:
-        raise NewerDatabaseError(f"{source} has data version {version}, made by a newer FlexTool (this one reads up "
-                                 f"to {FLEXTOOL_DB_VERSION})")
+    version = _check_version(source)
     output.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(suffix=".sqlite", dir=output.parent)
     os.close(fd)
@@ -1289,7 +1304,95 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
     finally:
         if tmp.exists():
             tmp.unlink()
-    text, js = report_paths(output)
-    text.write_text(result.report_text(), encoding="utf-8")
-    js.write_text(json.dumps(result.report_json(), indent=1), encoding="utf-8")
+    _write_reports(result, output)
     return result
+
+
+#: The metadata row a conversion in place writes in the same commit (``<ISO date>|<converted storages>``): the
+#: FlexTool window of a test build converts each test copy until it carries it.
+CONVERTED_MARKER = "flextool_storages_converted"
+
+
+class DatabaseChangedError(RuntimeError):
+    """Another program committed to the database while its storages were being converted; nothing was written."""
+
+
+def _last_commit_ro(path: Path) -> int | None:
+    """The id of the newest commit of the database at *path*, read read-only."""
+    import sqlite3
+
+    from flextool.update_flextool.frozen import ro_uri
+
+    con = sqlite3.connect(ro_uri(path), uri=True)
+    try:
+        row = con.execute('SELECT max(id) FROM "commit"').fetchone()
+    finally:
+        con.close()
+    return None if row is None else row[0]
+
+
+def converted_marker(path: str | os.PathLike) -> str | None:
+    """The :data:`CONVERTED_MARKER` of the database at *path* (read read-only), or ``None``; a file that cannot be
+    read raises :class:`~flextool.update_flextool.frozen.FrozenCheckError`."""
+    from flextool.update_flextool.frozen import _newest
+
+    return _newest(Path(path), CONVERTED_MARKER)
+
+
+#: How long :func:`flatten_in_place` waits for another program's write lock on the database (seconds).
+BUSY_TIMEOUT_S = 10.0
+
+
+def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False,
+                     busy_timeout: float | None = None) -> FlattenResult:
+    """Convert the storages of the current database *path* in the database itself (the FlexTool window: a test copy,
+    or a database the user agreed to convert), by the rules of :func:`flatten_database`.
+
+    The conversion and :data:`CONVERTED_MARKER` (written also when no storage converts) are one commit, one SQLite
+    write transaction through the same commit path as the migrations, under the database's migration lock: SQLite's
+    own locking orders it with any other writer (a database editor, a run), and a failure or a crash rolls it back,
+    so the database is either as it was or fully converted.  When another program committed since the plan was
+    read, :class:`DatabaseChangedError` is raised and nothing is written; a database another program keeps locked
+    for longer than *busy_timeout* seconds (default :data:`BUSY_TIMEOUT_S`) raises SQLite's "database is locked" error
+    the same way.  The reports are written beside *path* (not for *dry_run*, which only
+    plans).  A database older or newer than this FlexTool raises :class:`ValueError` / :class:`NewerDatabaseError`
+    (the window upgrades it first)."""
+    from datetime import date
+
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.frozen import _replace_rows
+    from flextool.update_flextool.migrate_before_run import migration_lock
+
+    path = Path(path).resolve()
+    with migration_lock(path):
+        version = _check_version(path)
+        if version < FLEXTOOL_DB_VERSION:
+            raise ValueError(f"{path} has data version {version}: upgrade it before converting its storages")
+        planned_at = _last_commit_ro(path)
+        with open_database_mapping(f"sqlite:///{path.as_posix()}", sqlite_timeout=BUSY_TIMEOUT_S if busy_timeout is None else busy_timeout) as db:
+            result = plan_flattening(db)
+            result.source, result.output, result.version = str(path), str(path), version
+            if not dry_run:
+                if result.converted:
+                    apply_flattening(db, result)
+                converted = ", ".join(result.converted) or "none"
+                _replace_rows(db, CONVERTED_MARKER, f"{date.today().isoformat()}|{converted}"[:255])
+                if _last_commit_ro(path) != planned_at:
+                    raise DatabaseChangedError(f"{path.name} changed while its storages were being converted (another "
+                                               "program saved to it); nothing was converted")
+                db.commit_session("flextool-flatten-storages: " + converted)
+                result.written = bool(result.converted)
+    if not dry_run:
+        _write_reports(result, path)
+    return result
+
+
+def summary_lines(result: FlattenResult) -> list[str]:
+    """The report in short, for a log: the converted storages with their method and node, and each storage not
+    converted with its reasons."""
+    lines = [f"converted: storage {c.new_name or name} ({c.method}) on node {c.node}, from node {c.old_node}"
+             for name, c in result.converted.items()]
+    for name, reasons in result.refused.items():
+        lines.append(f"not converted: storage {name}: " + "; ".join(reasons))
+    return lines or ["no node_is_the_storage storage in the database"]
