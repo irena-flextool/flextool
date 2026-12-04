@@ -246,7 +246,7 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 |-----------------|---------------------------------------------------------------|
 | `smoke`         | Layer-1 + scenarios on the per-commit CI gate (<1 min)        |
 | `solver`        | Touches a real solver (HiGHS), 5–60 s each                    |
-| `slow`          | >~30 s — nightly only                                         |
+| `slow`          | >~30 s; CI runs them in the sharded Tests workflow            |
 | `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios_*.py`) |
 | `perturbation`  | Tier 6 single-multiplier perturbation tests                   |
 | `emission`      | Tier 7 MPS row-count emission tests                           |
@@ -266,16 +266,19 @@ deselects them, and because a command-line `-m` replaces that one, the
 conftest also skips them unless the `-m` expression names `csv_reload`.
 Run them with `pytest -m csv_reload tests/csv_reload/`.
 
-`.github/workflows/ci.yml` defines the three-tier CI gate:
+`.github/workflows/ci.yml` gates every push and PR:
 
-- **smoke** — every push and PR; runs
-  `pytest -m "smoke or (not slow and not solver)"` with a 1-minute
-  timeout.
-- **full** — push to `master` and nightly cron; full Layer-1 plus
-  Layer-2 MPS parity (30-minute timeout).
-- **slow** — nightly only; `-m slow`.
-- **gui-tests** — every push and PR, a required check: the Tk tests
-  under xvfb (see "GUI tests" below).
+- **smoke** — `ruff check .` and `pytest -m smoke` (5-minute timeout).
+- **docs-check** — `tests/docs` and a strict mkdocs build.
+- **gui-tests** — a required check: the Tk tests under xvfb (see "GUI
+  tests" below).
+- **enum-mode** — nightly and on a manual run, non-gating: the axis-Enum
+  mode LP parity.
+
+The whole suite, the `slow` tests included, runs in `.github/workflows/tests.yml`:
+4 time-balanced shards per OS / Python cell, and the `nightly_heavy` tests in its
+nightly-heavy job (nightly, and on a manual run unless its `nightly_heavy` input
+is unticked).
 
 ### GUI tests
 

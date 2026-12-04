@@ -7,7 +7,7 @@ family) is ``tests/engine/test_axis_enum_lp_parity_sites.py``.
 
 Every test collected under this folder gets the ``axis_enums`` marker.  The default ``addopts``
 (``-m "not csv_reload and not axis_enums"``) deselects them.  A command-line ``-m`` replaces the addopts one
-(CI's ``-m smoke`` / ``-m slow``), so they are also skipped unless the ``-m`` expression names ``axis_enums``.
+(CI's ``-m smoke`` and the shards' ``-m``), so they are also skipped unless the ``-m`` expression names ``axis_enums``.
 """
 from __future__ import annotations
 

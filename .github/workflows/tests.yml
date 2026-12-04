@@ -14,6 +14,11 @@ on:
     # 02:00 UTC nightly: only the `nightly-heavy` job runs on this trigger.
     - cron: "0 2 * * *"
   workflow_dispatch:
+    inputs:
+      nightly_heavy:
+        description: "Also run the nightly-heavy job (~40 min, 2 Linux jobs)"
+        type: boolean
+        default: true
 
 # The tests and every FlexTool run they start are single-threaded (polars and HiGHS): the xdist
 # workers already use every vCPU, so more threads per worker only oversubscribe the runner.
@@ -25,12 +30,15 @@ jobs:
   template-check:
     name: Verify master template is up to date
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: pip install -e .
@@ -76,12 +84,16 @@ jobs:
           - {os: macos-15, python: "3.14"}
         shard: [1, 2, 3, 4]
     runs-on: ${{ matrix.cell.os }}
+    # About 2x the slowest shard seen (92 min, Windows): a native hang ends here, not at GitHub's 6 h default.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.cell.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -106,8 +118,9 @@ jobs:
     # nested-cascade determinism, calibration loop, energy-margin adder
     # cascades, ...) that the PR `test` job deselects. A fast representative of
     # each area stays in the PR run. Linux only: Linux is the authoritative
-    # platform (Windows / macOS are non-blocking).
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # platform (Windows / macOS are non-blocking). A manual dispatch runs it unless
+    # its `nightly_heavy` input is unticked.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly_heavy)
     name: nightly-heavy (ubuntu-latest, ${{ matrix.python }})
     strategy:
       fail-fast: false
@@ -121,6 +134,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |

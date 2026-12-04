@@ -4,9 +4,9 @@ name: CI
 #   smoke  — every push and pull_request; <1 min, blocks merge
 #   docs-check — every push and pull_request: tests/docs and a mkdocs build with the generated pages
 #   gui-tests — every push and pull_request: the Tk tests of tests/gui under xvfb with a window manager
-#   slow   — nightly only; xlsx workflow + other slow integration tests
-# The whole suite runs sharded in the Tests workflow (tests.yml) and its heaviest
-# modules in that workflow's nightly-heavy job.
+#   enum-mode — nightly and manual: the axis-Enum mode LP parity (non-gating)
+# The whole suite, the `slow` tests included, runs sharded in the Tests workflow
+# (tests.yml) and its heaviest tests in that workflow's nightly-heavy job.
 
 on:
   push:
@@ -40,6 +40,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -65,6 +67,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         # As the smoke job, plus the MkDocs toolchain of docs.yml.
@@ -98,6 +102,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install the display and the window manager
         run: |
@@ -112,25 +118,6 @@ jobs:
         run: >-
           xvfb-run -a sh -c 'openbox & sleep 1;
           python -m pytest tests/gui --run-gui --gui-only -v --tb=short -n 0 --timeout 300'
-
-  slow:
-    name: Slow (nightly only)
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-
-      - name: Install dependencies
-        run: |
-          pip install -e ".[dev]"
-
-      - name: Run slow tests
-        run: pytest tests/ -v --tb=short -n logical -m slow
 
   enum-mode:
     name: Axis-Enum mode LP parity (nightly, non-gating)
@@ -147,6 +134,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
