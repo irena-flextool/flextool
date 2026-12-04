@@ -560,13 +560,13 @@ def emit_per_solve_sets(
 
 
 def _invest_window(source, solve_data_dir: Path, provider, ed_invest_pairs: list[tuple[str, str]],
-                   period_in_use: list[str], entity_set: list[str], lm_for_e: dict[str, set[str]],
+                   period_in_use: list[str], entity_set: list[str],
                    period_with_history: list[str]) -> list[tuple[str, str, str]]:
     """``[(e, d_invest, d)]``: :func:`._cohorts.invest_alive` of the investment cohorts of ``ed_invest_pairs``
     (:func:`._cohorts.invest_cohorts`, with the start of operation of the decisions with a construction lead time),
-    ordered by lifetime_method (reinvest_choice, reinvest_automatic, no_reinvestment), then entity (``entity_set``),
-    decision (``period_with_history``) and period (``period_in_use``)."""
-    from flextool.engine.preprocess.params._cohorts import as_names, invest_alive, invest_cohorts
+    ordered by the cohorts' lifetime_method (reinvest_choice, reinvest_automatic, no_reinvestment), then entity
+    (``entity_set``), decision (``period_with_history``) and period (``period_in_use``)."""
+    from flextool.engine.preprocess.params._cohorts import KIND_INVEST, as_names, invest_alive, invest_cohorts
     from flextool.engine.preprocess.params._derived._invest_apply import _build_commission_lf
     from flextool.engine.preprocess.params._derived._scope import _read_active_solve
     if not ed_invest_pairs or not period_in_use:
@@ -580,10 +580,13 @@ def _invest_window(source, solve_data_dir: Path, provider, ed_invest_pairs: list
     ed_invest = ed_invest.pipe(rename_to_axis, {"e": "e", "d": "d"})
     commission_lf = _build_commission_lf(source, active, ed_invest.lazy(), list(period_in_use), workdir,
                                          provider=provider)
-    _rows, alive = invest_cohorts(source, active, ed_invest, list(period_in_use), workdir, provider=provider,
-                                  commission_lf=commission_lf,
-                                  eol_methods=eol_methods_of(provider.get(RUN_EXISTING_COHORT_KEY)))
+    rows, alive = invest_cohorts(source, active, ed_invest, list(period_in_use), workdir, provider=provider,
+                                 commission_lf=commission_lf,
+                                 eol_methods=eol_methods_of(provider.get(RUN_EXISTING_COHORT_KEY)))
     edd = as_names(invest_alive(alive), ["e", "d_invest", "d"])
+    lm_for_e: dict[str, set[str]] = {}
+    for e, m in rows.filter(pl.col("kind") == KIND_INVEST).select(pl.col("e").cast(pl.Utf8), "method").iter_rows():
+        lm_for_e.setdefault(str(e), set()).add(str(m))
     method_rank = {m: i for i, m in enumerate(("reinvest_choice", "reinvest_automatic", NO_REINVESTMENT))}
     entity_rank = {e: i for i, e in enumerate(entity_set)}
     decision_rank = {d: i for i, d in enumerate(period_with_history)}
@@ -623,11 +626,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     methods_for_e: dict[str, set[str]] = {}
     for e, m in eim:
         methods_for_e.setdefault(e, set()).add(m)
-
-    elm = _read_pairs(solve_data_dir / "entity__lifetime_method.csv", provider=provider)
-    lm_for_e: dict[str, set[str]] = {}
-    for e, m in elm:
-        lm_for_e.setdefault(e, set()).add(m)
 
     group_invest = _read_singles(solve_data_dir / "group_invest.csv", provider=provider)
     group_divest = _read_singles(solve_data_dir / "group_divest.csv", provider=provider)
@@ -700,7 +698,7 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     # decision and period.
     _emit_tuples(provider, "solve_data/edd_invest.csv", ("entity", "period_history", "period"),
                  _invest_window(source, solve_data_dir, provider, ed_invest_pairs, period_in_use, entity_set,
-                                lm_for_e, period_with_history))
+                                period_with_history))
     _ = ed_divest_set
 
     gd_invest_pairs: list[tuple[str, str]] = []

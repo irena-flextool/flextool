@@ -132,12 +132,6 @@ _PARAMETER_SPECS: list[dict] = [
         "header": "entity,invest_method",
         "filename": "input/entity__invest_method.csv",
     },
-    {
-        "cl_pars": [("node", "lifetime_method"), ("unit", "lifetime_method"),
-                    ("connection", "lifetime_method")],
-        "header": "entity,lifetime_method",
-        "filename": "input/entity__lifetime_method.csv",
-    },
     # --- group parameters ---
     {
         "cl_pars": [("group", "co2_method")],

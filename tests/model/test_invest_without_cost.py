@@ -13,7 +13,8 @@ constant 100 MW, the solve invests in p2020.  Expected values are hand-derived (
 * (a) unit ``g`` (output west, ``invest_no_limit``, ``fixed_cost`` 60 CUR/kW/a, no ``invest_cost``, no lifetime):
   ``v_invest`` exists, 100 MW invested, investment cost 0, fixed cost of invested capacity
   100 MW · 1000 kW/MW · 60 = 6.0 M CUR.
-* (b) the same with ``lifetime_method reinvest_choice``: the validator asks for a lifetime naming ``unit 'g'``.
+* (b) the same with ``lifetime_method reinvest_choice``: without a ``lifetime_technical`` the capacity never ends,
+  whatever the method, so the LP is (a)'s and it invests the same 100 MW.
 * (c) unit ``r`` (``existing`` 100, ``retire_no_limit``, ``fixed_cost`` 50, no salvage) next to a free 100 MW
   source ``s``: ``r`` is not needed, so it retires 100 MW; the fixed-cost removal is −100 · 1000 · 50 = −5.0 M CUR
   (the pre-existing fixed cost +5.0 M CUR, net 0).
@@ -31,8 +32,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import b64, make_db, run, utf8
+from tests.engine.test_construction_lead_time_calendar import _same_lp
 from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
@@ -124,16 +125,20 @@ def test_a_investment_without_invest_cost(tmp_path_factory, monkeypatch) -> None
     assert lines["Fixed costs for invested entities (M CUR)"] == pytest.approx(6.0, rel=1e-6)
 
 
-def test_b_reinvest_choice_without_lifetime_is_an_error(tmp_path_factory) -> None:
-    url, scen = make_db(tmp_path_factory, alt="i218_b", base_chain=CHAIN, entities=_unit("g"), values=BASE + [
+def test_b_reinvest_choice_without_lifetime_never_ends(tmp_path_factory) -> None:
+    a, _ = _solve(tmp_path_factory, "i218_b_default", [
+        ["unit", "g", "invest_method", _s("invest_no_limit")],
+        ["unit", "g", "fixed_cost", _f(60.0)],
+    ], _unit("g"))
+    b, _ = _solve(tmp_path_factory, "i218_b", [
         ["unit", "g", "invest_method", _s("invest_no_limit")],
         ["unit", "g", "fixed_cost", _f(60.0)],
         ["unit", "g", "lifetime_method", _s("reinvest_choice")],
-    ])
-    with pytest.raises(FlexToolConfigError) as err:
-        run(tmp_path_factory, url, scen)
-    assert ("unit 'g' has no lifetime_technical, but its lifetime_method is reinvest_choice and it invests or retires"
-            in str(err.value)), str(err.value)
+    ], _unit("g"))
+    step_a, step_b = next(iter(a.values())), next(iter(b.values()))
+    _same_lp(step_a, step_b)
+    invest = _var(step_b, "v_invest_p", "g")
+    assert invest["value"][0] * _unitsize(step_b, "g") == pytest.approx(100.0, rel=1e-6)
 
 
 def test_c_retirement_without_net_salvage_value(tmp_path_factory, monkeypatch) -> None:

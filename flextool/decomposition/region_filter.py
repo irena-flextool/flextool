@@ -381,7 +381,6 @@ def _build_column_specs() -> dict[str, list[tuple[int, str]]]:
         ("process__startup_method.csv", "process"),
         ("process__profile__profile_method.csv", "process"),
         ("entity__invest_method.csv", "entity"),
-        ("entity__lifetime_method.csv", "entity"),
     ):
         specs[name] = [(0, kind0)] if kind0 != "node_col1" else [(1, "node")]
 

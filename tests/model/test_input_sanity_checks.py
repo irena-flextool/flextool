@@ -173,18 +173,9 @@ def test_investing_unit_with_a_cost_needs_a_lifetime(tmp_path_factory) -> None:
             "an invest_cost. Give the lifetime_technical in years.") in msg, msg
 
 
-def test_bounded_lifetime_method_with_existing_needs_a_lifetime(tmp_path_factory) -> None:
-    """No investment, but reinvest_choice ends the existing 500 MW after start + lifetime: without a lifetime
-    the capacity would be gone in every period."""
-    msg = _error(tmp_path_factory, "le_life_bounded", [
-        ["unit", "coal_plant", "lifetime_method", b64("reinvest_choice", "str")]])
-    assert ("unit 'coal_plant' has no lifetime_technical, but its lifetime_method is reinvest_choice and it has "
-            "existing capacity, so its capacity ends after the lifetime. Give the lifetime_technical in "
-            "years.") in msg, msg
-
-
 @pytest.mark.parametrize("alt, values", [
     ("le_life_default", []),
+    ("le_life_bounded", [["unit", "coal_plant", "lifetime_method", b64("reinvest_choice", "str")]]),
     ("le_life_retire_stray_cost", [["unit", "coal_plant", "invest_method", b64("retire_no_limit", "str")],
                                    ["unit", "coal_plant", "invest_cost", _f(400.0)]]),
     ("le_life_invest_period_total_salvage", [
@@ -192,9 +183,10 @@ def test_bounded_lifetime_method_with_existing_needs_a_lifetime(tmp_path_factory
         ["unit", "coal_plant", "net_salvage_value", _f(100.0)]]),
 ])
 def test_lifetime_not_needed_is_silent(tmp_path_factory, alt, values) -> None:
-    """The default reinvest_automatic without investment, a retiring unit with a stray invest_cost (its
-    annuity uses net_salvage_value), and an invest_period_total unit with existing capacity and a stray
-    net_salvage_value (it cannot retire) need no lifetime."""
+    """No lifetime_method without investment, reinvest_choice on existing capacity (without a lifetime_technical
+    the capacity never ends, whatever the method), a retiring unit with a stray invest_cost (its annuity uses
+    net_salvage_value), and an invest_period_total unit with existing capacity and a stray net_salvage_value (it
+    cannot retire) need no lifetime."""
     _validate(*make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN,
                        values=values or [["unit", "coal_plant", "efficiency", _f(0.4)]]))
 

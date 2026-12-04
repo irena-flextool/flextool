@@ -379,7 +379,6 @@ def emit_process_group_inside_group_nonsync(
 # ===========================================================================
 
 # Single-element defaults from flextool/flextool_base.dat — mirror exactly.
-_LIFETIME_METHOD_DEFAULT = "reinvest_automatic"
 _CT_METHOD_REGULAR = "regular"
 _CT_METHOD_CONSTANT = "constant_efficiency"
 _STARTUP_METHOD_NO = "no_startup"
@@ -425,24 +424,6 @@ def _per_entity_fallback(
     return pl.DataFrame(
         {entity_col: [r[0] for r in rows], method_col: [r[1] for r in rows]},
         schema={entity_col: pl.Utf8, method_col: pl.Utf8},
-    )
-
-
-def derive_entity_lifetime_method(input_dir: Path,
-                                    *, provider: "object | None" = None,
-                                    ) -> pl.DataFrame:
-    explicit = _read_csv(
-        input_dir / "entity__lifetime_method.csv",
-        ["entity", "lifetime_method"], provider=provider,
-    )
-    explicit = _drop_blank_rows(explicit, ["entity", "lifetime_method"])
-    entities = _read_csv(input_dir / "entity.csv", ["entity"],
-                          provider=provider)
-    entities = _drop_blank_rows(entities, ["entity"])
-    defaults = {e: _LIFETIME_METHOD_DEFAULT
-                for e in entities.get_column("entity").to_list()}
-    return _per_entity_fallback(
-        explicit, entities, defaults, ("entity", "lifetime_method"),
     )
 
 
@@ -573,14 +554,6 @@ def derive_process_startup_method(input_dir: Path,
     return _per_entity_fallback(
         explicit, processes, defaults, ("process", "startup_method"),
     )
-
-
-def emit_entity_lifetime_method(input_dir: Path, solve_data_dir: Path,
-                                 *, provider) -> None:
-    """Emit ``entity_lifetime_method`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/entity__lifetime_method.csv",
-          derive_entity_lifetime_method(input_dir, provider=provider))
 
 
 def emit_process_ct_method(input_dir: Path, solve_data_dir: Path,

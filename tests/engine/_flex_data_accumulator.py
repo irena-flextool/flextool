@@ -75,7 +75,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "group_entity.csv",
     "process_delayed__duration.csv",
     "process__sink_nonSync.csv",
-    "entity__lifetime_method.csv",
     "process__ct_method.csv",
     "process__startup_method.csv",
     "node__inflow_method.csv",

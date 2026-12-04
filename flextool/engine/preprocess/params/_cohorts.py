@@ -100,6 +100,8 @@ from flextool.engine.input._lifetime_roles import (
     ENTITY_CLASSES,
     LIFETIME_TECHNICAL,
     NO_REINVESTMENT,
+    REINVEST_AUTOMATIC,
+    REINVEST_CHOICE,
     START_YEAR,
     existing_age,
     source_entities_with,
@@ -118,8 +120,6 @@ KIND_INVEST = "invest"
 KIND_GENERATION = "generation"
 #: The life extension of a cohort (``_extend``): a cohort of its own, ``parent`` the cohort it extends.
 KIND_EXTEND = "extend"
-REINVEST_AUTOMATIC = "reinvest_automatic"
-REINVEST_CHOICE = "reinvest_choice"
 #: The ``lifetime_method`` values; an entity with another value has no cohort.
 LIFETIME_METHODS: tuple[str, ...] = (REINVEST_AUTOMATIC, REINVEST_CHOICE, NO_REINVESTMENT)
 #: The methods whose capacity ends its life (``reinvest_automatic`` capacity is renewed).
@@ -263,8 +263,11 @@ def cohort_calendar(rc: "RunCalendar", years: Mapping[str, float]) -> _Calendar:
 
 
 def _entity_methods(source: "InputSource") -> dict[str, str]:
-    """``{entity: lifetime_method}`` (default ``reinvest_automatic``) of every unit, node and connection."""
-    from flextool.engine.preprocess.params._existing import _all_entities_lf, _lifetime_method_with_default_lf
+    """``{entity: lifetime_method}`` of every unit, node and connection: the method its capacity follows
+    (:func:`._lifetime_inputs._lifetime_method_with_default_lf`: its own or the default, ``reinvest_automatic``
+    without a ``lifetime_technical``)."""
+    from flextool.engine.preprocess.params._existing import _all_entities_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _lifetime_method_with_default_lf
     df = _lifetime_method_with_default_lf(source, _all_entities_lf(source)).select("e", "method").collect()
     out: dict[str, str] = {}
     for e, m in df.iter_rows():
@@ -505,10 +508,24 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
     return rows
 
 
+def scheduled_existing(source: "InputSource") -> frozenset[str]:
+    """The units, nodes and connections whose scenario-resolved ``existing`` is a period map (a row with a period;
+    the storage view copies a storage's ``number_of_existing_storages`` map to its node or its internal parts): their
+    existing capacity is the schedule itself, which lifetime and age never cut (:func:`_existing_rows`)."""
+    from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+    rows = (_per_entity_param_lf(source, "existing").filter(~pl.col("is_scalar"))
+            .select(pl.col("e").cast(pl.Utf8)).unique().collect())
+    return frozenset(str(e) for e in rows["e"].to_list())
+
+
 def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Calendar) -> list[tuple]:
     """The rows (:func:`_cohort_schema` order, Utf8 labels) of the existing cohorts on the years ``years``, then the
     generations of the ``reinvest_automatic`` existing capacity of the processes and storage nodes
-    (:func:`chain_rows`, the existing plant's first generation :func:`_existing_first_generation`)."""
+    (:func:`chain_rows`, the existing plant's first generation :func:`_existing_first_generation`).
+
+    The existing capacity of a :func:`scheduled_existing` entity is its schedule: ``age`` 0, ``y_on = y[d0]``,
+    ``y_life = y_end = y_eol = +inf`` (in service in every period, retirable to the horizon), no replacement chain;
+    ``y_first_life_end = y[d0] + lifetime_technical[e, d0]`` keeps the ``no_reinvestment`` investment window."""
     from flextool.engine.preprocess.params._derived import run_start_period
     from flextool.engine.preprocess.params._derived._scope import _entity_classes_lookup
     start = run_start_period(dict(years))
@@ -520,6 +537,7 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
                 for e, method in _entity_methods(source).items() if method in LIFETIME_METHODS]
     lifetime = _ed_period_value_map(source, LIFETIME_TECHNICAL, [start])
     process_set, node_set, _ = _entity_classes_lookup(source)
+    scheduled = scheduled_existing(source)
     y0 = years[start]
     rows: list[tuple] = []
     chains: list[_ChainStart] = []
@@ -530,14 +548,18 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
         age = ages.get(e, 0.0)
         y_on = y0 - age
         root = f"{KIND_EXISTING}:{start}"
-        if method != REINVEST_AUTOMATIC and e not in process_set and e not in node_set:
+        if e in scheduled:
+            age, y_on = 0.0, y0
+            y_life = y_end = y_eol = _INF
+            y_first = y0 + (lifetime.get((e, start), 0.0) if method != REINVEST_AUTOMATIC else _INF)
+        elif method != REINVEST_AUTOMATIC and e not in process_set and e not in node_set:
             y_life, y_end, y_first, y_eol = 0.0, 0.0, 0.0, cal.eol(0.0, eol_method)
         else:
             y_life, y_end, y_eol = window_end(y_on, lifetime.get((e, start), 0.0), method, cal, eol_method)
             y_first = y0 + y_life
         rows.append((root, e, KIND_EXISTING, method, eol_method, None, start, y_on, age,
                      y_life, y_end, y_first, y_eol, cal.label(y_eol), *_NO_PRICES, root, None))
-        if method == REINVEST_AUTOMATIC and (e in process_set or e in node_set):
+        if method == REINVEST_AUTOMATIC and (e in process_set or e in node_set) and e not in scheduled:
             life = lifetime.get((e, start))
             if life is not None and 0.0 < life < _INF:
                 age_eff, g1_on, end = _existing_first_generation(age, life, y0, cal, eol_method)
@@ -557,6 +579,7 @@ def run_existing_cohorts(source: "InputSource", rc: "RunCalendar | None") -> pl.
         y_on = y[d0] − age[e],   y_life = lifetime_technical[e, d0] (0 when missing; +inf for reinvest_automatic)
         y_end = y_on + y_life,   y_eol = round_end_of_life(y_end, end_of_life_method[e])
         y_first_life_end = y[d0] + y_life   (the no_reinvestment investment window: no age, no rounding)
+        e ∈ scheduled_existing: age 0, y_on = y[d0], y_life = y_end = y_eol = +inf, no chain
 
     The existing cohort is fixed when the run starts: ``_run_model`` builds this frame once and puts it on every
     sub-solve's Provider (:data:`._run_calendar.RUN_EXISTING_COHORT_KEY`); :func:`existing_cohorts` reads it there.
@@ -564,13 +587,38 @@ def run_existing_cohorts(source: "InputSource", rc: "RunCalendar | None") -> pl.
     (``rc`` ``None`` or empty) the end of life cannot be placed: every row has the cohort id ``existing``, null
     years and ``y_eol = +inf`` (in service in every period, no end of life).  A warning names, once per
     run, each process or storage node whose existing capacity is past its rounded end of life at the model start
-    (:func:`_past_end_of_life_warning`)."""
+    (:func:`_past_end_of_life_warning`), and each entity whose age is ignored because its ``existing`` is a
+    schedule (:func:`_age_ignored_warning`)."""
     years = dict(rc.years) if rc is not None else {}
     cal = cohort_calendar(rc, years) if rc is not None else None
     frame = _utf8_cohort_frame(_existing_rows(source, years, cal))
     _past_end_of_life_warning(source, frame, years)
+    _age_ignored_warning(source)
     _existing_replacement_info(source, frame)
     return frame
+
+
+def _age_ignored_warning(source: "InputSource") -> None:
+    """Warn, once per run, about the :func:`scheduled_existing` entities with an ``age_at_model_start`` or a
+    ``build_year``: a per-period ``existing`` is the existing capacity of each period, so the age is not used
+    (W-0596).  A storage is named once, by its storage name (not its node or internal parts)."""
+    scheduled = scheduled_existing(source)
+    if not scheduled:
+        return
+    aged = sorted(scheduled & set(existing_ages(source)))
+    if not aged:
+        return
+    from flextool import run_warnings
+    view = getattr(source, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
+    classes = _entity_class_names(source)
+    found: dict[str, str] = {}
+    for e in aged:
+        if e in storage_of:
+            found.setdefault(storage_of[e], "storage: number_of_existing_storages is given per period")
+        else:
+            found.setdefault(e, f"{classes.get(e, 'entity')}: existing is given per period")
+    run_warnings.warn_grouped("W-0596", list(found), per_run=True, details=found)
 
 
 def _existing_replacement_info(source: "InputSource", frame: pl.DataFrame) -> None:
@@ -1056,9 +1104,9 @@ class ExistingEnd:
 
 def existing_ends(cohort: pl.DataFrame) -> dict[str, ExistingEnd]:
     """``{entity: ExistingEnd}`` of the existing capacity of the ``reinvest_choice`` / ``no_reinvestment``
-    entities (``reinvest_automatic`` capacity is renewed and has none)."""
+    entities (``reinvest_automatic`` capacity is renewed and a schedule never ends: neither has one)."""
     rows = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(BOUNDED_METHODS))
-                          & pl.col("y_end").is_not_null())
+                          & pl.col("y_end").is_not_null() & pl.col("y_end").is_finite())
                   .select("e", "y_end", "y_eol", "d_eol", "age"))
     return {str(e): ExistingEnd(y_end=float(y), y_eol=_INF if y_eol is None else float(y_eol),
                                 d_eol=None if d_eol is None else str(d_eol), age=float(age or 0.0))
@@ -1067,9 +1115,10 @@ def existing_ends(cohort: pl.DataFrame) -> dict[str, ExistingEnd]:
 
 def existing_eol(cohort: pl.DataFrame) -> dict[str, float]:
     """``{entity: y_end}``: the end of life (unrounded) of the existing capacity of the ``reinvest_choice`` /
-    ``no_reinvestment`` entities (``reinvest_automatic`` capacity is renewed and has none)."""
+    ``no_reinvestment`` entities (``reinvest_automatic`` capacity is renewed and a schedule never ends: neither has
+    one)."""
     rows = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(BOUNDED_METHODS))
-                          & pl.col("y_end").is_not_null())
+                          & pl.col("y_end").is_not_null() & pl.col("y_end").is_finite())
                   .select("e", "y_end"))
     return {str(e): float(y) for e, y in rows.iter_rows()}
 

@@ -15,7 +15,9 @@ seams are {0, 5, 10, 15, 20}.  coal_plant has 500 MW existing.  An end of life `
   from the start of the period (pre-built) only in p2030 (y 10 > 5);
 * decided in p2020 with a construction lead time of 5 years: starts at 0 + 5 = 5 (a seam: every method gives
   p2025), lifetime 10: Y = 15: p2025, p2030; pre-built in p2030;
-* no lifetime_technical (reinvest_choice): Y = y_on, in service nowhere (existing and investment);
+* no lifetime_technical: the capacity never reaches an end of life whatever the lifetime_method (reinvest_choice is
+  read as reinvest_automatic, ``_lifetime_roles.resolve_lifetime_method``): +inf, in service in every period
+  from its start (existing 500 / 500 / 500 / 500; an investment decided in p2025 in p2025, p2030, p2035);
 * a retirement decided in p2025 under lifetime 12 with end_of_life_method next_seam (Y = 12 → 15) counts in p2025
   and p2030 (p2035 is past the end of life).
 """
@@ -175,7 +177,7 @@ def test_alive_periods_and_end_of_life_period_by_method(y_end, method, alive) ->
     ("coh_choice12", "reinvest_choice", 12.0, 10.0, "p2030", ["p2020", "p2025"], [500.0, 500.0, 0.0, 0.0]),
     ("coh_choice10", "reinvest_choice", 10.0, 10.0, "p2030", ["p2020", "p2025"], [500.0, 500.0, 0.0, 0.0]),
     ("coh_auto", "reinvest_automatic", 12.0, math.inf, None, PERIODS, [500.0, 500.0, 500.0, 500.0]),
-    ("coh_nolife", "reinvest_choice", None, 0.0, "p2020", [], [0.0, 0.0, 0.0, 0.0]),
+    ("coh_nolife", "reinvest_choice", None, math.inf, None, PERIODS, [500.0, 500.0, 500.0, 500.0]),
 ])
 def test_existing_capacity_end_of_life(tmp_path_factory, alt, method, life, y_eol, d_eol, alive, capacity) -> None:
     from flextool.engine.preprocess.params._existing import p_entity_pre_existing_lf
@@ -183,6 +185,9 @@ def test_existing_capacity_end_of_life(tmp_path_factory, alt, method, life, y_eo
     frames = _frames(reader)
     row = _rows(frames.cohort).filter(pl.col("kind") == "existing")
     assert row.height == 1
+    if life is None:
+        method = "reinvest_automatic"  # no lifetime: the capacity never ends, whatever the method given
+    assert row["method"][0] == method
     assert row["cohort"][0] == "existing:p2020"
     assert row["y_eol"][0] == y_eol
     assert row["d_eol"][0] == d_eol
@@ -233,11 +238,12 @@ def test_investment_with_lead_time_starts_at_its_start_of_operation(tmp_path_fac
     assert [str(d) for d in _rows(prebuilt)["d"].to_list()] == ["p2030"]
 
 
-def test_investment_without_lifetime_is_never_in_service(tmp_path_factory) -> None:
+def test_investment_without_lifetime_never_ends(tmp_path_factory) -> None:
     reader = _reader(tmp_path_factory, "coh_nolife", _lifetime("reinvest_choice", None))
     frames = _frames(reader, _ed([(PLANT, "p2025")]))
-    assert _alive(frames, "invest") == []
-    assert _rows(invest_prebuilt(frames.cohort, frames.cohort_alive)).height == 0
+    assert _alive(frames, "invest") == ["p2025", "p2030", "p2035"]
+    assert [str(d) for d in _rows(invest_prebuilt(frames.cohort, frames.cohort_alive))["d"].to_list()] == [
+        "p2030", "p2035"]
 
 
 # ---------------------------------------------------------------------------

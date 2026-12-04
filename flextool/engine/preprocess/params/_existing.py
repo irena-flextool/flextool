@@ -72,6 +72,7 @@ _enums: "dict | None" = None
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
+    from flextool.engine.input._param_shapes import PeriodNeed
     from flextool.engine.preprocess._solve_context import SolveContext
 
 
@@ -124,9 +125,6 @@ _DIVEST_PERIOD_METHODS: frozenset[str] = frozenset((
     "retire_period", "retire_period_total",
     "invest_retire_period", "invest_retire_period_total",
 ))
-
-# preprocessing/method_with_fallback_sets.py::_LIFETIME_METHOD_DEFAULT
-_LIFETIME_METHOD_DEFAULT = "reinvest_automatic"
 
 
 # ---------------------------------------------------------------------------
@@ -191,24 +189,6 @@ def _entity_method_lf(source: "InputSource",
             "method": pl.Utf8,
         })
     return pl.concat(parts, how="vertical")
-
-
-def _lifetime_method_with_default_lf(
-        source: "InputSource",
-        all_entities_lf: pl.LazyFrame,
-        ) -> pl.LazyFrame:
-    """Lazy ``[e, method]`` for ``lifetime_method`` with default fill.
-
-    Entities without an explicit ``lifetime_method`` row get
-    ``reinvest_automatic``.  Mirror of
-    :func:`._lifetime_inputs._lifetime_method_with_default_lf`.
-    """
-    explicit = _entity_method_lf(source, "lifetime_method")
-    explicit_entities = explicit.select("e").unique()
-    default_e = (all_entities_lf
-                   .join(explicit_entities, on="e", how="anti")
-                   .with_columns(method=pl.lit(_LIFETIME_METHOD_DEFAULT)))
-    return pl.concat([explicit, default_e], how="vertical")
 
 
 def _per_entity_param_lf(source: "InputSource",
@@ -284,6 +264,56 @@ def _per_entity_param_lf(source: "InputSource",
             "value": pl.Float64, "is_scalar": pl.Boolean,
         })
     return pl.concat(parts, how="vertical")
+
+
+def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | None") -> None:
+    """Raise :class:`FlexToolConfigError` when a per-period ``existing`` (unit, connection) or
+    ``number_of_existing_storages`` (storage: the map the storage view copies to its node or internal parts) leaves
+    out a period of ``need`` (the solve's periods, look-ahead included)::
+
+        missing[e] = need.of(e) − { d : existing[e, d] is a number }     ∀ e with a period map of existing
+
+    A per-period ``existing`` is the existing capacity of each period (:func:`._cohorts.scheduled_existing`), so a
+    period it does not give has no value.  A stochastic branch period inherits its anchor's value
+    (:func:`_per_entity_param_lf`); a constant applies to every period and is never checked.  The message
+    (:func:`._param_shapes._raise_period_coverage`) names the class, the entity (a storage by its storage name), the
+    parameter, the missing periods and the solve."""
+    from flextool.engine.input._param_shapes import _raise_period_coverage
+    if not need:
+        return
+    rows = (_per_entity_param_lf(source, "existing")
+            .filter(~pl.col("is_scalar"))
+            .select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value")
+            .collect())
+    if rows.height == 0:
+        return
+    have: dict[str, set[str]] = {}
+    for e, d, v in rows.iter_rows():
+        have.setdefault(str(e), set())
+        if v is not None and v == v:
+            have[str(e)].add(str(d))
+    view = getattr(source, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
+    classes = {}
+    for ec in ("unit", "connection", "node"):
+        try:
+            names = source.entities(ec)
+        except KeyError:
+            continue
+        classes.update(dict.fromkeys((str(n) for n in names.get_column("name").to_list()), ec))
+    problems: dict[tuple[str, str], dict[str, list[str]]] = {}
+    for e in sorted(have):
+        missing = sorted(d for d in need.of(e) if d not in have[e])
+        if not missing:
+            continue
+        if e in storage_of:
+            key, name = ("storage", "number_of_existing_storages"), storage_of[e]
+        else:
+            key, name = (classes.get(e, "entity"), "existing"), e
+        problems.setdefault(key, {}).setdefault(name, missing)
+    for (entity_class, parameter_name), found in sorted(problems.items()):
+        _raise_period_coverage([(name, missing, []) for name, missing in sorted(found.items())],
+                               entity_class=entity_class, parameter_name=parameter_name, need=need)
 
 
 def _resolve_per_period_lf(per_param: pl.LazyFrame,

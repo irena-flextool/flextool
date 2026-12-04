@@ -85,6 +85,9 @@ def existing_salvage(source: "InputSource",
         S_d  = 1000·net_salvage_value[e,d];  S_x = 1000·net_salvage_value[e, d_eol_x] (the last run period's value
                after the last period start, :func:`._cohorts.salvage_periods`);  r_x = discount_rate[e, d0]
 
+    A per-period ``existing`` (:func:`._cohorts.scheduled_existing`) is exogenous: its entity has no salvage term,
+    no credit and no price row (its retirement saves the fixed cost only).
+
     For a reinvest_automatic entity the existing plant is the first generation of its existing chain (the plant in
     service at the run start, :func:`._cohorts.chain_rows`): y_end_x / y_eol_x are its own, and a retirement after
     its end of life retires a replacement (``chain``: the replacement's contract as it ran, and the level price of
@@ -115,6 +118,7 @@ def existing_salvage(source: "InputSource",
         existing_cohorts,
         existing_generations,
         salvage_periods,
+        scheduled_existing,
     )
     from flextool.engine.preprocess.params._derived import run_start_period
     from flextool.engine.preprocess.params._run_calendar import YEAR_TOL
@@ -133,9 +137,11 @@ def existing_salvage(source: "InputSource",
              .filter(pl.col("cohort").str.ends_with(":1"))
              .select(pl.col("e").cast(pl.Utf8), _y_end=pl.col("y_end"), _y_eol=pl.col("y_eol")))
     automatic = pl.col("method") == REINVEST_AUTOMATIC
+    scheduled = sorted(scheduled_existing(source))
     cohorts = (existing_cohorts(source, active_solve, workdir, provider=provider, years=years)
                .select(pl.col("e").cast(pl.Utf8), "method", "y_end", "y_eol")
                .join(divesting, on="e", how="semi")
+               .filter(~pl.col("e").is_in(scheduled))
                .join(first, on="e", how="left")
                .with_columns(y_end=pl.when(automatic).then(pl.col("_y_end")).otherwise(pl.col("y_end")),
                              y_eol=pl.when(automatic).then(pl.col("_y_eol")).otherwise(pl.col("y_eol")))
