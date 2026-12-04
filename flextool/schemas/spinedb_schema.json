@@ -1029,19 +1029,19 @@
       "separate"
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "fix_nothing"
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "fix_quantity"
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "fix_price"
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "fix_usage"
     ],
     [
@@ -2369,14 +2369,6 @@
     ],
     [
       "solve",
-      "fix_storage_periods",
-      null,
-      null,
-      "[name] Array of periods where the storage_values are fixed when the node has storage_include_solve_fix_method is set",
-      "solve_advanced"
-    ],
-    [
-      "solve",
       "invest_periods",
       null,
       null,
@@ -2406,6 +2398,14 @@
       null,
       "[name] Map of periods with associated timesets that will be included in the solve. Index: period name, value: timeset name.",
       "solve_basics"
+    ],
+    [
+      "solve",
+      "plans_to_lower_solve_periods",
+      null,
+      null,
+      "[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of the storages with a storage_nested_method. In a stochastic solve its steps in these periods are shared by all forecasts. Array, or a 2-D map that splits the solve like realized_periods.",
+      "solve_advanced"
     ],
     [
       "solve",
@@ -3065,10 +3065,10 @@
     ],
     [
       "storage",
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "fix_nothing",
-      "storage_nested_fix_method",
-      "[choice] Used in nested solve sequences: makes this storage a long-term storage whose planned level the upper-level solve hands to the lower-level solves it contains (at the steps of its fix_storage_periods). fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies.",
+      "storage_nested_method",
+      "[choice] Used in nested solve sequences: how this storage follows the plan that the upper-level solve hands to the lower-level solves it contains (for the periods of its plans_to_lower_solve_periods). fix_nothing (default): not at all. fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies.",
       "storage"
     ],
     [
@@ -5079,18 +5079,6 @@
     ],
     [
       "solve",
-      "fix_storage_periods",
-      "array",
-      1
-    ],
-    [
-      "solve",
-      "fix_storage_periods",
-      "map",
-      2
-    ],
-    [
-      "solve",
       "invest_periods",
       "array",
       1
@@ -5118,6 +5106,18 @@
       "period_timeset",
       "map",
       1
+    ],
+    [
+      "solve",
+      "plans_to_lower_solve_periods",
+      "array",
+      1
+    ],
+    [
+      "solve",
+      "plans_to_lower_solve_periods",
+      "map",
+      2
     ],
     [
       "solve",
@@ -5901,7 +5901,7 @@
     ],
     [
       "storage",
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "str",
       0
     ],

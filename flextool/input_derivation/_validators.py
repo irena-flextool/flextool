@@ -263,7 +263,7 @@ def _map_keys_all_levels(value, out: set[str]) -> None:
         _map_keys_all_levels(sub, out)
 
 
-_SOLVE_PERIOD_PARAMS = ("realized_periods", "invest_periods", "realized_invest_periods", "fix_storage_periods")
+_SOLVE_PERIOD_PARAMS = ("realized_periods", "invest_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
 
 
 def _period_and_timestep_names(src) -> tuple[set[str], set[str]]:
@@ -313,7 +313,7 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
       * a 1-D map with another index_name whose keys are all period names and none a timestep name.
 
     Period names: the keys of every ``solve.period_timeset``, the entries of the 1-D period arrays of a solve
-    (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``fix_storage_periods``) and the index
+    (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``plans_to_lower_solve_periods``) and the index
     keys at every level of their Map variants (never Map values: nested-investment variants map period to a Map).
     Timestep names: the keys of every ``timeline.timestep_duration``.  Both sets are built first (only when some
     inflow is a map), then each map is classified right after its parse, which is evicted at once: the rank is

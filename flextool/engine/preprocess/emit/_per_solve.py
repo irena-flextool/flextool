@@ -273,11 +273,6 @@ def emit_per_solve_sets(
     _emit_tuples(provider, "solve_data/dtt_set.csv",
                  ("period", "time", "time_previous"), dtt_rows)
 
-    df = _read_csv(solve_data_dir / "fix_storage_timesteps.csv",
-                   ["period", "step"], provider=provider)
-    _emit_singles(provider, "solve_data/d_fix_storage_period_set.csv",
-                  "period", _project_column(df, 0))
-
     pa = _read_csv(input_dir / "periods_available.csv", ["period"], provider=provider)
     pfpt = _read_csv(
         solve_data_dir / "period_from_period_time_set.csv", ["period"], provider=provider
@@ -392,7 +387,7 @@ def emit_per_solve_sets(
                          ["period", "time"], provider=provider)
         c_df = _read_csv(solve_data_dir / "committed_in_fan.csv",
                          ["period", "time"], provider=provider)
-        b_df = _read_csv(solve_data_dir / "fix_storage_timesteps.csv",
+        b_df = _read_csv(solve_data_dir / "plan_timesteps.csv",
                          ["period", "time"], provider=provider)
         for src in (a_df, c_df, b_df):
             for d, t in zip(src["period"].to_list(), src["time"].to_list()):

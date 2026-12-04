@@ -389,7 +389,7 @@ def test_spawn_realized_dispatch_sibling_copies_sets_and_drops(tmp_path):
     assert SIBLING not in sc.invest_periods
     assert sc.invest_periods[SIBLING] == []
     assert SIBLING not in sc.realized_invest_periods
-    assert SIBLING not in sc.fix_storage_periods
+    assert SIBLING not in sc.plans_to_lower_solve_periods
     assert SIBLING not in sc.decomposition
     assert SIBLING not in sc.invest_solve_branching_method
     assert SIBLING not in sc.contains_solves
@@ -446,13 +446,13 @@ def test_spawn_helper_collision_raises(tmp_path):
 def test_spawn_helper_fix_storage_guard_raises():
     """Positive storage-pinning guard (investigation outcome): a
     ``separate_dispatch`` parent authoring ANY non-empty
-    ``fix_storage_periods`` is rejected — the auto sibling drops
-    ``fix_storage_periods`` (the only solve-level storage mechanism it
+    ``plans_to_lower_solve_periods`` is rejected — the auto sibling drops
+    ``plans_to_lower_solve_periods`` (the only solve-level storage mechanism it
     sheds), which would silently re-float the pinned storage boundaries.
     Rejection is CONSERVATIVE and independent of realized-period count
     (gating on >1 realized period would UNDER-fire for a single realized
     period with a multi-period fix_storage authored).  Empty / unset
-    ``fix_storage_periods`` is NOT rejected."""
+    ``plans_to_lower_solve_periods`` is NOT rejected."""
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -476,17 +476,17 @@ def test_spawn_helper_fix_storage_guard_raises():
         sc.realized_periods = {PARENT: realized}
         sc.timesets_used_by_solves = {PARENT: [("p2035", "ts35"), ("p2040", "ts40")]}
         sc.solve_period_years_represented = {PARENT: [("p2035", 5.0), ("p2040", 5.0)]}
-        sc.fix_storage_periods = {PARENT: fix_storage}
+        sc.plans_to_lower_solve_periods = {PARENT: fix_storage}
         # W4c — spawn records the sibling -> parent map on this dict.
         sc.realized_dispatch_parent = {}
         return sc
 
-    # Multi-period fix_storage_periods → reject.
+    # Multi-period plans_to_lower_solve_periods → reject.
     sc = _cfg([("p2035", "p2035"), ("p2040", "p2040")],
               [("p2035", "p2035"), ("p2040", "p2040")])
     with pytest.raises(FlexToolConfigError) as exc:
         _spawn_realized_dispatch_siblings(sc, _FakeReader(), logger=None)
-    assert "fix_storage_periods" in str(exc.value)
+    assert "plans_to_lower_solve_periods" in str(exc.value)
 
     # SINGLE realized period but a (2-period) fix_storage authored → still
     # reject (this is exactly the case a realized-period-count gate would
@@ -495,9 +495,9 @@ def test_spawn_helper_fix_storage_guard_raises():
                      [("p2035", "p2035"), ("p2040", "p2040")])
     with pytest.raises(FlexToolConfigError) as exc:
         _spawn_realized_dispatch_siblings(sc_single, _FakeReader(), logger=None)
-    assert "fix_storage_periods" in str(exc.value)
+    assert "plans_to_lower_solve_periods" in str(exc.value)
 
-    # Multiple realized periods but NO fix_storage_periods → allowed
+    # Multiple realized periods but NO plans_to_lower_solve_periods → allowed
     # (the monolithic solve links storage via its own balance constraints).
     sc_ok = _cfg([("p2035", "p2035"), ("p2040", "p2040")], [])
     reader_ok = _FakeReader()

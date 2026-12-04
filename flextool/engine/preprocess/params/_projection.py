@@ -1503,8 +1503,8 @@ def storage_fix_end(source: "InputSource") -> pl.DataFrame:
 
 
 def n_fix_storage_quantity(source: "InputSource") -> pl.DataFrame:
-    """Nodes with ``storage_nested_fix_method='fix_quantity'``.  Schema: ``[n]``."""
-    df = _try_param(source, "node", "storage_nested_fix_method")
+    """Nodes with ``storage_nested_method='fix_quantity'``.  Schema: ``[n]``."""
+    df = _try_param(source, "node", "storage_nested_method")
     if df is None:
         return _empty({"n": pl.Utf8})
     return (df.lazy()

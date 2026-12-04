@@ -230,7 +230,7 @@ def test_f_d_k_twin_counts_the_jump():
 
 def _nested_fix_usage(*, designated: bool) -> dict:
     """``st`` nested in a single solve ``up`` that fixes the usage of storage ``res`` (10 MWh, start 0.5) for it
-    (``storage_nested_fix_method`` fix_usage); ``hyd`` (1 MW, no cost) discharges it into elec.  Forecasts A, B
+    (``storage_nested_method`` fix_usage); ``hyd`` (1 MW, no cost) discharges it into elec.  Forecasts A, B
     (and R) are made at each roll start t01, t03, demand 1 on every branch; ``up`` (deterministic) reads the
     realized branch R.  *designated*: R is realized: yes in ``st``'s fan (else a forecast like A and B)."""
     made = {"t01": 0.5, "t03": 0.5}
@@ -243,14 +243,14 @@ def _nested_fix_usage(*, designated: bool) -> dict:
                  active=[("node", "res"), *s_active, ("unit", "hyd")],
                  values=[*sr._node("res", "balance", pack(0.0, "float")), *s_values,
                          ["storage", "res", "storage_state_start", pack(0.5, "float"), "init"],
-                         ["storage", "res", "storage_nested_fix_method", pack("fix_usage", "str"), "init"],
+                         ["storage", "res", "storage_nested_method", pack("fix_usage", "str"), "init"],
                          *sr._unit("hyd", "elec", 1.0, 0.0)])
     pv = [r for r in spec["parameter_values"] if r[:3] not in (["model", "flextool", "solves"],
                                                                ["solve", "st", "stochastic_branches"],
                                                                ["node", "elec", "inflow"])]
     up = [("solve_mode", pack("single_solve", "str")),
           ("period_timeset", pack(pmap([("p1", "ts")], index_name="period"), "map")),
-          ("fix_storage_periods", scm.array(["p1"])),
+          ("plans_to_lower_solve_periods", scm.array(["p1"])),
           ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")),
           ("contains_solves", pack("st", "str")),
           ("stochastic_branches", sr._fan([("A", made, "no"), ("B", made, "no"), ("R", made, "yes")]))]

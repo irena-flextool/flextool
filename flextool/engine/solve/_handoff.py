@@ -13,7 +13,7 @@ Phase 3 of ``specs/provider_consolidation.md`` retired the legacy
 already using ``build_handoff_from_solution`` exclusively; the
 capture-from-disk function was dead code and has been removed,
 together with the three carrier fields it was the only populator
-for (``fix_storage_timesteps``, ``ed_history_realized_first``,
+for (``plan_timesteps``, ``ed_history_realized_first``,
 ``edd_history``).  Consumers of those fields already fell through
 to Provider/CSV reads when the carrier was ``None`` (the universal
 state in the cascade path).
@@ -248,7 +248,7 @@ class SolveHandoff:
     cycle_start_state: pl.DataFrame | None = None
 
     # The planned storage level (v_state × state_unitsize, MWh, the end of each step) of the nodes this solve hands a
-    # nested fix to (any storage_nested_fix_method), at every step of the solve: ``[node, period, step, value]``.
+    # nested fix to (any storage_nested_method), at every step of the solve: ``[node, period, step, value]``.
     # The start a nested lower level that first appears after this solve's first step borrows.  Producer and
     # consumer as ``cycle_start_state``.  Not a carrier.
     storage_level: pl.DataFrame | None = None

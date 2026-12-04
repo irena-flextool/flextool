@@ -401,27 +401,27 @@ def _spawn_realized_dispatch_siblings(
 
     for parent, why in eligible:
         # Positive storage-pinning guard (investigation outcome).
-        # The sibling DROPS ``fix_storage_periods`` — the ONLY solve-level
+        # The sibling DROPS ``plans_to_lower_solve_periods`` — the ONLY solve-level
         # storage mechanism it sheds (the node-level
         # ``storage_binding_method`` / ``storage_state_*`` are entity
         # parameters, preserved via the full override path, so storage
         # continuity WITHIN the monolithic single_solve is intact).  Any
-        # authored ``fix_storage_periods`` would therefore be silently
+        # authored ``plans_to_lower_solve_periods`` would therefore be silently
         # re-floated by the sibling — giving a DIFFERENT storage trajectory
         # than the parent pinned.  Reject CONSERVATIVELY on ANY non-empty
-        # ``fix_storage_periods`` (independent of realized-period count):
+        # ``plans_to_lower_solve_periods`` (independent of realized-period count):
         # even a single pinned boundary is dropped, and gating on period
         # count would UNDER-fire (a single realized period with a 2-period
         # fix_storage authored still drops the pin).  No
-        # ``fix_storage_periods`` → fine: the monolithic solve links storage
+        # ``plans_to_lower_solve_periods`` → fine: the monolithic solve links storage
         # via its own balance constraints exactly as the parent would.
-        _fix_storage = getattr(solve_cfg, "fix_storage_periods", {}) or {}
+        _fix_storage = getattr(solve_cfg, "plans_to_lower_solve_periods", {}) or {}
         if _fix_storage.get(parent):
             raise FlexToolConfigError(
                 f"Solve '{parent}' needs an engine-added realization solve "
-                f"({why}) but also authors fix_storage_periods: the "
+                f"({why}) but also authors plans_to_lower_solve_periods: the "
                 f"realization solve would re-float the pinned storage "
-                f"boundaries.  Clear fix_storage_periods, or configure a "
+                f"boundaries.  Clear plans_to_lower_solve_periods, or configure a "
                 f"realization solve right after it in model.solves."
             )
         sibling = f"{parent}__realized_dispatch"

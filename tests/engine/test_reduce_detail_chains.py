@@ -214,7 +214,7 @@ def test_full_storage_roll_after_an_online_dispatch_starts_cold(tmp_path_factory
             ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
             ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
             ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)],
-            ["storage", "battery", "storage_nested_fix_method", _s("fix_nothing")],
+            ["storage", "battery", "storage_nested_method", _s("fix_nothing")],
             ["solve", "storage_fullYear_6h", "solve_mode", _s("rolling_window")],
             ["solve", "storage_fullYear_6h", "rolling_solve_horizon", _f(48.0)],
             ["solve", "storage_fullYear_6h", "rolling_solve_jump", _f(24.0)],

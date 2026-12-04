@@ -77,15 +77,15 @@ class TestDeriveSolve:
         assert "invest_p2020" in sc.invest_periods
         assert len(sc.invest_periods["invest_p2020"]) == 2
 
-    def test_fix_storage_periods_propagated(self) -> None:
+    def test_plans_to_lower_solve_periods_propagated(self) -> None:
         sc = _make_solve_config()
-        sc.fix_storage_periods = defaultdict(list, {
+        sc.plans_to_lower_solve_periods = defaultdict(list, {
             "dispatch": [("p2020", "p2020")],
         })
 
         sc.derive_solve("dispatch", "dispatch_p2020")
 
-        assert "dispatch_p2020" in sc.fix_storage_periods
+        assert "dispatch_p2020" in sc.plans_to_lower_solve_periods
 
     def test_existing_maps_still_propagated(self) -> None:
         """Sanity check: solve_modes (already in dup_map_list) still works."""
@@ -112,6 +112,42 @@ class TestDeriveSolve:
         sc.derive_solve("dispatch", "dispatch_p2020")
 
         assert sc.scaling.get("dispatch_p2020") == "basic"
+
+
+class TestPlanPeriodsHanded:
+    """A solve hands its plans for a period to a solve it contains only when it lists the period in its
+    plans_to_lower_solve_periods (D19, D20)."""
+
+    def _config(self) -> SolveConfig:
+        sc = _make_solve_config(contains_solves=defaultdict(list, {"invest": ["dispatch"], "storage": ["dispatch"]}))
+        sc.plans_to_lower_solve_periods = defaultdict(list, {
+            "invest": [("p2020", "p2020"), ("p2030", "p2030")],
+            # A split solve of a 2-D map: (row, period).
+            "storage": [("y1", "p2030")],
+        })
+        return sc
+
+    def test_contained_solve_gets_the_listed_periods(self) -> None:
+        sc = self._config()
+        assert sc.plan_periods_handed("invest", "dispatch") == frozenset({"p2020", "p2030"})
+        assert sc.hands_plans("invest", "p2020", "dispatch")
+        assert sc.plan_periods_handed("storage", "dispatch") == frozenset({"p2030"})
+        assert not sc.hands_plans("storage", "p2020", "dispatch")
+
+    def test_unlisted_period_is_not_handed(self) -> None:
+        assert not self._config().hands_plans("invest", "p2040", "dispatch")
+
+    def test_solve_not_contained_gets_nothing(self) -> None:
+        sc = self._config()
+        assert sc.plan_periods_handed("invest", "other") == frozenset()
+        assert sc.plan_periods_handed("dispatch", "invest") == frozenset()
+
+    def test_solve_without_plan_periods_hands_nothing(self) -> None:
+        sc = self._config()
+        sc.contains_solves["dispatch"] = ["inner"]
+        assert sc.plan_periods_handed("dispatch", "inner") == frozenset()
+        # Asking does not add an entry to the period dict.
+        assert "dispatch" not in sc.plans_to_lower_solve_periods
 
 
 class TestScalingFor:

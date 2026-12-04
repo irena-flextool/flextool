@@ -681,8 +681,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flex_data.realized_dispatch = _load_handoff_aux_pair(
                 sd / "realized_dispatch.csv", ("period", "step"),
                 provider=provider)
-        flex_data.fix_storage_timesteps = _load_handoff_aux_pair(
-            sd / "fix_storage_timesteps.csv", ("period", "step"), provider=provider)
+        flex_data.plan_timesteps = _load_handoff_aux_pair(
+            sd / "plan_timesteps.csv", ("period", "step"), provider=provider)
         rip_path = sd / "realized_invest_periods_of_current_solve.csv"
         if _provider_has(provider, "solve_data/realized_invest_periods_of_current_solve", rip_path):
             try:
@@ -692,17 +692,17 @@ def load_flextool(source: "Path | str | FlexInputSource",
             except pl.exceptions.NoDataError:
                 flex_data.realized_invest_periods = []
         flex_data.na_online_fix_in_uc = _na_online_fix_in_uc(sd, provider=provider)
-        # ``node__storage_nested_fix_method`` lives in solve_data/ for
+        # ``node__storage_nested_method`` lives in solve_data/ for
         # cascade solves; fall back to input/ if not yet copied.  Explicit
         # ``is None`` chain (DataFrame is non-truthy in polars).
-        nsfm = _load_handoff_aux_pair(
-            sd / "node__storage_nested_fix_method.csv", ("node", "method"),
+        nsm = _load_handoff_aux_pair(
+            sd / "node__storage_nested_method.csv", ("node", "method"),
             provider=provider)
-        if nsfm is None:
-            nsfm = _load_handoff_aux_pair(
-                inp / "node__storage_nested_fix_method.csv", ("node", "method"),
+        if nsm is None:
+            nsm = _load_handoff_aux_pair(
+                inp / "node__storage_nested_method.csv", ("node", "method"),
                 provider=provider)
-        flex_data.node__storage_nested_fix_method = nsfm
+        flex_data.node__storage_nested_method = nsm
 
         # Δ.3/Δ.4 — DB-direct construction.  Replaces the previous 3-pass
         # override layering (CSV → first_wave_overrides → projection_overrides

@@ -12,7 +12,7 @@ This module owns the ~36 ``emit_*`` functions that build the
   ``period_first_of_solve``, ``period_first``, ``p_model``,
   ``p_nested_model``, ``solve_current``, ``first_timesteps``,
   ``last_timesteps``,
-  ``realized_dispatch``, ``fix_storage_timesteps``.
+  ``realized_dispatch``, ``plan_timesteps``.
 * Branch: ``period__branch``,
   ``solve_branch_weight``, ``solve_branch__time_branch``.
 * Empty / seed: ``p_entity_invested``, ``p_entity_divested``, the three
@@ -643,31 +643,31 @@ def emit_fan_label_steps(
     _emit(provider, "solve_data/label_steps.csv", label_steps if label_steps is not None else empty)
 
 
-def derive_fix_storage_timesteps(
+def derive_plan_timesteps(
     active_time_list: dict[str, list[tuple[str, ...]]],
     solve: str,
-    fix_storage_periods: list[tuple[str, str]],
+    plans_to_lower_solve_periods: list[tuple[str, str]],
 ) -> pl.DataFrame:
-    """Build the ``fix_storage_timesteps`` frame (period, step)."""
+    """Build the ``plan_timesteps`` frame (period, step)."""
     rows: list[tuple[Any, ...]] = []
     for period, active_time in active_time_list.items():
-        if any(t[1] == period for t in fix_storage_periods):
+        if any(t[1] == period for t in plans_to_lower_solve_periods):
             for i in active_time:
                 rows.append((period, i.timestep))
     return _to_utf8_frame(("period", "step"), rows)
 
 
-def emit_fix_storage_timesteps(
+def emit_plan_timesteps(
     active_time_list: dict[str, list[tuple[str, ...]]],
     solve: str,
-    fix_storage_periods: list[tuple[str, str]],
+    plans_to_lower_solve_periods: list[tuple[str, str]],
     *, provider,
 ) -> None:
-    """Emit ``fix_storage_timesteps`` to the Provider."""
+    """Emit ``plan_timesteps`` to the Provider."""
     _emit(
-        provider, "solve_data/fix_storage_timesteps.csv",
-        derive_fix_storage_timesteps(
-            active_time_list, solve, fix_storage_periods,
+        provider, "solve_data/plan_timesteps.csv",
+        derive_plan_timesteps(
+            active_time_list, solve, plans_to_lower_solve_periods,
         ),
     )
 

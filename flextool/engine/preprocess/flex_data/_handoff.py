@@ -55,7 +55,7 @@ def build_handoff_from_solution(
     * ``roll_end_state`` — last-step v_state per nodeState node.
     * ``fix_storage`` — wide [node, period, time, quantity, price, usage]
       with NULL columns for inactive metrics.  ``quantity`` is populated
-      from v_state at fix_storage_timesteps for fix_quantity nodes; the
+      from v_state at plan_timesteps for fix_quantity nodes; the
       price (dual-based) and usage (flow-based) variants stay NULL until
       a fixture exercises them and the dual / flow extraction lands.
     * ``cumulative_co2`` / ``cumulative_flowgroup`` — per-(group, period) running totals (``emit/_*_accumulators``).
@@ -686,8 +686,8 @@ def build_handoff_from_solution(
 
     # ---- fix_storage_quantity: v_state at fix_quantity timesteps × unitsize ----
     # Mirrors flextool's ``write_fix_storage_quantity`` (handoff_writers.py
-    # :380).  Restricted to nodes whose storage_nested_fix_method is
-    # ``fix_quantity`` and (period, step) in fix_storage_timesteps.csv.
+    # :380).  Restricted to nodes whose storage_nested_method is
+    # ``fix_quantity`` and (period, step) in plan_timesteps.csv.
     # The fix_price (dual-based) and fix_usage (flow-based) variants are
     # left unfilled here — they require nodeBalance_eq dual extraction
     # / per-arc flow summation which is significantly more involved than
@@ -698,36 +698,36 @@ def build_handoff_from_solution(
     # was deleted in 4.1l).
     fix_storage_quantity_df = None
     fq_nodes: set[str] = set()
-    # Gap F final — prefer ``flex_data.node__storage_nested_fix_method``.
-    nsfm_df = None
+    # Gap F final — prefer ``flex_data.node__storage_nested_method``.
+    nsm_df = None
     if flex_data is not None and getattr(
-            flex_data, "node__storage_nested_fix_method", None) is not None:
-        nsfm_df = flex_data.node__storage_nested_fix_method
+            flex_data, "node__storage_nested_method", None) is not None:
+        nsm_df = flex_data.node__storage_nested_method
     else:
-        nsfm_path = sd / "node__storage_nested_fix_method.csv"
-        if _provider_has(provider, "solve_data/node__storage_nested_fix_method", nsfm_path):
+        nsm_path = sd / "node__storage_nested_method.csv"
+        if _provider_has(provider, "solve_data/node__storage_nested_method", nsm_path):
             try:
-                nsfm_df = _provider_read(provider, "solve_data/node__storage_nested_fix_method", nsfm_path)
+                nsm_df = _provider_read(provider, "solve_data/node__storage_nested_method", nsm_path)
             except pl.exceptions.NoDataError:
-                nsfm_df = None
-    if nsfm_df is not None and nsfm_df.height > 0 and "method" in nsfm_df.columns:
+                nsm_df = None
+    if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
         fq_nodes = set(
-            nsfm_df.filter(pl.col("method") == "fix_quantity")["node"]
+            nsm_df.filter(pl.col("method") == "fix_quantity")["node"]
             .cast(pl.Utf8).to_list()
         )
-    # Gap F final — prefer the in-memory fix_storage_timesteps carriers:
-    # ``parent_handoff.fix_storage_timesteps`` deposits the (period, step)
+    # Gap F final — prefer the in-memory plan_timesteps carriers:
+    # ``parent_handoff.plan_timesteps`` deposits the (period, step)
     # set for child solves; otherwise this solve emits its own set via
-    # ``emit_fix_storage_timesteps`` and we read it back from the Provider.
+    # ``emit_plan_timesteps`` and we read it back from the Provider.
     fs_steps_df = None
     if parent_handoff is not None and getattr(
-            parent_handoff, "fix_storage_timesteps", None) is not None:
-        fs_steps_df = parent_handoff.fix_storage_timesteps
+            parent_handoff, "plan_timesteps", None) is not None:
+        fs_steps_df = parent_handoff.plan_timesteps
     else:
-        fix_steps_path = sd / "fix_storage_timesteps.csv"
-        if _provider_has(provider, "solve_data/fix_storage_timesteps", fix_steps_path):
+        fix_steps_path = sd / "plan_timesteps.csv"
+        if _provider_has(provider, "solve_data/plan_timesteps", fix_steps_path):
             try:
-                fs_steps_df = _provider_read(provider, "solve_data/fix_storage_timesteps", fix_steps_path)
+                fs_steps_df = _provider_read(provider, "solve_data/plan_timesteps", fix_steps_path)
             except pl.exceptions.NoDataError:
                 fs_steps_df = None
     if (fq_nodes
@@ -878,8 +878,8 @@ def build_handoff_from_solution(
             fix_storage_usage_df = parent_handoff.fix_storage_usage
 
     # ── deferred-B Phase B2: fix_storage_price from the node balance duals ─
-    # For each storage node n with node__storage_nested_fix_method[n] == 'fix_price' and each (period, step) in
-    # fix_storage_timesteps, the price handed to the child is this solve's node price there (price_t, the same
+    # For each storage node n with node__storage_nested_method[n] == 'fix_price' and each (period, step) in
+    # plan_timesteps, the price handed to the child is this solve's node price there (price_t, the same
     # definition, flextool.engine.output._prices):
     #
     #   p_fix_storage_price[n,d,t] = σ_row · dual[row(n,d,t)] / s / (tw[d,t] · inflation_op[d] / period_share[d]
@@ -892,9 +892,9 @@ def build_handoff_from_solution(
     # energy is worth +C has dual +C·s·w and price +C.  A step with zero weight has no price (dropped).  This
     # overrides the parent passthrough above whenever this solve has a fix_price node with a price at a fix step.
     fp_nodes: set[str] = set()
-    if nsfm_df is not None and nsfm_df.height > 0 and "method" in nsfm_df.columns:
+    if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
         fp_nodes = set(
-            nsfm_df.filter(pl.col("method") == "fix_price")["node"]
+            nsm_df.filter(pl.col("method") == "fix_price")["node"]
             .cast(pl.Utf8).to_list()
         )
     if (fp_nodes
@@ -948,8 +948,8 @@ def build_handoff_from_solution(
 
     # ── deferred-B Phase B3: fix_storage_usage from v_flow primals ──────
     # For each storage node n with
-    #   node__storage_nested_fix_method[n] == 'fix_usage'
-    # and each (period, step) in fix_storage_timesteps, sum v_flow primals
+    #   node__storage_nested_method[n] == 'fix_usage'
+    # and each (period, step) in plan_timesteps, sum v_flow primals
     # of arcs touching n, weighted by p_entity_unitsize[process] and
     # p_step_duration[d, t].  The formula mirrors the LP constraint
     # ``node_storage_usage_fix_le`` (model._eq_storage_usage_fix) so the
@@ -978,9 +978,9 @@ def build_handoff_from_solution(
     # Overrides the parent passthrough whenever this solve has any
     # fix_usage node × fix-step pair with extractable flows.
     fu_nodes: set[str] = set()
-    if nsfm_df is not None and nsfm_df.height > 0 and "method" in nsfm_df.columns:
+    if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
         fu_nodes = set(
-            nsfm_df.filter(pl.col("method") == "fix_usage")["node"]
+            nsm_df.filter(pl.col("method") == "fix_usage")["node"]
             .cast(pl.Utf8).to_list()
         )
     weighted = _storage_usage_mwh(sol, flex_data, fu_nodes, fs_steps_df)
@@ -1005,7 +1005,7 @@ def build_handoff_from_solution(
     # ---- cycle_start_state / storage_level: the start level of each storage node and the planned level of the
     # nodes handed a nested fix (not carriers: the cascade reads them, solve._run_model) ----
     cycle_start_state_df, storage_level_df, scope_start_state_df = _storage_start_and_level(
-        sol, flex_data, nsfm_df, unitsize)
+        sol, flex_data, nsm_df, unitsize)
 
     return SolveHandoff(
         realized_commission=pl.DataFrame(

@@ -5,7 +5,7 @@ The docs (``how_to/solve_sequences.md``) say that a 2-D map of ``invest_periods`
 parameters their database solve had besides the period lists: ``new_stepduration`` (they ran on the aggregated
 steps with hourly data), ``stochastic_branches`` and the stochastic investment setting (they ran
 deterministic), ``dispatch_realization_method`` (no realization solve), the shared-decision windows and a 1-D
-``fix_storage_periods``.
+``plans_to_lower_solve_periods``.
 
 Each case builds the split and the hand-written model in separate databases (``_solve_copy_models``) and compares
 every LP of the chain (canonical, up to row / column order) and the solve list.  The objectives are the
@@ -197,11 +197,11 @@ def _renamed(built: list, names: dict[str, str]) -> list:
     return [(names.get(solve, solve), mps, offset) for solve, mps, offset in built]
 
 
-def test_a_1d_fix_storage_periods_does_not_give_a_split_solve_the_next_fan(tmp_path_factory):
-    """A 1-D ``fix_storage_periods`` [p1, p2] is kept over every period of each split solve, so it must not make
+def test_a_1d_plans_to_lower_solve_periods_does_not_give_a_split_solve_the_next_fan(tmp_path_factory):
+    """A 1-D ``plans_to_lower_solve_periods`` [p1, p2] is kept over every period of each split solve, so it must not make
     st_p1 stand for its look-ahead period p2 too: st_p1 keeps the p1 fan only (else item 229's "fans out only
     once" stops the run).  The objectives are those of the look-ahead case (model B has no storage)."""
-    spec = scm.model_b("split", look_ahead=True, solve_rows=[["fix_storage_periods", scm.array(list(scm.PERIODS))]])
+    spec = scm.model_b("split", look_ahead=True, solve_rows=[["plans_to_lower_solve_periods", scm.array(list(scm.PERIODS))]])
     _, steps = scm.run_spec(spec, tmp_path_factory.mktemp("fix"))
     assert list(steps) == ["st_p1", "st_p2"]
     assert steps["st_p1"].obj == pytest.approx(13_797_000.0, rel=1e-9)

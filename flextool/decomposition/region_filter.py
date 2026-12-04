@@ -372,7 +372,7 @@ def _build_column_specs() -> dict[str, list[tuple[int, str]]]:
         ("node__inflow_method.csv", "node"),
         ("node__penalty_method.csv", "node"),
         ("node__storage_binding_method.csv", "node"),
-        ("node__storage_nested_fix_method.csv", "node"),
+        ("node__storage_nested_method.csv", "node"),
         ("node__storage_solve_horizon_method.csv", "node"),
         ("node__storage_start_end_method.csv", "node"),
         ("node__profile__profile_method.csv", "node"),

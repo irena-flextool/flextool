@@ -43,7 +43,7 @@ _TIMELINE_FACT_MAP = {
 _DROP_MAP = {
     "invest_periods": "invest_periods",
     "realized_invest_periods": "realized_invest_periods",
-    "fix_storage_periods": "fix_storage_periods",
+    "plans_to_lower_solve_periods": "plans_to_lower_solve_periods",
     "stochastic_branches": "stochastic_branches",
     "invest_solve_branching_method": "invest_solve_branching_method",
     "decomposition": "decomposition",
@@ -147,7 +147,7 @@ def _lookahead_parent(mode: str = "single_solve", realized=(("p2035", "p2035"),)
     sc.solve_modes = {"P": mode}
     sc.realized_periods = {"P": list(realized)}
     sc.dispatch_realization_method = {"P": "separate_dispatch"}
-    sc.fix_storage_periods = {}
+    sc.plans_to_lower_solve_periods = {}
     sc.realized_dispatch_parent = {}
     return sc
 

@@ -117,7 +117,7 @@ class SolveResult:
     solves: list = field(default_factory=list)
     complete_solves: dict = field(default_factory=dict)
     active_time_lists: dict = field(default_factory=dict)
-    fix_storage_time_lists: dict = field(default_factory=dict)
+    plan_time_lists: dict = field(default_factory=dict)
     realized_time_lists: dict = field(default_factory=dict)
     parent_roll_lists: dict = field(default_factory=dict)
 

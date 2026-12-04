@@ -860,13 +860,13 @@ class FlexData:
     # the handoff extractor (preserves test paths that construct FlexData by
     # hand).
     realized_dispatch: pl.DataFrame | None = None         # (period, step)
-    # (period, step): the steps of this solve's own fix_storage_periods, at which it hands the nested storage fix
-    # down (solve_data/fix_storage_timesteps); None when it has none.  The output set dt_fix_storage_timesteps.
-    fix_storage_timesteps: pl.DataFrame | None = None
+    # (period, step): the steps of this solve's own plans_to_lower_solve_periods, at which it hands the nested storage fix
+    # down (solve_data/plan_timesteps); None when it has none.  The output set dt_plan_timesteps.
+    plan_timesteps: pl.DataFrame | None = None
     # The solve's realized investment periods (``solve_data/realized_invest_periods_of_current_solve``, in
     # emitted order); ``None`` when the key is absent (FlexData built by hand), ``[]`` when it is empty.
     realized_invest_periods: list[str] | None = None
-    node__storage_nested_fix_method: pl.DataFrame | None = None  # (node, method)
+    node__storage_nested_method: pl.DataFrame | None = None  # (node, method)
 
     def dump_csvs(self,
                    workdir: "Path | str",

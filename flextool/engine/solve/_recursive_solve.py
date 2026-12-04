@@ -488,7 +488,7 @@ class RecursiveSolveBuilder:
         solves: list[str] = []
         complete_solves: dict = dict()
         active_time_lists: dict = dict()
-        fix_storage_time_lists: dict = dict()
+        plan_time_lists: dict = dict()
         realized_time_lists: dict = dict()
         parent_roll_lists: dict = dict()
 
@@ -525,7 +525,7 @@ class RecursiveSolveBuilder:
 
         # For rolling solves, fix_storage and realized are the same
         # (the "jump" portion).
-        fix_storage_time_lists.update(roll_realized_time_lists)
+        plan_time_lists.update(roll_realized_time_lists)
         realized_time_lists.update(roll_realized_time_lists)
 
         # Mark first solve of this complete solve (for state start
@@ -583,7 +583,7 @@ class RecursiveSolveBuilder:
                 complete_solves.update(child.complete_solves)
                 parent_roll_lists.update(child.parent_roll_lists)
                 active_time_lists.update(child.active_time_lists)
-                fix_storage_time_lists.update(child.fix_storage_time_lists)
+                plan_time_lists.update(child.plan_time_lists)
                 realized_time_lists.update(child.realized_time_lists)
         else:
             solves += roll_solves
@@ -592,7 +592,7 @@ class RecursiveSolveBuilder:
             solves=solves,
             complete_solves=complete_solves,
             active_time_lists=active_time_lists,
-            fix_storage_time_lists=fix_storage_time_lists,
+            plan_time_lists=plan_time_lists,
             realized_time_lists=realized_time_lists,
             parent_roll_lists=parent_roll_lists,
         )
@@ -633,7 +633,7 @@ class RecursiveSolveBuilder:
         complete_solves: dict = dict()
         active_time_lists: dict = dict()
         invest_time_lists: dict = dict()
-        fix_storage_time_lists: dict = dict()
+        plan_time_lists: dict = dict()
         realized_time_lists: dict = dict()
         parent_roll_lists: dict = dict()
 
@@ -648,8 +648,8 @@ class RecursiveSolveBuilder:
         invest_time_lists[solve] = self._filter_time_list_by_periods(
             full_active_time_list, self.state.solve.invest_periods, solve
         )
-        fix_storage_time_lists[solve] = self._filter_time_list_by_periods(
-            full_active_time_list, self.state.solve.fix_storage_periods, solve
+        plan_time_lists[solve] = self._filter_time_list_by_periods(
+            full_active_time_list, self.state.solve.plans_to_lower_solve_periods, solve
         )
         realized_time_lists[solve] = self._filter_time_list_by_periods(
             full_active_time_list, self.state.solve.realized_periods, solve
@@ -671,7 +671,7 @@ class RecursiveSolveBuilder:
                 full_active_time_list, self.state.solve.realized_invest_periods, solve
             )
             parent_scope_periods = (
-                set(fix_storage_time_lists[solve].keys())
+                set(plan_time_lists[solve].keys())
                 | set(realized_time_lists[solve].keys())
                 | set(realized_invest_time_list.keys())
             )
@@ -692,14 +692,14 @@ class RecursiveSolveBuilder:
                 complete_solves.update(child.complete_solves)
                 parent_roll_lists.update(child.parent_roll_lists)
                 active_time_lists.update(child.active_time_lists)
-                fix_storage_time_lists.update(child.fix_storage_time_lists)
+                plan_time_lists.update(child.plan_time_lists)
                 realized_time_lists.update(child.realized_time_lists)
 
         return SolveResult(
             solves=solves,
             complete_solves=complete_solves,
             active_time_lists=active_time_lists,
-            fix_storage_time_lists=fix_storage_time_lists,
+            plan_time_lists=plan_time_lists,
             realized_time_lists=realized_time_lists,
             parent_roll_lists=parent_roll_lists,
         )
@@ -709,19 +709,19 @@ class RecursiveSolveBuilder:
 
         The period lists hold ``(key, period)`` tuples: ``(period, period)`` for a 1-D list, ``(row, period)`` for
         a solve split by a 2-D period map (``row`` = the map's first column, any name).  A solve's periods are the
-        periods of its ``invest_periods``, ``fix_storage_periods`` and ``realized_periods``.  A containing solve
+        periods of its ``invest_periods``, ``plans_to_lower_solve_periods`` and ``realized_periods``.  A containing solve
         (*as_parent*) stands for the periods it realizes (``realized_periods``, ``realized_invest_periods``,
-        ``fix_storage_periods``), not for its look-ahead ``invest_periods``; with none of them, all of its
+        ``plans_to_lower_solve_periods``), not for its look-ahead ``invest_periods``; with none of them, all of its
         periods.  A hand-written solve and a split copy are matched alike, so a solve contained in either runs as
         ``<solve>_<period>`` when they realize one period.  A contained solve is matched by all of its periods
         (it can run any of them).
         """
         sc = self.state.solve
         # Indexed (not ``.get``) as before: the period dicts are defaultdicts, and later steps see the entries.
-        all_periods = {str(t[1]) for f in ("invest_periods", "fix_storage_periods", "realized_periods")
+        all_periods = {str(t[1]) for f in ("invest_periods", "plans_to_lower_solve_periods", "realized_periods")
                        for t in getattr(sc, f)[solve]}
         if as_parent:
-            realized = {str(t[1]) for f in ("realized_periods", "realized_invest_periods", "fix_storage_periods")
+            realized = {str(t[1]) for f in ("realized_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
                         for t in getattr(sc, f).get(solve, [])}
             if realized:
                 return realized

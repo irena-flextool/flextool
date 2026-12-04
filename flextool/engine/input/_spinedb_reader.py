@@ -399,7 +399,7 @@ class SpineDbReader:
     REALIZATION_SOLVE_DROPPED_PARAMS: tuple[str, ...] = (
         "invest_periods",
         "realized_invest_periods",
-        "fix_storage_periods",
+        "plans_to_lower_solve_periods",
         "stochastic_branches",
         "invest_solve_branching_method",
         "decomposition",

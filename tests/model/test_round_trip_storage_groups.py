@@ -456,20 +456,20 @@ NESTED_CHAIN = ["init", "fullYear", "dispatch_fullYear_roll", "storage_fullYear_
 
 def _nested(tmp_path_factory, which: str):
     """storage_fullYear_6h (72 h, 6-h steps, p2020 only) containing the rolling dispatch_fullYear_roll (8 h / 4 h);
-    storage_nested_fix_method fix_quantity: the storage solve's levels fix the dispatch rolls' levels."""
+    storage_nested_method fix_quantity: the storage solve's levels fix the dispatch rolls' levels."""
     base = _base(72, _periodic([0.0] * 4 + [-40.0] * 8, 72), cheap_avail=_periodic([1.0] * 4 + [0.0] * 8, 72),
                  peak_cost=ROLL_PEAK)
     p2020 = lambda v: b64({"index_type": "str", "index_name": "period", "data": [["p2020", v]]}, "map")  # noqa: E731
     solve = [["model", "flexTool", "solves", b64({"value_type": "str", "data": ["storage_fullYear_6h"]}, "array")],
              ["solve", "storage_fullYear_6h", "period_timeset", p2020("fullYear_6h")],
              ["solve", "storage_fullYear_6h", "years_represented", p2020(1.0)],
-             ["solve", "storage_fullYear_6h", "fix_storage_periods",
+             ["solve", "storage_fullYear_6h", "plans_to_lower_solve_periods",
               b64({"value_type": "str", "data": ["p2020"]}, "array")],
              ["solve", "dispatch_fullYear_roll", "period_timeset", p2020("fullYear")],
              ["solve", "dispatch_fullYear_roll", "years_represented", p2020(1.0)],
              ["solve", "dispatch_fullYear_roll", "realized_periods",
               b64({"value_type": "str", "data": ["p2020"]}, "array")]]
-    state = dict(storage_nested_fix_method="fix_quantity")
+    state = dict(storage_nested_method="fix_quantity")
     part = _storage("elec", **state) if which == "built_in" else _twin("elec", [], **state)
     return _run(tmp_path_factory, f"st3c_nest_{which}", base[0] + part[0], base[1] + solve + part[1], NESTED_CHAIN)
 

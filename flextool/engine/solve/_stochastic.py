@@ -35,7 +35,7 @@ Behavioural quirks
   period continues the fan.  Each non-realized nonzero-weight branch gets
   a synthetic ``period + "_" + branch`` copy of the period's active time
   (LP variables, never committed).  The original period name is a period
-  label: no active time, no realized or fix-storage window (kept aside
+  label: no active time, no realized or plan window (kept aside
   for the bookkeeping emits).  The naming is "sticky" across periods.
   ``period__branch`` mirrors the branching period's metadata rows
   (``(period, period)`` self-row plus one row per fan member,
@@ -75,15 +75,15 @@ class FanLabelTimes:
 
     A period label is the original name of a period that opens a fan (see
     :func:`~flextool.engine.preprocess.params._branch.fan_period_labels`).  It has no dispatch, so
-    :meth:`StochasticSolver.create_stochastic_periods` drops it from the active, realized and fix-storage lists; the
-    lists it had before are kept here: ``active`` for the label's steps, ``realized`` and ``fix_storage`` for the
+    :meth:`StochasticSolver.create_stochastic_periods` drops it from the active, realized and plan lists; the
+    lists it had before are kept here: ``active`` for the label's steps, ``realized`` and ``plan`` for the
     cells the sub-solve commits inside the fan.
     """
 
     labels: frozenset
     active: dict
     realized: dict
-    fix_storage: dict
+    plan: dict
 
 
 # ---------------------------------------------------------------------------
@@ -756,7 +756,7 @@ class StochasticSolver:
         solves: list[str],
         complete_solves: dict[str, str],
         active_time_lists: dict[str, dict],
-        fix_storage_time_lists: dict[str, dict],
+        plan_time_lists: dict[str, dict],
         realized_time_lists: dict[str, dict],
     ) -> tuple[
         defaultdict[str, list],
@@ -778,7 +778,7 @@ class StochasticSolver:
         name of each fan period is its *period label*
         (:func:`~flextool.engine.preprocess.params._branch.fan_period_labels`):
         it has no dispatch, so it is dropped from the active, realized and
-        fix-storage lists; its pre-stochastic lists are returned in
+        plan lists; its pre-stochastic lists are returned in
         :class:`FanLabelTimes` (the committed cells inside the fan and the
         label's steps, for the bookkeeping emits).  Forecast branches are
         never realized or storage-fixed.  Periods before the reveal keep
@@ -803,12 +803,12 @@ class StochasticSolver:
             solves: Flat list of all solve names (output of
                 :class:`RecursiveSolveBuilder`).
             complete_solves: ``{solve: complete_solve_name}``.
-            active_time_lists / fix_storage_time_lists / realized_time_lists:
+            active_time_lists / plan_time_lists / realized_time_lists:
                 Per-solve time lists from the recursive builder.
 
         Returns:
             ``(period__branch_lists, solve_branch__time_branch_lists,
-            active_time_lists, jump_lists, fix_storage_time_lists,
+            active_time_lists, jump_lists, plan_time_lists,
             realized_time_lists, branch_start_time_lists,
             fan_label_time_lists)``.
 
@@ -857,7 +857,7 @@ class StochasticSolver:
 
         for solve in solves:
             new_realized_time_list: dict = dict()
-            new_fix_storage_time_list: dict = dict()
+            new_plan_time_list: dict = dict()
             new_active_time_list: dict = dict()
 
             # A realization roll reads its own rows (``_realization_tail.roll_branch_rows``); otherwise the
@@ -870,7 +870,7 @@ class StochasticSolver:
             split_at = tail.tail_start if tail is not None and tail.shape == "split" else None
             active_time_list = active_time_lists[solve]
             realized_time_list = realized_time_lists[solve]
-            fix_storage_time_list = fix_storage_time_lists[solve]
+            plan_time_list = plan_time_lists[solve]
 
             branched = False
             branches: list[str] = []
@@ -1124,7 +1124,7 @@ class StochasticSolver:
             # series by _check_realized_switch).
             # NB: the reference implementation's continuation block
             # (flextoolrunner.py:1745-1752) was dead code — it never
-            # wrote active/realized/fix-storage time for continuation
+            # wrote active/realized/plan time for continuation
             # periods, silently truncating the horizon.  This module
             # intentionally diverges by actually emitting the
             # continuation timelines (realized branch keeps real period
@@ -1150,14 +1150,14 @@ class StochasticSolver:
                             # Add active time for base period (a split roll's label: its jump steps).
                             new_active_time_list[period] = active_time[:cut] if cut else active_time
 
-                            # Copy realized + fix_storage for base period only.
+                            # Copy realized + plan for base period only.
                             if period in realized_time_list:
                                 new_realized_time_list[period] = realized_time_list[period]
-                            if period in fix_storage_time_list:
-                                new_fix_storage_time_list[period] = fix_storage_time_list[period]
+                            if period in plan_time_list:
+                                new_plan_time_list[period] = plan_time_list[period]
 
                             # Create branches: each gets active time but
-                            # NOT realized/fix_storage.
+                            # NOT realized/plan.
                             for branch__weight__real in start_times[step.timestep]:
                                 branch = branch__weight__real[0]
                                 branches.append(branch)
@@ -1203,9 +1203,9 @@ class StochasticSolver:
                     new_active_time_list[period] = active_time_list[period]
                     if period in realized_time_list:
                         new_realized_time_list[period] = realized_time_list[period]
-                    if period in fix_storage_time_list:
-                        new_fix_storage_time_list[period] = (
-                            fix_storage_time_list[period]
+                    if period in plan_time_list:
+                        new_plan_time_list[period] = (
+                            plan_time_list[period]
                         )
                     for branch in branches:
                         solve_branch = period + "_" + branch
@@ -1227,15 +1227,15 @@ class StochasticSolver:
                     new_active_time_list[period] = active_time_list[period]
                     if period in realized_time_list:
                         new_realized_time_list[period] = realized_time_list[period]
-                    if period in fix_storage_time_list:
-                        new_fix_storage_time_list[period] = fix_storage_time_list[period]
+                    if period in plan_time_list:
+                        new_plan_time_list[period] = plan_time_list[period]
 
             # The realized branch of each period (``realized_branch_rows``).
             solve_branch__time_branch_lists[solve] += realized_branch_rows(
                 info, active_time_list, branch_start_time_lists[solve], self.logger, solve)
 
             # A period label (the original name of a period that opens a fan) has no dispatch: drop it from
-            # the active, realized and fix-storage lists.  Its pre-stochastic steps and committed cells are kept
+            # the active, realized and plan lists.  Its pre-stochastic steps and committed cells are kept
             # aside for the bookkeeping emits (period set, non-anticipativity window).
             # A split roll's label dispatches its jump: its cells are its own, not committed inside the fan.
             labels = fan_period_labels(set(period__branch_lists[solve])) - ({split_at[0]} if split_at else set())
@@ -1243,16 +1243,16 @@ class StochasticSolver:
                 labels=frozenset(labels),
                 active={p: v for p, v in new_active_time_list.items() if p in labels},
                 realized={p: v for p, v in new_realized_time_list.items() if p in labels},
-                fix_storage={p: v for p, v in new_fix_storage_time_list.items() if p in labels},
+                plan={p: v for p, v in new_plan_time_list.items() if p in labels},
             )
             for label in labels:
                 new_active_time_list.pop(label, None)
                 new_realized_time_list.pop(label, None)
-                new_fix_storage_time_list.pop(label, None)
+                new_plan_time_list.pop(label, None)
 
             # Update the time lists for this solve.
             realized_time_lists[solve] = new_realized_time_list
-            fix_storage_time_lists[solve] = new_fix_storage_time_list
+            plan_time_lists[solve] = new_plan_time_list
             active_time_lists[solve] = new_active_time_list
             jump_lists[solve] = make_step_jump(
                 new_active_time_list,
@@ -1276,7 +1276,7 @@ class StochasticSolver:
             solve_branch__time_branch_lists,
             active_time_lists,
             jump_lists,
-            fix_storage_time_lists,
+            plan_time_lists,
             realized_time_lists,
             branch_start_time_lists,
             fan_label_time_lists,

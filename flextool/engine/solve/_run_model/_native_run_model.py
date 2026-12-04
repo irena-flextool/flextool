@@ -139,7 +139,7 @@ def native_run_model(state, solver) -> int:
     active_time_lists: dict = {}
     jump_lists: dict = {}
     solve_period_history: defaultdict[str, list] = defaultdict(list)
-    fix_storage_time_lists: dict = {}
+    plan_time_lists: dict = {}
     realized_time_lists: dict = {}
     complete_solve: dict = {}
     parent_roll: dict = {}
@@ -181,7 +181,7 @@ def native_run_model(state, solver) -> int:
         complete_solve.update(result.complete_solves)
         parent_roll.update(result.parent_roll_lists)
         active_time_lists.update(result.active_time_lists)
-        fix_storage_time_lists.update(result.fix_storage_time_lists)
+        plan_time_lists.update(result.plan_time_lists)
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
     # A period_total user constraint must hold in some solve of the run (rolls that split periods leave it out).
     solve_builder.check_period_total_enforced()
@@ -307,7 +307,7 @@ def native_run_model(state, solver) -> int:
             t[1] for t in (
                 state.solve.realized_periods.get(solve, [])
                 + state.solve.invest_periods.get(solve, [])
-                + state.solve.fix_storage_periods.get(solve, [])
+                + state.solve.plans_to_lower_solve_periods.get(solve, [])
                 + state.solve.realized_invest_periods.get(solve, [])
             )
         }
@@ -350,7 +350,7 @@ def native_run_model(state, solver) -> int:
         solve_branch__time_branch_lists,
         active_time_lists,
         jump_lists,
-        fix_storage_time_lists,
+        plan_time_lists,
         realized_time_lists,
         branch_start_time_lists,
         fan_label_time_lists,
@@ -359,7 +359,7 @@ def native_run_model(state, solver) -> int:
         all_solves,
         complete_solve,
         active_time_lists,
-        fix_storage_time_lists,
+        plan_time_lists,
         realized_time_lists,
     )
     # The plans (2.9) and the expansion have passed their checks: the realization notices of the listed solves.
@@ -384,8 +384,8 @@ def native_run_model(state, solver) -> int:
         committed_in_fan_frames[_s] = pl.concat([
             solve_writers.derive_realized_dispatch(
                 _times.realized, _cs, state.solve.realized_periods.get(_cs, [])),
-            solve_writers.derive_fix_storage_timesteps(
-                _times.fix_storage, _cs, state.solve.fix_storage_periods.get(_cs, [])),
+            solve_writers.derive_plan_timesteps(
+                _times.plan, _cs, state.solve.plans_to_lower_solve_periods.get(_cs, [])),
         ]).unique(maintain_order=True)
         label_step_frames[_s] = solve_writers.derive_periods_steps(_times.active)
     realization_plans = {
@@ -1111,10 +1111,10 @@ def native_run_model(state, solver) -> int:
             and state.solve.dispatch_realization_method_for(complete_solve[solve]) == "separate_dispatch",
             provider=sub_solve_provider,
         )
-        solve_writers.emit_fix_storage_timesteps(
-            fix_storage_time_lists[solve],
+        solve_writers.emit_plan_timesteps(
+            plan_time_lists[solve],
             complete_solve[solve],
-            state.solve.fix_storage_periods.get(complete_solve[solve], []),
+            state.solve.plans_to_lower_solve_periods.get(complete_solve[solve], []),
             provider=sub_solve_provider,
         )
         solve_writers.emit_delayed_durations(
@@ -1170,13 +1170,8 @@ def native_run_model(state, solver) -> int:
                     "prep: branch + first_and_last_periods writers done")
 
         # ---- Storage fixing from upper level ----
-        if (
-            [complete_solve[solve]] in state.solve.contains_solves.values()
-            and complete_solve[parent_roll[solve]] in state.solve.fix_storage_periods
-        ):
-            storage_fix_values_exist = True
-        else:
-            storage_fix_values_exist = False
+        storage_fix_values_exist = parent_roll.get(solve) is not None and bool(
+            state.solve.plan_periods_handed(complete_solve[parent_roll[solve]], complete_solve[solve]))
 
         matching_rows: list[tuple[str, str, str]] = []
         if storage_fix_values_exist:

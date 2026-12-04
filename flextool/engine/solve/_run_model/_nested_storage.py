@@ -260,7 +260,7 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     """``routed_state`` with the start a nested lower level borrows from its upper solve (borrowed end ⇒ borrowed
     start).
 
-    A storage node whose horizon ends an upper-level solve fixes (``storage_nested_fix_method`` fix_quantity,
+    A storage node whose horizon ends an upper-level solve fixes (``storage_nested_method`` fix_quantity,
     fix_usage or fix_price: a node of the parent's ``fix_storage_*`` handoff) and that has no state realised before
     this sub-solve at its level or deeper starts from the level the upper solve planned for the same instant
     (:func:`_upper_level_at`): the lower level's accounting is then the upper's.  Only a node that continues from a

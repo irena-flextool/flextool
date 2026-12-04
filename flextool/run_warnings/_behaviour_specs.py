@@ -265,7 +265,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
     "nested_storage_start_borrowed": (
         "W-0622", "nested storage starts from the upper level",
         ("A storage node of a nested lower-level solve whose end an upper-level solve fixes "
-         "(storage_nested_fix_method fix_quantity, fix_usage or fix_price) and that has no state realised"
+         "(storage_nested_method fix_quantity, fix_usage or fix_price) and that has no state realised"
          " before the lower solve now starts from the level the upper solve planned for the same moment, "
          "when it chains forward (bind_forward_only, or bind_within_solve in a rolling solve under "
          "fix_quantity or fix_usage, and bind_within_period (also bind_within_timeblock) there when the "
@@ -276,7 +276,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
     ),
     "nested_storage_fix_cumulative": (
         "W-0623", "nested fix_usage is capped from the period start",
-        ("A lower-level solve under an upper-level storage_nested_fix_method fix_usage is now capped by "
+        ("A lower-level solve under an upper-level storage_nested_method fix_usage is now capped by "
          "the upper solve's usage from the start of the period (within the instance nested in that upper "
          "solve) to the end of its horizon, less what its earlier rolls realised, with an upper step that"
          " the span cuts counted pro rata to its hours. Before, each roll was capped by the upper usage "

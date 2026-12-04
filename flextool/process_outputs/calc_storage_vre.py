@@ -207,12 +207,12 @@ def compute_storage_and_vre(par, s, v, r) -> None:
         r.potentialVREgen_dt.mul(step_duration, axis=0).groupby('period').sum()
     )
 
-    # storage_usage_dt: the net use of each fix_usage storage node (storage_nested_fix_method) in each realised step,
+    # storage_usage_dt: the net use of each fix_usage storage node (storage_nested_method) in each realised step,
     # MWh = (flows out of the node − flows into it) × step_duration, the quantity an upper-level fix_usage caps.
-    # Over the realised dispatch steps: the steps of an upper solve's own fix_storage_periods
-    # (s.dt_fix_storage_timesteps) are reported by the lower solves that realise the same steps (the later solve
+    # Over the realised dispatch steps: the steps of an upper solve's own plans_to_lower_solve_periods
+    # (s.dt_plan_timesteps) are reported by the lower solves that realise the same steps (the later solve
     # wins), so the upper solve's planned usage does not reach the outputs; the lower solves' realised usage does.
-    usage_nodes = [n for n in s.node if (n, 'fix_usage') in s.node__storage_nested_fix_method]
+    usage_nodes = [n for n in s.node if (n, 'fix_usage') in s.node__storage_nested_method]
     flow_cols = r.flow_dt.columns
     sources = flow_cols.get_level_values('source')
     sinks = flow_cols.get_level_values('sink')

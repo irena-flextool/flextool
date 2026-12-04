@@ -162,7 +162,7 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("node", "retire_max_period"),
     ("node", "retire_min_period"),
     ("node", "storage_state_reference_price"),
-    ("solve", "fix_storage_periods"),
+    ("solve", "plans_to_lower_solve_periods"),
     ("solve", "invest_periods"),
     ("solve", "period_timeset"),
     ("solve", "realized_invest_periods"),

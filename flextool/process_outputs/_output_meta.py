@@ -905,7 +905,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                             "scaled to a full year.",
     "storage_slack_down_d_e": "Positive inflow of each built-in storage spilled, summed over the period and scaled "
                               "to a full year.",
-    "storage_usage_dt_e": "Net use of each storage with storage_nested_fix_method fix_usage in each realised time "
+    "storage_usage_dt_e": "Net use of each storage with storage_nested_method fix_usage in each realised time "
                           "step: the flows out of its node minus the flows into it, times the step duration (the "
                           "quantity an upper-level fix_usage caps).",
     "node_inflow__dt": "Inflow of each node in each time step as given to the model (demand is negative).",

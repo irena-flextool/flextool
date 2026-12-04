@@ -240,8 +240,8 @@ def test_multi_period_capacity_change_gives_no_free_energy(tmp_path):
 def nested(method: str, **tank) -> tuple[dict, dict]:
     up = {"solve_mode": "single_solve", "new_stepduration": 4.0, "period_timeset": tmap({"p1": "coarse"}, "period"),
           "years_represented": tmap({"p1": 1.0}, "period"), "realized_periods": arr(["p1"]),
-          "fix_storage_periods": arr(["p1"]), "contains_solves": arr(["st"])}
-    return {"up": up, "st": rolling()}, {"storage_nested_fix_method": method, **tank}
+          "plans_to_lower_solve_periods": arr(["p1"]), "contains_solves": arr(["st"])}
+    return {"up": up, "st": rolling()}, {"storage_nested_method": method, **tank}
 
 
 def test_nested_fix_quantity_first_roll_starts_from_fix_start(tmp_path):

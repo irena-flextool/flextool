@@ -570,7 +570,7 @@ def test_nested_fix_price_from_coarse_parent(tmp_path_factory) -> None:
     from flextool.engine.solve._orchestration._highs_options import _LEGACY_DEFAULT_OBJECTIVE_SCALE as s_obj
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["storage", "battery", "storage_nested_fix_method", _s("fix_price")],
+            ["storage", "battery", "storage_nested_method", _s("fix_price")],
             ["group", "half_day", "new_stepduration", _f(12.0)]]
     steps = _run(tmp_path_factory, "c_nfp", vals, _chain(FIX / "tests.json",
                                                           "multi_fullYear_battery_nested_24h_invest_one_solve"),
@@ -612,7 +612,7 @@ def test_nested_fix_price_reaches_dispatch_rolls(tmp_path_factory) -> None:
     reads the Provider) saw none, and every roll got 0."""
     vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-            ["storage", "battery", "storage_nested_fix_method", _s("fix_price")]]
+            ["storage", "battery", "storage_nested_method", _s("fix_price")]]
     steps = _run(tmp_path_factory, "c_nfp_roll", vals, _chain(FIX / "tests.json",
                                                                "multi_fullYear_battery_nested_24h_invest_one_solve"))
     price = {(n, d, t): v for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)

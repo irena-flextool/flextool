@@ -27,7 +27,7 @@ Carriers exercised end-to-end:
 * ``roll_end_state`` — populated only on fixtures with nodeState +
   per-roll boundary.
 * ``fix_storage`` (quantity) — populated only on fixtures with
-  ``storage_nested_fix_method=fix_quantity``.
+  ``storage_nested_method=fix_quantity``.
 
 This test verifies that every populated carrier yields a unique-keyed frame.
 """

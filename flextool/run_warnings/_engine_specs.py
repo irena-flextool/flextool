@@ -944,7 +944,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Nested solve: fix_start differs from the upper plan",
         topic=_STORAGE,
         body=(
-            "The storages are fixed by an upper-level solve (`storage_nested_fix_method`), and the lower "
+            "The storages are fixed by an upper-level solve (`storage_nested_method`), and the lower "
             "solve starts them from their explicit start (`storage_start_end_method` `fix_start` or "
             "`fix_start_end`, at the start of the model) instead of the level the upper solve planned. After the "
             "solve, the two start levels differ: the storage capacity or the start share is not the same in the "

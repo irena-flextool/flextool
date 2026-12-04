@@ -86,10 +86,10 @@ def _make_solver() -> StochasticSolver:
 def _run(solver, info):
     active = {"p2035": P1, "p2040": P2}
     realized = {"p2035": P1[0:], "p2040": P2[0:]}
-    fix_storage = {"p2040": P2[0:]}
+    plan = {"p2040": P2[0:]}
     return solver.create_stochastic_periods(
         {"s": info}, ["s"], {"s": "s"},
-        {"s": active}, {"s": fix_storage}, {"s": realized},
+        {"s": active}, {"s": plan}, {"s": realized},
     )
 
 

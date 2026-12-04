@@ -37,7 +37,7 @@ NET_RES = ["init", "west", "coal", "wind", "network", "reserve"]
 ROLL = ["init", "west", "coal", "fullYear", "dispatch_fullYear_roll"]
 NESTED_FP = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
              ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
-             ["storage", "battery", "storage_nested_fix_method", b64("fix_price", "str")]]
+             ["storage", "battery", "storage_nested_method", b64("fix_price", "str")]]
 STEP_2H = [["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]]
 
 

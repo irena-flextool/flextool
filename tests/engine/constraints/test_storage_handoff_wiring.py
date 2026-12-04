@@ -277,23 +277,23 @@ def test_fix_usage_producer_applies_slope(toy_storage_2t, tmp_path):
                 value=pl.lit(0.9),
             ).select("p", "d", "t", "value")))
     # build_handoff_from_solution looks up which nodes use fix_usage from
-    # flex_data.node__storage_nested_fix_method (schema: node, method).
-    nsfm = pl.DataFrame({"node": ["s"], "method": ["fix_usage"]})
-    data = dataclasses.replace(data, node__storage_nested_fix_method=nsfm)
+    # flex_data.node__storage_nested_method (schema: node, method).
+    nsm = pl.DataFrame({"node": ["s"], "method": ["fix_usage"]})
+    data = dataclasses.replace(data, node__storage_nested_method=nsm)
 
     pb, sol = _solve(data)
     assert sol.optimal, "LP must solve before producer extraction"
 
-    # Build a minimal parent_handoff carrying fix_storage_timesteps —
+    # Build a minimal parent_handoff carrying plan_timesteps —
     # build_handoff_from_solution reads this when no CSV is present.  Use a
     # real SolveHandoff for typed attribute access, with the timesteps
     # injected via a dynamic attribute (the field was retired in Phase 3
     # but the consumer still falls back to ``getattr(parent_handoff,
-    # "fix_storage_timesteps", None)``).
+    # "plan_timesteps", None)``).
     from flextool.engine.solve._handoff import SolveHandoff
     fs_steps = pl.DataFrame({"period": ["d1"], "step": ["t02"]})
     parent_handoff = SolveHandoff()
-    parent_handoff.fix_storage_timesteps = fs_steps  # type: ignore[attr-defined]
+    parent_handoff.plan_timesteps = fs_steps  # type: ignore[attr-defined]
 
     # Empty provider (and solve_data dir) — the function falls back to in-memory inputs.
     (tmp_path / "solve_data").mkdir()

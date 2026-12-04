@@ -297,9 +297,9 @@ _PARAMETER_SPECS: list[dict] = [
         "filename": "input/node__storage_binding_method.csv",
     },
     {
-        "cl_pars": [("node", "storage_nested_fix_method")],
-        "header": "node,storage_nested_fix_method",
-        "filename": "input/node__storage_nested_fix_method.csv",
+        "cl_pars": [("node", "storage_nested_method")],
+        "header": "node,storage_nested_method",
+        "filename": "input/node__storage_nested_method.csv",
     },
     {
         "cl_pars": [("node", "storage_solve_horizon_method")],
@@ -617,9 +617,9 @@ _PARAMETER_SPECS: list[dict] = [
         "no_value": True,
     },
     {
-        "cl_pars": [("solve", "fix_storage_periods")],
+        "cl_pars": [("solve", "plans_to_lower_solve_periods")],
         "header": "solve,roll,period",
-        "filename": "input/solve__fix_storage_period_2d_map.csv",
+        "filename": "input/solve__plans_to_lower_solve_period_2d_map.csv",
         "filter_in_type": ["2d_map"],
         "no_value": True,
     },
@@ -650,9 +650,9 @@ _PARAMETER_SPECS: list[dict] = [
         "no_value": True,
     },
     {
-        "cl_pars": [("solve", "fix_storage_periods")],
+        "cl_pars": [("solve", "plans_to_lower_solve_periods")],
         "header": "solve,period",
-        "filename": "input/solve__fix_storage_period.csv",
+        "filename": "input/solve__plans_to_lower_solve_period.csv",
         "filter_in_type": ["array", "1d_map"],
     },
     {

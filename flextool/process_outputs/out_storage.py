@@ -140,7 +140,7 @@ def storage_state_rp(par, s, v, r, debug):
 
 
 def storage_usage(par, s, v, r, debug):
-    """Net use of each storage with storage_nested_fix_method fix_usage in each realised step (MWh: the flows out
+    """Net use of each storage with storage_nested_method fix_usage in each realised step (MWh: the flows out
     of its node minus the flows into it, times the step duration), the quantity an upper-level fix_usage caps."""
     usage = r.storage_usage_dt.copy()
     usage.columns = by_storage(usage.columns, s)

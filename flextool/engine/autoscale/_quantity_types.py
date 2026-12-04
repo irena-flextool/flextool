@@ -254,7 +254,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('existing', 'unit'): QuantityType.POWER,
     # [MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing ...
     ('fix_storage_periods', 'solve'): QuantityType.DIMENSIONLESS,
-    # Array of periods where the storage_values are fixed when the node has storage_include_solve_fix_method is set
+    # The name of plans_to_lower_solve_periods before data version 86.
     ('fixed_cost', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Annual fixed cost. Constant or period.
     ('fixed_cost', 'node'): QuantityType.PRICE_PER_STORAGE,
@@ -565,6 +565,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [years] How long storage capacity can be kept in service beyond the end of its lifetime_technical.
     ('life_extension_years', 'unit'): QuantityType.DURATION,
     # [years] How long capacity can be kept in service beyond the end of its lifetime_technical.
+    ('plans_to_lower_solve_periods', 'solve'): QuantityType.DIMENSIONLESS,
+    # [name] Periods for which this solve hands its plans to the solves it contains.
     ('payback_time', 'connection'): QuantityType.DURATION,
     # [years] Years over which invest_cost is annualized with discount_rate. No value: lifetime_technical.
     ('payback_time', 'node'): QuantityType.DURATION,
@@ -644,6 +646,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
     ('storage_nested_fix_method', 'node'): QuantityType.DIMENSIONLESS,
+    # The name of storage_nested_method before data version 86.
+    ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,
     # Used in nested solve sequences. Set this storage as a long term storage, which end state is passed to the lower level solves as a target. *F...
     ('storage_solve_horizon_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how to treat storage state at the end of time horizon of each solve. 'free' lets the model choose the end state. 'use_reference_value...

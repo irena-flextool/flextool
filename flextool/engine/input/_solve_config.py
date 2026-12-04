@@ -257,7 +257,7 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "invest_periods",
     "realized_periods",
     "realized_invest_periods",
-    "fix_storage_periods",
+    "plans_to_lower_solve_periods",
     "solve_period_years_represented",
     "stochastic_branches",
     "invest_solve_branching_method",
@@ -307,7 +307,7 @@ SPLIT_PERIOD_PARAMS: dict[str, str] = {
     "invest_periods": "invest_periods",
     "realized_periods": "realized_periods",
     "realized_invest_periods": "realized_invest_periods",
-    "fix_storage_periods": "fix_storage_periods",
+    "plans_to_lower_solve_periods": "plans_to_lower_solve_periods",
 }
 
 #: The fields the engine-automatic realization solve ``<solve>__realized_dispatch`` does not take from its parent:
@@ -317,7 +317,7 @@ SPLIT_PERIOD_PARAMS: dict[str, str] = {
 REALIZATION_SOLVE_DROPS: frozenset[str] = frozenset((
     "invest_periods",
     "realized_invest_periods",
-    "fix_storage_periods",
+    "plans_to_lower_solve_periods",
     "stochastic_branches",
     "invest_solve_branching_method",
     "decomposition",
@@ -521,7 +521,7 @@ class SolveConfig:
         self.invest_periods: defaultdict = defaultdict(list)
         self.realized_periods: defaultdict = defaultdict(list)
         self.realized_invest_periods: defaultdict = defaultdict(list)
-        self.fix_storage_periods: defaultdict = defaultdict(list)
+        self.plans_to_lower_solve_periods: defaultdict = defaultdict(list)
         # Solve entities whose value of a period parameter is a 2D map
         # (``periods_to_tuples`` fans them out into ``<solve>_<outer>``
         # duplicates), keyed by parameter name.  Read by
@@ -1107,7 +1107,7 @@ class SolveConfig:
                             f"solve '{param['entity_name']}': period_timeset is a 2-D map. It takes one timeset "
                             "per period (a 1-D map period -> timeset). To split the solve into one solve per "
                             "period group, give period_timeset all of its periods and make invest_periods, "
-                            "realized_invest_periods, realized_periods or fix_storage_periods a 2-D map."
+                            "realized_invest_periods, realized_periods or plans_to_lower_solve_periods a 2-D map."
                         )
                     timesets_used_by_solves[param["entity_name"]].append(
                         (
@@ -1208,7 +1208,7 @@ class SolveConfig:
         """Make the solves that the 2-D period maps read by :meth:`periods_to_tuples` stand for.
 
         A database solve ``s`` whose ``invest_periods`` / ``realized_periods`` / ``realized_invest_periods`` /
-        ``fix_storage_periods`` is a 2-D map ``{outer: [period, ...]}`` runs as one solve ``s_<outer>`` per
+        ``plans_to_lower_solve_periods`` is a 2-D map ``{outer: [period, ...]}`` runs as one solve ``s_<outer>`` per
         outer key (the docs: "the model will generate these solves, with the periods given").  Each is
         :meth:`derive_solve` of ``s`` (every per-solve parameter of ``s``) with:
 
@@ -1277,7 +1277,7 @@ class SolveConfig:
                 overrides["timesets_used_by_solves"] = timesets
                 if fan_rows:
                     kept = self._split_fan_rows(fan_rows, overrides, periods, timeline_order,
-                                                stand_for_fix_storage="fix_storage_periods" in by_par)
+                                                stand_for_plans="plans_to_lower_solve_periods" in by_par)
                     overrides["stochastic_branches"] = [copy.deepcopy(fan_rows[i]) for i in kept]
                     kept_rows.update(kept)
                     has_period.update(periods)
@@ -1298,14 +1298,14 @@ class SolveConfig:
 
     @staticmethod
     def _split_fan_rows(fan_rows: list, overrides: dict[str, Any], periods: list[str], timeline_order: list[str],
-                        *, stand_for_fix_storage: bool) -> list[int]:
+                        *, stand_for_plans: bool) -> list[int]:
         """The indexes of the ``stochastic_branches`` rows ``(period, branch, analysis_time, realized, weight)`` of
         a database solve that one of its split solves keeps, as the solve written by hand has them (one fan per
         solve; a second fan in its horizon stops the run, item 229).  The split solve's periods are *periods*; its
         period lists are in *overrides* (``(row, period)`` tuples, or ``NO_ENTRY``).
 
         The split solve stands for the periods it realizes: ``realized_periods`` and ``realized_invest_periods``,
-        and ``fix_storage_periods`` only when that is a 2-D map (*stand_for_fix_storage*; a 1-D list is kept over
+        and ``plans_to_lower_solve_periods`` only when that is a 2-D map (*stand_for_plans*; a 1-D list is kept over
         all periods of every split solve, so it would add the look-ahead periods).  With none of them, all of its
         periods.  It keeps
 
@@ -1315,7 +1315,7 @@ class SolveConfig:
         3. else every row: then none of them reveals in the solve, and the run stops with the message that says so
            (``_stochastic.py``, with the advice for a 2-D map row).
         """
-        fields = ["realized_periods", "realized_invest_periods"] + (["fix_storage_periods"] if stand_for_fix_storage
+        fields = ["realized_periods", "realized_invest_periods"] + (["plans_to_lower_solve_periods"] if stand_for_plans
                                                                      else [])
         stand_for = {str(t[1]) for name in fields
                      for t in (overrides.get(name) if overrides.get(name) not in (None, NO_ENTRY) else [])}
@@ -1436,9 +1436,9 @@ class SolveConfig:
         handoff (hence the insert IMMEDIATELY after the parent, not an
         append) and last-wins hands it the realized window it then owns.
 
-        Note on multi-period storage: dropping ``fix_storage_periods`` is
+        Note on multi-period storage: dropping ``plans_to_lower_solve_periods`` is
         correct even when the realized window spans MULTIPLE periods.
-        ``fix_storage_periods`` pins storage at period boundaries for
+        ``plans_to_lower_solve_periods`` pins storage at period boundaries for
         ROLLING / multi-solve handoff continuity; a single monolithic
         ``single_solve`` instead links storage across its periods through
         the ordinary storage-balance constraints and respects the
@@ -1673,10 +1673,24 @@ class SolveConfig:
         ``[]`` for an investment solve (:func:`is_investment_solve`) with ``stochastic_branches``, whose forecasts
         operate each on their own from the reveal (nothing tied); ``None`` for every other solve, which ties the
         storage, units online and reserve of its forecasts over its committed window (the realized-dispatch,
-        committed-in-fan and fix-storage steps)."""
+        committed-in-fan and plan steps)."""
         if self.stochastic_branches.get(solve_name) and is_investment_solve(self, solve_name):
             return []
         return None
+
+    def plan_periods_handed(self, upper: str, lower: str) -> frozenset[str]:
+        """The periods for which the solve *upper* hands its plans (storage levels; CO2 too, under CO2-H) to the
+        solve *lower*: the periods of *upper*'s ``plans_to_lower_solve_periods`` when *lower* is one of the solves
+        *upper* contains (``contains_solves``), else none.  Both are complete-solve names (a roll is named by its
+        solve, a split solve of a 2-D period map by its own name)."""
+        if lower not in (self.contains_solves.get(upper) or ()):
+            return frozenset()
+        return frozenset(str(period) for _key, period in self.plans_to_lower_solve_periods.get(upper, ()))
+
+    def hands_plans(self, upper: str, period: str, lower: str) -> bool:
+        """Whether the solve *upper* hands its plans for *period* to the solve *lower*
+        (:meth:`plan_periods_handed`)."""
+        return str(period) in self.plan_periods_handed(upper, lower)
 
     def check_invest_branching(self) -> None:
         """Raise :class:`FlexToolConfigError` naming the solve (the solve the user wrote for a solve of a 2-D period

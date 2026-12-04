@@ -377,7 +377,7 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     s.d_realized_period = s.d_realized_period.droplevel('solve').unique()
     s.dt_realize_dispatch = s.dt_realize_dispatch.droplevel('solve').unique()
     s.dt = s.dt.droplevel('solve').unique()
-    s.dt_fix_storage_timesteps = s.dt_fix_storage_timesteps.droplevel('solve')
+    s.dt_plan_timesteps = s.dt_plan_timesteps.droplevel('solve')
     # For rolling scenarios, dtt/dtttdt have overlapping timesteps from different solves.
     # Filter to only realized (period, time) pairs, keeping the last solve's mapping.
     s.dtt = s.dtt.droplevel('solve')

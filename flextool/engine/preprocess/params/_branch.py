@@ -18,14 +18,14 @@ Cluster D fields (per
   pdt_branch_weight {(d, t) in dt}`` declaration).
 * ``dt_non_anticipativity`` — (d, t) where the four
   ``non_anticipativity_*`` constraints fire.  Built as
-  ``realized_dispatch ∪ fix_storage_timesteps``.  Empty when
+  ``realized_dispatch ∪ plan_timesteps``.  Empty when
   stochastics are inactive.
 * ``period_branch_full`` — full ``period__branch.csv`` (anchor →
   sibling).  Used by the model layer's storage / online / reserve
   non-anticipativity coupling.
 * ``period_in_use_set`` — periods active in the active solve.
   ``realized_periods ∪ stochastic_branches ∪ invest_periods ∪
-  fix_storage_periods``.
+  plans_to_lower_solve_periods``.
 * ``dd_same_scenario`` — (d, d_other) scenario-lineage pairs: some
   scenario leaf-path contains both periods (recourse plan §6b
   Slice A; ``specs/sliceA_lineage_frames_design.md`` §2.2).
@@ -59,7 +59,7 @@ Workdir CSV reads (deferred to in-memory ``SolveContext`` per Δ.9+):
 * ``solve_data/first_timesteps.csv`` — period → first step.
 * ``solve_data/period_in_use_set.csv`` — output domain (active set).
 * ``solve_data/realized_dispatch.csv`` — realised dispatch (d, t).
-* ``solve_data/fix_storage_timesteps.csv`` — fix-storage (d, t).
+* ``solve_data/plan_timesteps.csv`` — fix-storage (d, t).
 * ``input/groupIncludeStochastics.csv`` — stochastic-coupling groups.
 """
 from __future__ import annotations
@@ -321,14 +321,14 @@ def realized_dispatch_lf(workdir: Path | None,
               .unique(maintain_order=True))
 
 
-def fix_storage_timesteps_lf(workdir: Path | None,
+def plan_timesteps_lf(workdir: Path | None,
                               *, provider: "object | None" = None) -> pl.LazyFrame:
-    """Read ``solve_data/fix_storage_timesteps.csv`` as ``(d, t)`` lazy."""
+    """Read ``solve_data/plan_timesteps.csv`` as ``(d, t)`` lazy."""
     schema = {"d": schema_dtype(_enums, "d"),
               "t": schema_dtype(_enums, "t")}
     if workdir is None:
         return _empty_lf(schema)
-    p = Path(workdir) / "solve_data" / "fix_storage_timesteps.csv"
+    p = Path(workdir) / "solve_data" / "plan_timesteps.csv"
     df = _provider_get(provider, p)
     if df is None or df.height == 0:
         return _empty_lf(schema)
@@ -645,7 +645,7 @@ def dt_non_anticipativity_lf(workdir: Path | None,
                   .sort("d", "t"))
     # Defensive fallback — recompute the legacy union.
     rd = realized_dispatch_lf(workdir, provider=provider).collect()
-    fs = fix_storage_timesteps_lf(workdir, provider=provider).collect()
+    fs = plan_timesteps_lf(workdir, provider=provider).collect()
     if rd.height == 0 and fs.height == 0:
         return _empty_lf(schema)
     parts: list[pl.LazyFrame] = []
@@ -2031,7 +2031,7 @@ __all__ = [
     "first_timesteps_lf",
     "period_in_use_set_lf",
     "realized_dispatch_lf",
-    "fix_storage_timesteps_lf",
+    "plan_timesteps_lf",
     "steps_in_use_lf",
     "pd_branch_weight_lf",
     "pdt_branch_weight_lf",

@@ -177,7 +177,7 @@ def test_timeblock_fix_start_yields_to_a_nested_fix_at_the_wrap_target(tmp_path_
     url, scen = make_db(tmp_path_factory, alt="sse_tb_nested", base_chain=NESTED, values=[
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
-        ["storage", "battery", "storage_nested_fix_method", _s("fix_quantity")],
+        ["storage", "battery", "storage_nested_method", _s("fix_quantity")],
         ["storage", "battery", "storage_binding_method", _s("bind_within_timeblock")]])
     steps = run(tmp_path_factory, url, scen)
     roll0 = steps["dispatch_fullYear_roll_roll_0"]
@@ -299,7 +299,7 @@ def _nested_rolling_parent(tmp_path_factory, alt: str) -> dict:
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)],
         ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
-        ["storage", "battery", "storage_nested_fix_method", _s("fix_nothing")], NO_LOSS])
+        ["storage", "battery", "storage_nested_method", _s("fix_nothing")], NO_LOSS])
 
 
 def test_nested_child_under_later_parent_roll_carries(tmp_path_factory):
@@ -578,7 +578,7 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
             ["unit__outputNode", ["coal_plant", "west"], "ramp_method", _s("ramp_limit")],
             ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_up", _f(0.002)],
             ["unit__outputNode", ["coal_plant", "west"], "ramp_speed_down", _f(0.002)],
-            ["storage", "battery", "storage_nested_fix_method", _s("fix_nothing")]]
+            ["storage", "battery", "storage_nested_method", _s("fix_nothing")]]
     if parent == "single":
         vals += [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
                  ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)]]
@@ -743,7 +743,7 @@ def test_fix_end_nested(tmp_path_factory, method):
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
         ["storage", "battery", "storage_start_end_method", _s("fix_start_end")],
         ["storage", "battery", "storage_state_end", _f(0.3)],
-        ["storage", "battery", "storage_nested_fix_method", _s(method)]])
+        ["storage", "battery", "storage_nested_method", _s(method)]])
     steps = run(tmp_path_factory, url, scen)
     rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]
     assert len(rolls) > 3
@@ -811,7 +811,7 @@ def test_reference_value_yields_to_a_nested_fix(tmp_path_factory, method):
         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
         ["storage", "battery", "storage_solve_horizon_method", _s("use_reference_value")],
-        ["storage", "battery", "storage_nested_fix_method", _s(method)]])
+        ["storage", "battery", "storage_nested_method", _s(method)]])
     steps = run(tmp_path_factory, url, scen)
     assert all(s.solution.optimal for s in steps.values())
     rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")]

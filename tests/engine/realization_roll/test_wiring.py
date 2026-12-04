@@ -145,21 +145,21 @@ def test_listed_solves_get_their_notice(tmp_path, monkeypatch):
 def test_a_stopped_solve_gets_no_notice(tmp_path, monkeypatch):
     """The listed solve stops with a §6.4 error before it runs, so neither notice is announced: ``within_solve``
     without its ``realized: yes`` row (W3); ``separate_dispatch`` without forecasts made at roll 0's start t01
-    (T-w1's fan is made at t02 only); ``separate_dispatch`` with ``fix_storage_periods`` (its realization solve
+    (T-w1's fan is made at t02 only); ``separate_dispatch`` with ``plans_to_lower_solve_periods`` (its realization solve
     would re-float the pinned storage)."""
     from tests._support.coded_warnings import capture_coded
 
     _listed(monkeypatch)
     no_realized = _set_solve(srl._tw1(0.5), "stochastic_branches",
                              srl._fan([("A", {"t02": 0.5}, "no"), ("B", {"t02": 0.5}, "no")]))
-    fix_storage = _set_solve(_separate(srl._tw1(0.5)), "fix_storage_periods", scm.array(["p1"]))
+    fix_storage = _set_solve(_separate(srl._tw1(0.5)), "plans_to_lower_solve_periods", scm.array(["p1"]))
     cases = [
         (no_realized, r"^Solve 'st' is a rolling stochastic solve with dispatch_realization_method within_solve, "
                       r"but its stochastic_branches have no branch with realized: yes"),
         (_separate(srl._tw1(0.5), forecasts_at_t01=False),
          r"^Solve 'st', roll 0 \(time steps t01 to t01\): no forecast of stochastic_branches is made at t01, the "
          r"start of the roll"),
-        (fix_storage, r"^Solve 'st' needs an engine-added realization solve .* but also authors fix_storage_periods"),
+        (fix_storage, r"^Solve 'st' needs an engine-added realization solve .* but also authors plans_to_lower_solve_periods"),
     ]
     for i, (spec, error) in enumerate(cases):
         with capture_coded() as got, pytest.raises(FlexToolConfigError, match=error):
@@ -193,25 +193,25 @@ def test_rolling_separate_dispatch_with_delays_gets_the_notice_without_look_ahea
             "jump alone, without the look-ahead; only its first solve changed.") in text
 
 
-@pytest.mark.parametrize("stop", ["fix_storage_periods", "realized_row_where_no_roll_fans_out"])
+@pytest.mark.parametrize("stop", ["plans_to_lower_solve_periods", "realized_row_where_no_roll_fans_out"])
 def test_a_delayed_solve_stopped_before_it_runs_gets_no_w0594(tmp_path, stop):
-    """The delayed-unit case above, stopped before any roll: by ``fix_storage_periods`` (the realization solve it
+    """The delayed-unit case above, stopped before any roll: by ``plans_to_lower_solve_periods`` (the realization solve it
     needs would re-float the pinned storage; refused while the realization solve is added) or by a ``realized: yes``
     row at t02, where no roll fans out (the solve keeps the earlier realization, so nothing reads that row: R1,
     refused by the stochastic expansion).  W-0594, which says how that realization solve dispatches, is noted with
     the realization notices after those checks, so neither stopped run gets it."""
     from tests._support.coded_warnings import capture_coded
 
-    real_at = dict(ts.OVERLAP, t02=ts.STEPS[1:]) if stop != "fix_storage_periods" else ts.OVERLAP
+    real_at = dict(ts.OVERLAP, t02=ts.STEPS[1:]) if stop != "plans_to_lower_solve_periods" else ts.OVERLAP
     spec = ts._spec(real_at=real_at, forecast_at=ts.OVERLAP)
     spec["entities"] += [["node", "fuel", None], ["unit__inputNode", ["gen", "fuel"], None]]
     spec["entity_alternatives"].append(["node", ["fuel"], "init", True])
     spec["parameter_values"] += [*srl._node("fuel", "balance", pack(100.0, "float")),
                                  ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
     _set_solve(spec, "dispatch_realization_method", pack("separate_dispatch", "str"))
-    if stop == "fix_storage_periods":
-        _set_solve(spec, "fix_storage_periods", scm.array(["p1"]))
-        error = r"^Solve 'st' needs an engine-added realization solve .* but also authors fix_storage_periods"
+    if stop == "plans_to_lower_solve_periods":
+        _set_solve(spec, "plans_to_lower_solve_periods", scm.array(["p1"]))
+        error = r"^Solve 'st' needs an engine-added realization solve .* but also authors plans_to_lower_solve_periods"
     else:
         error = (r"^Roll 'st_roll_0' of rolling solve 'st' opens its stochastic fan at period 'p1' \(analysis_time "
                  r"'t01'\)\. The stochastic_branches of solve 'st' also mark a realized branch later in its horizon")

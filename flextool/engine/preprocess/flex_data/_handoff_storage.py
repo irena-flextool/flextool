@@ -252,14 +252,14 @@ def _storage_usage_mwh(sol, flex_data, nodes: set, steps_df: "pl.DataFrame | Non
     return None
 
 
-def _storage_start_and_level(sol, flex_data, nsfm_df, unitsize: dict):
+def _storage_start_and_level(sol, flex_data, nsm_df, unitsize: dict):
     """``(cycle_start_state, storage_level, scope_start_state)`` of a solved solve (:class:`SolveHandoff`), each None
     when empty.
 
     ``cycle_start_state`` ``[node, value]`` (MWh): the level each storage node's first step starts from
     (``model._self_discharge.start_levels``).  ``storage_level`` ``[node, period, step, value]`` (MWh, the end of
     each step): v_state × state_unitsize at every step of the solve for the nodes of
-    ``node__storage_nested_fix_method`` (``nsfm_df``, any method).  ``scope_start_state`` ``[node, period, step,
+    ``node__storage_nested_method`` (``nsm_df``, any method).  ``scope_start_state`` ``[node, period, step,
     value]`` (MWh): the level each cyclic period / timeblock scope that starts in the solve starts from
     (``model._self_discharge.scope_start_levels``).  All need ``flex_data`` and a solved v_state.
     """
@@ -284,8 +284,8 @@ def _storage_start_and_level(sol, flex_data, nsfm_df, unitsize: dict):
     from flextool.engine.model import _self_discharge
     start = _self_discharge.start_levels(flex_data, state, chosen)
     level = None
-    if nsfm_df is not None and nsfm_df.height > 0 and "method" in nsfm_df.columns:
-        nodes = sorted(set(nsfm_df.filter(pl.col("method").is_in(["fix_quantity", "fix_price", "fix_usage"]))
+    if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
+        nodes = sorted(set(nsm_df.filter(pl.col("method").is_in(["fix_quantity", "fix_price", "fix_usage"]))
                            ["node"].cast(pl.Utf8).to_list()))
         if nodes:
             us = pl.DataFrame({"n": nodes, "us": [float(unitsize.get(n, 1.0)) for n in nodes]})

@@ -1454,7 +1454,7 @@ the source DB and decorates each affected period with branch-suffixed
 clones (`y2025` becomes `y2025`, `y2025_low`, `y2025_high`, …).
 Branches enter the active-time lists and get LP variables; only the
 realized branch contributes to `realized_time_lists`,
-`fix_storage_time_lists` and the handoff carriers.
+`plan_time_lists` and the handoff carriers.
 
 Behaviours to know:
 

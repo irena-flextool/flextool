@@ -211,7 +211,7 @@ NESTED_NO_STEP_SOLVES = {"invest_24h", "storage_fullYear_6h"}
 def nested_run(tmp_path_factory) -> dict:
     values = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", b64(36.0, "float")],
               ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", b64(24.0, "float")],
-              ["storage", "battery", "storage_nested_fix_method", b64("fix_quantity", "str")]]
+              ["storage", "battery", "storage_nested_method", b64("fix_quantity", "str")]]
     chain = _scenario_chain(FIXTURES / "tests.json", "multi_fullYear_battery_nested_24h_invest_one_solve")
     url, scenario = make_db(tmp_path_factory, alt="hz_nested", values=values, base_chain=chain)
     return _case(url, scenario, tmp_path_factory, "no_nested")

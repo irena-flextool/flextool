@@ -365,11 +365,11 @@ def test_intraperiod_blocks_close_the_period(tmp_path):
 def nested(method: str, st: dict) -> tuple[dict, dict]:
     up = {"solve_mode": "single_solve", "new_stepduration": 4.0, "period_timeset": tmap({"p1": "coarse"}, "period"),
           "years_represented": tmap({"p1": 1.0}, "period"), "realized_periods": arr(["p1"]),
-          "fix_storage_periods": arr(["p1"]), "contains_solves": arr(["st"])}
+          "plans_to_lower_solve_periods": arr(["p1"]), "contains_solves": arr(["st"])}
     base = {"solve_mode": "rolling_window", "rolling_solve_jump": 4.0, "rolling_solve_horizon": 8.0,
             "rolling_duration": 16.0, "period_timeset": tmap({"p1": "full"}, "period"),
             "years_represented": tmap({"p1": 1.0}, "period"), "realized_periods": arr(["p1"])}
-    return {"up": up, "st": {**base, **st}}, {"storage_nested_fix_method": method}
+    return {"up": up, "st": {**base, **st}}, {"storage_nested_method": method}
 
 
 def usage_mwh(step, steps: list[str]) -> float:
@@ -465,17 +465,17 @@ def test_rolling_forward_free_start_matches_its_end(tmp_path):
     assert levels(rs[-1])[("p1", "t16")] >= start - 1e-6
 
 
-def test_fix_storage_timesteps_output_set(tmp_path):
-    """The output set dt_fix_storage_timesteps holds the steps of a solve's own fix_storage_periods (it was always
+def test_plan_timesteps_output_set(tmp_path):
+    """The output set dt_plan_timesteps holds the steps of a solve's own plans_to_lower_solve_periods (it was always
     empty), and is empty in a solve without them."""
     from flextool.process_outputs.read_sets import read_sets
 
     solves, tank = nested("fix_usage", {})
     steps = run(tmp_path, solves, top=["up"], tank=tank)
     up = read_sets(steps["up"].flex_data, steps["up"].solution, solve_name="up")
-    assert sorted(t for _s, _d, t in up.dt_fix_storage_timesteps) == ["t01", "t05", "t09", "t13"]
+    assert sorted(t for _s, _d, t in up.dt_plan_timesteps) == ["t01", "t05", "t09", "t13"]
     roll = rolls(steps)[0]
-    assert len(read_sets(roll.flex_data, roll.solution, solve_name=roll.solve_name).dt_fix_storage_timesteps) == 0
+    assert len(read_sets(roll.flex_data, roll.solution, solve_name=roll.solve_name).dt_plan_timesteps) == 0
 
 
 def test_storage_usage_output(tmp_path):
@@ -657,9 +657,9 @@ def test_fix_usage_cap_covers_the_period_a_roll_realises_into_the_next(tmp_path)
     up = {"solve_mode": "single_solve", "new_stepduration": 4.0,
           "period_timeset": tmap({"p1": "coarse", "p2": "coarse"}, "period"),
           "years_represented": tmap({"p1": 1.0, "p2": 1.0}, "period"), "realized_periods": arr(["p1", "p2"]),
-          "fix_storage_periods": arr(["p1", "p2"]), "contains_solves": arr(["st"])}
+          "plans_to_lower_solve_periods": arr(["p1", "p2"]), "contains_solves": arr(["st"])}
     steps = run(tmp_path, {"up": up, "st": two_periods()}, top=["up"],
-                tank={"storage_nested_fix_method": "fix_usage", "storage_binding_method": "bind_within_solve"},
+                tank={"storage_nested_method": "fix_usage", "storage_binding_method": "bind_within_solve"},
                 load={"t13": 10.0, "t14": 10.0}, gen={"t15": 1.0, "t16": 1.0})
     rs = rolls(steps)
     crossing = next(r for r in rs if ("p1", "t13") in levels(r) and any(d == "p2" for d, _t in levels(r)))

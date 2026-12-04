@@ -596,13 +596,13 @@ def emit_node_storage_binding_method(input_dir: Path, solve_data_dir: Path,
           derive_node_storage_binding_method(input_dir, provider=provider))
 
 
-def derive_node_storage_nested_fix_method(
+def derive_node_storage_nested_method(
     input_dir: Path, *, provider: "object | None" = None,
 ) -> pl.DataFrame:
     """Explicit node→method rows for the nested-solve storage handoff.
 
-    Reads ``input/node__storage_nested_fix_method.csv`` (cols
-    ``node, storage_nested_fix_method`` from the generic
+    Reads ``input/node__storage_nested_method.csv`` (cols
+    ``node, storage_nested_method`` from the generic
     ``_PARAMETER_SPECS`` emit) and renames the value column to the
     ``method`` contract every solve-time consumer expects
     (``_load_handoff_aux_pair`` in ``flex_data/_handoff_inputs.py`` and the
@@ -620,19 +620,19 @@ def derive_node_storage_nested_fix_method(
     ``height == 0 -> None`` short-circuit keeps such models unchanged.
     """
     explicit = _read_csv(
-        input_dir / "node__storage_nested_fix_method.csv",
-        ["node", "storage_nested_fix_method"], provider=provider,
+        input_dir / "node__storage_nested_method.csv",
+        ["node", "storage_nested_method"], provider=provider,
     )
-    explicit = _drop_blank_rows(explicit, ["node", "storage_nested_fix_method"])
-    return explicit.rename({"storage_nested_fix_method": "method"})
+    explicit = _drop_blank_rows(explicit, ["node", "storage_nested_method"])
+    return explicit.rename({"storage_nested_method": "method"})
 
 
-def emit_node_storage_nested_fix_method(input_dir: Path, solve_data_dir: Path,
+def emit_node_storage_nested_method(input_dir: Path, solve_data_dir: Path,
                                         *, provider) -> None:
-    """Emit ``node_storage_nested_fix_method`` to the Provider."""
+    """Emit ``node_storage_nested_method`` to the Provider."""
     del solve_data_dir
-    _emit(provider, "solve_data/node__storage_nested_fix_method.csv",
-          derive_node_storage_nested_fix_method(input_dir, provider=provider))
+    _emit(provider, "solve_data/node__storage_nested_method.csv",
+          derive_node_storage_nested_method(input_dir, provider=provider))
 
 
 # ===========================================================================

@@ -683,17 +683,17 @@ def read_sets(
         s.dt_realize_dispatch = empty_multi_index(
             ["solve", "period", "time"],
         )
-    # The steps at which this solve hands the nested storage fix down (its own fix_storage_periods); empty for a
+    # The steps at which this solve hands the nested storage fix down (its own plans_to_lower_solve_periods); empty for a
     # solve without them.
-    fst = getattr(flex_data, "fix_storage_timesteps", None)
+    fst = getattr(flex_data, "plan_timesteps", None)
     if fst is not None and fst.height > 0 and {"period", "step"}.issubset(fst.columns):
-        s.dt_fix_storage_timesteps = pd.MultiIndex.from_frame(
+        s.dt_plan_timesteps = pd.MultiIndex.from_frame(
             fst.select(pl.lit(solve_name).alias("solve"), pl.col("period").cast(pl.Utf8),
                        pl.col("step").cast(pl.Utf8)).unique(maintain_order=True).to_pandas(),
             names=["solve", "period", "time"],
         )
     else:
-        s.dt_fix_storage_timesteps = empty_multi_index(
+        s.dt_plan_timesteps = empty_multi_index(
             ["solve", "period", "time"],
         )
 
@@ -1103,16 +1103,16 @@ def read_sets(
 
     s.node__storage_start_end_method = empty_multi_index(["node", "method"])
     s.node__inflow_method = empty_multi_index(["node", "method"])
-    # The node parameter storage_nested_fix_method (the same in every solve; the storage usage output).
-    nsfm = getattr(flex_data, "node__storage_nested_fix_method", None)
-    if nsfm is not None and nsfm.height > 0 and {"node", "method"}.issubset(nsfm.columns):
-        s.node__storage_nested_fix_method = pd.MultiIndex.from_frame(
-            nsfm.select(pl.col("node").cast(pl.Utf8), pl.col("method").cast(pl.Utf8))
+    # The node parameter storage_nested_method (the same in every solve; the storage usage output).
+    nsm = getattr(flex_data, "node__storage_nested_method", None)
+    if nsm is not None and nsm.height > 0 and {"node", "method"}.issubset(nsm.columns):
+        s.node__storage_nested_method = pd.MultiIndex.from_frame(
+            nsm.select(pl.col("node").cast(pl.Utf8), pl.col("method").cast(pl.Utf8))
             .unique(maintain_order=True).to_pandas(),
             names=["node", "method"],
         )
     else:
-        s.node__storage_nested_fix_method = empty_multi_index(["node", "method"])
+        s.node__storage_nested_method = empty_multi_index(["node", "method"])
 
     # process_source / process_sink — (process, source) / (process, sink).
     #

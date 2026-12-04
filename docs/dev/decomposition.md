@@ -604,9 +604,9 @@ Schema:
 
 - `solve.contains_solves` — array of child solves run after the parent
   using the parent's realised data
-- `solve.fix_storage_periods` — periods where the parent's last
+- `solve.plans_to_lower_solve_periods` — periods where the parent's last
   storage value becomes a target for the child
-- `storage.storage_nested_fix_method` — how the child handles the
+- `storage.storage_nested_method` — how the child handles the
   fix-storage target (`fix_quantity` / `fix_price` / etc.; `fix_price`
   requires `storage_state_reference_price`)
 
@@ -617,7 +617,7 @@ Engine wiring:
   nested children.
 - The parent's realised capacity / storage state rides
   `SolveHandoff.realized_cohort` / `realized_retire` /
-  `fix_storage` / `fix_storage_timesteps`.
+  `fix_storage` / `plan_timesteps`.
 - The child's preprocessing reads from `state.handoffs[parent_name]`
   (in memory; there is no disk fallback).
 
@@ -634,7 +634,7 @@ Each branch is itself a sub-solve in the chain. `solve.stochastic_branches`
 is a 4-D map that decorates affected periods with branch-suffixed
 clones (`y2025` → `y2025`, `y2025_low`, `y2025_high`). Only the
 realised branch contributes to `realized_time_lists` and
-`fix_storage_time_lists`; the other branches' LP variables exist for
+`plan_time_lists`; the other branches' LP variables exist for
 the optimisation but do not enter the realised outputs.
 
 The wiring lives in `_stochastic.StochasticSolver` (called from
@@ -694,9 +694,9 @@ features. Quick map (full text in
 - [Model parameters](../reference/index.md) — the parameters touched here:
   `solve.solve_mode`, `solve.rolling_solve_jump`,
   `solve.rolling_solve_horizon`, `solve.contains_solves`,
-  `solve.fix_storage_periods`, `solve.stochastic_branches`,
+  `solve.plans_to_lower_solve_periods`, `solve.stochastic_branches`,
   `solve.new_stepduration`, `group.new_stepduration`,
-  `group.decomposition_method`, `storage.storage_nested_fix_method`.
+  `group.decomposition_method`, `storage.storage_nested_method`.
 - [How-to recipes](../how_to/index.md) — practical recipes for setting up
   Benders regions, rolling windows, nested solves, and stochastic
   branches.

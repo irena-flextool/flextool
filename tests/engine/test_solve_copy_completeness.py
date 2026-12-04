@@ -23,7 +23,7 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "contains_solves": ("contains_solves",),
     "decomposition": ("decomposition",),
     "dispatch_realization_method": ("dispatch_realization_method",),
-    "fix_storage_periods": ("fix_storage_periods",),
+    "plans_to_lower_solve_periods": ("plans_to_lower_solve_periods",),
     "invest_periods": ("invest_periods",),
     "invest_solve_branching_method": ("invest_solve_branching_method",),
     "new_stepduration": ("timeline.new_step_durations",),
@@ -47,7 +47,7 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "years_represented": ("solve_period_years_represented",),
 }
 
-PERIOD_LISTS = ("invest_periods", "realized_periods", "realized_invest_periods", "fix_storage_periods")
+PERIOD_LISTS = ("invest_periods", "realized_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
 
 
 def test_every_schema_solve_parameter_is_classified():
@@ -121,8 +121,8 @@ def _spec(trigger: str | None) -> dict:
     rolling_window (the last row wins over model A's single_solve)."""
     spec = scm.model_a("split", split_params=_split_params(trigger),
                        solve_rows=_all_parameters() + [
-                           ["fix_storage_periods", scm.two_d({p: [p] for p in scm.PERIODS})
-                            if trigger == "fix_storage_periods" else scm.array(list(scm.PERIODS))]])
+                           ["plans_to_lower_solve_periods", scm.two_d({p: [p] for p in scm.PERIODS})
+                            if trigger == "plans_to_lower_solve_periods" else scm.array(list(scm.PERIODS))]])
     spec["entities"].append(["solve", "child", None])
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "inv", "solve_mode"]:
@@ -196,7 +196,7 @@ def test_a_split_solve_has_every_parameter_of_its_database_solve(tmp_path, trigg
 
     sc, tc, reader = _load(_spec(trigger), tmp_path)
     assert sc.model_solve["flextool"] == ["inv_p1", "inv_p2"]
-    own_fields = {"invest_periods", "realized_periods", "realized_invest_periods", "fix_storage_periods",
+    own_fields = {"invest_periods", "realized_periods", "realized_invest_periods", "plans_to_lower_solve_periods",
                   "timesets_used_by_solves",
                   "stochastic_branches"}
     for p in scm.PERIODS:

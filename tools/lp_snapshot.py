@@ -1129,7 +1129,7 @@ def _nested(data: dict, name: str, method: str) -> dict:
                  36.0],
                 ["solve", "dispatch_fullYear_roll", "rolling_solve_jump",
                  24.0],
-                ["storage", "battery", "storage_nested_fix_method", method]])
+                ["storage", "battery", "storage_nested_method", method]])
 
 
 def _patch_nested_fix_quantity(data: dict) -> dict:
@@ -1654,7 +1654,7 @@ def _patch_nested_rolling_storage_uc(data: dict) -> dict:
                         ["solve", "storage_fullYear_6h", "rolling_solve_jump", 24.0],
                         ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 24.0],
                         ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 12.0],
-                        ["storage", "battery", "storage_nested_fix_method", "fix_nothing"],
+                        ["storage", "battery", "storage_nested_method", "fix_nothing"],
                         ["unit", "coal_plant", "startup_method", "linear"],
                         ["unit", "coal_plant", "min_load", 0.4],
                         ["unit", "coal_plant", "min_uptime", 8.0],

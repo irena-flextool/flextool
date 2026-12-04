@@ -21,6 +21,13 @@
   *reinvest_choice* or *no_reinvestment* without a `lifetime_technical` on an entity with existing capacity, or one
   that invests or retires, was an input error.
 
+### Improvements
+
+- **Renamed: `storage_nested_fix_method` is `storage_nested_method`** (storage; its value list too, the values
+  *fix_nothing*, *fix_quantity*, *fix_price*, *fix_usage* keep their names), and **`fix_storage_periods` is
+  `plans_to_lower_solve_periods`** (solve): the periods for which a solve hands its plans to the solves it contains.
+  The upgrade to data version 86 renames them in your database; results do not change.
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data version 85)
 
 Data version 85. A migrated database solves the same model (the exceptions, printed by the migration, are below),
