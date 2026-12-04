@@ -271,3 +271,33 @@ def test_evenly_over_time_unchanged(tmp_path_factory, coded_log):
     steps = _run(tmp_path_factory, method="evenly_over_time")
     assert _gas(steps) == pytest.approx(135.0, abs=TOL)
     assert "W-0650" not in coded_log()
+
+
+def test_co2_plan_table(tmp_path_factory):
+    """group__co2_plan__period__t on A2: ``up`` planned 7 t/h to t48 (210 at t0030, 336 at t0048 and after);
+    roll 0 realised 168 by t0024, roll 1 336 by t0048; the limits 217.5 at t0030 (roll 0) and 349.5 at t0054
+    (roll 1)."""
+    from flextool.engine import run_chain_from_db
+    from flextool.lean_parquet import read_lean_parquet
+    from tests.engine._unit_db import write_run_outputs
+
+    url, work = _build(tmp_path_factory, cap_period=32850.0)
+    steps = run_chain_from_db(url, "s", work_folder=work / "w", keep_solutions=True)
+    folder = write_run_outputs(steps, work / "w", "s", tmp_path_factory.mktemp("co2_plan_out"))
+    table = read_lean_parquet(folder / "group_co2_plan_dt_gp.parquet")
+    table = table.droplevel(0, axis=1) if table.columns.nlevels > 2 else table
+    long = table.stack(["group", "parameter"], future_stack=True).dropna()
+    got = {(str(s), str(t), str(p)): float(v) for (s, _d, t, _g, p), v in long.items()}
+
+    def at(solve_prefix: str, time: str, parameter: str) -> float:
+        hits = [v for (s, t, p), v in got.items() if s.startswith(solve_prefix) and t == time and p == parameter]
+        assert len(hits) == 1, (solve_prefix, time, parameter, hits)
+        return hits[0]
+
+    assert at("up", "t0030", "planned") == pytest.approx(210.0, abs=TOL)
+    assert at("up", "t0096", "planned") == pytest.approx(336.0, abs=TOL)
+    rolls = sorted({s for s, _t, _p in got if s.startswith("disp")})
+    assert at(rolls[0], "t0024", "realised") == pytest.approx(168.0, abs=TOL)
+    assert at(rolls[1], "t0048", "realised") == pytest.approx(336.0, abs=TOL)
+    assert at(rolls[0], "t0030", "limit") == pytest.approx(217.5, abs=TOL)
+    assert at(rolls[1], "t0054", "limit") == pytest.approx(349.5, abs=TOL)

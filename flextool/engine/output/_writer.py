@@ -496,6 +496,15 @@ def write_outputs_for_solve(
     except Exception as exc:  # noqa: BLE001
         _logger.error("capacity margin report failed for solve '%s': %s", solve_name, exc)
 
+    # The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method).
+    try:
+        from flextool.engine.output._co2_plan import write_co2_plan_report
+
+        write_co2_plan_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+                              work_folder=work_folder)
+    except Exception as exc:  # noqa: BLE001
+        _logger.error("CO2 plan report failed for solve '%s': %s", solve_name, exc)
+
     # The capacity of each cohort over the solve's periods (unioned with the last solve winning a period).
     from flextool.engine.output._cohort_capacity import write_cohort_capacity
 

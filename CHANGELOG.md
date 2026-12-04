@@ -52,6 +52,16 @@
   the plan of an investment solve can be plotted against the dispatch (default plot "Storage plan of an upper
   solve"). Note W-0649 names long-duration storages (at least 168 h of storage) left without a plan in a rolling
   solve below a solve with representative periods.
+- **CO2 limits of a rolling solve from the plan of the solve that contains it.** New group parameter
+  `co2_max_nested_method`: *evenly_over_time* (default, today's rule) gives each roll the part of `co2_max_period` /
+  `co2_max_total` its horizon reaches by hours, minus what earlier rolls emitted; *cap_from_upper_level* gives it the
+  CO2 that the containing solve planned up to the roll's horizon end, plus that solve's unused allowance spread by
+  hours, minus what earlier rolls emitted, for the periods of that solve's `plans_to_lower_solve_periods`. A rolling
+  dispatch below a full-year solve then uses the budget where the year's emissions fall, not evenly over the hours.
+  A rolling solve without such a plan keeps the hours share (warning W-0650); a containing solve with representative
+  periods, or a rolling one, cannot hand the plan (a configuration error). A nested solve whose `co2_max_total`
+  follows the plan need not see every period of the model; the solve that contains it still must. Result table
+  `group__co2_plan__period__t` (group "9. extras"): the planned and realised cumulative CO2 and each roll's limit.
 
 ### Improvements
 

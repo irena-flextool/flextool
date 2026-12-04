@@ -162,6 +162,11 @@ EMISSION_ANNUAL = Transform(
     "Emissions, scaled from the sampled timeline to a full-year equivalent.",
     algebra="t_step · timestep_weight / period_share",
 )
+EMISSION_CUMULATIVE = Transform(
+    "t", Semantics.LEVEL,
+    "CO2 from the start of the period to the end of the step (a running total, not summed).",
+    algebra="Σ t_step · timestep_weight from the period's first step",
+)
 COUNT_ANNUAL = Transform(
     "units/a", Semantics.COUNT,
     "Event count (e.g. start-ups), scaled to a full-year equivalent.",
@@ -656,6 +661,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "nodeGroup_slack_capacity_margin_d_g": SLACK_CAP_MARGIN,
     "nodeGroup_capacity_margin_d_g": _CAPACITY_MARGIN_D_G,
     "nodeGroup_capacity_margin_entity_d_g": CAPACITY_MARGIN_MW,
+    "group_co2_plan_dt_gp": EMISSION_CUMULATIVE,
     # Node balance tables.  _dt_ep is the un-integrated MW level (assembled
     # from raw flow_dt / inflow / slacks with no step_duration, like the dt
     # group flows); _d_ep integrates + annualizes to MWh/a.
@@ -873,6 +879,11 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "CO2__": "CO2 emissions of the whole model totalled over the years the periods represent (one column per "
              "scenario path when a stochastic run has several).",
     "CO2_d_g": "Annual CO2 emissions of each CO2-priced or CO2-capped group, by period.",
+    "group_co2_plan_dt_gp": "The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method "
+                            "cap_from_upper_level), per solve: planned (the upper solve's cumulative CO2 of the "
+                            "period at the end of each step), realised (the cumulative realised CO2 of the period), "
+                            "limit (what a roll may have emitted in the period by its horizon end) and limit_total "
+                            "(the same for co2_max_total, in tonnes times years_represented / period_share).",
     "process_co2_d_eee": "Annual CO2 emissions of each unit and connection flow by commodity and node, by "
                          "period (negative for a removal).",
     # Nodes and node groups
@@ -1193,6 +1204,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "nodeGroup_unit_node_inertia_dt_gee": OutputDims(_DT, ("group", "process", "node")),
     "nodeGroup_inertia_largest_flow_dt_g": OutputDims(_DT, ("group",)),
     "nodeGroup_slack_capacity_margin_d_g": OutputDims(_D, ("group",)),
+    "group_co2_plan_dt_gp": OutputDims(("solve", "period", "time"), ("group", "parameter"), kinds=_PARAMETER_QUANTITY),
     "nodeGroup_capacity_margin_d_g": OutputDims(("solve", "period", "group", "binding_time"), ("parameter",),
                                                 kinds=(*_PARAMETER_QUANTITY, ("binding_time", "quantity"))),
     "nodeGroup_capacity_margin_entity_d_g": OutputDims(("solve", "period", "group", "binding_time"),

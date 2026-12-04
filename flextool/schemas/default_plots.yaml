@@ -2399,6 +2399,19 @@ plots:
         max_items_per_plot: 40
         xlabel: 'CUR/{R}/a'
         scenario_rule: g
+  'Extras CO2 plan of an upper solve':
+    group: 9
+    order: 5
+    group_co2_plan_dt_gp:
+      debug:
+        variant: h
+        map_dimensions_for_plots: [sdt_gp, xtt_ul]
+        subplots_per_row: 2
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        legend: all
+        ylabel: t
+        scenario_rule: u
 
 rename:
   # [display_name, export_to_excel]
@@ -2473,6 +2486,7 @@ rename:
   nodeGroup_VRE_share_g: [group_node_VRE_share__horizon, true]
   nodeGroup_VRE_share_dt_g: [group_node_VRE_share__dt, true]
   CO2_d_g: [group_CO2__d, true]
+  group_co2_plan_dt_gp: [group__co2_plan__period__t, true]
   co2_price_period_d_g: [group_CO2_price_period__d, true]
   co2_price_total_d_g: [group_CO2_price_total__d, true]
   node_d_ep: [node__d, true]

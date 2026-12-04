@@ -471,6 +471,7 @@ data (a cohort table); they cover the periods of the capacity tables.
 - table `CO2__` (not in the results database) — [Mt] horizon-total CO2 across all groups and units (uses `years_represented_d` to convert annualized emissions to horizon totals). In a stochastic solve with more than one scenario path this is reported per path (one column per path) instead of pooling every path's emissions into one number — the anchor's shared pre-reveal history and each forecast branch's own periods are alternative futures, not consecutive years to add together.
 - `group` entity `CO2_annualized` parameter — [t/yr] annualized CO2 emissions caused (or removed) by units and connections in the group
 - `unit` entity `CO2_annualized` parameter — [t/yr] annualized CO2 emissions of the unit's flows, by commodity and node
+- `group__co2_plan__period__t.csv` (table `group_co2_plan_dt_gp`, not in the results database, no default plot: "Extras CO2 plan of an upper solve" in group 9) — [t] for the groups with `co2_max_nested_method` *cap_from_upper_level*, per solve, period and time step: `planned` (in the solve that hands the plan: its CO2 from the start of the period to the end of each step), `realised` (in each roll that follows the plan: the realised CO2 of the period up to each realised step, earlier rolls included), `limit` (what the roll may have emitted in the period by its horizon end, at that step, mostly a look-ahead step) and `limit_total` (the same for `co2_max_total`, in tonnes times `years_represented` / period share, at the roll's last step).
 
 ## Reserves
 

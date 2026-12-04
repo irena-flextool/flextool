@@ -45,7 +45,7 @@ from flextool.process_outputs.out_ancillary import (
     connection, connection_wards, connection_cf,
     reserves, investment_duals, inertia_results,
     slack_variables, input_sets, dc_power_flow,
-    co2_duals, capacity_margin, reserve_requirement,
+    co2_duals, capacity_margin, reserve_requirement, co2_plan,
 )
 from flextool.process_outputs.out_capacity import (
     cohort_capacity,
@@ -771,6 +771,7 @@ ALL_OUTPUTS = [
     flowGroup_indicators,
     CO2,
     co2_duals,
+    co2_plan,
     nodeGroup_flows,
     unit_outputNode,
     unit_inputNode,

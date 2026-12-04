@@ -562,6 +562,28 @@ def slack_variables(par, s, v, r, debug):
     return results
 
 
+#: The parameters of ``group_co2_plan_dt_gp``, in column order (engine.output._co2_plan).
+CO2_PLAN_PARAMETERS = ("planned", "realised", "limit", "limit_total")
+
+
+def co2_plan(par, s, v, r, debug):
+    """The CO2 plan of an upper solve and the limits of the rolls that follow it (``co2_max_nested_method``
+    *cap_from_upper_level*, ``group_co2_plan_dt_gp``, tonnes): rows (solve, period, time), columns (group, parameter):
+    ``planned`` the upper solve's cumulative CO2 of the period at the end of each step, ``realised`` the cumulative
+    realised CO2 of the period at each realised step, ``limit`` what a roll may have emitted in the period by its
+    horizon end (at that step), ``limit_total`` the same for ``co2_max_total`` (represented tonnes).  Each solve
+    keeps its own rows.  Nothing without such a group."""
+    report = getattr(v, "co2_plan_report", None)
+    if report is None or report.height == 0:
+        return []
+    frame = report.to_pandas()
+    wide = frame.pivot_table(index=["solve", "period", "time"], columns=["group", "parameter"], values="value",
+                             aggfunc="last", sort=False)
+    order = [(g, p) for g in dict.fromkeys(frame["group"]) for p in CO2_PLAN_PARAMETERS if (g, p) in wide.columns]
+    wide = wide.reindex(columns=pd.MultiIndex.from_tuples(order, names=["group", "parameter"]))
+    return [(wide.astype(float), 'group_co2_plan_dt_gp')]
+
+
 #: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.model._group_slack.capacity_margin_report).
 CAPACITY_MARGIN_COLUMNS = (
     "margin", "peak_demand", "demand", "requirement", "firm", "vre", "storage_flow", "unit_flow",

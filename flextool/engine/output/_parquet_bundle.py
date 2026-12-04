@@ -256,6 +256,16 @@ for _key, _cols, _note in (
     )
 del _key, _cols, _note
 
+# -- raw / the CO2 plan of an upper solve and the limits of the rolls that follow it (engine.output._co2_plan) --
+REGISTRY["co2_plan_report"] = ParquetSpec(
+    key="co2_plan_report", category="raw", filename="co2_plan_report__*.parquet",
+    columns=("solve", "group", "period", "time", "parameter", "value"),
+    indices=("solve", "group", "period", "time", "parameter"),
+    note="planned / realised cumulative CO2 and the per-roll limits; only with co2_max_nested_method "
+         "cap_from_upper_level.",
+    producer="flextool.engine.output._co2_plan.write_co2_plan_report",
+)
+
 # -- raw / the reserve requirement of each reserve group (engine.output._reserve_report) --------------------
 for _key, _cols, _idx, _note in (
     ("reserve_group",
@@ -459,6 +469,7 @@ for _key, _producer, _note in (
     ("nodeGroup_inertia_largest_flow_dt_g",        "out_ancillary.inertia_results", "Largest-flow inertia decomposition; only with N-1 / dynamic reserves."),
     ("nodeGroup_unit_node_inertia_dt_gee",         "out_ancillary.inertia_results", "Per-unit inertia contribution; only with inertia constraint."),
     ("nodeGroup_slack_capacity_margin_d_g", "out_ancillary.slack_variables", "Per-period capacity-margin slack by group."),
+    ("group_co2_plan_dt_gp",                "out_ancillary.co2_plan",        "Per-solve planned and realised cumulative CO2 and the per-roll limits; only with co2_max_nested_method cap_from_upper_level."),
     ("nodeGroup_capacity_margin_d_g",       "out_ancillary.capacity_margin", "Per-solve capacity margin by group and investment period at the binding step; only with a capacity margin."),
     ("nodeGroup_capacity_margin_entity_d_g", "out_ancillary.capacity_margin", "Per-solve capacity-margin contribution of each entity; only with a capacity margin."),
     ("nodeGroup_slack_inertia_d_g",         "out_ancillary.slack_variables", "Per-period inertia slack by group."),

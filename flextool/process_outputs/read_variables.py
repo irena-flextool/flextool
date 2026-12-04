@@ -462,6 +462,11 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
 
     v.capacity_margin_report = read_capacity_margin_parts(parquet_dir, REPORT_PREFIX, solve_order)
     v.capacity_margin_entity = read_capacity_margin_parts(parquet_dir, ENTITY_PREFIX, solve_order)
+    # The CO2 plan of an upper solve and the limits of the rolls that follow it (engine.output._co2_plan): a long
+    # polars frame, one solve after the other; None without co2_max_nested_method cap_from_upper_level.
+    from flextool.engine.output._co2_plan import REPORT_PREFIX as CO2_PLAN_PREFIX
+
+    v.co2_plan_report = read_capacity_margin_parts(parquet_dir, CO2_PLAN_PREFIX, solve_order)
     # The capacity of each cohort per period (engine.output._cohort_capacity): a long polars frame, each period
     # from the last solve that holds it; None without a cohort table.
     from flextool.engine.output._cohort_capacity import read_cohort_capacity
