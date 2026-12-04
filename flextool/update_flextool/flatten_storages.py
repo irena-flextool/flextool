@@ -21,7 +21,7 @@ One failing scenario keeps the storage as it is, and the report names it.  The r
 slack of X that the built-in storage lacks (the slack it has follows the sign of its inflow).
 
 :func:`flatten_database` works on a copy: the database it is given is never changed.  :func:`flatten_in_place`
-(the FlexTool window) converts a copy beside the database and then puts it in the database's place in one rename.
+(the FlexTool window) converts the database itself in one write transaction.
 """
 from __future__ import annotations
 
@@ -1246,38 +1246,6 @@ class NewerDatabaseError(RuntimeError):
     pass
 
 
-def _convert_copy(source: Path, folder: Path, version: int, *, storages, conversions, renames,
-                  dry_run: bool) -> tuple[FlattenResult, Path | None]:
-    """Plan (and unless *dry_run* apply) the conversions of *source* (data version *version*) on a copy in
-    *folder*: an older database is migrated in the copy first.  Returns the result and the converted copy (``None``
-    when nothing was written; the copy is then removed).  The caller moves the copy into place."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.db_handle import open_database_mapping
-    from flextool.update_flextool.db_migration import migrate_database
-
-    fd, tmp_name = tempfile.mkstemp(suffix=".sqlite", dir=folder)
-    os.close(fd)
-    tmp = Path(tmp_name)
-    try:
-        shutil.copyfile(source, tmp)
-        if version < FLEXTOOL_DB_VERSION:
-            migrate_database(f"sqlite:///{tmp.as_posix()}", backup=False, keep_copy=False)
-        with open_database_mapping(f"sqlite:///{tmp.as_posix()}") as db:
-            result = plan_flattening(db, storages=storages, conversions=conversions, renames=renames)
-            result.version = version
-            if result.converted and not dry_run:
-                apply_flattening(db, result)
-                db.commit_session("flextool-flatten-storages: " + ", ".join(result.converted))
-                result.written = True
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    if not result.written:
-        tmp.unlink(missing_ok=True)
-        return result, None
-    return result, tmp
-
-
 def _check_version(source: Path) -> int:
     """The data version of *source*; raises for a file that is not a FlexTool database or is newer than this one."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -1306,6 +1274,10 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
     :class:`ValueError` before anything is written, with no report).  An older database is migrated in the copy; a newer one raises
     :class:`NewerDatabaseError`; an existing *output* raises :class:`FileExistsError`.  The reports are written
     beside *output* in every case."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.db_migration import migrate_database
+
     source, output = Path(source).resolve(), Path(output).resolve()
     if output == source:
         raise ValueError("the output must be another file than the input")
@@ -1313,26 +1285,82 @@ def flatten_database(source: str | os.PathLike, output: str | os.PathLike, *, st
         raise FileExistsError(f"{output} exists; the tool never overwrites a file")
     version = _check_version(source)
     output.parent.mkdir(parents=True, exist_ok=True)
-    result, converted = _convert_copy(source, output.parent, version, storages=storages, conversions=conversions,
-                                      renames=renames, dry_run=dry_run)
-    result.source, result.output = str(source), str(output)
-    if converted is not None:
-        try:
-            os.replace(converted, output)
-        finally:
-            converted.unlink(missing_ok=True)
+    fd, tmp_name = tempfile.mkstemp(suffix=".sqlite", dir=output.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copyfile(source, tmp)
+        if version < FLEXTOOL_DB_VERSION:
+            migrate_database(f"sqlite:///{tmp.as_posix()}", backup=False, keep_copy=False)
+        with open_database_mapping(f"sqlite:///{tmp.as_posix()}") as db:
+            result = plan_flattening(db, storages=storages, conversions=conversions, renames=renames)
+            result.source, result.output, result.version = str(source), str(output), version
+            if result.converted and not dry_run:
+                apply_flattening(db, result)
+                db.commit_session("flextool-flatten-storages: " + ", ".join(result.converted))
+                result.written = True
+        if result.written:
+            os.replace(tmp, output)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     _write_reports(result, output)
     return result
 
 
-def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False) -> FlattenResult:
-    """Convert the storages of the current database *path* in place (the FlexTool window: a test copy, or a database
-    the user agreed to convert), by the rules of :func:`flatten_database`.  The conversion is made on a copy beside
-    it, which then replaces *path* in one rename (``os.replace``), all under the database's migration lock, so
-    *path* is either as it was or fully converted.  The reports are written beside *path* (not for *dry_run*, which
-    only plans, on a copy, what a conversion would do).  A database older or newer than this FlexTool raises
-    :class:`ValueError` / :class:`NewerDatabaseError` (the window upgrades it first)."""
+#: The metadata row a conversion in place writes in the same commit (``<ISO date>|<converted storages>``): the
+#: FlexTool window of a test build converts each test copy until it carries it.
+CONVERTED_MARKER = "flextool_storages_converted"
+
+
+class DatabaseChangedError(RuntimeError):
+    """Another program committed to the database while its storages were being converted; nothing was written."""
+
+
+def _last_commit_ro(path: Path) -> int | None:
+    """The id of the newest commit of the database at *path*, read read-only."""
+    import sqlite3
+
+    from flextool.update_flextool.frozen import ro_uri
+
+    con = sqlite3.connect(ro_uri(path), uri=True)
+    try:
+        row = con.execute('SELECT max(id) FROM "commit"').fetchone()
+    finally:
+        con.close()
+    return None if row is None else row[0]
+
+
+def converted_marker(path: str | os.PathLike) -> str | None:
+    """The :data:`CONVERTED_MARKER` of the database at *path* (read read-only), or ``None``; a file that cannot be
+    read raises :class:`~flextool.update_flextool.frozen.FrozenCheckError`."""
+    from flextool.update_flextool.frozen import _newest
+
+    return _newest(Path(path), CONVERTED_MARKER)
+
+
+#: How long :func:`flatten_in_place` waits for another program's write lock on the database (seconds).
+BUSY_TIMEOUT_S = 10.0
+
+
+def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False,
+                     busy_timeout: float = BUSY_TIMEOUT_S) -> FlattenResult:
+    """Convert the storages of the current database *path* in the database itself (the FlexTool window: a test copy,
+    or a database the user agreed to convert), by the rules of :func:`flatten_database`.
+
+    The conversion and :data:`CONVERTED_MARKER` (written also when no storage converts) are one commit, one SQLite
+    write transaction through the same commit path as the migrations, under the database's migration lock: SQLite's
+    own locking orders it with any other writer (a database editor, a run), and a failure or a crash rolls it back,
+    so the database is either as it was or fully converted.  When another program committed since the plan was
+    read, :class:`DatabaseChangedError` is raised and nothing is written; a database another program keeps locked
+    for longer than *busy_timeout* seconds raises SQLite's "database is locked" error the same way.  The reports are written beside *path* (not for *dry_run*, which only
+    plans).  A database older or newer than this FlexTool raises :class:`ValueError` / :class:`NewerDatabaseError`
+    (the window upgrades it first)."""
+    from datetime import date
+
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.frozen import _replace_rows
     from flextool.update_flextool.migrate_before_run import migration_lock
 
     path = Path(path).resolve()
@@ -1340,14 +1368,20 @@ def flatten_in_place(path: str | os.PathLike, *, dry_run: bool = False) -> Flatt
         version = _check_version(path)
         if version < FLEXTOOL_DB_VERSION:
             raise ValueError(f"{path} has data version {version}: upgrade it before converting its storages")
-        result, converted = _convert_copy(path, path.parent, version, storages=None, conversions=None,
-                                          renames=None, dry_run=dry_run)
-        result.source = result.output = str(path)
-        if converted is not None:
-            try:
-                os.replace(converted, path)
-            finally:
-                converted.unlink(missing_ok=True)
+        planned_at = _last_commit_ro(path)
+        with open_database_mapping(f"sqlite:///{path.as_posix()}", sqlite_timeout=busy_timeout) as db:
+            result = plan_flattening(db)
+            result.source, result.output, result.version = str(path), str(path), version
+            if not dry_run:
+                if result.converted:
+                    apply_flattening(db, result)
+                converted = ", ".join(result.converted) or "none"
+                _replace_rows(db, CONVERTED_MARKER, f"{date.today().isoformat()}|{converted}"[:255])
+                if _last_commit_ro(path) != planned_at:
+                    raise DatabaseChangedError(f"{path.name} changed while its storages were being converted (another "
+                                               "program saved to it); nothing was converted")
+                db.commit_session("flextool-flatten-storages: " + converted)
+                result.written = bool(result.converted)
     if not dry_run:
         _write_reports(result, path)
     return result
