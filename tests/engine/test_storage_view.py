@@ -136,6 +136,47 @@ def test_input_derivation_route_sees_the_same_view(reader_with_groups) -> None:
     assert dict(view.storage_view.node_of) == dict(reader_with_groups.storage_view.node_of)
 
 
+class _CountingMapping:
+    """A mapping proxy that records the keyword arguments of each ``find_parameter_values`` call."""
+
+    def __init__(self, db) -> None:
+        self._db = db
+        self.value_reads: list[dict] = []
+
+    def __getattr__(self, name: str):
+        return getattr(self._db, name)
+
+    def find_parameter_values(self, **kwargs) -> list:
+        self.value_reads.append(kwargs)
+        return self._db.find_parameter_values(**kwargs)
+
+
+@pytest.mark.parametrize("scenario, reads, storages", [
+    # base: no storage is active (tests.json activates each storage in its own alternative).
+    ("base", [], {}),
+    # battery is a node_is_the_storage storage on node battery: one read of every value, not one per parameter.
+    ("5weeks_battery_intraperiod_blocks", [{}], {"battery": "battery"}),
+])
+def test_the_view_reads_the_values_once_and_not_without_storages(reader_with_groups, scenario, reads,
+                                                                 storages) -> None:
+    """The input-derivation route builds the view from one read of the scenario's values (a filtered read queries
+    the database again for each parameter); a scenario without a storage needs no value to project the storage
+    definitions under their node names."""
+    import spinedb_api as api
+
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+
+    with open_database_mapping(reader_with_groups.db_url) as db:
+        api.filters.scenario_filter.scenario_filter_from_dict(
+            db, api.filters.scenario_filter.scenario_filter_config(scenario))
+        counting = _CountingMapping(db)
+        view = StorageViewMapping(counting)
+        assert counting.value_reads == reads
+        assert dict(view.storage_view.node_of) == storages
+        # The storage definitions are on the node either way (the backend reads their defaults).
+        assert view.find_parameter_definitions(entity_class_name="node", name="virtual_unitsize")
+
+
 def test_mixed_units_warning_counts_group_storage_members(reader_with_groups, tmp_path) -> None:
     """W-0107 (a group capacity limit over members in different units): group g2 with cumulative_max_capacity over
     the storage battery (``group__storage``; its node in t) and the unit wind_plant (output west, MWh) warns, as a

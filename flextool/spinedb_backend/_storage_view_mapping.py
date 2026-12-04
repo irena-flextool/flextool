@@ -79,9 +79,15 @@ class StorageViewMapping:
             d = defs.get((cls, name))
             return None if d is None else d["parsed_value"] if d["default_value"] is not None else None
 
+        # The values by (class, parameter), from one read of the mapping (a filtered find would query the database
+        # again for each parameter; the backend reads all values next anyway).  Without a storage the view projects
+        # only the definitions, so it reads no value.
+        by_parameter: dict[tuple[str, str], list] = {}
+        for pv in (db.find_parameter_values() if storages else ()):
+            by_parameter.setdefault((pv["entity_class_name"], pv["parameter_definition_name"]), []).append(pv)
+
         def values(cls: str, name: str) -> list:
-            return list(db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)) \
-                if (cls, name) in defs else []
+            return by_parameter.get((cls, name), [])
 
         node_items = {e["name"]: e for e in db.find_entities(entity_class_name="node")}
         node_types = {name: str(default("node", "node_type") or "balance") for name in node_items}
