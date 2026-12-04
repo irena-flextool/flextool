@@ -28,6 +28,9 @@ gone in p2030.  Expected values, by hand:
 * K — a built-in round_trip storage S on west with number_of_existing_storages {2, 1, 1}, unit_size_energy 10,
   unit_size_flow 5 and A's life: energy 20 / 10 / 10 MWh, flow 10 / 5 / 5 MW (before: 20 / 10 / 0 and 10 / 5 / 0);
   W-0596 names the storage once, as S.
+* L — A, and K, with life_extension_cost 100 and life_extension_years 10: a schedule has no end of life, so nothing is
+  extended (the capacity stays A's / K's schedule, no extension cohort) and W-0643 names coal_plant, and the storage
+  once as S.
 """
 from __future__ import annotations
 
@@ -194,3 +197,42 @@ def test_storage_schedule_follows_the_count(tmp_path_factory, coded_log) -> None
     assert capacity(step, "S|flow") == {"p2020": 10.0, "p2025": 5.0, "p2030": 5.0}
     assert "age ignored: existing capacity is given per period ('S') [W-0596]" in printed
     assert printed.count("[W-0596]") == 1
+
+
+EXTENSION = {"life_extension_cost": 100.0, "life_extension_years": 10.0}
+
+
+def _extension_cohorts(step, entity: str) -> int:
+    from flextool.engine.preprocess.params._cohorts import KIND_EXTEND
+    cohort = step.flex_data.cohort
+    if cohort is None:
+        return 0
+    return cohort.filter((pl.col("kind") == KIND_EXTEND) & (pl.col("e").cast(pl.Utf8) == entity)).height
+
+
+def test_life_extension_of_a_schedule_is_named(tmp_path_factory, coded_log) -> None:
+    coded_log()
+    values = _existing(SCHEDULE) + _life() + [["unit", PLANT, k, b64(v, "float")] for k, v in EXTENSION.items()]
+    step = _step(tmp_path_factory, "sched_l", values, invest=PERIODS)
+    printed = coded_log()
+    assert capacity(step) == SCHEDULE
+    assert _extension_cohorts(step, PLANT) == 0
+    assert "life extension not used: existing capacity is given per period ('coal_plant') [W-0643]" in printed
+    assert "W-0643 coal_plant: unit: existing is given per period, so it has no end of life to extend" in printed
+
+
+def test_life_extension_of_a_storage_schedule_names_the_storage(tmp_path_factory, coded_log) -> None:
+    coded_log()
+    entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
+    raw = {"storage_method": "round_trip", "round_trip_efficiency": 0.81, "unit_size_energy": 10.0,
+           "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0}),
+           **EXTENSION}
+    values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    step = _step(tmp_path_factory, "sched_l_storage", values + _life(entity="S", cls="storage"), entities=entities,
+                 invest=PERIODS)
+    printed = coded_log()
+    assert capacity(step, "S|state") == {"p2020": 20.0, "p2025": 10.0, "p2030": 10.0}
+    assert "life extension not used: existing capacity is given per period ('S') [W-0643]" in printed
+    assert printed.count("[W-0643]") == 1
+    assert "W-0643 S: storage: number_of_existing_storages is given per period, so it has no end of life to extend" in (
+        printed)

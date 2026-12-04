@@ -1236,4 +1236,20 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "`existing` with its age, to let the capacity end at the end of its life."
         ),
     ),
+    WarningSpec(
+        code="W-0643",
+        message="life extension not used: existing capacity is given per period",
+        title="Life extension of an existing schedule not used",
+        topic=_LIFETIME,
+        body=(
+            "The entity has `life_extension_cost` and `life_extension_years`, and its `existing` (a storage's "
+            "`number_of_existing_storages`) is a period map. A period map is the existing capacity of each period: "
+            "it has no end of life, so it is never extended. Only capacity the model builds, which has its own end "
+            "of life, can be extended. The warning names a storage once, by its storage name, and is printed once "
+            "per run.\n\n"
+            "**How to fix:** remove the life extension if the period map is the schedule you want; or give a "
+            "constant `existing` with its age and `lifetime_technical`, so that it reaches an end of life that "
+            "can be extended."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

@@ -588,14 +588,51 @@ def run_existing_cohorts(source: "InputSource", rc: "RunCalendar | None") -> pl.
     years and ``y_eol = +inf`` (in service in every period, no end of life).  A warning names, once per
     run, each process or storage node whose existing capacity is past its rounded end of life at the model start
     (:func:`_past_end_of_life_warning`), and each entity whose age is ignored because its ``existing`` is a
-    schedule (:func:`_age_ignored_warning`)."""
+    schedule (:func:`_age_ignored_warning`) and each entity whose existing schedule is not extended
+    (:func:`_extension_of_schedule_warning`)."""
     years = dict(rc.years) if rc is not None else {}
     cal = cohort_calendar(rc, years) if rc is not None else None
     frame = _utf8_cohort_frame(_existing_rows(source, years, cal))
     _past_end_of_life_warning(source, frame, years)
     _age_ignored_warning(source)
+    _extension_of_schedule_warning(source)
     _existing_replacement_info(source, frame)
     return frame
+
+
+def _schedule_names(source: "InputSource", entities: Iterable[str], what: str) -> dict[str, str]:
+    """``{name: detail}`` of the :func:`scheduled_existing` ``entities`` for a warning: a storage once, by its storage
+    name (not its node or internal parts), with ``number_of_existing_storages``; a unit or connection with
+    ``existing``.  ``what`` ends the detail (``"... is given per period<what>"``)."""
+    view = getattr(source, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
+    classes = _entity_class_names(source)
+    found: dict[str, str] = {}
+    for e in sorted(entities):
+        if e in storage_of:
+            found.setdefault(storage_of[e], f"storage: number_of_existing_storages is given per period{what}")
+        else:
+            found.setdefault(e, f"{classes.get(e, 'entity')}: existing is given per period{what}")
+    return found
+
+
+def _extension_of_schedule_warning(source: "InputSource") -> None:
+    """Warn, once per run, about the :func:`scheduled_existing` entities with a life extension (both
+    ``life_extension_cost`` and ``life_extension_years``; one alone is an input error): a schedule has no end of life,
+    so the existing capacity is never extended; only capacity the model builds can be (W-0643).  A storage is named
+    once, by its storage name."""
+    from flextool.engine.input._lifetime_roles import LIFE_EXTENSION_COST, LIFE_EXTENSION_YEARS
+    scheduled = scheduled_existing(source)
+    if not scheduled:
+        return
+    extended: set[str] = set()
+    for cls in ENTITY_CLASSES:
+        with_value = source_entities_with(source, cls)
+        extended |= with_value(LIFE_EXTENSION_COST) & with_value(LIFE_EXTENSION_YEARS)
+    found = _schedule_names(source, scheduled & extended, ", so it has no end of life to extend")
+    if found:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0643", list(found), per_run=True, details=found)
 
 
 def _age_ignored_warning(source: "InputSource") -> None:
@@ -609,15 +646,7 @@ def _age_ignored_warning(source: "InputSource") -> None:
     if not aged:
         return
     from flextool import run_warnings
-    view = getattr(source, "storage_view", None)
-    storage_of = view.storage_of() if view is not None else {}
-    classes = _entity_class_names(source)
-    found: dict[str, str] = {}
-    for e in aged:
-        if e in storage_of:
-            found.setdefault(storage_of[e], "storage: number_of_existing_storages is given per period")
-        else:
-            found.setdefault(e, f"{classes.get(e, 'entity')}: existing is given per period")
+    found = _schedule_names(source, aged, "")
     run_warnings.warn_grouped("W-0596", list(found), per_run=True, details=found)
 
 
