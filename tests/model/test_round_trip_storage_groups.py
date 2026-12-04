@@ -494,7 +494,19 @@ def _rp(tmp_path_factory, which: str):
 
 
 def test_representative_periods_twin(tmp_path_factory) -> None:
-    _assert_twins(_rp(tmp_path_factory, "built_in"), _rp(tmp_path_factory, "twin"))
+    """The objectives agree, and every flow's total over the block; the steps of a flow need not.  Demand is 40 MW
+    in both t3 and t4, peak costs the same in both, and the 40.5 MWh the storage delivers fits either way within
+    F = 22.5 MW: any split of the discharge between t3 and t4 (each 18 to 22.5 MW) is optimal, and the two LPs, the
+    same up to entity names but not in row order, may end at different splits."""
+    a, b = _rp(tmp_path_factory, "built_in"), _rp(tmp_path_factory, "twin")
+    assert list(a) == list(b)
+    for name in a:
+        assert _obj(a[name]) == pytest.approx(_obj(b[name]), rel=1e-9), name
+        totals_a = {tuple(NAMES.get(x, x) for x in key): sum(v) for key, v in _flows(a[name]).items()}
+        totals_b = {key: sum(v) for key, v in _flows(b[name]).items()}
+        assert set(totals_a) == set(totals_b), name
+        for key, total in totals_b.items():
+            assert totals_a[key] == pytest.approx(total, abs=1e-7), (name, key)
 
 
 # ── representative-period selection: the storage's inflow counts as the twin node's ──────────────────────────────
