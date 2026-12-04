@@ -3185,7 +3185,9 @@ class MainWindow(tk.Tk):
         errors of external files that could not be copied into the project.  Each upgraded file gets a
         ``database_upgraded`` event in the message list (one per database, design §3.1); the files that could not
         be planned are the input source manager's ``planning_notes``.  Step-level progress is streamed to the
-        Execution window; a modal dialog keeps the interface locked until the run finishes.
+        Execution window; a modal dialog keeps the interface locked until the run finishes.  A database upgraded
+        across data version 85 has its storages converted (a test build's copy) or offered for conversion
+        (:mod:`flextool.gui.storage_conversion`).
         """
         from flextool.gui.execution_manager import JobType
 
@@ -3278,8 +3280,12 @@ class MainWindow(tk.Tk):
 
         from datetime import datetime
 
+        from flextool.gui import storage_conversion
+
         run_id = datetime.now().isoformat(timespec="seconds")
         results: list[UpgradeResult] = []
+        # Databases upgraded across version 85 whose storages could be converted (a normal build asks below).
+        offers: list[storage_conversion.Offer] = []
         outcome = {"failed": False}
 
         def _worker() -> None:
@@ -3318,6 +3324,10 @@ class MainWindow(tk.Tk):
                         _emit(f"[{i}/{total}] {name}: already up to date.")
                     if result.failed:
                         outcome["failed"] = True
+                    # A test build converts its copy's storages here; a normal build keeps what it would convert.
+                    found = storage_conversion.after_upgrade(result, mode, _emit)
+                    if found is not None:
+                        offers.append(found)
             finally:
                 if exec_mgr is not None and job_id is not None:
                     if outcome["failed"]:
@@ -3336,6 +3346,8 @@ class MainWindow(tk.Tk):
 
         controller = getattr(self, "_messages", None)
         post_upgrades(getattr(controller, "center", None), results, run_id)
+        for found in offers:
+            storage_conversion.offer(self, found)
         return failure_lines(results, cancelled=dialog.cancel_requested), copy_errors
 
     def _warn_newer_databases(self) -> None:

@@ -38,7 +38,12 @@ applies to both built-in methods).
   go to `output_parquet.v85test/`, `output_csv.v85test/`, `output_plots.v85test/`, `output_excel.v85test/`, the
   comparison folders with the same mark and `results.v85test.sqlite`, so FlexTool 4.7 keeps using its own files.
   Delete a copy to copy the original again (the log names the file in use). `flextool-assistant` reads the same
-  files as the window; command-line runs use the files you name.
+  files as the window; command-line runs use the files you name. Right after it upgrades a copy, the test version
+  also converts the copy's storages into built-in storages where they qualify (the rules of
+  [Converting existing storages](#converting-existing-storages)), once: the log and the Execution window list the
+  converted storages and, for each other storage, why it was not converted; the full report is
+  `<name>.v85test.flatten_storages.txt` beside the copy. The test version keeps no `.v84.bak` of its copies: the
+  original is the copy from before the upgrade.
 - **Your database is upgraded when it is opened, and the original is kept.** FlexTool keeps the file as it was as
   `<name>.v84.bak` beside it (e.g. `input.sqlite.v84.bak`; an older database gets its own version number), which
   FlexTool 4.7 can still open. An existing copy is never overwritten. An Excel workbook is kept as
@@ -56,9 +61,9 @@ applies to both built-in methods).
   folders of an earlier FlexTool: run the scenarios again (the model is the same, so are the results).
 - **A new storage is *round_trip* by default.** A storage you add yourself and charge with your own units or
   connections needs `storage_method` *node_is_the_storage*.
-- **To try the built-in methods,** run `flextool-flatten-storages` on a copy of your database (it writes a
-  converted copy and a report and never changes your file; see
-  [Converting existing storages](#converting-existing-storages)), or add a new storage with *round_trip* or
+- **To try the built-in methods,** accept the FlexTool window's offer after the upgrade, or run
+  `flextool-flatten-storages` on your database (it writes a converted copy and a report and never changes your file;
+  see [Converting existing storages](#converting-existing-storages)), or add a new storage with *round_trip* or
   *separate*. The example database has two scenarios with built-in storages: *wind_battery_round_trip* (a 400 MWh,
   100 MW battery, `round_trip_efficiency` 0.9025) and *wind_hydrogen_separate* (a hydrogen tank in kg with an
   electrolyser and a fuel cell); see [How to add a built-in battery](../how_to/storage_hydro.md#how-to-add-a-built-in-battery-round_trip-and-size-it).
@@ -323,7 +328,16 @@ flextool-flatten-storages h2.sqlite --unit-conversion h2_tank=0.0333
 flextool-flatten-storages my_model.sqlite --rename battery_node=battery
 ```
 
-The database you give is never changed. The command writes a converted copy (`my_model_flattened.sqlite`, or
+**From the FlexTool window.** When the window upgrades a database from FlexTool 4.7 or older and some of its
+storages would convert, it asks once: "N storages can be converted to built-in storages", listing them with their
+method and node. **Show report** shows the report described below (and comes back to the question). **Convert**
+converts that database itself, by exactly these rules: the conversion is made on a copy beside it, which then
+replaces the database in one step, so the database is either as it was or fully converted; the report is written
+beside it (`<name>.flatten_storages.txt`), and the copy kept before the upgrade (`<name>.sqlite.v84.bak`) stays as
+it is, so you can go back to it. **Not now** leaves the database as it is; the window does not ask again (the
+database is current from then on), and the command below still converts it. Frozen databases are never offered.
+
+**From the command line.** The database you give is never changed. The command writes a converted copy (`my_model_flattened.sqlite`, or
 `--output`; an existing file is never overwritten) only when a storage converts. It also writes a report beside the
 copy (`.flatten_storages.txt`; `.flatten_storages.json` for tools): each converted storage with every value it
 wrote, and why each other storage was not converted. It starts with a summary line per converted storage: the old

@@ -139,6 +139,13 @@ reference page has a section "What changed for my storages in 4.8.0".
   upgrade it has its old storage node's name). In the copy, the converted storages report in the storage tables
   instead of the connection, unit and node tables. See
   [Storages](reference/storages.md#converting-existing-storages).
+- **The FlexTool window offers the conversion after the upgrade.** When the window upgrades a database to data
+  version 85 and some of its storages would convert, it asks once: "N storages can be converted to built-in
+  storages", with **Convert**, **Not now** and **Show report**. Convert converts that database by the same rules
+  as `flextool-flatten-storages` (the copy kept before the upgrade, `<name>.v84.bak`, stays as it is) and writes the
+  report beside it; Not now leaves it as it is and the question does not come back (the command still converts it
+  later). A test version of FlexTool converts its test copies itself, once, right after it upgrades them, and
+  writes the summary to the log and the full report beside the copy.
 - **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
   `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
   `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
