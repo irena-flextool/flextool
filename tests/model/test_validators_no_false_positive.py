@@ -81,43 +81,63 @@ def _build(json_path: Path, work: Path) -> str:
     return url
 
 
-def _check(url: str, scenario: str) -> str:
+#: The subquery makers the scenario filter overrides (``spinedb_api.filters.scenario_filter``); restoring them is how
+#: spinedb_api's own database server clears a filter.
+_FILTERED_SUBQUERIES = ("entity_element", "entity", "entity_group", "entity_location", "entity_alternative",
+                        "parameter_value", "alternative", "scenario", "scenario_alternative")
+
+
+def _clear_scenario_filter(db) -> None:
+    """Undo ``scenario_filter_from_dict``: the original subqueries back (each restore empties that table's items
+    and those that refer to them, so the next scenario reads its own) and no filter config."""
+    for name in _FILTERED_SUBQUERIES:
+        getattr(db, f"restore_{name}_sq_maker")()
+    db.get_filter_configs().clear()
+
+
+def _check_scenarios(url: str) -> dict[str, str]:
+    """``{scenario: its coded warnings}`` for every scenario of the database at *url*, through one mapping: the
+    whole-database facts are read once, then each scenario is filtered in turn and read as ``input_derivation.run``
+    reads it."""
     from flextool.input_derivation import _validators as v
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
+    texts = {}
     with open_database_mapping(url) as db:
+        scenarios = sorted(s["name"] for s in db.find_scenarios())
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         alternatives = v.value_alternatives(db, "profile", "profile")
         whole = v.database_time_facts(db)
-        api.filters.scenario_filter.scenario_filter_from_dict(
-            db, api.filters.scenario_filter.scenario_filter_config(scenario))
-        db = StorageViewMapping(db)  # the storages as input_derivation.run reads them
-        backend = SpineDBBackend.__new__(SpineDBBackend)
-        backend._db = db
-        backend._api = api
-        backend._scenario_name = scenario
-        with capture_coded() as got:
-            v.validate_profile_links(db, alternatives)
-            v.validate_basic_sanity(backend)
-            v.validate_zero_conversion_coeff(db)
-            v.validate_timeline_timestep_duration(db)
-            v.validate_period_keys(backend, whole)
-            v.warn_node_connections(db)
-    return "".join(f"{call.code} {name}: {call.details.get(name, '')}\n" for call in got.calls for name in call.names)
+        for scenario in scenarios:
+            api.filters.scenario_filter.scenario_filter_from_dict(
+                db, api.filters.scenario_filter.scenario_filter_config(scenario))
+            try:
+                view = StorageViewMapping(db)  # the storages as input_derivation.run reads them
+                backend = SpineDBBackend.__new__(SpineDBBackend)
+                backend._db = view
+                backend._api = api
+                backend._scenario_name = scenario
+                with capture_coded() as got:
+                    v.validate_profile_links(view, alternatives)
+                    v.validate_basic_sanity(backend)
+                    v.validate_zero_conversion_coeff(view)
+                    v.validate_timeline_timestep_duration(view)
+                    v.validate_period_keys(backend, whole)
+                    v.warn_node_connections(view)
+            finally:
+                _clear_scenario_filter(db)
+            texts[scenario] = "".join(f"{call.code} {name}: {call.details.get(name, '')}\n"
+                                      for call in got.calls for name in call.names)
+    return texts
 
 
 @pytest.mark.parametrize("source", SOURCES, ids=lambda p: p.stem)
 def test_shipped_scenarios_pass_the_input_checks(tmp_path_factory, source: Path) -> None:
     with contextlib.redirect_stdout(io.StringIO()):
         url = _build(source, tmp_path_factory.mktemp(source.stem))
-    with open_database_mapping(url) as db:
-        scenarios = sorted(s["name"] for s in db.find_scenarios())
-    assert scenarios, source
-    messages = {}
-    for scenario in scenarios:
-        text = _check(url, scenario)
-        if text:
-            messages[scenario] = text
+    texts = _check_scenarios(url)
+    assert texts, source
+    messages = {scenario: text for scenario, text in texts.items() if text}
     assert messages == EXPECTED.get(source.stem, {}), messages
