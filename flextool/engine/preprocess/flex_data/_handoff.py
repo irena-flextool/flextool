@@ -27,6 +27,7 @@ from flextool.engine.preprocess.flex_data._handoff_commodity import (
     _extract_cum_sim_hours,
     _extract_cumulative_commodity,
 )
+from flextool.engine.preprocess.flex_data._handoff_co2 import co2_plan
 from flextool.engine.preprocess.flex_data._handoff_storage import (
     _storage_level_plan,
     _storage_start_and_level,
@@ -785,6 +786,10 @@ def build_handoff_from_solution(
                         if fs_steps_df is not None and fs_steps_df.height > 0 else set())
         storage_level_plan_df = _storage_level_plan(sol, flex_data, nsm_df, plan_periods)
     long_duration_df = long_duration_storages(flex_data, nsm_df) if rp_solve else None
+    # ---- co2_plan: the planned CO2 of the cap_from_upper_level groups (not a carrier: the cascade reads it,
+    # solve._run_model._nested_co2).  A representative-period solve hands none (refused before solving). ----
+    co2_plan_df, co2_plan_allowance_df = (None, None) if rp_solve else co2_plan(
+        flex_data, sol, work_folder=work_folder, provider=provider, plan_steps=fs_steps_df)
 
     # ---- cumulative_co2: per-(group, period) running total ----
     # Gap F final close-out — native compute via
@@ -1064,6 +1069,8 @@ def build_handoff_from_solution(
         storage_level_plan=storage_level_plan_df,
         plan_shortfall=plan_shortfall_df,
         long_duration=long_duration_df,
+        co2_plan=co2_plan_df,
+        co2_plan_allowance=co2_plan_allowance_df,
         scope_start_state=scope_start_state_df,
         realised_storage_usage=realised_storage_usage_df,
     )

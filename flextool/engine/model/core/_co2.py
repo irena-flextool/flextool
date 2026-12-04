@@ -25,6 +25,10 @@ def _co2_period_cap_with_carry(d) -> Param:
 
     cap[g,d] = co2_max_period[g,d]·f_d_k[d] − co2_cum_realized_tonnes[g,α(d)] / period_share[d]
 
+    Under ``co2_max_nested_method`` *cap_from_upper_level* with a plan from the containing solve, the first term is
+    Q_per[g,α(d)] / period_share[d] instead (``p_co2_plan_quota_period``, tonnes: the upper solve's planned CO2 up to
+    this roll's horizon end plus its unused allowance spread by hours; ``solve._run_model._nested_co2``).
+
     α(d) is the period label of a forecast branch period d (d itself otherwise): the realization solve carries
     the realized tonnes under the label, and share, f_d_k and the realized tonnes of a forecast come from α(d)
     unless it has its own row (``branch_periods_inherit``), so every forecast continues from its period's
@@ -58,7 +62,18 @@ def _co2_period_cap_with_carry(d) -> Param:
                .with_columns(pl.col("realized").fill_null(0.0)))
     else:
         cap = cap.with_columns(realized=pl.lit(0.0))
-    cap = cap.with_columns(value=pl.col("cap") * pl.col("fdk") - pl.col("realized") / pl.col("share"))
+    quota = getattr(d, "p_co2_plan_quota_period", None)
+    if quota is None:
+        cap = cap.with_columns(value=pl.col("cap") * pl.col("fdk") - pl.col("realized") / pl.col("share"))
+    else:
+        # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the hours share where it
+        # has a row (solve._run_model._nested_co2).
+        cap = (cap.join(branch_periods_inherit(d, quota.frame, ("g",)).rename({"value": "quota"}),
+                        on=["g", "d"], how="left")
+               .with_columns(value=pl.when(pl.col("quota").is_null())
+                             .then(pl.col("cap") * pl.col("fdk"))
+                             .otherwise(pl.col("quota") / pl.col("share"))
+                             - pl.col("realized") / pl.col("share")))
     return Param(("g", "d"), cap.select("g", "d", "value"))
 
 
@@ -81,7 +96,12 @@ def _eq_co2_max_period(b: _Build) -> None:
     #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped, t} v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]
     #       · co2_content[c]·w[d,t]/step_duration[d,t]   (start-up energy: an event, no step_duration)
     #   ≤ co2_max_period[g,d] · f_d_k[d]  −  co2_cum_realized_tonnes[g,α(d)] / period_share[d]
+    #     (co2_max_nested_method cap_from_upper_level with a plan:  ≤ Q_per[g,α(d)] / period_share[d]
+    #      −  co2_cum_realized_tonnes[g,α(d)] / period_share[d])
     #   ∀ (g,d) ∈ group_d_co2_capped;   w = step_duration · timestep_weight / period_share
+    #   Q_per[g,d] = P_U[g,d](h) + M_per[g,d]·f_U[d](h): the containing solve U's cumulative planned tonnes of d at
+    #     this roll's horizon end h (linear by hours inside a U step), plus U's unused allowance
+    #     M_per = max(0, RHS_U[g,d]·period_share_U[d] − P_U[g,d](end of d)) times the share of U's hours of d reached
     #   group_d_co2_capped = the capped groups × the periods of dt, without the (g,d) where co2_max_period = inf
     #   (no cap in that period: no row and no carry)
     #   split realization roll (d_period_path): the row on a branch period p_f sums the cells d ∈ {p, p_f} (p its
@@ -176,6 +196,8 @@ def _co2_total_cap_with_carry(d) -> Param:
     needs only the horizon-fraction scaling, and the realized carry must be in the same units.
 
     cap[g] = co2_max_total[g] · horizon_fraction_reached  −  Σ_d R_rep[g,d]
+    (the first term Q_tot[g], ``p_co2_plan_quota_total``, under ``co2_max_nested_method`` *cap_from_upper_level* with a
+    plan from the containing solve)
     R_rep[g,d] = Σ_{realized steps of d} tonnes · years_represented[d] / period_share[d]   (of the realizing solve)
 
     The constraint the chain enforces is one whole-horizon Σ_d E_d · y_d / s_d ≤ co2_max_total, so the
@@ -197,6 +219,13 @@ def _co2_total_cap_with_carry(d) -> Param:
     cap = (d.group_co2_max_total.select("g").unique()
            .join(d.p_co2_max_total.frame.rename({"value": "cap"}), on="g", how="left")
            .with_columns(cap=pl.col("cap") * d.co2_horizon_fraction_reached))
+    quota = getattr(d, "p_co2_plan_quota_total", None)
+    if quota is not None:
+        # co2_max_nested_method cap_from_upper_level: the upper solve's plan replaces the share reached
+        # (solve._run_model._nested_co2).
+        cap = (cap.join(quota.frame.rename({"value": "quota"}), on="g", how="left")
+               .with_columns(cap=pl.when(pl.col("quota").is_null()).then(pl.col("cap")).otherwise(pl.col("quota")))
+               .drop("quota"))
     realized = getattr(d, "p_co2_cum_realized_represented", None)
     if realized is not None:
         rows = realized.frame.join(cap.select("g"), on="g", how="semi")
@@ -271,6 +300,10 @@ def _eq_co2_max_total(b: _Build) -> None:
     #   + Σ_{(p,n,c,g) ∈ startup_from_co2_capped_total, d∈D(leaf),t}
     #     v_startup[p,d,t]·startup_energy[p,n,d]·unitsize[p]·co2_content[c]·w_y[d,t]/step_duration[d,t]
     #   ≤ co2_max_total[g] · horizon_fraction_reached  −  Σ_d R_rep[g,d]
+    #     (co2_max_nested_method cap_from_upper_level, a plan for every period of the solve: ≤ Q_tot[g] − Σ_d R_rep[g,d])
+    #   Q_tot[g] = R_rep,U[g] + Σ_{d∈U} y_d/s_d·P_U[g,d](h_d) + M_tot[g]·G(h);  G(h) = Σ_d y_d·f_U[d](h_d) / Σ_d y_d
+    #     over U's planned periods (a period before the roll's periods: its plan end and f = 1; a later one: 0);
+    #     M_tot = max(0, RHS_U,tot[g] − Σ_d y_d/s_d·E_U[g,d]); R_rep,U the represented carry U's own row subtracted
     #   ∀ g ∈ group_co2_max_total (, leaf);   w_y = step_duration · timestep_weight / share_eff · years_represented[d]
     #   R_rep[g,d] = realized tonnes of d from earlier rolls / solves · years_represented[d] / period_share[d],
     #   with the share and years of the solve that realized them (the w_y its own row gave them)

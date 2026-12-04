@@ -90,6 +90,10 @@ SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF = "solve_data/user_constraint_period
 # the fix_quantity / fix_usage rows (FlexData dtt_timeline_matching) and by the fix_price reference-price derive.
 SOLVE_DATA_TIMELINE_MATCHING_MAP = "solve_data/timeline_matching_map"
 SOLVE_DATA_CO2_CUM_REALIZED_TONNES = "solve_data/co2_cum_realized_tonnes"
+# (group, period, value) the CO2 limit (tonnes) of each roll from the upper solve's plan (co2_max_nested_method
+# cap_from_upper_level; _run_model._nested_co2): a period row per capped (group, period), a null period for the
+# co2_max_total row (represented tonnes).  Header-only when none.
+SOLVE_DATA_CO2_PLAN_QUOTA = "solve_data/co2_plan_quota"
 SOLVE_DATA_LADDER_CUM_SIM_HOURS = "solve_data/ladder_cum_sim_hours"
 SOLVE_DATA_LADDER_CUM_REALIZED_MWH = "solve_data/ladder_cum_realized_mwh"
 

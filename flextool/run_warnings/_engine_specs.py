@@ -1326,4 +1326,20 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** raise `storage_state_end`, or remove *fix_end* so that the plan sets the end."
         ),
     ),
+    WarningSpec(
+        code="W-0650",
+        message="no CO2 plan from an upper solve in '{solve}': limits split evenly over time",
+        title="Nested solve: no CO2 plan for cap_from_upper_level",
+        topic=_SOLVES,
+        body=(
+            "These groups have `co2_max_nested_method` *cap_from_upper_level*, but the solve that contains this "
+            "solve hands no CO2 plan for some of its periods: this solve is not contained in another solve, the "
+            "containing solve does not list the period in its `plans_to_lower_solve_periods`, or it has no CO2 "
+            "limit for the group. Each roll then gets the part of the limit its horizon reaches by hours "
+            "(*evenly_over_time*). The debug log names the periods per group.\n\n"
+            "**How to fix:** list the periods in the `plans_to_lower_solve_periods` of the solve that contains this "
+            "solve (one without representative periods that is not rolling), or set `co2_max_nested_method` to "
+            "*evenly_over_time*."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

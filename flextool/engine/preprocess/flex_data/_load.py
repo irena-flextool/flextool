@@ -34,7 +34,7 @@ from flextool.engine.preprocess.params._branch import (
     deactivate_branch_anchor_pairs,
     solve_branch_anchor_pairs,
 )
-from flextool.engine.preprocess._co2_carry import load_co2_rolling_carry
+from flextool.engine.preprocess._co2_carry import load_co2_plan_quota, load_co2_rolling_carry
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.emit._base_steps import NEW_STEP_BASE_STEPS
 from flextool.engine.preprocess.emit import _flowgroup_accumulators as _fg
@@ -418,6 +418,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
         (co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_horizon_fraction,
          co2_hours_before_solve) = load_co2_rolling_carry(sd, provider=provider)
+        co2_plan_quota_period, co2_plan_quota_total = load_co2_plan_quota(provider)
 
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
@@ -607,6 +608,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_co2_cum_realized_represented = co2_cum_realized_rep,
             co2_horizon_fraction_reached = co2_horizon_fraction,
             p_co2_hours_before_solve = co2_hours_before_solve,
+            p_co2_plan_quota_period = co2_plan_quota_period,
+            p_co2_plan_quota_total = co2_plan_quota_total,
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
 
             process_indirect = indir_set,

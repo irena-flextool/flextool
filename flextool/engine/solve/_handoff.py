@@ -264,6 +264,15 @@ class SolveHandoff:
     # horizon end of a lower solve, the start it borrows).  Not a carrier.
     storage_level_plan: pl.DataFrame | None = None
 
+    # The CO2 plan of the groups with co2_max_nested_method cap_from_upper_level for the periods of this solve's
+    # plans_to_lower_solve_periods: the cumulative tonnes from the start of the period to the end of each step
+    # ``[group, period, step, value]`` (start 0), and the unused allowance ``[group, period, unused, carried, weight,
+    # years]`` (a null period: the co2_max_total row).  Producer: ``build_handoff_from_solution``
+    # (``_handoff_co2.co2_plan``); consumer: ``solve._run_model._nested_co2`` (the CO2 limits of each roll of a
+    # solve this solve contains).  Not carriers.
+    co2_plan: pl.DataFrame | None = None
+    co2_plan_allowance: pl.DataFrame | None = None
+
     # The energy (MWh) each storage node with storage_nested_method follow_quantity ended this solve's horizon below
     # the upper solve's plan (vq_follow_quantity_short): ``[node, value]``.  Logged by the cascade
     # (``solve._run_model._nested_storage.log_plan_shortfall``).  Producer: ``build_handoff_from_solution``.  Not a

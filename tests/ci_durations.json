@@ -262,6 +262,7 @@
  "tests/engine/test_co2_accumulator_entity_axis.py": 0.1,
  "tests/engine/test_co2_cap_accounting.py": 44.6,
  "tests/engine/test_co2_max_period_rolling.py": 351.9,
+ "tests/engine/test_co2_nested_plan.py": 140.0,
  "tests/engine/test_co2_price_missing_data_warning.py": 7.5,
  "tests/engine/test_co2_reporting_no_double_count.py": 0.0,
  "tests/engine/test_co2_total_scope.py": 0.0,

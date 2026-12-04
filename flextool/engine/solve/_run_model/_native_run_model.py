@@ -74,6 +74,11 @@ from flextool.engine.input._timeline import (
 )
 
 from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _frame_nodes, _restore_methods
+from flextool.engine.solve._run_model._nested_co2 import (
+    check_co2_plan_sources,
+    co2_plan_exempt_instances,
+    co2_plan_quota,
+)
 from flextool.engine.solve._run_model._rp_methods import (
     _check_rp_solve,
     _downgrade_rp_methods_for_non_rp_solve,
@@ -470,10 +475,16 @@ def native_run_model(state, solver) -> int:
         (complete_solve[_s], _sub_solve_periods.get(_s, [])) for _s in all_solves])
     # A total CO2 limit needs every solve that has it to see all the model's periods (D54): an error before anything
     # solves.
+    # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
+    check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights)
+    # A solve instance whose total-capped groups all follow the plan of the solve that contains it, and which gets
+    # that plan for every period it sees, is exempt: that solve still sees every period.
+    _co2_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, _rdp_map)
+    _co2_total = co2_total_groups(getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
     check_co2_total_sees_all_periods(
-        solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, _rdp_map),
-        co2_total_groups(getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None)),
-        weightless_periods(state.solve.solve_period_years_represented))
+        _co2_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
+        exempt=co2_plan_exempt_instances(_co2_views, _co2_total, state.solve, complete_solve,
+                                         getattr(state, "cascade_input_provider", None)))
 
     # ------------------------------------------------------------------
     # 3.6 W4c — project each stochastic parameter onto the REALIZED branch
@@ -734,6 +745,8 @@ def native_run_model(state, solver) -> int:
     cached_complete_active_time_lists: dict = {}
     cached_complete_step_jumps: dict = {}
     _warned_rolling_blocks: set = set()
+    # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
+    _co2_plan_warned: set = set()
     _logged_fix_start_end_blocks: set = set()
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
@@ -1522,6 +1535,13 @@ def native_run_model(state, solver) -> int:
             rolling=state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window",
             provider=sub_solve_provider, complete_active_time_list=complete_active_time_lists,
             at_model_end=storage_solve_at_model_end[i], handed=_handed)
+        # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method).
+        co2_plan_quota(
+            state=state, solve=solve, complete_solve_name=complete_solve[solve], parent=parent_roll.get(solve),
+            parent_complete=complete_solve.get(parent_roll.get(solve)), parent_handoff=parent_handoff,
+            active_time_lists=active_time_lists, complete_active_time_list=complete_active_time_lists,
+            period_branch=period__branch_lists[solve], time_index=_time_index, provider=sub_solve_provider,
+            warned=_co2_plan_warned)
         # A later solve of a sequence that reaches the end of the model returns the free start the model began
         # forward chains at (the rolls of a rolling solve do so in _anchor_cyclic_in_rolling).
         if state.solve.solve_modes.get(complete_solve[solve]) != "rolling_window":

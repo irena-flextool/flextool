@@ -169,3 +169,23 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
                 fraction_reached = min(
                     float((reached["years"] * reached["fdk"]).sum()) / total_years, 1.0)
     return p_fdk, p_realized, p_realized_rep, fraction_reached, before
+
+
+def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None]":
+    """``(p_co2_plan_quota_period (g, d), p_co2_plan_quota_total (g,))``: the CO2 limits of this roll from the plan
+    of the solve that contains it (``solve_data/co2_plan_quota``, ``solve._run_model._nested_co2``): tonnes per
+    (group, period) for ``co2_max_period``, represented tonnes per group for ``co2_max_total``.  None where the
+    frame has no such row (the hours share applies)."""
+    if provider is None or not provider.has("solve_data/co2_plan_quota"):
+        return None, None
+    frame = provider.get("solve_data/co2_plan_quota")
+    if frame is None or frame.height == 0:
+        return None, None
+    frame = frame.with_columns(pl.col("value").cast(pl.Float64))
+    per = frame.filter(pl.col("period").is_not_null())
+    tot = frame.filter(pl.col("period").is_null())
+    p_per = (Param(("g", "d"), per.pipe(rename_to_axis, {"group": "g", "period": "d"}).select("g", "d", "value"))
+             if per.height > 0 else None)
+    p_tot = Param(("g",), tot.pipe(rename_to_axis, {"group": "g"}).select("g", "value")) if tot.height > 0 else None
+    return p_per, p_tot
+

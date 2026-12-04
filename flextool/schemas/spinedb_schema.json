@@ -353,6 +353,14 @@
       "discharge_only"
     ],
     [
+      "co2_max_nested_methods",
+      "evenly_over_time"
+    ],
+    [
+      "co2_max_nested_methods",
+      "cap_from_upper_level"
+    ],
+    [
       "co2_methods",
       "none"
     ],
@@ -1733,10 +1741,18 @@
     ],
     [
       "group",
+      "co2_max_nested_method",
+      "evenly_over_time",
+      "co2_max_nested_methods",
+      "[choice] How a rolling solve splits the group's co2_max_period and co2_max_total over its rolls. evenly_over_time (default): each roll may use the part of the limit its horizon reaches by hours, minus what earlier rolls emitted; nothing is taken from an upper solve. This is also what any rolling solve without a plan uses. cap_from_upper_level: each roll may use the CO2 that the solve containing it planned up to the roll's horizon end, plus that solve's unused allowance spread by hours, minus what earlier rolls emitted; for the periods of that solve's plans_to_lower_solve_periods. A solve with representative periods cannot hand such a plan.",
+      "emission"
+    ],
+    [
+      "group",
       "co2_max_period",
       null,
       null,
-      "[tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus what earlier rolls already emitted in that period. Constant or period. inf means no limit in that period.",
+      "[tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus what earlier rolls already emitted in that period (co2_max_nested_method). Constant or period. inf means no limit in that period.",
       "emission"
     ],
     [
@@ -1744,7 +1760,7 @@
       "co2_max_total",
       null,
       null,
-      "[tCO2] Largest CO2 emissions over the whole model horizon. Each period counts its annual emissions times its years_represented. Rolling solves and chains of solves pass the remaining budget on. Each stochastic forecast gets the whole remaining budget. Constant.",
+      "[tCO2] Largest CO2 emissions over the whole model horizon. Each period counts its annual emissions times its years_represented. Rolling solves and chains of solves pass the remaining budget on (co2_max_nested_method). Each stochastic forecast gets the whole remaining budget. Constant.",
       "emission"
     ],
     [
@@ -2408,7 +2424,7 @@
       "plans_to_lower_solve_periods",
       null,
       null,
-      "[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of the storages with a storage_nested_method. In a stochastic solve its steps in these periods are shared by all forecasts. Array, or a 2-D map that splits the solve like realized_periods.",
+      "[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of the storages with a storage_nested_method, and the planned CO2 of the groups with co2_max_nested_method cap_from_upper_level. In a stochastic solve its steps in these periods are shared by all forecasts. Array, or a 2-D map that splits the solve like realized_periods.",
       "solve_advanced"
     ],
     [
@@ -4398,6 +4414,12 @@
       "capacity_margin_relative",
       "map",
       1
+    ],
+    [
+      "group",
+      "co2_max_nested_method",
+      "str",
+      0
     ],
     [
       "group",

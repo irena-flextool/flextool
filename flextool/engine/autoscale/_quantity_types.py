@@ -120,6 +120,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('min_capacity_coefficient', 'unit__outputNode'): QuantityType.FRACTION,
     ('co2_content', 'commodity'): QuantityType.EMISSION_INTENSITY,
     # [CO2 ton per MWh] Constant.
+    ('co2_max_nested_method', 'group'): QuantityType.DIMENSIONLESS,
+    # [choice] How a rolling solve splits the group's CO2 limits over its rolls: evenly_over_time, cap_from_upper_level.
     ('co2_max_period', 'group'): QuantityType.EMISSION_MASS,
     # [tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus...
     ('co2_max_total', 'group'): QuantityType.EMISSION_MASS,

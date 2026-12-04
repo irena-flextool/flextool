@@ -139,6 +139,11 @@ _PARAMETER_SPECS: list[dict] = [
         "filename": "input/group__co2_method.csv",
     },
     {
+        "cl_pars": [("group", "co2_max_nested_method")],
+        "header": "group,co2_max_nested_method",
+        "filename": "input/group__co2_max_nested_method.csv",
+    },
+    {
         "cl_pars": [("group", "invest_method")],
         "header": "group,invest_method",
         "filename": "input/group__invest_method.csv",
