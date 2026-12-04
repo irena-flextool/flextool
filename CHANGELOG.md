@@ -1,3 +1,26 @@
+## Release 4.9.0 (unreleased) — data version 86
+
+### Behaviour changes — read before upgrading
+
+- **A per-period `existing` is a schedule.** A period map of `existing` (unit, connection) or of
+  `number_of_existing_storages` (storage, and so its energy and flow capacity) is now the existing capacity of each
+  period: `lifetime_technical` and the age (`age_at_model_start`, `build_year`) never cut it, it is never replaced
+  (also with `lifetime_method` *reinvest_automatic*) and it has no salvage value; a retirement of it counts to the end
+  of the horizon (at most the lowest later value of the map). Before, the end of life (`lifetime_technical` minus the
+  age) set the capacity to 0 from there on with *reinvest_choice* / *no_reinvestment*, the age also applied to
+  capacity the map added in a later period, and with *reinvest_automatic* the values after the end of life were
+  priced as replacements. A constant `existing` keeps the rule it had: aged, it ends at its end of life (and is
+  replaced there with *reinvest_automatic*). An age given with a period map is ignored with warning **W-0596**; a
+  period map that leaves out a period of a solve is now an error naming the entity, the parameter, the periods and the
+  solve (before: 0 in that period). Results change for such entities.
+- **The default `lifetime_method` is `reinvest_choice`** (was *reinvest_automatic*): capacity without a
+  `lifetime_method` retires at the end of its `lifetime_technical` and the model decides what to build. The upgrade
+  to data version 86 writes `reinvest_automatic` on the units, connections and storages that have a
+  `lifetime_technical` and relied on the old default, so their results do not change.
+- **Without a `lifetime_technical` capacity never reaches an end of life**, whatever the `lifetime_method`. Before,
+  *reinvest_choice* or *no_reinvestment* without a `lifetime_technical` on an entity with existing capacity, or one
+  that invests or retires, was an input error.
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data version 85)
 
 Data version 85. A migrated database solves the same model (the exceptions, printed by the migration, are below),
