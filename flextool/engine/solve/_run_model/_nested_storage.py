@@ -398,6 +398,34 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
     return rows + plan_rows
 
 
+def note_long_duration(*, state, complete_solve_name: str, parent_complete: "str | None", parent_handoff,
+                       store: "_RollingStorage") -> None:
+    """Note W-0649, once per run: the long-duration storages (``long_duration``) of a representative-period upper
+    solve that hands no plan for them to the rolling solve ``complete_solve_name`` below it."""
+    frame = getattr(parent_handoff, "long_duration", None) if parent_handoff is not None else None
+    if (frame is None or frame.height == 0
+            or state.solve.solve_modes.get(complete_solve_name) != "rolling_window"
+            or ("long_duration", parent_complete) in store.warned):
+        return
+    store.warned.add(("long_duration", parent_complete))
+    from flextool import run_warnings
+    run_warnings.note("W-0649", frame["node"].cast(pl.Utf8).to_list(), solve=complete_solve_name,
+                      details={n: f"{h:.0f} h of storage" for n, h in frame.iter_rows()})
+
+
+def log_plan_shortfall(*, solve: str, complete_solve_name: str, parent_complete: "str | None", handoff) -> None:
+    """The run-log line of a sub-solve that ended a horizon below the storage plan of its upper solve
+    (``plan_shortfall``, follow_quantity): the storages and their shortfall (MWh)."""
+    frame = getattr(handoff, "plan_shortfall", None)
+    if frame is None or frame.height == 0:
+        return
+    short = [(n, float(v)) for n, v in frame.iter_rows() if v is not None and float(v) > 1e-6]
+    if short:
+        _MODULE_LOGGER.info("Solve '%s' (%s) ends its horizon below the storage plan of solve '%s': %s; total %.6g MWh.",
+                            solve, complete_solve_name, parent_complete,
+                            ", ".join(f"{n} {v:.6g} MWh" for n, v in short), sum(v for _n, v in short))
+
+
 def _record_model_start(store: "_RollingStorage", handoff, routed_state, level: int = 0) -> None:
     """Record the level (MWh) each storage node started the model from at nesting ``level``, in a sub-solve that
     starts with the model (``cycle_start_state``; the nodes it did not take from a carry).  Per level: each nesting

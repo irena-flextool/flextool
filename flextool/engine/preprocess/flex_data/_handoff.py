@@ -32,6 +32,7 @@ from flextool.engine.preprocess.flex_data._handoff_storage import (
     _storage_start_and_level,
     _storage_usage_mwh,
     is_rp_solve,
+    long_duration_storages,
 )
 
 
@@ -783,6 +784,7 @@ def build_handoff_from_solution(
         plan_periods = (set(fs_steps_df["period"].cast(pl.Utf8).to_list())
                         if fs_steps_df is not None and fs_steps_df.height > 0 else set())
         storage_level_plan_df = _storage_level_plan(sol, flex_data, nsm_df, plan_periods)
+    long_duration_df = long_duration_storages(flex_data, nsm_df) if rp_solve else None
 
     # ---- cumulative_co2: per-(group, period) running total ----
     # Gap F final close-out — native compute via
@@ -1025,6 +1027,14 @@ def build_handoff_from_solution(
         sol, flex_data, nsm_df, unitsize)
     if rp_solve:
         storage_level_df = None
+    # ---- plan_shortfall: the MWh each follow_quantity node ended its horizon below the upper solve's plan (not a
+    # carrier: the cascade logs it, solve._run_model._nested_storage.log_plan_shortfall) ----
+    plan_shortfall_df = None
+    if sol is not None and "vq_follow_quantity_short" in getattr(sol, "_vars", {}):
+        short = sol.value("vq_follow_quantity_short")
+        if short is not None and short.height > 0:
+            plan_shortfall_df = (short.select(node=pl.col("n").cast(pl.Utf8), value=pl.col("value").cast(pl.Float64))
+                                 .group_by("node").agg(pl.col("value").sum()).sort("node"))
 
     return SolveHandoff(
         realized_commission=pl.DataFrame(
@@ -1052,6 +1062,8 @@ def build_handoff_from_solution(
         cycle_start_state=cycle_start_state_df,
         storage_level=storage_level_df,
         storage_level_plan=storage_level_plan_df,
+        plan_shortfall=plan_shortfall_df,
+        long_duration=long_duration_df,
         scope_start_state=scope_start_state_df,
         realised_storage_usage=realised_storage_usage_df,
     )

@@ -44,6 +44,12 @@
   storages bound over periods; the storage's upward balance slack fills a floor it cannot reach (a built-in storage
   gets that slack on its state node; a storage whose node has none is a configuration error). Works below any upper
   solve, with the level plan of a representative-period solve or the level of another solve.
+- **Result table `storage_plan__dt`** (MWh): the plan's target or floor at each horizon end and period end of the
+  lower solves, the level reached, the shortfall and the part clipped to the capacity; the run log names each
+  sub-solve that ends below the plan. `storage_state_rp__dt` now also holds the periods a solve hands plans for, so
+  the plan of an investment solve can be plotted against the dispatch (default plot "Storage plan of an upper
+  solve"). Note W-0649 names long-duration storages (at least 168 h of storage) left without a plan in a rolling
+  solve below a solve with representative periods.
 
 ### Improvements
 

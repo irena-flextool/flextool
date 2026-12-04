@@ -1697,7 +1697,7 @@ def write_v_state_rp_level(
     # ─── OUTPUT. ─── v_state_rp_level ─────────────────────────────────────────
     # level[n,d,τ_j(b)] = v_state_inter[n,d,b] + Σ_r rp_weight[d,b,r] · (v_state[n,d,t_r(j)] − v_state[n,d,last_r])
     #   ∀ n ∈ nodeState_rp, (d,b,τ_j(b),j) ∈ rp_base_step (the j-th timeline step of base period b), d a realized
-    #   period of the solve; t_r(j) = the j-th step of block r, its last step where r is shorter than j
+    #   period of the solve or one of its plans_to_lower_solve_periods; t_r(j) = the j-th step of block r, its last step where r is shorter than j
     # The level the representative-period storage bounds keep within [0, capacity] (rp_inter_period_max_state /
     # _min_state; whole-block or windowed envelopes bound it, so it may sit inside the bounds): the base period's
     # chain level plus the weighted deviation of its blocks from their own ends.  At the last step of b it is the
@@ -1722,6 +1722,11 @@ def write_v_state_rp_level(
                                 realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider,
                                 col_names_cache=names, col_value=values)
     realized = {str(d) for _s, d, _t in state_df.index}
+    # The periods the solve hands its plans for (plans_to_lower_solve_periods) too: the plan the solves it contains
+    # follow, also where the solve realises no dispatch (an investment solve).
+    planned = getattr(fd, "plan_timesteps", None)
+    if planned is not None and planned.height > 0:
+        realized |= set(planned["period"].cast(pl.Utf8).to_list())
     level = level.filter(pl.col("d").is_in(sorted(realized)))
     if level.height == 0:
         return None
@@ -1733,6 +1738,59 @@ def write_v_state_rp_level(
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
     path = Path(output_dir) / f"v_state_rp_level__{solve_name}.parquet"
     write_lean_parquet(out, path)
+    return path
+
+
+def write_v_storage_plan(
+    h: "highspy.Highs",
+    *,
+    solve_name: str,
+    output_dir: Path | str,
+    flex_data: "FlexData | None",
+    col_names_cache: Sequence[str] | None = None,
+    col_value: "object | None" = None,
+) -> "Path | None":
+    """Write ``v_storage_plan__{solve}.parquet``: what an upper solve's plan set for the storages of this solve at
+    its horizon ends and period ends, and how the solve met it (MWh).
+
+    # ─── OUTPUT. ─── v_storage_plan ───────────────────────────────────────────
+    # target[n,d,t]    = the target of node_balance_fix_quantity_eq_lower from a level plan (plan_fix_quantity), or
+    #                    of storage_follow_quantity_ge (follow_quantity), clipped
+    # floor[n,d,t]     = the floor of storage_follow_quantity_floor, clipped
+    # clipped[n,d,t]   = the planned level less the target or floor used (the clipping to the capacity, W-0645)
+    # level[n,d,t]     = v_state[n,d,t] · state_unitsize[n]
+    # shortfall[n,d,t] = vq_follow_quantity_short[n,d,t]
+    #   ∀ (n,d,t) with a plan target or floor in the solve (model.core._storage_links.plan_report)
+    # Rows (solve, period, time) at those steps, which are mostly look-ahead steps of a roll (not realised);
+    # columns (node, parameter).
+
+    None (no file) when no plan reaches the solve.
+    """
+    from flextool.engine.model.core._storage_links import plan_report
+
+    report = plan_report(flex_data) if flex_data is not None and flex_data.nodeState_last_dt is not None else None
+    if report is None:
+        return None
+    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
+    values = col_value if col_value is not None else h.getSolution().col_value
+    keys = report.select("n", "d", "t").unique()
+    state = (_solution_frame(names, values, "v_state", ("n", "d", "t")).join(keys, on=["n", "d", "t"], how="semi")
+             .join(flex_data.p_state_unitsize.frame.select(n=pl.col("n").cast(pl.Utf8),
+                                                         us=pl.col("value").cast(pl.Float64)), on="n", how="left")
+             .select("n", "d", "t", parameter=pl.lit("level"),
+                     value=pl.col("value") * pl.col("us").fill_null(1.0)))
+    short = (_solution_frame(names, values, "vq_follow_quantity_short", ("n", "d", "t"))
+             .select("n", "d", "t", parameter=pl.lit("shortfall"), value="value"))
+    rows = pl.concat([report, state, short], how="vertical")
+    order = {"target": 0, "floor": 1, "level": 2, "shortfall": 3, "clipped": 4}
+    rows = rows.with_columns(_o=pl.col("parameter").replace_strict(order, return_dtype=pl.Int64)).sort(
+        "d", "t", "n", "_o")
+    wide = rows.to_pandas().pivot_table(index=["d", "t"], columns=["n", "parameter"], values="value", sort=False)
+    wide.index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in wide.index],
+                                           names=_row_index_names(has_period=True, has_time=True))
+    wide.columns = wide.columns.set_names(["node", "parameter"])
+    path = Path(output_dir) / f"v_storage_plan__{solve_name}.parquet"
+    write_lean_parquet(wide, path)
     return path
 
 
@@ -2175,6 +2233,12 @@ def write_all_variables(
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
+            col_names_cache=col_names_cache,
+            col_value=col_value,
+        )),
+        ("v_storage_plan", lambda: write_v_storage_plan(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
             col_names_cache=col_names_cache,
             col_value=col_value,
         )),

@@ -99,6 +99,8 @@ from flextool.engine.solve._run_model._nested_storage import (
     _nested_end_rows,
     check_plan_periods,
     follow_nodes,
+    log_plan_shortfall,
+    note_long_duration,
     plan_nodes,
     _record_model_start,
     _record_usage,
@@ -1492,6 +1494,9 @@ def native_run_model(state, solver) -> int:
             _upper_fixed = {str(n) for _f in ("fix_storage_quantity", "fix_storage_usage", "fix_storage_price")
                             for n in (_frame_nodes(getattr(parent_handoff, _f, None)))} | plan_nodes(parent_handoff)
             _upper_fixed |= follow_nodes(parent_handoff, sub_solve_provider)
+            note_long_duration(state=state, complete_solve_name=complete_solve[solve],
+                               parent_complete=complete_solve.get(parent_roll.get(solve)),
+                               parent_handoff=parent_handoff, store=_rolling_storage)
             check_plan_periods(state=state, solve=solve, complete_solve_name=complete_solve[solve],
                                parent=parent_roll.get(solve),
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
@@ -1718,6 +1723,9 @@ def native_run_model(state, solver) -> int:
                                     level=carry_router.nesting_level(solve))
             _check_borrowed_start(_rolling_storage, solve, complete_solve[solve],
                                   state.handoffs.get(last_captured_solve))
+            log_plan_shortfall(solve=solve, complete_solve_name=complete_solve[solve],
+                               parent_complete=complete_solve.get(parent_roll.get(solve)),
+                               handoff=state.handoffs.get(last_captured_solve))
             # The solve's own (produced) handoff goes to the ``produced_handoff/*`` keys: the ``handoff/*`` keys
             # keep the carriers this solve consumed, so a LP rebuilt from the post-solve Provider (or from its csv
             # dump) is the LP that was solved — not one that starts from the solve's own end state.  The dump still

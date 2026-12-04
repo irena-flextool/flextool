@@ -264,6 +264,18 @@ class SolveHandoff:
     # horizon end of a lower solve, the start it borrows).  Not a carrier.
     storage_level_plan: pl.DataFrame | None = None
 
+    # The energy (MWh) each storage node with storage_nested_method follow_quantity ended this solve's horizon below
+    # the upper solve's plan (vq_follow_quantity_short): ``[node, value]``.  Logged by the cascade
+    # (``solve._run_model._nested_storage.log_plan_shortfall``).  Producer: ``build_handoff_from_solution``.  Not a
+    # carrier.
+    plan_shortfall: pl.DataFrame | None = None
+
+    # The storage nodes of a representative-period solve without a plan method whose existing energy is at least
+    # 168 h of their largest existing charge or discharge capacity: ``[node, hours]``.  The cascade names them once
+    # per run (note W-0649) when a rolling solve runs below this solve.  Producer: ``build_handoff_from_solution``
+    # (``_handoff_storage.long_duration_storages``).  Not a carrier.
+    long_duration: pl.DataFrame | None = None
+
     # The level (MWh) each cyclic scope that starts in this solve starts from: every period of a bind_within_period
     # node, every timeblock of a bind_within_timeblock node (the state of its first step's wrap target) and every
     # period a rolling roll holds only in part of a bind_intraperiod_blocks node, keyed by the scope's first step:

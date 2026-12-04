@@ -67,7 +67,7 @@ def _rp_weights(prefix: str) -> api.Map:
 
 def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unrealized: bool = False,
            second_period: bool = False, swapped: bool = False, cloudy: tuple[int, int] | None = None,
-           gas: float = 20.0, price: float | None = None, node_storage_off: bool = False):
+           gas: float = 20.0, price: float | None = None, node_storage_off: bool = False, flow: float = 20.0):
     """The toy U database; returns its URL and work folder."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -103,7 +103,7 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
                                           **(_pv_availability("u", swapped=True) if second_period else {})},
                                          "time")),
         ("storage", "S", "storage_method", "round_trip"),
-        ("storage", "S", "unit_size_energy", 120.0), ("storage", "S", "unit_size_flow", 20.0),
+        ("storage", "S", "unit_size_energy", 120.0), ("storage", "S", "unit_size_flow", flow),
         ("storage", "S", "round_trip_efficiency", 1.0),
         ("storage", "S", "storage_binding_method", "bind_within_period_blended_weights"),
         ("storage", "S", "storage_nested_method", method),
@@ -351,3 +351,47 @@ def test_follow_quantity_without_upward_slack_refused(tmp_path_factory):
 
     with pytest.raises(FlexToolConfigError, match="no upward balance slack"):
         _run(tmp_path_factory, method="follow_quantity", node_storage_off=True)
+
+
+# ── outputs ───────────────────────────────────────────────────────────────────────────────────────────────────────
+# C1's horizon ends (the plan and the levels as derived above): t0030 target 90, level 60, shortfall 30; t0054 105 /
+# 45 / 60; t0078 45 / 0 / 45; t0096 the floor 0 (the end of the model), level 0.  The investment solve realises no
+# dispatch, so its rebuilt level (storage_state_rp__dt) is there for the period it hands plans for: 90 at t0030.
+
+
+def test_plan_table_and_run_log(tmp_path_factory, caplog):
+    """storage_plan__dt, the plan in storage_state_rp__dt and the run-log line of a shortfall."""
+    import logging
+
+    from flextool.engine import run_chain_from_db
+    from flextool.lean_parquet import read_lean_parquet
+    from tests.engine._unit_db import write_run_outputs
+
+    caplog.set_level(logging.INFO)
+    url, work = _build(tmp_path_factory, method="follow_quantity", price=50.0, cloudy=(25, 36))
+    steps = run_chain_from_db(url, "s", work_folder=work / "w", keep_solutions=True)
+    assert "ends its horizon below the storage plan of solve 'inv'" in caplog.text
+    folder = write_run_outputs(steps, work / "w", "s", tmp_path_factory.mktemp("storage_plan_out"))
+    plan = read_lean_parquet(folder / "storage_plan_dt_ep.parquet")
+    plan = plan.droplevel(0, axis=1) if plan.columns.nlevels > 2 else plan
+    by_time = plan.droplevel([0, 1], axis=0) if plan.index.nlevels > 1 else plan
+    expected = {"t0030": (90.0, 60.0, 30.0), "t0054": (105.0, 45.0, 60.0), "t0078": (45.0, 0.0, 45.0)}
+    for time, (target, level, short) in expected.items():
+        row = by_time.loc[time]
+        assert row[("S", "target")] == pytest.approx(target, abs=1e-5), time
+        assert row[("S", "level")] == pytest.approx(level, abs=1e-5), time
+        assert row[("S", "shortfall")] == pytest.approx(short, abs=1e-5), time
+    assert by_time.loc["t0096"][("S", "floor")] == pytest.approx(0.0, abs=1e-5)
+    rp = read_lean_parquet(folder / "storage_state_rp_dt_e.parquet")
+    rp = rp.droplevel(0, axis=1) if rp.columns.nlevels > 1 else rp
+    at = rp.droplevel([0, 1], axis=0) if rp.index.nlevels > 1 else rp
+    assert float(at.loc["t0030", "S"]) == pytest.approx(90.0, abs=1e-5)
+
+
+def test_long_duration_storage_without_plan_noted(tmp_path_factory, coded_log):
+    """W-0649: S with fix_nothing and 0.5 MW of flow holds 240 h (≥ 168) below the representative-period solve."""
+    from flextool.engine import run_chain_from_db
+
+    url, work = _build(tmp_path_factory, method="fix_nothing", flow=0.5)
+    run_chain_from_db(url, "s", work_folder=work / "w", keep_solutions=True)
+    assert "W-0649" in coded_log()

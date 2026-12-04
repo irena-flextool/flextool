@@ -80,16 +80,15 @@ def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
 def _plan_target(b: _Build) -> "pl.DataFrame | None":
     """``(n, d, t, value)``: the level (MWh) a representative-period upper solve planned for the horizon end of
     this solve (``storage_roll_end`` ``plan_fix_quantity``, _run_model._nested_storage._nested_end_rows), at the
-    last step of each last period, clipped (:func:`_clipped`); None when there is none."""
-    return _clipped(b, _at_horizon_end(b, "plan_fix_quantity"))
+    last step of each last period, clipped (:func:`_clip`, warning W-0645); None when there is none."""
+    return _warned(b, _clip(b.d, _at_horizon_end(b.d, "plan_fix_quantity"))) if b.has_storage else None
 
 
-def _at_horizon_end(b: _Build, kind: str) -> "pl.DataFrame | None":
+def _at_horizon_end(d, kind: str) -> "pl.DataFrame | None":
     """``(n, d, t, plan)``: the ``storage_roll_end`` rows of ``kind`` (n, value) at the last step of each last
     period of the solve (nodeState_last_dt ∩ period_last); None when there are none."""
-    d = b.d
     rows = _roll_end_rows(d, (kind,))
-    if not (b.has_storage and rows is not None and d.period_last is not None and d.nodeState_last_dt is not None):
+    if rows is None or d.period_last is None or d.nodeState_last_dt is None:
         return None
     planned = rows.select(_n=pl.col("n").cast(pl.Utf8), plan=pl.col("value").cast(pl.Float64))
     out = (d.nodeState_last_dt.join(d.period_last, on="d", how="inner")
@@ -99,14 +98,13 @@ def _at_horizon_end(b: _Build, kind: str) -> "pl.DataFrame | None":
     return out if out.height > 0 else None
 
 
-def _at_period_end(b: _Build, kind: str) -> "pl.DataFrame | None":
+def _at_period_end(d, kind: str) -> "pl.DataFrame | None":
     """``(n, d, t, plan)``: the ``storage_roll_end`` rows of ``kind`` (n, value, period) at the node's last step of
     that period in the solve (nodeState_last_dt; the cascade writes them for periods whose last step the horizon
     holds); None when there are none."""
-    d = b.d
     sre = getattr(d, "storage_roll_end", None)
     # storage_roll_end (n, kind, value, period): the loader always gives it the period column (_load_storage).
-    if not (b.has_storage and _has_rows(sre) and d.nodeState_last_dt is not None):
+    if not _has_rows(sre) or d.nodeState_last_dt is None:
         return None
     rows = (sre.filter((pl.col("kind") == kind) & pl.col("period").is_not_null())
             .select(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("period").cast(pl.Utf8),
@@ -119,53 +117,91 @@ def _at_period_end(b: _Build, kind: str) -> "pl.DataFrame | None":
     return out if out.height > 0 else None
 
 
-def _clipped(b: _Build, planned: "pl.DataFrame | None") -> "pl.DataFrame | None":
-    """``(n, d, t, value)``: the planned levels ``planned`` (n, d, t, plan; MWh) clipped to [0, the storage capacity
-    in the period] (``p_state_upper`` × ``state_unitsize``), with warning W-0645 where that changes a level by more
-    than 1e-6 · max(1, level); None when ``planned`` is None."""
-    d = b.d
+def _clip(d, planned: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``(n, d, t, plan, cap, value)``: the planned levels ``planned`` (n, d, t, plan; MWh) and ``value`` clipped to
+    [0, the storage capacity in the period] (``cap`` = ``p_state_upper`` × ``state_unitsize``); None when
+    ``planned`` is None."""
     if planned is None:
         return None
     if d.p_state_upper is None or d.p_state_unitsize is None:
-        return planned.rename({"plan": "value"}).select("n", "d", "t", "value")
+        return planned.with_columns(cap=pl.lit(None, dtype=pl.Float64), value=pl.col("plan"))
     upper = d.p_state_upper.frame.select(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8),
                                          upper=pl.col("value").cast(pl.Float64))
     unitsize = d.p_state_unitsize.frame.select(_n=pl.col("n").cast(pl.Utf8), us=pl.col("value").cast(pl.Float64))
-    target = (planned.with_columns(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8))
-              .join(upper, on=["_n", "_d"], how="left")
-              .join(unitsize, on="_n", how="left")
-              .with_columns(cap=pl.col("upper") * pl.col("us").fill_null(1.0))
-              .with_columns(value=pl.max_horizontal(pl.lit(0.0), pl.min_horizontal("plan", pl.col("cap")
-                                                                                     .fill_null(pl.col("plan")))))
-              .sort("_n", "_d", pl.col("t").cast(pl.Utf8)))
-    clipped = target.filter((pl.col("plan") - pl.col("value")).abs() > 1e-6 * pl.max_horizontal(
+    return (planned.with_columns(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8))
+            .join(upper, on=["_n", "_d"], how="left")
+            .join(unitsize, on="_n", how="left")
+            .with_columns(cap=pl.col("upper") * pl.col("us").fill_null(1.0))
+            .with_columns(value=pl.max_horizontal(pl.lit(0.0), pl.min_horizontal("plan", pl.col("cap")
+                                                                                   .fill_null(pl.col("plan")))))
+            .sort("_n", "_d", pl.col("t").cast(pl.Utf8))
+            .select("n", "d", "t", "plan", "cap", "value"))
+
+
+def _warned(b: _Build, clipped: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``(n, d, t, value)`` of :func:`_clip`, with warning W-0645 for the nodes whose level the clipping changes by
+    more than 1e-6 · max(1, level)."""
+    if clipped is None:
+        return None
+    off = clipped.filter((pl.col("plan") - pl.col("value")).abs() > 1e-6 * pl.max_horizontal(
         pl.lit(1.0), pl.col("plan").abs()))
-    if clipped.height > 0:
+    if off.height > 0:
         from flextool import run_warnings
+        names = off.select(pl.col("n").cast(pl.Utf8), "plan", "cap", "value")
         run_warnings.warn_grouped(
-            "W-0645", sorted(set(clipped["_n"].to_list())), solve=b.solve_name,
+            "W-0645", sorted(set(names["n"].to_list())), solve=b.solve_name,
             details={n: f"planned {p:.6g} MWh, capacity {c if c is not None else 0.0:.6g} MWh, clipped by "
-                        f"{p - v:.6g} MWh" for n, p, c, v in clipped.select("_n", "plan", "cap", "value").iter_rows()})
-    return target.select("n", "d", "t", "value")
+                        f"{p - v:.6g} MWh" for n, p, c, v in names.iter_rows()})
+    return clipped.select("n", "d", "t", "value")
+
+
+def _follow_floor_rows(d) -> "pl.DataFrame | None":
+    """:func:`_clip` of the follow_quantity floors (``storage_roll_end`` ``follow_floor``)."""
+    return _clip(d, _at_period_end(d, "follow_floor"))
+
+
+def _follow_target_rows(d) -> "pl.DataFrame | None":
+    """:func:`_clip` of the follow_quantity horizon-end targets (``storage_roll_end`` ``follow_quantity``) where no
+    floor is on the same step."""
+    target = _clip(d, _at_horizon_end(d, "follow_quantity"))
+    floor = _follow_floor_rows(d)
+    if target is not None and floor is not None:
+        target = _without_steps(target, floor.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
+                                                     pl.col("t").cast(pl.Utf8)))
+    return target if target is not None and target.height > 0 else None
 
 
 def _follow_floor(b: _Build) -> "pl.DataFrame | None":
     """``(n, d, t, value)``: the hard floor (MWh) of the follow_quantity nodes (``storage_roll_end`` ``follow_floor``:
     the planned level at the end of a period whose end the horizon holds, for a storage bound over periods, and at the
-    end of the model), clipped (:func:`_clipped`); storage_follow_quantity_floor.  None when there is none."""
-    return _clipped(b, _at_period_end(b, "follow_floor"))
+    end of the model), clipped (W-0645); storage_follow_quantity_floor.  None when there is none."""
+    return _warned(b, _follow_floor_rows(b.d)) if b.has_storage else None
 
 
 def _follow_target(b: _Build) -> "pl.DataFrame | None":
     """``(n, d, t, value)``: the planned level (MWh) a follow_quantity node reaches at the horizon end or pays a
-    shortfall for (``storage_roll_end`` ``follow_quantity``), clipped (:func:`_clipped`), where no floor
+    shortfall for (``storage_roll_end`` ``follow_quantity``), clipped (W-0645), where no floor
     (:func:`_follow_floor`) is on the same step; storage_follow_quantity_ge.  None when there is none."""
-    target = _clipped(b, _at_horizon_end(b, "follow_quantity"))
-    floor = _follow_floor(b)
-    if target is not None and floor is not None:
-        target = _without_steps(target, floor.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
-                                                     pl.col("t").cast(pl.Utf8)))
-    return target if target is not None and target.height > 0 else None
+    return _warned(b, _follow_target_rows(b.d)) if b.has_storage else None
+
+
+def plan_report(d) -> "pl.DataFrame | None":
+    """``(n, d, t, parameter, value)``, all keys Utf8: what the upper solve's plan set at the horizon ends and
+    period ends of the solve of ``d`` (MWh): ``target`` (fix_quantity from a level plan, or follow_quantity),
+    ``floor`` (follow_quantity) and ``clipped`` (the planned level less the target or floor used); the result table
+    storage_plan_dt_ep (``process_outputs.read_highs_solution.write_v_storage_plan``).  None without any."""
+    parts = []
+    for parameter, frame in (("target", _clip(d, _at_horizon_end(d, "plan_fix_quantity"))),
+                             ("target", _follow_target_rows(d)), ("floor", _follow_floor_rows(d))):
+        if frame is None:
+            continue
+        keys = frame.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
+                            "plan", "value")
+        parts.append(keys.select("n", "d", "t", parameter=pl.lit(parameter), value="value"))
+        parts.append(keys.select("n", "d", "t", parameter=pl.lit("clipped"), value=pl.col("plan") - pl.col("value")))
+    if not parts:
+        return None
+    return pl.concat(parts, how="vertical").sort("n", "d", "t", "parameter")
 
 
 def _follow_price(b: _Build, target: pl.DataFrame) -> pl.DataFrame:
@@ -204,7 +240,7 @@ def _check_user_end_floor(b: _Build) -> None:
     follow_quantity node (``storage_roll_end`` ``follow_floor_user_end``): the user's end wins, so the storage ends
     below the upper solve's plan.  Compared with storage_state_end × the existing capacity in the period."""
     d = b.d
-    planned = _at_period_end(b, "follow_floor_user_end")
+    planned = _at_period_end(d, "follow_floor_user_end")
     if planned is None or d.p_state_end is None or d.p_state_upper is None or d.p_state_unitsize is None:
         return
     end = d.p_state_end.frame.select(_n=pl.col("n").cast(pl.Utf8), share=pl.col("value").cast(pl.Float64))

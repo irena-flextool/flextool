@@ -344,6 +344,7 @@ for _key, _producer, _note in (
     ("storage_state_dt_e",         "out_storage.storage_state",        "Per-(period,time) storage state."),
     ("storage_state_rp_dt_e",      "out_storage.storage_state_rp",     "Per-(period,base-period time step) stored level of blended-weight storage; only with representative periods."),
     ("node_inflow__dt",            "out_node.node_additional_results", "Per-(period,time) node inflow."),
+    ("storage_plan_dt_ep",         "out_storage.storage_plan",         "Per-(period,time) plan targets, floors, levels and shortfalls of the storages at horizon and period ends; only with a nested plan."),
     ("storage_usage_dt_e",         "out_storage.storage_usage",        "Per-(period,time) net use of the fix_usage storages."),
     ("storage_flow_dt_ep",         "out_storage.storage_flow",         "Per-(period,time) flows of the built-in storages; only with one."),
     ("storage_flow_d_ep",          "out_storage.storage_flow",         "Per-period flows of the built-in storages; only with one."),

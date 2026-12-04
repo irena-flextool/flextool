@@ -546,6 +546,7 @@
  "tests/engine/test_stochastic_realization.py": 135.4,
  "tests/engine/test_stochastics_demo_invest.py": 75.8,
  "tests/engine/test_storage_binding_downgrade.py": 14.0,
+ "tests/engine/test_storage_level_plan.py": 200.0,
  "tests/engine/test_storage_reference_value_invest.py": 14.2,
  "tests/engine/test_storage_start_end.py": 1044.1,
  "tests/engine/test_storage_start_rules_v77.py": 223.1,

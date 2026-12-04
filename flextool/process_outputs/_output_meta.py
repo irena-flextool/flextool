@@ -573,6 +573,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "node_inflow__dt": ENERGY_PERSTEP,
     "storage_state_dt_e": STORAGE_STATE,
     "storage_state_rp_dt_e": STORAGE_STATE,
+    "storage_plan_dt_ep": STORAGE_STATE,
     "storage_usage_dt_e": ENERGY_PERSTEP,
     "storage_flow_dt_ep": RATE,
     "storage_flow_d_ep": ENERGY_ANNUAL,
@@ -890,6 +891,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                            "mean of the two step durations), the divisor of the ramp histogram's rate; empty "
                            "where the ramp envelope row is empty.",
     "storage_state_dt_e": "Stored energy of each storage at each time step.",
+    "storage_plan_dt_ep": "What the plan of an upper solve set for each storage at the horizon ends and period ends "
+                          "of the solves it contains (the target, the floor of follow_quantity, the level reached, "
+                          "the shortfall below the target and the part above the solve's capacity), at those steps "
+                          "only, most of them look-ahead steps of a roll.",
     "storage_state_rp_dt_e": "Stored energy of each *_blended_weights storage of a solve on representative periods "
                              "on the timeline steps of its base periods: the base period's level plus the weighted "
                              "deviation of its representative blocks (storage_state_dt_e holds each block's own "
@@ -1118,6 +1123,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "node_d_ep": OutputDims(_D, ("node", "category"), "node_dt_ep", _NODE_CATEGORY),
     "storage_state_dt_e": OutputDims(_DT, ("storage",)),
     "storage_state_rp_dt_e": OutputDims(_DT, ("storage",)),
+    "storage_plan_dt_ep": OutputDims(_DT, ("storage", "parameter"), kinds=_PARAMETER_QUANTITY),
     "storage_flow_dt_ep": OutputDims(_DT, ("storage", "parameter"), "storage_flow_d_ep", _PARAMETER_QUANTITY),
     "storage_flow_d_ep": OutputDims(_D, ("storage", "parameter"), "storage_flow_dt_ep", _PARAMETER_QUANTITY),
     "storage_slack_up_dt_e": OutputDims(_DT, ("storage",), "storage_slack_up_d_e"),
@@ -1681,6 +1687,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "node_d_ep": UnitSource("node", _U.NODE),
     "storage_state_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_state_rp_dt_e": UnitSource("storage", _U.STORAGE),
+    "storage_plan_dt_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
     "storage_usage_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_flow_dt_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
     "storage_flow_d_ep": UnitSource("storage", _U.STORAGE, side="parameter"),

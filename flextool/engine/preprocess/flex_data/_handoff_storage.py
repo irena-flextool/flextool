@@ -383,3 +383,33 @@ def _storage_level_plan(sol, flex_data, nsm_df, periods: set) -> "pl.DataFrame |
         return None
     return (plan.join(order.select("period", "step", "_i"), on=["period", "step"], how="left")
             .sort("node", "period", "_i", pl.col("start").not_()).drop("_i"))
+
+
+#: The energy-to-power ratio (hours) from which a storage counts as long-duration (note W-0649).
+LONG_DURATION_HOURS = 168.0
+
+
+def long_duration_storages(flex_data, nsm_df) -> "pl.DataFrame | None":
+    """``[node, hours]``: the storage nodes of a representative-period solve without a plan method (no
+    ``storage_nested_method``, or fix_nothing) whose existing energy capacity is at least :data:`LONG_DURATION_HOURS`
+    times their largest existing charge or discharge capacity (``p_entity_all_existing`` of the node and of the
+    processes with an arc into or out of it; the largest over the periods): the storages a rolling solve below it
+    cannot run down over the year without a plan.  None when there are none."""
+    existing = getattr(flex_data, "p_entity_all_existing", None) if flex_data is not None else None
+    nodes = getattr(flex_data, "nodeState", None) if flex_data is not None else None
+    arcs = getattr(flex_data, "process_source_sink", None) if flex_data is not None else None
+    if existing is None or nodes is None or nodes.height == 0 or arcs is None or arcs.height == 0:
+        return None
+    planned = (set(nsm_df.filter(pl.col("method") != "fix_nothing")["node"].cast(pl.Utf8).to_list())
+               if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns else set())
+    cap = (existing.frame.select(e=pl.col("e").cast(pl.Utf8), value=pl.col("value").cast(pl.Float64))
+           .group_by("e").agg(pl.col("value").max()))
+    state = set(nodes["n"].cast(pl.Utf8).to_list()) - planned
+    flows = pl.concat([arcs.select(n=pl.col(side).cast(pl.Utf8), e=pl.col("p").cast(pl.Utf8))
+                       for side in ("source", "sink")]).filter(pl.col("n").is_in(sorted(state))).unique()
+    power = flows.join(cap, on="e", how="inner").group_by("n").agg(power=pl.col("value").max())
+    energy = cap.filter(pl.col("e").is_in(sorted(state))).select(n="e", energy="value")
+    out = (energy.join(power, on="n", how="inner").filter(pl.col("power") > 0)
+           .select(node="n", hours=pl.col("energy") / pl.col("power"))
+           .filter(pl.col("hours") >= LONG_DURATION_HOURS).sort("node"))
+    return out if out.height > 0 else None

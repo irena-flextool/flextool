@@ -23,7 +23,7 @@ from flextool._resources import package_data_path  # noqa: E402
 
 _DEFAULT_PLOTS = package_data_path("schemas/default_plots.yaml")
 _STORAGE_KEYS = {"storage_state_dt_e", "storage_capacity_ed_p", "dual_invest_effective_storage_d_e",
-                 "storage_state_rp_dt_e"}
+                 "storage_state_rp_dt_e", "storage_plan_dt_ep"}
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     assert storages.name == "Storages"
     assert [e.full_name for e in storages.entries] == [
         "Storage state", "Storage capacity", "Storage marginal investment value",
-        "Storage level of representative periods"]
+        "Storage level of representative periods", "Storage plan of an upper solve"]
     keys = {v.result_key for e in storages.entries for v in e.variants}
     assert keys == _STORAGE_KEYS
     # Capacities and Nodes keep no storage plot.

@@ -387,6 +387,9 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     # The stored level of the blended-weight storage nodes rebuilt on the timeline steps of their base periods
     # (state units; engine writer write_v_state_rp_level); empty frame without representative periods.
     v.state_rp_level = _read("v_state_rp_level", ("node",))
+    # What an upper solve's plan set for the storages at the horizon ends and period ends of each sub-solve, and
+    # how it was met (MWh; engine writer write_v_storage_plan); empty frame without a plan.
+    v.storage_plan = _read("v_storage_plan", ("node", "parameter"), zero_fill=False)
     v.online_linear = _read("v_online_linear", ("process",))
     v.startup_linear = _read("v_startup_linear", ("process",))
     v.shutdown_linear = _read("v_shutdown_linear", ("process",))

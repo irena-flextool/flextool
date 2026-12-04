@@ -139,6 +139,19 @@ def storage_state_rp(par, s, v, r, debug):
     return [(to_storage_unit(level, s), 'storage_state_rp_dt_e')]
 
 
+def storage_plan(par, s, v, r, debug):
+    """What an upper solve's plan set for each storage at the horizon ends and period ends of the solves it contains,
+    and how they met it (MWh): ``target`` (fix_quantity from the level plan of a solve with representative periods,
+    or follow_quantity), ``floor`` (follow_quantity), ``level``, ``shortfall`` (follow_quantity) and ``clipped``
+    (the plan above the capacity of the solve).  Rows at those steps only.  Nothing without a plan."""
+    plan = getattr(v, "storage_plan", None)
+    if plan is None or plan.empty or plan.columns.nlevels < 2:
+        return []
+    plan = plan.copy()
+    plan.columns = by_storage(plan.columns, s)
+    return [(to_storage_unit(plan, s), 'storage_plan_dt_ep')]
+
+
 def storage_usage(par, s, v, r, debug):
     """Net use of each storage with storage_nested_method fix_usage in each realised step (MWh: the flows out
     of its node minus the flows into it, times the step duration), the quantity an upper-level fix_usage caps."""

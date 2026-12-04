@@ -341,7 +341,18 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
   periods of the timeline the representative blocks stand for): the base period's level plus the weighted deviation
   of its blocks from their ends, the level FlexTool keeps between empty and full. `storage_state__dt` holds each
   representative block's own level, from a start the solve chooses for the block (within the capacity), not the
-  level of the base periods the block stands for.
+  level of the base periods the block stands for. It covers the realised periods and the periods of
+  `plans_to_lower_solve_periods`: the level plan the solves it contains follow, also in an investment solve that
+  realises no dispatch.
+- `storage_plan__dt.csv` (table `storage_plan_dt_ep`, not in the results database) — [MWh] what the plan of an upper
+  solve set for each storage at the horizon ends and period ends of the solves it contains, one row per such step
+  (most of them look-ahead steps of a roll, so not realised): `target` (the planned level that *fix_quantity* from a
+  solve with representative periods fixes, or that *follow_quantity* reaches or pays a shortfall for), `floor` (the
+  hard floor of *follow_quantity* at the end of the model and at period ends), `level` (the level reached),
+  `shortfall` (below the target, *follow_quantity*) and `clipped` (the part of the plan above the solve's storage
+  capacity, warning W-0645). The cost of a shortfall is in the solve's objective (`storage_nested_shortfall_penalty`,
+  or half the node's `penalty_up`); a shortfall at a look-ahead step is not in the realised cost tables. The run log
+  names each sub-solve that ends a horizon below the plan, with the MWh.
 - `storage_usage__dt.csv` (table `storage_usage_dt_e`, not in the results database) — [MWh] net use of each storage with `storage_nested_method` *fix_usage* in each realised step: the flows out of its node minus the flows into it, times the step duration (the quantity an upper-level *fix_usage* caps)
 
 ## Unit online and startup

@@ -1297,6 +1297,23 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0649",
+        message="long-duration storage without a plan below '{solve}'",
+        title="Long-duration storage without a level plan",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages hold at least 168 hours of their largest charge or discharge capacity (existing "
+            "capacity) and run in a rolling solve below a solve with representative periods, with "
+            "`storage_nested_method` *fix_nothing*. Each roll sees only its own horizon, so the storage cannot run "
+            "down or fill up over the year as the representative-period solve planned. The debug log gives the "
+            "hours per storage.\n\n"
+            "**How to fix:** give the storage `storage_nested_method` *follow_quantity* (or *fix_quantity*) and a "
+            "`*_blended_weights` `storage_binding_method`, and give the representative-period solve "
+            "`plans_to_lower_solve_periods`."
+        ),
+    ),
+    WarningSpec(
         code="W-0648",
         message="storage end below the upper solve's plan in '{solve}'",
         title="Nested solve: fix_end below the plan of follow_quantity",
