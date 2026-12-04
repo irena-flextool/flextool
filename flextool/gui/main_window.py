@@ -4375,8 +4375,13 @@ class MainWindow(tk.Tk):
 
                 # The workbook is rewritten in place: a migration that crosses the version keeping a copy keeps
                 # the workbook as it was (FlexTool 4.7 can still read it).
-                from flextool.update_flextool.migration_backup import KEPT_COPY_VERSION, kept_workbook_path
-                if info.version is not None and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION:
+                from flextool.update_flextool.migration_backup import (
+                    KEPT_COPY_VERSION,
+                    keeps_copy,
+                    kept_workbook_path,
+                )
+                if (info.version is not None and keeps_copy(xlsx_path)
+                        and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION):
                     kept = kept_workbook_path(xlsx_path, info.version)
                     _shutil.copy2(xlsx_path, kept)
                     mgr.append_stdout(job.job_id, f"\nThe workbook before the update is kept as {kept.name}.")

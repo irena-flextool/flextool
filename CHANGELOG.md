@@ -255,6 +255,13 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 ### Fixes
 
+- **A database upgrade no longer leaves `<database>.migrate.lock` files beside the database.** The lock that keeps
+  two upgrades of one database apart is removed when the upgrade ends (also when it fails or is cancelled). A lock
+  file left by FlexTool 4.7 and older goes at the next upgrade of its database, and the FlexTool window removes the
+  ones no FlexTool is using when it lists a project's input sources.
+- **The copy of a workbook kept by an upgrade (`<stem>.v84.bak.xlsx`) is not listed as an input source.**
+- **A FlexTool test version keeps no `.v84.bak` of its test copies** (`<name>.v85test.sqlite.v84.bak`): the original
+  file is the copy of the database before the upgrade.
 - **The results of a run of one time step with a storage are written.** Writing them stopped with
   `'numpy.float64' object has no attribute 'reindex'` in the storage state change (also in 4.7).
 - **The description of unit `availability` in the database describes the 4.7.3 behaviour.** It said the online

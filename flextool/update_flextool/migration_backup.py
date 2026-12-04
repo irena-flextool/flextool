@@ -7,7 +7,8 @@ copy back over the file in one atomic rename.  :func:`~flextool.update_flextool.
 (:mod:`flextool.gui.db_version_check`) both use it.
 
 A migration that crosses :data:`KEPT_COPY_VERSION` (the storage class of 4.8.0: a user may go back to 4.7.x) keeps that
-copy on success as ``<db>.v<old version>.bak`` (:func:`keep_or_remove_backup`), never over an existing one.
+copy on success as ``<db>.v<old version>.bak`` (:func:`keep_or_remove_backup`), never over an existing one.  A test
+copy of a FlexTool test build (``project_paths.is_test_copy``) keeps no copy: its original is the copy.
 
 Whenever the copy cannot be put back (a failure or an interruption during the restore), it is kept and its path is
 printed with how to recover the original by hand.  A copy left from such a migration is never overwritten: a new
@@ -155,6 +156,14 @@ def remove_backup(backup: Path) -> None:
         logger.debug("Could not remove migration backup %s", backup, exc_info=True)
 
 
+def keeps_copy(path: Path) -> bool:
+    """Whether a migration of *path* across :data:`KEPT_COPY_VERSION` keeps a copy of it: not of a test copy of a
+    FlexTool test build, whose original is that copy."""
+    from flextool import project_paths
+
+    return not project_paths.is_test_copy(path)
+
+
 def kept_copy_path(db_path: Path, version: int) -> Path:
     """The first free name of ``<db>.v<version>.bak``, ``<db>.v<version>.2.bak``, ``.3`` ...: the kept copy of
     *db_path* at data version *version*; an existing copy is never overwritten."""
@@ -181,9 +190,9 @@ def kept_workbook_path(xlsx_path: Path, version: int) -> Path:
 def keep_or_remove_backup(db_path: Path, backup: Path, version_before: int | None,
                           version_after: int | None) -> Path | None:
     """After a completed migration of *db_path* from *version_before* to *version_after*: when it crossed
-    :data:`KEPT_COPY_VERSION`, rename the pre-migration copy *backup* to :func:`kept_copy_path` (said on the console)
-    and return that path; otherwise delete the copy and return ``None``."""
-    if (version_before is not None and version_after is not None
+    :data:`KEPT_COPY_VERSION` and :func:`keeps_copy`, rename the pre-migration copy *backup* to :func:`kept_copy_path`
+    (said on the console) and return that path; otherwise delete the copy and return ``None``."""
+    if (version_before is not None and version_after is not None and keeps_copy(db_path)
             and version_before < KEPT_COPY_VERSION <= version_after and backup.exists()):
         kept = kept_copy_path(db_path, version_before)
         try:
