@@ -525,7 +525,7 @@ COLUMN_HELP: dict[str, str] = {
 
 def _readme_rows(columns: list[str], usage: DatabaseUsage | None, input_db: str | None,
                  scenario: str | None) -> list[tuple[str, str]]:
-    from flextool.engine._behaviour_changes import _installed_version
+    from flextool.update_flextool.install_info import flextool_version_label
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
     rows: list[tuple[str, str]] = [
@@ -539,7 +539,7 @@ def _readme_rows(columns: list[str], usage: DatabaseUsage | None, input_db: str 
                           "stay visible when you scroll right). Fill in the Source, How to replace and Notes "
                           "columns for the parameters your model uses, and keep the file with the model."),
         ("Web version", WEB_PAGE_URL),
-        ("FlexTool version", _installed_version()),
+        ("FlexTool version", flextool_version_label()),
         ("Database version", str(FLEXTOOL_DB_VERSION)),
         ("Made with", "python -m flextool.docs_build --xlsx FILE [--input-db DATABASE [--scenario NAME]]"),
     ]

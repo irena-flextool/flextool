@@ -58,7 +58,7 @@ def _engine_identity() -> dict[str, object]:
     root = git_checkout_root()
     return {
         "dump_format": DUMP_FORMAT,
-        "flextool": flextool_version(),
+        "flextool": flextool_version() or "unknown",
         "schema_version": FLEXTOOL_DB_VERSION,
         "git": current_commit(root) if root is not None else None,
     }

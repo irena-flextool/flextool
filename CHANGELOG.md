@@ -224,6 +224,8 @@ reference page has a section "What changed for my storages in 4.8.0".
 
 ### Improvements
 
+- The version FlexTool shows (update dialog, messages, run notes, the assistant) is that of the code that runs, also
+  in a git checkout not reinstalled since, and a test build adds its tag, e.g. "4.8.0.dev0 (test build v85test)".
 - **Storage warnings and descriptions.** Warning W-0318 names a storage that has values in the scenario and whose
   node is active while the storage itself is not (it is left out of the model, as before). Note W-0319 names a
   storage whose `storage_state_reference_value` has no effect, and why: its `storage_solve_horizon_method` is not

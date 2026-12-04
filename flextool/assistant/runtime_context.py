@@ -57,15 +57,6 @@ def runtime_path(project_path: Path | str, *, config_root: Path | None = None, p
     return runtime_dir(config_root) / f"{key}.{os.getpid() if pid is None else pid}.json"
 
 
-def _flextool_version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return "unknown"
-
-
 def _file_pid(name: str) -> tuple[str, int] | None:
     """(project key, pid) of a runtime file name, ``None`` for any other name."""
     if not name.endswith(".json"):
@@ -97,7 +88,9 @@ class RuntimeContextWriter:
         self.heartbeat_s = heartbeat_s
         self._key = _files.project_key(self.project_path)
         self._redactor = Redactor(self.project_path)
-        self._version = _flextool_version()
+        from flextool.update_flextool.install_info import flextool_version_label
+
+        self._version = flextool_version_label()
         self._guard = threading.Lock()
         self._wake = threading.Event()
         self._stopping = threading.Event()

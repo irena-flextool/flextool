@@ -137,10 +137,15 @@ def db_path_from_url(db_url: str | None) -> Path | None:
 
 
 def _versions() -> dict[str, str | None]:
+    """``versions`` of a run record: the plain FlexTool version (compared), the test-build tag (``None`` outside a
+    test build; shown with the version, :func:`writer_version_label`) and the solver stack's versions."""
     from importlib.metadata import PackageNotFoundError, version
 
-    out: dict[str, str | None] = {}
-    for key, dist in (("flextool", "flextool"), ("polar_high", "polar-high"), ("highspy", "highspy")):
+    from flextool import project_paths
+    from flextool.update_flextool.install_info import flextool_version
+
+    out: dict[str, str | None] = {"flextool": flextool_version(), "test_build": project_paths.TEST_BUILD_TAG or None}
+    for key, dist in (("polar_high", "polar-high"), ("highspy", "highspy")):
         try:
             out[key] = version(dist)
         except PackageNotFoundError:

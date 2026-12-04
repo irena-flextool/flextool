@@ -434,18 +434,16 @@ def default_package_name(project: str, today: datetime | None = None) -> str:
 def _versions() -> dict[str, str | None]:
     from importlib.metadata import PackageNotFoundError, version
 
-    out: dict[str, str | None] = {}
-    for key, dist in (("flextool", "flextool"), ("polar_high", "polar-high"), ("highspy", "highspy"),
-                      ("polars", "polars"), ("spinedb_api", "spinedb_api")):
+    from flextool.update_flextool.install_info import flextool_version
+
+    out: dict[str, str | None] = {"flextool": flextool_version()}
+    for key, dist in (("polar_high", "polar-high"), ("highspy", "highspy"), ("polars", "polars"),
+                      ("spinedb_api", "spinedb_api")):
         try:
             out[key] = version(dist)
         except PackageNotFoundError:
             out[key] = None
     return out
-
-
-def installed_flextool_version() -> str | None:
-    return _versions()["flextool"]
 
 
 def _version_key(text: str) -> tuple:
@@ -1254,7 +1252,7 @@ def version_messages(manifest: Manifest) -> tuple[list[str], list[str]]:
             frozen = " It is frozen: FlexTool asks before migrating it." if path in manifest.frozen else ""
             warnings.append(f"{path} is at data version {version}; it is migrated to version {target} when the "
                             f"project is opened.{frozen}")
-    ours = installed_flextool_version()
+    ours = _versions()["flextool"]
     if is_newer_version(manifest.flextool, ours):
         warnings.append(f"The package was made with FlexTool {manifest.flextool}, newer than this FlexTool "
                         f"({ours}): results and inputs may use features this version lacks.")

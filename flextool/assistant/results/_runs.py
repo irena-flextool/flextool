@@ -89,15 +89,6 @@ def _iso(stamp: float) -> str:
     return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
 
 
-def _flextool_version() -> str | None:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return None
-
-
 # ---------------------------------------------------------------------------------------------------------
 # Input sources
 
@@ -376,7 +367,9 @@ def _run(ctx: AssistantContext, folder: Path, settings, sources: list[project.So
 def runs(ctx: AssistantContext) -> list[Run]:
     settings = project.settings(ctx)
     sources = project.sources(ctx)
-    installed = _flextool_version()
+    from flextool.update_flextool.install_info import flextool_version
+
+    installed = flextool_version()
     return [_run(ctx, folder, settings, sources, installed) for folder in run_folders(ctx)]
 
 
@@ -493,8 +486,10 @@ def run_notes(found: Run) -> list[str]:
     if found.entry.get("results_warning"):
         notes.append(found.entry["results_warning"])
     elif found.entry["other_flextool_version"]:
-        notes.append(f"This run was made with FlexTool {found.entry['flextool_version']}; this is FlexTool "
-                     f"{_flextool_version()}.")
+        from flextool.update_flextool.install_info import flextool_version_label
+
+        notes.append(f"This run was made with FlexTool {run_record.writer_version_label(found.status)}; this is FlexTool "
+                     f"{flextool_version_label()}.")
     return notes
 
 

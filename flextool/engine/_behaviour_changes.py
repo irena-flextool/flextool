@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from importlib import metadata
 from typing import Iterable, Mapping
 
 MARKER_PREFIX = "flextool_behaviour_change:"
@@ -227,17 +226,12 @@ def undecided_names(markers: Mapping[str, str], change_id: str) -> tuple[str, ..
     return tuple(dict.fromkeys(str(n) for n in names if isinstance(n, str)))
 
 
-def _installed_version() -> str:
-    try:
-        return metadata.version("flextool")
-    except metadata.PackageNotFoundError:
-        return "unknown"
-
-
 def version_phrase(change: BehaviourChange) -> str:
     """``FlexTool 4.2.0 (published 1.12.2026)``, or the not-yet-published form for an unreleased change."""
     if change.since is None:
-        return f"the FlexTool release after {_installed_version()} (not yet published)"
+        from flextool.update_flextool.install_info import flextool_version
+
+        return f"the FlexTool release after {flextool_version() or 'unknown'} (not yet published)"
     if change.published is None:
         return f"FlexTool {change.since}"
     return f"FlexTool {change.since} (published {change.published})"

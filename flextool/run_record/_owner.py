@@ -23,7 +23,6 @@ imported only inside the package; the supervisor passes its own loader (:func:`s
 from __future__ import annotations
 
 import collections
-import functools
 import json
 import logging
 import os
@@ -1240,15 +1239,23 @@ def _results_format(outputs: Mapping[str, Any]) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 1
 
 
-@functools.lru_cache(maxsize=1)
-def _installed_version() -> str:
-    """This FlexTool's version (``"unknown"`` when it cannot be read); read once."""
-    from importlib.metadata import PackageNotFoundError, version
+def writer_version_label(status: Mapping[str, Any] | None) -> str | None:
+    """The version of the FlexTool that wrote the record *status* as people read it (its ``versions.flextool``, with
+    ``versions.test_build`` when a test build wrote it); ``None`` when the record names no version."""
+    from flextool.update_flextool.install_info import version_label
 
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return "unknown"
+    versions = (status or {}).get("versions") or {}
+    writer = versions.get("flextool") if isinstance(versions, Mapping) else None
+    if not isinstance(writer, str) or not writer:
+        return None
+    test_build = versions.get("test_build")
+    return version_label(writer, test_build if isinstance(test_build, str) else None)
+
+
+def _installed_label() -> str:
+    from flextool.update_flextool.install_info import flextool_version_label
+
+    return flextool_version_label()
 
 
 def _earlier_version_reason(status: Mapping[str, Any]) -> str | None:
@@ -1261,11 +1268,9 @@ def _earlier_version_reason(status: Mapping[str, Any]) -> str | None:
     found = _results_format(outputs)
     if found >= RESULTS_FORMAT:
         return None
-    writer = (status.get("versions") or {}).get("flextool")
-    if not isinstance(writer, str) or not writer:
-        writer = f"before {RESULTS_FORMAT_RELEASES[found + 1]}"
+    writer = writer_version_label(status) or f"before {RESULTS_FORMAT_RELEASES[found + 1]}"
     return (f"FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool {writer}, this is "
-            f"FlexTool {_installed_version()}; re-run the scenario")
+            f"FlexTool {_installed_label()}; re-run the scenario")
 
 
 def results_usable(status: Mapping[str, Any] | None) -> bool:
@@ -1299,11 +1304,10 @@ def later_version_warning(status: Mapping[str, Any] | None) -> str | None:
     found = _results_format(outputs)
     if found <= RESULTS_FORMAT:
         return None
-    writer = (status.get("versions") or {}).get("flextool")
-    written_by = (f"FlexTool {writer}, results format {found}" if isinstance(writer, str) and writer
-                  else f"results format {found}")
+    writer = writer_version_label(status)
+    written_by = f"FlexTool {writer}, results format {found}" if writer else f"results format {found}"
     return (f"These results were written by a later FlexTool ({written_by}; this is FlexTool "
-            f"{_installed_version()}, results format {RESULTS_FORMAT}): FlexTool shows them as far as it can, and "
+            f"{_installed_label()}, results format {RESULTS_FORMAT}): FlexTool shows them as far as it can, and "
             "some plots or tables may be missing or wrong; update FlexTool to see them fully")
 
 

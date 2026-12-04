@@ -104,18 +104,11 @@ def source_hash(markdown_root: Path, package_dir: Path = PACKAGE_DIR) -> str:
     return digest.hexdigest()
 
 
-def flextool_version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return "unknown"
-
-
 def cache_key(markdown_root: Path, package_dir: Path = PACKAGE_DIR, version: str | None = None) -> str:
     """``<FlexTool version>-<first 12 characters of the source hash>``."""
-    v = re.sub(r"[^\w.+-]", "_", version if version is not None else flextool_version())
+    from flextool.update_flextool.install_info import flextool_version
+
+    v = re.sub(r"[^\w.+-]", "_", version if version is not None else flextool_version() or "unknown")
     return f"{v}-{source_hash(markdown_root, package_dir)[:12]}"
 
 
@@ -273,7 +266,9 @@ def prune_cache(cache: Path, keep_folder: Path, keep: int = KEEP) -> None:
 
 def open_store(root: Path, cache: Path, package_dir: Path = PACKAGE_DIR) -> DocsStore:
     """The store for ``root``: from the cache folder of its key, else generated into it first."""
-    version = flextool_version()
+    from flextool.update_flextool.install_info import flextool_version
+
+    version = flextool_version() or "unknown"
     key = cache_key(root, package_dir, version)
     folder = cache / key
     if (folder / docs_index.MANIFEST_FILE).is_file():

@@ -440,6 +440,6 @@ def project_sources(main: Any, project_dir: Path, project_name: str) -> list[Mes
         upgraded_source(database_keys),
         solver_defaults_source(project_dir, project_name),
         update_source(enabled=lambda: update_check_enabled(getattr(main, "global_settings", None)),
-                      is_git=lambda: git, installed=install_info.flextool_version,
+                      is_git=lambda: git, installed=install_info.flextool_version_label,
                       is_newer=install_info.is_newer_than_installed),
     ]

@@ -669,6 +669,17 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `canonical_databases.py` | Materialise / migrate canonical example DBs from JSON. |
 | `generate_canonical.py` | Project authoritative fixtures into derived canonical DBs. |
 | `extend_tests_fixture.py` | Agent-friendly YAML-delta workflow for append-only fixture additions. |
+| `install_info.py` | How FlexTool is installed (editable git checkout or wheel), its self-upgrade commands, and FlexTool's own version (below). |
+
+**FlexTool's own version** is read only by `install_info.flextool_version()` (a static guard in
+`tests/test_invariant_guards.py` refuses `version("flextool")` elsewhere): in an editable git checkout it reads
+`[project] version` from the checkout's `pyproject.toml`, because the package metadata is frozen at the last
+`pip install -e .`; otherwise (a wheel, or a checkout without a readable version) the package metadata; `None` when
+neither can be read.  Compare and store this plain version (update checks, the docs cache key, project packages,
+dump stamps, `serverInfo.version`, a run record's `versions.flextool`).  Show people
+`flextool_version_label()`, which adds `" (test build <tag>)"` while `project_paths.TEST_BUILD_TAG` is set; a run
+record keeps the tag in `versions.test_build` and `run_record.writer_version_label(status)` labels the writer the same
+way.  Between releases `main` carries the next version with `.dev0` (`4.8.0.dev0`); the release sets the real number.
 
 CI-enforced verify chain (`tests.yml::template-check`):
 

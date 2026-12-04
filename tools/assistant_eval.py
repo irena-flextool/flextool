@@ -60,6 +60,7 @@ for _path in (ROOT, TOOLS):
 import assistant_eval_scoring as scoring  # noqa: E402  (after the repository root is on the path)
 
 from flextool.assistant._files import iso, utc_now  # noqa: E402  (the store's own; tests patch utc_now here)
+from flextool.update_flextool.install_info import flextool_version  # noqa: E402
 
 RECORD_FORMAT = 1
 RUN_FILE = "run.json"
@@ -169,15 +170,6 @@ def git_state() -> dict[str, Any]:
     except (OSError, subprocess.CalledProcessError):
         return {"commit": None, "dirty": None}
     return {"commit": commit, "dirty": dirty}
-
-
-def flextool_version() -> str | None:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return None
 
 
 def internal_levels(text: str) -> list[str]:

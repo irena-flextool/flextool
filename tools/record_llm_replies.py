@@ -26,7 +26,6 @@ Exit codes: 0 written · 1 not written (the reason is printed) · 2 usage.
 from __future__ import annotations
 
 import argparse
-import importlib.metadata
 import json
 import sys
 import tempfile
@@ -45,6 +44,7 @@ from flextool.assistant import endpoint, keys, net, probes, prompt  # noqa: E402
 from flextool.assistant.llm_adapter import Connection, make_backend  # noqa: E402
 from flextool.assistant.providers import PRESETS, tier_from_model  # noqa: E402
 from flextool.assistant.settings import DEFAULT_KNOBS  # noqa: E402
+from flextool.update_flextool.install_info import flextool_version  # noqa: E402
 from tests.assistant.llm import recordings  # noqa: E402
 
 #: The two questions: one about input data, one about a result (P1 §15a).
@@ -263,7 +263,7 @@ def record(preset_id: str, model: str, *, base_url: str | None, tier: str | None
         "max_continuations": caps.max_continuations,
         "knobs": dict(conn.knobs),
         "recorded": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
-        "flextool_version": importlib.metadata.version("flextool"),
+        "flextool_version": flextool_version(),
         "facts": {"context_window": facts.context_window, "loaded_context": facts.loaded_context,
                   "tools": facts.tools, "remote_host": facts.remote_host},
         "questions": questions,

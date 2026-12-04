@@ -42,7 +42,7 @@ def _raw_stamp(folder: Path) -> dict:
 def _assert_engine_identity(stamp: dict) -> None:
     assert stamp["dump_format"] == DUMP_FORMAT
     assert isinstance(stamp["dump_format"], int)
-    assert stamp["flextool"] == flextool_version()
+    assert stamp["flextool"] == (flextool_version() or "unknown")
     assert stamp["schema_version"] == FLEXTOOL_DB_VERSION
     assert isinstance(stamp["schema_version"], int)
     # A git worktree (``.git`` is a file) or a wheel install has no checkout root: git is null there.

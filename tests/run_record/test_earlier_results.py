@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from flextool.update_flextool.install_info import flextool_version_label
 from flextool.run_options import RunOptions
 from flextool.run_record import (
     RESULTS_FORMAT,
@@ -34,12 +35,6 @@ def _record(version: str | None = "4.7.2", results_format: int | None = None) ->
     return status
 
 
-def _installed() -> str:
-    from importlib.metadata import version
-
-    return version("flextool")
-
-
 def test_the_current_results_format_is_2() -> None:
     assert RESULTS_FORMAT == 2
 
@@ -48,13 +43,13 @@ def test_a_record_without_a_results_format_is_from_an_earlier_flextool() -> None
     status = _record("4.7.2")
     assert results_usable(status) is False
     assert unusable_code(status) == "earlier_version"
-    assert unusable_reason(status) == (f"{REFUSAL}: written by FlexTool 4.7.2, this is FlexTool {_installed()}; "
+    assert unusable_reason(status) == (f"{REFUSAL}: written by FlexTool 4.7.2, this is FlexTool {flextool_version_label()}; "
                                        "re-run the scenario")
 
 
 def test_a_record_naming_no_version_gives_the_range_of_its_format() -> None:
     assert unusable_reason(_record(None)) == (f"{REFUSAL}: written by FlexTool before 4.8.0, this is FlexTool "
-                                              f"{_installed()}; re-run the scenario")
+                                              f"{flextool_version_label()}; re-run the scenario")
 
 
 def test_the_current_format_is_usable_whatever_patch_wrote_it() -> None:

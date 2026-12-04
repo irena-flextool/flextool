@@ -316,12 +316,9 @@ def machine_lines() -> list[str]:
         memory = "RAM unknown"
     logical = os.cpu_count()
     cores = f"{physical} cores, {logical} threads" if physical else f"{logical} threads"
-    try:
-        from importlib import metadata
+    from flextool.update_flextool.install_info import flextool_version_label
 
-        version = metadata.version("flextool")
-    except Exception:
-        version = "unknown"
+    version = flextool_version_label()
     return [
         f"Machine: {cpu}, {cores}, {memory}",
         f"System:  {platform.system()} {platform.release()}, Python {platform.python_version()}, "

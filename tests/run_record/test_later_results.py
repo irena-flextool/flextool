@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from flextool.update_flextool.install_info import flextool_version_label
 from flextool.run_record import (
     check_results_format,
     later_version_warning,
@@ -14,12 +15,6 @@ from flextool.run_record import (
     unusable_code,
     write_status_atomic,
 )
-
-
-def _installed() -> str:
-    from importlib.metadata import version
-
-    return version("flextool")
 
 
 def _record(version: str | None = "4.9.0", results_format: int = 3, state: str = "succeeded") -> dict:
@@ -31,7 +26,7 @@ def _record(version: str | None = "4.9.0", results_format: int = 3, state: str =
 
 
 def _warning(writer: str) -> str:
-    return (f"These results were written by a later FlexTool ({writer}; this is FlexTool {_installed()}, results "
+    return (f"These results were written by a later FlexTool ({writer}; this is FlexTool {flextool_version_label()}, results "
             "format 2): FlexTool shows them as far as it can, and some plots or tables may be missing or wrong; "
             "update FlexTool to see them fully")
 

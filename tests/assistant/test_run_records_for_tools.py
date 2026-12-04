@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from flextool.update_flextool.install_info import flextool_version, flextool_version_label
 from flextool import run_record
 from flextool.assistant.context import make_context
 from flextool.assistant.errors import ToolError, message
@@ -42,12 +43,6 @@ def _listed(ctx, **args) -> dict[str, dict]:
     return {r["folder"]: {**common, **r} for r in out["runs"]}
 
 
-def _installed() -> str:
-    from importlib.metadata import version
-
-    return version("flextool")
-
-
 def test_list_runs_reports_each_run_from_its_record(ctx) -> None:
     out = _call(ctx, "list_runs")
     runs = _listed(ctx)
@@ -58,7 +53,7 @@ def test_list_runs_reports_each_run_from_its_record(ctx) -> None:
     assert (coal["state"], coal["verdict"], coal["results_usable"], coal.get("unusable_code")) == (
         "succeeded", "optimal", True, None)
     assert (coal["source_number"], coal["source_name"], coal.get("db_scenario")) == (1, "tests.sqlite", None)
-    assert coal["flextool_version"] == _installed() and coal["other_flextool_version"] is False
+    assert coal["flextool_version"] == flextool_version() and coal["other_flextool_version"] is False
     assert coal["stale_vs_input"] is False
     chp = runs["coal_chp_1"]
     # coal_chp_1: its second run was rejected as infeasible; the error is that solve's message, with the project
@@ -1076,7 +1071,7 @@ def test_a_run_of_an_earlier_flextool_is_refused(tmp_path: Path, tests_db: Path)
     assert _resolve_message(ctx, "old_1") == message(
         "run_earlier_version", run="old_1",
         reason=("FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool 4.7.2, this "
-                f"is FlexTool {_installed()}; re-run the scenario"))
+                f"is FlexTool {flextool_version_label()}; re-run the scenario"))
 
 
 def test_a_run_of_a_later_flextool_is_read_with_a_warning(tmp_path: Path, tests_db: Path) -> None:
@@ -1090,7 +1085,7 @@ def test_a_run_of_a_later_flextool_is_read_with_a_warning(tmp_path: Path, tests_
     ctx = make_context(project)
     entry = _listed(ctx)["new_1"]
     warning = (f"These results were written by a later FlexTool (FlexTool 4.9.0, results format 3; this is "
-               f"FlexTool {_installed()}, results format 2): FlexTool shows them as far as it can, and some plots "
+               f"FlexTool {flextool_version_label()}, results format 2): FlexTool shows them as far as it can, and some plots "
                "or tables may be missing or wrong; update FlexTool to see them fully")
     assert (entry["results_usable"], entry["results_warning"]) == (True, warning)
     assert _runs.resolve_run(ctx, "new_1").run_notes == [warning]

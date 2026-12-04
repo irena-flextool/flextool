@@ -22,6 +22,9 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
   3.13+ reports the finalised connection as an unclosed-database ``ResourceWarning`` in whichever test the collection
   happens to run (pytest turns it into that test's failure).  Open with ``open_database_mapping``, which also
   disposes the engine.
+* FlexTool's own version read with ``importlib.metadata.version("flextool")``: in an editable install the metadata is
+  frozen at the last ``pip install -e .``.  ``flextool.update_flextool.install_info.flextool_version`` reads the
+  checkout's ``pyproject.toml`` there, and ``flextool_version_label`` adds the test-build tag for people to read.
 """
 from __future__ import annotations
 
@@ -252,3 +255,27 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "open until garbage collection (a Windows file lock, and an unclosed-database ResourceWarning that fails a "
         "later test on Python 3.13+).  Use flextool.update_flextool.db_handle.open_database_mapping, which closes "
         "the engine too.")
+
+
+#: The one module that reads FlexTool's version from the package metadata.
+_VERSION_HELPER = "flextool/update_flextool/install_info.py"
+
+
+def test_flextool_version_is_read_only_through_the_helper():
+    hits = []
+    for path in _tracked_python("flextool", "tests", "tools"):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel == _VERSION_HELPER:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            first = node.args[0]
+            if name == "version" and isinstance(first, ast.Constant) and first.value == "flextool":
+                hits.append(f"{rel}:{node.lineno}")
+    assert not hits, (
+        f'version("flextool") at {hits}.  In an editable install the package metadata is frozen at the last '
+        "`pip install -e .`, so it reports an old version.  Use flextool.update_flextool.install_info.flextool_version "
+        "(compared, stored) or flextool_version_label (shown to people: adds the test-build tag).")

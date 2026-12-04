@@ -13,6 +13,7 @@ import pytest
 from flextool.assistant import docs_store
 from flextool.docs_build import index as docs_index
 from flextool.docs_build import scope
+from flextool.update_flextool import install_info
 
 REPO = Path(__file__).resolve().parents[2]
 DOCS = REPO / "docs"
@@ -120,7 +121,7 @@ def test_first_use_builds_the_cache_and_later_loads_read_it(user_cache_in_tmp: P
     assert docs_store.load() is first
     folder = user_cache_in_tmp / docs_store.CACHE_SUBDIR / first.key
     assert first.key == docs_store.cache_key(docs_store.markdown_root())
-    assert first.key.startswith(f"{docs_store.flextool_version()}-")
+    assert first.key.startswith(f"{install_info.flextool_version()}-")
     names = sorted(p.name for p in folder.iterdir())
     assert names == sorted([*scope.GENERATED_PAGES, docs_index.INDEX_FILE, docs_index.FORMULATIONS_FILE,
                             docs_index.CATALOGUE_FILE, docs_index.MANIFEST_FILE])
