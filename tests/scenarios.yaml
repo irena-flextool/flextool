@@ -1,17 +1,21 @@
 # Scenario tests for FlexTool.
 #
-# Each entry defines a scenario name and the CSV files to compare against
-# golden files in test/expected/<scenario>/.
+# Each entry defines a scenario name, its group and the CSV files to compare
+# against golden files in tests/expected/<scenario>/.  The group picks the test
+# module that runs it, tests/test_scenarios_<group>.py: basic (the sections
+# from Barebone to Special), multi_period (Multi-year / multi-period) or
+# combined (Comprehensive and the sections after it).
 #
 # CSV filenames come from the filenames: section of flextool/schemas/default_plots.yaml.
 #
 # To add a new scenario:
-#   1. Add an entry here
-#   2. Run: pytest test/ --regenerate <scenario>
-#   3. Inspect test/expected/<scenario>/ and commit
+#   1. Add an entry here (with its group)
+#   2. Run: pytest tests/test_scenarios_<group>.py --regenerate <scenario>
+#   3. Inspect tests/expected/<scenario>/ and commit
 
 # --- Barebone ---
 - scenario: base
+  group: basic
   smoke: true
   csvs:
     - node__d.csv
@@ -33,6 +37,7 @@
 # timeset_weights or the normalization math changes, costs__dt.csv
 # diverges from the golden.
 - scenario: base_weighted
+  group: basic
   csvs:
     - node__d.csv
     - costs__dt.csv
@@ -51,6 +56,7 @@
 # lifetime window ends at y2030, so v_invest is free in p2020/p2025 and
 # pinned to 0 in p2030/p2035 — visible in unit_capacity__d.csv.
 - scenario: multi_year_wind_no_investment
+  group: basic
   csvs:
     - unit_capacity__d.csv
     - costs__dt.csv
@@ -58,6 +64,7 @@
   time_budget_seconds: 10.0
 
 - scenario: scale_to_peak_flow
+  group: basic
   csvs:
     - node__d.csv
     - node__dt.csv
@@ -65,6 +72,7 @@
   time_budget_seconds: 10.0
 
 - scenario: capacity_margin
+  group: basic
   csvs:
     - slack__capacity_margin__d.csv
     - summary_solve.csv
@@ -77,6 +85,7 @@
   time_budget_seconds: 10.0
 
 - scenario: fullYear
+  group: basic
   csvs:
     - summary_solve.csv
   # Full-year (8760-hour) dispatch with no generators — pure slack.
@@ -86,12 +95,14 @@
   time_budget_seconds: 10.0
 
 - scenario: fullYear_roll
+  group: basic
   csvs:
     - summary_solve.csv
 
 # --- Basic thermal dispatch ---
 
 - scenario: coal
+  group: basic
   smoke: true
   csvs:
     - unit__outputNode__dt.csv
@@ -99,6 +110,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_chp
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
@@ -114,6 +126,7 @@
 # (the original bug) would cap heat at 0.2×capacity and change the
 # output.
 - scenario: coal_chp_extraction
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
@@ -121,6 +134,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_co2_limit
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
@@ -128,6 +142,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_co2_price
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
@@ -135,6 +150,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_min_load
+  group: basic
   smoke: true
   csvs:
     - unit__outputNode__dt.csv
@@ -152,6 +168,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_min_load_MIP_wind
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -159,6 +176,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_min_load_wind
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -166,6 +184,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_wind_min_uptime
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -173,6 +192,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_wind_min_uptime_MIP
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -180,12 +200,14 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_ramp_limit
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_ramp__outputNode__dt.csv
   time_budget_seconds: 10.0
 
 - scenario: coal_retire
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -193,6 +215,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_unit_size_MIP_wind
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -200,6 +223,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_wind_ev
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -207,6 +231,7 @@
   time_budget_seconds: 10.0
 
 - scenario: coal_wind_inertia
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - group_inertia__dt.csv
@@ -217,6 +242,7 @@
 # --- Wind / battery / storage ---
 
 - scenario: wind
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_outputNode_VRE_potential__dt.csv
@@ -226,6 +252,7 @@
   time_budget_seconds: 10.0
 
 - scenario: wind_weighted
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_curtailment__outputNode__d.csv
@@ -242,6 +269,7 @@
   time_budget_seconds: 10.0
 
 - scenario: wind_battery
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -249,6 +277,7 @@
   time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest
+  group: basic
   smoke: true
   csvs:
     - unit__outputNode__dt.csv
@@ -257,6 +286,7 @@
   time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest_lifetime_choice
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -264,6 +294,7 @@
   time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest_lifetime_renew
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -271,6 +302,7 @@
   time_budget_seconds: 10.0
 
 - scenario: wind_battery_invest_lifetime_renew_4solve
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -285,6 +317,7 @@
 # --- Network scenarios ---
 
 - scenario: network_coal_wind
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - node__dt.csv
@@ -293,6 +326,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_all_tech
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - node__dt.csv
@@ -310,6 +344,7 @@
   # battery.  Cost of the extra energy: ~12 EUR/a on a ~324 MEUR objective.
 
 - scenario: network_coal_wind_battery_co2_fullYear_availability
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -319,6 +354,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_battery_invest_cumulative
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -328,6 +364,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_capacity_margin
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - connection__dt.csv
@@ -336,6 +373,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_reserve
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - connection__dt.csv
@@ -344,6 +382,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_reserve_co2_capacity_margin
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - connection__dt.csv
@@ -354,6 +393,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_coal_wind_reserve_n_1
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - connection__dt.csv
@@ -362,6 +402,7 @@
   time_budget_seconds: 10.0
 
 - scenario: network_wind_coal_battery_fullYear_invest
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -373,6 +414,7 @@
 # --- Demand response ---
 
 - scenario: dr_decrease_demand
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - node__dt.csv
@@ -380,6 +422,7 @@
   time_budget_seconds: 10.0
 
 - scenario: dr_increase_demand
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - node__dt.csv
@@ -387,6 +430,7 @@
   time_budget_seconds: 10.0
 
 - scenario: dr_shift_demand
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - node__dt.csv
@@ -396,6 +440,7 @@
 # --- Multi-year / multi-period ---
 
 - scenario: multi_year
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -411,6 +456,7 @@
   time_budget_seconds: 10.0
 
 - scenario: multi_year_one_solve
+  group: multi_period
   smoke: true
   csvs:
     - unit__outputNode__dt.csv
@@ -424,6 +470,7 @@
   time_budget_seconds: 10.0
 
 - scenario: multi_year_one_solve_battery
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -441,6 +488,7 @@
   time_budget_seconds: 10.0
 
 - scenario: multi_year_one_solve_co2_limit
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -454,6 +502,7 @@
   time_budget_seconds: 10.0
 
 - scenario: multi_fullYear_battery
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -470,6 +519,7 @@
   time_budget_seconds: 10.0
 
 - scenario: multi_fullYear_battery_nested_24h_invest_one_solve
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -486,6 +536,7 @@
     - cost_storage_discounted__d.csv
 
 - scenario: multi_fullYear_battery_nested_multi_invest
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -502,6 +553,7 @@
     - cost_storage_discounted__d.csv
 
 - scenario: multi_fullYear_battery_nested_sample_invest_one_solve
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -518,6 +570,7 @@
     - cost_storage_discounted__d.csv
 
 - scenario: y2020_2029_1x10y
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -540,6 +593,7 @@
   time_budget_seconds: 10.0
 
 - scenario: y2020_2029_2x5y
+  group: multi_period
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -558,6 +612,7 @@
 # --- Full year / rolling ---
 
 - scenario: 5weeks_invest_fullYear_dispatch_coal_wind
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -568,6 +623,7 @@
 # --- Water / hydro ---
 
 - scenario: water_pump
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -575,6 +631,7 @@
   time_budget_seconds: 10.0
 
 - scenario: water_pump_delayed
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -584,12 +641,14 @@
 # --- Special ---
 
 - scenario: fusion
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
   time_budget_seconds: 10.0
 
 - scenario: aggregate_outputs_network_coal_wind_chp
+  group: basic
   csvs:
     - unit__outputNode__dt.csv
     - group_flows__dt.csv
@@ -602,6 +661,7 @@
 # --- Comprehensive / base ---
 
 - scenario: all
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - node__dt.csv
@@ -609,6 +669,7 @@
   time_budget_seconds: 10.0
 
 - scenario: test_a_lot
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -627,6 +688,7 @@
   time_budget_seconds: 10.0
 
 - scenario: test_a_lot_but_not_multi_year
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit_capacity__d.csv
@@ -641,6 +703,7 @@
 # jumping at block boundaries — a regression in the block constraints
 # would break that pattern.
 - scenario: 5weeks_battery_intraperiod_blocks
+  group: combined
   csvs:
     - storage_state__dt.csv
     - node__dt.csv
@@ -659,6 +722,7 @@
 # reverting to the old #active×v_invest expression or subtracting
 # v_divest from the pre-built sum) changes the capacity ladder and costs.
 - scenario: multi_year_wind_growth_cap
+  group: combined
   csvs:
     - unit_capacity__d.csv
     - costs__dt.csv
@@ -675,6 +739,7 @@
 # positive. This scenario adds a parallel ``west-east-aux`` connection
 # with VOM=0.1 to ``network_coal_wind`` and locks the dispatch CSVs.
 - scenario: hyphenated_entity_names
+  group: combined
   csvs:
     - connection__dt.csv
     - costs__dt.csv
@@ -708,6 +773,7 @@
 # objective). Before the write_years_represented fix, the factor came
 # out as 1.0 instead of 0.5.
 - scenario: years_represented_half
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
@@ -729,6 +795,7 @@
 # 0.5-year row was dropped (``int(max(1.0, 2.5))`` = 2) so the factor
 # came out as 2.0 instead of 2.5.
 - scenario: years_represented_2_5
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs__dt.csv
@@ -749,6 +816,7 @@
 # to source → sink only. The ``connection__dt.csv`` golden locks the
 # directionality (no negative flows on any connection).
 - scenario: unidirectional_connection
+  group: combined
   csvs:
     - connection__dt.csv
     - costs__dt.csv
@@ -769,6 +837,7 @@
 # t0002 = 0 and pay ~2,000,000 in loss-of-load + spill slack.
 #   all node balances exact, zero slack → objective = 0.
 - scenario: lossless_2way
+  group: combined
   csvs:
     - connection__dt.csv
     - costs__dt.csv
@@ -789,6 +858,7 @@
 # exercised by the scenario suite.
 #
 - scenario: 2_day_stochastic_dispatch
+  group: combined
   smoke: true
   db_fixture: stochastic
   csvs:
@@ -844,6 +914,7 @@
 # cost per hour x 8760 / 1e6.  The dispatch is unique per step by design
 # (steam_1..3 carry other_operational_cost 0, 1, 2 to break the tie).
 - scenario: must_run_none
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs_discounted.csv
@@ -853,6 +924,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_profile
+  group: combined
   csvs:
     - costs_discounted.csv
     - unit__outputNode__dt.csv
@@ -864,6 +936,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_constraint_one
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs_discounted.csv
@@ -874,6 +947,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_fleet_output_floor
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs_discounted.csv
@@ -884,6 +958,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_fleet_two_online
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -896,6 +971,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_flowgroup
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs_discounted.csv
@@ -906,6 +982,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_heat_demand
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - costs_discounted.csv
@@ -917,6 +994,7 @@
   time_budget_seconds: 10.0
 
 - scenario: must_run_min_load_only
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit_online__dt.csv
@@ -938,6 +1016,7 @@
 # sum over periods of 5 x annual cost.  Timing of coal within a period is
 # degenerate, so only period-level files are compared.
 - scenario: co2_without_measures
+  group: combined
   csvs:
     - group_CO2__d.csv
     - group_CO2_price_period__d.csv
@@ -949,6 +1028,7 @@
   time_budget_seconds: 10.0
 
 - scenario: co2_existing_measures
+  group: combined
   csvs:
     - group_CO2__d.csv
     - group_CO2_price_period__d.csv
@@ -961,6 +1041,7 @@
   time_budget_seconds: 10.0
 
 - scenario: co2_additional_measures
+  group: combined
   csvs:
     - group_CO2__d.csv
     - group_CO2_price_period__d.csv
@@ -981,6 +1062,7 @@
 # moving), so objective (M CUR) = cost per hour x 8760 / 1e6.  Dispatch is
 # unique per step.
 - scenario: desal_backpressure
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
@@ -993,6 +1075,7 @@
   time_budget_seconds: 10.0
 
 - scenario: desal_extraction
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
@@ -1006,6 +1089,7 @@
   time_budget_seconds: 10.0
 
 - scenario: desal_ro_invest
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - unit__inputNode__dt.csv
@@ -1023,6 +1107,7 @@
   time_budget_seconds: 10.0
 
 - scenario: desal_water_storage
+  group: combined
   csvs:
     - unit__outputNode__dt.csv
     - storage_state__dt.csv
@@ -1045,6 +1130,7 @@
 # unit__outputNode__d flows are annualised (x 182.5); the curtailment and
 # potential __d files are sums over the 48 h, not scaled to a year.
 - scenario: csp_without
+  group: combined
   csvs:
     - unit__outputNode__d.csv
     - costs_discounted.csv
@@ -1055,6 +1141,7 @@
   time_budget_seconds: 10.0
 
 - scenario: csp_existing
+  group: combined
   csvs:
     - unit__outputNode__d.csv
     - storage_capacity__d.csv
@@ -1071,6 +1158,7 @@
   time_budget_seconds: 10.0
 
 - scenario: csp_fixed_design
+  group: combined
   csvs:
     - unit__outputNode__d.csv
     - unit_capacity__d.csv
@@ -1088,6 +1176,7 @@
   time_budget_seconds: 10.0
 
 - scenario: csp_optimised_design
+  group: combined
   csvs:
     - unit__outputNode__d.csv
     - unit_capacity__d.csv
@@ -1104,6 +1193,7 @@
   time_budget_seconds: 10.0
 
 - scenario: csp_gas_backup
+  group: combined
   csvs:
     - unit__outputNode__d.csv
     - unit_curtailment__outputNode__d.csv

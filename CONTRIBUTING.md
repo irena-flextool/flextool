@@ -81,7 +81,7 @@ Logs from the sharded PR jobs can be combined (each covers its own modules).
 
 Run a specific test file:
 ```bash
-pytest tests/test_scenarios.py -v
+pytest tests/test_scenarios_basic.py -v
 ```
 
 Run a single scenario test:

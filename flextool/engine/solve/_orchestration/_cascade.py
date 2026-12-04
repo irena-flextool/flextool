@@ -2826,7 +2826,7 @@ def _drive_cascade(
             # future concern, explicitly out of scope per the user.
             #
             # ``keep_solutions=True`` opts out of per-iter slimming
-            # entirely — callers like ``tests/test_scenarios.py`` and
+            # entirely — callers like ``tests/_scenario_cases.py`` and
             # any other ``solve_steps``-style end-of-cascade walker
             # union per-step ``flex_data`` + ``solution`` after the
             # cascade returns and would crash on the nulled fields

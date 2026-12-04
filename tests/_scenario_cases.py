@@ -1,20 +1,21 @@
-"""Parametrized end-to-end scenario tests for FlexTool.
+"""The end-to-end scenario tests of ``tests/scenarios.yaml``, shared by the ``tests/test_scenarios_<group>.py`` modules.
 
-``test_scenario``, per scenario:
-  1. Uses the session-scoped SQLite DB (imported from test/fixtures/tests.json)
+Each scenarios.yaml entry names its ``group``; the module of that group runs it (:data:`GROUPS`), so no single
+module holds every solve (the CI shards and the xdist workers place whole modules).  Per scenario:
+
+``test_scenario``:
+  1. Uses the session-scoped SQLite DB of its ``db_fixture`` (imported from tests/fixtures/*.json)
   2. Runs the cascade for the given scenario in an isolated tmp workdir
   3. Calls write_outputs(write_methods=['csv'])
-  4. Compares selected CSVs against golden files in test/expected/<scenario>/
+  4. Compares selected CSVs against golden files in tests/expected/<scenario>/
 
-``test_obj_decomposition``, per scenario: the per-category objective
-breakdown (``costs_discounted.csv``) sums to the full-horizon total of
-``summary_solve.csv``.  It reads the outputs ``test_scenario`` wrote for
-the scenario (one solve per scenario and module; ``--dist loadfile`` keeps
-the module on one worker) and solves only when that run is missing (the
-test selected alone).
+``test_obj_decomposition``: the per-category objective breakdown (``costs_discounted.csv``) sums to the
+full-horizon total of ``summary_solve.csv``.  It reads the outputs ``test_scenario`` wrote for the scenario in the
+same module (one solve per scenario and module; ``--dist loadfile`` keeps the module on one worker) and solves only
+when that run is missing (the test selected alone).
 
-Scenario definitions live in test/scenarios.yaml — edit that file to add
-or modify scenarios. See test/README.md for the full workflow.
+Scenario definitions live in tests/scenarios.yaml — edit that file to add or modify scenarios. See tests/README.md
+for the full workflow.
 """
 from __future__ import annotations
 
@@ -45,8 +46,15 @@ from flextool.engine import run_chain_from_db  # noqa: E402  # imports after sys
 from flextool.process_outputs.write_outputs import write_outputs  # noqa: E402  # imports after sys.path manipulation above
 
 
-def _load_scenarios() -> list:
-    """Load scenarios from YAML, applying ``smoke`` marker where requested.
+#: The scenario groups of tests/scenarios.yaml, one test module each (``tests/test_scenarios_<group>.py``).
+GROUPS = ("basic", "multi_period", "combined")
+
+
+def _load_scenarios(group: str) -> list:
+    """Load the scenarios of *group* from YAML, applying ``smoke`` marker where requested.
+
+    Every entry names its ``group`` (one of :data:`GROUPS`); a missing or unknown group fails the collection, so
+    no scenario drops out of every module.
 
     Each entry may set ``smoke: true`` to be included in the per-commit
     smoke gate (``pytest -m smoke``). Returns a list of ``pytest.param``
@@ -70,8 +78,13 @@ def _load_scenarios() -> list:
     """
     with open(TEST_DIR / "scenarios.yaml", encoding="utf-8") as f:
         entries = yaml.safe_load(f)
+    unknown = [e["scenario"] for e in entries if e.get("group") not in GROUPS]
+    if unknown:
+        raise ValueError(f"tests/scenarios.yaml: give these scenarios a group of {GROUPS}: {unknown}")
     params = []
     for e in entries:
+        if e["group"] != group:
+            continue
         marks = []
         if e.get("smoke"):
             marks.append(pytest.mark.smoke)
@@ -290,22 +303,10 @@ def _strip_timestamps(text: str) -> str:
     return re.sub(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+\+\d{2}:\d{2}", "<TIMESTAMP>", text)
 
 
-SCENARIOS = _load_scenarios()
-
-
-# (scenario, db_fixture) -> work folder whose ``output_csv/<scenario>/`` test_scenario wrote this module run.
-_SOLVED: dict[tuple[str, str], Path] = {}
-
-
-@pytest.fixture(scope="module", autouse=True)
-def _forget_solved():
-    yield
-    _SOLVED.clear()
-
-
 def _solve_and_write(scenario: str, db_fixture: str, scenario_db_url: str, test_solver_config_dir: Path,
-                     workdir: Path) -> None:
-    """Run ``scenario`` and write its CSV outputs to ``workdir/output_csv/<scenario>/``; record the folder."""
+                     workdir: Path, solved: dict[tuple[str, str], Path]) -> None:
+    """Run ``scenario`` and write its CSV outputs to ``workdir/output_csv/<scenario>/``; record the folder in
+    *solved*."""
     # Run the model via the engine cascade (the legacy GMPL
     # ``FlexToolRunner.run_model`` path was removed in Δ.22 — see
     # ``flextool/engine/solve/_solver_base.py``).  ``run_chain_from_db``
@@ -370,196 +371,211 @@ def _solve_and_write(scenario: str, db_fixture: str, scenario_db_url: str, test_
         # ``group_flows__dt.csv`` / ``flowGroup__*.csv``.
         flex_data_provider=last_step.flex_data_provider,
     )
-    _SOLVED[(scenario, db_fixture)] = workdir
+    solved[(scenario, db_fixture)] = workdir
 
 
-@pytest.mark.parametrize(
-    "scenario,csvs,expected_objective,expected_objective_tolerance,expected_solver_objective,time_budget_seconds,"
-    "db_fixture",
-    SCENARIOS,
-)
-def test_scenario(
-    scenario: str,
-    csvs: list[str],
-    expected_objective: float | None,
-    expected_objective_tolerance: float,
-    expected_solver_objective: float | None,
-    time_budget_seconds: float | None,
-    db_fixture: str,
-    scenario_db_url: str,
-    test_solver_config_dir: Path,
-    workdir: Path,
-    request: pytest.FixtureRequest,
-) -> None:
-    regenerate = request.config.getoption("--regenerate")
+def scenario_tests(group: str) -> tuple:
+    """``(_forget_solved, test_scenario, test_obj_decomposition)`` over the scenarios of *group*; the test module of
+    the group binds them under these names.  ``_forget_solved`` (module scope, autouse) empties the module's record
+    of the runs ``test_scenario`` wrote (scenario, db_fixture) -> work folder, which ``test_obj_decomposition``
+    reads."""
+    scenarios = _load_scenarios(group)
+    solved: dict[tuple[str, str], Path] = {}
 
-    t_start = time.perf_counter()
-    _solve_and_write(scenario, db_fixture, scenario_db_url, test_solver_config_dir, workdir)
-    elapsed_seconds = time.perf_counter() - t_start
+    @pytest.fixture(scope="module", autouse=True)
+    def _forget_solved():
+        yield
+        solved.clear()
 
-    # Compare (or regenerate) each expected CSV
-    if regenerate == scenario:
-        for csv_name in csvs:
-            actual_path = workdir / "output_csv" / scenario / csv_name
-            assert actual_path.exists(), (
-                f"Expected output not found: {actual_path}\n"
-                f"Check that '{csv_name}' is a valid filename from flextool/schemas/default_plots.yaml"
-            )
-            expected_path = EXPECTED_DIR / scenario / csv_name
-            expected_path.parent.mkdir(parents=True, exist_ok=True)
-            if _is_freeform_csv(csv_name):
-                shutil.copy2(actual_path, expected_path)
-            else:
-                round_for_comparison(_read_csv(actual_path)).to_csv(expected_path, index=False)
-        pytest.skip(f"Regenerated {len(csvs)} file(s) for scenario '{scenario}'")
-    else:
-        for csv_name in csvs:
-            actual_path = workdir / "output_csv" / scenario / csv_name
-            expected_path = EXPECTED_DIR / scenario / csv_name
+    @pytest.mark.parametrize(
+        "scenario,csvs,expected_objective,expected_objective_tolerance,expected_solver_objective,time_budget_seconds,"
+        "db_fixture",
+        scenarios,
+    )
+    def test_scenario(
+        scenario: str,
+        csvs: list[str],
+        expected_objective: float | None,
+        expected_objective_tolerance: float,
+        expected_solver_objective: float | None,
+        time_budget_seconds: float | None,
+        db_fixture: str,
+        scenario_db_url: str,
+        test_solver_config_dir: Path,
+        workdir: Path,
+        request: pytest.FixtureRequest,
+    ) -> None:
+        regenerate = request.config.getoption("--regenerate")
 
-            assert actual_path.exists(), (
-                f"Expected output not found: {actual_path}\n"
-                f"Check that '{csv_name}' is a valid filename from flextool/schemas/default_plots.yaml"
-            )
-            assert expected_path.exists(), (
-                f"No golden file at {expected_path.relative_to(REPO_ROOT)}\n"
-                f"Generate it with: pytest test/ --regenerate {scenario}"
-            )
+        t_start = time.perf_counter()
+        _solve_and_write(scenario, db_fixture, scenario_db_url, test_solver_config_dir, workdir, solved)
+        elapsed_seconds = time.perf_counter() - t_start
 
-            if _is_freeform_csv(csv_name):
-                actual_text = _strip_timestamps(actual_path.read_text())
-                expected_text = _strip_timestamps(expected_path.read_text())
-                assert actual_text == expected_text, (
-                    f"{scenario}/{csv_name} content differs from expected"
+        # Compare (or regenerate) each expected CSV
+        if regenerate == scenario:
+            for csv_name in csvs:
+                actual_path = workdir / "output_csv" / scenario / csv_name
+                assert actual_path.exists(), (
+                    f"Expected output not found: {actual_path}\n"
+                    f"Check that '{csv_name}' is a valid filename from flextool/schemas/default_plots.yaml"
                 )
-            else:
-                actual = round_for_comparison(_read_csv(actual_path))
-                expected = round_for_comparison(_read_csv(expected_path))
-                # rtol=1e-4 + atol=1e-4: rtol handles large values
-                # (millions of EUR ± 100), atol absorbs the ±5e-5
-                # rounding step introduced by round_for_comparison(4)
-                # for small values close to 1 where a tight rtol-only
-                # bound is mathematically tighter than the round step
-                # (see TODO in tests/db_utils.py::round_for_comparison
-                # for the longer-term tighten-and-regen plan).
-                pd.testing.assert_frame_equal(
-                    actual,
-                    expected,
-                    check_exact=False,
-                    rtol=1e-4,
-                    atol=1e-4,
-                    obj=f"{scenario}/{csv_name}",
-                )
-
-        # Optional hand-derived objective check. Catches a class of bugs
-        # where outputs are self-consistent (golden CSV diff passes) but
-        # the underlying objective is wrong.
-        if expected_objective is not None:
-            summary_path = workdir / "output_csv" / scenario / "summary_solve.csv"
-            assert summary_path.exists(), (
-                f"summary_solve.csv missing for scenario '{scenario}' "
-                f"— required for expected_objective check"
-            )
-            actual_objective = _parse_summary_solve_objective(summary_path)
-            denom = max(abs(expected_objective), 1e-9)
-            rel_err = abs(actual_objective - expected_objective) / denom
-            assert rel_err <= expected_objective_tolerance, (
-                f"objective drift: scenario={scenario} "
-                f"expected={expected_objective} got={actual_objective} "
-                f"rel_err={rel_err:.3e} tolerance={expected_objective_tolerance:.3e}"
-            )
-        if expected_solver_objective is not None:
-            summary_path = workdir / "output_csv" / scenario / "summary_solve.csv"
-            actual_solver = _parse_summary_solver_objective(summary_path)
-            rel_err = abs(actual_solver - expected_solver_objective) / max(abs(expected_solver_objective), 1e-9)
-            assert rel_err <= expected_objective_tolerance, (
-                f"solver objective drift: scenario={scenario} "
-                f"expected={expected_solver_objective} got={actual_solver} "
-                f"rel_err={rel_err:.3e} tolerance={expected_objective_tolerance:.3e}"
-            )
-
-    # Optional timing budget. Budgets are ~1.5x the observed max over a small
-    # sample of clean runs (see tests/README.md), so they are only meaningful
-    # without CPU contention. Under xdist (``-n>0`` — the default ``addopts`` and
-    # CI both run ``-n 8``) many solves execute concurrently and inflate
-    # wall-clock time far past the budget, which is not a real regression. So
-    # enforce the budget only when running serially; under parallel workers it
-    # is downgraded to a warning (it is a perf canary, not a correctness gate).
-    # Placed last so a CSV/objective regression is reported first.
-    if time_budget_seconds is not None and elapsed_seconds > time_budget_seconds:
-        msg = (
-            f"timing regression: scenario={scenario} "
-            f"observed={elapsed_seconds:.2f}s budget={time_budget_seconds:.2f}s "
-            f"(set in tests/scenarios.yaml; bump if the increase is intended)"
-        )
-        if os.environ.get("PYTEST_XDIST_WORKER"):
-            warnings.warn(f"{msg} [not failing: parallel CPU contention]", stacklevel=2)
+                expected_path = EXPECTED_DIR / scenario / csv_name
+                expected_path.parent.mkdir(parents=True, exist_ok=True)
+                if _is_freeform_csv(csv_name):
+                    shutil.copy2(actual_path, expected_path)
+                else:
+                    round_for_comparison(_read_csv(actual_path)).to_csv(expected_path, index=False)
+            pytest.skip(f"Regenerated {len(csvs)} file(s) for scenario '{scenario}'")
         else:
-            raise AssertionError(msg)
+            for csv_name in csvs:
+                actual_path = workdir / "output_csv" / scenario / csv_name
+                expected_path = EXPECTED_DIR / scenario / csv_name
+
+                assert actual_path.exists(), (
+                    f"Expected output not found: {actual_path}\n"
+                    f"Check that '{csv_name}' is a valid filename from flextool/schemas/default_plots.yaml"
+                )
+                assert expected_path.exists(), (
+                    f"No golden file at {expected_path.relative_to(REPO_ROOT)}\n"
+                    f"Generate it with: pytest test/ --regenerate {scenario}"
+                )
+
+                if _is_freeform_csv(csv_name):
+                    actual_text = _strip_timestamps(actual_path.read_text())
+                    expected_text = _strip_timestamps(expected_path.read_text())
+                    assert actual_text == expected_text, (
+                        f"{scenario}/{csv_name} content differs from expected"
+                    )
+                else:
+                    actual = round_for_comparison(_read_csv(actual_path))
+                    expected = round_for_comparison(_read_csv(expected_path))
+                    # rtol=1e-4 + atol=1e-4: rtol handles large values
+                    # (millions of EUR ± 100), atol absorbs the ±5e-5
+                    # rounding step introduced by round_for_comparison(4)
+                    # for small values close to 1 where a tight rtol-only
+                    # bound is mathematically tighter than the round step
+                    # (see TODO in tests/db_utils.py::round_for_comparison
+                    # for the longer-term tighten-and-regen plan).
+                    pd.testing.assert_frame_equal(
+                        actual,
+                        expected,
+                        check_exact=False,
+                        rtol=1e-4,
+                        atol=1e-4,
+                        obj=f"{scenario}/{csv_name}",
+                    )
+
+            # Optional hand-derived objective check. Catches a class of bugs
+            # where outputs are self-consistent (golden CSV diff passes) but
+            # the underlying objective is wrong.
+            if expected_objective is not None:
+                summary_path = workdir / "output_csv" / scenario / "summary_solve.csv"
+                assert summary_path.exists(), (
+                    f"summary_solve.csv missing for scenario '{scenario}' "
+                    f"— required for expected_objective check"
+                )
+                actual_objective = _parse_summary_solve_objective(summary_path)
+                denom = max(abs(expected_objective), 1e-9)
+                rel_err = abs(actual_objective - expected_objective) / denom
+                assert rel_err <= expected_objective_tolerance, (
+                    f"objective drift: scenario={scenario} "
+                    f"expected={expected_objective} got={actual_objective} "
+                    f"rel_err={rel_err:.3e} tolerance={expected_objective_tolerance:.3e}"
+                )
+            if expected_solver_objective is not None:
+                summary_path = workdir / "output_csv" / scenario / "summary_solve.csv"
+                actual_solver = _parse_summary_solver_objective(summary_path)
+                rel_err = abs(actual_solver - expected_solver_objective) / max(abs(expected_solver_objective), 1e-9)
+                assert rel_err <= expected_objective_tolerance, (
+                    f"solver objective drift: scenario={scenario} "
+                    f"expected={expected_solver_objective} got={actual_solver} "
+                    f"rel_err={rel_err:.3e} tolerance={expected_objective_tolerance:.3e}"
+                )
+
+        # Optional timing budget. Budgets are ~1.5x the observed max over a small
+        # sample of clean runs (see tests/README.md), so they are only meaningful
+        # without CPU contention. Under xdist (``-n>0`` — the default ``addopts`` and
+        # CI both run ``-n 8``) many solves execute concurrently and inflate
+        # wall-clock time far past the budget, which is not a real regression. So
+        # enforce the budget only when running serially; under parallel workers it
+        # is downgraded to a warning (it is a perf canary, not a correctness gate).
+        # Placed last so a CSV/objective regression is reported first.
+        if time_budget_seconds is not None and elapsed_seconds > time_budget_seconds:
+            msg = (
+                f"timing regression: scenario={scenario} "
+                f"observed={elapsed_seconds:.2f}s budget={time_budget_seconds:.2f}s "
+                f"(set in tests/scenarios.yaml; bump if the increase is intended)"
+            )
+            if os.environ.get("PYTEST_XDIST_WORKER"):
+                warnings.warn(f"{msg} [not failing: parallel CPU contention]", stacklevel=2)
+            else:
+                raise AssertionError(msg)
 
 
-# Each SCENARIOS entry re-wrapped to carry just (scenario_name, db_fixture); ``-k '<scenario>'`` still selects the
-# same case as in test_scenario because the ``id`` is preserved.
-_DECOMP_PARAMS = [
-    pytest.param(p.values[0], p.values[-1], marks=p.marks, id=p.id)
-    for p in SCENARIOS
-]
+    # Each scenario entry re-wrapped to carry just (scenario_name, db_fixture); ``-k '<scenario>'`` still selects the
+    # same case as in test_scenario because the ``id`` is preserved.
+    _DECOMP_PARAMS = [
+        pytest.param(p.values[0], p.values[-1], marks=p.marks, id=p.id)
+        for p in scenarios
+    ]
 
 
-@pytest.mark.decomposition
-@pytest.mark.parametrize("scenario,db_fixture", _DECOMP_PARAMS)
-def test_obj_decomposition(
-    scenario: str,
-    db_fixture: str,
-    scenario_db_url: str,
-    test_solver_config_dir: Path,
-    workdir: Path,
-) -> None:
-    """Tier 8 obj-decomposition parity: ``sum(costs_discounted.csv)`` equals the
-    "Total cost (calculated) full horizon (M CUR)" row of ``summary_solve.csv`` to ``1e-6`` relative, and for one
-    deterministic solve "Total cost counted in the objective (M CUR)" is the solver objective.
+    @pytest.mark.decomposition
+    @pytest.mark.parametrize("scenario,db_fixture", _DECOMP_PARAMS)
+    def test_obj_decomposition(
+        scenario: str,
+        db_fixture: str,
+        scenario_db_url: str,
+        test_solver_config_dir: Path,
+        workdir: Path,
+    ) -> None:
+        """Tier 8 obj-decomposition parity: ``sum(costs_discounted.csv)`` equals the
+        "Total cost (calculated) full horizon (M CUR)" row of ``summary_solve.csv`` to ``1e-6`` relative, and for one
+        deterministic solve "Total cost counted in the objective (M CUR)" is the solver objective.
 
-    A failure pinpoints the obj writer summing something twice, dropping a term, or getting a sign wrong — the
-    diagnostic gap that the golden-CSV comparison cannot localise on its own.  The outputs are the ones
-    ``test_scenario`` wrote for the scenario (solved here only when that run is missing).  A scenario that does not
-    emit ``costs_discounted.csv`` (pure-dispatch runs where the writer drops it) is skipped.
-    """
-    solved = _SOLVED.get((scenario, db_fixture))
-    if solved is None:
-        _solve_and_write(scenario, db_fixture, scenario_db_url, test_solver_config_dir, workdir)
-        solved = workdir
+        A failure pinpoints the obj writer summing something twice, dropping a term, or getting a sign wrong — the
+        diagnostic gap that the golden-CSV comparison cannot localise on its own.  The outputs are the ones
+        ``test_scenario`` wrote for the scenario (solved here only when that run is missing).  A scenario that does not
+        emit ``costs_discounted.csv`` (pure-dispatch runs where the writer drops it) is skipped.
+        """
+        run = solved.get((scenario, db_fixture))
+        if run is None:
+            _solve_and_write(scenario, db_fixture, scenario_db_url, test_solver_config_dir, workdir, solved)
+            run = workdir
 
-    out_dir = solved / "output_csv" / scenario
-    costs_path = out_dir / "costs_discounted.csv"
-    summary_path = out_dir / "summary_solve.csv"
+        out_dir = run / "output_csv" / scenario
+        costs_path = out_dir / "costs_discounted.csv"
+        summary_path = out_dir / "summary_solve.csv"
 
-    if not costs_path.exists():
-        pytest.skip(
-            f"costs_discounted.csv not emitted for {scenario!r} "
-            f"(pure-dispatch / writer drops it)"
+        if not costs_path.exists():
+            pytest.skip(
+                f"costs_discounted.csv not emitted for {scenario!r} "
+                f"(pure-dispatch / writer drops it)"
+            )
+
+        assert summary_path.exists(), (
+            f"summary_solve.csv missing for scenario '{scenario}' "
+            f"— required for decomposition check"
         )
 
-    assert summary_path.exists(), (
-        f"summary_solve.csv missing for scenario '{scenario}' "
-        f"— required for decomposition check"
-    )
+        decomposition_total = _parse_costs_discounted(costs_path)
+        obj_total = _parse_summary_solve_objective(summary_path)
+        # One deterministic solve that realizes every period it optimises: the total the objective counts (the
+        # calculated total without the constants of existing capacity) is the solver objective.  A look-ahead period
+        # the solve does not realize is in the objective but in no cost table.
+        objectives, counted = _solver_objectives_and_counted_total(summary_path)
+        if len(objectives) == 1 and "stoch" not in scenario and "stoch" not in db_fixture \
+                and not _periods_not_realized(out_dir, run / "output_raw"):
+            assert math.isclose(counted, objectives[0], rel_tol=1e-6, abs_tol=1e-6), (
+                f"{scenario}: total counted in the objective {counted!r} != solver objective {objectives[0]!r}")
 
-    decomposition_total = _parse_costs_discounted(costs_path)
-    obj_total = _parse_summary_solve_objective(summary_path)
-    # One deterministic solve that realizes every period it optimises: the total the objective counts (the
-    # calculated total without the constants of existing capacity) is the solver objective.  A look-ahead period
-    # the solve does not realize is in the objective but in no cost table.
-    objectives, counted = _solver_objectives_and_counted_total(summary_path)
-    if len(objectives) == 1 and "stoch" not in scenario and "stoch" not in db_fixture \
-            and not _periods_not_realized(out_dir, solved / "output_raw"):
-        assert math.isclose(counted, objectives[0], rel_tol=1e-6, abs_tol=1e-6), (
-            f"{scenario}: total counted in the objective {counted!r} != solver objective {objectives[0]!r}")
+        assert math.isclose(
+            decomposition_total, obj_total, rel_tol=1e-6, abs_tol=1e-9
+        ), (
+            f"obj decomposition mismatch: scenario={scenario} "
+            f"sum(costs_discounted.csv)={decomposition_total!r} "
+            f"summary_solve obj={obj_total!r} "
+            f"abs_err={abs(decomposition_total - obj_total)!r}"
+        )
 
-    assert math.isclose(
-        decomposition_total, obj_total, rel_tol=1e-6, abs_tol=1e-9
-    ), (
-        f"obj decomposition mismatch: scenario={scenario} "
-        f"sum(costs_discounted.csv)={decomposition_total!r} "
-        f"summary_solve obj={obj_total!r} "
-        f"abs_err={abs(decomposition_total - obj_total)!r}"
-    )
+    return _forget_solved, test_scenario, test_obj_decomposition

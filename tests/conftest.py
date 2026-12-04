@@ -1118,7 +1118,7 @@ def _reset_global_axis_enums() -> None:
     ``autouse=True`` version of this fixture covering tests in that
     subtree.  SCEN-3 (``test_examples_scenario_solves[test_a_lot]``
     passes alone, fails in full sweep) hypothesised that polluters
-    from OUTSIDE ``tests/engine/`` (e.g. ``test_scenarios.py``,
+    from OUTSIDE ``tests/engine/`` (e.g. ``test_scenarios_*.py``,
     ``test_xlsx_workflow.py``, ``model/test_examples_e2e.py``) leak
     axis_enums state into subsequent tests because the local fixture
     didn't cover them.  Lifting the reset to the top-level conftest

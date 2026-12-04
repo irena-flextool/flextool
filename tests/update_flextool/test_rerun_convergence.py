@@ -9,6 +9,10 @@ The databases are built from the bundled template JSONs and the v75 seed JSON (n
 oracle is the clean migration: content k reached step by step from the seed.  A rerun is compared with it at k
 (``_rerun.snapshot``: every definition, value, list, class, entity, alternative, group and metadata row).  A clean
 migration logs no ``_already_applied`` record.
+
+The clean chains are fixtures of ``tests/update_flextool/conftest.py`` and their seed data is in ``_rerun.py``; the
+two nightly grids (every kill inside a step, every restamp) are modules of their own,
+``test_rerun_convergence_kill_grid.py`` and ``test_rerun_convergence_restamp_grid.py``.
 """
 from __future__ import annotations
 
@@ -24,9 +28,9 @@ from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES, _R
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.initialize_database import initialize_database
 
-from tests.update_flextool._rerun import (TEMPLATES, Kill, already_applied_records, commit_messages, copy_db, diff,
-                                          import_v75_seed_data, kill_after_commit, kill_and_rerun, migrate, quiet,
-                                          restamp_file, snapshot, url_of, version_of)
+from tests.update_flextool._rerun import (LEGACY_LAST_CONTENT, TEMPLATES, Kill, already_applied_records,
+                                          commit_messages, copy_db, diff, kill_after_commit, kill_and_rerun, migrate,
+                                          quiet, restamp_file, seed_data, snapshot, url_of, version_of)
 
 
 #: The steps whose rerun on their own result failed (an item looked up after the step removed or renamed it, or a
@@ -34,11 +38,6 @@ from tests.update_flextool._rerun import (TEMPLATES, Kill, already_applied_recor
 SELF_RERUN_STEPS = (35, 37, 38, 52, 57, 59, 61, 65)
 #: The steps that detect their own effect (the others only tolerate an empty commit).
 GUARDED_STEPS = (35, 37, 38, 52, 65)
-#: The last content a migration by FlexTool 4.6.0 or older could commit under an older stamp: data version 82
-#: (4.6.0).  From 4.6.1 each step's commit carries the previous step's stamp, so content above 82 lags its stamp by
-#: at most one step (``SELF_RERUN_STEPS``, the kill tests); content 83 or later under a stamp further behind is a
-#: state no kill can produce, and the legacy cases and the restamp grid stop at 82.
-LEGACY_LAST_CONTENT = 82
 #: (stamp, content) of a database migrated by FlexTool 4.6.0 or older that failed or was killed after content was
 #: committed (the stamp was written only at the end): steps stamp+1..content run again on their own later results.
 #: Each needs the later names of definitions (``_DEFINITION_RENAMES``), parameter group ``output`` (v43) and the
@@ -48,163 +47,6 @@ LEGACY_CASES = ((22, 35), (42, 44), (43, 56), (55, 65), (50, 62), (31, 56), (23,
                 (14, 45), (34, 38))
 
 
-def _seed_data(path: Path, *, base: bool) -> None:
-    """A unit between two nodes, a connection, a group, a reserve, a profile and a commodity, their relations, and a
-    few values in alternative ``a1`` (``coefficient`` 0.5 in, 2.0 out); with *base*, also a ``Base`` alternative."""
-    with open_database_mapping(url_of(path)) as db:
-        db.add_alternative(name="a1")
-        if base:
-            db.add_alternative(name="Base")
-        classes = {c["name"] for c in db.get_items("entity_class")}
-
-        def entity(cls, *names):
-            if cls not in classes:
-                return
-            if len(names) == 1:
-                db.add_entity(entity_class_name=cls, name=names[0])
-            else:
-                db.add_entity(entity_class_name=cls, element_name_list=names)
-
-        for cls, name in [("unit", "u1"), ("node", "n_in"), ("node", "n_out"), ("connection", "c1"), ("group", "g1"),
-                          ("reserve", "r1"), ("profile", "p1"), ("commodity", "fuel")]:
-            entity(cls, name)
-        if "upDown" in classes and not db.get_item("entity", entity_class_name="upDown", name="up"):
-            entity("upDown", "up")
-        for cls, names in [("unit__inputNode", ("u1", "n_in")), ("unit__outputNode", ("u1", "n_out")),
-                           ("connection__node__node", ("c1", "n_in", "n_out")),
-                           ("reserve__upDown__group", ("r1", "up", "g1")), ("node__profile", ("n_in", "p1")),
-                           ("connection__profile", ("c1", "p1")), ("unit__node__profile", ("u1", "n_out", "p1")),
-                           ("group__node", ("g1", "n_in")), ("group__unit", ("g1", "u1")),
-                           ("commodity__node", ("fuel", "n_in"))]:
-            entity(cls, *names)
-        definitions = {(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")}
-        for cls, byname, name, value in [
-                ("unit__inputNode", ("u1", "n_in"), "coefficient", 0.5),
-                ("unit__outputNode", ("u1", "n_out"), "coefficient", 2.0),
-                ("unit", ("u1",), "existing", 100.0), ("connection", ("c1",), "existing", 50.0),
-                ("node", ("n_in",), "inflow", -10.0), ("unit__outputNode", ("u1", "n_out"), "ramp_speed_up", 0.5),
-                ("unit__inputNode", ("u1", "n_in"), "ramp_speed_up", 0.3), ("group", ("g1",), "has_inertia", "yes"),
-                ("connection", ("c1",), "is_DC", "yes"), ("unit", ("u1",), "efficiency", 0.4)]:
-            if (cls, name) in definitions:
-                val, typ = to_database(value)
-                db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
-                                       alternative_name="a1", value=val, type=typ)
-        db.commit_session("seed data")
-
-
-#: The online seed (plan §5): per case unit ``{unit: (values {param: {alternative: value}}, scenarios {scenario:
-#: [alternative, ...]} lowest rank first)}``.  Each unit is active only in its own alternatives (``unit`` is inactive
-#: by default), so the unit-wide defaults below reach only the unit of a scenario.  uE comes at 80 (its curve's
-#: first version).
-ONLINE_UNITS = {
-    # split times: A_S1 needs up (2), A_S2 up (the default 3) and down (3).
-    "uA": ({"startup_method": {"A_base": "linear"}, "min_uptime": {"A_up": 2.0}, "min_downtime": {"A_down": 3.0}},
-           {"A_S1": ["A_base", "A_up"], "A_S2": ["A_base", "A_down"]}),
-    # online by the binary default in B_S1 (both times); B_off's no_startup keeps it off in B_S2.
-    "uB": ({"min_downtime": {"B_base": 2.0}, "startup_method": {"B_off": "no_startup"}},
-           {"B_S1": ["B_base"], "B_S2": ["B_base", "B_off"]}),
-    # binary, both times; the method in C_scratch is in no scenario.
-    "uC": ({"startup_method": {"C_base": "binary"}, "min_downtime": {"C_base": 2.0},
-            "minimum_time_method": {"C_scratch": "min_uptime"}}, {"C_S": ["C_base"]}),
-    # D_E's method resolves in D_S1 only.
-    "uD": ({"startup_method": {"D_base": "linear"}, "min_downtime": {"D_base": 2.0},
-            "minimum_time_method": {"D_E": "min_downtime"}}, {"D_S1": ["D_base", "D_E"], "D_S2": ["D_base"]}),
-}
-#: The unit-wide defaults of the online seed: a binary startup (online) and a min up time.  Set at 11: steps 1-11
-#: import the pre-v12 templates, which give every definition its template default.
-ONLINE_DEFAULTS = {("unit", "startup_method"): "binary", ("unit", "min_uptime"): 3.0,
-                   ("connection", "startup_method"): "binary"}
-
-
-def _online_unit(db, unit: str, values: dict, scenarios: dict) -> None:
-    alternatives = sorted({a for alts in scenarios.values() for a in alts} | {
-        a for by_alt in values.values() for a in by_alt})
-    for alternative in alternatives:
-        db.add_alternative(name=alternative)
-    for scenario, alts in scenarios.items():
-        db.add_scenario(name=scenario)
-        for rank, alternative in enumerate(alts, start=1):
-            db.add_scenario_alternative(scenario_name=scenario, alternative_name=alternative, rank=rank)
-    db.add_entity(entity_class_name="unit", name=unit)
-    db.add_entity(entity_class_name="unit__outputNode", element_name_list=(unit, "n_out"))
-    for alternative in alternatives:
-        db.add_entity_alternative(entity_class_name="unit", entity_byname=(unit,), alternative_name=alternative,
-                                  active=True)
-    for name, by_alt in values.items():
-        for alternative, value in by_alt.items():
-            val, typ = to_database(value)
-            db.add_parameter_value(entity_class_name="unit", entity_byname=(unit,), parameter_definition_name=name,
-                                   alternative_name=alternative, value=val, type=typ)
-
-
-def _online_data(path: Path, version: int) -> None:
-    """The online seed's data that comes at *version*: at 0 the units of :data:`ONLINE_UNITS` and connection cX
-    (``binary`` in X_base); at 11 :data:`ONLINE_DEFAULTS`; at 80 uE (``no_startup``, ``piecewise_linear`` with a rising
-    curve, in E_S); at 82 solve sol_roll (branches and ``rolling_window`` in P_base, no method) and sol_sep (branches
-    and ``separate_dispatch``) in P_S."""
-    from tests.update_flextool.test_v83_dispatch_realization_method import _branches
-    from tests.update_flextool.test_v83_minimum_time_method import RISING
-
-    with open_database_mapping(url_of(path)) as db:
-        if version == 0:
-            for unit, (values, scenarios) in ONLINE_UNITS.items():
-                _online_unit(db, unit, values, scenarios)
-            db.add_alternative(name="X_base")
-            db.add_entity(entity_class_name="connection", name="cX")
-            val, typ = to_database("binary")
-            db.add_parameter_value(entity_class_name="connection", entity_byname=("cX",), alternative_name="X_base",
-                                   parameter_definition_name="startup_method", value=val, type=typ)
-        elif version == 11:
-            for (cls, name), value in ONLINE_DEFAULTS.items():
-                pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
-                val, typ = to_database(value)
-                db.update_parameter_definition(id=pdef["id"], default_value=val, default_type=typ)
-        elif version == 80:
-            _online_unit(db, "uE", {"startup_method": {"E_base": "no_startup"},
-                                    "conversion_method": {"E_base": "piecewise_linear"},
-                                    "piecewise_linear_efficiency": {"E_base": RISING}}, {"E_S": ["E_base"]})
-        elif version == 82:
-            db.add_alternative(name="P_base")
-            db.add_scenario(name="P_S")
-            db.add_scenario_alternative(scenario_name="P_S", alternative_name="P_base", rank=1)
-            for solve, extra in (("sol_roll", ("solve_mode", "rolling_window")),
-                                 ("sol_sep", ("dispatch_realization_method", "separate_dispatch"))):
-                db.add_entity(entity_class_name="solve", name=solve)
-                for name, value in (("stochastic_branches", _branches()), extra):
-                    val, typ = to_database(value)
-                    db.add_parameter_value(entity_class_name="solve", entity_byname=(solve,),
-                                           alternative_name="P_base", parameter_definition_name=name, value=val,
-                                           type=typ)
-        db.commit_session(f"online seed data at {version}")
-
-
-#: The versions after whose step :func:`_online_data` adds its later parts.
-ONLINE_STAGES = (11, 80, 82)
-
-
-@pytest.fixture(scope="module")
-def online_chain(tmp_path_factory) -> dict:
-    """``{k: path}``: the v2 template with the seed data, ``Base`` and the online seed data (:func:`_online_data`,
-    each later part added right after the step of its version), migrated one step at a time.  ``"step only"``:
-    ``{k: path}`` of step k's own result at the versions where data comes after it (the oracle of a rerun of step
-    k)."""
-    folder = tmp_path_factory.mktemp("online_chain")
-    current = folder / "current.sqlite"
-    quiet(initialize_database, str(TEMPLATES / "flextool_template_v2.json"), str(current))
-    _seed_data(current, base=True)
-    _online_data(current, 0)
-    chain = {0: copy_db(current, folder / "k0.sqlite"), "step only": {}}
-    with already_applied_records() as records:
-        for k in range(1, FLEXTOOL_DB_VERSION + 1):
-            migrate(current, up_to=k)
-            if k in ONLINE_STAGES:
-                chain["step only"][k] = copy_db(current, folder / f"k{k}_step.sqlite")
-                _online_data(current, k)
-            chain[k] = copy_db(current, folder / f"k{k}.sqlite")
-    chain["records"] = records
-    return chain
-
-
 @pytest.fixture(scope="module")
 def v25_one_shot(tmp_path_factory) -> dict:
     """``{k: path}`` for k 55, 56, 82, current: the v25 template with the seed data (no ``Base``) migrated to each
@@ -212,7 +54,7 @@ def v25_one_shot(tmp_path_factory) -> dict:
     folder = tmp_path_factory.mktemp("v25_one_shot")
     current = folder / "current.sqlite"
     quiet(initialize_database, str(TEMPLATES / "flextool_template_v25.json"), str(current))
-    _seed_data(current, base=False)
+    seed_data(current, base=False)
     out = {}
     for k in (55, 56, FLEXTOOL_DB_VERSION - 1, FLEXTOOL_DB_VERSION):
         migrate(current, up_to=k)
@@ -220,43 +62,7 @@ def v25_one_shot(tmp_path_factory) -> dict:
     return out
 
 
-@pytest.fixture(scope="module")
-def v2_chain(tmp_path_factory) -> dict:
-    """``{k: path}``: the v2 template (version 0) with the seed data and ``Base``, migrated one step at a time; the
-    file at k is the clean content k.  ``"records"``: what the clean chain logged as already applied."""
-    folder = tmp_path_factory.mktemp("v2_chain")
-    current = folder / "current.sqlite"
-    quiet(initialize_database, str(TEMPLATES / "flextool_template_v2.json"), str(current))
-    _seed_data(current, base=True)
-    chain = {0: copy_db(current, folder / "k0.sqlite")}
-    with already_applied_records() as records:
-        for k in range(1, FLEXTOOL_DB_VERSION + 1):
-            migrate(current, up_to=k)
-            chain[k] = copy_db(current, folder / f"k{k}.sqlite")
-    chain["records"] = records
-    return chain
-
-
-@pytest.fixture(scope="module")
-def v75_chain(v2_chain, tmp_path_factory) -> dict:
-    """``{k: path}`` for k 75..current: the clean v2 chain at 75 (a real v75 schema) with the data of the v75 seed
-    JSON and a valueless ``unit__node__profile``, migrated one step at a time."""
-    folder = tmp_path_factory.mktemp("v75_chain")
-    current = copy_db(v2_chain[75], folder / "current.sqlite")
-    import_v75_seed_data(current)
-    with open_database_mapping(url_of(current)) as db:
-        db.add_entity(entity_class_name="unit__node__profile", element_name_list=("thermal", "city", "wprof"))
-        db.commit_session("a valueless unit__node__profile")
-    chain = {75: copy_db(current, folder / "k75.sqlite")}
-    with already_applied_records() as records:
-        for k in range(76, FLEXTOOL_DB_VERSION + 1):
-            migrate(current, up_to=k)
-            chain[k] = copy_db(current, folder / f"k{k}.sqlite")
-    chain["records"] = records
-    return chain
-
-
-#: The v56 backfills of the seed data in a database without ``Base`` (V5): the entities of :func:`_seed_data` that
+#: The v56 backfills of the seed data in a database without ``Base`` (V5): the entities of :func:`seed_data` that
 #: have no value of the parameter in any alternative (no reserve provision: no ``is_enabled``).
 V56_BASE_VALUES = {
     ("node__profile", ("n_in", "p1"), "profile_method", "Base"): "'none'",
@@ -275,7 +81,7 @@ def test_a_clean_migration_finds_nothing_already_applied(v2_chain, v75_chain, on
     assert online_chain["records"] == []
     path = tmp_path / "v25.sqlite"
     quiet(initialize_database, str(TEMPLATES / "flextool_template_v25.json"), str(path))
-    _seed_data(path, base=False)
+    seed_data(path, base=False)
     with already_applied_records() as records:
         migrate(path)
     assert version_of(path) == FLEXTOOL_DB_VERSION
@@ -465,75 +271,6 @@ def test_a_kill_in_a_step_leaves_the_previous_steps_stamp(v2_chain, tmp_path) ->
     migrate(path, up_to=82)
     assert diff(snapshot(v2_chain[82]), snapshot(path)) == []
 
-
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
-@pytest.mark.timeout(3600)
-def test_every_kill_inside_a_step_converges(v2_chain, v25_chain, v75_chain, online_chain, tmp_path) -> None:
-    """For every step k (12..current on the v2 chain, 76..current on the v75 and online chains, 56 (V5: the one
-    that makes ``Base``) and current on the v25 chain) and every commit j of it: the run of step k on clean k-1
-    killed right after commit j, migrated to k again, equals clean k."""
-    last = FLEXTOOL_DB_VERSION + 1
-    failures = []
-    for name, chain, steps in (("v2", v2_chain, range(12, last)), ("v75", v75_chain, range(76, last)),
-                               ("online", online_chain, range(76, last)), ("v25", v25_chain, (56, last - 1))):
-        for k in steps:
-            clean = {**chain, **chain.get("step only", {})} if k in chain.get("step only", {}) else chain
-            for j in range(1, len(commit_messages(chain[k - 1], k))):
-                result = kill_and_rerun(clean, k, j, tmp_path)
-                if result:
-                    failures.append((name, k, j, result[:3]))
-    assert failures == []
-
-
-#: The restamp grid (review m12): stamps s × contents k, s < k.  The contents end at :data:`LEGACY_LAST_CONTENT`:
-#: a stamp more than one step behind its content comes only from a migration by FlexTool 4.6.0 or older.
-GRID_STAMPS = (11, 18, 24, 31, 37, 43, 50, 55, 60, 64, 70, 75)
-GRID_CONTENTS = (38, 45, 56, 62, 65, 75, LEGACY_LAST_CONTENT)
-
-
-@pytest.fixture(scope="module")
-def v25_chain(tmp_path_factory) -> dict:
-    """``{k: path}`` for k 25..current: the v25 template with the seed data (no ``Base``), migrated one step at a
-    time."""
-    folder = tmp_path_factory.mktemp("v25_chain")
-    current = folder / "current.sqlite"
-    quiet(initialize_database, str(TEMPLATES / "flextool_template_v25.json"), str(current))
-    _seed_data(current, base=False)
-    chain = {int(version_of(current)): copy_db(current, folder / "k_seed.sqlite")}
-    for k in range(min(chain) + 1, FLEXTOOL_DB_VERSION + 1):
-        migrate(current, up_to=k)
-        chain[k] = copy_db(current, folder / f"k{k}.sqlite")
-    return chain
-
-
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
-@pytest.mark.timeout(3600)
-def test_every_restamp_of_the_grid_converges(v2_chain, v25_chain, v75_chain, online_chain, tmp_path) -> None:
-    """Content k of the v2, v25, v75 and online chains under every grid stamp s < k (a hand edit, a lost or a legacy
-    stamp), migrated to k, equals the clean content k."""
-    failures = []
-    cases = 0
-    for name, chain in (("v2", v2_chain), ("v25", v25_chain), ("v75", v75_chain), ("online", online_chain)):
-        for k in GRID_CONTENTS:
-            if k not in chain:
-                continue
-            for s in GRID_STAMPS:
-                if s >= k:
-                    continue
-                cases += 1
-                path = copy_db(chain[k], tmp_path / f"{name}_{s}_{k}.sqlite")
-                restamp_file(path, s)
-                try:
-                    migrate(path, up_to=k)
-                except Exception as exc:  # noqa: BLE001 - collect, report all
-                    failures.append((name, s, k, repr(exc)[:200]))
-                    continue
-                found = diff(snapshot(chain[k]), snapshot(path))
-                if version_of(path) != k or found:
-                    failures.append((name, s, k, version_of(path), found[:3]))
-                path.unlink()
-    assert cases > 100
-    assert failures == []
 
 
 @pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)

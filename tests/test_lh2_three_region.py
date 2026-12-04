@@ -134,7 +134,7 @@ class TestLh2ThreeRegion:
 
         Golden file lives in ``tests/expected/lh2_three_region/objective.json``
         and is regenerated on demand via ``--regenerate lh2_three_region``
-        on a separate parametrized test (see ``test_scenarios.py`` for
+        on a separate parametrized test (see ``_scenario_cases.py`` for
         the existing pattern).  Here we use a static JSON so the
         threshold logic is explicit.  Independently of the golden, the
         daily objective is bounded above by the hourly twin's

@@ -171,7 +171,8 @@ fails when a projected canonical drifts from its source.
 ### Golden objectives & scenario goldens
 
 `tests/scenarios.yaml` defines a parametrised end-to-end scenario
-set that runs in `tests/test_scenarios.py`:
+set that runs in `tests/test_scenarios_<group>.py` (one module per
+`group` of the entries; the shared driver is `tests/_scenario_cases.py`):
 
 1. Build the session-scoped SQLite DB from
    `tests/fixtures/<fixture>.json`.
@@ -194,7 +195,7 @@ Benders gap-to-monolithic check — see
 
 ## Layer 3 — full integration
 
-The `tests/test_scenarios.py` driver above covers Layer 3 for the
+The `tests/_scenario_cases.py` driver above covers Layer 3 for the
 in-tree scenarios (`tests/scenarios.yaml` parametrises it, goldens
 live in `tests/expected/<scenario>/`). The separate `execution_tests/`
 directory contains Spine Toolbox workflow execution tests
@@ -246,7 +247,7 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 | `smoke`         | Layer-1 + scenarios on the per-commit CI gate (<1 min)        |
 | `solver`        | Touches a real solver (HiGHS), 5–60 s each                    |
 | `slow`          | >~30 s — nightly only                                         |
-| `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios.py`) |
+| `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios_*.py`) |
 | `perturbation`  | Tier 6 single-multiplier perturbation tests                   |
 | `emission`      | Tier 7 MPS row-count emission tests                           |
 | `csv_reload`    | CSV reload contract tests in `tests/csv_reload/` — opt-in     |
@@ -329,7 +330,7 @@ pytest tests/                # activation truth (slow)
 Regenerate a single scenario's golden CSVs in place:
 
 ```bash
-pytest tests/test_scenarios.py --regenerate coal
+pytest tests/test_scenarios_*.py --regenerate coal
 ```
 
 This runs only the matching `scenario` parametrize-case, writes fresh
@@ -352,8 +353,8 @@ test so scenarios that share solve names cannot cross-contaminate.
   `tests/engine/` (or the matching `loaders/` / `constraints/`
   / `objective/` subdirectory) — pytest auto-discovers.
 - **New scenario golden.** Append a scenario entry to
-  `tests/scenarios.yaml`, then
-  `pytest tests/test_scenarios.py --regenerate <name>` and commit the
+  `tests/scenarios.yaml` (with its `group`), then
+  `pytest tests/test_scenarios_*.py --regenerate <name>` and commit the
   resulting `tests/expected/<name>/` directory.
 - **New fixture content (append-only).** Use
   `flextool.update_flextool.extend_tests_fixture` with a YAML delta

@@ -21,7 +21,7 @@ Assertions:
   (c) the connection-triple node ordering (source / sink) in the replay
       matches native (the one caveat flagged in the scoping doc).
 
-Reuses the same harness as ``tests/test_scenarios.py`` (``run_chain_from_db``
+Reuses the same harness as ``tests/_scenario_cases.py`` (``run_chain_from_db``
 → ``write_outputs``) and the session-scoped DB fixtures from
 ``tests/conftest.py``.
 """

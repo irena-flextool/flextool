@@ -8,7 +8,7 @@ mutually consistent and a future per-period override replaces one symbol.
 The byte-parity of the ``node_full_timeline_flow`` refactor (windowing ->
 ``timeline_duration_in_years``) for the <=1-year case is proven by the
 unchanged integration goldens (``multi_fullYear_battery_nested_multi_invest``
-and ``test_a_lot_but_not_multi_year`` in ``tests/test_scenarios.py``); the
+and ``test_a_lot_but_not_multi_year`` in ``tests/test_scenarios_*.py``); the
 regime test below pins the intended sub-year / one-year / multi-year
 behaviour of the annualisation formula itself.
 """

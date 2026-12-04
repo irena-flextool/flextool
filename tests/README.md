@@ -7,7 +7,7 @@ and makes failures easier to diagnose.
 
 | Layer | Driver | What it catches | Speed |
 |-------|--------|-----------------|-------|
-| 1 | `test_scenarios.py` (60 scenarios) | CSV output drift on small focused models | minutes (full sweep) |
+| 1 | `test_scenarios_<group>.py` (87 scenarios) | CSV output drift on small focused models | minutes (full sweep) |
 | 2 | `test_mps_parity.py` (5 baselines) | MPS structural changes (rows/cols/coefs/bounds) | 5-60s per case |
 | 3 | feature-specific files | Behavior of one feature with its own fixture | seconds to minutes |
 | 4 | unit tests (no solver) | Writer / reader / utility logic | < 1s each |
@@ -24,8 +24,11 @@ specific FlexTool feature — storage, reserves, transmission, etc. —
 from DB read through LP solve to post-processed CSV output, and the
 test fails if any value in the selected CSVs drifts.
 
-- **Driver:** `tests/test_scenarios.py`
-- **Manifest:** `tests/scenarios.yaml` (60 scenarios as of this writing)
+- **Driver:** `tests/_scenario_cases.py`, run by one module per scenario group:
+  `tests/test_scenarios_basic.py`, `test_scenarios_multi_period.py` and
+  `test_scenarios_combined.py` (each entry's `group` in the manifest picks its
+  module, so the CI shards and xdist workers can spread the solves)
+- **Manifest:** `tests/scenarios.yaml` (87 scenarios as of this writing)
 - **Goldens:** `tests/expected/<scenario>/`
 - **Source DB:** `tests/fixtures/tests.json` → `tests.sqlite` via
   `tests/db_utils.py:json_to_db` (rebuilt fresh per session by the
@@ -38,16 +41,16 @@ test fails if any value in the selected CSVs drifts.
 
 ```bash
 # All 87 scenarios
-pytest tests/test_scenarios.py
+pytest tests/test_scenarios_*.py
 
 # One specific scenario (exact match — -k does substring matching)
-pytest "tests/test_scenarios.py::test_scenario[coal]"
+pytest "tests/test_scenarios_basic.py::test_scenario[coal]"
 
 # Verbose, shows scenario names
-pytest tests/test_scenarios.py -v
+pytest tests/test_scenarios_*.py -v
 
 # Stop on first failure
-pytest tests/test_scenarios.py -x
+pytest tests/test_scenarios_*.py -x
 ```
 
 CSVs are rounded to 4 decimal places before comparison; that absorbs
@@ -60,7 +63,7 @@ Use `--regenerate <scenario>` only when you have intentionally changed
 model behaviour and need to update the expected outputs.
 
 ```bash
-pytest tests/test_scenarios.py --regenerate coal
+pytest tests/test_scenarios_*.py --regenerate coal
 ```
 
 This runs **only** the `coal` test, writes the new CSVs to
@@ -70,7 +73,7 @@ the previous golden files. To regenerate several:
 
 ```bash
 for s in coal wind_battery coal_co2_price; do
-    pytest tests/test_scenarios.py --regenerate $s
+    pytest tests/test_scenarios_*.py --regenerate $s
 done
 ```
 
@@ -79,9 +82,9 @@ done
 1. Open `tests/tests.sqlite` in Spine Toolbox and add the scenario.
 2. Re-export the JSON fixture:
    `python tests/db_utils.py export tests/tests.sqlite tests/fixtures/tests.json`
-3. Add an entry to `tests/scenarios.yaml` (2-3 CSVs from
+3. Add an entry to `tests/scenarios.yaml` (its `group` and 2-3 CSVs from
    `flextool/schemas/default_plots.yaml` that exercise the feature).
-4. Generate goldens: `pytest tests/test_scenarios.py --regenerate my_new_scenario`
+4. Generate goldens: `pytest tests/test_scenarios_*.py --regenerate my_new_scenario`
 5. Inspect `tests/expected/my_new_scenario/` and commit `tests.json`
    and the new goldens together.
 
@@ -317,7 +320,7 @@ fixtures.
 
 ```bash
 # Layer 1 (minutes)
-pytest tests/test_scenarios.py
+pytest tests/test_scenarios_*.py
 
 # Layer 2 (5-60s per case, 5 cases)
 pytest tests/test_mps_parity.py
@@ -332,7 +335,7 @@ pytest -m "not slow and not solver"
 
 Layer 1 is unmarked (the scenario sweep is fast individually but slow
 in aggregate); to exclude it from a smoke run use a path filter
-(`--ignore=tests/test_scenarios.py`).
+(`--ignore-glob=tests/test_scenarios_*.py`).
 
 ---
 

@@ -226,7 +226,7 @@ def round_for_comparison(df: pd.DataFrame) -> pd.DataFrame:
     v3.32.0 is established, drop the round(4) and tighten rtol to 1e-7
     or 1e-8 (HiGHS feasibility tolerance is 1e-8).  This requires
     regenerating goldens against current HiGHS via
-    ``pytest tests/test_scenarios.py --regenerate <scenario>`` so the
+    ``pytest tests/test_scenarios_*.py --regenerate <scenario>`` so the
     new tighter baseline absorbs solver-version-noise without masking
     real engine bugs.  See project memory
     ``feedback_tighten_test_tolerance_after_parity.md``.
