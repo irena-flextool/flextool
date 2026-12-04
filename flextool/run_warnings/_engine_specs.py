@@ -1269,4 +1269,44 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "solves the same storage capacity."
         ),
     ),
+    WarningSpec(
+        code="W-0646",
+        message="storage shortfall priced at half penalty_up in '{solve}'",
+        title="Nested solve: default shortfall price of follow_quantity",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages have `storage_nested_method` *follow_quantity* and no "
+            "`storage_nested_shortfall_penalty`: each MWh they end a horizon below the upper solve's planned level "
+            "costs half the `penalty_up` of their node. That keeps a shortfall cheaper than lost load.\n\n"
+            "**How to fix:** give `storage_nested_shortfall_penalty` (CUR/MWh, constant or per period), for "
+            "example the value of stored energy in the season."
+        ),
+    ),
+    WarningSpec(
+        code="W-0647",
+        message="storage shortfall price at or above the node's penalty_up in '{solve}'",
+        title="Nested solve: shortfall price at or above penalty_up",
+        topic=_STORAGE,
+        body=(
+            "The `storage_nested_shortfall_penalty` of these *follow_quantity* storages is at least the "
+            "`penalty_up` of their node: the solve then prefers lost load (the node's upward slack) to ending a "
+            "horizon below the upper solve's planned level.\n\n"
+            "**How to fix:** give a `storage_nested_shortfall_penalty` below the node's `penalty_up`, or leave it "
+            "empty for half of it."
+        ),
+    ),
+    WarningSpec(
+        code="W-0648",
+        message="storage end below the upper solve's plan in '{solve}'",
+        title="Nested solve: fix_end below the plan of follow_quantity",
+        topic=_STORAGE,
+        body=(
+            "These *follow_quantity* storages end the model at your `storage_state_end` (`storage_start_end_method` "
+            "*fix_end* or *fix_start_end*), which wins over the hard floor at the planned level, and that end is "
+            "below the upper solve's plan. The storage then ends the model with less energy than the upper solve "
+            "planned. The debug log gives both levels per node (MWh; your end with the existing capacity).\n\n"
+            "**How to fix:** raise `storage_state_end`, or remove *fix_end* so that the plan sets the end."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

@@ -19,6 +19,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_flow[p,source,sink,d,t]            flow on a process arc; × unitsize = MW (a coarse process: one column per
                                        coarse step, read on every step through _coarse_flows.alias)
   vq_state_up / _down[n,d,t]           balance slack (shortfall / surplus), MW
+  vq_follow_quantity_short[n,d,t]      follow_quantity: MWh below the upper solve's plan at a horizon end
   v_state[n,d,t]                       storage state; × state_unitsize = MWh
   v_state_inter[n,d,b]                 representative-period storage state at base-period boundaries of d
   v_state_rp_start[n,d,t]              free start state of each representative block
@@ -50,7 +51,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       rp_inter_period_{start_fix,start_carry,end_fix,start_max_state,start_min_state,end_match,start_match,
                       reference_value} (the ends of the base-period chain); nodeBalance_eq;
                       nodeBalanceCoarse_eq, stateConstantCoarse_eq (coarse new_stepduration groups);
-                      nodeBalancePeriod_eq; node_balance_fix_quantity_eq_lower; node_storage_usage_fix_le;
+                      nodeBalancePeriod_eq; node_balance_fix_quantity_eq_lower; storage_follow_quantity_{ge,floor};
+                      node_storage_usage_fix_le;
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
   Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);

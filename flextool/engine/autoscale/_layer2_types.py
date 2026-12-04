@@ -108,6 +108,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_state_up": VarFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_variables.py _declare_variables
     "vq_state_down": VarFamily(QuantityType.ENERGY),
+    # The shortfall below the upper solve's planned level (follow_quantity), MWh.
+    # flextool/engine/model/core/_node_balance.py _eq_storage_follow_quantity
+    "vq_follow_quantity_short": VarFamily(QuantityType.ENERGY),
 
     # ── Storage state (per-step, per-block).  ENERGY column.
     # flextool/engine/model/core/_variables.py _declare_variables
@@ -540,6 +543,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # coefficient is the rescaled quantity.
     # flextool/engine/model/core/_node_balance.py _eq_node_balance_fix_quantity
     "node_balance_fix_quantity_eq_lower": CstrFamily(None),
+    # flextool/engine/model/core/_node_balance.py _eq_storage_follow_quantity
+    "storage_follow_quantity_ge": CstrFamily(None),
+    "storage_follow_quantity_floor": CstrFamily(None),
     # flextool/engine/model/core/_node_balance.py _eq_storage_usage_fix
     "node_storage_usage_fix_le": CstrFamily(None),
 

@@ -11,6 +11,8 @@ from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model.core._context import _Build, _LOG
 from flextool.engine.model.core._storage_links import (
     _fix_quantity_target,
+    _follow_floor,
+    _follow_target,
     _invest_at_start_nodes,
     _nested_fixed_end,
     _nested_nodes,
@@ -157,10 +159,12 @@ def _cyclic_start_pin_steps(b: _Build) -> "pl.DataFrame | None":
     links = _self_discharge.previous_steps(_self_discharge.state_links(d, has_rp=b.has_rp, has_nsb=b.has_nsb))
     wrap = (first.join(links, on=["n", "d", "t"], how="inner")
             .select("n", pl.col("d_prev").alias("d"), pl.col("t_prev").alias("t")).unique())
-    fixed = _fix_quantity_target(b)
+    parts = [f for f in (_fix_quantity_target(b), _follow_target(b), _follow_floor(b)) if f is not None]
+    fixed = pl.concat([f.select("n", "d", "t") for f in parts], how="vertical") if parts else None
     if fixed is not None:
-        # The wrap target is the step an upper-level solve fixes (a nested roll whose horizon is one timeblock, or
-        # the solve for bind_within_solve): the two equalities would sit on one variable, and the upper value wins.
+        # The wrap target is the step an upper-level solve fixes or follows (a nested roll whose horizon is one
+        # timeblock, or the solve for bind_within_solve): the two rows would sit on one variable, and the upper
+        # value wins.
         fixed = fixed.select(pl.col("n").cast(pl.Utf8).alias("_n"), pl.col("d").cast(pl.Utf8).alias("_d"),
                              pl.col("t").cast(pl.Utf8).alias("_t"))
         clash = wrap.rename({"n": "_n", "d": "_d", "t": "_t"}).join(fixed, on=["_n", "_d", "_t"], how="semi")
@@ -191,7 +195,7 @@ def _eq_storage_start_binding_cyclic(b: _Build) -> None:
     #   ∀ n ∈ (storage_fix_start ∪ storage_roll_end(wrap_end)) ∩ (bind_within_timeblock ∪ bind_within_solve
     #     ∪ bind_within_period ∪ looping nodeStateBlock), n ∉ carried, (n,d,t) ∈ nodeState_first_dt,
     #     (d′,t′) = the step (d,t) starts from (the node's wrap), (n,d′,t′) ∉ the steps
-    #     node_balance_fix_quantity_eq_lower fixes
+    #     node_balance_fix_quantity_eq_lower fixes or storage_follow_quantity_ge / _floor bound
     # The first step of a cyclic node starts from its wrap target, so the start state is pinned there, to the
     # share state_start of the built storage capacity (state units): the last step of the first timeblock
     # (bind_within_timeblock), of the solve (bind_within_solve) or of the first period (bind_within_period, also

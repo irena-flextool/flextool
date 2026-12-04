@@ -321,6 +321,9 @@ class _Build:
     v_flow: Var | None = None
     vq_state_up: Var | None = None
     vq_state_down: Var | None = None
+    vq_follow_quantity_short: Var | None = None
+    # The shortfall price (CUR/MWh) of each vq_follow_quantity_short cell (_storage_links._follow_price).
+    follow_price: Param | None = None
     v_state: Var | None = None
     v_state_inter: Var | None = None
     v_state_rp_start: Var | None = None

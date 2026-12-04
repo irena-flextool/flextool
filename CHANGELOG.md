@@ -37,6 +37,13 @@
   dispatch's capacity is clipped (warning W-0645); a stochastic investment solve hands its `realized: yes` branch
   (without one: a configuration error). Before, the states of the representative periods were matched to the
   dispatch by compressed time, which gave wrong targets.
+- **`storage_nested_method` *follow_quantity*.** The lower solve's storage level at each horizon end is at least the
+  upper solve's planned level; each MWh below it costs the new `storage_nested_shortfall_penalty` (CUR/MWh, constant
+  or per period; empty: half the `penalty_up` of the storage's node, note W-0646, warning W-0647 when a value is at
+  or above it). A hard floor keeps the level at the plan at the end of the model, and at each period end for
+  storages bound over periods; the storage's upward balance slack fills a floor it cannot reach (a built-in storage
+  gets that slack on its state node; a storage whose node has none is a configuration error). Works below any upper
+  solve, with the level plan of a representative-period solve or the level of another solve.
 
 ### Improvements
 

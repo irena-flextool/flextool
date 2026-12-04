@@ -21,7 +21,15 @@ from flextool.engine.model._common import (
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
-from flextool.engine.model.core._storage_links import _fix_quantity_target, _fix_usage_target
+from flextool.engine.model.core._storage_links import (
+    _check_follow_slack,
+    _check_user_end_floor,
+    _fix_quantity_target,
+    _fix_usage_target,
+    _follow_floor,
+    _follow_price,
+    _follow_target,
+)
 
 
 def _eq_node_balance(b: _Build) -> None:
@@ -465,6 +473,66 @@ def _eq_node_balance_fix_quantity(b: _Build) -> None:
         lhs_terms = {"state": Where(b.v_state, over) * d.p_state_unitsize},
         rhs_terms = {"target": Param(("n", "d", "t"), target)},
     )
+
+
+def _eq_storage_follow_quantity(b: _Build) -> None:
+    """Storage level at least the upper solve's plan (storage_nested_method follow_quantity)."""
+    d = b.d
+    target, floor = _follow_target(b), _follow_floor(b)
+    _check_user_end_floor(b)
+    if target is None and floor is None:
+        return
+    _check_follow_slack(b, pl.concat([f.select(pl.col("n").cast(pl.Utf8)) for f in (target, floor)
+                                      if f is not None]).unique())
+    if target is not None:
+        over = target.select("n", "d", "t").unique()
+
+        # ─── VAR. ─── vq_follow_quantity_short ───────────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────────
+        # vq_follow_quantity_short[n,d,t] ≥ 0   ∀ (n,d,t) ∈ follow_target
+        # The energy (MWh) a follow_quantity storage ends a horizon below the upper solve's planned level; priced
+        # in the objective (storage_follow_quantity_shortfall), no upper bound.
+        b.vq_follow_quantity_short = b.m.add_var("vq_follow_quantity_short", ("n", "d", "t"), over, lower=0.0)
+        b.follow_price = Param(("n", "d", "t"), _follow_price(b, target))
+
+        # ─── EQ. ─── storage_follow_quantity_ge ──────────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────────
+        # v_state[n,d,t] · state_unitsize[n] + vq_follow_quantity_short[n,d,t] ≥ L[n]
+        #   ∀ n with storage_roll_end(follow_quantity) L[n], d ∈ period_last, (n,d,t) ∈ nodeState_last_dt,
+        #     (n,d,t) not a step of storage_follow_quantity_floor
+        # L is the level the upper solve planned for the horizon end (the level plan of a representative-period
+        # upper solve, else its level interpolated inside its step: _run_model._nested_storage._follow_rows),
+        # clipped to [0, state_upper[n,d] · state_unitsize[n]] (warning W-0645).  The level may end above the plan;
+        # each MWh below it is priced.  The step counts as fixed by the upper solve (_nested_fixed_end): the node's
+        # own end rules (cyclic closure, anchor, match, reference value) do not act on it.
+        b.m.add_cstr(
+            "storage_follow_quantity_ge",
+            over      = over,
+            sense     = ">=",
+            lhs_terms = {"state": Where(b.v_state, over) * d.p_state_unitsize,
+                         "short": b.vq_follow_quantity_short},
+            rhs_terms = {"target": Param(("n", "d", "t"), target)},
+        )
+    if floor is not None:
+        over = floor.select("n", "d", "t").unique()
+
+        # ─── EQ. ─── storage_follow_quantity_floor ───────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────────
+        # v_state[n,d,t] · state_unitsize[n] ≥ F[n,d]
+        #   ∀ n with storage_roll_end(follow_floor) F[n] for period d, (n,d,t) ∈ nodeState_last_dt
+        # The hard floor of follow_quantity (4.9.0 D14): F is the planned level at the end of the model (in the
+        # roll whose horizon reaches it) and, for a storage bound over periods in this solve (bind_within_solve,
+        # bind_forward_only), at the end of each period whose last step the horizon holds; clipped as L.  The
+        # node's upward balance slack fills a floor the storage cannot reach (a configuration error without one,
+        # D17).  A fix_end / fix_start_end of the user at the end of the model wins (warning W-0648 where it is
+        # below F).  Where a floor and storage_follow_quantity_ge fall on one step, only the floor is written.
+        b.m.add_cstr(
+            "storage_follow_quantity_floor",
+            over      = over,
+            sense     = ">=",
+            lhs_terms = {"state": Where(b.v_state, over) * d.p_state_unitsize},
+            rhs_terms = {"floor": Param(("n", "d", "t"), floor)},
+        )
 
 
 def _eq_storage_usage_fix(b: _Build) -> None:

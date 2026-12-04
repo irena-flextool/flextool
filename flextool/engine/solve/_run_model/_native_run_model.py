@@ -98,6 +98,7 @@ from flextool.engine.solve._run_model._nested_storage import (
     _check_borrowed_start,
     _nested_end_rows,
     check_plan_periods,
+    follow_nodes,
     plan_nodes,
     _record_model_start,
     _record_usage,
@@ -1490,6 +1491,7 @@ def native_run_model(state, solver) -> int:
         if parent_handoff is not None:
             _upper_fixed = {str(n) for _f in ("fix_storage_quantity", "fix_storage_usage", "fix_storage_price")
                             for n in (_frame_nodes(getattr(parent_handoff, _f, None)))} | plan_nodes(parent_handoff)
+            _upper_fixed |= follow_nodes(parent_handoff, sub_solve_provider)
             check_plan_periods(state=state, solve=solve, complete_solve_name=complete_solve[solve],
                                parent=parent_roll.get(solve),
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
@@ -1509,7 +1511,9 @@ def native_run_model(state, solver) -> int:
             solve=solve, parent=parent_roll.get(solve), parent_handoff=parent_handoff,
             active_time_lists=active_time_lists, time_index=_time_index, instance=_instance_of[solve],
             store=_rolling_storage, period_branch=period__branch_lists[solve],
-            rolling=state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window")
+            rolling=state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window",
+            provider=sub_solve_provider, complete_active_time_list=complete_active_time_lists,
+            at_model_end=storage_solve_at_model_end[i])
         # A later solve of a sequence that reaches the end of the model returns the free start the model began
         # forward chains at (the rolls of a rolling solve do so in _anchor_cyclic_in_rolling).
         if state.solve.solve_modes.get(complete_solve[solve]) != "rolling_window":
@@ -1524,7 +1528,7 @@ def native_run_model(state, solver) -> int:
             closing=storage_solve_at_solve_end[i], instance_at_model_end=_instance_at_model_end[_instance_of[solve]],
             nested_fixed=(_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
                           | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None))
-                          | plan_nodes(parent_handoff))
+                          | plan_nodes(parent_handoff) | follow_nodes(parent_handoff, sub_solve_provider))
             if parent_handoff is not None else set(),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],

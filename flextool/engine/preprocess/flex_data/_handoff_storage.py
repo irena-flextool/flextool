@@ -285,7 +285,7 @@ def _storage_start_and_level(sol, flex_data, nsm_df, unitsize: dict):
     start = _self_discharge.start_levels(flex_data, state, chosen)
     level = None
     if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
-        nodes = sorted(set(nsm_df.filter(pl.col("method").is_in(["fix_quantity", "fix_price", "fix_usage"]))
+        nodes = sorted(set(nsm_df.filter(pl.col("method").is_in(["fix_quantity", "fix_price", "fix_usage", "follow_quantity"]))
                            ["node"].cast(pl.Utf8).to_list()))
         if nodes:
             us = pl.DataFrame({"n": nodes, "us": [float(unitsize.get(n, 1.0)) for n in nodes]})
@@ -315,7 +315,7 @@ def _storage_start_and_level(sol, flex_data, nsm_df, unitsize: dict):
 
 
 #: The ``storage_nested_method`` values whose storages follow the level plan of a representative-period upper solve.
-PLAN_METHODS: tuple[str, ...] = ("fix_quantity",)
+PLAN_METHODS: tuple[str, ...] = ("fix_quantity", "follow_quantity")
 
 
 def is_rp_solve(flex_data) -> bool:

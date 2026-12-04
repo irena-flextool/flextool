@@ -358,6 +358,25 @@ def _obj_storage_reference_price(b: _Build) -> Expr | None:
         * d.p_storage_state_reference_price * ref_price_factor)
 
 
+def _obj_storage_follow_shortfall(b: _Build) -> Expr | None:
+    """Cost of ending a horizon below the upper solve's planned storage level (follow_quantity)."""
+    d = b.d
+    if b.vq_follow_quantity_short is None or b.follow_price is None:
+        return None
+
+    # ─── OBJ. ─── storage_follow_quantity_shortfall ──────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # + Σ_{(n,d,t) ∈ follow_target} vq_follow_quantity_short[n,d,t] · λ[n,d,t] · w_ev[d,t]
+    #   λ = storage_nested_shortfall_penalty[n,d] where given, else ½ · penalty_up[n,d,t]   (4.9.0 D15)
+    #   w_ev = timestep_weight · inflation_op / period_share · branch_weight
+    # Prices each MWh a follow_quantity storage ends a horizon below the planned level (CUR/MWh).  A point event
+    # at the horizon end, weighted as the storage reference price term (no step_duration).
+    factor = d.p_timestep_weight * d.p_inflation_op / d.p_period_share
+    if d.pdt_branch_weight is not None:
+        factor = factor * d.pdt_branch_weight
+    return Sum(b.vq_follow_quantity_short * b.follow_price * factor)
+
+
 def _obj_invest_divest(b: _Build) -> Expr | None:
     """Investment and divestment costs of processes and storage nodes."""
     if not (b.has_invest_p or b.has_divest_p or b.has_invest_n or b.has_divest_n

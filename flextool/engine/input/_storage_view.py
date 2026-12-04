@@ -24,7 +24,8 @@ A built-in storage S on node X becomes internal entities with reserved names (:f
 :func:`flow_connection_name`, :func:`charge_unit_name`, :func:`discharge_unit_name`; D16):
 
 * node ``S|state`` (``node_type`` storage) takes S's parameters as above, its ``inflow`` and penalties, and a
-  ``penalty_method`` from the sign of the inflow (a slack only on the side the inflow needs);
+  ``penalty_method`` from the sign of the inflow (a slack only on the side the inflow needs; the upward one also
+  with ``storage_nested_method`` follow_quantity, whose hard floor it fills where the floor cannot be reached);
 * ``round_trip``: connection ``S|flow`` X → ``S|state`` (``S|state`` → X for ``discharge_only``) charges and
   discharges it: efficiency √``round_trip_efficiency``, unit size the flow size, the ``*_flow`` costs,
   ``other_operational_cost``, the lifecycle values of S and an ``invest_method`` without limits (the limits are the
@@ -101,7 +102,7 @@ NODE_PARAMETERS: dict[str, str] = {name: name for name in (
     "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
     "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
     "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_binding_method",
-    "storage_nested_method", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
+    "storage_nested_method", "storage_nested_shortfall_penalty", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
     "storage_state_reference_price", "storage_state_reference_value", "storage_state_start")}
 NODE_PARAMETERS.update({"invest_cost_energy": "invest_cost", "fixed_cost_energy": "fixed_cost",
                         "unit_size_energy": "virtual_unitsize", "number_of_existing_storages": "existing"})
@@ -192,6 +193,7 @@ ROUND_TRIP_CONVERTED: dict[str, int] = {
     **{name: -1 for name in (
         "invest_cost_energy", "fixed_cost_energy", "invest_cost_flow", "fixed_cost_flow", "life_extension_cost",
         "net_salvage_value", "other_operational_cost", "penalty_up", "penalty_down", "storage_state_reference_price",
+        "storage_nested_shortfall_penalty",
         "constraint_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
         "constraint_in_construction_capacity_coeff", "constraint_invested_capacity_coeff",
         "constraint_retired_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff",
@@ -507,6 +509,8 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
     inflow = given.get("inflow")
     signs = _leaves(inflow) if inflow is not None else []
     up, down = any(x < 0.0 for x in signs), any(x > 0.0 for x in signs)
+    # follow_quantity needs the upward slack: it fills a hard floor the storage cannot reach (4.9.0 D14, D17).
+    up = up or value("storage_nested_method") == "follow_quantity"
     node_values["penalty_method"] = {(True, True): "regular", (True, False): "up_only", (False, True): "down_only",
                                      (False, False): "off"}[(up, down)]
     if inflow is not None:

@@ -380,6 +380,8 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("unit",       "discount_rate"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("node",       "discount_rate"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("connection", "discount_rate"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # The shortfall penalty of follow_quantity (read by the cascade: _run_model._nested_storage).
+    ("node",       "storage_nested_shortfall_penalty"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # ─── node: (period, time) Params ─────────────────────────────────────
     # NODE_TIME_PARAM ⊇ {availability, storage_state_reference_value, self_discharge_loss}.
     # Cascade: pbt → pt → pd → p (write_pdtNode, time_first_priority=True).

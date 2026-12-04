@@ -1284,6 +1284,13 @@ horizon end gets a `storage_roll_end` row `plan_fix_quantity`, which
 the start of every roll that begins a `bind_within_period` period, come
 from the plan too.  `SolveConfig.hands_plans(upper, period, lower)` says
 whether a solve hands its plans for a period to a solve it contains.
+A `follow_quantity` node (plan or `storage_level`) gets `follow_quantity`
+(the horizon-end target), `follow_floor` (with its period: the model end,
+and each period end of a storage bound over periods) and `follow_price`
+rows (`_nested_storage._follow_rows`); the model writes
+`storage_follow_quantity_ge` with `vq_follow_quantity_short`, priced by
+`_obj_storage_follow_shortfall`, and `storage_follow_quantity_floor`
+(`_storage_links._follow_target` / `_follow_floor` / `_follow_price`).
 
 On the producer side `build_handoff_from_solution` sources each metric
 independently — quantity from `v_state` at fix-storage timesteps, price

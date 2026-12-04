@@ -123,11 +123,13 @@ realized. See [How to use Nested Rolling window solves](#how-to-use-nested-rolli
 **Long-term storage from the representative-period investment solve.** The investment solve can also hand the
 level of its long-term storages straight to the rolling dispatch, without a storage solve between them: give it
 `plans_to_lower_solve_periods` (the milestones it hands plans for) and give the storages a `*_blended_weights`
-`storage_binding_method` and `storage_nested_method` *fix_quantity*. The investment solve then builds a level plan of
+`storage_binding_method` and `storage_nested_method` *fix_quantity* or *follow_quantity*. The investment solve then builds a level plan of
 each such storage on the full timeline of the period: the level its chain of base periods starts the period from,
 and the level at every hour, rebuilt from the base period's chain level and the hours of its representative
-periods. Each roll of the dispatch ends its horizon at the planned level of that hour, and a roll that begins a period
-starts from the plan's start of the period. A planned level above the capacity the dispatch has in that period is
+periods. Each roll of the dispatch ends its horizon at the planned level of that hour (*fix_quantity*), or at least
+there with each MWh below it priced by `storage_nested_shortfall_penalty` and never below the plan at the end of the
+model (*follow_quantity*: the dispatch keeps what the representative periods cannot see, such as a cloudier week, and
+pays for the energy it leaves out), and a roll that begins a period starts from the plan's start of the period. A planned level above the capacity the dispatch has in that period is
 clipped to it (warning W-0645). A stochastic investment solve hands the plan of the `realized: yes` branch of each
 period; without one it stops with a configuration error.
 

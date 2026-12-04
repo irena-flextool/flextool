@@ -1045,6 +1045,10 @@
       "fix_usage"
     ],
     [
+      "storage_nested_method",
+      "follow_quantity"
+    ],
+    [
       "storage_solve_horizon_methods",
       "free"
     ],
@@ -3068,7 +3072,15 @@
       "storage_nested_method",
       "fix_nothing",
       "storage_nested_method",
-      "[choice] Used in nested solve sequences: how this storage follows the plan that the upper-level solve hands to the lower-level solves it contains (for the periods of its plans_to_lower_solve_periods). fix_nothing (default): not at all. fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies.",
+      "[choice] Used in nested solve sequences: how this storage follows the plan that the upper-level solve hands to the lower-level solves it contains (for the periods of its plans_to_lower_solve_periods). fix_nothing (default): not at all. fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). follow_quantity: at least the planned level; each MWh below it at a horizon end costs storage_nested_shortfall_penalty, and the level is never below the plan at the end of the model (and at each period end for storages bound over periods). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies. From a solve with representative periods, fix_quantity and follow_quantity follow the plan of a storage with a *_blended_weights storage_binding_method.",
+      "storage"
+    ],
+    [
+      "storage",
+      "storage_nested_shortfall_penalty",
+      null,
+      null,
+      "[CUR/MWh] Penalty for each MWh the storage ends a horizon of a lower solve below the planned level under storage_nested_method follow_quantity. Empty: half the penalty_up of the storage's node. Constant or period.",
       "storage"
     ],
     [
@@ -5904,6 +5916,18 @@
       "storage_nested_method",
       "str",
       0
+    ],
+    [
+      "storage",
+      "storage_nested_shortfall_penalty",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "storage_nested_shortfall_penalty",
+      "map",
+      1
     ],
     [
       "storage",

@@ -66,7 +66,8 @@ def _rp_weights(prefix: str) -> api.Map:
 
 
 def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unrealized: bool = False,
-           second_period: bool = False):
+           second_period: bool = False, swapped: bool = False, cloudy: tuple[int, int] | None = None,
+           gas: float = 20.0, price: float | None = None, node_storage_off: bool = False):
     """The toy U database; returns its URL and work folder."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -93,16 +94,20 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
         ("node", "e", "penalty_up", 10000.0),
         ("node", "e", "penalty_down", 10000.0),
         ("unit", "pv", "existing", 15.0), ("unit", "pv", "efficiency", 1.0),
-        ("unit", "gas", "existing", 20.0), ("unit", "gas", "efficiency", 1.0),
+        ("unit", "gas", "existing", gas), ("unit", "gas", "efficiency", 1.0),
         ("unit__outputNode", ("gas", "e"), "other_operational_cost", 100.0),
         ("unit__node__profile", ("pv", "e", "pvp"), "profile_method", "upper_limit"),
-        ("profile", "pvp", "profile", _m({**_pv_availability(), **(_pv_availability("u", swapped=True)
-                                                                    if second_period else {})}, "time")),
+        ("profile", "pvp", "profile", _m({**_pv_availability(swapped=swapped),
+                                          **({f"t{h:04d}": 2.0 / 3.0 for h in range(cloudy[0], cloudy[1] + 1)}
+                                             if cloudy else {}),
+                                          **(_pv_availability("u", swapped=True) if second_period else {})},
+                                         "time")),
         ("storage", "S", "storage_method", "round_trip"),
         ("storage", "S", "unit_size_energy", 120.0), ("storage", "S", "unit_size_flow", 20.0),
         ("storage", "S", "round_trip_efficiency", 1.0),
         ("storage", "S", "storage_binding_method", "bind_within_period_blended_weights"),
         ("storage", "S", "storage_nested_method", method),
+        ("storage", "S", "penalty_up", 10000.0),
         ("solve", "inv", "solve_mode", "single_solve"),
         ("solve", "inv", "period_timeset", _m({"p1": "ts_rp"}, "period")),
         ("solve", "inv", "years_represented", _m({"p1": 1.0}, "period")),
@@ -118,6 +123,13 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
         ("solve", "disp", "realized_periods", api.Array(["p1"])),
     ]
     values.append(("storage", "S", "number_of_existing_storages", 1.0))
+    if price is not None:
+        values.append(("storage", "S", "storage_nested_shortfall_penalty", price))
+    if node_storage_off:
+        # The storage is its node e (node_is_the_storage), and e has no balance slack.
+        values = [v for v in values if not (v[0] == "storage" and v[2] in (
+            "storage_method", "unit_size_flow", "round_trip_efficiency", "penalty_up"))]
+        values += [("storage", "S", "storage_method", "node_is_the_storage"), ("node", "e", "penalty_method", "off")]
     if second_period:
         # p2 on its own timeline (steps u0001-u0096) with the data of toy V: its chain starts full.
         entities += [("timeline", "tl2"), ("timeset", "ts_rp2"), ("timeset", "ts_full2")]
@@ -268,3 +280,74 @@ def test_stochastic_upper_solve_without_realized_branch_refused(tmp_path_factory
 
     with pytest.raises(FlexToolConfigError, match="realized: yes"):
         _run(tmp_path_factory, stochastic_unrealized=True)
+
+
+# ── follow_quantity ────────────────────────────────────────────────────────────────────────────────────────────────
+# C1 (toy U, mismatch: the real t25-36 is at 2/3, so p1's second day has no surplus; the plan is B1's), price 50:
+#   roll 1 charges 60 by t0012 and nothing after: 60 at t0030 against 90, shortfall 30 (charging with gas costs 100);
+#   roll 2 starts at 60, covers t49-54 from storage (gas 100 > 50): 45 at t0054 against 105, shortfall 60;
+#   roll 3 starts at 60, empties by t0072 and ends t0078 at 0 against 45, shortfall 45; roll 4 starts empty and
+#   covers t73-96 with gas: 60 MWh.  The floor at the end of the model is the plan's 0: it holds.  Total shortfall
+#   135 MWh, realised gas 60 MWh.
+# C2: C1 without a price: half the penalty_up 10000 = 5000 > gas, so gas charges what the sun misses: shortfall 0,
+#   realised gas 60 MWh; note W-0646 names the storage.
+# Toy V (deficit days first, the real t73-84 at 2/3: no surplus on the last day), price 50.  Plan: start 120, 60 / 0 /
+#   60 / 120 at the day ends, t0030 45, t0054 30, t0078 90, floor 120 at t0096.
+#   Roll 1 discharges 75 to 45 at t0030, roll 2 to 0 at t0048 and charges 30 to t0054, roll 3 charges 60 by t0060 and
+#   misses 30 at t0078 (shortfall 30), roll 4 has no surplus and the floor 120 needs 60 MWh of gas (100 < penalty_up).
+#   D1: gas 60, shortfall 30, no slack.  D2: no gas: roll 4 fills 60 MWh with the state slack (the storage's upward
+#   slack), no infeasible LP.
+
+
+def _gas(roll) -> float:
+    """Realised gas MWh of a roll (1 h steps; v_flow × unitsize)."""
+    unitsize = roll.flex_data.p_unitsize.frame.filter(pl.col("p").cast(pl.Utf8) == "gas")["value"]
+    return _realised(roll, "v_flow", "gas") * (float(unitsize[0]) if unitsize.len() else 1.0)
+
+
+def _short(steps) -> float:
+    return sum(sum(_values(r, "vq_follow_quantity_short").values()) for r in _rolls(steps)
+               if "vq_follow_quantity_short" in r.solution._vars)
+
+
+def test_follow_quantity_prices_the_shortfall(tmp_path_factory):
+    """C1."""
+    steps = _run(tmp_path_factory, method="follow_quantity", price=50.0, cloudy=(25, 36))
+    assert _short(steps) == pytest.approx(135.0, abs=1e-5)
+    assert sum(_gas(r) for r in _rolls(steps)) == pytest.approx(60.0, abs=1e-5)
+
+
+def test_follow_quantity_default_price(tmp_path_factory, coded_log):
+    """C2."""
+    steps = _run(tmp_path_factory, method="follow_quantity", cloudy=(25, 36))
+    assert _short(steps) == pytest.approx(0.0, abs=1e-5)
+    assert sum(_gas(r) for r in _rolls(steps)) == pytest.approx(60.0, abs=1e-5)
+    assert "W-0646" in coded_log()
+
+
+def test_follow_quantity_hard_floor(tmp_path_factory):
+    """D1: the floor at the end of the model makes roll 4 charge with gas."""
+    steps = _run(tmp_path_factory, method="follow_quantity", price=50.0, swapped=True, cloudy=(73, 84))
+    rolls = _rolls(steps)
+    assert _short(steps) == pytest.approx(30.0, abs=1e-5)
+    assert sum(_gas(r) for r in rolls) == pytest.approx(60.0, abs=1e-5)
+    assert _gas(rolls[-1]) == pytest.approx(60.0, abs=1e-5)
+    for roll in rolls:
+        assert sum(_values(roll, "vq_state_up").values()) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_follow_quantity_floor_filled_by_slack(tmp_path_factory):
+    """D2: without gas the state slack fills the floor; the LP stays feasible."""
+    steps = _run(tmp_path_factory, method="follow_quantity", price=50.0, swapped=True, cloudy=(73, 84), gas=0.0)
+    last = _rolls(steps)[-1]
+    assert last.solution.optimal
+    slack = sum(v for k, v in _values(last, "vq_state_up").items() if k[0] == STATE)
+    assert slack == pytest.approx(60.0, abs=1e-5)
+
+
+def test_follow_quantity_without_upward_slack_refused(tmp_path_factory):
+    """Q-A (4.9.0 D17): a follow_quantity storage whose node has no upward slack is a configuration error."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError, match="no upward balance slack"):
+        _run(tmp_path_factory, method="follow_quantity", node_storage_off=True)

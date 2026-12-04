@@ -255,7 +255,7 @@ class SolveHandoff:
     storage_level: pl.DataFrame | None = None
 
     # The chronological level plan (MWh) of a representative-period solve, on the base timeline, for the
-    # blended-weight storage nodes with a plan method (fix_quantity) and the periods of its
+    # blended-weight storage nodes with a plan method (fix_quantity, follow_quantity) and the periods of its
     # plans_to_lower_solve_periods: ``[node, period, step, start, value]``; ``start`` true: the level at the start
     # of ``step`` (the period's first step: where its base-period chain starts), else at its end (the rebuilt level
     # of every base-period step the blocks cover).  Replaces fix_storage_quantity and storage_level of such a
