@@ -17,7 +17,7 @@ from flextool.engine.input._axis_enums import alias_to_axis, schema_dtype
 from flextool.engine.input._lifetime_roles import (
     LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
-    REINVEST_AUTOMATIC,
+    resolve_lifetime_method,
 )
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.params._period_values import ed_values_online
@@ -244,8 +244,8 @@ def _lifetime_method_with_default_lf(
                    .with_columns(method=pl.lit(LIFETIME_METHOD_DEFAULT)))
     rows = pl.concat([explicit, default_e], how="vertical")
     return (rows.join(with_life, on="e", how="left", maintain_order="left")
-                .with_columns(method=pl.when(pl.col("_life")).then(pl.col("method"))
-                                       .otherwise(pl.lit(REINVEST_AUTOMATIC)))
+                .with_columns(method=pl.struct("method", "_life").map_elements(
+                    lambda r: resolve_lifetime_method(r["method"], bool(r["_life"])), return_dtype=pl.Utf8))
                 .drop("_life"))
 
 

@@ -474,8 +474,8 @@ For a unit, connection or storage node `e` in period `d`:
     The `lifetime_method` of an entity is its own, else `reinvest_choice`
     (`_lifetime_roles.LIFETIME_METHOD_DEFAULT`); without a
     `lifetime_technical` it is `reinvest_automatic`, the capacity never ends
-    (`_lifetime_roles.resolve_lifetime_method`, read by
-    `_lifetime_inputs._lifetime_method_with_default_lf`);
+    (`_lifetime_roles.resolve_lifetime_method`, applied per entity by
+    `_lifetime_inputs._lifetime_method_with_default_lf` and the validators);
   - `prebuilt[e,d]`: the same over the cohorts in service from the start of
     `d` (`y[d] > y_on`), not starting to operate in `d`;
   - `retired[e,d] = Σ_{d′ : (e,d′,d) ∈ retired} v_divest[e,d′] + v_divested_built[e,d]`: a retirement

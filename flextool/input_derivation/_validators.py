@@ -2682,7 +2682,8 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
     default_method = str(_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
     methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
     automatic = sorted(e for e in (cost | years) & with_life
-                       if resolve_lifetime_method(methods.get(e, default_method), True) not in _BOUNDED_LIFETIME)
+                       if resolve_lifetime_method(methods.get(e, default_method), e in with_life)
+                       not in _BOUNDED_LIFETIME)
     for ent in automatic:
         method = methods.get(ent, default_method)
         given = " and ".join(name for name, ents in ((LIFE_EXTENSION_COST, cost), (LIFE_EXTENSION_YEARS, years))
