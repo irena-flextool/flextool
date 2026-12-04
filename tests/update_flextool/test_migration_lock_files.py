@@ -143,3 +143,32 @@ def test_the_window_scan_removes_leftover_locks_no_one_holds(tmp_path: Path, sch
         InputSourceManager(project, load_project_settings(project)).plan_db_migrations()
         assert sorted(p.name for p in src.iterdir()) == ["a.sqlite", "b.sqlite", "b.sqlite.migrate.lock"]
     assert sorted(p.name for p in src.iterdir()) == ["a.sqlite", "b.sqlite"]
+
+
+def test_a_lock_file_being_removed_is_opened_again_after_a_wait(tmp_path: Path, monkeypatch) -> None:
+    """Windows refuses to open a removed lock file another program still has open ("delete pending"): the lock
+    tries again with a growing wait, and names the file when it never opens."""
+    import builtins
+
+    lock = tmp_path / "x.sqlite.migrate.lock"
+    refusals = [PermissionError(13, "Access is denied")] * 2
+    waits: list[float] = []
+    real_open = builtins.open
+
+    def _open(*args, **kwargs):
+        if refusals:
+            raise refusals.pop()
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(fl, "open", _open, raising=False)
+    monkeypatch.setattr(fl.time, "sleep", waits.append)
+    with fl.exclusive_file_lock(lock):
+        assert lock.is_file()
+    assert waits == [0.05, 0.1]
+
+    refusals[:] = [PermissionError(13, "Access is denied")] * 10
+    waits.clear()
+    with pytest.raises(fl.FileLockError, match="Cannot open the lock file .*x.sqlite.migrate.lock: Access is denied"):
+        with fl.exclusive_file_lock(lock):
+            pass
+    assert waits == [0.05, 0.1, 0.2, 0.4, 0.8]

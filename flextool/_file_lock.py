@@ -152,6 +152,28 @@ def _release_and_remove(lock_fh, lock_path: str | os.PathLike) -> None:
             pass                    # another process has it open: it removes the file when it is done
 
 
+#: The waits between the tries to open a lock file Windows refuses while it is being removed (seconds).
+_OPEN_RETRY_S = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+
+def _open_lock_file(lock_path: str | os.PathLike):
+    """Open (create) *lock_path* for locking.  On Windows a removed file stays "delete pending" while another program
+    (an antivirus, an indexer, a sync client) still has it open, and opening the name is refused meanwhile: try
+    again a few times with a growing wait, then raise :class:`FileLockError` naming the file."""
+    for wait in (*_OPEN_RETRY_S, None):
+        try:
+            return open(lock_path, "a", encoding="utf-8")
+        except PermissionError as exc:
+            if wait is None:
+                raise FileLockError(
+                    exc.errno,
+                    f"Cannot open the lock file {lock_path}: {exc.strerror or exc}. Another program (an antivirus or "
+                    f"a sync client) may still hold it; try again in a moment.",
+                ) from exc
+            time.sleep(wait)
+    raise AssertionError("unreachable")
+
+
 @contextmanager
 def exclusive_file_lock(
     lock_path: str | os.PathLike,
@@ -166,7 +188,7 @@ def exclusive_file_lock(
     """
     waited = False
     while True:
-        lock_fh = open(lock_path, "a", encoding="utf-8")
+        lock_fh = _open_lock_file(lock_path)
         try:
             if not try_lock_exclusive(lock_fh):
                 if on_wait is not None and not waited:
