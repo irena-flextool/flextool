@@ -102,6 +102,20 @@ def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
     return v85_edited_text(name_at_v85(key), text)
 
 
+def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
+    """*text* of the definition *key* (its name before v85) as the steps from 85 on write it: :func:`as_v85_writes`,
+    then the v86 text edits of its current name (:func:`name_now`; ``common.edited_text``, which keeps the rest of an
+    edited text)."""
+    from flextool.update_flextool.db_migration import v86
+    from flextool.update_flextool.db_migration.common import edited_text
+
+    text = as_v85_writes(key, text)
+    if text is None:
+        return None
+    edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
+    return edited_text(edits.get(name_now(key), ()), text)
+
+
 def without_built_in_storages(data: dict) -> dict:
     """The fixture data *data* (the JSON import form) without its built-in storages (a storage without a
     ``node_is_the_storage`` value) and every entity, entity alternative and value that names one: what a database
@@ -122,6 +136,19 @@ def without_built_in_storages(data: dict) -> dict:
     return data
 
 
+def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
+    """*text* of the definition *key* (its class and name at data version 86) with the v86 text edits undone: the
+    description a database at 85 holds (the 4.8.0 shipped text, where the shipped schema has the 4.9.0 one)."""
+    from flextool.update_flextool.db_migration import v86
+
+    if text is None:
+        return None
+    edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
+    for old, new in reversed(edits.get(key, ())):
+        text = text.replace(new, old)  # an insertion's new part holds its old part: no guard on the old one
+    return text
+
+
 def as_v85_data(data: dict) -> dict:
     """The fixture data *data* (data version 86, the JSON import form) in the vocabulary of data version 85: the v86
     renames undone (``storage_nested_method`` / ``plans_to_lower_solve_periods`` and the value list), the
@@ -131,7 +158,6 @@ def as_v85_data(data: dict) -> dict:
     import copy
 
     from flextool.update_flextool.db_migration import v86
-    from flextool.update_flextool.db_migration.common import edited_text
 
     def packed(value) -> list:
         return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), "str"]
@@ -139,8 +165,6 @@ def as_v85_data(data: dict) -> dict:
     data = copy.deepcopy(data)
     renamed = {(cls, new): old for cls, old, new in v86.V86_RENAMES}
     added = {("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")}
-    reverse = {key: tuple((new, old) for old, new in parts) for key, parts in {
-        **v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}.items()}
     follow = packed("follow_quantity")[0]
     data["parameter_value_lists"] = [
         [v86.V86_OLD_NESTED_LIST if r[0] == v86.V86_NESTED_LIST else r[0], *r[1:]]
@@ -152,8 +176,7 @@ def as_v85_data(data: dict) -> dict:
         if key in added:
             continue
         row = list(row)
-        if key in reverse and row[4]:
-            row[4] = edited_text(reverse[key], row[4])
+        row[4] = before_v86_text(key, row[4])
         if key in renamed:
             row[1] = renamed[key]
         if row[3] == v86.V86_NESTED_LIST:

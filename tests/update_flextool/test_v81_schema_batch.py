@@ -59,7 +59,8 @@ from spinedb_api.exception import NothingToCommit
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v81, v82
 from flextool.update_flextool.db_migration import migrate_database
-from tests.db_utils import json_to_db, names_before_v85
+from flextool.update_flextool.db_migration.v86 import V86_RENAMES
+from tests.db_utils import before_v86_text, json_to_db, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -124,14 +125,18 @@ def _shipped(*, as_v81: bool = False) -> tuple[dict, dict[str, list[str]]]:
     """``({(class, name): description}, lists)`` of the shipped schema.  ``as_v81``: a description that a later step
     rewrote (v82: the ones naming the model's discount parameters or what reinvest_automatic does) is the v81
     text, as a database migrated to 81 has it.  A definition v85 moved to ``storage`` is under its node name
-    (:func:`tests.db_utils.names_before_v85`)."""
+    (:func:`tests.db_utils.names_before_v85`); a text v86 edited is the 4.8.0 one (:func:`tests.db_utils.before_v86_text`)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     lists: dict[str, list[str]] = {}
     for name, value in schema["parameter_value_lists"]:
         lists.setdefault(name, []).append(value)
     before_v85 = names_before_v85()
-    texts = {before_v85.get((r[0], r[1]), (r[0], r[1])): r[4] for r in schema["parameter_definitions"]}
+    # The 4.8.0 text where data version 86 edited it (4.9.0 D6 / D7: build_year and age_at_model_start apply to a
+    # constant existing only); a definition v86 renamed is under its name at 85.
+    at_85 = {(cls, new): (cls, old) for cls, old, new in V86_RENAMES}
+    texts = {before_v85.get(at_85.get((r[0], r[1]), (r[0], r[1])), at_85.get((r[0], r[1]), (r[0], r[1]))):
+             before_v86_text((r[0], r[1]), r[4]) for r in schema["parameter_definitions"]}
     if as_v81:
         texts.update({key: v81._v81_texts()[key] for key in v82._v82_texts() if key in v81._v81_texts()})
     return texts, lists

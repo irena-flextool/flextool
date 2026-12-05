@@ -223,7 +223,7 @@ def test_compare_runs_overview_is_short(mctx) -> None:
 
 
 def test_compare_inputs_is_short(mctx) -> None:
-    """The largest pair of tests.json: 164 values that differ.  Counts by alternative and class are complete; 30
+    """The largest pair of tests.json: 168 values that differ.  Counts by alternative and class are complete; 30
     rows by default.  Before: 87 rows cut at the character cap, 19 810 characters (about 9 200 tokens).
 
     Data version 81 moves each ``lifetime`` value to ``lifetime_technical`` only (``payback_time`` stays empty and
@@ -236,12 +236,17 @@ def test_compare_inputs_is_short(mctx) -> None:
     5 node values and 2 profiles; it has ``node_type`` balance, 6 storage values (count, self_discharge_loss,
     storage_binding_method, storage_method, storage_start_end_method, unit_size_energy) and the 2 profiles: +2.
     water_sink (only in test_a_lot) had 4 node values; it has ``node_type`` balance and 5 storage values (count,
-    storage_method, storage_start_end_method, storage_state_start, unit_size_energy): +2."""
+    storage_method, storage_start_end_method, storage_state_start, unit_size_energy): +2.
+
+    Data version 86 (4.9.0 D10: lifetime_method defaults to reinvest_choice) writes reinvest_automatic next to each
+    lifetime_technical that relied on the old default, so the four differing lifetimes (battery_invest: storage
+    battery and connection battery_inverter; coal_invest: unit coal_plant; wind_invest: unit wind_plant, all in
+    test_a_lot only) bring four lifetime_method values: 164 + 4 = 168."""
     text = _text(mctx, "compare_inputs", scenario_a="5weeks_battery_intraperiod_blocks", scenario_b="test_a_lot")
     out = json.loads(text)
-    assert out["total_values"] == 164
-    assert sum(n for per_class in out["by_alternative"].values() for n in per_class.values()) == 164
+    assert out["total_values"] == 168
+    assert sum(n for per_class in out["by_alternative"].values() for n in per_class.values()) == 168
     assert len(out["differences"]) == 30
-    assert out["shown"] == (f"30 of {out['total_rows']} rows (164 values); pass alternative or entity_class, or a "
+    assert out["shown"] == (f"30 of {out['total_rows']} rows (168 values); pass alternative or entity_class, or a "
                             "larger max_rows")
     assert len(text) <= 8_000 and approx_tokens(text, "json") <= 3_800

@@ -270,6 +270,12 @@ def imported(imported_with_report: tuple[str, ImportReport]) -> str:
 #:   availability x capacity, the other units and transfers by their flow,
 #:   exports on the demand side.  It is the pre-v79 counting that differed
 #:   from FT2, so a new import has nothing to warn about -> removed like the rest.
+#: * lifetime_method_written (v86, 4.9.0 D10 / D12): the importer writes a
+#:   lifetime (lifetime_technical from v81) on the units, storages and
+#:   connections and no lifetime_method; v86 writes reinvest_automatic there,
+#:   the default the import was made under (FT2 pays the annuity for ever, it
+#:   retires nothing at the end of life), so the imported meaning is unchanged
+#:   and a new import has nothing to warn about -> removed like the rest.
 #: The data-dependent markers (storage_fix_method_rewritten,
 #: solve_step_series_combined, energy_margin_adder_per_original_step,
 #: ladder_tier_labels_as_written, unnamed_maps_read_per_depth) are NOT written:
@@ -280,7 +286,7 @@ EXPECTED_MARKERS = sorted("flextool_behaviour_change:" + name for name in (
     "acceptance_ceiling_follows_tolerance", "annuity_timing", "capacity_margin_counts_by_flow",
     "chained_solve_costs_from_run_start",
     "coarse_process_flows", "construction_lead_time_commissioning",
-    "dc_power_flow_lines_beside_dc_links", "price_ladder_periods_from_solve_periods",
+    "dc_power_flow_lines_beside_dc_links", "lifetime_method_written", "price_ladder_periods_from_solve_periods",
     "ramp_branch_point_shutdown_once", "retirement_of_existing_capacity_only",
     "stochastic_branch_period_years", "storage_default_fix_nothing",
     "user_constraint_prebuilt_nets_retirements",

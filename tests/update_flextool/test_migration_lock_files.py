@@ -16,6 +16,7 @@ import pytest
 
 from flextool import _file_lock as fl
 from flextool.update_flextool.db_migration import MigrationCancelled, migrate_database
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.frozen import read_db_version_ro
 from flextool.update_flextool.migrate_before_run import migration_lock_path
 
@@ -95,7 +96,7 @@ def test_a_migration_leaves_no_lock_file(tmp_path: Path, v84_schema_db_url: str)
     db = _v84(v84_schema_db_url, tmp_path / "ok" / "a.sqlite")
     migration_lock_path(db).write_text("", encoding="utf-8")   # a leftover of an earlier FlexTool
     migrate_database(str(db))
-    assert read_db_version_ro(db) == 85
+    assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION
     assert not migration_lock_path(db).exists()
     assert (db.parent / "a.sqlite.v84.bak").is_file()          # a release keeps the copy (D9)
 
@@ -124,7 +125,7 @@ def test_a_test_copy_keeps_no_pre_migration_copy(tmp_path: Path, v84_schema_db_u
     upgraded, failed, _messages = check_and_upgrade_database(gui)
     assert (upgraded, failed) == (True, False)
     for db in (cli, gui):
-        assert read_db_version_ro(db) == 85
+        assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION
         assert sorted(p.name for p in db.parent.iterdir()) == ["a.v85test.sqlite"]
 
 

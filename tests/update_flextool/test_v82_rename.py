@@ -40,7 +40,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner, v81, v82
 from flextool.update_flextool.db_migration import migrate_database
 
-from tests.db_utils import as_v85_writes, name_at_v85
+from tests.db_utils import as_v85_writes, as_written_now, name_at_v85, name_now
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
@@ -153,11 +153,12 @@ def test_definitions_keep_their_defaults_and_get_the_shipped_fields(renamed) -> 
 
 
 def test_descriptions_are_the_shipped_ones(renamed) -> None:
-    """At 82 each text is the v82 one; the shipped text is that text as v85 writes it where v85 moved the definition
-    to ``storage``."""
+    """At 82 each text is the v82 one; the shipped text is that text as the later steps write it: v85 where it moved
+    the definition to ``storage``, v86 where 4.9.0 edited it (D10, D18 / D20: ``storage_nested_fix_method`` is
+    ``storage_nested_method``)."""
     after, shipped = renamed["after"]["defs"], _shipped()
     for key, text in v82._v82_texts().items():
-        assert after[key][0] == text and shipped[name_at_v85(key)] == as_v85_writes(key, text), key
+        assert after[key][0] == text and shipped[name_now(key)] == as_written_now(key, text), key
     assert "discount_offset_investment - 1" in after[("unit", "discount_rate")][0]
     assert "social_discount_rate" in after[("node", "payback_time")][0]
 
@@ -386,8 +387,8 @@ _REPLACEMENT_TEXTS = ("lifetime_method", "lifetime_technical", "invest_cost", "a
 def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> None:
     """A database made by a development build before v82 described the replacement of reinvest_automatic capacity,
     stamped 84: its descriptions of these definitions are the v81 ones (payback_time the shipped v82 one), with the
-    shipped defaults.  It gets the current ones (a node one as v85 writes it on ``storage``); a description the user
-    edited (here unit.lifetime_method) is kept.  At the current version it is not stale."""
+    shipped defaults.  It gets the current ones (a node one as v85 writes it on ``storage``, with the v86 edits); a
+    description the user edited (here unit.lifetime_method) keeps its text apart from the parts v86 replaces.  At the current version it is not stale."""
     url = _seed(tmp_path_factory, f"v82_replacement_texts_{edited}", 84)
     old = {key: pair[1] for key, pair in v82._v82_superseded().items() if key[1] in _REPLACEMENT_TEXTS}
     assert len(old) == 3 * len(_REPLACEMENT_TEXTS)
@@ -406,11 +407,13 @@ def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> 
     migrate_database(url)
     with open_database_mapping(url) as db:
         for (cls, name), text in old.items():
-            now_cls, now_name = name_at_v85((cls, name))
+            now_cls, now_name = name_now((cls, name))
             got = db.get_item("parameter_definition", entity_class_name=now_cls, name=now_name)["description"]
             if edited and (cls, name) == ("unit", "lifetime_method"):
-                assert got == text + " My note."
+                # The v82 refresh keeps the edited text; v86 still replaces its parts (D10: reinvest_choice is the
+                # default) and keeps the note.
+                assert got == as_written_now((cls, name), text + " My note.") and got.endswith(" My note.")
             else:
-                assert (got == as_v85_writes((cls, name), v82._v82_texts()[(cls, name)])
-                        == _shipped()[(now_cls, now_name)] != as_v85_writes((cls, name), text))
+                assert (got == as_written_now((cls, name), v82._v82_texts()[(cls, name)])
+                        == _shipped()[(now_cls, now_name)] != as_written_now((cls, name), text))
     assert not head._head_defaults_stale_ro(path)
