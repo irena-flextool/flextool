@@ -1175,9 +1175,9 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
     tuples.  Column ``f`` here is flextool's name for the profile.
 
     For each ``(unit, node, profile)`` row with the requested method,
-    emit two rows when the (unit, node) is a unit__inputNode (sink=unit,
-    source=node) and one row per unit__outputNode (sink=node,
-    source=unit).  A connection profile-method row maps to every arc of
+    one row per arc of the unit (the collapsed arc table) that leaves the
+    node (a unit__inputNode: source=node) or enters it (a
+    unit__outputNode: sink=node).  A connection profile-method row maps to every arc of
     the connection, or to its arcs into the node of its
     ``connection__profile_sink`` row.
     """
@@ -1194,17 +1194,24 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
                     .filter(pl.col("value") == method)
                     .select("unit", "node",
                              alias_to_axis("profile", "f")))
-        # Input side (node=source, sink=unit).
+        # Input side (source=node): the unit's arcs out of the node in the collapsed arc table — (unit, node, unit)
+        # for an indirect unit, the one direct arc (unit, node, output_node) for a direct unit, on which an input
+        # profile acts on the output flow (reference/units.md, a unit with one input and one output; the CSV emit
+        # does the same, emit._dispatchers process__source__sink__profile__profile_method_direct).  A bare
+        # (unit, node, unit) for a direct unit named a flow that does not exist: the profile row had no flow and the
+        # solve stopped.
         uin = _try_entities(source, "unit__inputNode")
+        collapsed = None
         if uin is not None:
+            collapsed = process_source_sink_collapsed(source)
+            in_pf = (unp_lz
+                     .join(uin.lazy(), on=["unit", "node"], how="inner")
+                     .select(alias_to_axis("unit", "p"),
+                             alias_to_axis("node", "source"),
+                             "f"))
             parts.append(
-                unp_lz.join(uin.lazy(), on=["unit", "node"], how="inner")
-                       .select(
-                           alias_to_axis("unit", "p"),
-                           alias_to_axis("node", "source"),
-                           alias_to_axis("unit", "sink"),
-                           "f",
-                       ))
+                in_pf.join(collapsed.lazy(), on=["p", "source"], how="inner")
+                     .select("p", "source", "sink", "f"))
         # Output side (sink=node).  The ``source`` slot is the unit's REAL
         # input-node, NOT the unit name: a DIRECT (constant_efficiency)
         # unit with an input node carries its output flow on the arc
@@ -1221,7 +1228,7 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
         # name — this branch is then a byte-exact no-op for VRE units.
         uout = _try_entities(source, "unit__outputNode")
         if uout is not None:
-            collapsed = process_source_sink_collapsed(source)
+            collapsed = process_source_sink_collapsed(source) if collapsed is None else collapsed
             out_pf = (unp_lz
                       .join(uout.lazy(), on=["unit", "node"], how="inner")
                       .select(alias_to_axis("unit", "p"),
@@ -2259,6 +2266,9 @@ _AUTHORITATIVE_SETS: tuple[str, ...] = (
     # (emit._arc_unions._compute_ramp_family): "no limited arc" must not fall back to a seed.
     "process_source_sink_ramp_limit_source_up", "process_source_sink_ramp_limit_source_down",
     "process_source_sink_ramp_limit_sink_up", "process_source_sink_ramp_limit_sink_down",
+    # Complete reads of unit__node__profile / connection__profile by profile_method, on the arcs of the collapsed
+    # arc table: a seed built from another classification must not leave a profile row on an arc the model lacks.
+    "process_profile_upper", "process_profile_lower", "process_profile_fixed",
     # Method-gated (co2_method / reserve_method), complete reads: with no period cap / only no_reserve
     # groups the seed is empty too, so a stale seed must not come back.
     "group_co2_max_period", "reserve_upDown_group",
