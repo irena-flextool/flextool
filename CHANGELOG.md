@@ -20,7 +20,8 @@
   window's re-plot, `flextool-write-outputs`) squeezed every one-column table: a set with one member (for example
   one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row
   series became a single number.  Sets now come back as the sets the run held, also with more members (their
-  CSVs no longer carry a `scenario` column).
+  CSVs no longer carry a `scenario` column).  The CSV of a set (`nodeGroupIndicators.csv`, `nodeGroupDispatch.csv`
+  and the like) also lost its leading `index` column of row numbers, as the Excel sheets of the sets never had it.
 - **The window's dialogs open on every desktop.** The Project menu, Plot settings, parameter group, file, Update,
   Add input sources, project export and import dialogs asked for the keyboard and mouse before the desktop had shown
   them; on a desktop that shows windows a moment later this failed and the dialog did nothing.  Every dialog now

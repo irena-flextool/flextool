@@ -200,7 +200,7 @@ def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> 
     """Re-plotting a one-step run from its parquet files writes every CSV as the solve wrote it.  The replay used to
     squeeze each one-column table: a one-row set table (``nodeGroupIndicators``: group ``electricity`` of
     ``tests.json`` ``init`` has ``print_indicators``) came back with rows and columns swapped.  A set is written as
-    its frame with a row-number column, so the file is ``index,group`` / ``0,electricity``."""
+    its members, without a row number (as the Excel sheets), so the file is ``group`` / ``electricity``."""
     import shutil
 
     from flextool.process_outputs.write_outputs import write_outputs
@@ -220,11 +220,14 @@ def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> 
                   write_methods=["csv"], fallback_output_location=str(replay), read_parquet_dir=True)
     replay_csv = replay / "output_csv" / scen
     assert (replay_csv / "nodeGroupIndicators.csv").read_text(encoding="utf-8").splitlines() == [
-        "index,group", "0,electricity"]
-    # Every set table (written with the row-number column ``index``) is the same file as the solve's.  (The other
-    # tables differ by design: a replay has no solve column, which comes from the solve's sets.)
-    sets = [p.name for p in sorted(solved_csv.glob("*.csv"))
-            if p.read_text(encoding="utf-8").startswith("index,")]
+        "group", "electricity"]
+    # Every set table is the same file as the solve's.  (The other tables differ by design: a replay has no solve
+    # column, which comes from the solve's sets.)
+    from flextool.lean_parquet import read_lean_parquet
+
+    sets = [p.stem + ".csv" for p in sorted(parquet.glob("*.parquet"))
+            if read_lean_parquet(p).columns.nlevels == 1 and list(read_lean_parquet(p).columns.names) == [None]
+            and (solved_csv / (p.stem + ".csv")).exists()]
     assert "nodeGroupIndicators.csv" in sets and "nodeGroupDispatch.csv" in sets
     differ = [name for name in sets
               if (replay_csv / name).read_text(encoding="utf-8") != (solved_csv / name).read_text(encoding="utf-8")]

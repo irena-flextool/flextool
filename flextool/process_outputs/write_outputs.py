@@ -1452,7 +1452,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
                 csv_path = os.path.join(csv_dir, csv_filename)
                 if isinstance(df, pd.Index):
-                    df = df.to_frame(index=False)
+                    df = pd.DataFrame(index=df)     # a set: its members, as the run writes them
                 df_copy = df.reset_index()
                 df_copy.columns.names = [None] * df_copy.columns.nlevels
                 _describe_csv(table_name, csv_filename, df, df_copy)
@@ -1465,9 +1465,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             rename_raw = settings.get('rename', {})
             used_csv_names = reserved_csv_names(with_summary=True)
             for table_name, df in results.items():
-                if isinstance(df, (pd.MultiIndex, pd.Index)):
-                    df = df.to_frame(index=False)
-                if 'solve' not in df.index.names and 'period' in df.index.names:
+                is_set = isinstance(df, (pd.MultiIndex, pd.Index))
+                if is_set:
+                    df = pd.DataFrame(index=df)     # a set: its members as the columns, no row number
+                if not is_set and 'solve' not in df.index.names and 'period' in df.index.names:
                     if 'time' in df.index.names:
                         # Use per-timestep mapping for dispatch data (correct per-roll solve names)
                         # Build a dict from (period, time) → solve to avoid sort-merge reordering
