@@ -82,7 +82,10 @@ def unitsize_cascade(base: pl.LazyFrame,
             agg = pl.col(name).sort_by([pl.col(name).abs(), pl.col(name)], descending=[True, True]).first()
         else:
             agg = pl.col(name).max()
-        reduced = frame.select(key, value.alias(name)).group_by(key).agg(agg)
+        # An empty or NaN period value says nothing about the size: it never wins the reduction.
+        reduced = (frame.select(key, value.alias(name))
+                   .filter(pl.col(name).is_not_null() & pl.col(name).is_not_nan())
+                   .group_by(key).agg(agg))
         out = out.join(reduced, on=key, how="left")
     return out.with_columns(
         us=pl.when(pl.col("vu").fill_null(0.0) > 0.0)

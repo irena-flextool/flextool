@@ -16,7 +16,8 @@ from tests.engine._unit_db import b64, make_db, run, utf8
 
 def _cascade(existing: dict[str, list[float]]) -> dict[str, float]:
     base = pl.LazyFrame({"e": ["a", "b", "c", "d", "none"]})
-    ex = pl.LazyFrame([(e, v) for e, vs in existing.items() for v in vs], schema=["e", "ex"], orient="row")
+    ex = pl.LazyFrame([(e, v) for e, vs in existing.items() for v in vs],
+                      schema={"e": pl.Utf8, "ex": pl.Float64}, orient="row")
     out = unitsize_cascade(base, None, ex, key="e").collect()
     return dict(out.iter_rows())
 
@@ -28,6 +29,12 @@ def test_cascade_takes_the_largest_magnitude_with_its_sign() -> None:
 
 def test_cascade_tie_takes_the_positive_value() -> None:
     assert _cascade({"a": [-40.0, 40.0]})["a"] == 40.0
+
+
+def test_cascade_ignores_empty_and_nan_period_values() -> None:
+    """An empty or NaN period value never wins: {None, 100} → 100, {NaN, 50} → 50, {None} → 1000 (no value)."""
+    got = _cascade({"a": [None, 100.0], "b": [float("nan"), 50.0], "c": [None]})
+    assert (got["a"], got["b"], got["c"]) == (100.0, 50.0, UNITSIZE_DEFAULT)
 
 
 _CHAIN = ["init", "west", "coal", "anti_energy_plant"]
