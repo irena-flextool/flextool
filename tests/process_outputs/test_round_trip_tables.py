@@ -193,3 +193,57 @@ def test_one_step_run(tmp_path_factory) -> None:
     flows = _table(folder, "storage_flow_dt_ep")
     assert float(flows[("S", "discharge")].iloc[0]) == pytest.approx(10.0, abs=1e-6)
     assert float(flows[("S", "discharge_loss")].iloc[0]) == pytest.approx(10.0 / 9.0, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_replay_of_a_one_step_run_writes_the_solved_tables(tmp_path_factory) -> None:
+    """Re-plotting a one-step run from its parquet files writes every CSV as the solve wrote it.  The replay used to
+    squeeze each one-column table: a one-row set table (``nodeGroupIndicators``: group ``electricity`` of
+    ``tests.json`` ``init`` has ``print_indicators``) came back with rows and columns swapped.  A set is written as
+    its frame with a row-number column, so the file is ``index,group`` / ``0,electricity``."""
+    import shutil
+
+    from flextool.process_outputs.write_outputs import write_outputs
+    from tests.engine._unit_db import FLEXTOOL_ROOT
+
+    base = _base(steps=1, inflow=[-10.0], cheap_avail=[1.0], peak=False)
+    part = _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5)
+    steps, wf, scen = _RUNS.get(tmp_path_factory, alt="rt_one_step", values=base[1] + part[1], base_chain=["init"],
+                                entities=base[0] + part[0])
+    solved = tmp_path_factory.mktemp("rt_one_step_csv")
+    parquet = write_run_outputs(steps, wf, scen, solved, write_methods=("parquet", "csv"))
+    solved_csv = next(solved.rglob("output_csv")) / scen
+    replay = tmp_path_factory.mktemp("rt_one_step_replay")
+    shutil.copytree(parquet, replay / "output_parquet" / scen)
+    write_outputs(scenario_name=scen, output_location=str(replay), subdir=scen,
+                  output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
+                  write_methods=["csv"], fallback_output_location=str(replay), read_parquet_dir=True)
+    replay_csv = replay / "output_csv" / scen
+    assert (replay_csv / "nodeGroupIndicators.csv").read_text(encoding="utf-8").splitlines() == [
+        "index,group", "0,electricity"]
+    # Every set table (written with the row-number column ``index``) is the same file as the solve's.  (The other
+    # tables differ by design: a replay has no solve column, which comes from the solve's sets.)
+    sets = [p.name for p in sorted(solved_csv.glob("*.csv"))
+            if p.read_text(encoding="utf-8").startswith("index,")]
+    assert "nodeGroupIndicators.csv" in sets and "nodeGroupDispatch.csv" in sets
+    differ = [name for name in sets
+              if (replay_csv / name).read_text(encoding="utf-8") != (solved_csv / name).read_text(encoding="utf-8")]
+    assert differ == []
+    state = (replay_csv / "storage_state__dt.csv").read_text(encoding="utf-8").splitlines()
+    assert float(state[-1].split(",")[-1]) == pytest.approx(350.0 / 9.0, abs=1e-6)
+
+
+def test_replay_reads_one_row_tables_in_their_solved_shape(tmp_path) -> None:
+    """A one-row Series comes back a Series (not a scalar), a one-row set an Index (not a Series of its cells)."""
+    from flextool.lean_parquet import write_lean_parquet
+    from flextool.process_outputs.write_outputs import _replay_table
+
+    series = pd.Series([3.5], index=pd.Index(["p2020"], name="period"))
+    write_lean_parquet(pd.concat({"scen": series}, axis=1, names=["scenario"]), str(tmp_path / "s.parquet"))
+    groups = pd.Index(["electricity"], name="group").to_frame(index=False)
+    groups.insert(0, "scenario", "scen")
+    write_lean_parquet(groups, str(tmp_path / "g.parquet"))
+    back = _replay_table(str(tmp_path / "s.parquet"))
+    assert isinstance(back, pd.Series) and back.to_dict() == {"p2020": 3.5}
+    back_groups = _replay_table(str(tmp_path / "g.parquet"))
+    assert isinstance(back_groups, pd.Index) and list(back_groups) == ["electricity"] and back_groups.name == "group"

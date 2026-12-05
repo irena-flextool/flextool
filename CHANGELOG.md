@@ -1,3 +1,13 @@
+## Release 4.8.1 (unreleased) — bug fixes (no data-version change)
+
+### Fixes
+
+- **Re-plotting results from their parquet files keeps one-row tables as the run wrote them.** A re-plot (the
+  window's re-plot, `flextool-write-outputs`) squeezed every one-column table: a set with one member (for example
+  one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row
+  series became a single number.  Sets now come back as the sets the run held, also with more members (their
+  CSVs no longer carry a `scenario` column).
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
 Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated

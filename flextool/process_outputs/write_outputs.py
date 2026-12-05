@@ -135,6 +135,22 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
     return csv_filename
 
 
+def _replay_table(path: str) -> "pd.DataFrame | pd.Series | pd.Index":
+    """A result table read back from its parquet in the shape the solve held it (the parquet writer below
+    prepends a ``scenario`` level to a frame or Series and a ``scenario`` column to an Index): a Series stays a
+    Series also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
+    loses its ``scenario`` level."""
+    df = read_lean_parquet(path)
+    if list(df.columns.names) == ['scenario']:
+        return df.squeeze(axis='columns')
+    if df.columns.nlevels == 1:
+        dims = df.drop(columns='scenario')
+        if dims.shape[1] == 1:
+            return pd.Index(dims.iloc[:, 0], name=dims.columns[0])
+        return pd.MultiIndex.from_frame(dims)
+    return df.droplevel('scenario', axis=1)
+
+
 def _frame_axes(df) -> tuple[list, list]:
     """Return ``(index_level_names, measure_columns)`` for a DataFrame or
     Series — the dimension + measure axes the CSV datapackage describes.
@@ -1144,13 +1160,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             if filename.endswith('.parquet') and filename != TIMELINE_BREAKS_FILE:
                 key = filename[:-8]  # Remove '.parquet' extension
                 filepath = os.path.join(parquet_dir, filename)
-                results[key] = read_lean_parquet(filepath)
+                results[key] = _replay_table(filepath)
                 if key in INVESTMENT_PERIOD_TABLES:
                     replay_invest_labels.update(read_lean_parquet_solve_labels(filepath))
-                if len(results[key].columns.names) == 1:
-                    results[key] = results[key].squeeze()
-                else:
-                    results[key] = results[key].droplevel('scenario', axis=1)
         # The units the run that wrote the parquets resolved: each table's footer first, then the node units of
         # its _unit_context.json (none: every node is MWh) for what the footers do not hold.
         unit_ctx = replay_unit_context(parquet_dir)
@@ -1439,6 +1451,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             for table_name, df in results.items():
                 csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
                 csv_path = os.path.join(csv_dir, csv_filename)
+                if isinstance(df, pd.Index):
+                    df = df.to_frame(index=False)
                 df_copy = df.reset_index()
                 df_copy.columns.names = [None] * df_copy.columns.nlevels
                 _describe_csv(table_name, csv_filename, df, df_copy)
