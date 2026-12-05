@@ -22,6 +22,7 @@ from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, 
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
+from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data, write_alternatives
 from flextool.process_inputs.read_self_describing_excel import SheetData
 
 logger = logging.getLogger(__name__)
@@ -892,25 +893,6 @@ def _write_scenarios(
                 )
 
 
-def _is_alternative_sheet(sheet: SheetData) -> bool:
-    """Whether *sheet* is the alternative sheet (:func:`parse_alternative_sheet`)."""
-    return [ec.class_name for ec in sheet.metadata.entity_classes] == ["alternative"]
-
-
-def _write_alternatives(sheet: SheetData, db: DatabaseMapping, alternatives_added: set[str]) -> None:
-    """Add the alternatives of the alternative sheet, in its order, with their descriptions: also those that hold
-    no data and are in no scenario."""
-    for rec in sheet.records:
-        name = rec["alternative"]
-        if name in alternatives_added:
-            continue
-        alternatives_added.add(name)
-        try:
-            db.add_alternative(name=name, description=rec.get("value") or "")
-        except SpineDBAPIError as exc:
-            logger.warning("Could not add alternative '%s': %s", name, exc)
-
-
 def _is_scenario_sheet(sheet: SheetData) -> bool:
     """Return True if the sheet looks like a scenario definition sheet."""
     name = sheet.sheet_name.lower()
@@ -1046,11 +1028,11 @@ def write_sheet_data_to_db(
 
         # Pass 0: the alternatives, in the workbook's order, with their descriptions
         for sheet in sheet_data_list:
-            if _is_alternative_sheet(sheet):
-                _write_alternatives(sheet, db, alternatives_added)
+            if is_alternative_sheet_data(sheet):
+                write_alternatives(sheet, db, alternatives_added)
 
         for sheet in sheet_data_list:
-            if _is_alternative_sheet(sheet):
+            if is_alternative_sheet_data(sheet):
                 continue
             if _is_scenario_sheet(sheet):
                 scenario_sheets.append(sheet)

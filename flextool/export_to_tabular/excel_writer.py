@@ -1181,10 +1181,6 @@ def write_scenario_sheet(
 # Alternative sheet
 # ---------------------------------------------------------------------------
 
-#: Cell B1 of the alternative sheet: how the reader recognises it.
-ALTERNATIVE_SHEET_MARKER = "Alternative names"
-
-
 def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> None:
     """Write every alternative of the database, in its order, with its description, so that an alternative with
     no data and in no scenario survives the workbook too.
@@ -1194,6 +1190,8 @@ def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> Non
         Row 2: alternative | description
         Row 3+: name       | description
     """
+    from flextool.process_inputs.alternative_sheet import ALTERNATIVE_SHEET_MARKER
+
     font_dark = Font(color=Color(theme=1, tint=0.0))
     ws.cell(row=1, column=2, value=ALTERNATIVE_SHEET_MARKER).font = font_dark
     for col, label in ((1, "alternative"), (2, "description")):
