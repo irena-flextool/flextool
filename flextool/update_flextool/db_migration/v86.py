@@ -321,21 +321,73 @@ def _v86_shortfall_definition(db) -> None:
 V86_PLAN_START_MARKER = "nested_storage_start_at_plan_start"
 
 
+#: The ``storage_nested_method`` members that fix the lower solve by the upper's level (a restart can move them).
+V86_RESTART_METHODS = frozenset(("fix_quantity", "fix_usage", "follow_quantity"))
+#: The ``storage_binding_method`` members whose storage restarts in a rolling lower solve: at a period start
+#: (bind_within_period; bind_within_timeblock is used as it there) or at the upper solve's first step
+#: (bind_within_solve); the *_blended_weights forms are the same in a solve without representative periods.
+V86_RESTART_BINDINGS = frozenset(("bind_within_period", "bind_within_period_blended_weights", "bind_within_timeblock",
+                                  "bind_within_solve", "bind_within_solve_blended_weights"))
+
+
+def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
+                        binding_default: str = "bind_forward_only", mode_default: str = "single_solve") -> list[str]:
+    """The storages that can restart from the upper solve's plan in some scenario (NS-1).  Pure.
+
+    *nested* / *binding*: ``{(storage, alternative): value}`` of ``storage_nested_method`` /
+    ``storage_binding_method``; *contains*: ``{(solve, alternative): [contained solve, ...]}``; *modes*: ``{(solve,
+    alternative): solve_mode}``; *handed*: ``{(solve, alternative)}`` with a non-empty plans_to_lower_solve_periods;
+    *scenarios*: ``{scenario: [alternative, ...]}`` lowest rank first.  In a scenario, a storage can restart when the
+    winning nested method is in :data:`V86_RESTART_METHODS`, the winning binding method (else the default) in
+    :data:`V86_RESTART_BINDINGS`, and a solve that hands plans contains a rolling_window solve: the engine restarts
+    only in a rolling lower solve (``_nested_storage._route_nested_start``)."""
+    from flextool.update_flextool.db_migration.v77 import _v77_winner
+
+    def win(table, key, alts, default=None):
+        where = _v77_winner(alts, table, key)
+        return table[(key, where)] if where is not None else default
+
+    storages = sorted({e for e, _a in nested})
+    solves = sorted({e for e, _a in contains})
+    out: set[str] = set()
+    for alts in scenarios.values():
+        hands_to_rolling = any(
+            _v77_winner(alts, {k: True for k in handed}, u) is not None
+            and any(win(modes, low, alts, mode_default) == "rolling_window" for low in win(contains, u, alts, ()))
+            for u in solves)
+        if not hands_to_rolling:
+            continue
+        out |= {st for st in storages if win(nested, st, alts) in V86_RESTART_METHODS
+                and win(binding, st, alts, binding_default) in V86_RESTART_BINDINGS}
+    return sorted(out)
+
+
 def _v86_plan_start_marker(db) -> None:
-    """The marker ``nested_storage_start_at_plan_start`` (``{"since": 86, "storages": [...]}``) when a solve has
-    ``contains_solves`` and a storage has ``storage_nested_method`` fix_quantity or fix_usage (in some alternative;
-    read after the rename): such a storage now starts from the upper solve's plan where it restarts, also over a
-    carried level.  Broader than the change (alternatives are not combined per scenario); a run names
-    the storages that jump.  No value is rewritten; idempotent."""
+    """The marker ``nested_storage_start_at_plan_start`` (``{"since": 86, "storages": [...]}``): the storages that can
+    restart from the upper solve's plan in some scenario (:func:`plan_start_storages`, read after the rename): they
+    now start from the upper solve's plan where it restarts, also over a carried level.  A run names the storages
+    whose level jumps.  No value is rewritten; idempotent."""
     if not (db.get_item("entity_class", name="solve") and db.get_item("entity_class", name="storage")):
         return
-    if not any(from_database(pv["value"], pv["type"]) is not None
-               for pv in db.find_parameter_values(entity_class_name="solve",
-                                                  parameter_definition_name="contains_solves")):
+
+    def table(cls, name):
+        return {(pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
+                for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
+                if pv["parsed_value"] is not None}
+
+    def default(cls, name, fallback):
+        pdef = _pdef_or_none(db, cls, name)
+        return pdef["parsed_value"] if pdef is not None and pdef["default_value"] is not None else fallback
+
+    contains = {k: [str(x) for x in getattr(v, "values", [v])] for k, v in table("solve", "contains_solves").items()}
+    if not contains:
         return
-    storages = sorted({pv["entity_byname"][0] for pv in db.find_parameter_values(
-        entity_class_name="storage", parameter_definition_name=V86_NESTED_LIST)
-        if from_database(pv["value"], pv["type"]) in ("fix_quantity", "fix_usage")})
+    handed = {k for k, v in table("solve", "plans_to_lower_solve_periods").items() if len(getattr(v, "values", [v]))}
+    storages = plan_start_storages(
+        table("storage", V86_NESTED_LIST), table("storage", "storage_binding_method"), contains,
+        table("solve", "solve_mode"), handed, _scenario_alternatives(db),
+        binding_default=default("storage", "storage_binding_method", "bind_forward_only"),
+        mode_default=default("solve", "solve_mode", "single_solve"))
     if storages:
         _v77_set_marker(db, V86_PLAN_START_MARKER, json.dumps({"since": 86, "storages": storages}))
 

@@ -17,8 +17,12 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
   → written on the storage class; storage_nested_method fix_quantity
 * storage s2 number_of_existing_storages map + age_at_model_start 5 → in existing_schedule (no lifetime: no write)
 * solve sa fix_storage_periods array [p1], solve sb a 2-D map       → plans_to_lower_solve_periods, same values
-* solve sa contains_solves [sb]; storage s3 storage_nested_fix_method fix_price [A]
-  → nested_storage_start_at_plan_start names s1 (fix_quantity), not s3 (fix_price restarts nothing)
+* solve sa contains_solves [sb] (rolling_window), plans for [p1]; storage s1 storage_binding_method
+  bind_within_period [A]; storage s3 storage_nested_fix_method fix_price, bind_within_period [A]; storage s4
+  fix_quantity and bind_forward_only [A], bind_within_timeblock [B] (the shape of tests.json's battery: in every
+  scenario the forward binding wins)
+  → nested_storage_start_at_plan_start names s1 only (s3: fix_price restarts nothing; s4: bind_forward_only in S
+  and T, so it never restarts)
 """
 from __future__ import annotations
 
@@ -62,7 +66,13 @@ _VALUES = (
     ("solve", "sa", "fix_storage_periods", "A", Array(["p1"])),
     ("solve", "sb", "fix_storage_periods", "A", _TWO_D),
     ("solve", "sa", "contains_solves", "A", Array(["sb"])),
+    ("solve", "sb", "solve_mode", "A", "rolling_window"),
+    ("storage", "s1", "storage_binding_method", "A", "bind_within_period"),
     ("storage", "s3", "storage_nested_fix_method", "A", "fix_price"),
+    ("storage", "s3", "storage_binding_method", "A", "bind_within_period"),
+    ("storage", "s4", "storage_nested_fix_method", "A", "fix_quantity"),
+    ("storage", "s4", "storage_binding_method", "A", "bind_forward_only"),
+    ("storage", "s4", "storage_binding_method", "B", "bind_within_timeblock"),
 )
 _U2_PRINT = ("v86: lifetime_method not written for unit u2 [A]: scenario S takes its lifetime_method from B, which A "
              "would override. Set lifetime_method in A yourself (reinvest_automatic keeps the results).")
@@ -155,7 +165,8 @@ def test_storage_plan_renames(migrated) -> None:
     url, _printed = migrated
     with open_database_mapping(url) as db:
         assert _values(db, "storage_nested_method") == {("storage", "s1", "A"): "fix_quantity",
-                                                        ("storage", "s3", "A"): "fix_price"}
+                                                        ("storage", "s3", "A"): "fix_price",
+                                                        ("storage", "s4", "A"): "fix_quantity"}
         plans = _values(db, "plans_to_lower_solve_periods")
         assert plans[("solve", "sa", "A")] == Array(["p1"])
         assert plans[("solve", "sb", "A")] == _TWO_D
@@ -296,3 +307,18 @@ def test_plan_follows_the_winning_method_and_rewrites_null_rows() -> None:
     plan = plan_lifetime_method(lifetimes, methods, scenarios, nulls={("y", "C"), ("z", "C"), ("v", "C")})
     assert plan.writes == (("x", "A"), ("y", "A"), ("y", "C"), ("z", "A"), ("z", "C"))
     assert plan.undecided == (("w", "A", ("S",), ("B",)),)
+
+
+def test_plan_start_needs_a_rolling_lower_solve_that_gets_plans() -> None:
+    """The engine restarts a storage only in a rolling lower solve of a solve that hands it plans.  Scenario X =
+    [a]: solve up contains low.  st: fix_usage, bind_within_solve.  Named when low is rolling_window and up hands
+    plans; not when low is a single solve, not when up hands no plans, not with the default bind_forward_only."""
+    from flextool.update_flextool.db_migration.v86 import plan_start_storages
+
+    nested, binding = {("st", "a"): "fix_usage"}, {("st", "a"): "bind_within_solve"}
+    contains, scenarios = {("up", "a"): ["low"]}, {"X": ["a"]}
+    rolling, handed = {("low", "a"): "rolling_window"}, {("up", "a")}
+    assert plan_start_storages(nested, binding, contains, rolling, handed, scenarios) == ["st"]
+    assert plan_start_storages(nested, binding, contains, {}, handed, scenarios) == []
+    assert plan_start_storages(nested, binding, contains, rolling, set(), scenarios) == []
+    assert plan_start_storages(nested, {}, contains, rolling, handed, scenarios) == []
