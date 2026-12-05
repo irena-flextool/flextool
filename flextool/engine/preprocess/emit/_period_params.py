@@ -1061,7 +1061,11 @@ def derive_pdtProfile_vectorized(input_dir: Path, solve_data_dir: Path,
 
 def emit_pdtProfile(input_dir: Path, solve_data_dir: Path,
                      *, provider) -> None:
-    """Emit ``pdtProfile`` to the Provider."""
+    """Emit ``pdtProfile`` to the Provider: the seed of ``p_profile_value`` for a load without a database reader.
+
+    It has no period or period x time tier (such profiles are 0 here; a period x time map is in no input CSV).
+    With a database the profile cascade (``params._profiles.apply_profile_cascade``) gives the LP's values and
+    writes them back into this frame, so a ``--csv-dump`` shows what the LP used."""
     _emit(provider, "solve_data/pdtProfile.csv",
           derive_pdtProfile_vectorized(
               input_dir, solve_data_dir, provider=provider))
