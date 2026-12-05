@@ -43,10 +43,11 @@ def _invest_at_start_nodes(b: _Build, nodes: "pl.DataFrame | None", periods: lis
 
 
 def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
-    """``(n, d, t, value)``: the storage state (MWh) an upper-level solve fixes at the last step of each last
+    """``(n, d, t, value)``: the storage state (MWh) an upper-level solve fixes at the last step in the solve of every
     period (node_balance_fix_quantity_eq_lower): the upper level at the matching step (``fix_storage_quantity``),
-    or the level plan of a representative-period upper solve (:func:`_plan_target`); None when the solve has no
-    such fix."""
+    restated at the horizon end (:func:`_restated`), or the level plan of a representative-period upper solve at
+    the horizon end (:func:`_plan_target`); None when the solve has no such fix.  Every period but the last ends
+    inside the solve, so its row is at its real end."""
     d = b.d
     plan = _plan_target(b)
     if not (b.has_storage
@@ -64,7 +65,6 @@ def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
                     on="n", how="inner")
               .join(d.period_branch, on="d_upper", how="inner")
               .join(d.dtt_timeline_matching, on=["d", "t_upper"], how="inner")
-              .join(d.period_last, on="d", how="inner")
               .join(d.nodeState_last_dt, on=["n", "d", "t"], how="inner")
               # Fixed summation order: the joins above leave row order unspecified.
               .sort(["n", "d", "t", "d_upper", "t_upper"])
@@ -267,20 +267,25 @@ def _check_user_end_floor(b: _Build) -> None:
 def _restated(d, target: pl.DataFrame, kind: str) -> pl.DataFrame:
     """``target`` (n, d, t, value) with the value of each node that ``storage_roll_end`` restates by ``kind``
     (_run_model._nested_storage._nested_end_rows: the upper level interpolated inside an upper step, the cumulative
-    fix_usage cap)."""
+    fix_usage cap), on the rows of the solve's last periods (``period_last``) only: the restated values are values
+    of the horizon end."""
     rows = _roll_end_rows(d, (kind,))
-    if rows is None or target.height == 0:
+    if rows is None or target.height == 0 or not _has_rows(d.period_last):
         return target
     over = rows.select(pl.col("n").cast(pl.Utf8).alias("_n"), pl.col("value").alias("_v"))
-    return (target.with_columns(_n=pl.col("n").cast(pl.Utf8))
-            .join(over, on="_n", how="left")
-            .with_columns(value=pl.coalesce("_v", "value"))
-            .drop("_n", "_v"))
+    last = d.period_last.select(pl.col("d").cast(pl.Utf8).alias("_d")).unique().with_columns(_last=pl.lit(True))
+    return (target.with_columns(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8))
+            .join(over, on="_n", how="left", maintain_order="left")
+            .join(last, on="_d", how="left", maintain_order="left")
+            .with_columns(value=pl.when(pl.col("_last")).then(pl.coalesce("_v", "value")).otherwise("value"))
+            .drop("_n", "_d", "_v", "_last"))
 
 
 def _fix_usage_target(b: _Build) -> "pl.DataFrame | None":
-    """``(n, d, t, value)``: the storage usage (MWh) an upper-level solve caps over each last period, at the period's
-    last step (node_storage_usage_fix_le); None when the solve has no such cap."""
+    """``(n, d, t, value)``: the storage usage (MWh) an upper-level solve caps over every period of the solve, at the
+    period's last step in the solve (node_storage_usage_fix_le): the upper usage of the windows matched to the
+    period, restated at the horizon end (:func:`_restated`) and, in a roll, in its earlier periods
+    (:func:`_with_period_caps`); None when the solve has no such cap."""
     d = b.d
     if not (b.has_proc
             and b.has_storage
@@ -297,7 +302,6 @@ def _fix_usage_target(b: _Build) -> "pl.DataFrame | None":
                     on="n", how="inner")
               .join(d.period_branch, on="d_upper", how="inner")
               .join(d.dtt_timeline_matching.select("d", "t_upper").unique(), on=["d", "t_upper"], how="inner")
-              .join(d.period_last, on="d", how="inner")
               # On (n, d) only: every window of the period sums onto its last step.
               .join(d.nodeState_last_dt, on=["n", "d"], how="inner")
               # Fixed summation order: the joins above leave row order
@@ -314,7 +318,9 @@ def _fix_usage_target(b: _Build) -> "pl.DataFrame | None":
 def _with_period_caps(d, target: pl.DataFrame) -> pl.DataFrame:
     """``target`` (n, d, t, value) with the ``usage_cap_period`` rows of ``storage_roll_end``: the cumulative
     fix_usage cap of a period of a roll before its horizon's last period, at the period's last step in the roll
-    (_run_model._nested_storage._nested_end_rows; a period already in ``target`` keeps its row)."""
+    (_run_model._nested_storage._nested_end_rows).  It replaces the value of that (n, d) in ``target`` (the upper
+    usage of the windows the roll holds of the period, which leaves out what the earlier rolls realised), and adds
+    the row where ``target`` has none."""
     sre = getattr(d, "storage_roll_end", None)
     if not _has_rows(sre) or "period" not in sre.columns:
         return target
@@ -326,14 +332,19 @@ def _with_period_caps(d, target: pl.DataFrame) -> pl.DataFrame:
     last = d.nodeState_last_dt.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
                                       pl.col("t").cast(pl.Utf8))
     extra = (extra.join(fixed, on="n", how="semi").join(last, on=["n", "d"], how="inner")
-             .join(target.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8)), on=["n", "d"], how="anti")
              .select("n", "d", "t", "value").sort("n", "d", "t"))
     if extra.height == 0:
         return target
     schema = target.schema
-    extra = extra.with_columns([pl.col(c).cast(schema[c], strict=False) for c in ("n", "d", "t")]
-                               + [pl.col("value").cast(schema["value"])])
-    return pl.concat([target, extra], how="vertical")
+    keyed = target.with_columns(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8))
+    over = extra.select(pl.col("n").alias("_n"), pl.col("d").alias("_d"), pl.col("value").alias("_v"))
+    kept = (keyed.join(over, on=["_n", "_d"], how="left", maintain_order="left")
+            .with_columns(value=pl.coalesce(pl.col("_v").cast(schema["value"]), "value"))
+            .drop("_n", "_d", "_v"))
+    added = (extra.join(keyed.select(pl.col("_n").alias("n"), pl.col("_d").alias("d")), on=["n", "d"], how="anti")
+             .with_columns([pl.col(c).cast(schema[c], strict=False) for c in ("n", "d", "t")]
+                           + [pl.col("value").cast(schema["value"])]))
+    return pl.concat([kept, added], how="vertical") if added.height > 0 else kept
 
 
 def _fix_price_steps(b: _Build) -> "pl.DataFrame | None":

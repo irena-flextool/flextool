@@ -801,7 +801,7 @@ def test_reference_value_yields_to_a_nested_fix(tmp_path_factory, method):
     """Nested invest → storage → dispatch (36 h / 24 h), battery bind_forward_only + use_reference_value 0.4 and the
     given nested fix method.  The storage solve fixes (or prices) every dispatch roll's end step, so with a nested fix
     no dispatch roll has the reference row (how_to/solve_sequences.md: the fixed storage value overrides the horizon end value); the
-    fix sits at each roll end instead.  Without a nested fix (control) every roll end has the reference row.  The
+    fix sits at each roll end instead, and at the end of the period that a roll crossing into the next one starts in.  Without a nested fix (control) every roll end has the reference row.  The
     invest and storage solves have no upper fix and keep their reference rows; every solve is optimal.  Before, roll 0
     had both the fix row and the reference row on v_state[t0036] (20 vs the storage state) and was infeasible.  With
     fix_usage the storage solve leaves the battery idle in some windows (early p2025); those rolls still get the usage
@@ -835,14 +835,11 @@ def test_reference_value_yields_to_a_nested_fix(tmp_path_factory, method):
         # not use the battery still caps the roll's usage (at 0, item 150).
         fam = FIX_Q if method == "fix_quantity" else FIX_U
         fixed = {r.split("[", 1)[1][:-1] for r in row_terms(pb, fam, "battery,")}
-        if method == "fix_usage":
-            # A roll crossing into the next period also caps the period it starts in, at that period's last step
-            # in the roll (the cumulative cap of every period the roll holds, review M3).
-            every = {f"battery,{d},{t}" for d, t in utf8(fd.nodeState_last_dt).filter(pl.col("n") == "battery")
-                     .select("d", "t").iter_rows()}
-            assert ends <= fixed <= every and not refs, (name, refs, fixed)
-        else:
-            assert fixed == ends and not refs, (name, refs, fixed)
+        # A roll crossing into the next period is also fixed (fix_quantity) or capped (fix_usage, the cumulative cap)
+        # at the end of the period it starts in: the upper solve fixes the end of every period the roll holds.
+        every = {f"battery,{d},{t}" for d, t in utf8(fd.nodeState_last_dt).filter(pl.col("n") == "battery")
+                 .select("d", "t").iter_rows()}
+        assert ends <= every and fixed == every and not refs, (name, refs, fixed)
         fixed_rolls += 1
         if method == "fix_usage":
             zero_caps += sum(hi == 0.0 for _lo, hi in row_bounds(pb, FIX_U, "battery,").values())

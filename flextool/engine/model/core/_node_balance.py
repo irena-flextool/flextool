@@ -448,12 +448,13 @@ def _eq_node_balance_fix_quantity(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t] · state_unitsize[n]
     #   = Σ_{(d_up,d) ∈ period_branch, (d,t,t_up) ∈ dtt_timeline_matching} fix_storage_quantity[n,d_up,t_up]
-    #     (storage_roll_end(fix_quantity)[n] instead, where it is given)
-    #   ∀ n ∈ n_fix_storage_quantity, d ∈ period_last, (n,d,t) ∈ nodeState_last_dt
+    #     (storage_roll_end(fix_quantity)[n] instead, where it is given, for d ∈ period_last)
+    #   ∀ n ∈ n_fix_storage_quantity, (n,d,t) ∈ nodeState_last_dt   (every period of the solve)
     # v_state[n,d,t] · state_unitsize[n] = max(0, min(L[n], state_upper[n,d] · state_unitsize[n]))
     #   ∀ n with storage_roll_end(plan_fix_quantity) L[n], d ∈ period_last, (n,d,t) ∈ nodeState_last_dt
-    # Pins the storage state (MWh) at the last step of each last period to the
-    # state an upper-level (coarser) solve reached at the matching time.  Where
+    # Pins the storage state (MWh) at the last step in the solve of every period
+    # (the real end of each period but the last, the horizon end in the last) to
+    # the state an upper-level (coarser) solve reached at the matching time.  Where
     # the horizon ends inside an upper step, the cascade restates the target as
     # the upper level interpolated at that instant (the upper solve's level is
     # linear within its step; _run_model._nested_storage._nested_end_rows), not the step's end.
@@ -546,12 +547,12 @@ def _eq_storage_usage_fix(b: _Build) -> None:
     #     (v_flow[p,n,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])·Δt
     # + Σ_{(p,n,k) ∈ process_source_sink_noEff, t} v_flow[p,n,k,d,t]·unitsize[p]·Δt
     #   ≤ Σ_{(d_up,d) ∈ period_branch, t_up : ∃t (d,t,t_up) ∈ dtt_timeline_matching} fix_storage_usage[n,d_up,t_up]
-    #     (storage_roll_end(usage_cap)[n] instead, where it is given)
-    #   ∀ n ∈ n_fix_storage_usage, d ∈ period_last, (n,d,t_last) ∈ nodeState_last_dt;   Δt = step_duration[d,t]
+    #     (storage_roll_end(usage_cap)[n] instead, where it is given, for d ∈ period_last)
+    #   ∀ n ∈ n_fix_storage_usage, (n,d,t_last) ∈ nodeState_last_dt (every period);   Δt = step_duration[d,t]
     #   and, in a roll, ∀ (n,d) ∈ storage_roll_end(usage_cap_period): d a period of the roll before its horizon's
-    #     last one, RHS that cumulative cap
-    # Caps the net energy drawn from storage node n over a whole period (MWh)
-    # by the usage an upper-level (coarser) solve planned for the coarse
+    #     last one, RHS that cumulative cap instead
+    # Caps the net energy drawn from storage node n over each period of the solve
+    # (MWh) by the usage an upper-level (coarser) solve planned for the coarse
     # windows overlapping that period.  One row per period, at its last step;
     # each coarse window counts once however many fine steps it covers.  The
     # cascade restates the cap where that differs from the cumulative rule

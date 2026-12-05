@@ -381,8 +381,9 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
 
         # The periods of a roll before its horizon's last one (the realised part and the look-ahead of a roll that
         # crosses into the next period): their own cumulative cap up to the period's end in the roll, so the rolls
-        # that realise a period's tail are capped too (review M3).  Rolling solves only: a solve that is not
-        # rolling keeps the cap of its last period.
+        # that realise a period's tail are capped too.  Rolling solves only: in a solve that is not rolling every
+        # earlier period is held whole, and the model caps it by the upper usage of its windows
+        # (core._storage_links._fix_usage_target).
         if rolling:
             for p_mid, mid_steps in lower.items():
                 if p_mid == period:
