@@ -480,6 +480,18 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "period that the map leaves out is now an error."),
         _delete_marker("existing_schedule"),
     ),
+    "nested_storage_start_at_plan_start": (
+        "W-0652", "nested storage restarts from the upper plan",
+        ("A storage of a nested lower-level solve whose upper-level solve fixes it (storage_nested_method "
+         "fix_quantity or fix_usage) now starts from the upper solve's planned level where that plan restarts, "
+         "also when it carries a level realised before: at the start of a period for bind_within_period (also "
+         "bind_within_period_blended_weights and bind_within_timeblock in a rolling solve), and at the start of the "
+         "upper solve for bind_within_solve in a rolling solve. Before, it continued from the carried level, for "
+         "example the end of the previous period's dispatch under another storage solve, while the upper solve "
+         "still fixed its end: the lower solve's period was open and produced or spilled the difference "
+         "(results change)."),
+        _delete_marker("nested_storage_start_at_plan_start"),
+    ),
 }
 
 #: The changes whose upgrade keeps the results (the upgrade wrote values that keep the old behaviour); every

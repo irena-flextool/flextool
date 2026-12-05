@@ -132,7 +132,7 @@ def _anchor_cyclic_in_rolling(*, state, solve: str, complete_solve_name: str, in
                               nested_fixed: set, store: _RollingStorage, is_rp: bool,
                               active_time_list: "dict | None" = None, complete_active_time_list: "dict | None" = None,
                               period_branch: "list | None" = None, extra_rows: "list | None" = None,
-                              nested_any: "set | None" = None, level: int = 0, planned: "set | None" = None) -> None:
+                              nested_any: "set | None" = None, level: int = 0) -> None:
     """Carry, anchor and close the bind_within_solve storage nodes of a rolling_window roll (no representative
     periods).
 
@@ -231,7 +231,7 @@ def _anchor_cyclic_in_rolling(*, state, solve: str, complete_solve_name: str, in
                             active_time_list=active_time_list,
                             complete_active_time_list=complete_active_time_list or {},
                             period_branch=period_branch or [], sse=sse, provider=provider,
-                            nested_fixed=nested_fixed, planned=set(planned or ()))
+                            nested_fixed=nested_fixed)
     forward: list[str] = []
     pending: list[str] = []
     unknown_start: list[str] = []
@@ -293,7 +293,7 @@ def _anchor_cyclic_in_rolling(*, state, solve: str, complete_solve_name: str, in
 
 def _scope_rows(*, complete_solve_name: str, solve: str, instance: tuple, scoped: dict, carry: dict, closing: bool,
                 first_roll: bool, store: _RollingStorage, active_time_list: dict, complete_active_time_list: dict,
-                period_branch: list, sse: dict, provider, nested_fixed: set, planned: "set | None" = None) -> list:
+                period_branch: list, sse: dict, provider, nested_fixed: set) -> list:
     """The ``storage_roll_end`` rows of the per-period scopes of a rolling roll
     (:func:`_anchor_cyclic_in_rolling`): for each node of ``scoped`` ({node: method}) whose first period the roll
     continues from the carry, ``scope_carry`` (bind_within_period) and ``scope_close`` (at the
@@ -304,20 +304,21 @@ def _scope_rows(*, complete_solve_name: str, solve: str, instance: tuple, scoped
     names: list[str] = []
     missing: list[str] = []
     shm = _node_methods(provider, "input/node__storage_solve_horizon_method", "storage_solve_horizon_method")
+    restarted = store.restarted.get(solve, frozenset())
     for node, method in sorted(scoped.items()):
         scope = _first_scope(active_time_list, complete_active_time_list, period_branch)
         if scope is None:
             continue
         (period, step), continued, holds_end = scope
         guided = method == "bind_intraperiod_blocks" and shm.get(node) == "use_reference_value"
-        if ((first_roll or node in (planned or ())) and not continued and node in nested_fixed and not holds_end
+        if ((first_roll or node in restarted) and not continued and node in nested_fixed and not holds_end
                 and method != "bind_intraperiod_blocks"):
             # The first roll of a nested level begins a period that its horizon cuts: its first step
             # would wrap to the horizon end, which the upper solve fixes, so the cycle would start at the upper level
             # of that moment.  It starts instead from the level the upper solve starts from (borrowed, in the carry)
-            # or from fix_start, and continues the scope forward from there.  A node of a representative-period
-            # upper solve's level plan (``planned``) does so in every roll that begins a period: it starts from the
-            # plan's start of the period (_nested_storage._borrow_upper_start).
+            # or from fix_start, and continues the scope forward from there.  A later roll that begins a period
+            # where the upper solve's plan restarts (``store.restarted``) does so too: it starts from the upper's
+            # start of the period (_nested_storage._borrow_upper_start).
             key = (instance, node, period, step)
             if node in carry:
                 store.scope_start[key] = float(carry[node])

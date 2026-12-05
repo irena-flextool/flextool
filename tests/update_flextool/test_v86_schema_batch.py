@@ -17,6 +17,8 @@ One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T 
   → written on the storage class; storage_nested_method fix_quantity
 * storage s2 number_of_existing_storages map + age_at_model_start 5 → in existing_schedule (no lifetime: no write)
 * solve sa fix_storage_periods array [p1], solve sb a 2-D map       → plans_to_lower_solve_periods, same values
+* solve sa contains_solves [sb]; storage s3 storage_nested_fix_method fix_price [A]
+  → nested_storage_start_at_plan_start names s1 (fix_quantity), not s3 (fix_price restarts nothing)
 """
 from __future__ import annotations
 
@@ -59,6 +61,8 @@ _VALUES = (
     ("storage", "s2", "age_at_model_start", "A", 5.0),
     ("solve", "sa", "fix_storage_periods", "A", Array(["p1"])),
     ("solve", "sb", "fix_storage_periods", "A", _TWO_D),
+    ("solve", "sa", "contains_solves", "A", Array(["sb"])),
+    ("storage", "s3", "storage_nested_fix_method", "A", "fix_price"),
 )
 _U2_PRINT = ("v86: lifetime_method not written for unit u2 [A]: scenario S takes its lifetime_method from B, which A "
              "would override. Set lifetime_method in A yourself (reinvest_automatic keeps the results).")
@@ -141,10 +145,17 @@ def test_existing_schedule_marker(migrated) -> None:
         assert _marker(db, "existing_schedule") == {"since": 86, "entities": ["s2", "u5"]}
 
 
+def test_plan_start_marker(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        assert _marker(db, "nested_storage_start_at_plan_start") == {"since": 86, "storages": ["s1"]}
+
+
 def test_storage_plan_renames(migrated) -> None:
     url, _printed = migrated
     with open_database_mapping(url) as db:
-        assert _values(db, "storage_nested_method") == {("storage", "s1", "A"): "fix_quantity"}
+        assert _values(db, "storage_nested_method") == {("storage", "s1", "A"): "fix_quantity",
+                                                        ("storage", "s3", "A"): "fix_price"}
         plans = _values(db, "plans_to_lower_solve_periods")
         assert plans[("solve", "sa", "A")] == Array(["p1"])
         assert plans[("solve", "sb", "A")] == _TWO_D

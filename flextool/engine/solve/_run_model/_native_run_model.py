@@ -1565,8 +1565,7 @@ def native_run_model(state, solver) -> int:
             if parent_handoff is not None else set(),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
-            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve),
-            planned=plan_nodes(parent_handoff))
+            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve))
         for _key in (_provider_keys.HANDOFF_ROLL_END_STATE, _provider_keys.HANDOFF_UPWARD_ROLL_END_STATE):
             sub_solve_provider.put(
                 _key, _routed_state if _routed_state is not None

@@ -87,6 +87,7 @@ def test_migration_markers_are_registered() -> None:
                                                               "rp_storage_block_envelope",
                                                               v86.V86_LIFETIME_MARKER,
                                                               v86.V86_SCHEDULE_MARKER,
+                                                              v86.V86_PLAN_START_MARKER,
                                                               v83.V83_WITHIN_SOLVE_MARKER,
                                                               v83.V83_SEPARATE_DISPATCH_MARKER}
     assert written <= set(BEHAVIOUR_CHANGES)

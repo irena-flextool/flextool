@@ -386,6 +386,7 @@
  "tests/engine/test_multisolve_invest_merge.py": 22.2,
  "tests/engine/test_native_cascade.py": 27.5,
  "tests/engine/test_nested_invest_dispatch_annualized_period_total.py": 64.1,
+ "tests/engine/test_nested_plan_start.py": 360.0,
  "tests/engine/test_net_salvage_value.py": 70.8,
  "tests/engine/test_no_reinvestment_chain.py": 31.1,
  "tests/engine/test_no_solution_file.py": 9.5,
