@@ -215,11 +215,8 @@ def test_flextool_master_recovers_invest_and_trade(ti_data, monolith) -> None:
 
 def test_flextool_master_matches_hand_master(ti_data, monolith) -> None:
     M = monolith.obj
-    # Both masters at the objective scale a FlexTool solve uses (1e-6).  At
-    # scale 1 this model's cut rows carry right-hand sides near 1e10, where the
-    # absolute primal tolerance (1e-7) is below double precision: the hand
-    # master then ends with a few 1e-6 residuals and, on some platforms (macOS
-    # arm64), HiGHS returns kUnknown even after the cold restarts.
+    # Both masters at the objective scale a FlexTool solve uses (1e-6); scale 1
+    # is test_cut_rows_are_well_scaled_at_objective_scale_one.
     hand = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
         monolith_objective=M, master="hand",
@@ -246,6 +243,73 @@ def test_flextool_master_matches_hand_master(ti_data, monolith) -> None:
             f"invest[{conn}] mismatch: hand={hand.invest[conn]} "
             f"flex={flex.invest[conn]}"
         )
+
+
+def test_cut_row_is_divided_by_a_power_of_two_near_its_middle() -> None:
+    """A region's first cut ``η − 9.6e8·f ≥ 9.5e9 − 9.6e8·1`` (f̄ = 1) is
+    stored divided by s = 2^round(log2(sqrt(9.6e8 · 1))) = 2^round(14.92) =
+    2^15 = 32768 (η's coefficient 1 is the row's smallest): η 1/32768 =
+    3.0517578125e-5, f −9.6e8/32768 = −29296.875, RHS 8.54e9/32768 =
+    260620.1171875, all exact.  The region's next cut (slope 4e6, cost 1e9,
+    f̄ = 2: own middle 2^11) keeps s = 32768, so η's coefficient is the same
+    in every cut of the region: f −4e6/32768 = −122.0703125, RHS
+    (1e9 − 8e6)/32768 = 30273.4375."""
+    from flextool.engine.solve._benders import _BendersMaster
+
+    stored: list = []
+
+    class _Wp:
+        def add_cut_row(self, col_ids, coefs, rhs):
+            stored.append((col_ids, coefs, rhs))
+            return 0
+
+    master = object.__new__(_BendersMaster)
+    master._eta_col = {"region_A": 7}
+    master._wp = _Wp()
+    master._cut_scale = {}
+    master.add_cut("region_A", {3: 1.0}, 9.5e9, {3: 9.6e8})
+    master.add_cut("region_A", {3: 2.0}, 1e9, {3: 4e6})
+    assert stored == [([7, 3], [3.0517578125e-5, -29296.875], 260620.1171875),
+                      ([7, 3], [3.0517578125e-5, -122.0703125], 30273.4375)]
+
+
+@pytest.mark.parametrize("master", ["hand", "flextool"])
+def test_cut_rows_are_well_scaled_at_objective_scale_one(
+    ti_data, monolith, master, monkeypatch
+) -> None:
+    """At ``scale_the_objective = 1`` the raw cut rows of this model reach
+    right-hand sides near 1e10, where HiGHS's absolute primal tolerance (1e-7)
+    is below double precision (the last master solve ended with 2.9e-6
+    residual).  Normalised cut rows solve every master to optimality with a
+    residual within the tolerance, and give the investments of the
+    production-scale run (within the Benders tolerance)."""
+    from flextool.engine.solve._benders import _BendersMaster
+
+    residuals: list[float] = []
+    real_solve = _BendersMaster.solve
+
+    def _spy_solve(self):
+        sol = real_solve(self)
+        residuals.append(float(self._wp._h.getInfo().max_primal_infeasibility))
+        return sol
+
+    monkeypatch.setattr(_BendersMaster, "solve", _spy_solve)
+    M = monolith.obj
+    at_one = solve_benders(
+        ti_data, _REGIONS, max_iters=20, tol=1e-4,
+        monolith_objective=M, master=master, scale_the_objective=1.0,
+    )
+    production = solve_benders(
+        ti_data, _REGIONS, max_iters=20, tol=1e-4,
+        monolith_objective=M, master=master,
+        scale_the_objective=_LEGACY_DEFAULT_OBJECTIVE_SCALE,
+    )
+    assert at_one.converged
+    assert residuals and max(residuals) <= 1e-7, residuals
+    for conn in ("pipe_AB", "pipe_BC"):
+        assert np.isclose(
+            at_one.invest[conn], production.invest[conn], rtol=1e-4, atol=1e-6
+        ), (conn, at_one.invest[conn], production.invest[conn])
 
 
 # ---------------------------------------------------------------------------

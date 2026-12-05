@@ -66,6 +66,7 @@ coordinator's structured exceptions into plain-English diagnostics.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass, field
 from typing import Callable, NoReturn
@@ -1003,6 +1004,8 @@ class _BendersMaster:
         # 1-based iteration index, used to label ``project_point`` /
         # compaction diagnostics exactly as the in-module loop did.
         self._solve_count: int = 0
+        # Per-region power-of-two divisor of the cut rows (:meth:`add_cut`), fixed by the region's first cut.
+        self._cut_scale: dict[str, float] = {}
         # Save/restore state for the OPTIONAL trust-region coupling box
         # (:meth:`apply_coupling_box` / :meth:`clear_coupling_box`): the
         # coupling columns' ORIGINAL bounds captured at the most recent
@@ -1427,6 +1430,22 @@ class _BendersMaster:
 
         ``f_bar`` and ``slopes`` are keyed by MASTER f col-id.  Returns the
         appended row id.
+
+        The row is stored divided by the region's ``s = 2^k``, set by its first
+        cut: ``k = round(log2(sqrt(max|a| · min|a|)))`` over that cut's
+        coefficients ``a`` (η's 1 included), which makes their range symmetric
+        around 1.  In raw objective units (``scale_the_objective`` near 1) a
+        cut can reach a right-hand side near 1e10, where HiGHS's absolute
+        primal tolerance (1e-7) is below double precision; the divided row is
+        well scaled, and η's coefficient stays far above the solver's
+        small-coefficient drop (dividing by the largest coefficient or the
+        right-hand side would not).  A power of two divides exactly, so the row
+        is the same constraint; its dual (never read) is ``s`` times the
+        undivided row's.  One ``s`` per region keeps η's coefficient equal over
+        the region's cuts: the dominance compaction
+        (``WarmProblem.compact_cuts``) ranks the cuts of one η by their
+        right-hand sides net of the flow terms, which a per-cut divisor would
+        put on different scales.
         """
         eta_col = self._eta_col[region]
         col_ids: list[int] = [eta_col]
@@ -1438,8 +1457,12 @@ class _BendersMaster:
             col_ids.append(int(fcol))
             coefs.append(-float(slope))
             rhs -= slope * f_bar[fcol]
-        rhs = float(rhs)
-        return self._wp.add_cut_row(col_ids, coefs, rhs)
+        scale = self._cut_scale.get(region)
+        if scale is None:
+            magnitudes = [abs(c) for c in coefs]
+            scale = math.ldexp(1.0, -round(0.5 * math.log2(max(magnitudes) * min(magnitudes))))
+            self._cut_scale[region] = scale
+        return self._wp.add_cut_row(col_ids, [c * scale for c in coefs], float(rhs) * scale)
 
     def compact_cuts(
         self, solution, *, policy: str = "slack", trial_col_values=None

@@ -198,6 +198,14 @@ rows. The loop:
    solve, read `col_dual` of the pinned columns.
 4. **Cuts**: append one optimality cut per region via
    `WarmProblem.add_cut_row`, bounding that region's recourse `η_r`.
+   `_BendersMaster.add_cut` divides each row by its region's power of two,
+   the one nearest `sqrt(max|a| · min|a|)` of the region's first cut (η's 1
+   included), so a cut in raw objective units (`scale_the_objective` near
+   1, right-hand sides near 1e10) stays above double precision for HiGHS's
+   absolute 1e-7 primal tolerance and η's coefficient stays far from the
+   solver's small-coefficient drop.  The division is exact; one divisor per
+   region keeps η's coefficient equal over its cuts, as the dominance
+   compaction assumes.  The master is not autoscaled otherwise.
 5. **Upper bound**: `UB = master invest cost(C) + Σ_r cost_r(f̄)`;
    incumbent = best (min) `UB`.
 6. Repeat from 2 until `gap = (best_UB − LB) / |best_UB| ≤ tol` or the

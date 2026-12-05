@@ -29,6 +29,11 @@
   `<scenario>_adeq_calib` alternative. A second calibration of the same scenario now first removes the node values
   the earlier one left there; before, it started its baseline solve with the earlier margins and kept them on every
   node it did not adjust itself. Values of other classes in that alternative stay.
+- **Benders cuts are scaled before they reach the solver.** Each optimality cut of the Benders master is divided by
+  a power of two that brings its coefficients around 1. A model with large costs and `scale_the_objective` near 1
+  no longer ends master solves with residuals above the solver tolerance (or an unknown solver status). The cuts
+  are the same constraints, but the solver works on different numbers: Benders bounds, investments and iteration
+  counts can differ in the last digits from 4.8.0.
 
 ### Fixes
 
