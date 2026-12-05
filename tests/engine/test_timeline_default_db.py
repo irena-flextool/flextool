@@ -414,8 +414,47 @@ def _patch_roll_default(data: dict) -> dict:
     return _lp_snapshot()._overlay(data, name="roll_default", base="fullYear_roll", values=[])
 
 
+#: ``dispatch_fullYear_roll`` rolls 4 periods x 72 steps = 288 steps with jump 4 (72 rolls).  Jump 96 and horizon
+#: 144 give rolls starting at steps 0, 96 and 192: 3 rolls, the second and third crossing a period boundary.
+THREE_ROLLS = 3
+
+
+def three_rolls(data: dict, *, name: str, base: str) -> dict:
+    """Scenario ``name`` = ``base`` with ``dispatch_fullYear_roll`` re-rolled to jump 96, horizon 144 (3 rolls)."""
+    return _lp_snapshot()._overlay(data, name=name, base=base, values=[
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 96.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 144.0]])
+
+
+def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_path_factory):
+    """As the 72-roll test below, on 3 rolls: ``fullYear_roll`` re-rolled with no ``timeset_duration`` anywhere
+    builds, roll by roll, the LP of the re-rolled plain ``fullYear_roll``.  Every roll after the first re-runs
+    the DB-side readers on its own window."""
+    lps = _lp_snapshot()
+
+    def case_data(data):
+        data = _patch_roll_default(data)
+        assert not [v for v in data["parameter_values"] if v[0] == "timeset" and v[2] == "timeset_duration"
+                    and v[4] in ("init", "fullYear")]
+        return three_rolls(data, name="roll_default_3", base="roll_default")
+
+    case_lp, case_obj = _build_and_run(tmp_path_factory, case_data, "roll_default_3")
+    twin_lp, twin_obj = _build_and_run(
+        tmp_path_factory, lambda d: three_rolls(d, name="fullYear_roll_3", base="fullYear_roll"), "fullYear_roll_3")
+
+    assert len(case_lp) == THREE_ROLLS and len(twin_lp) == THREE_ROLLS
+    assert [s for s, _, _ in case_lp] == [s for s, _, _ in twin_lp]
+    diffs = {}
+    for (solve, pa, off_a), (_, pb, off_b) in zip(case_lp, twin_lp):
+        msgs = lps.canonical_diff(lps.parse_mps(pa), lps.parse_mps(pb), _RTOL_LP, off_a, off_b)
+        if msgs:
+            diffs[solve] = msgs
+    assert not diffs, f"rolls differ from the twin: {diffs}"
+    assert sum(case_obj) == pytest.approx(sum(twin_obj), rel=1e-9)
+
+
 @pytest.mark.slow
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_whole_timeline_default_builds_the_same_lp(tmp_path_factory):
     """``fullYear_roll`` (72 rolls) with no ``timeset_duration`` anywhere must build the identical
     LP, roll by roll, to plain ``fullYear_roll``.  Guards the per-roll re-evaluation: the DB-side

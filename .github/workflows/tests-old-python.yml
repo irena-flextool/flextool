@@ -83,4 +83,4 @@ jobs:
         run: >-
           python .github/scripts/peak_mem.py
           pytest tests/ -v --tb=short -n logical --shard ${{ matrix.shard }}/4
-          -m "not csv_reload and not axis_enums"
+          -m "not csv_reload and not axis_enums and not release_only"

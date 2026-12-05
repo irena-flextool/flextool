@@ -46,6 +46,7 @@ os.environ.setdefault("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 from collections.abc import Iterator
@@ -274,7 +275,15 @@ def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
     """Skip opt-in GUI display tests by default; keep only them with
-    --gui-only; honor --regenerate filtering."""
+    --gui-only; skip ``release_only`` tests unless ``-m`` names the marker;
+    honor --regenerate filtering."""
+    # The addopts ``-m`` deselects release_only, but a command-line ``-m`` replaces it (CI's ``-m smoke``, the
+    # shards' ``-m``), so they are also skipped unless the expression names ``release_only``.
+    if not re.search(r"\brelease_only\b", config.getoption("markexpr", "") or ""):
+        skip_release = pytest.mark.skip(reason="release_only: run at a minor release with -m release_only")
+        for item in items:
+            if item.get_closest_marker("release_only") is not None:
+                item.add_marker(skip_release)
     if config.getoption("--gui-only", default=False):
         kept = [item for item in items if _is_gui_display_test(item)]
         dropped = [item for item in items if not _is_gui_display_test(item)]

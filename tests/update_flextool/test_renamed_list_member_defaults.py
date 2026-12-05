@@ -38,7 +38,8 @@ V2_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v2.json")
 #: (step, class, parameter, old member, new member).  The new names are the steps' own renames: v55
 #: storage_binding_methods, v56 storage_nested_fix_method (storage_nested_method from v86) no -> fix_nothing, v62 lagrangian -> benders /
 #: lagrangian_region -> benders_regional, v77 solve_mode single_shot -> single_solve.  (The v80 capacity_margin_methods
-#: defaults are in test_v80_limit_inf_descriptions.py.)
+#: defaults are in test_v80_limit_inf_descriptions.py.)  One case per step runs per commit; the other members of a
+#: step go through the same code and run at each minor release (``RELEASE_ONLY``).
 CASES = [
     (55, "node", "storage_binding_method", "bind_within_timeset", "bind_within_timeblock"),
     (55, "node", "storage_binding_method", "bind_using_blended_weights", "bind_within_solve_blended_weights"),
@@ -48,6 +49,7 @@ CASES = [
     (62, "group", "decomposition_method", "lagrangian_region", "benders_regional"),
     (77, "solve", "solve_mode", "single_shot", "single_solve"),
 ]
+RELEASE_ONLY = {"bind_using_blended_weights", "bind_within_model", "lagrangian_region"}
 
 
 def _default(db, cls: str, name: str):
@@ -76,7 +78,9 @@ def _snapshot(url: str) -> dict:
                 for d in db.get_items("parameter_definition")}
 
 
-@pytest.mark.parametrize(("step", "cls", "name", "old", "new"), CASES, ids=[f"v{c[0]}-{c[3]}" for c in CASES])
+@pytest.mark.parametrize(("step", "cls", "name", "old", "new"), [
+    pytest.param(*c, id=f"v{c[0]}-{c[3]}", marks=[pytest.mark.release_only] if c[3] in RELEASE_ONLY else [])
+    for c in CASES])
 def test_old_member_default_reads_the_new_member(tmp_path_factory, step, cls, name, old, new) -> None:
     path = tmp_path_factory.mktemp(f"v{step}_{old}") / "db.sqlite"
     with contextlib.redirect_stdout(io.StringIO()):

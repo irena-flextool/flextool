@@ -877,10 +877,9 @@ LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`), attached at
 the `SpineDBBackend` and `SpineDbReader` emit boundaries, inherited by
 every sub-solve provider, and propagated through the cascade by
 `_axis_enums.cast_flexdata_axes` / `cast_value_axes`. The guard is the
-LP parity of the two modes: `tests/engine/test_axis_enum_lp_parity_sites.py`
-(normal suite, one fixture per site family), the opt-in
-`pytest -m axis_enums tests/engine/axis_enums -n 8` (nightly, non-gating
-CI job `enum-mode`), and by hand `tools/lp_snapshot.py snapshot A`,
+LP parity of the two modes: the opt-in
+`pytest -m axis_enums tests/engine/axis_enums -n 8` (every fixed site
+family among its fixtures; nightly, non-gating CI job `enum-mode`), and by hand `tools/lp_snapshot.py snapshot A`,
 `snapshot B --axis-enums`, `compare A B`.
 
 Known gaps (not exercised, or not Enum, in this mode):

@@ -11,8 +11,8 @@ worker, so module-scoped fixture setup is charged to the module's first test.
 Module weight = the mean, over the logs that ran the module, of its summed seconds
 (so the logs of the N shard jobs of one PR run combine),
 counting only tests not listed in ``--exclude-ids`` (one node id per line, e.g.
-the ``pytest --collect-only -q -m nightly_heavy`` output, so the weights match
-the PR selection).  Logs of PR shard jobs already lack those tests.  Only the
+the ``pytest --collect-only -q -m "nightly_heavy or release_only"`` output, so the
+weights match the PR selection).  Logs of PR shard jobs already lack those tests.  Only the
 relative weights matter; Linux logs are the reference.
 """
 from __future__ import annotations

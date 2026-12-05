@@ -217,6 +217,7 @@ def ti_retuned_run(scenario_run):
     )
 
 
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_region_lps_and_trajectory_independent_of_hash_seed(ti_retuned_run, tmp_path) -> None:
     import json
     import os

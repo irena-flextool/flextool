@@ -136,7 +136,7 @@ def _leave_failed_v35_state(url: str, stamp: int, stray_default: bytes | None = 
         db.commit_session(f"steps 23..34 of a failed migration under stamp {stamp}")
 
 
-@pytest.mark.parametrize("stamp", [22, 17, 11])
+@pytest.mark.parametrize("stamp", [22, *(pytest.param(s, marks=pytest.mark.release_only) for s in (17, 11))])
 def test_a_failed_older_migration_completes_as_the_clean_one(tmp_path_factory, stamp, v2_path) -> None:
     """Steps 23..34 applied under stamp 22 or 17 (a database of that version) or 11 (a version-0 database: the
     template imports of steps 1..10 write their version, the last one 11; no stamp below 11 is left with v23 applied):

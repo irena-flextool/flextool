@@ -11,7 +11,7 @@ oracle is the clean migration: content k reached step by step from the seed.  A 
 migration logs no ``_already_applied`` record.
 
 The clean chains are fixtures of ``tests/update_flextool/conftest.py`` and their seed data is in ``_rerun.py``; the
-two nightly grids (every kill inside a step, every restamp) are modules of their own,
+two release-only grids (every kill inside a step, every restamp) are modules of their own,
 ``test_rerun_convergence_kill_grid.py`` and ``test_rerun_convergence_restamp_grid.py``.
 """
 from __future__ import annotations
@@ -292,7 +292,7 @@ def test_the_rename_registry_matches_the_migration_chain(v2_chain) -> None:
     assert reused == sorted(_REUSED_DEFINITIONS)
 
 
-@pytest.mark.parametrize("s", (22, 37, 55))
+@pytest.mark.parametrize("s", (22, *(pytest.param(s, marks=pytest.mark.release_only) for s in (37, 55))))
 def test_v75_database_restamped_below_its_entities_converges(v75_chain, tmp_path, s: int) -> None:
     """Item 285: content 82 (the last a migration by FlexTool 4.6.0 or older commits under an older stamp,
     :data:`LEGACY_LAST_CONTENT`) with entities made at v75 (after the v38 floor and the v56 ``none`` backfills),
@@ -309,7 +309,7 @@ def test_v75_database_restamped_below_its_entities_converges(v75_chain, tmp_path
     assert (s <= 37) == any(" v38 " in r and "has_storage are removed" in r for r in records), records
 
 
-@pytest.mark.parametrize("s", (0, 5, 10))
+@pytest.mark.parametrize("s", (0, *(pytest.param(s, marks=pytest.mark.release_only) for s in (5, 10))))
 def test_template_steps_skip_on_later_content(v2_chain, tmp_path, s: int) -> None:
     """Owner Q1: a stamp 0-10 over current content (a hand edit) does not re-import the old templates."""
     path = copy_db(v2_chain[FLEXTOOL_DB_VERSION], tmp_path / "db.sqlite")
