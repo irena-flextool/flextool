@@ -49,13 +49,19 @@ The experimental axis-Enum LP parity run (`docs/dev/engine.md` "Enum-dtype axis
 convention") is deselected by default; run it with
 `pytest -m axis_enums tests/engine/axis_enums -n 8`.
 
-The heaviest tests (~1 h of CI worker time) carry the `nightly_heavy` marker.
+The heaviest tests (~20 min of CI worker time) carry the `nightly_heavy` marker.
 A local `pytest tests/` runs them like any other test; only the PR "Tests"
 workflow deselects them (`-m "not csv_reload and not axis_enums and not
-nightly_heavy"` — a command-line `-m` replaces the `addopts` one), and its
-`nightly-heavy` job runs them on Linux every night and on `workflow_dispatch`.
-Mark a test `nightly_heavy` only when it costs minutes and a faster test of the
-same area stays in the PR run.
+nightly_heavy and not release_only"` — a command-line `-m` replaces the `addopts`
+one), and its `nightly-heavy` job runs them on Linux every night and on
+`workflow_dispatch`.  Mark a test `nightly_heavy` only when it costs minutes and
+a faster test of the same area stays in the PR run.
+
+Fringe, expensive tests (kill and restamp grids, old shipped files, determinism
+probes) carry the `release_only` marker: no CI job runs them, the default
+`addopts` deselects them, and the release procedure runs them locally at each
+minor release (x.Y.0) with `pytest -m release_only -n 8`.  Mark a test
+`release_only` only when a cheaper test of the same behaviour stays per commit.
 
 The PR "Tests" workflow runs Linux 3.13 + 3.14, Windows 3.14 and macOS 3.14,
 each with one xdist worker per logical core (`-n logical`: 4 on the Linux /
@@ -70,7 +76,7 @@ one shard, so module-scoped fixtures are built once) and balanced by the
 per-module worker seconds in `tests/ci_durations.json`. The shards partition
 exactly what the same command selects unsharded (`tests/test_ci_shard.py`).
 Reproduce a CI shard locally with e.g.
-`pytest tests/ --shard 2/4 -m "not csv_reload and not axis_enums and not nightly_heavy"`.
+`pytest tests/ --shard 2/4 -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"`.
 When the shard times drift apart, refresh the weights from a few complete
 Linux job logs:
 ```bash
@@ -374,11 +380,13 @@ A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads
    release candidate (marked "Test version only" in the CHANGELOG and the user docs) are removed.
    `publish.yml` refuses to build while the tag is set (`.github/scripts/check_test_build_tag.py`), and
    `tests/test_project_paths.py` fails the suite while the tag is set under a released CHANGELOG.
-5. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
-6. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
+5. **Release-only tests** — at a minor release (x.Y.0), run the `release_only` group locally
+   (`pytest -m release_only -n 8`; no CI job runs it) and fix its failures before tagging.
+6. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
+7. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
    first when the pin moved past its last release.  The pin is now `>=3.12.2` (the thread budget needs it):
    release polar-high 3.12.2 before FlexTool is pushed, or CI installs fail.
-7. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
+8. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
    reported, run `python tools/solver_catalogue.py --write` in a virtual environment with the solver packages
    (none needs a licence).  It merges the new names into `flextool/engine/solve/solver_catalogue/*.json` (names
    are never removed) and stops on every name without a reviewed class in `tools/solver_catalogue_review.json`:
@@ -396,14 +404,14 @@ under the changes that affect results.
 
 FlexTool uses the HiGHS solver, called via the `highspy` Python package (installed automatically via pip).
 The input database may set only the parameters in FlexTool's list of each solver's parameters
-(`flextool/engine/solve/solver_catalogue/`, written by `tools/solver_catalogue.py`; see Releasing, step 6).
+(`flextool/engine/solve/solver_catalogue/`, written by `tools/solver_catalogue.py`; see Releasing, step 8).
 
 ## CI Workflows
 
-- **`tests.yml`** — push/PR to `main`: the suite minus `nightly_heavy` on Linux 3.13 + 3.14, Windows 3.14 and macOS
+- **`tests.yml`** — push/PR to `main`: the suite minus `nightly_heavy` and `release_only` on Linux 3.13 + 3.14, Windows 3.14 and macOS
   3.14, 4 shards each (16 jobs: within the free plan's 20 concurrent jobs / 5 macOS jobs), `-n logical`; verifies the
   master template is up to date (3.14). Nightly: the `nightly_heavy` tests on Linux 3.13 + 3.14.
-- **`tests-old-python.yml`** — the full sharded suite (nightly_heavy included) on Linux 3.11 and 3.12, on the 1st and
+- **`tests-old-python.yml`** — the full sharded suite (nightly_heavy included, release_only not) on Linux 3.11 and 3.12, on the 1st and
   15th of the month and on *Run workflow*. A scheduled run skips its tests when the default branch has no commits
   since the workflow's last successful run (compares `github.sha` with that run's head sha); a manual run always tests.
   Not a required check.

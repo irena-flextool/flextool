@@ -111,7 +111,7 @@ jobs:
         run: >-
           python .github/scripts/peak_mem.py
           pytest tests/ -v --tb=short -n logical --shard ${{ matrix.shard }}/4
-          -m "not csv_reload and not axis_enums and not nightly_heavy"
+          -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"
 
   nightly-heavy:
     # The `nightly_heavy` tests (~1 h of worker time: rolling twin-LP builds,
@@ -147,4 +147,4 @@ jobs:
         run: >-
           python .github/scripts/peak_mem.py
           pytest tests/ -v --tb=short -n logical
-          -m "nightly_heavy and not csv_reload and not axis_enums"
+          -m "nightly_heavy and not csv_reload and not axis_enums and not release_only"

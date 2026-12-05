@@ -251,6 +251,7 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 | `perturbation`  | Tier 6 single-multiplier perturbation tests                   |
 | `emission`      | Tier 7 MPS row-count emission tests                           |
 | `csv_reload`    | CSV reload contract tests in `tests/csv_reload/` — opt-in     |
+| `release_only`  | Fringe, expensive tests run locally at each minor release — opt-in |
 | `gui`           | Opens a real Tk window — opt-in with `--run-gui` (see "GUI tests" below) |
 
 The `smoke` marker is attached automatically to scenarios in
@@ -266,6 +267,15 @@ deselects them, and because a command-line `-m` replaces that one, the
 conftest also skips them unless the `-m` expression names `csv_reload`.
 Run them with `pytest -m csv_reload tests/csv_reload/`.
 
+`release_only` marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
+rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
+v3.22.0, hash-seed determinism probes beyond the `main` cascade, 72-roll twins of rules that a short rolling twin
+checks per commit.  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
+unless the `-m` expression names `release_only` (a command-line `-m` replaces the addopts one).  At each minor
+release (x.Y.0) the release procedure runs them locally:
+`FLEXTOOL_FULL_SUITE=1 POLARS_MAX_THREADS=2 heavy pytest -m release_only -n 8`.  Mark a test `release_only`
+only when a cheaper test of the same behaviour stays in the per-commit run.
+
 `.github/workflows/ci.yml` gates every push and PR:
 
 - **smoke** — `ruff check .` and `pytest -m smoke` (5-minute timeout).
@@ -276,7 +286,7 @@ Run them with `pytest -m csv_reload tests/csv_reload/`.
   mode LP parity.
 
 The whole suite, the `slow` tests included, runs in `.github/workflows/tests.yml`:
-4 time-balanced shards per OS / Python cell, and the `nightly_heavy` tests in its
+4 time-balanced shards per OS / Python cell (without `nightly_heavy` and `release_only`), and the `nightly_heavy` tests in its
 nightly-heavy job (nightly, and on a manual run unless its `nightly_heavy` input
 is unticked).
 

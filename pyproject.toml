@@ -278,10 +278,11 @@ pythonpath = ["."]
 # skipped by ``tests/engine/axis_enums/conftest.py`` unless ``-m`` names ``axis_enums``.
 # ``not commercial_shim`` deselects the opt-in commercial-solver shim checks (``tests/engine/commercial_shim/``;
 # ``pytest -m commercial_shim tests/engine/commercial_shim -n 0``; they need the solvers' Python packages).
-addopts = "--import-mode=importlib -n auto --dist loadfile -m 'not csv_reload and not axis_enums and not commercial_shim'"
+addopts = "--import-mode=importlib -n auto --dist loadfile -m 'not csv_reload and not axis_enums and not commercial_shim and not release_only'"
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "nightly_heavy: the heaviest tests (~1 h of CI worker time); the PR Tests workflow deselects them and its nightly job runs them. Local runs include them",
+    "nightly_heavy: the heaviest tests (~20 min of CI worker time); the PR Tests workflow deselects them and its nightly job runs them. Local runs include them",
+    "release_only: fringe, expensive tests (kill / restamp grids, old shipped files, determinism probes) run locally at each minor release (x.Y.0, /release), never in CI; opt-in via -m release_only",
     "solver: marks tests that invoke a real solver (5-60s each); deselect with '-m \"not solver\"'",
     "smoke: fast Layer-1 scenarios for the per-commit gate",
     "gui: opens a real interactive Tk window; opt-in via --run-gui (deselected by default)",

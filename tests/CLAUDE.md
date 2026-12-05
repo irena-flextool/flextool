@@ -4,7 +4,7 @@
   `tools/lp_snapshot.py` for model changes; `-n` ≤ 8.  No directory or `-k` keyword sweeps, no "baseline before
   edits" runs, never a whole `tests/test_scenarios_*.py` module (name the scenarios by node id).  The full suite runs at
   milestones only (a hook enforces this).  `tests/csv_reload/` (the shelved reload) runs only with
-  `-m csv_reload`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
+  `-m csv_reload`; `release_only` tests (fringe, expensive) only at a minor release, `pytest -m release_only -n 8`.  Anything that opens Tk windows (`tests/gui`) runs under `xvfb-run -a`, never on the owner's
   display.
 - **Databases come from JSON** in `tmp_path` (`json_to_db`, the session-scoped `schema_db_url`).  Never read a
   template `.sqlite` in place: it lags the schema, and concurrent xdist opens of one SQLite file can hang a Windows
