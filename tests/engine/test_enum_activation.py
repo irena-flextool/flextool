@@ -11,8 +11,8 @@ a DB file in the work folder does not switch a run to Enum dtypes.
 * ``test_enum_load_derives_the_flow_caps_of_the_utf8_load`` — the in-load ``p_flow_upper`` derivation runs under
   axis Enums and gives the Utf8 load's caps.
 
-The LP built in Enum mode is checked against the Utf8 LP by ``test_axis_enum_lp_parity_sites.py`` and the opt-in
-``tests/engine/axis_enums/`` run.
+The LP built in Enum mode is checked against the Utf8 LP by the opt-in ``tests/engine/axis_enums/`` run (the
+nightly ``enum-mode`` job).
 """
 from __future__ import annotations
 

@@ -201,7 +201,6 @@
  "tests/engine/test_annuity_timing.py": 26.5,
  "tests/engine/test_arithmetic_cluster.py": 268.6,
  "tests/engine/test_axis_enum_join_helpers.py": 0.1,
- "tests/engine/test_axis_enum_lp_parity_sites.py": 196.6,
  "tests/engine/test_axis_enums_env_switch.py": 44.3,
  "tests/engine/test_axis_rename_helpers.py": 0.1,
  "tests/engine/test_behaviour_change_notices.py": 0.0,
