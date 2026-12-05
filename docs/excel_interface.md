@@ -185,7 +185,10 @@ This import first deletes the data of the target database (entities, alternative
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give `--no-purge`:
 see [How to replace a dataset and keep the old one as an alternative](how_to/outputs.md#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative).
 
-For v1 specification-driven workbooks — kept for backwards compatibility:
+For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x `.xlsm` —
+`cmd_read_tabular_input` does what the FlexTool window does: it builds the database from the matching template,
+migrates it to the current version and replaces the target database's data with it (Spine Toolbox's **Read input
+spreadsheet** step runs this):
 
 ```bash
 python -m flextool.cli.cmd_read_tabular_input \

@@ -62,7 +62,7 @@ in the same process; their `_run.log` holds only FlexTool's own console output.
 
 | CLI module | Purpose |
 |---|---|
-| `flextool.cli.cmd_read_tabular_input` | Parse Excel/ODS/CSV using JSON specification &rarr; write Spine DB |
+| `flextool.cli.cmd_read_tabular_input` | Replace an input database by a workbook of any FlexTool format (or a folder of 3.x CSV files), at the current data version |
 | `flextool.cli.cmd_read_self_describing_tabular_input` | Read self-describing Excel with embedded metadata &rarr; Spine DB |
 | `flextool.cli.cmd_read_old_flextool` | Import old FlexTool v2 .xlsm files &rarr; Spine DB |
 
@@ -396,9 +396,14 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
 | `--no-purge` | Do not purge existing data before importing |
 
-### Import with specification file
+### Import a workbook of any format
 
-The older format uses a separate JSON specification file to define how Excel/ODS/CSV columns map to database entities.
+`flextool-read-tabular-input` replaces the data of an input database by a workbook, as the FlexTool window converts
+one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
+CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
+data version and only then puts it in place of the target (a missing target is created; after a failed step the
+target is unchanged).  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+--tabular-file-path` run it.
 
 ```bash
 python -m flextool.cli.cmd_read_tabular_input \
@@ -408,10 +413,10 @@ python -m flextool.cli.cmd_read_tabular_input \
 
 | Argument | Description |
 |---|---|
-| `target_db_url` | URL to FlexTool input database |
-| `--tabular-file-path PATH` | Path to Excel or ODS input file |
-| `--csv-directory-path PATH` | Path to directory containing CSV input files |
-| `--migration-follows` | Accept version mismatch (migration will run after import) |
+| `target_db_url` | The input database (a local sqlite file) |
+| `--tabular-file-path PATH` | A FlexTool workbook (xlsx, ods, or a FlexTool 2.x xlsm) |
+| `--csv-directory-path PATH` | A folder of input CSV files in the FlexTool 3.x format |
+| `--migration-follows` | For the FlexTool window: the target is a prepared v25 database that the caller migrates after; only the 3.x specification reader runs |
 
 ### Import old FlexTool v2 files
 

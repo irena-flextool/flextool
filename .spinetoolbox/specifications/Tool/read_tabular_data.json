@@ -3,11 +3,12 @@
     "tooltype": "python",
     "includes": [
         "flextool/cli/cmd_read_tabular_input.py",
+        "flextool/process_inputs/workbook_import.py",
         "flextool/process_inputs/read_tabular_with_specification.py",
         "flextool/process_inputs/write_to_input_db.py",
         "flextool/process_inputs/__init__.py"
     ],
-    "description": "",
+    "description": "Replace the input database by a FlexTool workbook (any format), migrated to the current FlexTool data version.",
     "inputfiles": [],
     "inputfiles_opt": [],
     "outputfiles": [],

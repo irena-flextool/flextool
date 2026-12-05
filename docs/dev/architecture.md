@@ -90,7 +90,7 @@ packages. Every CLI command also has an installed entry point in
 | `cmd_run_flextool` | `flextool-run` | Run the cascade (`run_chain_from_db` / `run_orchestration`) plus output processing for a scenario. |
 | `cmd_write_outputs` | `flextool-write-outputs` | Replay `process_outputs.write_outputs` over an existing parquet folder. |
 | `cmd_scenario_results` | `flextool-scenario-results` | Combine parquets from multiple scenario folders into comparison plots / Excel. |
-| `cmd_read_tabular_input` | `flextool-read-tabular-input` | Parse Excel / ODS / CSV via JSON spec → Spine DB. |
+| `cmd_read_tabular_input` | `flextool-read-tabular-input` | Replace an input DB by a workbook of any format at the current version (`process_inputs/workbook_import.py`, shared with the window's conversion). |
 | `cmd_read_self_describing_tabular_input` | `flextool-read-self-describing-tabular-input` | Self-describing Excel (embedded metadata) → Spine DB. |
 | `cmd_read_old_flextool` | `flextool-read-old` | Import old FlexTool v2 `.xlsm` files → Spine DB. |
 | `cmd_read_matpower` | `flextool-read-matpower` | Import a MATPOWER case → Spine DB. |

@@ -6,6 +6,12 @@
   as the command line does.** The "Calibrate investments" dialog's force-include **Window** was 24 time steps, while
   `--force-window` defaults to the whole period, so the same request could force a different base period in.  An
   empty Window now means the whole period, and a new project starts empty; a project that saved a window keeps it.
+- **Spine Toolbox's "Read input spreadsheet" step (and `flextool-read-tabular-input`) converts a workbook as the
+  window does.** It wrote a FlexTool 3.x specification workbook straight into the input database: a database at the
+  current version lost what the 3.x names no longer hold (since 4.8.0 every storage parameter), and an older database
+  was refused.  It now reads a FlexTool workbook of any format and version, builds the database from the matching
+  template, migrates it to the current data version and then replaces the input database's data with it; after a
+  failed step the database is unchanged.  `flextool-execute-workflow --tabular-file-path` does the same.
 
 ### Fixes
 

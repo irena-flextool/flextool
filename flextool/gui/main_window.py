@@ -18,7 +18,6 @@ from typing import Any
 from flextool import project_paths
 from flextool import run_record
 from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
-from flextool._resources import package_data_path
 from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.project_utils import (
     get_projects_dir,
@@ -4110,8 +4109,6 @@ class MainWindow(tk.Tk):
             read_specification_changelog_version,
             unsupported_specification_message,
         )
-        from flextool.update_flextool.initialize_database import initialize_database
-        from flextool.update_flextool.db_migration import migrate_database
         info = detect_excel_format(xlsx_path)
 
         # Reject specification Excels whose template layout predates the
@@ -4131,40 +4128,17 @@ class MainWindow(tk.Tk):
                 )
                 return
 
-        Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
-        needs_migration = False
-
-        if info.format == ExcelFormat.SELF_DESCRIBING and (
-            info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            # Current version — import directly against the current schema
-            template = package_data_path("schemas/spinedb_schema.json")
-        elif info.format == ExcelFormat.OLD_V2:
-            # The old FlexTool 2.x importer targets a FROZEN schema version
-            # (v56): it writes v56-era parameters that do not exist in the v25
-            # base, so initialising from v25 would silently drop them (and
-            # mis-derive every node as 'commodity').  Init from the frozen
-            # import template; cmd_read_old_flextool migrates the result to the
-            # current schema after writing.
-            from flextool.process_inputs.write_old_flextool_to_db import (
-                OLD_FLEXTOOL_IMPORT_SCHEMA,
-            )
-            template = package_data_path(OLD_FLEXTOOL_IMPORT_SCHEMA)
-        else:
-            # Older Excel (SPECIFICATION or older SELF_DESCRIBING):
-            # init from v25 base, migrate to the Excel's version, import, then
-            # migrate the rest of the way to current after import.
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            needs_migration = True
-
-        if not template.exists():
-            message_box.tell(
-                self, "FlexTool's template file is missing",
-                f"FlexTool could not find {template}. The installation may be incomplete: update or reinstall "
-                "FlexTool.",
-                kind="error", docs=_DOCS_TROUBLESHOOTING,
-            )
+        # The template, the pre-migration, the importer and the final migration of this workbook's format.
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
+        try:
+            plan = plan_workbook_import(xlsx_path, info)
+        except UnknownWorkbook as exc:
+            message_box.tell(self, "FlexTool does not recognise this Excel file", str(exc), kind="error",
+                             docs=_DOCS_EXCEL)
             return
+        needs_migration = plan.migrate_after
 
         # Narrate the plan so the log explains what is happening.
         plan_lines: list[str] = []
@@ -4199,33 +4173,18 @@ class MainWindow(tk.Tk):
             plan_lines += ["Detected current-version input; importing to SQLite."]
         intro = "\n".join(plan_lines)
 
-        initialize_database(str(template), str(work_sqlite))
+        # The final migration to current happens after the import (_run_conversion_subprocess).
+        try:
+            prepare_import_database(plan, work_sqlite)
+        except FileNotFoundError as exc:
+            message_box.tell(
+                self, "FlexTool's template file is missing",
+                f"{exc} The installation may be incomplete.", kind="error", docs=_DOCS_TROUBLESHOOTING,
+            )
+            return
 
-        if needs_migration and info.version is not None and info.version > 25:
-            # Bring the empty schema up to the Excel's version so parameter
-            # names match during import.  The final migration to current
-            # happens after import via _run_conversion_subprocess.
-            migrate_database(str(work_sqlite), up_to=info.version)
-
-        # Build the appropriate subprocess command
-        if info.format == ExcelFormat.SELF_DESCRIBING:
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path),
-                target_db_url,
-                "--keep-entities",
-            ]
-        elif info.format == ExcelFormat.SPECIFICATION:
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_tabular_input",
-                target_db_url,
-                "--tabular-file-path",
-                str(xlsx_path),
-                "--migration-follows",
-            ]
-        elif info.format == ExcelFormat.OLD_V2:
+        cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, target_db_url)]
+        if info.format == ExcelFormat.OLD_V2:
             # The sensitivities must be written before the migration, inside
             # the same import, so the optional master workbook is asked now.
             from flextool.gui.dialogs.add_dialog import ask_old_flextool_master
@@ -4236,22 +4195,8 @@ class MainWindow(tk.Tk):
             if master_path is False:
                 work_sqlite.unlink(missing_ok=True)
                 return
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_old_flextool",
-                str(xlsx_path),
-                target_db_url,
-            ]
             if master_path is not None:
                 cmd += ["--master", str(master_path)]
-        else:
-            message_box.tell(
-                self, "FlexTool does not recognise this Excel file",
-                f"FlexTool cannot tell which kind of FlexTool Excel '{source_name}' is. It reads its own Excel "
-                "files, FlexTool 3.x specification Excels and FlexTool 2.x .xlsm files.",
-                kind="error", docs=_DOCS_EXCEL,
-            )
-            return
 
         # Build version note for the log window.  For specification Excels the
         # meaningful version is the changelog (layout) version, not info.version
@@ -4291,8 +4236,9 @@ class MainWindow(tk.Tk):
         from flextool.process_inputs import (
             detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
         )
-        from flextool.update_flextool.initialize_database import initialize_database
-        from flextool.update_flextool.db_migration import migrate_database
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
 
         project_path = get_projects_dir() / self.current_project
         input_dir = project_path / "input_sources"
@@ -4304,39 +4250,21 @@ class MainWindow(tk.Tk):
 
         info = detect_excel_format(xlsx_path)
         flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
+        try:
+            plan = plan_workbook_import(xlsx_path, info)
+        except UnknownWorkbook as exc:
+            message_box.tell(self, "FlexTool does not recognise this Excel file", str(exc), kind="error",
+                             docs=_DOCS_EXCEL)
+            return
+        if info.format == ExcelFormat.SELF_DESCRIBING and not plan.migrate_after:
+            return      # already current: nothing to do
 
         # Create a temporary directory for the intermediate sqlite
         import tempfile
         tmp_dir = Path(tempfile.mkdtemp(prefix="flextool_update_"))
         tmp_sqlite = tmp_dir / "temp_import.sqlite"
         tmp_db_url = sqlite_url_string(tmp_sqlite)
-
-        # Choose template and build import command (same logic as _convert)
-        if info.format == ExcelFormat.SELF_DESCRIBING and (
-            info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            # Already current — nothing to do
-            try:
-                tmp_dir.rmdir()
-            except OSError:
-                pass
-            return
-        elif info.format == ExcelFormat.SELF_DESCRIBING:
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            import_cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path), tmp_db_url, "--keep-entities",
-            ]
-        else:
-            # SPECIFICATION format
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            import_cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_tabular_input",
-                tmp_db_url, "--tabular-file-path", str(xlsx_path),
-                "--migration-follows",
-            ]
+        import_cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, tmp_db_url)]
 
         export_cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
@@ -4346,16 +4274,8 @@ class MainWindow(tk.Tk):
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
         ]
 
-        # Initialize the temp database
-        initialize_database(str(template), str(tmp_sqlite))
-
-        # Pre-migrate to Excel's version for self-describing
-        if (
-            info.format == ExcelFormat.SELF_DESCRIBING
-            and info.version is not None
-            and 25 < info.version < CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            migrate_database(str(tmp_sqlite), up_to=info.version)
+        # Initialize the temp database (and migrate it up to the workbook's version)
+        prepare_import_database(plan, tmp_sqlite)
 
         # Set up execution job
         self._ensure_execution_mgr()
@@ -4821,57 +4741,11 @@ class MainWindow(tk.Tk):
         if db_path.exists():
             _unlink_sqlite(db_path)
 
-        # Detect format and build command
-        from flextool.process_inputs import (
-            detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
+        # The template, the pre-migration, the importer and the final migration of this workbook's format.
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
         )
-        from flextool.update_flextool.initialize_database import initialize_database
-        from flextool.update_flextool.db_migration import migrate_database
-        info = detect_excel_format(xlsx_path)
         flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
-        migrate_db_path: str | None = None
-
-        if info.format == ExcelFormat.SELF_DESCRIBING and (
-            info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            # Current version — import directly against the current schema
-            template = package_data_path("schemas/spinedb_schema.json")
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path), target_db_url, "--keep-entities",
-            ]
-        elif info.format == ExcelFormat.SELF_DESCRIBING:
-            # Older self-describing: init from v25 base, pre-migrate to
-            # the Excel's version, import, then migrate to current.
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path), target_db_url, "--keep-entities",
-            ]
-            migrate_db_path = str(db_path)
-        else:
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_tabular_input",
-                target_db_url, "--tabular-file-path", str(xlsx_path),
-                "--migration-follows",
-            ]
-            migrate_db_path = str(db_path)
-
-        # Initialize database from template
-        initialize_database(str(template), str(db_path))
-
-        # For older self-describing Excel, bring the empty schema up to the
-        # Excel's version so parameter names match during import.
-        if (
-            info.format == ExcelFormat.SELF_DESCRIBING
-            and info.version is not None
-            and 25 < info.version < CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            migrate_database(str(db_path), up_to=info.version)
 
         # Create auxiliary job in the execution window
         job = self.execution_mgr.add_auxiliary_job(
@@ -4880,6 +4754,16 @@ class MainWindow(tk.Tk):
             f"conversion:{source_name}",
             insert_before_source=source_name,
         )
+        try:
+            plan = plan_workbook_import(xlsx_path)
+            prepare_import_database(plan, db_path)
+        except (UnknownWorkbook, FileNotFoundError) as exc:
+            self.execution_mgr.append_stdout(job.job_id, str(exc))
+            self.execution_mgr.finish_job(job.job_id, False)
+            self._xlsx_preconversion_done(success=False)
+            return
+        cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, target_db_url)]
+        migrate_db_path = str(db_path) if plan.migrate_after else None
 
         self.execution_mgr.append_stdout(job.job_id, f"Converting {source_name} ...")
         self.execution_mgr.append_stdout(job.job_id, " ".join(cmd))
