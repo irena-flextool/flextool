@@ -325,11 +325,31 @@ Opt-in switches read by the test suite only (registered with audience `test` in 
 |---|---|---|---|
 | `FLEXTOOL_NATIVE_PARITY_SWEEP` | unset (skipped) | `1` | Run the slow parity sweep of `tests/engine/test_orchestration.py` over every fixture (about 5 min per fixture). |
 | `FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN` | unset | `1` | Rewrite `tests/engine/data/solver_handoff_golden.json` from the current code (`tests/engine/test_solver_handoff_golden.py`; the test then skips). Only when a change to what the solvers are handed is intended. |
+| `FLEXTOOL_TEST_WATCHDOG_DIR` | `<temp>/flextool_test_watchdog` | folder | Where each test process writes its watchdog file (see "Hang watchdog" below). The CI workflows set it under `$RUNNER_TEMP` and upload the folder. |
 | `FLEXTOOL_TEST_RSS_BUDGET_MB` | `1500` | MB | RSS budget of the input-derivation memory test `tests/spinedb_backend/test_memory_budget.py`, for machines with unrelated memory pressure. |
 | `FLEXTOOL_TEST_KEYRING_LOG` | set by the suite | file | Set by the root `conftest.py` in the first process of a session and inherited by the xdist workers: every process appends a call that reached a system keyring backend, or a store or removal on the default keyring, to this file, and the session fails when it is not empty (`tests/user_dirs_guard.py`). Not for use by hand. |
 | `FLEXTOOL_TEST_SANDBOX` | set by the suite | folder | Set by the root `conftest.py` in the first process of a session and inherited by the xdist workers and the processes the tests start: `HOME` (`USERPROFILE` on Windows), `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `APPDATA` and `LOCALAPPDATA` point into this temp folder, so a fallback to the platform's user folder stays inside it (`tests/user_dirs_guard.py`). Not for use by hand. |
 | `FLEXTOOL_TEST_REAL_HOME`, `FLEXTOOL_TEST_REAL_USER_DIRS` | set by the suite | folders | The real home folder and the real FlexTool user folders, as the first process of the session found them before it redirected `HOME` and `XDG_*`. In every pytest process a `flextool.user_dirs` call that would give a folder under one of these, or under the real home's `.config`, `.cache`, `.local`, `Library` or `AppData`, is recorded in `FLEXTOOL_TEST_KEYRING_LOG` (the session fails) and raises. Not for use by hand. |
 | `FLEXTOOL_SHIM_RECORD` | set by the tests | file | Set by `tests/engine/commercial_shim/test_item230_commercial_shims.py` (opt-in, `-m commercial_shim`): each commercial-CLI shim in `tests/engine/commercial_shim/shims/` appends one JSON line per call to this file (arguments, stdin script, the parameters as the solver package reports them after the solve, status, MIP gap); the tests assert on it. Not for use by hand. |
+
+### Hang watchdog
+
+Every test runs under two timers.  pytest-timeout (`timeout = 900`, `timeout_method = "thread"` in
+`pyproject.toml`; `@pytest.mark.timeout(N)` or `--timeout=N` change it) fails an ordinary hang.  Its timer is a
+Python thread, so it cannot run while a test is stuck in C code that holds the GIL (seen on macOS: a highspy or
+polars call that never returns).  For that case `tests/_support/watchdog.py` arms `faulthandler`'s watchdog, a C
+thread, for the same timeout plus 60 s (ini `flextool_watchdog_grace`): it writes every Python thread's stack and
+ends the process, xdist replaces the worker and reports the test as failed (`node down: Not properly terminated`).
+No timeout (`--timeout=0`) arms neither.
+
+xdist does not forward a worker's stderr, so the stacks go to a file: `<worker>-<pid>.log` (`main-<pid>.log`
+without xdist) in `FLEXTOOL_TEST_WATCHDOG_DIR`, else `<temp>/flextool_test_watchdog`.  The file starts with the
+node id of the test the timer was armed for, and a process that ends cleanly deletes its file, so a file left
+behind names the test of a killed worker: with the stacks after `Timeout (h:mm:ss)!` when the watchdog killed it,
+without them when pytest-timeout did (its own dump went to the lost stderr).  In CI, the `test` and
+`nightly-heavy` jobs of `tests.yml`, the jobs of `tests-old-python.yml` and the `enum-mode` job of `ci.yml` print
+these files in a "Watchdog dumps" step and upload them as the artifact `watchdog-<job>` (on the run's summary
+page), both also when the tests failed or the job was cancelled; a job with no killed worker uploads nothing.
 
 ## Running the tests
 

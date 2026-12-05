@@ -888,6 +888,7 @@
  "tests/test_v68_migration.py": 5.1,
  "tests/test_v69_migration.py": 4.7,
  "tests/test_v70_migration.py": 18.0,
+ "tests/test_watchdog.py": 8.0,
  "tests/test_workdir_empty_default.py": 14.3,
  "tests/test_xlsx_startup_input_round_trip.py": 4.6,
  "tests/test_xlsx_v77_round_trip.py": 7.2,

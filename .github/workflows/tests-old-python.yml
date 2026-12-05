@@ -78,9 +78,17 @@ jobs:
       - name: Run tests
         env:
           FLEXTOOL_AUTOSCALE_STRICT: "1"
+          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
+          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
         # The nightly_heavy tests are not in tests/ci_durations.json, so they
         # weigh the 3.5 s/test default and their shards run a little longer.
         run: >-
           python .github/scripts/peak_mem.py
           pytest tests/ -v --tb=short -n logical --shard ${{ matrix.shard }}/4
           -m "not csv_reload and not axis_enums and not release_only"
+
+      - name: Watchdog dumps
+        if: always()
+        uses: ./.github/actions/watchdog-dumps
+        with:
+          name: watchdog-old-python-${{ matrix.python }}-shard${{ matrix.shard }}

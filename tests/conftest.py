@@ -101,7 +101,7 @@ if _CONSTRAINTS_CONFTEST.exists() and (
     _spec.loader.exec_module(_constraints_module)
 
 # ``coded_log``: the coded warnings of a test (tests/_support/coded_warnings.py).
-pytest_plugins = ["_engine_constraints_conftest", "tests._support.coded_warnings"]
+pytest_plugins = ["_engine_constraints_conftest", "tests._support.coded_warnings", "tests._support.watchdog"]
 REPO_ROOT = TEST_DIR.parent
 
 # Make db_utils importable from this directory

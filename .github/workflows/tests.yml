@@ -106,12 +106,20 @@ jobs:
           # gap-free (see docs/dev/architecture.md "Numerical scaling →
           # Layer 2").
           FLEXTOOL_AUTOSCALE_STRICT: "1"
+          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
+          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
         # A command-line -m replaces the addopts one, so repeat its opt-outs;
         # the command-line -n overrides the addopts `-n auto`.
         run: >-
           python .github/scripts/peak_mem.py
           pytest tests/ -v --tb=short -n logical --shard ${{ matrix.shard }}/4
           -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"
+
+      - name: Watchdog dumps
+        if: always()
+        uses: ./.github/actions/watchdog-dumps
+        with:
+          name: watchdog-test-${{ matrix.cell.os }}-${{ matrix.cell.python }}-shard${{ matrix.shard }}
 
   nightly-heavy:
     # The `nightly_heavy` tests (~20 min of worker time: energy-margin adder
@@ -145,7 +153,15 @@ jobs:
       - name: Run nightly-heavy tests
         env:
           FLEXTOOL_AUTOSCALE_STRICT: "1"
+          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
+          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
         run: >-
           python .github/scripts/peak_mem.py
           pytest tests/ -v --tb=short -n logical
           -m "nightly_heavy and not csv_reload and not axis_enums and not release_only"
+
+      - name: Watchdog dumps
+        if: always()
+        uses: ./.github/actions/watchdog-dumps
+        with:
+          name: watchdog-nightly-heavy-${{ matrix.python }}

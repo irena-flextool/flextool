@@ -1,0 +1,33 @@
+name: Watchdog dumps
+description: >-
+  Print the test workers' watchdog files (tests/_support/watchdog.py; the tests step sets
+  FLEXTOOL_TEST_WATCHDOG_DIR to $RUNNER_TEMP/watchdog) and upload them as an artifact.  A file is left only by a
+  worker that was killed: the node id of its test, and the Python stacks when the watchdog killed it.  Call it
+  with `if: always()` so it also runs after a failed or cancelled tests step.
+inputs:
+  name:
+    description: Artifact name, unique within the run.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Print watchdog dumps
+      shell: python
+      run: |
+        import os
+        from pathlib import Path
+
+        folder = Path(os.environ["RUNNER_TEMP"], "watchdog")
+        files = sorted(folder.glob("*.log")) if folder.is_dir() else []
+        for path in files:
+            print(f"===== {path.name} =====")
+            print(path.read_text(encoding="utf-8", errors="replace"))
+        if not files:
+            print("No test worker was killed.")
+
+    - name: Upload watchdog dumps
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ runner.temp }}/watchdog/
+        if-no-files-found: ignore

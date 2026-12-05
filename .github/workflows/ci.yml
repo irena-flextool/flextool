@@ -142,4 +142,13 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Run axis-Enum mode LP parity
+        env:
+          # tests/_support/watchdog.py writes a killed worker's stacks here; the next step uploads them.
+          FLEXTOOL_TEST_WATCHDOG_DIR: ${{ runner.temp }}/watchdog
         run: pytest -m axis_enums tests/engine/axis_enums -v --tb=short -n logical
+
+      - name: Watchdog dumps
+        if: always()
+        uses: ./.github/actions/watchdog-dumps
+        with:
+          name: watchdog-enum-mode

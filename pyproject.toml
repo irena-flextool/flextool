@@ -298,9 +298,12 @@ testpaths = ["tests"]
 # double-cascade) run ~400 s serially, so 900 s leaves headroom on slower CI
 # hardware while still cutting off HiGHS runs that wedge in a C extension and
 # ignore SIGTERM.
-# ``thread`` mode runs the test in a thread and dumps a traceback
-# on timeout — works for tests stuck inside C extensions where the
-# default ``signal`` mode can't fire from a non-main thread.
+# ``thread`` mode arms a Python ``threading.Timer`` beside the test (the
+# test itself runs in the main thread); on timeout it dumps the stacks and
+# calls ``os._exit``.  The timer needs the GIL, so it cannot end a test
+# stuck in C code that holds the GIL (nor can ``signal`` mode, whose
+# handler needs it too): ``tests/_support/watchdog.py`` arms faulthandler's
+# C watchdog for this timeout plus a grace for that case.
 timeout = 900
 timeout_method = "thread"
 
