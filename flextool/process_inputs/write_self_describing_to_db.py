@@ -892,6 +892,25 @@ def _write_scenarios(
                 )
 
 
+def _is_alternative_sheet(sheet: SheetData) -> bool:
+    """Whether *sheet* is the alternative sheet (:func:`parse_alternative_sheet`)."""
+    return [ec.class_name for ec in sheet.metadata.entity_classes] == ["alternative"]
+
+
+def _write_alternatives(sheet: SheetData, db: DatabaseMapping, alternatives_added: set[str]) -> None:
+    """Add the alternatives of the alternative sheet, in its order, with their descriptions: also those that hold
+    no data and are in no scenario."""
+    for rec in sheet.records:
+        name = rec["alternative"]
+        if name in alternatives_added:
+            continue
+        alternatives_added.add(name)
+        try:
+            db.add_alternative(name=name, description=rec.get("value") or "")
+        except SpineDBAPIError as exc:
+            logger.warning("Could not add alternative '%s': %s", name, exc)
+
+
 def _is_scenario_sheet(sheet: SheetData) -> bool:
     """Return True if the sheet looks like a scenario definition sheet."""
     name = sheet.sheet_name.lower()
@@ -1020,12 +1039,19 @@ def write_sheet_data_to_db(
         entity_alts_added: set[tuple[str, tuple[str, ...], str]] = set()
         param_values_added: set[tuple[str, tuple[str, ...], str, str]] = set()
 
-        # Separate scenario sheets from data sheets
+        # Separate the alternative and scenario sheets from data sheets
         scenario_sheets: list[SheetData] = []
         data_sheets_1d: list[SheetData] = []
         data_sheets_nd: list[SheetData] = []
 
+        # Pass 0: the alternatives, in the workbook's order, with their descriptions
         for sheet in sheet_data_list:
+            if _is_alternative_sheet(sheet):
+                _write_alternatives(sheet, db, alternatives_added)
+
+        for sheet in sheet_data_list:
+            if _is_alternative_sheet(sheet):
+                continue
             if _is_scenario_sheet(sheet):
                 scenario_sheets.append(sheet)
             elif _is_multidimensional(sheet):

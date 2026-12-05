@@ -132,6 +132,10 @@ A few practical notes:
   **default-value row** is rendered above the data. `Map`- and `Array`-
   typed defaults are stringified for display; you should not normally need
   to edit this row.
+- The `alternative` sheet lists every alternative of the database with its description, also one that holds no
+  data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
+  that the data or the `scenario` sheet names is added also when it is not listed there. A workbook of an
+  earlier FlexTool has no such sheet and still imports.
 - A `navigate` sheet acts as an index/table of contents and the schema
   version is recorded there as well. The importer skips `navigate` and
   `version` on read.

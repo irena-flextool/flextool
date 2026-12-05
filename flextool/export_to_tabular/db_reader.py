@@ -31,6 +31,9 @@ class DatabaseContents:
     alternatives: list[str] = field(default_factory=list)
     """Alternative names."""
 
+    alternative_descriptions: dict[str, str] = field(default_factory=dict)
+    """Alternative name -> description (only the alternatives that have one)."""
+
     scenarios: list[dict] = field(default_factory=list)
     """Each: {'name': str, 'alternatives': [(alt_name, rank), ...]}."""
 
@@ -163,8 +166,10 @@ def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
 
 
 def _read_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read alternative names."""
-    dc.alternatives = [item["name"] for item in db.get_alternative_items()]
+    """Read alternative names and descriptions."""
+    items = db.get_alternative_items()
+    dc.alternatives = [item["name"] for item in items]
+    dc.alternative_descriptions = {item["name"]: item["description"] for item in items if item["description"]}
 
 
 def _read_scenarios(db: DatabaseMapping, dc: DatabaseContents) -> None:

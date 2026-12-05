@@ -148,6 +148,7 @@ rename_sheets:
 sheet_order:
   - navigate
   - scenario
+  - alternative
   - model
   - model_solve_sequence
   - model_periods_available
@@ -224,6 +225,7 @@ navigate_groups:
     color: "D9D9D9"
     rows:
       - [scenario]
+      - [alternative]
       - [model]
       - [model_solve_sequence]
       - [model_periods_available]

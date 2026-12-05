@@ -1178,6 +1178,39 @@ def write_scenario_sheet(
 
 
 # ---------------------------------------------------------------------------
+# Alternative sheet
+# ---------------------------------------------------------------------------
+
+#: Cell B1 of the alternative sheet: how the reader recognises it.
+ALTERNATIVE_SHEET_MARKER = "Alternative names"
+
+
+def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> None:
+    """Write every alternative of the database, in its order, with its description, so that an alternative with
+    no data and in no scenario survives the workbook too.
+
+    Layout:
+        Row 1: navigate    | Alternative names
+        Row 2: alternative | description
+        Row 3+: name       | description
+    """
+    font_dark = Font(color=Color(theme=1, tint=0.0))
+    ws.cell(row=1, column=2, value=ALTERNATIVE_SHEET_MARKER).font = font_dark
+    for col, label in ((1, "alternative"), (2, "description")):
+        cell = ws.cell(row=2, column=col, value=label)
+        cell.fill = FILL_PARAM_HEADER
+        cell.font = font_dark
+    for row, name in enumerate(db_contents.alternatives, start=3):
+        ws.cell(row=row, column=1, value=name)
+        description = db_contents.alternative_descriptions.get(name)
+        if description:
+            ws.cell(row=row, column=2, value=description)
+    add_navigate_link(ws)
+    fit_column_widths(ws, {1: ("key", 1), 2: ("key", 1)})
+    freeze_panes_at(ws, 3, 1)
+
+
+# ---------------------------------------------------------------------------
 # Version sheet
 # ---------------------------------------------------------------------------
 

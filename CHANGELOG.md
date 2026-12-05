@@ -18,6 +18,10 @@
   Add input sources, project export and import dialogs asked for the keyboard and mouse before the desktop had shown
   them; on a desktop that shows windows a moment later this failed and the dialog did nothing.  Every dialog now
   waits until it is shown, and closing a dialog opened over another gives the input back to the one underneath.
+- **An Excel round trip keeps every alternative.** The workbook wrote an alternative only where it had data or a
+  scenario used it, so an alternative with neither (for example `Base`) was lost on import.  A new `alternative`
+  sheet lists every alternative with its description; the import adds them in that order.  Workbooks of earlier
+  versions, without the sheet, import as before.
 - **An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.** The
   window's runtime context file now records when its process started; a file whose process id now belongs to
   another process is skipped and cleaned up at the next start.

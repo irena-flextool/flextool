@@ -28,6 +28,7 @@ from flextool.export_to_tabular.excel_writer import (
     write_nested_periodic_sheet_v2,
     write_periodic_sheet,
     write_periodic_sheet_v2,
+    write_alternative_sheet,
     write_scenario_sheet,
     write_ladder_sheet_v2,
     write_stochastic_sheet_v2,
@@ -303,6 +304,12 @@ def export_to_excel(
                 write_link_sheet(ws, spec, db_contents)
         elif layout == "scenario":
             write_scenario_sheet(ws, db_contents, include_stochastics=include_advanced)
+        elif layout == "alternative":
+            if not use_new_format:
+                # the specification (v1) reader has no alternative sheet
+                del wb[spec.sheet_name]
+                continue
+            write_alternative_sheet(ws, db_contents)
         elif layout == "version":
             if use_new_format:
                 # In v2, version info is on the navigate sheet — skip separate sheet

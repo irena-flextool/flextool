@@ -21,7 +21,7 @@ class SheetSpec:
     """Description of a single Excel sheet to generate."""
 
     sheet_name: str
-    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'navigate', 'version'
+    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'alternative', 'navigate', 'version'
     entity_classes: list[str]  # DB entity classes that contribute data
     entity_columns: list[str]  # Column header names for entity dimensions
     parameter_names: list[str] = field(default_factory=list)
@@ -733,6 +733,13 @@ def build_sheet_specs(
         has_entity_alternative=False,
     ))
     specs.append(SheetSpec(
+        sheet_name="alternative",
+        layout="alternative",
+        entity_classes=[],
+        entity_columns=[],
+        has_entity_alternative=False,
+    ))
+    specs.append(SheetSpec(
         sheet_name="navigate",
         layout="navigate",
         entity_classes=[],
@@ -857,7 +864,7 @@ def _filter_specs_by_groups(
     - Drops any data-layout spec that ends up with no surviving columns,
       unless its sheet name is listed under a selected group in
       ``always_include_with_groups``.
-    - Keeps ``navigate``, ``scenario``, ``version`` untouched.
+    - Keeps ``navigate``, ``scenario``, ``alternative``, ``version`` untouched.
     - Keeps ``link`` sheets only when every dimension class still owns a
       retained data sheet (or the link sheet itself is force-kept).
     """
@@ -877,7 +884,7 @@ def _filter_specs_by_groups(
         "constant", "periodic", "timeseries", "stochastic",
         "nested_periodic", "ladder",
     }
-    structural_layouts = {"navigate", "scenario", "version"}
+    structural_layouts = {"navigate", "scenario", "alternative", "version"}
 
     # Pass 1: filter data-layout specs; defer link sheets to pass 2.
     kept: list[SheetSpec] = []

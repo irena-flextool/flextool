@@ -723,6 +723,42 @@ def parse_scenario_sheet(ws: Worksheet) -> SheetData:
 
 
 # ---------------------------------------------------------------------------
+# Alternative sheet parsing
+# ---------------------------------------------------------------------------
+
+
+def _is_alternative_sheet(ws: Worksheet) -> bool:
+    """Whether the worksheet is the alternative sheet: "Alternative names" in row 1, column B (an earlier FlexTool
+    writes no such sheet; its reader skips this one, which has no definition row it knows)."""
+    from flextool.export_to_tabular.excel_writer import ALTERNATIVE_SHEET_MARKER
+
+    val = _cell_value(ws, 0, 1)
+    return bool(val) and val.lower() == ALTERNATIVE_SHEET_MARKER.lower()
+
+
+def parse_alternative_sheet(ws: Worksheet) -> SheetData:
+    """The alternatives of the alternative sheet, in its order (rows 3+: name in column A, description in B), as
+    records of class ``alternative`` whose ``value`` is the description (``None`` when empty)."""
+    meta = SheetMetadata(sheet_name=ws.title)
+    meta.entity_classes = [EntityClassDef("alternative", ["alternative"])]
+    data = SheetData(sheet_name=ws.title, metadata=meta)
+    for r in range(2, _actual_max_row(ws)):
+        name = _cell_value(ws, r, 0)
+        if not name:
+            continue
+        data.records.append({
+            "entity_class": "alternative",
+            "entity_byname": (name,),
+            "param_name": "description",
+            "alternative": name,
+            "value": _cell_value(ws, r, 1) or None,
+            "index_value": None,
+            "index_name": None,
+        })
+    return data
+
+
+# ---------------------------------------------------------------------------
 # Stochastic (_s) sheet parsing
 # ---------------------------------------------------------------------------
 
@@ -1472,6 +1508,11 @@ def read_self_describing_excel(
             continue
 
         ws = wb[sheet_name]
+        if _is_alternative_sheet(ws):
+            sheet_data = parse_alternative_sheet(ws)
+            results.append(sheet_data)
+            logger.info("Sheet '%s' (alternatives): %d records", sheet_name, len(sheet_data.records))
+            continue
         meta, is_scenario = detect_and_parse_sheet(ws)
 
         if is_scenario:
