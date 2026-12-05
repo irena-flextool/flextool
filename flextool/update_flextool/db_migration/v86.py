@@ -280,7 +280,11 @@ _V86_STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ("where neither a realised level nor fix_start applies.",
          "where neither a realised level nor fix_start applies. From a solve with representative periods, "
          "fix_quantity and follow_quantity follow the plan of a storage with a *_blended_weights "
-         "storage_binding_method.")),
+         "storage_binding_method."),
+        ("where neither a realised level nor fix_start applies.",
+         "where neither a realised level nor fix_start applies, and also over a realised level where the upper "
+         "solve's plan restarts (fix_quantity, follow_quantity, fix_usage): at the start of a period for "
+         "bind_within_period, at the start of the upper solve for bind_within_solve in a rolling solve.")),
     ("solve", "plans_to_lower_solve_periods"): (
         ("[name] Array of periods where the storage_values are fixed when the node has "
          "storage_include_solve_fix_method is set", _PLANS_TEXT),),
