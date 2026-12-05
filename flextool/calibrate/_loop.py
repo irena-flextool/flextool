@@ -11,7 +11,7 @@ signature-stable seam for them in :func:`compute_step`.
 Loop shape (per iteration ``k`` in ``range(iterations + 1)``; ``k=0`` is the
 BASELINE)::
 
-    1. write_calib_alt(url, scenario, adders)     # k=0 writes empty/zero
+    1. write_calib_alt(url, scenario, adders)     # k=0 clears the alt, writes empty
     2. clear (or, in debug, archive) the prior output_parquet
     3. run = run_solve(...);  outcome = assess_solve(run..., started_at=...)
        -> not outcome.succeeded  ⇒  raise CalibError   (fail-closed)
@@ -443,8 +443,9 @@ def run_calibration(
         # 1. Materialise the current adders in the calibration alternative
         #    (k=0 writes an empty/zero alt so the scenario is solved THROUGH
         #    the calib alt from the very first iteration; the alt stack is
-        #    then constant across the run).
-        write_calib_alt(url, scenario, adders)
+        #    then constant across the run).  k=0 also clears the alt's node
+        #    values: an earlier calibration of the scenario leaves nothing.
+        write_calib_alt(url, scenario, adders, clear=(k == 0))
 
         # 2. Give this iteration a clean output dir (archive in debug mode).
         _prepare_out_root(config.out_root, scenario, k, config.debug)

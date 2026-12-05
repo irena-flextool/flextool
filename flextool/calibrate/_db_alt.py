@@ -11,7 +11,9 @@ scenario already sets while leaving that baseline untouched.
 The write is idempotent by construction: :func:`spinedb_api.import_data`
 defaults to ``on_conflict='merge'`` (an UPDATE in place), so re-writing a
 changed adder updates the single existing row rather than creating a
-duplicate.  Re-writing an *identical* state leaves nothing to commit, which
+duplicate.  The first write of a calibration clears the alternative's node
+values (``clear=True``), so a re-calibration of the scenario replaces the
+earlier one instead of inheriting its adders on the nodes it does not bump.  Re-writing an *identical* state leaves nothing to commit, which
 :meth:`DatabaseMapping.commit_session` signals by raising
 :class:`NothingToCommit` — caught and treated as success.
 
@@ -90,6 +92,8 @@ def write_calib_alt(
     url: str,
     scenario: str,
     per_node_adder: "dict[str, float | dict[tuple[str, str], float]]",
+    *,
+    clear: bool = False,
 ) -> None:
     """Write (or update) the calibration alternative for *scenario*.
 
@@ -123,6 +127,12 @@ def write_calib_alt(
         The model scenario whose stack the calibration alternative joins.
     per_node_adder:
         ``{node_name: adder_MWh}``.  May be empty (baseline iteration).
+    clear:
+        Remove every ``node`` parameter value of the alternative first, in the
+        same commit as the write: the first write of a calibration (its
+        baseline) passes it, so an earlier calibration of the scenario leaves
+        no adders behind and the database holds the latest calibration only.
+        Values of other classes in the alternative stay.
     """
     alt = calib_alt_name(scenario)
 
@@ -133,6 +143,11 @@ def write_calib_alt(
         pvs.append(("node", node, "energy_margin_adder", value, alt))
 
     with open_database_mapping(_normalise_url(url)) as db:
+        # 0. A new calibration replaces an earlier one: its node values go, in the same commit as the write below.
+        if clear:
+            stale = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
+            if stale:
+                db.remove_items("parameter_value", *stale)
         # 1. Materialise the calibration alternative and its per-node adders.
         #    Deliberately NO ``scenario_alternatives`` here — see the module
         #    docstring: routing the link through import_data re-ranks the whole

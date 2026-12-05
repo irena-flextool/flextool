@@ -109,7 +109,8 @@ _CALIB_EXPLANATION = (
     "first for a much faster calibration. The margins are written into a NEW "
     "per-scenario alternative ('<scenario>_adeq_calib') and your original data "
     "is left untouched — so, as with the periods above, you can undo everything "
-    "by deleting that alternative."
+    "by deleting that alternative. Calibrating a scenario again replaces the "
+    "margins of its earlier calibration."
 )
 
 # ── Per-control hover tooltips (plain-English, verbose) ─────────────────────

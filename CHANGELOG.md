@@ -25,6 +25,10 @@
   magnitude, sign kept. A unit with `existing` {p2020: -50, p2025: 0} (an "anti-energy" unit) got the 1000 fallback
   and made the solve infeasible; it now gets -50, as a constant -50 does. Other maps are unchanged unless they mix
   signs.
+- **Calibrating a scenario again replaces its earlier calibration.** The calibrator writes its margins into the
+  `<scenario>_adeq_calib` alternative. A second calibration of the same scenario now first removes the node values
+  the earlier one left there; before, it started its baseline solve with the earlier margins and kept them on every
+  node it did not adjust itself. Values of other classes in that alternative stay.
 
 ### Fixes
 

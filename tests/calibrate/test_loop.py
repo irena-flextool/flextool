@@ -57,7 +57,7 @@ def _install_scripted_solve(monkeypatch, signals):
     def fake_invest_weight_W(url, scenario):
         return 1000.0
 
-    def fake_write_calib_alt(url, scenario, adders):
+    def fake_write_calib_alt(url, scenario, adders, *, clear=False):
         return None
 
     def fake_run_solve(url, scenario, *, work_dir, out_root, cache_dir, threads=None, solver_config_dir=None,
@@ -273,3 +273,22 @@ def test_calibration_clears_only_its_own_result_folder(tmp_path, monkeypatch, de
     assert sorted(p.name for p in (parquet / "base").iterdir()) == ["iter_1.parquet"]
     if debug:
         assert sorted(p.name for p in (project / "out_iter_0" / "base").iterdir()) == ["iter_0.parquet"]
+
+
+def test_only_the_first_write_of_a_calibration_clears_the_alternative(tmp_path, monkeypatch):
+    """The baseline write (k = 0) clears the calibration alternative (an earlier calibration's margins go); the
+    later iterations add to it."""
+    signals = [
+        {"residual": {"west": 100.0}, "curtailment": {"west": 0.0}},
+        {"residual": {"west": 50.0}, "curtailment": {"west": 0.0}},
+        {"residual": {"west": 0.0}, "curtailment": {"west": 0.0}},
+    ]
+    _install_scripted_solve(monkeypatch, signals)
+    clears: list[bool] = []
+
+    def recording_write_calib_alt(url, scenario, adders, *, clear=False):
+        clears.append(clear)
+
+    monkeypatch.setattr(loop_mod, "write_calib_alt", recording_write_calib_alt)
+    run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
+    assert clears == [True, False, False]

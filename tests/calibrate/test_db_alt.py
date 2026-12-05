@@ -279,3 +279,52 @@ def test_timed_map_adder_idempotent_overwrite(db_url: str):
     got = _materialized_map(db_url, SCENARIO, NODE)
     assert got == pytest.approx({("y2020", "t0001"): 9.0, ("y2020", "t0002"): 4.0})
     assert _row_count(db_url, alt, NODE, "energy_margin_adder") == 1
+
+
+# --- a new calibration replaces an earlier one --------------------------------
+
+
+def _alt_values(url: str, alt: str) -> dict[tuple[str, str, str], object]:
+    """``{(class, entity, parameter): value}`` stored in alternative *alt*."""
+    from spinedb_api import from_database
+
+    with open_database_mapping(url) as db:
+        return {
+            (v["entity_class_name"], v["entity_byname"][0], v["parameter_definition_name"]):
+                from_database(v["value"], v["type"])
+            for v in db.get_parameter_value_items(alternative_name=alt)
+        }
+
+
+def test_clear_removes_an_earlier_calibrations_node_values(db_url: str):
+    """The first write of a calibration (``clear=True``) removes the node values an earlier calibration left in
+    the alternative: a node the new calibration does not bump has no adder and no method left."""
+    alt = calib_alt_name(SCENARIO)
+    write_calib_alt(db_url, SCENARIO, {NODE: 1234.0, "east": 99.0})
+    links_before = _ranked_alts(db_url, SCENARIO)
+
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    assert _alt_values(db_url, alt) == {}
+
+    write_calib_alt(db_url, SCENARIO, {NODE: 5.0})
+    assert _alt_values(db_url, alt) == {
+        ("node", NODE, "energy_margin_method"): "inflow_adder",
+        ("node", NODE, "energy_margin_adder"): 5.0,
+    }
+    assert _ranked_alts(db_url, SCENARIO) == links_before
+    assert _materialized(db_url, SCENARIO, "east", "energy_margin_adder") is None
+
+
+def test_clear_keeps_values_of_other_classes(db_url: str):
+    """``clear`` removes the alternative's node values only."""
+    from spinedb_api import import_data
+
+    alt = calib_alt_name(SCENARIO)
+    write_calib_alt(db_url, SCENARIO, {NODE: 1234.0})
+    with open_database_mapping(db_url) as db:
+        _count, errors = import_data(db, parameter_values=[("unit", "coal_plant", "fixed_cost", 7.0, alt)])
+        assert not errors, errors
+        db.commit_session("a hand-added unit value")
+
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    assert _alt_values(db_url, alt) == {("unit", "coal_plant", "fixed_cost"): 7.0}
