@@ -411,6 +411,31 @@ def test_coarse_rolling_cut_at_realized_end(tmp_path_factory) -> None:
     _roll_cut_checks(steps)
 
 
+@pytest.mark.parametrize("coarse_west", [False, True], ids=["battery", "battery_and_west"])
+def test_coarse_steps_restart_at_a_jump_that_is_not_a_whole_coarse_step(tmp_path_factory, coarse_west) -> None:
+    """Rolling 36 h / 18 h over the 72-h year with a 24-h group (a jump that is not a multiple of the group step) and
+    coal_plant committed with min_uptime / min_downtime 5 h (its units online and up-time carried from roll to roll):
+    every roll solves, and each roll's coarse steps start at the roll's first step and end at its realized end, so no
+    coarse step spans a roll boundary.  Hand-derived: rolls start at t0001, t0019, t0037, t0055; roll k's realized
+    hours form one 18-h coarse step and its look-ahead another (a run ends after the last realized step; 18 h < 24 h
+    closes no chunk earlier); the last roll holds t0055-t0072 only.  With west in the group too, coal_plant (whose
+    balance node is then coarse) is a coarse process: its units online are one per coarse step and the carry meets a
+    coarse balance row at each roll's first step, the case that once made a later roll infeasible."""
+    entities = DAILY + ([["group__node", ["daily", "west"], None]] if coarse_west else [])
+    values = [v if v[2] != "rolling_solve_horizon" else [*v[:3], _f(36.0)] for v in _roll(18.0)]
+    chain = BATTERY + ["coal_min_load", "coal_min_updowntime", "bind_battery_forward", "fullYear",
+                       "dispatch_fullYear_roll"]
+    steps = list(_run(tmp_path_factory, f"c_roll18_{int(coarse_west)}", values, chain, entities).values())
+    assert len(steps) == 4
+    starts = ["t0001", "t0019", "t0037", "t0055"]
+    for k, step in enumerate(steps):
+        got = {b: len(ts) for b, ts in _steps_of(step.flex_data, "battery").items()}
+        want = {starts[k]: 18} if k == 3 else {starts[k]: 18, starts[k + 1]: 18}
+        assert got == want, k
+        if coarse_west:
+            assert {b: len(ts) for b, ts in _steps_of(step.flex_data, "west").items()} == want, k
+
+
 def test_coarse_rolling_cut_ignores_output_horizon(tmp_path_factory) -> None:
     """``model.output_horizon`` (write the whole horizon) changes only the output rows: the coarse steps still
     end at each roll's realized end and every roll's LP is the one without the flag (review F1).  Before the
@@ -637,6 +662,62 @@ def test_nested_fix_price_reaches_dispatch_rolls(tmp_path_factory) -> None:
     obj2 = {nm: float(m2.col_obj[i]) for i, nm in enumerate(m2.col_names)}
     assert obj11[f"v_state[battery,p2035,{last11}]"] < 0.0
     assert obj2[f"v_state[battery,p2020,{last2}]"] == 0.0
+
+
+def test_nested_fix_quantity_fixes_a_period_end_inside_a_roll(tmp_path_factory) -> None:
+    """Nested invest (24 h) -> storage (6 h) -> rolling dispatch (horizon 36 h, jump 24 h) with battery fix_quantity:
+    the third roll (p2020 t0049 - p2025 t0012) holds the end of p2020.  Its state there is fixed to the storage
+    solve's level at the matched parent step, the handed fix_storage_quantity (MWh), and its horizon end keeps its
+    own row (item 151: only the horizon end was fixed, so a roll could drain the battery by a period's end)."""
+    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(36.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(24.0)],
+            ["storage", "battery", "storage_nested_method", _s("fix_quantity")]]
+    steps = _run(tmp_path_factory, "c_nfq_mid", vals, _chain(FIX / "tests.json",
+                                                              "multi_fullYear_battery_nested_24h_invest_one_solve"))
+    handed = {(n, d, t): float(v) for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_quantity)
+              .select("node", "period", "step", "p_fix_storage_quantity").iter_rows()}
+    fd = steps["dispatch_fullYear_roll_roll_2"].flex_data
+    assert (utf8(fd.dt).row(0), utf8(fd.dt).row(-1)) == (("p2020", "t0049"), ("p2025", "t0012"))
+    match = dict(utf8(fd.dtt_timeline_matching).filter(pl.col("t").is_in(["t0072", "t0012"]))
+                 .select(pl.concat_str("d", "t", separator=","), "t_upper").iter_rows())
+    rows = row_bounds(build(fd), "node_balance_fix_quantity_eq_lower", "battery,")
+    assert set(rows) == {"node_balance_fix_quantity_eq_lower[battery,p2020,t0072]",
+                         "node_balance_fix_quantity_eq_lower[battery,p2025,t0012]"}
+    lo, hi = rows["node_balance_fix_quantity_eq_lower[battery,p2020,t0072]"]
+    want = handed[("battery", "p2020", match["p2020,t0072"])]
+    assert lo == pytest.approx(want, rel=1e-9) and hi == pytest.approx(want, rel=1e-9)
+
+
+def test_nested_fix_price_values_a_roll_end_inside_a_period(tmp_path_factory) -> None:
+    """Nested invest (24 h) -> storage (6 h) -> rolling dispatch (horizon 24 h, jump 12 h) with battery fix_price:
+    the first roll ends at p2020 t0024, inside the 72-h period.  Its reference price is the storage solve's price at
+    the parent step matched to t0024 (t0019, 6-h steps), and its objective values v_state[battery,p2020,t0024] at
+    −price × state_unitsize × weight, so the roll does not empty the battery for free (item 134: a roll whose
+    horizon ends inside a period used to value its end state at 0)."""
+    vals = [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(24.0)],
+            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(12.0)],
+            ["storage", "battery", "storage_nested_method", _s("fix_price")]]
+    steps = _run(tmp_path_factory, "c_nfp_mid", vals, _chain(FIX / "tests.json",
+                                                              "multi_fullYear_battery_nested_24h_invest_one_solve"))
+    price = {(n, d, t): float(v) for n, d, t, v in utf8(steps["storage_fullYear_6h"].handoff.fix_storage_price)
+             .select("node", "period", "step", "p_fix_storage_price").iter_rows()}
+    fd = steps["dispatch_fullYear_roll_roll_0"].flex_data
+    assert utf8(fd.dt).row(-1) == ("p2020", "t0024")
+    upper = utf8(fd.dtt_timeline_matching).filter((pl.col("d") == "p2020") & (pl.col("t") == "t0024"))["t_upper"][0]
+    assert upper == "t0019"
+    want = price[("battery", "p2020", upper)]
+    assert want > 0.0
+    ref = dict(utf8(fd.p_storage_state_reference_price.frame).filter(pl.col("n") == "battery")
+               .select("d", "value").iter_rows())
+    assert ref["p2020"] == pytest.approx(want, rel=1e-12)
+    m = build(fd).canonicalise()
+    obj = {nm: float(m.col_obj[i]) for i, nm in enumerate(m.col_names)}
+    su = float(utf8(fd.p_state_unitsize.frame).filter(pl.col("n") == "battery")["value"][0])
+    tw = {(d, t): w for d, t, w in utf8(fd.p_timestep_weight.frame).select("d", "t", "value").iter_rows()}
+    infl = dict(utf8(fd.p_inflation_op.frame).select("d", "value").iter_rows())
+    share = dict(utf8(fd.p_period_share.frame).select("d", "value").iter_rows())
+    weight = tw.get(("p2020", "t0024"), 1.0) * infl["p2020"] / share["p2020"]
+    assert obj["v_state[battery,p2020,t0024]"] == pytest.approx(-want * su * weight, rel=1e-9)
 
 
 def test_group_step_relative_to_solve_step(caplog, monkeypatch) -> None:
