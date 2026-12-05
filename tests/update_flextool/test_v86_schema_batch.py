@@ -195,7 +195,8 @@ def test_definitions_match_the_schema(migrated) -> None:
 
 
 def test_rerun_changes_nothing(migrated, tmp_path) -> None:
-    """The step run again on its own result (a rerun after a kill): the same database; u2 is printed again."""
+    """The step run again on its own result (a rerun after a kill): the same database.  The class defaults are
+    reinvest_choice by then, so the lifetime part is skipped and prints nothing (u2 stays in the marker)."""
     url, _printed = migrated
     copy = tmp_path / "rerun.sqlite"
     shutil.copy(url.removeprefix("sqlite:///"), copy)
@@ -204,7 +205,6 @@ def test_rerun_changes_nothing(migrated, tmp_path) -> None:
     with contextlib.redirect_stdout(out), open_database_mapping(f"sqlite:///{copy}") as db:
         _migrate_v86_schema_batch(db)
     assert snapshot(copy) == before
-    # The class defaults are reinvest_choice: the lifetime part is skipped, nothing is printed.
     assert "lifetime_method" not in out.getvalue()
 
 
@@ -214,7 +214,8 @@ def test_head_refresh_adds_the_86_definitions(migrated, tmp_path) -> None:
     copy = tmp_path / "head.sqlite"
     shutil.copy(url.removeprefix("sqlite:///"), copy)
     with open_database_mapping(f"sqlite:///{copy}") as db:
-        for cls, name in (("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")):
+        for cls, name in (("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty"),
+                          ("solve", "plans_to_lower_solve_periods")):
             db.remove_item("parameter_definition", db.get_item("parameter_definition", entity_class_name=cls,
                                                                name=name)["id"])
         follow = next(lv for lv in db.get_items("list_value", parameter_value_list_name="storage_nested_method")
@@ -229,6 +230,10 @@ def test_head_refresh_adds_the_86_definitions(migrated, tmp_path) -> None:
         assert pdef["parsed_value"] == "evenly_over_time"
         assert db.get_item("parameter_definition", entity_class_name="storage",
                            name="storage_nested_shortfall_penalty")
+        # A renamed definition comes back as the shipped schema has it (the refresh's test of a database at 86
+        # requires it, so without it the database would be refreshed at every open).
+        pdef = db.get_item("parameter_definition", entity_class_name="solve", name="plans_to_lower_solve_periods")
+        assert tuple(pdef["parameter_type_list"]) == ("array", "2d_map")
         assert "follow_quantity" in {lv["parsed_value"] for lv in db.get_items(
             "list_value", parameter_value_list_name="storage_nested_method")}
 
@@ -261,3 +266,22 @@ def test_repair_tool_knows_the_renamed_list_default() -> None:
                      ["storage.storage_nested_method"]):
         record = ldr.PartBRecord("d", 1, 0, 0, ldr.empty_hash(recorded), None, "d")
         assert ldr.record_covers(record, ["storage.storage_nested_method"])
+
+
+def test_plan_follows_the_winning_method_and_rewrites_null_rows() -> None:
+    """Scenario S = [B, A, C] (lowest rank first), T = [A].
+
+    * x: lifetime in A, reinvest_choice in B and in C.  In S, C wins whatever A holds, so a write in A changes nothing
+      there; in T it keeps the old default: written.
+    * y: lifetime in A, a null method in C.  The null read the default (reinvest_automatic); it is rewritten with it,
+      so S keeps it although C ranks above A; A is written for T.
+    * z: lifetime in A, reinvest_choice in B, a null in C: C's null wins in S (the default), rewritten; B no longer
+      wins anywhere above A's write, so A is written.
+    * w: lifetime in A, reinvest_choice in B only: B wins in S below A, undecided (from B).
+    * v: no lifetime, a null method in C: left alone."""
+    scenarios = {"S": ["B", "A", "C"], "T": ["A"]}
+    lifetimes = {("x", "A"), ("y", "A"), ("z", "A"), ("w", "A")}
+    methods = {("x", "B"), ("x", "C"), ("z", "B"), ("w", "B")}
+    plan = plan_lifetime_method(lifetimes, methods, scenarios, nulls={("y", "C"), ("z", "C"), ("v", "C")})
+    assert plan.writes == (("x", "A"), ("y", "A"), ("y", "C"), ("z", "A"), ("z", "C"))
+    assert plan.undecided == (("w", "A", ("S",), ("B",)),)

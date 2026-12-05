@@ -33,9 +33,10 @@ gone in p2030.  Expected values, by hand:
   once as S.
 * M — A in a database upgraded to data version 86, with the markers ``existing_schedule`` (coal_plant, a storage
   not in the model) and ``lifetime_method_written`` (writes: coal_plant in sched_m, a unit not in the model; undecided:
-  wind_plant in wind): W-0644 names coal_plant, whose constant existing would have ended at Y = 9, rounded to the
-  next seam 10 = p2030 (out of service from p2030); W-0642 names unit coal_plant (written in sched_m) and unit
-  wind_plant (not written in wind); the entities not in the model are not named.
+  wind_plant in wind for this scenario, in west for another one): W-0644 names coal_plant, whose constant existing
+  would have ended at Y = 9, rounded to the next seam 10 = p2030 (out of service from p2030); W-0642 names unit
+  coal_plant (written in sched_m) and unit wind_plant (not written in wind); the entities not in the model and the
+  other scenario's row are not named.
 """
 from __future__ import annotations
 
@@ -255,7 +256,8 @@ def test_upgrade_notices_name_the_schedule_and_the_written_methods(tmp_path_fact
     markers = {"existing_schedule": {"since": 86, "entities": ["coal_plant", "not_here"]},
                "lifetime_method_written": {"since": 86,
                                            "writes": [["unit", PLANT, "sched_m"], ["unit", "not_here", "A"]],
-                                           "undecided": [["unit", "wind_plant", "wind", ["S"]]]}}
+                                           "undecided": [["unit", "wind_plant", "wind", [scenario]],
+                                                         ["unit", "wind_plant", "west", ["other"]]]}}
     with open_database_mapping(url) as db:
         for change_id, value in markers.items():
             db.add_item("metadata", name=BEHAVIOUR_CHANGE_MARKER_PREFIX + change_id, value=json.dumps(value))

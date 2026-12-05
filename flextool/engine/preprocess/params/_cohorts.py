@@ -669,9 +669,9 @@ def _message_names(source: "InputSource") -> dict[str, tuple[str, str]]:
 def _existing_schedule_notice(source: "InputSource", years: Mapping[str, float], cal: "_Calendar | None") -> None:
     """The ``existing_schedule`` notice (W-0644, an upgraded database whose marker names entities), once per run:
     the marker's entities whose existing is a schedule this run (:func:`scheduled_existing`) and that have a
-    ``lifetime_technical`` or an age (:func:`existing_ages`).  Detail per entity: where the end of life of a constant
-    existing would have taken it out of service (a bounded method), or that no replacement is priced
-    (``reinvest_automatic``).  A storage is named once, by its storage name."""
+    ``lifetime_technical`` or an age (:func:`existing_ages`).  Detail per entity: without a lifetime, that its age no
+    longer applies; else where the end of life of a constant existing would have taken it out of service (a bounded
+    method), or that no replacement is priced (``reinvest_automatic``).  A storage is named once, by its storage name."""
     from flextool.engine import _behaviour_changes as bc
     if not bc.has_marker(EXISTING_SCHEDULE):
         return
@@ -692,16 +692,18 @@ def _existing_schedule_notice(source: "InputSource", years: Mapping[str, float],
         name = names.get(e, ("", e))[1]
         if name not in named or name in detail or (e not in lived and e not in ages):
             continue
-        if methods.get(e) == REINVEST_AUTOMATIC:
+        if e not in lived:
+            detail[name] = f"{name}: its age no longer applies"
+        elif methods.get(e) == REINVEST_AUTOMATIC:
             detail[name] = f"{name}: no replacement priced"
-        elif e in lived and cal is not None:
+        elif cal is not None:
             _life, _end, y_eol = window_end(years[start] - ages.get(e, 0.0), lifetime[(e, start)],
                                             methods.get(e, ""), cal, eol_methods.get(e, END_OF_LIFE_METHOD_DEFAULT))
             label = cal.label(y_eol)
             detail[name] = (f"{name}: a constant existing would have been out of service from {label}" if label
                             else f"{name}: a constant existing would have stayed in service to the end of the horizon")
         else:
-            detail[name] = f"{name}: its age no longer applies"
+            detail[name] = f"{name}: lifetime_technical no longer ends it"
     if detail:
         bc.notice(EXISTING_SCHEDULE, "entities", list(detail), "; ".join(detail.values()) + ".")
 
@@ -709,8 +711,9 @@ def _existing_schedule_notice(source: "InputSource", years: Mapping[str, float],
 def _lifetime_method_written_notice(source: "InputSource") -> None:
     """The ``lifetime_method_written`` notice (W-0642, an upgraded database whose marker names entities), once per
     run: the units, connections and storages of this scenario on which the upgrade wrote ``lifetime_method``
-    (``<class> <name>``, the alternatives in the detail) and those it left without one because a scenario takes
-    their method from an alternative the written one would override (results change for them)."""
+    (``<class> <name>``, the alternatives in the detail) and those it left without one because this scenario takes
+    their method from an alternative the written one would override (results change for them; every undecided
+    entity when the source does not name its scenario)."""
     from flextool.engine import _behaviour_changes as bc
     if not bc.has_marker(LIFETIME_METHOD_WRITTEN):
         return
@@ -720,9 +723,13 @@ def _lifetime_method_written_notice(source: "InputSource") -> None:
     for row in marker.get("writes") or []:
         if isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present:
             written.setdefault(f"{row[0]} {row[1]}", []).append(str(row[2]))
+    scenario = getattr(source, "scenario", None)
     undecided: dict[str, list[str]] = {}
     for row in marker.get("undecided") or []:
-        if isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present:
+        if not (isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present):
+            continue
+        scenarios = row[3] if len(row) > 3 and isinstance(row[3], list) else None
+        if scenario is None or scenarios is None or scenario in scenarios or scenarios == ["(all alternatives)"]:
             undecided.setdefault(f"{row[0]} {row[1]}", []).append(str(row[2]))
     parts = [f"{n} (written in {', '.join(alts)})" for n, alts in written.items()]
     parts += [f"{n} (not written in {', '.join(alts)}: set lifetime_method)" for n, alts in undecided.items()]

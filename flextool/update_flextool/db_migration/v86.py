@@ -14,6 +14,7 @@ from flextool.update_flextool.db_migration.common import (
     _append_list_members,
     _apply_text_edits,
     _commit_step,
+    FlexToolMigrationError,
     _ensure_parameter_group,
     _pdef_or_none,
     _rename_or_drop_parameter_definition,
@@ -46,44 +47,53 @@ V86_SCHEDULE_PARTNERS: tuple[str, ...] = ("lifetime_technical", "age_at_model_st
 @dataclass(frozen=True)
 class LifetimePlan:
     """Where v86 writes ``lifetime_method``.  ``writes``: ``(entity, alternative)``; ``undecided``: ``(entity,
-    alternative, scenarios, alternatives below)``: a scenario of *scenarios* takes the entity's method from an
-    alternative of *alternatives below*, ranked below *alternative*, which a write would override."""
+    alternative, scenarios, winners)``: a scenario of *scenarios* takes the entity's method from an alternative of
+    *winners*, ranked below *alternative*, which a write would override."""
     writes: tuple = ()
     undecided: tuple = ()
 
 
-def plan_lifetime_method(lifetimes, methods, scenarios) -> LifetimePlan:
+def plan_lifetime_method(lifetimes, methods, scenarios, nulls=frozenset()) -> LifetimePlan:
     """Where to write the old default ``lifetime_method`` of one class so that results stay unchanged (D12).  Pure.
 
     *lifetimes*: ``{(entity, alternative)}`` holding a non-null ``lifetime_technical``; *methods*: ``{(entity,
-    alternative)}`` holding a non-null ``lifetime_method``; *scenarios*: ``{scenario: [alternative, ...]}`` lowest
-    rank first.  Each ``(entity, A)`` of *lifetimes* without a method in A gets a write, unless a scenario holding A
-    also holds an alternative with a method of the entity ranked below A (A would override the user's method there).
-    An entity without a ``lifetime_technical`` gets nothing: without one the capacity never ends, whatever the
-    method (``engine/input/_lifetime_roles.resolve_lifetime_method``)."""
-    writes, undecided = [], []
+    alternative)}`` holding a non-null ``lifetime_method``; *nulls*: those holding a null one (it reads the default);
+    *scenarios*: ``{scenario: [alternative, ...]}`` lowest rank first.
+
+    A null method row of an entity with a ``lifetime_technical`` gets the old default (it read it: the same
+    results in every scenario).  Then each ``(entity, A)`` of *lifetimes* without a method in A gets a write, unless
+    in a scenario holding A the method that wins (the highest-ranked alternative with a method row) is the user's
+    and ranked below A: a write in A would override it there.  A method ranked above A wins whatever A holds.  An
+    entity without a ``lifetime_technical`` gets nothing: without one the capacity never ends, whatever the method
+    (``engine/input/_lifetime_roles.resolve_lifetime_method``)."""
+    lived = {e for e, _a in lifetimes}
+    null_writes = sorted(key for key in nulls if key[0] in lived and key not in methods)
+    held = set(methods) | set(null_writes)
+    writes, undecided = list(null_writes), []
     for entity, alternative in sorted(lifetimes):
-        if (entity, alternative) in methods:
+        if (entity, alternative) in held:
             continue
         conflicts = {}
         for s, alts in sorted(scenarios.items()):
             if alternative not in alts:
                 continue
-            below = [b for b in alts[:alts.index(alternative)] if (entity, b) in methods]
-            if below:
-                conflicts[s] = below
+            winner = next((b for b in reversed(alts) if (entity, b) in held), None)
+            if (winner is not None and (entity, winner) in methods
+                    and alts.index(winner) < alts.index(alternative)):
+                conflicts[s] = winner
         if conflicts:
-            below = tuple(dict.fromkeys(b for bs in conflicts.values() for b in bs))
-            undecided.append((entity, alternative, tuple(conflicts), below))
+            undecided.append((entity, alternative, tuple(conflicts), tuple(dict.fromkeys(conflicts.values()))))
         else:
             writes.append((entity, alternative))
-    return LifetimePlan(writes=tuple(writes), undecided=tuple(undecided))
+    return LifetimePlan(writes=tuple(sorted(writes)), undecided=tuple(undecided))
 
 
-def _non_null_keys(db, cls: str, name: str) -> set[tuple[str, str]]:
-    return {(pv["entity_byname"][0], pv["alternative_name"])
-            for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)
-            if pv["parsed_value"] is not None}
+def _keys(db, cls: str, name: str) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """``(non-null, null)`` ``(entity, alternative)`` keys of the values of *cls*.*name*."""
+    full, null = set(), set()
+    for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name):
+        (null if pv["parsed_value"] is None else full).add((pv["entity_byname"][0], pv["alternative_name"]))
+    return full, null
 
 
 def _scenarios_text(scenarios) -> str:
@@ -116,14 +126,15 @@ def _v86_lifetime_method_written(db) -> None:
         processed = True
         if scenarios is None:
             scenarios = _scenario_alternatives(db)
-        lifetimes = (_non_null_keys(db, cls, "lifetime_technical")
+        lifetimes = (_keys(db, cls, "lifetime_technical")[0]
                      if _pdef_or_none(db, cls, "lifetime_technical") is not None else set())
-        plan = plan_lifetime_method(lifetimes, _non_null_keys(db, cls, "lifetime_method"), scenarios)
+        methods, nulls = _keys(db, cls, "lifetime_method")
+        plan = plan_lifetime_method(lifetimes, methods, scenarios, nulls)
         _v83_write_values(db, cls, "lifetime_method", [(e, a, old) for e, a in plan.writes])
         written.extend((cls, e, a, old) for e, a in plan.writes)
-        for entity, alternative, in_scenarios, below in plan.undecided:
+        for entity, alternative, in_scenarios, winners in plan.undecided:
             print(f"v86: lifetime_method not written for {cls} {entity} [{alternative}]: "
-                  f"{_scenarios_text(in_scenarios)} its lifetime_method from {', '.join(below)}, which {alternative} "
+                  f"{_scenarios_text(in_scenarios)} its lifetime_method from {', '.join(winners)}, which {alternative} "
                   f"would override. Set lifetime_method in {alternative} yourself ({old} keeps the results).")
             undecided.append([cls, entity, alternative, list(in_scenarios)])
         val, typ = to_database(V86_LIFETIME_DEFAULT)
@@ -281,7 +292,12 @@ def _v86_nested_list(db) -> None:
     ``follow_quantity``."""
     old = db.get_item("parameter_value_list", name=V86_OLD_NESTED_LIST)
     if old:
-        db.update_item("parameter_value_list", id=old["id"], name=V86_NESTED_LIST)
+        _item, error = db.update_item("parameter_value_list", id=old["id"], name=V86_NESTED_LIST)
+        if error:
+            raise FlexToolMigrationError(
+                f"The version 86 upgrade renames the value list {V86_OLD_NESTED_LIST} to {V86_NESTED_LIST}, but the "
+                f"database cannot take the new name ({error}). Rename or remove your own value list "
+                f"{V86_NESTED_LIST} and upgrade again. The file was restored from the backup.")
     if db.get_item("parameter_value_list", name=V86_NESTED_LIST):
         _append_list_members(db, V86_NESTED_LIST, V86_NESTED_MEMBERS)
 
@@ -359,10 +375,17 @@ def v86_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...
 
 def _v86_definitions(db) -> None:
     """The v86 definitions and list members a database at 86 lacks (``head._refresh_head_schema``): the added
-    definitions and lists of SL-1 and CO2-H; an existing definition keeps its fields, no value is written.  The
-    renamed definitions are the step's own (a database at 86 has them).  Idempotent."""
+    definitions and lists of SL-1 and CO2-H, and a renamed definition the database lacks as the shipped schema has it
+    (:func:`v85._shipped_definition`); an existing definition keeps its fields, no value is written.  Idempotent."""
+    from flextool.update_flextool.db_migration.v85 import _shipped_definition
+
     if db.get_item("parameter_value_list", name=V86_NESTED_LIST):
         _append_list_members(db, V86_NESTED_LIST, V86_NESTED_MEMBERS)
+    for cls, _old, new in V86_RENAMES:
+        if db.get_item("entity_class", name=cls) and _pdef_or_none(db, cls, new) is None:
+            shipped = _shipped_definition(db, cls, new)
+            if shipped is not None:
+                db.add_parameter_definition(entity_class_name=cls, name=new, **shipped)
     _v86_shortfall_definition(db)
     _v86_co2_max_nested_method(db)
 
