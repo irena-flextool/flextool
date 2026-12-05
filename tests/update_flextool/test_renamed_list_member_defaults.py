@@ -12,7 +12,7 @@ migrated to the current version (the default reads the new member, which is in t
 migrate, nothing changes).  The v25 step is checked in one open mapping, as the migration runs it (a later update of
 the definition succeeds), and from a v24 database (the v2 template) through the whole chain.  At the current version
 a node storage definition is a ``storage`` one (v85 moves it with its default): it is read there
-(``tests.db_utils.name_at_v85``).
+(``tests.db_utils.name_now``).
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import v01_v25 as m
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
-from tests.db_utils import json_to_db, name_at_v85
+from tests.db_utils import json_to_db, name_now
 from flextool.update_flextool.db_handle import open_database_mapping
 
 SEED = Path(__file__).resolve().parent / "data" / "v75_seed_stoch_two_period.json"
@@ -36,7 +36,7 @@ V25_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v25.json")
 V2_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v2.json")
 
 #: (step, class, parameter, old member, new member).  The new names are the steps' own renames: v55
-#: storage_binding_methods, v56 storage_nested_fix_method no -> fix_nothing, v62 lagrangian -> benders /
+#: storage_binding_methods, v56 storage_nested_fix_method (storage_nested_method from v86) no -> fix_nothing, v62 lagrangian -> benders /
 #: lagrangian_region -> benders_regional, v77 solve_mode single_shot -> single_solve.  (The v80 capacity_margin_methods
 #: defaults are in test_v80_limit_inf_descriptions.py.)
 CASES = [
@@ -89,7 +89,7 @@ def test_old_member_default_reads_the_new_member(tmp_path_factory, step, cls, na
     _set_default(url, cls, name, old)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    now = name_at_v85((cls, name))
+    now = name_now((cls, name))
     with open_database_mapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
         assert _default(db, *now) == new
@@ -131,7 +131,7 @@ def test_v25_renamed_storage_binding_default_through_the_whole_chain(tmp_path_fa
     _set_default(url, "node", "storage_binding_method", "bind_within_timeblock")
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    now = name_at_v85(("node", "storage_binding_method"))
+    now = name_now(("node", "storage_binding_method"))
     with open_database_mapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
         assert _default(db, *now) == "bind_within_timeblock"

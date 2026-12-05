@@ -59,6 +59,22 @@ def v84_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     return f"sqlite:///{path}"
 
 
+@pytest.fixture(scope="session")
+def v85_schema_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
+    """A database with the schema of data version 85 (FlexTool 4.8.0: storage class, ``lifetime_method`` default
+    reinvest_automatic, ``storage_nested_fix_method``, ``fix_storage_periods``) and no entities: the bundled v25
+    template migrated to 85, once per session."""
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    path = tmp_path_factory.mktemp("v85_schema_db") / "v85.sqlite"
+    with contextlib.redirect_stdout(io.StringIO()):
+        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
+        migrate_database(f"sqlite:///{path}", up_to=85)
+    return f"sqlite:///{path}"
+
+
 # The clean migration chains of the rerun tests (tests/update_flextool/test_rerun_convergence*.py): module scope, so
 # each of those modules builds the chains it uses once.
 

@@ -54,6 +54,9 @@ PART_B_RECORD_KEY = "flextool_list_default_repair"
 #: by the date of the copy.  Only the parameters the tool reads (:data:`V85_ORIGIN_PARAMETERS`).
 V85_ORIGINS_KEY = "flextool_v85_value_origins"
 V85_ORIGIN_PARAMETERS = ("storage_state_start", "invest_method")
+#: ``{class.parameter: its name before data version 86}`` of the list-valued definitions v86 renamed
+#: (``db_migration.v86.V86_RENAMES``; this module imports no FlexTool module).
+V86_RENAMED = {"storage.storage_nested_method": "storage.storage_nested_fix_method"}
 
 PROBABLY = "probably emptied by a Spine library bug (spinedb_api 0.31.0–0.32.2, databases upgraded 2024–2026)"
 NO_SIGN = "empty; no sign of the bug"
@@ -97,10 +100,11 @@ def reference() -> dict[tuple[str, str], tuple[str, str]]:
 def bug_reachable() -> frozenset[tuple[str, str]]:
     """The reference definitions that had a member default in the v25 template.  A node definition that data
     version 85 moved to ``storage`` (same name, gone from ``node``, as ``storage_start_end_method``) is reached as
-    the storage's."""
+    the storage's, and under its v86 name where data version 86 renamed it (:data:`V86_RENAMED`)."""
     ref = reference()
     v25 = set(_definitions(_SCHEMAS / "pre_v26" / "flextool_template_v25.json"))
     moved = {("storage", name) for cls, name in v25 if cls == "node" and ("node", name) not in ref}
+    moved |= {tuple(new.split(".", 1)) for new, old in V86_RENAMED.items() if tuple(old.split(".", 1)) in moved}
     return frozenset(ref.keys() & (v25 | moved))
 
 
@@ -156,12 +160,19 @@ def _before_v85(name: str) -> str:
     return f"node.{parameter}" if cls == "storage" and parameter != "storage_method" else name
 
 
+def _before_v86(name: str) -> str:
+    """A ``class.parameter`` name as a database before data version 86 called it (:data:`V86_RENAMED`)."""
+    return V86_RENAMED.get(name, name)
+
+
 def record_covers(record: "PartBRecord | None", empty) -> bool:
     """Whether the part B *record* carries the hash of the empty set *empty* (sorted ``class.parameter`` names),
-    also when the repair ran before data version 85 and recorded the storage defaults under their node names."""
+    also when the repair ran before data version 86 (the names before its renames) or before 85 (the storage
+    defaults under their node names)."""
     if record is None:
         return False
-    return record.empty in (empty_hash(empty), empty_hash(sorted(_before_v85(n) for n in empty)))
+    at_85 = sorted(_before_v86(n) for n in empty)
+    return record.empty in (empty_hash(empty), empty_hash(at_85), empty_hash(sorted(_before_v85(n) for n in at_85)))
 
 
 class PartBRecord(NamedTuple):

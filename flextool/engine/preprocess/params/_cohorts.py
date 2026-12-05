@@ -128,6 +128,9 @@ BOUNDED_METHODS: tuple[str, ...] = (REINVEST_CHOICE, NO_REINVESTMENT)
 _INF = float("inf")
 #: The behaviour change of the ``closest_seam`` default of ``end_of_life_method`` (``_behaviour_changes``).
 END_OF_LIFE_CLOSEST_SEAM = "end_of_life_closest_seam"
+#: The behaviour-change markers of the 4.9.0 upgrade (data version 86) whose notices this module prints.
+LIFETIME_METHOD_WRITTEN = "lifetime_method_written"
+EXISTING_SCHEDULE = "existing_schedule"
 
 
 def _cohort_schema() -> dict[str, pl.DataType]:
@@ -589,12 +592,16 @@ def run_existing_cohorts(source: "InputSource", rc: "RunCalendar | None") -> pl.
     run, each process or storage node whose existing capacity is past its rounded end of life at the model start
     (:func:`_past_end_of_life_warning`), and each entity whose age is ignored because its ``existing`` is a
     schedule (:func:`_age_ignored_warning`) and each entity whose existing schedule is not extended
-    (:func:`_extension_of_schedule_warning`)."""
+    (:func:`_extension_of_schedule_warning`); the notices of an upgraded database name the schedules that lifetime
+    and age no longer end (:func:`_existing_schedule_notice`) and the entities the upgrade wrote, or did not write,
+    ``lifetime_method`` on (:func:`_lifetime_method_written_notice`)."""
     years = dict(rc.years) if rc is not None else {}
     cal = cohort_calendar(rc, years) if rc is not None else None
     frame = _utf8_cohort_frame(_existing_rows(source, years, cal))
     _past_end_of_life_warning(source, frame, years)
     _age_ignored_warning(source)
+    _existing_schedule_notice(source, years, cal)
+    _lifetime_method_written_notice(source)
     _extension_of_schedule_warning(source)
     _existing_replacement_info(source, frame)
     return frame
@@ -648,6 +655,79 @@ def _age_ignored_warning(source: "InputSource") -> None:
     from flextool import run_warnings
     found = _schedule_names(source, aged, "")
     run_warnings.warn_grouped("W-0596", list(found), per_run=True, details=found)
+
+
+def _message_names(source: "InputSource") -> dict[str, tuple[str, str]]:
+    """``{engine entity: (class, name)}`` of the units, nodes and connections as a message names them: a storage's
+    node or internal parts by ``("storage", <storage name>)``."""
+    view = getattr(source, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
+    return {e: (("storage", storage_of[e]) if e in storage_of else (cls, e))
+            for e, cls in _entity_class_names(source).items()}
+
+
+def _existing_schedule_notice(source: "InputSource", years: Mapping[str, float], cal: "_Calendar | None") -> None:
+    """The ``existing_schedule`` notice (W-0644, an upgraded database whose marker names entities), once per run:
+    the marker's entities whose existing is a schedule this run (:func:`scheduled_existing`) and that have a
+    ``lifetime_technical`` or an age (:func:`existing_ages`).  Detail per entity: where the end of life of a constant
+    existing would have taken it out of service (a bounded method), or that no replacement is priced
+    (``reinvest_automatic``).  A storage is named once, by its storage name."""
+    from flextool.engine import _behaviour_changes as bc
+    if not bc.has_marker(EXISTING_SCHEDULE):
+        return
+    named = {str(n) for n in bc.marker_json(EXISTING_SCHEDULE).get("entities") or []}
+    scheduled = scheduled_existing(source) if named else frozenset()
+    if not scheduled:
+        return
+    from flextool.engine.preprocess.params._derived import run_start_period
+    start = run_start_period(dict(years)) if years else None
+    lifetime = _ed_period_value_map(source, LIFETIME_TECHNICAL, [start]) if start is not None else {}
+    lived = {e for e, _d in lifetime}
+    ages = existing_ages(source)
+    methods = _entity_methods(source)
+    eol_methods = end_of_life_methods(source)
+    names = _message_names(source)
+    detail: dict[str, str] = {}
+    for e in sorted(scheduled):
+        name = names.get(e, ("", e))[1]
+        if name not in named or name in detail or (e not in lived and e not in ages):
+            continue
+        if methods.get(e) == REINVEST_AUTOMATIC:
+            detail[name] = f"{name}: no replacement priced"
+        elif e in lived and cal is not None:
+            _life, _end, y_eol = window_end(years[start] - ages.get(e, 0.0), lifetime[(e, start)],
+                                            methods.get(e, ""), cal, eol_methods.get(e, END_OF_LIFE_METHOD_DEFAULT))
+            label = cal.label(y_eol)
+            detail[name] = (f"{name}: a constant existing would have been out of service from {label}" if label
+                            else f"{name}: a constant existing would have stayed in service to the end of the horizon")
+        else:
+            detail[name] = f"{name}: its age no longer applies"
+    if detail:
+        bc.notice(EXISTING_SCHEDULE, "entities", list(detail), "; ".join(detail.values()) + ".")
+
+
+def _lifetime_method_written_notice(source: "InputSource") -> None:
+    """The ``lifetime_method_written`` notice (W-0642, an upgraded database whose marker names entities), once per
+    run: the units, connections and storages of this scenario on which the upgrade wrote ``lifetime_method``
+    (``<class> <name>``, the alternatives in the detail) and those it left without one because a scenario takes
+    their method from an alternative the written one would override (results change for them)."""
+    from flextool.engine import _behaviour_changes as bc
+    if not bc.has_marker(LIFETIME_METHOD_WRITTEN):
+        return
+    marker = bc.marker_json(LIFETIME_METHOD_WRITTEN)
+    present = set(_message_names(source).values())
+    written: dict[str, list[str]] = {}
+    for row in marker.get("writes") or []:
+        if isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present:
+            written.setdefault(f"{row[0]} {row[1]}", []).append(str(row[2]))
+    undecided: dict[str, list[str]] = {}
+    for row in marker.get("undecided") or []:
+        if isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present:
+            undecided.setdefault(f"{row[0]} {row[1]}", []).append(str(row[2]))
+    parts = [f"{n} (written in {', '.join(alts)})" for n, alts in written.items()]
+    parts += [f"{n} (not written in {', '.join(alts)}: set lifetime_method)" for n, alts in undecided.items()]
+    if parts:
+        bc.notice(LIFETIME_METHOD_WRITTEN, "entities", [*written, *undecided], "; ".join(parts) + ".")
 
 
 def _existing_replacement_info(source: "InputSource", frame: pl.DataFrame) -> None:

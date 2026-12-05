@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX, BehaviourChange
 from flextool.update_flextool import db_migration
-from flextool.update_flextool.db_migration import v77, v83
+from flextool.update_flextool.db_migration import v77, v83, v86
 
 CHANGELOG = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
 RELEASE = re.compile(r"^## Release (\S+) \((\d{1,2}\.\d{1,2}\.\d{4})\)")
@@ -85,6 +85,8 @@ def test_migration_markers_are_registered() -> None:
                                                               "storage_reference_start",
                                                               "minimum_time_method_written",
                                                               "rp_storage_block_envelope",
+                                                              v86.V86_LIFETIME_MARKER,
+                                                              v86.V86_SCHEDULE_MARKER,
                                                               v83.V83_WITHIN_SOLVE_MARKER,
                                                               v83.V83_SEPARATE_DISPATCH_MARKER}
     assert written <= set(BEHAVIOUR_CHANGES)
@@ -96,6 +98,7 @@ def test_gui_upgrade_message_classification() -> None:
     from flextool.run_warnings._behaviour_specs import BEHAVIOUR_TEXTS, RESULTS_UNCHANGED
 
     assert RESULTS_UNCHANGED <= set(BEHAVIOUR_TEXTS)
-    assert RESULTS_UNCHANGED == {"storage_fix_method_rewritten", "minimum_time_method_written"}
+    assert RESULTS_UNCHANGED == {"storage_fix_method_rewritten", "minimum_time_method_written",
+                                 "lifetime_method_written"}
     sentence_end = re.compile(r"[.!?](\s|$)")
     assert [t[1] for t in BEHAVIOUR_TEXTS.values() if sentence_end.search(t[1])] == []

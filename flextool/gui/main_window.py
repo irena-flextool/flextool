@@ -221,8 +221,8 @@ def upgrade_one(
     that fails on an upgraded file counts as the target version.  The behaviour-change markers are read the same
     way (plain SQLite, while no mapping is open), and the kept copies beside *path* (the new one is the copy the
     upgrade kept): the result names the notices the upgrade added and, with the
-    minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes;
-    either read failing lists none.
+    minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes,
+    with the lifetime_method notice the units, connections and storages; either read failing lists none.
     """
     from flextool.engine._behaviour_changes import added_notices, undecided_names
     from flextool.gui.db_version_check import _read_flextool_version, get_target_flextool_version
@@ -248,6 +248,7 @@ def upgrade_one(
     notices: tuple[str, ...] = ()
     undecided: tuple[str, ...] = ()
     undecided_nodes: tuple[str, ...] = ()
+    undecided_lifetime: tuple[str, ...] = ()
     if upgraded and not failed:
         after = _read_flextool_version(sqlite_url_string(result_path))
         if after is None:
@@ -261,9 +262,11 @@ def upgrade_one(
                 undecided = undecided_names(after_m, "minimum_time_method_written")
             if "storage_fix_method_rewritten" in notices:
                 undecided_nodes = undecided_names(after_m, "storage_fix_method_rewritten")
+            if "lifetime_method_written" in notices:
+                undecided_lifetime = undecided_names(after_m, "lifetime_method_written", columns=2)
     kept = sorted(set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak")) - kept_before)
     return UpgradeResult(name, result_path, before, after, copy_of, upgraded, failed, list(messages),
-                         notices, undecided, undecided_nodes, kept[0] if kept else None)
+                         notices, undecided, undecided_nodes, undecided_lifetime, kept[0] if kept else None)
 
 
 def _is_ghost_iid(iid: str) -> bool:

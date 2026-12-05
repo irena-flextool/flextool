@@ -12,11 +12,16 @@
   priced as replacements. A constant `existing` keeps the rule it had: aged, it ends at its end of life (and is
   replaced there with *reinvest_automatic*). An age given with a period map is ignored with warning **W-0596**; a
   period map that leaves out a period of a solve is now an error naming the entity, the parameter, the periods and the
-  solve (before: 0 in that period). Results change for such entities.
+  solve (before: 0 in that period). Results change for such entities. In a database upgraded to data version 86,
+  note **W-0644** names, at each run, the entities whose period map comes with a `lifetime_technical` or an age, with
+  where a constant `existing` would have gone out of service.
 - **The default `lifetime_method` is `reinvest_choice`** (was *reinvest_automatic*): capacity without a
   `lifetime_method` retires at the end of its `lifetime_technical` and the model decides what to build. The upgrade
   to data version 86 writes `reinvest_automatic` on the units, connections and storages that have a
-  `lifetime_technical` and relied on the old default, so their results do not change.
+  `lifetime_technical` and relied on the old default, so their results do not change. Where a scenario takes the
+  method from another alternative that the written value would override, the upgrade writes nothing and prints the
+  entity: set its `lifetime_method` yourself (*reinvest_automatic* keeps the results). Note **W-0642** names the
+  entities written and not written at each run of an upgraded database.
 - **Without a `lifetime_technical` capacity never reaches an end of life**, whatever the `lifetime_method`. Before,
   *reinvest_choice* or *no_reinvestment* without a `lifetime_technical` on an entity with existing capacity, or one
   that invests or retires, was an input error.

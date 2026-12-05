@@ -249,8 +249,9 @@ def test_a_built_file_keeps_no_copy(v84_db: Path, tmp_path: Path) -> None:
     assert _copies(tmp_path) == []
 
 
-def test_head_refresh_adds_a_missing_storage_definition(migrated: dict, tmp_path: Path) -> None:
-    """A database at 85 without a v85 definition is refreshed (the definition comes back, no value is written)."""
+def test_head_refresh_adds_a_missing_definition(migrated: dict, tmp_path: Path) -> None:
+    """A database at the current version without a definition its step adds is refreshed (the definition comes back,
+    no value is written): at 86, ``storage.storage_nested_shortfall_penalty``."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration import head, runner
 
@@ -258,9 +259,10 @@ def test_head_refresh_adds_a_missing_storage_definition(migrated: dict, tmp_path
     shutil.copy(migrated["path"], dst)
     url = f"sqlite:///{dst}"
     with open_database_mapping(url) as db:
-        (pdef,) = db.get_items("parameter_definition", entity_class_name="storage", name="self_discharge_loss")
+        (pdef,) = db.get_items("parameter_definition", entity_class_name="storage",
+                               name="storage_nested_shortfall_penalty")
         db.remove_item("parameter_definition", pdef["id"])
-        db.commit_session("a database at 85 without a v85 definition")
+        db.commit_session("a database at the current version without a definition of its step")
     assert head._head_schema_missing_ro(dst)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)

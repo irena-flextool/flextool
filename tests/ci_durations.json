@@ -947,6 +947,7 @@
  "tests/update_flextool/test_v84_branching.py": 41.0,
  "tests/update_flextool/test_v85_rp_envelope_marker.py": 0.3,
  "tests/update_flextool/test_v85_storage.py": 28.9,
+ "tests/update_flextool/test_v86_schema_batch.py": 48.0,
  "tests/update_flextool/test_value_list_history.py": 6.7,
  "tests/update_flextool/test_value_list_repair_answers.py": 7.5,
  "tests/update_flextool/test_value_list_repair_archive.py": 5.9,

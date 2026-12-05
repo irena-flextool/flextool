@@ -31,6 +31,11 @@ gone in p2030.  Expected values, by hand:
 * L — A, and K, with life_extension_cost 100 and life_extension_years 10: a schedule has no end of life, so nothing is
   extended (the capacity stays A's / K's schedule, no extension cohort) and W-0643 names coal_plant, and the storage
   once as S.
+* M — A in a database upgraded to data version 86, with the markers ``existing_schedule`` (coal_plant, a storage
+  not in the model) and ``lifetime_method_written`` (writes: coal_plant in sched_m, a unit not in the model; undecided:
+  wind_plant in wind): W-0644 names coal_plant, whose constant existing would have ended at Y = 9, rounded to the
+  next seam 10 = p2030 (out of service from p2030); W-0642 names unit coal_plant (written in sched_m) and unit
+  wind_plant (not written in wind); the entities not in the model are not named.
 """
 from __future__ import annotations
 
@@ -236,3 +241,29 @@ def test_life_extension_of_a_storage_schedule_names_the_storage(tmp_path_factory
     assert printed.count("[W-0643]") == 1
     assert "W-0643 S: storage: number_of_existing_storages is given per period, so it has no end of life to extend" in (
         printed)
+
+
+def test_upgrade_notices_name_the_schedule_and_the_written_methods(tmp_path_factory) -> None:
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX
+    from tests._support.coded_warnings import capture_coded
+    from tests.engine._unit_db import make_db, run
+
+    url, scenario = make_db(tmp_path_factory, alt="sched_m",
+                            values=[model_solves([SOLVE])] + solve_values() + _existing(SCHEDULE) + _life(),
+                            base_chain=CHAIN, entities=[["solve", SOLVE, None]])
+    markers = {"existing_schedule": {"since": 86, "entities": ["coal_plant", "not_here"]},
+               "lifetime_method_written": {"since": 86,
+                                           "writes": [["unit", PLANT, "sched_m"], ["unit", "not_here", "A"]],
+                                           "undecided": [["unit", "wind_plant", "wind", ["S"]]]}}
+    with open_database_mapping(url) as db:
+        for change_id, value in markers.items():
+            db.add_item("metadata", name=BEHAVIOUR_CHANGE_MARKER_PREFIX + change_id, value=json.dumps(value))
+        db.commit_session("upgrade markers")
+    with capture_coded() as got:
+        run(tmp_path_factory, url, scenario)
+    assert got.names("W-0644") == [PLANT]
+    assert "coal_plant: a constant existing would have been out of service from p2030." in got.detail("W-0644", "")
+    assert got.names("W-0642") == ["unit coal_plant", "unit wind_plant"]
+    assert ("unit coal_plant (written in sched_m); unit wind_plant (not written in wind: set lifetime_method)."
+            in got.detail("W-0642", ""))

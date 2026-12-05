@@ -36,10 +36,15 @@ UNDECIDED_NODES = ("The upgrade could not keep the results of the following stor
                    "have no storage_state_start or storage_state_end value. A run of such a scenario stops with an "
                    "error. Please add the missing value, or set storage_start_end_method so that it leaves that state "
                    "free (for example fix_nothing).")
+UNDECIDED_LIFETIME = ("The upgrade did not write lifetime_method on the following units, connections and storages: in "
+                      "some scenarios they take it from another alternative that the written value would override. "
+                      "Where they have no method of their own, their capacity now retires at the end of its "
+                      "lifetime_technical. Please set lifetime_method on them.")
 W0600 = "W-0600: storage starts free by default (fix_nothing)"
 W0601 = "W-0601: the upgrade rewrote storage_start_end_method"
 W0634 = "W-0634: the upgrade wrote minimum_time_method"
 W0635 = "W-0635: rolling within_solve realizes the jump in one solve"
+W0642 = "W-0642: the upgrade wrote lifetime_method"
 
 
 def _msg(facts: dict) -> GuiMessage:
@@ -108,6 +113,12 @@ def test_g1_upgraded_text_lists_the_added_notices(branch):
     assert got.paragraphs == (first, RESULTS_HEADING, UNDECIDED, "coal_1 (W-0231)", UNDECIDED_NODES, "s1 (W-0601)",
                               NEUTRAL_HEADING, f"{W0601}\n{W0634}", CLOSING)
     _check_style(got, max_sentences=8)
+    # Undecided lifetime entities with only W-0642 (results unchanged): their paragraph (three sentences) and names
+    # under the results heading, the code W-0642; W-0642 itself under the neutral heading.
+    got = _msg({**facts, "notices": ["lifetime_method_written"], "undecided_lifetime": ["unit u2", "storage s1"]})
+    assert got.paragraphs == (first, RESULTS_HEADING, UNDECIDED_LIFETIME, "unit u2, storage s1 (W-0642)",
+                              NEUTRAL_HEADING, W0642, CLOSING)
+    _check_style(got, max_sentences=6)
     # Only unknown ids: nothing added.
     assert ms.upgraded_text({**facts, "notices": ["no_such_change"]}) == (title, (first,))
 
@@ -146,6 +157,12 @@ def test_g2_added_notices_and_undecided_names():
                                                      ["s2", "Alt", "fix_end", ["S2"]]]}
     assert undecided_names({"storage_fix_method_rewritten": json.dumps(v77)}, "storage_fix_method_rewritten") == (
         "s1", "s2")
+    # The v86 marker: rows (class, entity, alternative, scenarios), named "<class> <entity>".
+    v86 = {"since": 86, "writes": [["unit", "u1", "A"]], "undecided": [["unit", "u2", "A", ["S"]],
+                                                                      ["storage", "s1", "B", ["S"]],
+                                                                      ["unit", "u2", "B", ["T"]]]}
+    assert undecided_names({"lifetime_method_written": json.dumps(v86)}, "lifetime_method_written", columns=2) == (
+        "unit u2", "storage s1")
 
 
 # -- G3 / G4 / G5 --------------------------------------------------------------------------------------------------

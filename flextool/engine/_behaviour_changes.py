@@ -97,6 +97,8 @@ BEHAVIOUR_CHANGES: dict[str, BehaviourChange] = {
         BehaviourChange(id="separate_dispatch_realization_looks_ahead", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="stochastic_invest_controls_rewritten", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="rp_storage_block_envelope"),
+        BehaviourChange(id="lifetime_method_written"),
+        BehaviourChange(id="existing_schedule"),
         BehaviourChange(
             id="gui_solver_defaults",
             summary=("Runs started from the FlexTool GUI now use the same solver settings as terminal and Spine "
@@ -211,9 +213,10 @@ def added_notices(before: Mapping[str, str], after: Mapping[str, str]) -> tuple[
                         key=lambda i: BEHAVIOUR_TEXTS[i][0]))
 
 
-def undecided_names(markers: Mapping[str, str], change_id: str) -> tuple[str, ...]:
-    """The entities the upgrade left undecided in the marker *change_id* (the first column of its ``undecided``
-    rows: the units of ``minimum_time_method_written``, the nodes of ``storage_fix_method_rewritten``),
+def undecided_names(markers: Mapping[str, str], change_id: str, columns: int = 1) -> tuple[str, ...]:
+    """The entities the upgrade left undecided in the marker *change_id* (the first *columns* columns of its
+    ``undecided`` rows joined by a space: the units of ``minimum_time_method_written``, the nodes of
+    ``storage_fix_method_rewritten``, ``<class> <entity>`` of ``lifetime_method_written`` with *columns* 2),
     de-duplicated in order; ``()`` when absent or not JSON."""
     try:
         value = json.loads(markers.get(change_id) or "")
@@ -222,8 +225,9 @@ def undecided_names(markers: Mapping[str, str], change_id: str) -> tuple[str, ..
     rows = value.get("undecided") if isinstance(value, dict) else None
     if not isinstance(rows, list):
         return ()
-    names = (row[0] if isinstance(row, (list, tuple)) and row else row for row in rows)
-    return tuple(dict.fromkeys(str(n) for n in names if isinstance(n, str)))
+    names = (row[:columns] if isinstance(row, (list, tuple)) else [row] for row in rows)
+    return tuple(dict.fromkeys(" ".join(parts) for parts in names
+                               if len(parts) == columns and all(isinstance(n, str) for n in parts)))
 
 
 def version_phrase(change: BehaviourChange) -> str:

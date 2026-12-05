@@ -382,6 +382,8 @@ def _patch_stoch_invest_storage(data: dict) -> dict:
                 ["storage", "store", "net_salvage_value", 0.5],
                 ["storage", "store", "discount_rate", 0.05],
                 ["storage", "store", "lifetime_technical", 1.0],
+                # The default before data version 86, which the patch relied on (the v86 upgrade writes it).
+                ["storage", "store", "lifetime_method", "reinvest_automatic"],
                 ["node", "store", "penalty_up", 10000.0],
                 ["node", "store", "penalty_down", 10000.0],
                 ["connection", "store_conn", "existing", 50.0],
@@ -479,6 +481,7 @@ def _patch_invest_total_no_var(data: dict) -> dict:
         values=[["unit", "wind_plant", "invest_method", "invest_no_limit"],
                 ["unit", "wind_plant", "invest_cost", 1000.0],
                 ["unit", "wind_plant", "lifetime_technical", 20.0],
+                ["unit", "wind_plant", "lifetime_method", "reinvest_automatic"],  # the default before v86
                 ["connection", "battery_inverter", "invest_method", "invest_no_limit"],
                 ["unit", "x_unit", "invest_method", "invest_total"],
                 ["unit", "x_unit", "invest_max_total", 10.0],
@@ -1725,6 +1728,7 @@ def _patch_lp_vu_alt(data: dict) -> dict:
                             ["storage", "battery", "invest_max_total", 200.0],
                             ["storage", "battery", "invest_cost_energy", 200.0],
                             ["storage", "battery", "lifetime_technical", 10.0],
+                            ["storage", "battery", "lifetime_method", "reinvest_automatic"],  # default before v86
                             ["storage", "battery", "discount_rate", 0.05]])
 
 
@@ -1855,6 +1859,7 @@ def _patch_conn_exact_invest(data: dict) -> dict:
         ["connection", "ll", "transfer_method", "exclusive_mip"], ["connection", "ll", "efficiency", 0.95],
         ["connection", "ll", "existing", 0.0], ["connection", "ll", "invest_method", "invest_no_limit"],
         ["connection", "ll", "invest_cost", 1.0], ["connection", "ll", "lifetime_technical", 20.0],
+        ["connection", "ll", "lifetime_method", "reinvest_automatic"],  # the default before data version 86
         ["connection", "ll", "discount_rate", 0.05],
         ["node", "lw", "penalty_up", 1000.0], ["node", "lw", "penalty_down", 1000.0],
         ["node", "le", "penalty_up", 1000.0], ["node", "le", "penalty_down", 1000.0],
@@ -2237,6 +2242,7 @@ def _patch_st_round_trip_invest(data: dict) -> dict:
     return _builtin_storage(data, "st_round_trip_invest", _storage_base(**_INVEST_LOAD),
                             storage_method="round_trip", round_trip_efficiency=0.81, unit_size_energy=100.0,
                             unit_size_flow=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                            lifetime_method="reinvest_automatic",  # the default before data version 86
                             invest_cost_energy=1.0, invest_cost_flow=1.0)
 
 
@@ -2247,6 +2253,7 @@ def _patch_st_separate_invest_tv(data: dict) -> dict:
                             discharge_efficiency=_tmap([0.75] * 4 + [0.5, 0.5, 0.625, 0.625]),
                             unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0,
                             invest_method="invest_no_limit", lifetime_technical=20.0, invest_cost_energy=1.0,
+                            lifetime_method="reinvest_automatic",  # the default before data version 86
                             invest_cost_charge=1.0, invest_cost_discharge=1.0)
 
 

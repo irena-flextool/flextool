@@ -1,0 +1,263 @@
+"""Data version 86 (FlexTool 4.9.0): the lifetime_method default and the existing schedule (EX-1), the storage plan
+renames (SL-1) and co2_max_nested_method (CO2-H).
+
+One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T = [A]) touches all three:
+
+* unit u1 lifetime_technical 20 [A]                                 → reinvest_automatic written in A
+* unit u2 lifetime_technical 20 [A], lifetime_method reinvest_choice [B]
+  → nothing: in S, A ranks above B, so a value in A would override the user's method (printed, undecided)
+* unit u3 lifetime_technical 20 [B], lifetime_method no_reinvestment [A]
+  → reinvest_automatic written in B (A still wins over it in S)
+* unit u4 existing 100 [A], no lifetime                             → nothing (D12: no lifetime, no end of life)
+* unit u5 existing map {p1: 100, p2: 50} + lifetime_technical 30 [A] → written in A; in existing_schedule
+* unit u6 existing map only                                         → nothing; not in existing_schedule
+* unit u7 existing map + net_salvage_value 0                        → not in existing_schedule (salvage 0)
+* connection c1 lifetime_technical 40 [A]                           → written in A
+* storage s1 lifetime_technical 10 + storage_nested_fix_method fix_quantity [A]
+  → written on the storage class; storage_nested_method fix_quantity
+* storage s2 number_of_existing_storages map + age_at_model_start 5 → in existing_schedule (no lifetime: no write)
+* solve sa fix_storage_periods array [p1], solve sb a 2-D map       → plans_to_lower_solve_periods, same values
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from spinedb_api import Array, Map, to_database
+
+from flextool._resources import package_data_path
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX, migrate_database
+from flextool.update_flextool.db_migration.head import _refresh_head_schema
+from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch, plan_lifetime_method
+
+from tests.update_flextool._rerun import snapshot
+
+_MAP = Map(["p1", "p2"], [100.0, 50.0], index_name="period")
+_TWO_D = Map(["sa"], [Map(["p1"], [1.0], index_name="period")], index_name="solve")
+#: ``(class, entity, parameter, alternative, value)`` of the v85 database.
+_VALUES = (
+    ("unit", "u1", "lifetime_technical", "A", 20.0),
+    ("unit", "u2", "lifetime_technical", "A", 20.0),
+    ("unit", "u2", "lifetime_method", "B", "reinvest_choice"),
+    ("unit", "u3", "lifetime_technical", "B", 20.0),
+    ("unit", "u3", "lifetime_method", "A", "no_reinvestment"),
+    ("unit", "u4", "existing", "A", 100.0),
+    ("unit", "u5", "existing", "A", _MAP),
+    ("unit", "u5", "lifetime_technical", "A", 30.0),
+    ("unit", "u6", "existing", "A", _MAP),
+    ("unit", "u7", "existing", "A", _MAP),
+    ("unit", "u7", "net_salvage_value", "A", 0.0),
+    ("connection", "c1", "lifetime_technical", "A", 40.0),
+    ("storage", "s1", "lifetime_technical", "A", 10.0),
+    ("storage", "s1", "storage_nested_fix_method", "A", "fix_quantity"),
+    ("storage", "s2", "number_of_existing_storages", "A", _MAP),
+    ("storage", "s2", "age_at_model_start", "A", 5.0),
+    ("solve", "sa", "fix_storage_periods", "A", Array(["p1"])),
+    ("solve", "sb", "fix_storage_periods", "A", _TWO_D),
+)
+_U2_PRINT = ("v86: lifetime_method not written for unit u2 [A]: scenario S takes its lifetime_method from B, which A "
+             "would override. Set lifetime_method in A yourself (reinvest_automatic keeps the results).")
+
+
+def _build(path: Path, v85_schema_db_url: str) -> str:
+    shutil.copy(v85_schema_db_url.removeprefix("sqlite:///"), path)
+    url = f"sqlite:///{path}"
+    with open_database_mapping(url) as db:
+        for alt in ("A", "B"):
+            db.add_item("alternative", name=alt)
+        for scen, alts in (("S", ("B", "A")), ("T", ("A",))):
+            db.add_item("scenario", name=scen)
+            for rank, alt in enumerate(alts, start=1):
+                db.add_item("scenario_alternative", scenario_name=scen, alternative_name=alt, rank=rank)
+        for cls, entity in dict.fromkeys((c, e) for c, e, *_ in _VALUES):
+            db.add_item("entity", entity_class_name=cls, name=entity)
+        for cls, entity, name, alt, value in _VALUES:
+            raw, typ = to_database(value)
+            db.add_item("parameter_value", entity_class_name=cls, entity_byname=(entity,),
+                        parameter_definition_name=name, alternative_name=alt, value=raw, type=typ)
+        db.commit_session("v85 test data")
+    return url
+
+
+def _migrate(url: str) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        migrate_database(url)
+    return out.getvalue()
+
+
+def _values(db, name: str) -> dict:
+    return {(pv["entity_class_name"], pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
+            for pv in db.get_items("parameter_value") if pv["parameter_definition_name"] == name}
+
+
+def _marker(db, change_id: str):
+    for md in db.get_items("metadata"):
+        if md["name"] == BEHAVIOUR_CHANGE_MARKER_PREFIX + change_id:
+            return json.loads(md["value"])
+    return None
+
+
+@pytest.fixture(scope="module")
+def migrated(v85_schema_db_url, tmp_path_factory) -> tuple[str, str]:
+    """``(url, printed)`` of the test database migrated from 85 to 86."""
+    url = _build(tmp_path_factory.mktemp("v86") / "v86.sqlite", v85_schema_db_url)
+    return url, _migrate(url)
+
+
+def test_lifetime_method_written_where_the_old_default_applied(migrated) -> None:
+    url, printed = migrated
+    with open_database_mapping(url) as db:
+        assert _values(db, "lifetime_method") == {
+            ("unit", "u1", "A"): "reinvest_automatic",
+            ("unit", "u2", "B"): "reinvest_choice",          # the user's, nothing added (u2 undecided)
+            ("unit", "u3", "A"): "no_reinvestment",          # the user's
+            ("unit", "u3", "B"): "reinvest_automatic",
+            ("unit", "u5", "A"): "reinvest_automatic",
+            ("connection", "c1", "A"): "reinvest_automatic",
+            ("storage", "s1", "A"): "reinvest_automatic",
+        }
+        assert _marker(db, "lifetime_method_written") == {
+            "since": 86,
+            "writes": [["unit", "u1", "A"], ["unit", "u3", "B"], ["unit", "u5", "A"], ["connection", "c1", "A"],
+                       ["storage", "s1", "A"]],
+            "undecided": [["unit", "u2", "A", ["S"]]]}
+        for cls in ("unit", "connection", "storage"):
+            pdef = db.get_item("parameter_definition", entity_class_name=cls, name="lifetime_method")
+            assert pdef["parsed_value"] == "reinvest_choice"
+    assert _U2_PRINT in printed
+    assert ("v86: lifetime_method written where the old default applied (results unchanged):\n"
+            "  unit u1 [A]\n  unit u3 [B]\n  unit u5 [A]\n  connection c1 [A]\n  storage s1 [A]\n") in printed
+
+
+def test_existing_schedule_marker(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        assert _marker(db, "existing_schedule") == {"since": 86, "entities": ["s2", "u5"]}
+
+
+def test_storage_plan_renames(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        assert _values(db, "storage_nested_method") == {("storage", "s1", "A"): "fix_quantity"}
+        plans = _values(db, "plans_to_lower_solve_periods")
+        assert plans[("solve", "sa", "A")] == Array(["p1"])
+        assert plans[("solve", "sb", "A")] == _TWO_D
+        for cls, old in (("storage", "storage_nested_fix_method"), ("solve", "fix_storage_periods")):
+            assert not db.get_item("parameter_definition", entity_class_name=cls, name=old)
+        assert not db.get_item("parameter_value_list", name="storage_nested_fix_method")
+        members = sorted(db.get_items("list_value", parameter_value_list_name="storage_nested_method"),
+                         key=lambda lv: lv["index"])
+        assert [lv["parsed_value"] for lv in members] == ["fix_nothing", "fix_quantity", "fix_price", "fix_usage",
+                                                          "follow_quantity"]
+        pdef = db.get_item("parameter_definition", entity_class_name="storage", name="storage_nested_method")
+        assert (pdef["parameter_value_list_name"], pdef["parsed_value"]) == ("storage_nested_method", "fix_nothing")
+        assert db.get_item("parameter_definition", entity_class_name="storage",
+                           name="storage_nested_shortfall_penalty")
+
+
+def test_co2_max_nested_method(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        members = sorted(db.get_items("list_value", parameter_value_list_name="co2_max_nested_methods"),
+                         key=lambda lv: lv["index"])
+        assert [lv["parsed_value"] for lv in members] == ["evenly_over_time", "cap_from_upper_level"]
+        pdef = db.get_item("parameter_definition", entity_class_name="group", name="co2_max_nested_method")
+        assert (pdef["parameter_value_list_name"], pdef["parsed_value"], tuple(pdef["parameter_type_list"])) == (
+            "co2_max_nested_methods", "evenly_over_time", ("str",))
+        assert _values(db, "co2_max_nested_method") == {}
+
+
+def test_definitions_match_the_schema(migrated) -> None:
+    """Every definition the step adds, renames or edits has the default, list and description of the shipped schema
+    (the migrated 4.8.0 texts become the 4.9.0 ones)."""
+    url, _printed = migrated
+    schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+    keys = [(cls, name) for cls in ("unit", "connection") for name in (
+        "existing", "lifetime_method", "lifetime_technical", "age_at_model_start", "build_year", "net_salvage_value")]
+    keys += [("storage", name) for name in (
+        "number_of_existing_storages", "lifetime_method", "lifetime_technical", "age_at_model_start", "build_year",
+        "net_salvage_value", "storage_nested_method", "storage_nested_shortfall_penalty")]
+    keys += [("group", "co2_max_nested_method"), ("group", "co2_max_period"), ("group", "co2_max_total"),
+             ("solve", "plans_to_lower_solve_periods")]
+    rows = {(r[0], r[1]): r for r in schema["parameter_definitions"]}
+    with open_database_mapping(url) as db:
+        for cls, name in keys:
+            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
+            default = pdef["parsed_value"] if pdef["default_value"] is not None else None
+            assert (default, pdef["parameter_value_list_name"], pdef["description"]) == tuple(
+                rows[(cls, name)][2:5]), (cls, name)
+
+
+def test_rerun_changes_nothing(migrated, tmp_path) -> None:
+    """The step run again on its own result (a rerun after a kill): the same database; u2 is printed again."""
+    url, _printed = migrated
+    copy = tmp_path / "rerun.sqlite"
+    shutil.copy(url.removeprefix("sqlite:///"), copy)
+    before = snapshot(copy)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), open_database_mapping(f"sqlite:///{copy}") as db:
+        _migrate_v86_schema_batch(db)
+    assert snapshot(copy) == before
+    # The class defaults are reinvest_choice: the lifetime part is skipped, nothing is printed.
+    assert "lifetime_method" not in out.getvalue()
+
+
+def test_head_refresh_adds_the_86_definitions(migrated, tmp_path) -> None:
+    """A database at 86 without the added definitions and members gets them from the refresh."""
+    url, _printed = migrated
+    copy = tmp_path / "head.sqlite"
+    shutil.copy(url.removeprefix("sqlite:///"), copy)
+    with open_database_mapping(f"sqlite:///{copy}") as db:
+        for cls, name in (("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")):
+            db.remove_item("parameter_definition", db.get_item("parameter_definition", entity_class_name=cls,
+                                                               name=name)["id"])
+        follow = next(lv for lv in db.get_items("list_value", parameter_value_list_name="storage_nested_method")
+                      if lv["parsed_value"] == "follow_quantity")
+        db.remove_item("list_value", follow["id"])
+        db.commit_session("drop the 86 additions")
+    with open_database_mapping(f"sqlite:///{copy}") as db:
+        _refresh_head_schema(db)
+        db.commit_session("refresh")
+    with open_database_mapping(f"sqlite:///{copy}") as db:
+        pdef = db.get_item("parameter_definition", entity_class_name="group", name="co2_max_nested_method")
+        assert pdef["parsed_value"] == "evenly_over_time"
+        assert db.get_item("parameter_definition", entity_class_name="storage",
+                           name="storage_nested_shortfall_penalty")
+        assert "follow_quantity" in {lv["parsed_value"] for lv in db.get_items(
+            "list_value", parameter_value_list_name="storage_nested_method")}
+
+
+def test_plan_without_scenarios_and_null_rows() -> None:
+    """Without scenarios the alternatives in their order are one pseudo-scenario; a pair already holding a method
+    gets nothing; an alternative ranked above a method's alternative is written."""
+    from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO
+    scenarios = {_V77_NO_SCENARIO: ["base", "high"]}
+    plan = plan_lifetime_method({("u", "base"), ("v", "high"), ("w", "high")}, {("u", "high"), ("w", "base"),
+                                                                                 ("w", "high")}, scenarios)
+    # u: lifetime in base, method in high (above base): written in base.  v: no method anywhere: written.
+    # w: method in high itself: nothing.
+    assert plan.writes == (("u", "base"), ("v", "high"))
+    assert plan.undecided == ()
+    plan = plan_lifetime_method({("u", "high")}, {("u", "base")}, scenarios)
+    assert plan.writes == () and plan.undecided == (("u", "high", (_V77_NO_SCENARIO,), ("base",)),)
+
+
+def test_repair_tool_knows_the_renamed_list_default() -> None:
+    """The list-default repair tool (standard library only) carries the v86 rename of a list-valued definition: the
+    renamed default stays bug-reachable, and a repair record written before 86 (node or storage name) still covers
+    the same empty set."""
+    from flextool.update_flextool import list_default_restore as ldr
+    from flextool.update_flextool.db_migration.v86 import V86_RENAMES
+
+    assert ldr.V86_RENAMED == {f"{c}.{new}": f"{c}.{old}" for c, old, new in V86_RENAMES if c == "storage"}
+    assert ("storage", "storage_nested_method") in ldr.bug_reachable()
+    for recorded in (["node.storage_nested_fix_method"], ["storage.storage_nested_fix_method"],
+                     ["storage.storage_nested_method"]):
+        record = ldr.PartBRecord("d", 1, 0, 0, ldr.empty_hash(recorded), None, "d")
+        assert ldr.record_covers(record, ["storage.storage_nested_method"])

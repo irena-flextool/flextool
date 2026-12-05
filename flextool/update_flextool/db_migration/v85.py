@@ -12,6 +12,7 @@ from spinedb_api import Map, from_database, to_database
 from flextool.update_flextool.db_migration.common import (
     _DEFINITION_RENAMES,
     _already_applied,
+    _apply_text_edits,
     _attach_list_defaults,
     _commit_step,
     _detach_list_defaults,
@@ -22,6 +23,7 @@ from flextool.update_flextool.db_migration.common import (
     _times,
     _values,
     _count_of,
+    edited_text,
 )
 from flextool.update_flextool.list_default_restore import V85_ORIGIN_PARAMETERS, V85_ORIGINS_KEY
 from flextool.update_flextool.db_migration.v77 import (
@@ -790,23 +792,13 @@ V85_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
 
 def v85_edited_text(key: tuple[str, str], text: str) -> str:
     """*text* of the definition *key* (its class and name at data version 85) with the parts of
-    :data:`V85_TEXT_EDITS` replaced where it has them (an edited description keeps its other text)."""
-    for old, replacement in V85_TEXT_EDITS.get(key, ()):
-        if old in text and replacement not in text:
-            text = text.replace(old, replacement)
-    return text
+    :data:`V85_TEXT_EDITS` replaced where it has them (:func:`~.common.edited_text`)."""
+    return edited_text(V85_TEXT_EDITS.get(key, ()), text)
 
 
 def _v85_text_edits(db) -> None:
-    """The descriptions of :data:`V85_TEXT_EDITS` (:func:`v85_edited_text`).  Idempotent."""
-    for cls, name in V85_TEXT_EDITS:
-        pdef = _pdef_or_none(db, cls, name)
-        if pdef is None:
-            continue
-        text = pdef["description"] or ""
-        new = v85_edited_text((cls, name), text)
-        if new != text:
-            db.update_parameter_definition(id=pdef["id"], description=new)
+    """The descriptions of :data:`V85_TEXT_EDITS` (:func:`~.common._apply_text_edits`).  Idempotent."""
+    _apply_text_edits(db, V85_TEXT_EDITS)
 
 
 def _v85_transfer_method_rename(db) -> None:

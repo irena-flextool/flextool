@@ -430,6 +430,9 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     (85, "node", "existing", "storage", "number_of_existing_storages"),
     (85, "node", "virtual_unitsize", "storage", "unit_size_energy"),
     (85, "node__profile", "profile_method", "storage__profile", "profile_method"),
+    # v86 (4.9.0 D18 / D19): the storage plan renames (v86.V86_RENAMES).
+    (86, "storage", "storage_nested_fix_method", "storage", "storage_nested_method"),
+    (86, "solve", "fix_storage_periods", "solve", "plans_to_lower_solve_periods"),
 )
 
 #: The definition names a later step brings back after an earlier step removed or renamed them: (class, name) ->
@@ -571,6 +574,28 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
     """:func:`_replace_superseded_texts` for *texts* ``{(class, name): (old shipped text, new text)}``."""
     _replace_superseded_texts(db, {k: old for k, (old, _new) in texts.items()},
                               {k: new for k, (_old, new) in texts.items()})
+
+
+def edited_text(edits, text: str) -> str:
+    """*text* with each ``(old part, new part)`` of *edits* replaced where it has the old part and not yet the new
+    one (a description the user edited keeps its other text; a second run changes nothing)."""
+    for old, replacement in edits:
+        if old in text and replacement not in text:
+            text = text.replace(old, replacement)
+    return text
+
+
+def _apply_text_edits(db, edits: dict[tuple[str, str], tuple[tuple[str, str], ...]]) -> None:
+    """The descriptions of the definitions ``(class, name)`` of *edits* with their parts replaced
+    (:func:`edited_text`); a definition the database lacks is skipped.  Idempotent."""
+    for (cls, name), parts in edits.items():
+        pdef = _pdef_or_none(db, cls, name)
+        if pdef is None:
+            continue
+        text = pdef["description"] or ""
+        new = edited_text(parts, text)
+        if new != text:
+            db.update_parameter_definition(id=pdef["id"], description=new)
 
 
 def _pair_is(old: tuple[object, str] | None, default, description: str | None) -> bool:

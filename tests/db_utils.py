@@ -76,6 +76,18 @@ def name_at_v85(key: tuple[str, str]) -> tuple[str, str]:
     return {old: new for new, old in names_before_v85().items()}.get(key, key)
 
 
+def name_now(key: tuple[str, str], since: int = 85) -> tuple[str, str]:
+    """The ``(class, name)`` at the current data version of the definition *key*, as the steps from *since* on rename
+    it (``common._DEFINITION_RENAMES`` in order: v85 moves it to ``storage``, v86 renames
+    ``storage_nested_fix_method`` and ``fix_storage_periods``)."""
+    from flextool.update_flextool.db_migration.common import _DEFINITION_RENAMES
+
+    for version, old_cls, old, new_cls, new in _DEFINITION_RENAMES:
+        if version >= since and (old_cls, old) == key:
+            key = (new_cls, new)
+    return key
+
+
 def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its name before v85) as the v85 step writes it: moved to ``storage``
     (``v85._moved_text``: "the node's storage capacity" is "the storage capacity"), then the parts of

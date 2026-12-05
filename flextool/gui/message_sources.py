@@ -69,7 +69,8 @@ class UpgradeResult:
     the frozen file's name when *path* is its upgraded copy; *messages*: those of ``check_and_upgrade_database``;
     *notices*: the behaviour-change ids whose markers the upgrade added; *undecided*: the units the upgrade could
     not decide a ``minimum_time_method`` for; *undecided_nodes*: the storages it could not decide a
-    ``storage_start_end_method`` for; *kept_copy*: the copy of the database from before the upgrade that the upgrade
+    ``storage_start_end_method`` for; *undecided_lifetime*: the units, connections and storages (``<class>
+    <name>``) it wrote no ``lifetime_method`` on although they relied on the old default; *kept_copy*: the copy of the database from before the upgrade that the upgrade
     kept (``<name>.v84.bak``, ``<name>.v84.2.bak`` ...), ``None`` when it kept none.
     """
     name: str
@@ -83,6 +84,7 @@ class UpgradeResult:
     notices: tuple[str, ...] = ()
     undecided: tuple[str, ...] = ()
     undecided_nodes: tuple[str, ...] = ()
+    undecided_lifetime: tuple[str, ...] = ()
     kept_copy: Path | None = None
 
 
@@ -104,7 +106,8 @@ def post_upgrades(center: MessageCenter | None, results: Iterable[UpgradeResult]
         if r.before is not None and r.before == r.after:
             facts["schema"] = True
         old = (pending.get(key) or {}).get("facts") or {}
-        for fact, new in (("notices", r.notices), ("undecided", r.undecided), ("undecided_nodes", r.undecided_nodes)):
+        for fact, new in (("notices", r.notices), ("undecided", r.undecided), ("undecided_nodes", r.undecided_nodes),
+                          ("undecided_lifetime", r.undecided_lifetime)):
             merged = list(dict.fromkeys([*_str_list(old.get(fact)), *new]))
             if merged:
                 facts[fact] = merged
@@ -169,9 +172,15 @@ _UNDECIDED_NODES = ("The upgrade could not keep the results of the following sto
                     "they have no storage_state_start or storage_state_end value. A run of such a scenario stops "
                     "with an error. Please add the missing value, or set storage_start_end_method so that it leaves "
                     "that state free (for example fix_nothing).")
+_UNDECIDED_LIFETIME = ("The upgrade did not write lifetime_method on the following units, connections and storages: "
+                       "in some scenarios they take it from another alternative that the written value would "
+                       "override. Where they have no method of their own, their capacity now retires at the end of its "
+                       "lifetime_technical. Please set lifetime_method on them.")
 #: The undecided lists of a ``database_upgraded`` event: (facts key, the code that names them all, paragraph).
-#: W-0231 names the units at each run; the nodes are named by the run's error, after the notice W-0601.
-_UNDECIDED_LISTS = (("undecided", "W-0231", _UNDECIDED), ("undecided_nodes", "W-0601", _UNDECIDED_NODES))
+#: W-0231 names the units at each run; the nodes are named by the run's error, after the notice W-0601; W-0642 names
+#: the lifetime entities at each run.
+_UNDECIDED_LISTS = (("undecided", "W-0231", _UNDECIDED), ("undecided_nodes", "W-0601", _UNDECIDED_NODES),
+                    ("undecided_lifetime", "W-0642", _UNDECIDED_LIFETIME))
 
 
 def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]]]) -> tuple[str, ...]:
@@ -180,7 +189,7 @@ def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]
     *undecided* list ``(paragraph, code, names)`` with names under the results heading, as its paragraph and the
     names (capped at :data:`UNDECIDED_SHOWN`) followed by the code.  ``()`` when there are none.  Headings end in
     ":" and lines have no sentence end, so the group adds one sentence (plus the sentences of each undecided
-    list's paragraph: two for the units, three for the nodes)."""
+    list's paragraph: two for the units, three for the nodes and for the lifetime entities)."""
     from flextool.run_warnings._behaviour_specs import BEHAVIOUR_TEXTS, RESULTS_UNCHANGED
 
     known = sorted((i for i in dict.fromkeys(ids) if i in BEHAVIOUR_TEXTS), key=lambda i: BEHAVIOUR_TEXTS[i][0])

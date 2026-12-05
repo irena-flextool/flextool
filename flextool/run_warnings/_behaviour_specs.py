@@ -461,11 +461,31 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "of blocks that peak at different hours (results change)."),
         _delete_marker("rp_storage_block_envelope"),
     ),
+    "lifetime_method_written": (
+        "W-0642", "the upgrade wrote lifetime_method",
+        ("lifetime_method now defaults to reinvest_choice (was reinvest_automatic). The database upgrade wrote "
+         "reinvest_automatic on these units, connections and storages, which have a lifetime_technical and relied on "
+         "the old default, so their results are unchanged. Where a scenario took the method from another alternative "
+         "that the written one would override, nothing was written: there the capacity now retires at the end of its "
+         "lifetime_technical (results change). Set lifetime_method on them."),
+        _delete_marker("lifetime_method_written"),
+    ),
+    "existing_schedule": (
+        "W-0644", "a per-period existing is a schedule",
+        ("A period map of existing (number_of_existing_storages for a storage) is now the existing capacity of each "
+         "period: lifetime_technical and the age no longer end it, it is not replaced and has no salvage value, and "
+         "a retirement of it counts to the end of the horizon. Before, the end of life cut the capacity to 0 "
+         "(reinvest_choice, no_reinvestment), the age also applied to capacity the map added later, and with "
+         "reinvest_automatic the capacity after the end of life was priced as a replacement (results change). A "
+         "period that the map leaves out is now an error."),
+        _delete_marker("existing_schedule"),
+    ),
 }
 
 #: The changes whose upgrade keeps the results (the upgrade wrote values that keep the old behaviour); every
 #: other entry changes results.  The GUI's "database upgraded" message lists them under their own heading.
-RESULTS_UNCHANGED = frozenset({"storage_fix_method_rewritten", "minimum_time_method_written"})
+RESULTS_UNCHANGED = frozenset({"storage_fix_method_rewritten", "minimum_time_method_written",
+                               "lifetime_method_written"})
 
 BEHAVIOUR_SPECS: tuple[WarningSpec, ...] = tuple(
     WarningSpec(

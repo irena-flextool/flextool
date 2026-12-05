@@ -216,8 +216,11 @@ def test_empty_shipped_defaults_over_the_full_table(tmp_path, schema_db_url) -> 
     current = member_defaults("spinedb_schema.json")
     assert set(ldr.reference()) == current
     v25 = member_defaults("pre_v26/flextool_template_v25.json")
-    # The storage method defaults were node definitions in the v25 template; data version 85 moved them.
+    # The storage method defaults were node definitions in the v25 template; data version 85 moved them, and data
+    # version 86 renamed storage_nested_fix_method to storage_nested_method.
     moved = {("storage", n) for c, n in v25 if c == "node" and ("node", n) not in current}
+    if ("storage", "storage_nested_fix_method") in moved:
+        moved.add(("storage", "storage_nested_method"))
     assert {("storage", "storage_start_end_method"), ("storage", "storage_binding_method"),
             ("storage", "invest_method")} <= moved
     assert ldr.bug_reachable() == current & (v25 | moved)
