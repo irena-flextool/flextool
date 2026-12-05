@@ -135,7 +135,7 @@ def _cases(tmp_path: Path) -> dict[str, tuple[type, Callable[[tk.Misc], object]]
     from flextool.gui.dialogs.plot_dialog import PlotDialog
     from flextool.gui.dialogs.plot_settings_picker import ColorPickerDialog
     from flextool.gui.dialogs.project_dialog import ProjectDialog
-    from flextool.gui.dialogs.project_package_dialog import ImportDialog
+    from flextool.gui.dialogs.project_package_dialog import ExportDialog, ImportDialog
     from flextool.gui.dialogs.update_dialog import UpdateDialog
 
     project = tmp_path / "project"
@@ -150,6 +150,8 @@ def _cases(tmp_path: Path) -> dict[str, tuple[type, Callable[[tk.Misc], object]]
             check_on_startup=False, update_available=None, check_fn=lambda: False,
             post_to_main=lambda *a, **k: None)),
         "add": (AddDialog, lambda h: AddDialog(h, project)),
+        "project_export": (ExportDialog, lambda h: ExportDialog(h, project, solver_config_dir=[],
+                                                                target_dir=tmp_path / "out")),
         "project_import": (ImportDialog, lambda h: ImportDialog(h, tmp_path)),
         "local_solver_settings": (LocalSolverSettingsDialog, lambda h: LocalSolverSettingsDialog(h)),
         "migration_progress": (MigrationProgressDialog, lambda h: MigrationProgressDialog(h)),
@@ -157,7 +159,7 @@ def _cases(tmp_path: Path) -> dict[str, tuple[type, Callable[[tk.Misc], object]]
     }
 
 
-_NAMES = ("project", "plot", "group_picker", "file_picker", "update", "add", "project_import",
+_NAMES = ("project", "plot", "group_picker", "file_picker", "update", "add", "project_export", "project_import",
           "local_solver_settings", "migration_progress", "colour_picker")
 
 

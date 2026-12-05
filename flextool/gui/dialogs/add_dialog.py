@@ -491,25 +491,13 @@ class AddDialog(tk.Toplevel):
             )
 
     def _run_migration_callback(self, callback, name: str) -> None:
-        """Invoke a migration-start callback with the modal grab released.
+        """Invoke a migration-start callback (``_convert_xlsx_to_sqlite`` / ``_update_xlsx_version``).
 
-        The callback (``_convert_xlsx_to_sqlite`` / ``_update_xlsx_version``)
-        starts a background job and may raise its own message boxes or the
-        Execution window.  Releasing this dialog's grab first keeps those
-        windows reachable; the callback returns promptly (it only kicks off a
-        worker thread), after which the dialog re-grabs and stays modal.
+        It starts a background job and returns promptly.  The message boxes and file pickers it may open take
+        the grab over this dialog and give it back when they close (``ModalGrab``'s stack).
         """
-        if callback is None:
-            return
-        had_grab = self._grab.held
-        if had_grab:
-            self._grab.release()
-        try:
+        if callback is not None:
             callback(name)
-        finally:
-            if had_grab and self.winfo_exists():
-                self._grab = ModalGrab(self)
-                self._grab.start()
 
     def _on_choose_external(self) -> None:
         """Register external files as input source references (no copy)."""
