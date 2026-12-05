@@ -142,6 +142,14 @@ is the authoritative inventory):
   *exclusive_mip*. Each storage node becomes a *node_is_the_storage* storage of the same name
   (per scenario where sizes differ); the migrated database is kept as `<name>.v84.bak`.
   See [Storages](../reference/storages.md).
+- **v86 — lifetime_method default, nested plans.** `lifetime_method` (unit, connection, storage)
+  defaults to *reinvest_choice*; the step writes *reinvest_automatic* in each alternative that holds a
+  `lifetime_technical` without a method, unless a scenario ranks a method of the entity below that
+  alternative (printed and left undecided; notice W-0642), and marks databases with a period map of
+  `existing` plus a lifetime, age or salvage (notice W-0644). `storage_nested_fix_method` (and its value
+  list) is `storage_nested_method`, with the member *follow_quantity* and
+  `storage_nested_shortfall_penalty`; `fix_storage_periods` is `plans_to_lower_solve_periods`; new
+  group parameter `co2_max_nested_method`.
 
 A separate hand-coded step (independent of the numbered chain)
 migrates legacy databases that carried `has_storage = yes` without
