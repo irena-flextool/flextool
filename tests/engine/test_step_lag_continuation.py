@@ -19,7 +19,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from flextool.engine.preprocess.params._derived import dtttdt_from_source
+from flextool.engine.preprocess.params._derived import dtttdt_from_source, dtttdt_with_jump_from_source
 from flextool.engine.input._solve_state import ActiveTimeEntry
 from flextool.engine.input._timeline import make_step_jump
 
@@ -219,6 +219,9 @@ def test_dtttdt_deterministic_two_period_byte_parity() -> None:
     df = dtttdt_from_source(StubSource(TL), "det", WD,
                             provider=StubProvider(frames))
     assert df.rows() == [r[:6] for r in make_step_jump(DET_ATL, DET_PB, DET_SBTB)]
+    # All seven columns, the jump too: the frame with the jump is the CSV step_previous row for row.
+    with_jump = dtttdt_with_jump_from_source(StubSource(TL), "det", WD, provider=StubProvider(frames))
+    assert with_jump.rows() == make_step_jump(DET_ATL, DET_PB, DET_SBTB)
     assert df.rows() == [
         ("p2035", "t0001", "t0003", "t0003", "p2040", "t0006"),
         ("p2035", "t0002", "t0001", "t0001", "p2035", "t0001"),

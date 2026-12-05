@@ -60,3 +60,21 @@ def test_input_side_profile_of_an_indirect_unit_stays_on_its_input_arc(tmp_path_
     assert fixed == [("coal_plant", "coal_market", "coal_plant")]
     lo, hi = _flows(step, "coal_plant")[("coal_market", "coal_plant")]
     assert lo == pytest.approx(0.6) and hi == pytest.approx(0.6)
+
+
+def test_output_profile_of_a_direct_unit_is_on_its_direct_arc(tmp_path_factory) -> None:
+    """The shape of the user report: a direct unit (coal_plant: coal_market -> west, ``existing`` 100 MW, efficiency
+    0.5) with a fixed output profile 0.6.  The row is on the direct arc (coal_plant, coal_market, west), never on
+    (coal_plant, coal_plant, west), and the unit gives 0.6 × 100 = 60 MW to west from 60 / 0.5 = 120 MW of fuel in
+    every step (the input is the flow times the slope 1 / 0.5 = 2)."""
+    step = _solve(tmp_path_factory, "pa_user", "coal_plant", "west",
+                  extra_vals=[["unit", "coal_plant", "existing", b64(100.0, "float")],
+                              ["unit", "coal_plant", "efficiency", b64(0.5, "float")]])
+    fd = step.flex_data
+    assert utf8(fd.process_profile_fixed).select("p", "source", "sink").rows() == [("coal_plant", "coal_market", "west")]
+    unitsize = utf8(fd.p_unitsize.frame).filter(pl.col("p") == "coal_plant")["value"][0]
+    lo, hi = _flows(step, "coal_plant")[("coal_market", "west")]
+    assert lo * unitsize == pytest.approx(60.0) and hi * unitsize == pytest.approx(60.0)
+    slope = utf8(fd.p_slope.frame).filter(pl.col("p") == "coal_plant")["value"]
+    assert slope.min() == pytest.approx(2.0) and slope.max() == pytest.approx(2.0)
+    assert hi * unitsize * slope.max() == pytest.approx(120.0)

@@ -434,6 +434,13 @@ def test_coarse_steps_restart_at_a_jump_that_is_not_a_whole_coarse_step(tmp_path
         assert got == want, k
         if coarse_west:
             assert {b: len(ts) for b, ts in _steps_of(step.flex_data, "west").items()} == want, k
+        if k == 0:
+            continue
+        # The carry reaches every later roll: the battery level and coal_plant's units online realized by the
+        # previous roll (the units online the coarse row of the roll's first step continues from).
+        fd = step.flex_data
+        assert "battery" in utf8(fd.p_roll_continue_state.frame)["n"].to_list(), k
+        assert "coal_plant" in utf8(fd.p_roll_continue_online.frame)["p"].to_list(), k
 
 
 def test_coarse_rolling_cut_ignores_output_horizon(tmp_path_factory) -> None:

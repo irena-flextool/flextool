@@ -18,7 +18,7 @@ def node_state_change_dt(s, v, unitsize, start=None) -> pd.DataFrame:
     carry).  A step with neither stays NaN."""
     current_idx = s.dtt.droplevel('t_previous')
     # bind_within_period: the previous step in the same period, the first step wrapping to the period's own
-    # last step (the model's lag; dtttdt's t_previous of a period's first step may point into another period).
+    # last step (the model's lag, dtt_within_period; it also continues a split realization roll's seam).
     # Built only when a node uses the method; later sub-solves win on a shared step, as in drop_levels.
     prev_period_idx = current_idx
     methods = s.node__storage_binding_method
