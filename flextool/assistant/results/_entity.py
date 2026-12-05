@@ -167,8 +167,8 @@ RELATED_TABLES = {
              "unit_curtailment_outputNode_dt_ee", "cost_unit_annualized_d_ec"),
     "connection": ("connection_dt_eee", "connection_leftward_dt_eee", "connection_rightward_dt_eee",
                    "connection_losses_dt_eee", "cost_connection_annualized_d_ec"),
-    "node": ("node_d_ep", "node_dt_ep", "node_prices_dt_e", "node_slack_up_dt_e", "node_slack_down_dt_e",
-             "cost_node_annualized_d_ec"),
+    "node": ("node_d_ep", "node_dt_ep", "node_prices_dt_e", "node_prices_d_e", "node_slack_up_dt_e",
+             "node_slack_down_dt_e", "cost_node_annualized_d_ec"),
     "storage": ("storage_state_dt_e", "storage_usage_dt_e", "cost_storage_annualized_d_ec"),
 }
 CAPACITY_PARTS = ("existing", "invested", "divested", "in_construction", "total")

@@ -425,6 +425,9 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     # VariableSpec's ``col_names + trailing_col_names`` (commodity, node, tier).
     v.trade = _read("v_trade", ("commodity", "node", "tier"), has_time=False)
     v.dual_node_balance = _read("v_dual_node_balance", ("node",), zero_fill=False)
+    # The period price of the balance_within_period nodes, (solve, period) × node (engine writer
+    # write_v_dual_node_balance_period); an empty frame without such nodes.
+    v.dual_node_balance_period = _read("v_dual_node_balance_period", ("node",), has_time=False, zero_fill=False)
     v.dual_reserve_balance = _read(
         "v_dual_reserve__upDown__group__period__t",
         ("reserve", "updown", "node_group"),

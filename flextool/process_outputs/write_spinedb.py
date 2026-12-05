@@ -97,6 +97,8 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                      has_time=True, category="header"),
     "node_prices_dt_e": dict(ec="node", param="price_t", entity_dims=1,
                              has_time=True, category=None),
+    "node_prices_d_e": dict(ec="node", param="price_period", entity_dims=1,
+                            has_time=False, category=None),
     # --- storage ----------------------------------------------------------
     "storage_state_dt_e": dict(ec="storage", param="state_t", entity_dims=1,
                                has_time=True, category=None),

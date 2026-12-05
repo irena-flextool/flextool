@@ -555,7 +555,15 @@
       "price_t",
       null,
       null,
-      "each node that maintains an energy balance provides a price time series based on the marginal value of the balance constraint.",
+      "each node that maintains an energy balance in each time step provides a price time series based on the marginal value of the balance constraint.",
+      null
+    ],
+    [
+      "node",
+      "price_period",
+      null,
+      null,
+      "each balance_within_period node provides a price per solve and period: the marginal value of its period balance constraint (the cost of one more unit of demand in the period).",
       null
     ],
     [

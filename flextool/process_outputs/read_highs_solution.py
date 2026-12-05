@@ -484,6 +484,8 @@ VARIABLE_SPECS: list[VariableSpec] = [
     # Not in VARIABLE_SPECS (handled by dedicated writers below):
     # * v_dual_node_balance — per-period inflation scaling needs a
     #   custom writer (see write_v_dual_node_balance below).
+    # * v_dual_node_balance_period — the period price of balance_within_period
+    #   nodes (period_node_prices.write_v_dual_node_balance_period).
     # * v_dual_reserve__upDown__group__period__t — the sum of the duals of the
     #   group's requirement rows per (r,ud,g,d,t) (see write_v_dual_reserve_balance).
     # * v_dual_invest_{unit,connection,node} — v_invest.dual split by
@@ -2196,7 +2198,10 @@ def write_all_variables(
                 spec.output_name or spec.name, solve_name, exc,
             )
 
-    # Custom writers for outputs that don't fit a plain VariableSpec.
+    # Custom writers for outputs that don't fit a plain VariableSpec.  period_node_prices imports this module's
+    # helpers, so it is imported here, not at the top.
+    from flextool.process_outputs import period_node_prices
+
     _custom_writers = (
         ("v_obj", lambda: write_v_obj(
             h, solve_name=solve_name, output_dir=output_dir,
@@ -2217,6 +2222,13 @@ def write_all_variables(
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
             provider=provider,
+        )),
+        ("v_dual_node_balance_period", lambda: period_node_prices.write_v_dual_node_balance_period(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
+            scale_the_objective=scale_the_objective,
+            row_names_cache=row_names_cache,
+            row_dual=row_dual,
         )),
         ("v_self_discharge", lambda: write_v_self_discharge(
             h, solve_name=solve_name, output_dir=output_dir,

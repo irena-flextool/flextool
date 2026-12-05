@@ -201,6 +201,10 @@ def node_additional_results(par, s, v, r, debug):
     price_nodes = s.node_balance.difference(hidden_storage).intersection(
         v.dual_node_balance.columns)
     results.append((v.dual_node_balance[price_nodes], 'node_prices_dt_e'))
+    # balance_within_period nodes have one balance per solve and period: their price is per period (no table
+    # without such nodes).
+    if len(v.dual_node_balance_period.columns) > 0:
+        results.append((v.dual_node_balance_period, 'node_prices_d_e'))
 
     # 2. Node upward slack (a storage's state is in storage_state_dt_e, out_storage) (MW at timestep; multiply by step_duration for MWh period)
     upward_slack = v.q_state_up.mul(par.node_capacity_for_scaling[s.node_balance.union(s.node_balance_period)], level=0).clip(lower=0)

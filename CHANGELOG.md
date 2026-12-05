@@ -78,6 +78,12 @@
   not exist and the solve stopped with "Error: 1".
 - **`--csv-dump` shows the profile values the model used.** `solve_data/pdtProfile.csv` showed 0 for a profile given
   per period or per period and time step, although the model used its values.
+- **A `balance_within_period` node has a price.** Such a node balances its energy over the period, not in each time
+  step, so it had no price in the results, although the documentation promised one for every node with an energy
+  balance. Its price is now in the new table `node_prices_d_e` (CSV `node_prices__d`, an Excel sheet, the plot "Node
+  period prices") and in the results database as the `node` parameter `price_period`: per solve and period, the
+  cost of one more MWh of demand in the period, in the same price base as `price_t`. In a rolling solve each roll
+  reports its own price for the periods it realizes. Models without such nodes get no new table.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

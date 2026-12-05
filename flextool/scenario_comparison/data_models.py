@@ -103,6 +103,7 @@ class TimeSeriesResults:
     transition_hours_dt: pd.DataFrame | None = None
     node_inflow__dt: pd.DataFrame | None = None
     node_prices_dt_e: pd.DataFrame | None = None
+    node_prices_d_e: pd.DataFrame | None = None
     node_slack_up_dt_e: pd.DataFrame | None = None
     node_slack_up_d_e: pd.DataFrame | None = None
     node_slack_down_dt_e: pd.DataFrame | None = None

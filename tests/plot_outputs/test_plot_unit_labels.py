@@ -81,6 +81,7 @@ OLD_LABELS = {
     ('node_dt_ep', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('node_dt_ep', 'default', '', 'ylabel'): 'MWh/h',
     ('node_dt_ep', 'default', 'comparison', 'ylabel'): 'MWh',
+    ('node_prices_d_e', 'default', '', 'xlabel'): 'Currency/MWh',
     ('node_prices_dt_e', 'chunks', '', 'ylabel'): 'Currency/MWh',
     ('node_prices_dt_e', 'chunks', 'comparison', 'ylabel'): 'Currency / MWh',
     ('node_prices_dt_e', 'default', '', 'ylabel'): 'Currency/MWh',

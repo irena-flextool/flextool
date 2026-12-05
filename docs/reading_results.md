@@ -61,6 +61,7 @@ See [Energy flows](results.md#energy-flows) and [Energy balance in nodes](result
 ### 6. Prices and emissions
 
 - `node_prices__dt` [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack.
+- `node_prices__d` [CUR/MWh] (only with `balance_within_period` nodes): the price of energy at each such node per solve and period, the cost of one more MWh of demand in the period.
 - `group_CO2__d` [t per year]: the CO2 of each CO2 group; `co2.csv` [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in the table `co2_price_period_d_g` [CUR/t].
 
 See [Prices](results.md#prices) and [CO2 emissions](results.md#co2-emissions).

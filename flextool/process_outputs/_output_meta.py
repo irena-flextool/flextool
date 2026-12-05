@@ -632,6 +632,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "unit_startup_energy_d_ee": PREENERGY_ANNUAL,
     # Prices / duals
     "node_prices_dt_e": PRICE_ENERGY,
+    "node_prices_d_e": PRICE_ENERGY,
     "reserve_prices_dt_ppg": PRICE_RESERVE,
     "co2_price_period_d_g": PRICE_CO2,
     "co2_price_total_d_g": PRICE_CO2,
@@ -927,6 +928,9 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "node_inflow__dt": "Inflow of each node in each time step as given to the model (demand is negative).",
     "node_prices_dt_e": "Price of energy at each balanced node and time step: the cost of one more unit of demand "
                         "there (the dual of the node balance), in the price base of the cost inputs.",
+    "node_prices_d_e": "Price of energy at each balance_within_period node in each solve and period: the cost of "
+                       "one more unit of demand in the period (the dual of the period balance), in the price base "
+                       "of the cost inputs.",
     "node_slack_up_dt_e": "Upward slack (loss of load) of each balanced node in each time step.",
     "node_slack_down_dt_e": "Downward slack (excess load) of each balanced node in each time step.",
     "node_slack_up_d_e": "Upward slack (loss of load) of each balanced node summed over the period and scaled to "
@@ -1144,6 +1148,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "storage_usage_dt_e": OutputDims(_DT, ("storage",)),
     "node_inflow__dt": OutputDims(_DT, ("node",)),
     "node_prices_dt_e": OutputDims(("solve", "period", "time"), ("node",)),
+    "node_prices_d_e": OutputDims(("solve", "period"), ("node",)),
     "node_slack_up_dt_e": OutputDims(_DT, ("node",), "node_slack_up_d_e"),
     "node_slack_down_dt_e": OutputDims(_DT, ("node",), "node_slack_down_d_e"),
     "node_slack_up_d_e": OutputDims(_D, ("node",), "node_slack_up_dt_e"),
@@ -1709,6 +1714,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "storage_slack_down_d_e": UnitSource("storage", _U.STORAGE),
     "node_inflow__dt": UnitSource("node", _U.NODE),
     "node_prices_dt_e": UnitSource("node", _U.NODE),
+    "node_prices_d_e": UnitSource("node", _U.NODE),
     "node_slack_up_dt_e": UnitSource("node", _U.NODE),
     "node_slack_down_dt_e": UnitSource("node", _U.NODE),
     "node_slack_up_d_e": UnitSource("node", _U.NODE),

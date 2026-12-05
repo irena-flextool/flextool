@@ -1851,9 +1851,23 @@ plots:
           map_dimensions_for_plots: [sdt_se, mti_lu]
           legend: shared
           ylabel: 'Currency / {A}'
-  'Node ramp envelope':
+  'Node period prices':
     group: 7
     order: 2
+    node_prices_d_e:
+      default:
+        variant: p
+        map_dimensions_for_plots: [sd_e, ag_b]
+        max_items_per_plot: 40
+        xlabel: 'Currency/{A}'
+        ylabel: Node
+        comparison_overrides:
+          map_dimensions_for_plots: [sd_se, au_gb]
+          legend: shared
+          max_items_per_plot: 40
+  'Node ramp envelope':
+    group: 7
+    order: 3
     node_ramp_envelope_dt_ep:
       debug:
         variant: h
@@ -2495,6 +2509,7 @@ rename:
   timestep_hours_dt: [timestep_hours__dt, false]
   transition_hours_dt: [transition_hours__dt, false]
   node_prices_dt_e: [node_prices__dt, true]
+  node_prices_d_e: [node_prices__d, true]
   storage_capacity_ed_p: [storage_capacity__d, true]
   storage_cohort_capacity_ed_p: [storage_cohort_capacity__d, true]
   storage_flow_capacity_ed_p: [storage_flow_capacity__d, true]
