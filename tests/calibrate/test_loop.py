@@ -52,7 +52,8 @@ def _install_scripted_solve(monkeypatch, signals):
     return that iteration's scripted dicts.  ``W`` and the solve verification
     are stubbed constant/success; the slack penalty is an unused zero.
     """
-    state = {"i": -1}
+    state = {"i": -1, "earlier": [("node", "west", "energy_margin_adder", 7.0, "scenA_adeq_calib")],
+             "restored": []}
 
     def fake_invest_weight_W(url, scenario):
         return 1000.0
@@ -83,6 +84,9 @@ def _install_scripted_solve(monkeypatch, signals):
 
     monkeypatch.setattr(loop_mod, "invest_weight_W", fake_invest_weight_W)
     monkeypatch.setattr(loop_mod, "write_calib_alt", fake_write_calib_alt)
+    monkeypatch.setattr(loop_mod, "calib_alt_node_values", lambda url, scenario: list(state["earlier"]))
+    monkeypatch.setattr(loop_mod, "restore_calib_alt",
+                        lambda url, scenario, values: state["restored"].append(list(values)))
     monkeypatch.setattr(loop_mod, "run_solve", fake_run_solve)
     monkeypatch.setattr(loop_mod, "assess_solve", fake_assess_solve)
     monkeypatch.setattr(loop_mod, "read_residual_unserved", fake_read_residual)
@@ -292,3 +296,25 @@ def test_only_the_first_write_of_a_calibration_clears_the_alternative(tmp_path, 
     monkeypatch.setattr(loop_mod, "write_calib_alt", recording_write_calib_alt)
     run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
     assert clears == [True, False, False]
+
+
+def test_a_failed_calibration_puts_the_earlier_calibration_back(tmp_path, monkeypatch):
+    """The baseline write clears the alternative, but a calibration that fails (here its second solve is not
+    trusted) puts the earlier calibration's node values back; one that finishes does not."""
+    signals = [
+        {"residual": {"west": 100.0}, "curtailment": {"west": 0.0}},
+        {"residual": {"west": 0.0}, "curtailment": {"west": 0.0}},
+    ]
+    state = _install_scripted_solve(monkeypatch, signals)
+
+    def fail_second(assess_dir, *, exit_code, started_at):
+        return SimpleNamespace(succeeded=state["i"] == 0, reason="not trusted")
+
+    monkeypatch.setattr(loop_mod, "assess_solve", fail_second)
+    with pytest.raises(loop_mod.CalibError):
+        run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
+    assert state["restored"] == [[("node", "west", "energy_margin_adder", 7.0, "scenA_adeq_calib")]]
+
+    state = _install_scripted_solve(monkeypatch, signals)
+    run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
+    assert state["restored"] == []

@@ -24,6 +24,8 @@ from db_utils import json_to_db  # noqa: E402
 
 from flextool.calibrate._db_alt import (  # noqa: E402
     calib_alt_name,
+    calib_alt_node_values,
+    restore_calib_alt,
     write_calib_alt,
 )
 
@@ -328,3 +330,20 @@ def test_clear_keeps_values_of_other_classes(db_url: str):
 
     write_calib_alt(db_url, SCENARIO, {}, clear=True)
     assert _alt_values(db_url, alt) == {("unit", "coal_plant", "fixed_cost"): 7.0}
+
+
+def test_restore_puts_back_the_earlier_calibration(db_url: str):
+    """A failed re-calibration: the earlier calibration's node values (a scalar adder and a timed map) are read
+    before the clear and come back in one commit, the failed run's values go."""
+    alt = calib_alt_name(SCENARIO)
+    cells = {("y2020", "t0001"): 3.0, ("y2020", "t0002"): 4.0}
+    write_calib_alt(db_url, SCENARIO, {NODE: cells, "east": 1234.0})
+    earlier = calib_alt_node_values(db_url, SCENARIO)
+    before = _alt_values(db_url, alt)
+
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    write_calib_alt(db_url, SCENARIO, {"north": 5.0})
+    restore_calib_alt(db_url, SCENARIO, earlier)
+    assert _alt_values(db_url, alt) == before
+    assert _materialized_map(db_url, SCENARIO, NODE) == pytest.approx(cells)
+    assert _materialized(db_url, SCENARIO, "north", "energy_margin_adder") is None

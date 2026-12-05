@@ -13,7 +13,10 @@ defaults to ``on_conflict='merge'`` (an UPDATE in place), so re-writing a
 changed adder updates the single existing row rather than creating a
 duplicate.  The first write of a calibration clears the alternative's node
 values (``clear=True``), so a re-calibration of the scenario replaces the
-earlier one instead of inheriting its adders on the nodes it does not bump.  Re-writing an *identical* state leaves nothing to commit, which
+earlier one instead of inheriting its adders on the nodes it does not bump.
+A calibration that fails puts the earlier node values back
+(:func:`calib_alt_node_values` / :func:`restore_calib_alt`), so the database
+holds the latest calibration that finished.  Re-writing an *identical* state leaves nothing to commit, which
 :meth:`DatabaseMapping.commit_session` signals by raising
 :class:`NothingToCommit` — caught and treated as success.
 
@@ -132,7 +135,9 @@ def write_calib_alt(
         same commit as the write: the first write of a calibration (its
         baseline) passes it, so an earlier calibration of the scenario leaves
         no adders behind and the database holds the latest calibration only.
-        Values of other classes in the alternative stay.
+        Values of other classes in the alternative stay.  The calibration
+        loop puts the earlier values back when it fails
+        (:func:`restore_calib_alt`).
     """
     alt = calib_alt_name(scenario)
 
@@ -180,4 +185,38 @@ def write_calib_alt(
                 pass
 
 
-__all__ = ["calib_alt_name", "write_calib_alt"]
+def calib_alt_node_values(url: str, scenario: str) -> list[tuple]:
+    """The ``node`` parameter values of *scenario*'s calibration alternative, as
+    ``import_data`` rows ``(class, node, parameter, value, alternative)``: what a
+    new calibration replaces, kept so a failed one can put it back
+    (:func:`restore_calib_alt`).  Empty without the alternative."""
+    from spinedb_api import from_database
+
+    alt = calib_alt_name(scenario)
+    with open_database_mapping(_normalise_url(url)) as db:
+        return [
+            ("node", v["entity_byname"][0], v["parameter_definition_name"],
+             from_database(v["value"], v["type"]), alt)
+            for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")
+        ]
+
+
+def restore_calib_alt(url: str, scenario: str, values: list[tuple]) -> None:
+    """Put back the node values *values* (:func:`calib_alt_node_values`) of
+    *scenario*'s calibration alternative, in one commit: the node values a failed
+    calibration wrote go, the earlier calibration's come back."""
+    alt = calib_alt_name(scenario)
+    with open_database_mapping(_normalise_url(url)) as db:
+        written = [v["id"] for v in db.get_parameter_value_items(alternative_name=alt, entity_class_name="node")]
+        if written:
+            db.remove_items("parameter_value", *written)
+        if values:
+            _count, errors = import_data(db, alternatives=[alt], parameter_values=values)
+            assert not errors, errors
+        try:
+            db.commit_session("adeq_calib restore after a failed calibration")
+        except NothingToCommit:
+            pass
+
+
+__all__ = ["calib_alt_name", "calib_alt_node_values", "restore_calib_alt", "write_calib_alt"]
