@@ -113,7 +113,12 @@ dispatch solve after it to get the dispatch.
 Connections between regions (or between a region and the master) are
 replaced by trade flows in the decomposition, so they cannot have a
 `startup_method`, the *exclusive_mip* transfer method or reserve: the run stops with
-an error naming them. Integer online variables or *exclusive_mip* connections inside a
+an error naming them. Nor can such a connection (or a unit with one input and one
+output cut like one) have a CO2 term of its own: a flow drawn from a node of a group
+with a CO2 price or cap, or delivered into one, is an error naming the connection or
+unit and the CO2 group. The exception is a connection with both nodes in the same CO2
+group: what it draws at one end it delivers at the other, so the two terms cancel and
+the decomposition leaves out only the CO2 of the connection's losses. Integer online variables or *exclusive_mip* connections inside a
 region make the region subproblem a mixed-integer problem; the cuts are then
 not exact (a warning is printed), so prefer `startup_method` *linear* in
 decomposed solves.

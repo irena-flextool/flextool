@@ -808,8 +808,43 @@ class TestMasterNetworkDataValidation:
                 "p": ["pipe_AB"], "source": ["lh2_A"], "sink": ["lh2_B"],
                 "c": ["co2"], "g": ["daily_group"]}),
         )
-        with pytest.raises(FlexToolConfigError, match=r"pipe_AB.*daily_group"):
+        with pytest.raises(FlexToolConfigError, match=r"connection pipe_AB.*daily_group"):
             split(data2, regions=REGIONS)
+
+    @pytest.mark.parametrize("emission, removal", [
+        ("flow_from_co2_priced", "flow_to_co2_priced"),
+        ("flow_from_co2_capped", "flow_to_co2_capped"),
+        ("flow_from_co2_capped_total", "flow_to_co2_capped_total"),
+    ])
+    def test_co2_emission_and_credit_of_one_cut_connection_are_accepted(
+        self, lh2_data, emission, removal
+    ) -> None:
+        """A connection between regions whose two nodes are both in the CO2
+        group (pipe_AB lh2_A→lh2_B) has an emission row at its source and a
+        removal credit at its sink of the same term, group and commodity:
+        they cancel up to the CO2 of the losses, so the split accepts it.  A
+        credit of another term does not pair (refused)."""
+        arc = {"p": ["pipe_AB"], "source": ["lh2_A"], "sink": ["lh2_B"], "c": ["co2"], "g": ["daily_group"]}
+        data2 = _copy_with(lh2_data, **{emission: pl.DataFrame(arc), removal: pl.DataFrame(arc)})
+        assert len(split(data2, regions=REGIONS)) == len(REGIONS)
+        other = "flow_to_co2_capped" if removal == "flow_to_co2_priced" else "flow_to_co2_priced"
+        mismatched = _copy_with(lh2_data, **{emission: pl.DataFrame(arc), other: pl.DataFrame(arc)})
+        with pytest.raises(FlexToolConfigError, match=r"connection pipe_AB"):
+            split(mismatched, regions=REGIONS)
+
+    def test_co2_flow_of_a_cut_unit_names_the_unit(self, lh2_data) -> None:
+        """With lh2_B in the master, liquefier_B (h2_B in region_B, lh2_B in
+        the master) is held whole by the master, and its input arc from
+        h2_B couples the region and the master: a CO2-priced emission on it
+        is refused, and the message calls it a unit."""
+        pss = lh2_data.process_source_sink.select(pl.col("p", "source", "sink").cast(pl.Utf8))
+        [(p, source, sink)] = [r for r in pss.iter_rows() if r[0] == "liquefier_B" and r[1] == "h2_B"]
+        data2 = _copy_with(lh2_data, flow_from_co2_priced=pl.DataFrame({
+            "p": [p], "source": [source], "sink": [sink], "c": ["co2"], "g": ["daily_group"]}))
+        master = frozenset({"lh2_B"})
+        with pytest.raises(FlexToolConfigError, match=r"unit liquefier_B h2_B→.*daily_group"):
+            split(data2, regions=REGIONS, region_membership=_membership_without(data2, master),
+                  master_hosted_nodes=master)
 
     def test_co2_capped_group_straddle_raises(self, lh2_data) -> None:
         """A capped group mixing a master-local flow and a region-side

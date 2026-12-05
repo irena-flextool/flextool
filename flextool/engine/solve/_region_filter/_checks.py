@@ -308,40 +308,53 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
             "constraint.")
 
 
-#: The CO2 frames keyed by an arc ``(p, source, sink)`` and a CO2 group ``g``, with what each row of the group is.
-_CO2_ARC_FIELDS: tuple[tuple[str, str], ...] = (
-    ("flow_from_co2_priced", "CO2-priced emission"), ("flow_from_co2_priced_noEff", "CO2-priced emission"),
-    ("flow_to_co2_priced", "CO2-priced removal credit"),
-    ("flow_from_co2_capped", "CO2-capped emission"), ("flow_from_co2_capped_noEff", "CO2-capped emission"),
-    ("flow_from_co2_capped_total", "CO2-capped emission"),
-    ("flow_from_co2_capped_total_noEff", "CO2-capped emission"),
-    ("flow_to_co2_capped", "CO2-capped removal credit"), ("flow_to_co2_capped_total", "CO2-capped removal credit"),
+#: The CO2 frames keyed by an arc ``(p, source, sink)`` and a CO2 group ``g``: ``(field, CO2 term, emission?)``.  An
+#: emission and a removal credit of the same term pair up on one arc (a fuel connection inside a CO2 group).
+_CO2_ARC_FIELDS: tuple[tuple[str, str, bool], ...] = (
+    ("flow_from_co2_priced", "CO2-priced", True), ("flow_from_co2_priced_noEff", "CO2-priced", True),
+    ("flow_to_co2_priced", "CO2-priced", False),
+    ("flow_from_co2_capped", "CO2-capped (period)", True), ("flow_from_co2_capped_noEff", "CO2-capped (period)", True),
+    ("flow_to_co2_capped", "CO2-capped (period)", False),
+    ("flow_from_co2_capped_total", "CO2-capped (total)", True),
+    ("flow_from_co2_capped_total_noEff", "CO2-capped (total)", True),
+    ("flow_to_co2_capped_total", "CO2-capped (total)", False),
 )
 
 
 def _validate_co2_on_severed_arcs(data: FlexData, severed: pl.DataFrame | None, where: str) -> None:
-    """Raise when a CO2 row (priced or capped, emission or removal credit) is on an arc the split severs: an arc
-    between two regions or between a region and the Benders master (*severed*, ``(p, source, sink)`` rows; *where*
-    names the kind for the message).  Each region holds only a half-flow of such an arc, and neither the regions
-    nor the master keep a CO2 row for it, so its CO2 cost, emission or credit would be lost."""
+    """Raise when a CO2 term (priced or capped, emission or removal credit) on an arc the split severs (an arc between
+    two regions or between a region and the Benders master: *severed*, ``(p, source, sink)`` rows; *where* names the
+    kind for the message) would be lost.  Each region holds only a half-flow of such an arc, and neither the regions
+    nor the master keep a CO2 row for it.
+
+    An arc with both an emission and a removal credit of the same term, group and commodity (a connection whose two
+    nodes are in the CO2 group: what it draws from one node it delivers to the other) is accepted: the two cancel
+    in the whole model up to the CO2 of the connection's losses, which is the part the decomposition leaves out.
+    Every other CO2 row on a severed arc is refused, naming the unit or connection and the CO2 group."""
     if severed is None or severed.height == 0:
         return
     arcs = {(str(p), str(s), str(k)) for p, s, k in severed.select("p", "source", "sink").iter_rows()}
-    hits: set[tuple[str, str, str, str, str]] = set()
-    for fld, what in _CO2_ARC_FIELDS:
+    sides: dict[tuple[str, str, str, str, str, str], set[bool]] = {}
+    for fld, term, emission in _CO2_ARC_FIELDS:
         frame = getattr(data, fld, None)
         if frame is None or frame.height == 0:
             continue
-        for p, s, k, g in frame.select(pl.col("p", "source", "sink", "g").cast(pl.Utf8)).iter_rows():
+        for p, s, k, c, g in frame.select(pl.col("p", "source", "sink", "c", "g").cast(pl.Utf8)).iter_rows():
             if (p, s, k) in arcs:
-                hits.add((p, s, k, g, what))
+                sides.setdefault((p, s, k, g, c, term), set()).add(emission)
+    hits = sorted({(p, s, k, g, f"{term} {'emission' if kinds == {True} else 'removal credit'}")
+                   for (p, s, k, g, _c, term), kinds in sides.items() if len(kinds) == 1})
     if hits:
+        from flextool.engine.solve._region_filter._arcs import _unit_names
+
+        units = _unit_names(data)
         raise FlexToolConfigError(
-            f"Benders decomposition: CO2 flow(s) on a connection {where}: "
-            + "; ".join(f"{p} {s}→{k} ({what} of CO2 group {g!r})" for p, s, k, g, what in sorted(hits))
-            + ".  Each region holds only half of such a flow, so its CO2 cost, cap term or removal credit would "
-            "be lost.  Keep CO2-priced and CO2-capped flows off the connections between regions (put both of "
-            "their nodes in one region), or solve the model without Benders decomposition.")
+            f"Benders decomposition: CO2 term(s) on a flow the split cuts ({where}): "
+            + "; ".join(f"{'unit' if p in units else 'connection'} {p} {s}→{k} ({what} of CO2 group {g!r})"
+                        for p, s, k, g, what in hits)
+            + ".  Each side holds only half of such a flow, so its CO2 cost, cap term or removal credit would be "
+            "lost.  Put both nodes of the unit or connection in one region, put both in the CO2 group (its emission "
+            "and credit then cancel), or solve the model without Benders decomposition.")
 
 
 #: The flowGroup flow limits (``_cumulative_invest``: maxCumulative_flow_*, maxInstant_flow, ...): Params ``(g, ...)``.

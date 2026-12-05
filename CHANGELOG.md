@@ -39,9 +39,11 @@
   CO2-priced or CO2-capped group) was left out of the master's side of a CO2 cap with master-hosted nodes, so a
   removal flow in the master was dropped from a regional cap and a regional one from a master cap. A removal flow
   now counts towards the side of its cap like an emission (a cap split between the master and a region stays an
-  error). A CO2 emission or removal credit on a connection between regions, or between a region and the master,
-  was lost because each region holds only half of that flow; it now stops the run with an error naming the
-  connection and the CO2 group (before, only a CO2-priced emission on a region–master connection did).
+  error). A CO2 emission or removal credit on a connection (or a unit cut like one) between regions, or between a
+  region and the master, was lost because each region holds only half of that flow; it now stops the run with an
+  error naming the connection or unit and the CO2 group (before, only a CO2-priced emission on a region–master
+  connection did). A connection with both nodes in the same CO2 group is still allowed: its emission and credit
+  cancel, and only the CO2 of its losses is left out, as before.
 - **A run whose only solve is a Benders solve writes its investment results without a final solve.** When the final
   solve of the Benders solve is off (`--benders-final-solve off`, warning W-0570) or fails (W-0572), the run wrote
   no result tables. It now writes the investment and retirement decisions, the capacity tables, the investment and
