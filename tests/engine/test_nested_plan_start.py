@@ -17,6 +17,10 @@ fix_quantity pinned the year end at the plan's 120: the dispatch year was open (
 it.  Now a storage the upper solve fixes by quantity or usage starts from the upper's level where the upper's plan
 restarts (the period start for bind_within_period, the upper's first step for bind_within_solve in a rolling
 solve), also when it carries a level; a note (W-0651) names the jump.
+
+Per commit, one case of each behaviour: the restart at a period start (siblings) and its W-0651 text, the carry
+within a period, bind_within_solve, fix_usage, no restart (bind_forward_only) and the W-0652 notice.  The other
+layouts and limits are ``release_only`` (run at each minor release).
 """
 from __future__ import annotations
 
@@ -194,7 +198,7 @@ def test_capacity_only_in_the_later_period(tmp_path_factory, coded_log):
     assert f"{STATE}: carried 0 MWh, plan of solve 'sto_p2' 120 MWh" in log
 
 
-@pytest.mark.parametrize("layout", ["siblings", "rp_top"])
+@pytest.mark.parametrize("layout", ["siblings", pytest.param("rp_top", marks=pytest.mark.release_only)])
 def test_later_period_starts_from_its_own_plan(tmp_path_factory, coded_log, layout):
     """Issue test 2: S in both periods, p1 ends empty (its plan), p2's plan starts full.  Also below a
     representative-period investment solve that hands the storage solves no plan (the UAE chain).  p1 is unchanged:
@@ -206,7 +210,8 @@ def test_later_period_starts_from_its_own_plan(tmp_path_factory, coded_log, layo
     assert sum(_realised_gas(r) for r in p1) == pytest.approx(0.0, abs=TOL)
 
 
-@pytest.mark.parametrize("sbm", ["bind_within_period", "bind_within_solve_blended_weights"])
+@pytest.mark.parametrize("sbm", [pytest.param("bind_within_period", marks=pytest.mark.release_only),
+                                 "bind_within_solve_blended_weights"])
 def test_restart_for_the_binding_methods(tmp_path_factory, sbm):
     """Issue test 4: plain bind_within_period, and bind_within_solve_blended_weights (a rolling solve without
     representative periods uses it as bind_within_solve: it restarts at the storage solve's first step) behave as
@@ -222,6 +227,7 @@ def test_restart_under_fix_usage(tmp_path_factory):
     assert sum(_realised_gas(r) for r in rolls) == pytest.approx(0.0, abs=TOL)
 
 
+@pytest.mark.release_only  # the restart at a period start is checked per commit by the sibling layout
 @pytest.mark.parametrize("layout", ["one_upper_two_lower", "one_upper_one_lower"])
 def test_restart_at_a_period_start_of_the_same_upper_solve(tmp_path_factory, layout):
     """One storage solve over p1 and p2 that closes S on each period: its plan restarts at p2's first step (120).
@@ -240,8 +246,10 @@ def test_rolls_inside_a_period_keep_the_carry(tmp_path_factory, coded_log):
 
 
 @pytest.mark.parametrize("case", [
-    {"sbm": "bind_forward_only"}, {"sbm": "bind_forward_only", "layout": "one_upper_two_lower"},
-    {"method": "fix_price"}, {"method": "fix_nothing"}, {"layout": "one_upper_two_lower", "handed": ["p1"]}])
+    {"sbm": "bind_forward_only"},
+    *(pytest.param(case, marks=pytest.mark.release_only) for case in (
+        {"sbm": "bind_forward_only", "layout": "one_upper_two_lower"}, {"method": "fix_price"},
+        {"method": "fix_nothing"}, {"layout": "one_upper_two_lower", "handed": ["p1"]}))])
 def test_unchanged_without_a_restart(tmp_path_factory, coded_log, case):
     """Issue test 5 and the rule's limits: a forward chain keeps the carry (sto_p2, or the one storage solve over
     both periods, continued from it), fix_price (a price, no level) and fix_nothing take nothing from the plan, and
