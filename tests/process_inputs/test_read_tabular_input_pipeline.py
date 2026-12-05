@@ -39,17 +39,17 @@ def _run(monkeypatch, *argv: str) -> None:
     cmd_read_tabular_input.main()
 
 
-def _current_db(path: Path, node: str) -> str:
-    """A database at the current data version holding node *node* in alternative ``Base``."""
+def _current_db(path: Path, node: str, alternative: str = "Base", inflow: float = -1.0) -> str:
+    """A database at the current data version holding node *node* with *inflow* in *alternative*."""
     initialize_database(str(MASTER_TEMPLATE), str(path))
     url = f"sqlite:///{path.as_posix()}"
     with open_database_mapping(url) as db:
-        if not db.get_alternative_items(name="Base"):
-            db.add_alternative(name="Base")
+        if not db.get_alternative_items(name=alternative):
+            db.add_alternative(name=alternative)
         db.add_entity(entity_class_name="node", entity_byname=(node,))
-        value, type_ = to_database(-1.0)
+        value, type_ = to_database(inflow)
         db.add_parameter_value(entity_class_name="node", entity_byname=(node,), parameter_definition_name="inflow",
-                               alternative_name="Base", value=value, type=type_)
+                               alternative_name=alternative, value=value, type=type_)
         db.commit_session("a node")
     return url
 
@@ -96,39 +96,74 @@ def test_a_specification_workbook_replaces_the_database_at_the_current_version(
             ("node", ("n",))} <= entities
     assert values[("storage", ("bat",), "storage_state_start", "Base")] == 0.5
     assert values[("node", ("n",), "inflow", "Base")] == -10
-    assert not (tmp_path / "input_data.import.sqlite").exists()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["input_data.sqlite", "spec.xlsx"]   # no work file, no .bak
 
 
-def test_a_self_describing_workbook_gives_what_its_reader_gives(tmp_path, monkeypatch) -> None:
+def test_a_self_describing_workbook_gives_what_the_window_gives(tmp_path, monkeypatch) -> None:
+    """A workbook exported from a current database (alternative ``init``, node ``n``, ``inflow`` -10): the step's
+    database holds ``n`` with -10 in ``init`` and not the target's ``old``, and equals what the window's conversion
+    makes of the same workbook (its plan, template, importer command and final migration)."""
+    import subprocess
+
+    from flextool._child_python import child_env, python_module_argv
     from flextool.export_to_tabular.export_to_excel import export_to_excel
-    from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
-    from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
+    from flextool.process_inputs.workbook_import import plan_workbook_import, prepare_import_database
+    from flextool.update_flextool.db_migration import migrate_database
 
-    source = _current_db(tmp_path / "source.sqlite", "n")
+    source = _current_db(tmp_path / "source.sqlite", "n", alternative="init", inflow=-10.0)
     xlsx = tmp_path / "self_describing.xlsx"
     export_to_excel(source, str(xlsx), include_advanced=True)
     target = tmp_path / "input_data.sqlite"
     _current_db(target, "old")
     _run(monkeypatch, f"sqlite:///{target.as_posix()}", "--tabular-file-path", str(xlsx))
+    stepped = _contents(f"sqlite:///{target.as_posix()}")
+    assert ("node", ("old",)) not in stepped[1]
+    assert stepped[2][("node", ("n",), "inflow", "init")] == -10
 
-    direct = tmp_path / "direct.sqlite"
-    initialize_database(str(MASTER_TEMPLATE), str(direct))
-    write_sheet_data_to_db(read_self_describing_excel(str(xlsx)), f"sqlite:///{direct.as_posix()}",
-                           purge_first=True, keep_entities=True)
-    assert _contents(f"sqlite:///{target.as_posix()}") == _contents(f"sqlite:///{direct.as_posix()}")
-    assert ("node", ("old",)) not in _contents(f"sqlite:///{target.as_posix()}")[1]
+    window = tmp_path / "window.sqlite"           # main_window._convert_xlsx_to_sqlite's sequence
+    plan = plan_workbook_import(xlsx)
+    prepare_import_database(plan, window)
+    url = f"sqlite:///{window.as_posix()}"
+    subprocess.run(python_module_argv(plan.module, *plan.import_args(xlsx, url)), env=child_env(), check=True)
+    if plan.migrate_after:
+        migrate_database(str(window), keep_copy=False)
+    assert stepped == _contents(url)
+
+
+def test_a_frozen_database_is_not_replaced(tmp_path, monkeypatch) -> None:
+    """A frozen input database stops the step, as it stops a migration: the database keeps its data and marker."""
+    from flextool.update_flextool.frozen import freeze, read_frozen
+
+    xlsx = _specification_workbook(tmp_path / "spec.xlsx")
+    target = tmp_path / "input_data.sqlite"
+    url = _current_db(target, "old")
+    freeze(target, "reference 1.0")
+    before = _contents(url)
+    with pytest.raises(SystemExit, match="is frozen"):
+        _run(monkeypatch, url, "--tabular-file-path", str(xlsx))
+    assert _contents(url) == before and read_frozen(target) is not None
+
+
+def test_an_import_keeps_no_pre_migration_copy(tmp_path) -> None:
+    """The database an import builds is its own: migrating it across data version 85 (here the empty v25 base up to
+    a version-85 workbook's) leaves no ``.v25.bak`` copy beside it."""
+    from flextool.process_inputs import ExcelFormat, ExcelFormatInfo
+    from flextool.process_inputs.workbook_import import plan_workbook_import, prepare_import_database
+
+    plan = plan_workbook_import("w.xlsx", ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, 85))
+    prepare_import_database(plan, tmp_path / "work.sqlite")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["work.sqlite"]
 
 
 def test_the_plan_of_each_workbook_format() -> None:
     """The window and the command line share one plan (the module docstring of ``workbook_import``): a current
     self-describing workbook imports into the current schema; an older one into the v25 base migrated up to its
     version, then to the current one; a 3.x workbook into the v25 base, then migrated; a 2.x ``.xlsm`` into its frozen
-    template (its importer migrates); anything else is refused."""
+    template (its importer initialises and migrates); anything else is refused."""
     from flextool.process_inputs import ExcelFormat, ExcelFormatInfo
     from flextool.process_inputs.workbook_import import (
         CURRENT_TEMPLATE, V25_TEMPLATE, UnknownWorkbook, plan_workbook_import,
     )
-    from flextool.process_inputs.write_old_flextool_to_db import OLD_FLEXTOOL_IMPORT_SCHEMA
 
     def plan(fmt, version=None):
         p = plan_workbook_import("w.xlsx", ExcelFormatInfo(fmt, version))
@@ -140,7 +175,8 @@ def test_the_plan_of_each_workbook_format() -> None:
     assert plan(ExcelFormat.SELF_DESCRIBING, 80) == (V25_TEMPLATE, 80, sd, True)
     assert plan(ExcelFormat.SELF_DESCRIBING, 25) == (V25_TEMPLATE, None, sd, True)
     assert plan(ExcelFormat.SPECIFICATION, 25) == (V25_TEMPLATE, None, "cmd_read_tabular_input", True)
-    assert plan(ExcelFormat.OLD_V2) == (OLD_FLEXTOOL_IMPORT_SCHEMA, None, "cmd_read_old_flextool", False)
+    # the 2.x importer initialises its own target (so it knows the file is its own: no pre-migration copy)
+    assert plan(ExcelFormat.OLD_V2) == (None, None, "cmd_read_old_flextool", False)
     with pytest.raises(UnknownWorkbook):
         plan(ExcelFormat.UNKNOWN)
 

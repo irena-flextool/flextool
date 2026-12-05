@@ -11,7 +11,8 @@
   current version lost what the 3.x names no longer hold (since 4.8.0 every storage parameter), and an older database
   was refused.  It now reads a FlexTool workbook of any format and version, builds the database from the matching
   template, migrates it to the current data version and then replaces the input database's data with it; after a
-  failed step the database is unchanged.  `flextool-execute-workflow --tabular-file-path` does the same.
+  failed step the database is unchanged, and a frozen database is refused.  `flextool-execute-workflow
+  --tabular-file-path` does the same.
 
 ### Fixes
 

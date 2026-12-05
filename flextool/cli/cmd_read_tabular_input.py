@@ -48,19 +48,19 @@ def main():
             input_path, input_type = args.tabular_file_path, 'excel'
         else:
             input_path, input_type = args.csv_directory_path, 'csv'
-        write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type,
-                                   migration_follows=True)
+        write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type)
         return
 
     from flextool.process_inputs.workbook_import import import_workbook
 
     target = _target_path(args.target_db_url)
     if target is None:
+        # FlexTool reads its input from sqlite files only (a database server is not supported).
         sys.exit(f"The input database must be a local sqlite file: {args.target_db_url}")
     source = args.tabular_file_path or args.csv_directory_path
     try:
         import_workbook(source, target, csv=args.csv_directory_path is not None)
-    except (RuntimeError, FileNotFoundError) as exc:
+    except (RuntimeError, FileNotFoundError) as exc:     # a failed step, a frozen or busy target
         sys.exit(str(exc))
     print(f"{target.name} now holds the data of {Path(source).name} at the current FlexTool data version.")
 

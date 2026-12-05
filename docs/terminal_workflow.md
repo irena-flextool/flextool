@@ -402,7 +402,7 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
 CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
 data version and only then puts it in place of the target (a missing target is created; after a failed step the
-target is unchanged).  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+target is unchanged; a frozen target is refused).  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
 --tabular-file-path` run it.
 
 ```bash

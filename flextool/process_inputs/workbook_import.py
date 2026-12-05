@@ -11,7 +11,10 @@ pipeline for the command line and Spine Toolbox (``flextool-read-tabular-input``
 - An older self-describing workbook imports into the v25 base migrated up to the workbook's version, then
   migrates to the current one.
 - A FlexTool 3.x specification workbook (and a folder of its CSV files) imports into the v25 base, then migrates.
-- A FlexTool 2.x ``.xlsm`` imports into its frozen import template; its importer migrates the result itself.
+- A FlexTool 2.x ``.xlsm``: its importer initialises the database from its own frozen import template and
+  migrates the result itself (no template here, so the importer knows the file is its own).
+
+An import builds a database of its own, so its migrations keep no pre-migration copy (``keep_copy=False``).
 """
 from __future__ import annotations
 
@@ -31,13 +34,17 @@ class UnknownWorkbook(ValueError):
     """The file is none of the workbook formats FlexTool reads."""
 
 
+class FrozenTarget(RuntimeError):
+    """The database a workbook would replace is frozen."""
+
+
 @dataclass(frozen=True)
 class WorkbookImportPlan:
     """What :func:`plan_workbook_import` decided for one workbook."""
 
     info: ExcelFormatInfo
-    #: The schema JSON (a package data path) the database is initialised from.
-    template: str
+    #: The schema JSON (a package data path) the database is initialised from; ``None``: the importer does it.
+    template: str | None
     #: Migrate the empty schema up to this version before the import (``None``: no pre-migration).
     pre_migrate_to: int | None
     #: The module (``python -m``) that imports the workbook.
@@ -78,42 +85,53 @@ def plan_workbook_import(path: Path | str, info: ExcelFormatInfo | None = None) 
     if info.format == ExcelFormat.SPECIFICATION:
         return specification_plan()
     if info.format == ExcelFormat.OLD_V2:
-        # The FlexTool 2.x importer writes the parameters of a frozen schema version, which the v25 base lacks;
-        # it migrates the result to the current version after writing.
-        from flextool.process_inputs.write_old_flextool_to_db import OLD_FLEXTOOL_IMPORT_SCHEMA
-
-        return WorkbookImportPlan(info, OLD_FLEXTOOL_IMPORT_SCHEMA, None, _OLD_V2, False)
+        # The FlexTool 2.x importer writes the parameters of a frozen schema version, which the v25 base lacks:
+        # it initialises a missing target from that schema and migrates the result to the current version.
+        return WorkbookImportPlan(info, None, None, _OLD_V2, False)
     raise UnknownWorkbook(
         f"FlexTool cannot tell which kind of FlexTool Excel '{Path(path).name}' is. It reads its own Excel files, "
         "FlexTool 3.x specification Excels and FlexTool 2.x .xlsm files.")
 
 
 def prepare_import_database(plan: WorkbookImportPlan, db_path: Path | str) -> None:
-    """Initialise *db_path* from the plan's template and migrate it up to the workbook's version."""
+    """Initialise *db_path* from the plan's template and migrate it up to the workbook's version (nothing for a plan
+    whose importer initialises its own target)."""
     from flextool._resources import package_data_path
     from flextool.update_flextool.db_migration import migrate_database
     from flextool.update_flextool.initialize_database import initialize_database
 
+    if plan.template is None:
+        return
     template = package_data_path(plan.template)
     if not template.exists():
         raise FileNotFoundError(f"FlexTool's template file {template} is missing: update or reinstall FlexTool.")
     initialize_database(str(template), str(db_path))
     if plan.pre_migrate_to is not None:
-        migrate_database(str(db_path), up_to=plan.pre_migrate_to)
+        migrate_database(str(db_path), up_to=plan.pre_migrate_to, keep_copy=False)
 
 
 def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False) -> None:
     """Replace the database *target* (created when missing) by the workbook *source* (or with *csv* a folder of
     FlexTool 3.x CSV files) at the current data version, as the window's conversion makes it: the plan's template,
     the pre-migration, the import, the migration.  The database is built next to *target* and moved over it only
-    when every step succeeded; *target* is untouched otherwise.  A workbook of no format FlexTool recognises is
-    read as a FlexTool 3.x specification workbook (what this command always read; such a workbook may lack its
-    ``version`` sheet).  Raises ``RuntimeError`` naming the step that failed."""
+    when every step succeeded; *target* is untouched otherwise.  A frozen *target* is refused before anything is
+    built.  The database's metadata is the new one's (its behaviour-change markers describe the data it now holds).
+    A workbook of no format FlexTool recognises is read as a FlexTool 3.x specification workbook (what this command
+    always read; such a workbook may lack its ``version`` sheet).  Raises ``RuntimeError`` naming the step that
+    failed (a :class:`FrozenTarget` for a frozen target)."""
     from flextool._child_python import child_env, python_module_argv
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.frozen import read_frozen
 
     target = Path(target)
+    if target.is_file():
+        frozen = read_frozen(target)
+        if frozen is not None:
+            raise FrozenTarget(
+                f"{target.name} is frozen ({frozen.describe()}): FlexTool does not replace the data of a frozen "
+                "database. Read the workbook into another database file, or unfreeze this one first: "
+                f"flextool-freeze \"{target}\" --unfreeze")
     if csv:
         plan = specification_plan()
     else:
@@ -135,6 +153,10 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
                                f"{target.name} was not changed.")
         if plan.migrate_after:
             migrate_database(str(work), keep_copy=False)
-        os.replace(work, target)
+        try:
+            os.replace(work, target)
+        except OSError as exc:      # Windows: another program (a database editor, say) has the file open
+            raise RuntimeError(f"{target.name} could not be replaced ({exc.strerror or exc}): close the programs "
+                               "that use it and run the step again; it was not changed.") from exc
     finally:
         work.unlink(missing_ok=True)

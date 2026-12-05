@@ -189,8 +189,7 @@ def _older_layout_workbook(path: Path, extra_node_column: str | None = None) -> 
 def _import(xlsx: Path, db: Path) -> TabularReader:
     initialize_database(str(_V25_TEMPLATE), str(db))
     reader = TabularReader(str(_SPEC))
-    write_to_flextool_input_db(str(xlsx), reader, f"sqlite:///{db}", "excel",
-                               migration_follows=True)
+    write_to_flextool_input_db(str(xlsx), reader, f"sqlite:///{db}", "excel")
     return reader
 
 
