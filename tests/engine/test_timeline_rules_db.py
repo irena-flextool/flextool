@@ -375,7 +375,11 @@ def _roll_case(data: dict) -> dict:
 
 def test_rolling_solve_without_period_timeset_builds_the_same_lp_in_three_rolls(tmp_path_factory) -> None:
     """As the 72-roll test below, on 3 rolls (``three_rolls``): the rolls of the case without ``period_timeset``
-    build the LP of the re-rolled plain ``fullYear_roll``."""
+    build the LP of the re-rolled plain ``fullYear_roll``.  This checks ``TimelineConfig``'s Rule 5b: a roll is a
+    synthetic solve, for which ``_apply_db_overrides`` skips ``apply_derived_a``, so the DB-side default
+    (``solve_period_timesets``) does not reach the rolls' fields; ``test_db_side_mapping_equals_create_assumptive_parts``,
+    ``test_db_producers_match_the_authored_twin`` and ``test_flexdata_fields_match_the_twin_without_any_seed``
+    check it."""
     def case_data(data):
         data = _roll_case(data)
         assert not [v for v in data["parameter_values"] if v[0] == "solve" and v[2] == "period_timeset"

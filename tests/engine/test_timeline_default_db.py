@@ -428,8 +428,10 @@ def three_rolls(data: dict, *, name: str, base: str) -> dict:
 
 def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_path_factory):
     """As the 72-roll test below, on 3 rolls: ``fullYear_roll`` re-rolled with no ``timeset_duration`` anywhere
-    builds, roll by roll, the LP of the re-rolled plain ``fullYear_roll``.  Every roll after the first re-runs
-    the DB-side readers on its own window."""
+    builds, roll by roll, the LP of the re-rolled plain ``fullYear_roll``.  This checks ``TimelineConfig``'s Rule 2
+    (``create_assumptive_parts``): a roll is a synthetic solve, for which ``_apply_db_overrides`` skips
+    ``apply_derived_a``, so the DB-side readers and their Rule 2 default (``timeset_duration_lf``) do not run here.
+    The tests (a) and (c) above check that default."""
     lps = _lp_snapshot()
 
     def case_data(data):
@@ -457,9 +459,8 @@ def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_pa
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_whole_timeline_default_builds_the_same_lp(tmp_path_factory):
     """``fullYear_roll`` (72 rolls) with no ``timeset_duration`` anywhere must build the identical
-    LP, roll by roll, to plain ``fullYear_roll``.  Guards the per-roll re-evaluation: the DB-side
-    readers re-run every roll (critique.md item 6), and this is the only test that exercises the
-    default across every one of them, not just the first."""
+    LP, roll by roll, to plain ``fullYear_roll``: ``TimelineConfig``'s Rule 2 over every roll (the
+    DB-side readers do not run for the rolls, see the 3-roll test above)."""
     lps = _lp_snapshot()
     case_lp, case_obj = _build_and_run(tmp_path_factory, _patch_roll_default, "roll_default")
     twin_lp, twin_obj = _build_and_run(tmp_path_factory, lambda d: d, "fullYear_roll")
