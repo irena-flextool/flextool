@@ -312,7 +312,7 @@ def _apply_dimension_rules(
     if mean_row_levels:
         averaged_dimensions.extend(df.index.names[i] for i in mean_row_levels)
         keep_levels = [i for i in range(nr_row_levels) if i not in mean_row_levels]
-        if len(keep_levels) > 1:
+        if len(keep_levels) > 0:
             df = df.groupby(level=keep_levels).mean()
             for i in mean_row_levels:
                 rules = rules[:i] + rules[i + 1:]
