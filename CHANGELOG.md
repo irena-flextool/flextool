@@ -13,6 +13,18 @@
   template, migrates it to the current data version and then replaces the input database's data with it; after a
   failed step the database is unchanged, and a frozen database is refused.  `flextool-execute-workflow
   --tabular-file-path` does the same.
+- **A storage fixed by an upper solve is fixed at the end of every period of the lower solve.** With
+  `storage_nested_method` *fix_quantity* the lower solve's storage level equals the upper solve's level at the end of
+  every period it holds, and with *fix_usage* its use is capped in every period it holds, as the Storages reference
+  describes. Before, only the last period of the lower solve was fixed or capped: a single dispatch solve over several
+  years, or a roll whose horizon crosses the end of a year, could empty the storage in its earlier years beyond what
+  the upper solve planned. Results change for nested solves whose lower solve holds more than one period under
+  *fix_quantity* or *fix_usage*; *fix_price* still values only the end of the horizon.
+- **A unit whose `existing` is negative in some period gets that size as its unit size.** The unit size of an entity
+  without `virtual_unitsize` comes from `existing`; for a period map it is now the non-zero value of the largest
+  magnitude, sign kept. A unit with `existing` {p2020: -50, p2025: 0} (an "anti-energy" unit) got the 1000 fallback
+  and made the solve infeasible; it now gets -50, as a constant -50 does. Other maps are unchanged unless they mix
+  signs.
 
 ### Fixes
 
@@ -33,6 +45,11 @@
 - **An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.** The
   window's runtime context file now records when its process started; a file whose process id now belongs to
   another process is skipped and cleaned up at the next start.
+- **A unit profile on the input node of a unit with one input and one output no longer stops the solve.** Such a
+  `unit__node__profile` acts on the unit's one flow, as the Units reference says; the model put it on a flow that does
+  not exist and the solve stopped with "Error: 1".
+- **`--csv-dump` shows the profile values the model used.** `solve_data/pdtProfile.csv` showed 0 for a profile given
+  per period or per period and time step, although the model used its values.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
