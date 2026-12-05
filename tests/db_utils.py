@@ -122,8 +122,56 @@ def without_built_in_storages(data: dict) -> dict:
     return data
 
 
+def as_v85_data(data: dict) -> dict:
+    """The fixture data *data* (data version 86, the JSON import form) in the vocabulary of data version 85: the v86
+    renames undone (``storage_nested_method`` / ``plans_to_lower_solve_periods`` and the value list), the
+    ``lifetime_method`` defaults reinvest_automatic, the definitions, list and member v86 adds gone, and the v86
+    descriptions edited back (``v86`` text edits reversed).  The ``lifetime_method`` values the v86 upgrade wrote stay:
+    under the old default they change nothing, and the v86 step writes nothing where they are.  A new dict."""
+    import copy
+
+    from flextool.update_flextool.db_migration import v86
+    from flextool.update_flextool.db_migration.common import edited_text
+
+    def packed(value) -> list:
+        return [base64.b64encode(json.dumps(value).encode()).decode("ascii"), "str"]
+
+    data = copy.deepcopy(data)
+    renamed = {(cls, new): old for cls, old, new in v86.V86_RENAMES}
+    added = {("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty")}
+    reverse = {key: tuple((new, old) for old, new in parts) for key, parts in {
+        **v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}.items()}
+    follow = packed("follow_quantity")[0]
+    data["parameter_value_lists"] = [
+        [v86.V86_OLD_NESTED_LIST if r[0] == v86.V86_NESTED_LIST else r[0], *r[1:]]
+        for r in data["parameter_value_lists"]
+        if r[0] != v86.V86_CO2_LIST and not (r[0] == v86.V86_NESTED_LIST and r[1][0] == follow)]
+    definitions = []
+    for row in data["parameter_definitions"]:
+        key = (row[0], row[1])
+        if key in added:
+            continue
+        row = list(row)
+        if key in reverse and row[4]:
+            row[4] = edited_text(reverse[key], row[4])
+        if key in renamed:
+            row[1] = renamed[key]
+        if row[3] == v86.V86_NESTED_LIST:
+            row[3] = v86.V86_OLD_NESTED_LIST
+        if row[1] == "lifetime_method" and row[0] in v86.V86_LIFETIME_CLASSES:
+            row[2] = packed(v86.V86_OLD_LIFETIME_DEFAULT)
+        definitions.append(row)
+    data["parameter_definitions"] = definitions
+    data["parameter_types"] = [[r[0], renamed.get((r[0], r[1]), r[1]), *r[2:]] for r in data["parameter_types"]
+                               if (r[0], r[1]) not in added]
+    data["parameter_values"] = [[pv[0], pv[1], renamed.get((pv[0], pv[2]), pv[2]), *pv[3:]]
+                                for pv in data["parameter_values"] if (pv[0], pv[2]) not in added]
+    return data
+
+
 def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
-    """The fixture data *data* (data version 85, the JSON import form) in the vocabulary before data version 85, for
+    """The fixture data *data* (the current data version, the JSON import form; :func:`as_v85_data` first undoes v86)
+    in the vocabulary before data version 85, for
     the tests of earlier migration steps that stamp a fixture with an older version: each ``node_is_the_storage``
     storage becomes its node again (``node_type`` storage where the storage is active, its parameters back on the
     node under their old names, ``unit_size_energy`` / ``number_of_existing_storages`` as ``virtual_unitsize`` /
@@ -134,11 +182,10 @@ def as_node_storage_data(data: dict, *, version: int | None = None) -> dict:
     ``transfer_method`` member and values ``exclusive_mip`` are ``exact`` again.  The v85 migration turns the result
     back into *data* (the size in the count form).  *version*: stamp ``model.version`` with it.  A new dict; *data*
     is not changed."""
-    import copy
 
     from flextool.update_flextool.db_migration.v85 import V85_LISTS, V85_TRANSFER_LISTS, V85_TRANSFER_RENAME
 
-    data = copy.deepcopy(data)
+    data = as_v85_data(data)
     old_name = names_before_v85()
     renamed = {base64.b64encode(json.dumps(new).encode()).decode("ascii"):
                base64.b64encode(json.dumps(old).encode()).decode("ascii") for old, new in V85_TRANSFER_RENAME.items()}

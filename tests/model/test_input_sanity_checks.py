@@ -102,6 +102,8 @@ def test_invest_min_period_above_a_constant_max_is_an_error_per_period(tmp_path_
         ["unit", "coal_plant", "invest_method", b64("invest_period", "str")],
         ["unit", "coal_plant", "invest_cost", _f(400.0)],
         ["unit", "coal_plant", "lifetime_technical", _f(30.0)],
+        # the lifetime_method default before data version 86
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")],
         ["unit", "coal_plant", "invest_min_period", _map([["p2020", 200.0]])],
         ["unit", "coal_plant", "invest_max_period", _f(100.0)]])
     with pytest.raises(FlexToolConfigError) as err:
@@ -139,7 +141,10 @@ def test_cumulative_min_above_max_in_a_shared_period_is_an_error(tmp_path_factor
 def test_zero_lifetime_of_an_investing_unit_is_an_error(tmp_path_factory, name) -> None:
     msg = _error(tmp_path_factory, f"b170_life_{name}", [
         ["unit", "coal_plant", "invest_method", b64("invest_no_limit", "str")],
-        ["unit", "coal_plant", name, _f(0.0)]])
+        ["unit", "coal_plant", name, _f(0.0)],
+        # the lifetime_method default before data version 86
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")],
+    ])
     assert (f"unit 'coal_plant' {name} = 0 (alternative 'b170_life_{name}'): {name} must be above 0 when the unit "
             f"can invest or retire; with 0 the investment is charged for no years. Give the {name} in years.") in msg
 
@@ -147,7 +152,9 @@ def test_zero_lifetime_of_an_investing_unit_is_an_error(tmp_path_factory, name) 
 @pytest.mark.parametrize("name", ["lifetime_technical", "payback_time"])
 def test_zero_lifetime_without_investment_is_silent(tmp_path_factory, name) -> None:
     _validate(*make_db(tmp_path_factory, alt=f"b170_life_off_{name}", base_chain=PLANT_CHAIN,
-                       values=[["unit", "coal_plant", name, _f(0.0)]]))
+                       values=[["unit", "coal_plant", name, _f(0.0)],
+                               # the lifetime_method default before data version 86
+                               ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")]]))
 
 
 def test_negative_discount_rate_is_an_error(tmp_path_factory) -> None:
@@ -162,6 +169,8 @@ def test_zero_discount_rate_is_silent(tmp_path_factory) -> None:
         ["unit", "coal_plant", "invest_method", b64("invest_no_limit", "str")],
         ["unit", "coal_plant", "invest_cost", _f(400.0)],
         ["unit", "coal_plant", "lifetime_technical", _f(30.0)],
+        # the lifetime_method default before data version 86
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")],
         ["unit", "coal_plant", "discount_rate", _f(0.0)]]))
 
 

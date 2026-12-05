@@ -18,7 +18,8 @@ from tests.model.test_separate_storage import _separate
 from flextool.update_flextool.db_handle import open_database_mapping
 
 _RUNS = RunCache()
-INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0)
+# lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
+INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0, lifetime_method="reinvest_automatic")
 
 
 @pytest.fixture(scope="module", autouse=True)

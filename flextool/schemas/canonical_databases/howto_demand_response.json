@@ -651,7 +651,7 @@
       "age_at_model_start",
       null,
       null,
-      "[years] Age of the existing capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
+      "[years] Age of the existing capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Only for a constant existing: with a per-period existing the age is not used (a warning). Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
       "retirement"
     ],
     [
@@ -670,7 +670,7 @@
       "build_year",
       null,
       null,
-      "[year] Calendar year the existing capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Constant.",
+      "[year] Calendar year the existing capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Only for a constant existing: with a per-period existing it is not used (a warning). Constant.",
       "retirement"
     ],
     [
@@ -799,7 +799,7 @@
       "existing",
       null,
       null,
-      "[MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing × virtual_unitsize). Otherwise existing is the existing capacity of a single unit (typically in MW). Constant or period.",
+      "[MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing × virtual_unitsize). Otherwise existing is the existing capacity of a single unit (typically in MW). Constant or period. A constant is the existing capacity at the model start: it ends at the end of its life (lifetime_technical minus its age, from age_at_model_start or build_year, rounded by end_of_life_method; with lifetime_method reinvest_automatic it is then replaced). A period map is the existing capacity of each period, a schedule: lifetime and age never end it, it is never replaced and has no salvage value, and it must give every period of each solve.",
       "basics"
     ],
     [
@@ -892,11 +892,11 @@
       "connection",
       "lifetime_method",
       [
-        "\"reinvest_automatic\"",
+        "\"reinvest_choice\"",
         "str"
       ],
       "lifetime_methods",
-      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic (default): the plant is replaced, without a model choice, by a plant at the invest_cost, discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (existing capacity too, free without an invest_cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice: the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service.",
+      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest_cost, discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant existing too, free without an invest_cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service. Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period existing is a schedule that no method ends or replaces: the method applies to the rest.",
       "investment"
     ],
     [
@@ -904,7 +904,7 @@
       "lifetime_technical",
       null,
       null,
-      "[years] Technical lifetime: how long the capacity operates. It starts when the capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for existing capacity it counts from the model start minus age_at_model_start (or model.start_year - build_year). What happens at its end depends on lifetime_method: reinvest_automatic replaces the capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, invest_cost is annualized over it. Required when the connection invests or retires with a cost (invest_cost, net_salvage_value) and has no payback_time, and when lifetime_method is reinvest_choice or no_reinvestment (also for existing capacity without investment). Constant or period: the value of the period when the capacity comes online is used, for existing capacity that of the first period.",
+      "[years] Technical lifetime: how long the capacity operates. It starts when the capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for a constant existing it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period existing is a schedule that it never ends. What happens at its end depends on lifetime_method: reinvest_automatic replaces the capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, invest_cost is annualized over it. Required when the connection invests or retires with a cost (invest_cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. Constant or period: the value of the period when the capacity comes online is used, for existing capacity that of the first period.",
       "investment"
     ],
     [
@@ -912,7 +912,7 @@
       "net_salvage_value",
       null,
       null,
-      "[CUR/kW] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk). The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new capacity, existing capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
+      "[CUR/kW] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk); a per-period existing is a schedule without a salvage value. The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new capacity, existing capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
       "retirement"
     ],
     [
@@ -1160,10 +1160,21 @@
     ],
     [
       "group",
+      "co2_max_nested_method",
+      [
+        "\"evenly_over_time\"",
+        "str"
+      ],
+      "co2_max_nested_methods",
+      "[choice] How a rolling solve splits the group's co2_max_period and co2_max_total over its rolls. evenly_over_time (default): each roll may use the part of the limit its horizon reaches by hours, minus what earlier rolls emitted; nothing is taken from an upper solve. This is also what any rolling solve without a plan uses. cap_from_upper_level: each roll may use the CO2 that the solve containing it planned up to the roll's horizon end, plus that solve's unused allowance spread by hours, minus what earlier rolls emitted; for the periods of that solve's plans_to_lower_solve_periods. A solve with representative periods cannot hand such a plan.",
+      "emission"
+    ],
+    [
+      "group",
       "co2_max_period",
       null,
       null,
-      "[tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus what earlier rolls already emitted in that period. Constant or period. inf means no limit in that period.",
+      "[tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus what earlier rolls already emitted in that period (co2_max_nested_method). Constant or period. inf means no limit in that period.",
       "emission"
     ],
     [
@@ -1171,7 +1182,7 @@
       "co2_max_total",
       null,
       null,
-      "[tCO2] Largest CO2 emissions over the whole model horizon. Each period counts its annual emissions times its years_represented. Rolling solves and chains of solves pass the remaining budget on. Each stochastic forecast gets the whole remaining budget. Constant.",
+      "[tCO2] Largest CO2 emissions over the whole model horizon. Each period counts its annual emissions times its years_represented. Rolling solves and chains of solves pass the remaining budget on (co2_max_nested_method). Each stochastic forecast gets the whole remaining budget. Constant.",
       "emission"
     ],
     [
@@ -1533,7 +1544,7 @@
       "model",
       "version",
       [
-        "85.0",
+        "86.0",
         "float"
       ],
       null,
@@ -1920,14 +1931,6 @@
     ],
     [
       "solve",
-      "fix_storage_periods",
-      null,
-      null,
-      "[name] Array of periods where the storage_values are fixed when the node has storage_include_solve_fix_method is set",
-      "solve_advanced"
-    ],
-    [
-      "solve",
       "invest_periods",
       null,
       null,
@@ -1960,6 +1963,14 @@
       null,
       "[name] Map of periods with associated timesets that will be included in the solve. Index: period name, value: timeset name.",
       "solve_basics"
+    ],
+    [
+      "solve",
+      "plans_to_lower_solve_periods",
+      null,
+      null,
+      "[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of the storages with a storage_nested_method, and the planned CO2 of the groups with co2_max_nested_method cap_from_upper_level. In a stochastic solve its steps in these periods are shared by all forecasts. Array, or a 2-D map that splits the solve like realized_periods.",
+      "solve_advanced"
     ],
     [
       "solve",
@@ -2120,7 +2131,7 @@
       "age_at_model_start",
       null,
       null,
-      "[years] Age of the existing storage capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing storage capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
+      "[years] Age of the existing storage capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing storage capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages the age is not used (a warning). Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
       "retirement"
     ],
     [
@@ -2150,7 +2161,7 @@
       "build_year",
       null,
       null,
-      "[year] Calendar year the existing storage capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Constant.",
+      "[year] Calendar year the existing storage capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages it is not used (a warning). Constant.",
       "retirement"
     ],
     [
@@ -2524,11 +2535,11 @@
       "storage",
       "lifetime_method",
       [
-        "\"reinvest_automatic\"",
+        "\"reinvest_choice\"",
         "str"
       ],
       "lifetime_methods",
-      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic (default): the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's flow invest costs), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (existing capacity too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice: the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service.",
+      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's flow invest costs), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant number_of_existing_storages too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service. Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period number_of_existing_storages is a schedule that no method ends or replaces: the method applies to the rest.",
       "investment"
     ],
     [
@@ -2536,7 +2547,7 @@
       "lifetime_technical",
       null,
       null,
-      "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for existing capacity it counts from the model start minus age_at_model_start (or model.start_year - build_year). What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, the invest costs (invest_cost_energy and a built-in storage's flow invest costs) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time, and when lifetime_method is reinvest_choice or no_reinvestment (also for existing capacity without investment). Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).",
+      "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for a constant number_of_existing_storages it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period number_of_existing_storages is a schedule that it never ends. What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, the invest costs (invest_cost_energy and a built-in storage's flow invest costs) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).",
       "investment"
     ],
     [
@@ -2544,7 +2555,7 @@
       "net_salvage_value",
       null,
       null,
-      "[CUR/kWh] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk). The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new storage capacity, existing storage capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
+      "[CUR/kWh] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk); a per-period number_of_existing_storages is a schedule without a salvage value. The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new storage capacity, existing storage capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
       "retirement"
     ],
     [
@@ -2555,7 +2566,7 @@
         "float"
       ],
       null,
-      "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x unit_size_energy. Default 0. Constant or period.",
+      "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x unit_size_energy. Default 0. Constant or period. A constant is the count at the model start: the storage capacity ends at the end of its life (lifetime_technical minus its age, from age_at_model_start or build_year, rounded by end_of_life_method; with lifetime_method reinvest_automatic it is then replaced). A period map is the count of each period, a schedule: lifetime and age never end it, it is never replaced and has no salvage value, and it must give every period of each solve. A built-in storage's flow capacity follows the same count.",
       "basics"
     ],
     [
@@ -2682,13 +2693,21 @@
     ],
     [
       "storage",
-      "storage_nested_fix_method",
+      "storage_nested_method",
       [
         "\"fix_nothing\"",
         "str"
       ],
-      "storage_nested_fix_method",
-      "[choice] Used in nested solve sequences: makes this storage a long-term storage whose planned level the upper-level solve hands to the lower-level solves it contains (at the steps of its fix_storage_periods). fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies.",
+      "storage_nested_method",
+      "[choice] Used in nested solve sequences: how this storage follows the plan that the upper-level solve hands to the lower-level solves it contains (for the periods of its plans_to_lower_solve_periods). fix_nothing (default): not at all. fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). follow_quantity: at least the planned level; each MWh below it at a horizon end costs storage_nested_shortfall_penalty, and the level is never below the plan at the end of the model (and at each period end for storages bound over periods). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies. From a solve with representative periods, fix_quantity and follow_quantity follow the plan of a storage with a *_blended_weights storage_binding_method.",
+      "storage"
+    ],
+    [
+      "storage",
+      "storage_nested_shortfall_penalty",
+      null,
+      null,
+      "[CUR/MWh] Penalty for each MWh the storage ends a horizon of a lower solve below the planned level under storage_nested_method follow_quantity. Empty: half the penalty_up of the storage's node. Constant or period.",
       "storage"
     ],
     [
@@ -2868,7 +2887,7 @@
       "age_at_model_start",
       null,
       null,
-      "[years] Age of the existing capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
+      "[years] Age of the existing capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Only for a constant existing: with a per-period existing the age is not used (a warning). Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
       "retirement"
     ],
     [
@@ -2887,7 +2906,7 @@
       "build_year",
       null,
       null,
-      "[year] Calendar year the existing capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Constant.",
+      "[year] Calendar year the existing capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Only for a constant existing: with a per-period existing it is not used (a warning). Constant.",
       "retirement"
     ],
     [
@@ -3035,7 +3054,7 @@
       "existing",
       null,
       null,
-      "[MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing × virtual_unitsize). Otherwise existing is the existing capacity of a single unit (typically in MW). Constant or period.",
+      "[MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing × virtual_unitsize). Otherwise existing is the existing capacity of a single unit (typically in MW). Constant or period. A constant is the existing capacity at the model start: it ends at the end of its life (lifetime_technical minus its age, from age_at_model_start or build_year, rounded by end_of_life_method; with lifetime_method reinvest_automatic it is then replaced). A period map is the existing capacity of each period, a schedule: lifetime and age never end it, it is never replaced and has no salvage value, and it must give every period of each solve.",
       "basics"
     ],
     [
@@ -3117,11 +3136,11 @@
       "unit",
       "lifetime_method",
       [
-        "\"reinvest_automatic\"",
+        "\"reinvest_choice\"",
         "str"
       ],
       "lifetime_methods",
-      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic (default): the plant is replaced, without a model choice, by a plant at the invest_cost, discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (existing capacity too, free without an invest_cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice: the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service.",
+      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest_cost, discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant existing too, free without an invest_cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service. Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period existing is a schedule that no method ends or replaces: the method applies to the rest.",
       "investment"
     ],
     [
@@ -3129,7 +3148,7 @@
       "lifetime_technical",
       null,
       null,
-      "[years] Technical lifetime: how long the capacity operates. It starts when the capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for existing capacity it counts from the model start minus age_at_model_start (or model.start_year - build_year). What happens at its end depends on lifetime_method: reinvest_automatic replaces the capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, invest_cost is annualized over it. Required when the unit invests or retires with a cost (invest_cost, net_salvage_value) and has no payback_time, and when lifetime_method is reinvest_choice or no_reinvestment (also for existing capacity without investment). Constant or period: the value of the period when the capacity comes online is used, for existing capacity that of the first period.",
+      "[years] Technical lifetime: how long the capacity operates. It starts when the capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for a constant existing it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period existing is a schedule that it never ends. What happens at its end depends on lifetime_method: reinvest_automatic replaces the capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, invest_cost is annualized over it. Required when the unit invests or retires with a cost (invest_cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. Constant or period: the value of the period when the capacity comes online is used, for existing capacity that of the first period.",
       "investment"
     ],
     [
@@ -3169,7 +3188,7 @@
       "net_salvage_value",
       null,
       null,
-      "[CUR/kW] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk). The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new capacity, existing capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
+      "[CUR/kW] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk); a per-period existing is a schedule without a salvage value. The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new capacity, existing capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
       "retirement"
     ],
     [
@@ -4158,6 +4177,12 @@
     ],
     [
       "group",
+      "co2_max_nested_method",
+      "str",
+      0
+    ],
+    [
+      "group",
       "co2_max_period",
       "float",
       0
@@ -4848,18 +4873,6 @@
     ],
     [
       "solve",
-      "fix_storage_periods",
-      "array",
-      1
-    ],
-    [
-      "solve",
-      "fix_storage_periods",
-      "map",
-      2
-    ],
-    [
-      "solve",
       "invest_periods",
       "array",
       1
@@ -4887,6 +4900,18 @@
       "period_timeset",
       "map",
       1
+    ],
+    [
+      "solve",
+      "plans_to_lower_solve_periods",
+      "array",
+      1
+    ],
+    [
+      "solve",
+      "plans_to_lower_solve_periods",
+      "map",
+      2
     ],
     [
       "solve",
@@ -5670,9 +5695,21 @@
     ],
     [
       "storage",
-      "storage_nested_fix_method",
+      "storage_nested_method",
       "str",
       0
+    ],
+    [
+      "storage",
+      "storage_nested_shortfall_penalty",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "storage_nested_shortfall_penalty",
+      "map",
+      1
     ],
     [
       "storage",
@@ -6509,6 +6546,20 @@
       "charge_discharge_methods",
       [
         "\"discharge_only\"",
+        "str"
+      ]
+    ],
+    [
+      "co2_max_nested_methods",
+      [
+        "\"evenly_over_time\"",
+        "str"
+      ]
+    ],
+    [
+      "co2_max_nested_methods",
+      [
+        "\"cap_from_upper_level\"",
         "str"
       ]
     ],
@@ -7696,30 +7747,37 @@
       ]
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       [
         "\"fix_nothing\"",
         "str"
       ]
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       [
         "\"fix_quantity\"",
         "str"
       ]
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       [
         "\"fix_price\"",
         "str"
       ]
     ],
     [
-      "storage_nested_fix_method",
+      "storage_nested_method",
       [
         "\"fix_usage\"",
+        "str"
+      ]
+    ],
+    [
+      "storage_nested_method",
+      [
+        "\"follow_quantity\"",
         "str"
       ]
     ],

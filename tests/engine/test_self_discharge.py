@@ -223,6 +223,8 @@ def test_fix_start_with_investment(tmp_path_factory):
         ["storage", "battery", "invest_min_total", b64(200.0, "float")],
         ["storage", "battery", "invest_cost_energy", b64(1.0, "float")],
         ["storage", "battery", "lifetime_technical", b64(10.0, "float")],
+        # the lifetime_method default before data version 86
+        ["storage", "battery", "lifetime_method", b64("reinvest_automatic", "str")],
         ["storage", "battery", "unit_size_energy", b64(100.0, "float")]]
     step = _solve(tmp_path_factory, "sd_inv", vals, chain=CHAIN + ["battery_invest", "5weeks"])
     fd = step.flex_data

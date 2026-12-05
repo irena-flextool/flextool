@@ -490,6 +490,9 @@ def lh2_master_build_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
         ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
         ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
         ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
+        # The lifetime_method default before data version 86.
+        ["storage", "lh2_B", "lifetime_method", _val("reinvest_automatic"), alt],
+        ["unit", "liquefier_B", "lifetime_method", _val("reinvest_automatic"), alt],
     ]
     root = tmp_path_factory.mktemp("db_lh2mb")
     json_path = root / "lh2_master_build.json"
@@ -541,6 +544,9 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
         ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
         ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
         ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
+        # The lifetime_method default before data version 86.
+        ["storage", "lh2_B", "lifetime_method", _val("reinvest_automatic"), alt],
+        ["unit", "liquefier_B", "lifetime_method", _val("reinvest_automatic"), alt],
         # Small DISTINCT flow costs on the (potential) coupling
         # connections: the pure-hourly storage coupling is otherwise
         # heavily degenerate (flat optimal-flow faces), which gives the

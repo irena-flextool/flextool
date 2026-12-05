@@ -195,8 +195,10 @@ H3_CASES = {
 
 def _h3(tmp_path_factory, case: str, method: str = "simultaneous_allowed"):
     params = H3_CASES[case][0]
+    # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
     return _run(tmp_path_factory, _base(**R3_BASE),
                 _separate(unit_size_energy=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                          lifetime_method="reinvest_automatic",
                           charge_discharge_method=method, **params), f"h3_{case}_{method}")
 
 
@@ -236,6 +238,7 @@ def test_h4_retirement(tmp_path_factory, case) -> None:
     step = _run(tmp_path_factory, _base(**R3_BASE),
                 _separate(unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0,
                           number_of_existing_storages=1.0, invest_method="retire_no_limit", lifetime_technical=20.0,
+                          lifetime_method="reinvest_automatic",
                           charge_discharge_method="simultaneous_allowed", **H4_FIXED, **params), f"h4_{case}")
     assert _capacity(step, "v_divest_n", "n", "S|state", 100.0) == pytest.approx(energy, rel=1e-6)
     assert _capacity(step, "v_divest_p", "p", "S|charge", 100.0) == pytest.approx(charge, rel=1e-6)
@@ -305,8 +308,10 @@ def test_h7_time_varying_efficiency_changes_only_the_draw(tmp_path_factory) -> N
 # The same LP up to entity names; each case has a unique optimum, so the objectives agree to 1e-9 relative and the
 # flows to 1e-7 (HiGHS's primal feasibility tolerance).
 
-H3_ALL = dict(invest_cost_energy=1.0, invest_method="invest_no_limit", lifetime_technical=20.0)
-H4_ALL = dict(invest_cost_energy=1.0, fixed_cost_energy=1.0, invest_method="retire_no_limit", lifetime_technical=20.0)
+H3_ALL = dict(invest_cost_energy=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+              lifetime_method="reinvest_automatic")
+H4_ALL = dict(invest_cost_energy=1.0, fixed_cost_energy=1.0, invest_method="retire_no_limit", lifetime_technical=20.0,
+              lifetime_method="reinvest_automatic")
 TWINS = {
     "h1_simultaneous": (_base(**H1_BASE), dict(**SIZES, charge_discharge_method="simultaneous_allowed"),
                         dict(storage_state_start=0.0)),
@@ -326,7 +331,8 @@ TWINS = {
                          invest_cost_charge=1.0, invest_cost_discharge=1.0,
                          charge_discharge_method="simultaneous_allowed", **H3_ALL),
                     dict(charge=100.0, discharge=100.0, count=None, storage_state_start=0.0, **H3_ALL,
-                         unit=dict(invest_cost=1.0, invest_method="invest_no_limit", lifetime_technical=20.0))),
+                         unit=dict(invest_cost=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                                   lifetime_method="reinvest_automatic"))),
     "h4_separate": (_base(**R3_BASE),
                     dict(unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0,
                          number_of_existing_storages=1.0, invest_cost_charge=1.0, invest_cost_discharge=1.0,
@@ -334,7 +340,7 @@ TWINS = {
                          charge_discharge_method="simultaneous_allowed", **H4_ALL),
                     dict(charge=100.0, discharge=100.0, storage_state_start=0.0, **H4_ALL,
                          unit=dict(invest_cost=1.0, fixed_cost=1.0, invest_method="retire_no_limit",
-                                   lifetime_technical=20.0))),
+                                   lifetime_technical=20.0, lifetime_method="reinvest_automatic"))),
     "h5": (_base(2, [-20.0, -20.0]), dict(**H5, inflow=_tmap([10.0, 10.0])),
            # A user's node has no down_only penalty_method: regular, whose up slack (10 000) is never used.
            dict(charge=None, discharge=5.0, eta_d=0.8, storage_state_start=1.0,

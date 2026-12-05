@@ -124,6 +124,8 @@ def build() -> dict:
          _pack(0.05, "float"), "recourse_na"],
         ["storage", "hydro_reservoir", "lifetime_technical",
          _pack(1.0, "float"), "recourse_na"],
+        ["storage", "hydro_reservoir", "lifetime_method",  # the default before data version 86
+         _pack("reinvest_automatic", "str"), "recourse_na"],
         ["storage", "hydro_reservoir", "invest_max_total",
          _pack(100000.0, "float"), "recourse_na"],
     ]

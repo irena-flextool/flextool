@@ -67,6 +67,7 @@ def build(tmp_path_factory, *, transfer_method: str, efficiency: float = 1.0, uo
             ["unit", "genB", "invest_method", b64("invest_period", "str")],
             ["unit", "genB", "invest_cost", b64(INVEST_COST, "float")],
             ["unit", "genB", "lifetime_technical", b64(LIFETIME, "float")],
+            ["unit", "genB", "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
             ["unit", "genB", "invest_max_period",
              b64({"index_type": "str", "index_name": "period", "data": [["p2020", 1000.0]]}, "map")],
             ["connection", "link", "transfer_method", b64(transfer_method, "str")],

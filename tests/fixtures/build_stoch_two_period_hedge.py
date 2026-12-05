@@ -315,6 +315,7 @@ def build() -> dict:
         ["unit", "base", "invest_cost", _pack(invest_cost, "map"), "base"],
         ["unit", "base", "discount_rate", _pack(0.0, "float"), "base"],
         ["unit", "base", "lifetime_technical", _pack(2.0, "float"), "base"],
+        ["unit", "base", "lifetime_method", _pack("reinvest_automatic", "str"), "base"],  # the default before data version 86
         ["unit", "base", "invest_max_total", _pack(150.0, "float"),
          "base"],
         ["unit__outputNode", ["base", "elec"], "other_operational_cost",

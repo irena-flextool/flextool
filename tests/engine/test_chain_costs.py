@@ -467,7 +467,8 @@ def _retire_values(lifetime: float) -> list:
               ["unit", PLANT, "retire_min_period", pins],
               ["unit", PLANT, "retire_max_period", pins],
               ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")],
-              ["unit", PLANT, "lifetime_technical", b64(lifetime, "float")]]
+              ["unit", PLANT, "lifetime_technical", b64(lifetime, "float")],
+              ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")]]  # the default before data version 86
     return values
 
 

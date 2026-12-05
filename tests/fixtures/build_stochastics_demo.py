@@ -375,6 +375,7 @@ def _investment_values() -> list:
         v("unit", "new_plant", "invest_cost", _period_map(INVEST_COST)),
         v("unit", "new_plant", "discount_rate", _f(0.0)),
         v("unit", "new_plant", "lifetime_technical", _f(LIFETIME)),
+        v("unit", "new_plant", "lifetime_method", _s("reinvest_automatic")),  # the default before data version 86
         # investments_after_reveal_period, for invest_plan and invest_first
         v("solve", "invest_plan", "invest_solve_branching_method", _s("investments_after_reveal_period"),
           "after_reveal_period"),

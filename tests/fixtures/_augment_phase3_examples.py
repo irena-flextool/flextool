@@ -377,6 +377,7 @@ def _desalination_data() -> dict[str, list]:
         ["unit", "ro_desal", "invest_max_total", 2000.0, ro_alt],
         ["unit", "ro_desal", "invest_cost", 30.0, ro_alt],
         ["unit", "ro_desal", "lifetime_technical", 20.0, ro_alt],
+        ["unit", "ro_desal", "lifetime_method", "reinvest_automatic", ro_alt],  # the default before data version 86
         ["unit", "ro_desal", "discount_rate", 0.05, ro_alt],
         ["solve", DISPATCH_SOLVE, "invest_periods", _invest_periods(), ro_alt],
         # desal_water_storage
@@ -512,6 +513,7 @@ def _csp_data() -> dict[str, list]:
             [cls, name, "invest_max_total", bound, inv_alt],
             [cls, name, "invest_cost_energy" if storage else "invest_cost", cost, inv_alt],
             [cls, name, "lifetime_technical", 25.0, inv_alt],
+            [cls, name, "lifetime_method", "reinvest_automatic", inv_alt],  # the default before data version 86
             [cls, name, "discount_rate", 0.07, inv_alt],
         ]
     # No existing storage: the unit size of an investment, 1000 MWh_th (the size the data version 85 migration gives

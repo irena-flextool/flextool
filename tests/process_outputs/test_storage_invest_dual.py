@@ -29,7 +29,9 @@ pytestmark = pytest.mark.solver
 
 _RUNS = RunCache()
 BASE = {**R3_BASE, "peak": True}
-SIZES = dict(unit_size_energy=100.0, unit_size_flow=100.0, lifetime_technical=20.0)
+# lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
+SIZES = dict(unit_size_energy=100.0, unit_size_flow=100.0, lifetime_technical=20.0,
+             lifetime_method="reinvest_automatic")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -42,7 +44,7 @@ def _storage(kind: str, **params):
     if kind == "round_trip":
         return _round_trip(invest_method="invest_period", **SIZES, **params)
     return _twin(energy=100.0, flow=100.0, count=0.0, connection={"existing": 1.0}, invest_method="invest_period",
-                 lifetime_technical=20.0, storage_state_start=0.0, **params)
+                 lifetime_technical=20.0, lifetime_method="reinvest_automatic", storage_state_start=0.0, **params)
 
 
 def _solve(tmp_path_factory, name: str, part, outputs: bool = False):

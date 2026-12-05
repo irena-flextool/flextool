@@ -103,14 +103,15 @@ def test_u2_round_trip_hydrogen_tank(tmp_path_factory) -> None:
 
 #: The round_trip twin's storage values in kg and, by hand, in MWh (amounts × c, prices ÷ c); c = 0.25 MWh/kg.
 C4 = 0.25
+# lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
 TWIN_KG = dict(unit_size_energy=400.0, unit_size_flow=100.0, invest_cost_energy=4.0, invest_cost_flow=8.0,
                fixed_cost_energy=0.4, fixed_cost_flow=0.8, invest_max_total=200.0, other_operational_cost=2.0,
                penalty_down=40.0, inflow=0.4, round_trip_efficiency=0.81, invest_method="invest_total",
-               lifetime_technical=20.0, unit_of_measure="kg", unit_conversion=C4)
+               lifetime_technical=20.0, lifetime_method="reinvest_automatic", unit_of_measure="kg", unit_conversion=C4)
 TWIN_MWH = dict(unit_size_energy=100.0, unit_size_flow=25.0, invest_cost_energy=16.0, invest_cost_flow=32.0,
                 fixed_cost_energy=1.6, fixed_cost_flow=3.2, invest_max_total=50.0, other_operational_cost=8.0,
                 penalty_down=160.0, inflow=0.1, round_trip_efficiency=0.81, invest_method="invest_total",
-                lifetime_technical=20.0)
+                lifetime_technical=20.0, lifetime_method="reinvest_automatic")
 
 
 @pytest.mark.solver
@@ -358,6 +359,7 @@ def test_group_invest_limit_in_the_storage_unit(tmp_path_factory, method) -> Non
 
     ents, vals = _storage(method, unit_size_energy=400.0, **G_SIZES[method], round_trip_efficiency=0.81,
                           invest_cost_energy=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                          lifetime_method="reinvest_automatic",
                           unit_of_measure="kg", unit_conversion=C4)
     ents += [["group", "G", None], ["group__storage", ["G", "S"], None]]
     vals += [["group", "G", "invest_method", b64_auto("invest_total")],

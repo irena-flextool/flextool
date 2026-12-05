@@ -253,8 +253,10 @@ def _capacity(step, var: str, col: str, name: str, size: float) -> float:
 @pytest.mark.parametrize("case", list(R3_CASES))
 def test_r3_investment_ties(tmp_path_factory, case) -> None:
     params, energy, flow = R3_CASES[case]
+    # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
     step = _run(tmp_path_factory, _base(**R3_BASE),
-                _round_trip(invest_method="invest_no_limit", lifetime_technical=20.0, **params), f"r3_{case}")
+                _round_trip(invest_method="invest_no_limit", lifetime_technical=20.0,
+                            lifetime_method="reinvest_automatic", **params), f"r3_{case}")
     e_size = params["unit_size_energy"]
     f_size = params["unit_size_flow"]
     assert _capacity(step, "v_invest_n", "n", "S|state", e_size) == pytest.approx(energy, rel=1e-6)
@@ -295,7 +297,7 @@ def test_r4_retirement(tmp_path_factory, case) -> None:
     step = _run(tmp_path_factory, _base(**R3_BASE),
                 _round_trip(invest_method="retire_no_limit", unit_size_energy=100.0, unit_size_flow=100.0,
                             number_of_existing_storages=1.0, fixed_cost_energy=1.0, fixed_cost_flow=1.0,
-                            lifetime_technical=20.0, **params), f"r4_{case}")
+                            lifetime_technical=20.0, lifetime_method="reinvest_automatic", **params), f"r4_{case}")
     assert _capacity(step, "v_divest_n", "n", "S|state", 100.0) == pytest.approx(energy, rel=1e-6)
     assert _capacity(step, "v_divest_p", "p", "S|flow", 100.0) == pytest.approx(flow, rel=1e-6)
 
@@ -426,10 +428,13 @@ TWINS = {
                                storage_state_start=0.5)),
     "r3_separate": (_base(**R3_BASE), dict(unit_size_energy=100.0, unit_size_flow=100.0, invest_cost_energy=1.0,
                                            invest_cost_flow=1.0, invest_method="invest_no_limit",
-                                           lifetime_technical=20.0, charge_discharge_method="simultaneous_allowed"),
+                                           lifetime_technical=20.0,
+                                           lifetime_method="reinvest_automatic",
+                                           charge_discharge_method="simultaneous_allowed"),
                     dict(energy=100.0, flow=100.0, count=None, invest_cost_energy=1.0, invest_method="invest_no_limit",
-                         lifetime_technical=20.0, storage_state_start=0.0,
-                         connection=dict(invest_cost=1.0, invest_method="invest_no_limit", lifetime_technical=20.0))),
+                         lifetime_technical=20.0, lifetime_method="reinvest_automatic", storage_state_start=0.0,
+                         connection=dict(invest_cost=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                                         lifetime_method="reinvest_automatic"))),
     "r2_simultaneous": (_base(1, [10.0], peak=False),
                         dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
                              storage_state_start=1.0, charge_discharge_method="simultaneous_allowed"),
@@ -447,11 +452,13 @@ TWINS = {
                     dict(unit_size_energy=100.0, unit_size_flow=100.0, number_of_existing_storages=1.0,
                          invest_method="retire_no_limit", fixed_cost_energy=1.0, fixed_cost_flow=1.0,
                          invest_cost_energy=1.0, invest_cost_flow=1.0, lifetime_technical=20.0,
+                         lifetime_method="reinvest_automatic",
                          charge_discharge_method="simultaneous_allowed"),
                     dict(energy=100.0, flow=100.0, invest_method="retire_no_limit", fixed_cost_energy=1.0,
-                         invest_cost_energy=1.0, lifetime_technical=20.0, storage_state_start=0.0,
+                         invest_cost_energy=1.0, lifetime_technical=20.0,
+                         lifetime_method="reinvest_automatic", storage_state_start=0.0,
                          connection=dict(fixed_cost=1.0, invest_cost=1.0, invest_method="retire_no_limit",
-                                         lifetime_technical=20.0))),
+                                         lifetime_technical=20.0, lifetime_method="reinvest_automatic"))),
     "r5": (_base(2, [-20.0, -20.0]),
            dict(unit_size_energy=100.0, unit_size_flow=5.0, number_of_existing_storages=1.0, storage_state_start=1.0,
                 charge_discharge_method="discharge_only", inflow=_tmap([10.0, 10.0]), penalty_down=1.0),

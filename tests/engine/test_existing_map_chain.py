@@ -237,6 +237,8 @@ FORCED = [_existing(STEP_DOWN),
           ["unit", "wind_plant", "invest_method", b64("invest_period", "str")],
           ["unit", "wind_plant", "invest_cost", b64(1000.0, "float")],
           ["unit", "wind_plant", "lifetime_technical", b64(30.0, "float")],
+          # the lifetime_method default before data version 86
+          ["unit", "wind_plant", "lifetime_method", b64("reinvest_automatic", "str")],
           ["unit", "wind_plant", "construction_lead_time", b64(5.0, "float")],
           ["unit", "wind_plant", "invest_min_period", _map([0.0, 100.0, 0.0, 0.0])],
           ["unit", "wind_plant", "invest_max_period", _map([0.0, 100.0, 0.0, 0.0])]]

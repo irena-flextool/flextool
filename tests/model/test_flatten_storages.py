@@ -424,7 +424,8 @@ def _tie_constraints(*names: str):
                                             ["constraint", n, "constant", b64(0.0, "float")])])
 
 
-TIE_INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0)
+# lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
+TIE_INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0, lifetime_method="reinvest_automatic")
 
 
 def _rt_tied(h: float = 0.5, count=None, **extra):

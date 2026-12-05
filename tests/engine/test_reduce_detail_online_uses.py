@@ -593,6 +593,7 @@ def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
                                               ["lifetime_technical", 30.0],
                                               ["discount_rate", 0.05]])
         vals += [["unit", "ge", "invest_method", _s("invest_total")],
+                 ["unit", "ge", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
                  ["solve", SOLVE, "invest_periods", periods], ["solve", SOLVE, "realized_invest_periods", periods]]
     if variant == "chp":
         units["gf"] = (60.0, 0.25, [])

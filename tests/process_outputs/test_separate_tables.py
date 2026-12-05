@@ -131,8 +131,10 @@ def _capacity_rows(folder) -> dict[str, pd.Series]:
 
 @pytest.mark.solver
 def test_flow_capacity_of_parts_invested_on_their_own_and_tied(tmp_path_factory) -> None:
+    # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
     folder = _outputs(tmp_path_factory, "sep_h3_charge_on_its_own", _base(**R3_BASE),
                       _separate(unit_size_energy=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                                lifetime_method="reinvest_automatic",
                                 charge_discharge_method="simultaneous_allowed", **H3_CASES["charge_on_its_own"][0]))
     rows = _capacity_rows(folder)
     for part, size in (("charge", 40.0 / 3.0), ("discharge", 160.0 / 3.0)):
@@ -145,7 +147,9 @@ def test_flow_capacity_of_parts_retired_on_their_own(tmp_path_factory) -> None:
     folder = _outputs(tmp_path_factory, "sep_h4_separate", _base(**R3_BASE),
                       _separate(unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0,
                                 number_of_existing_storages=1.0, invest_method="retire_no_limit",
-                                lifetime_technical=20.0, charge_discharge_method="simultaneous_allowed", **H4_FIXED,
+                                lifetime_technical=20.0,
+                                lifetime_method="reinvest_automatic",
+                                charge_discharge_method="simultaneous_allowed", **H4_FIXED,
                                 **H4_CASES["separate"][0]))
     rows = _capacity_rows(folder)
     for part, divested, total in (("charge", 260.0 / 3.0, 40.0 / 3.0), ("discharge", 90.0, 10.0)):

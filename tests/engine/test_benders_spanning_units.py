@@ -258,6 +258,8 @@ def test_lh2_decomposition_reproduces_the_monolith(mb_data, tmp_path, monkeypatc
 DUAL_INVEST = [["unit", "dual", "invest_method", b64("invest_period", "str")],
                ["unit", "dual", "invest_cost", b64(10.0, "float")],
                ["unit", "dual", "lifetime_technical", b64(two_region.LIFETIME, "float")],
+               # the lifetime_method default before data version 86
+               ["unit", "dual", "lifetime_method", b64("reinvest_automatic", "str")],
                ["unit", "dual", "invest_max_period",
                 b64({"index_type": "str", "index_name": "period", "data": [["p2020", 1000.0]]}, "map")]]
 

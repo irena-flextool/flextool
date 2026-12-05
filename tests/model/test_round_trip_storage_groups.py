@@ -308,9 +308,11 @@ def _benders(tmp_path_factory, which: str, *, master_hosted: bool, invest: bool 
     from tests.engine._unit_db import run
 
     extra_ents, extra_vals = [], []
+    # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
     if which == "built_in" and invest:
         ents, vals = _storage("rB", unit_size_energy=4000.0, unit_size_flow=400.0, number_of_existing_storages=0.0,
-                              invest_cost_flow=1.0, invest_method="invest_no_limit", lifetime_technical=20.0)
+                              invest_cost_flow=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
+                              lifetime_method="reinvest_automatic")
         extra_ents = [["unit", "genD", None], ["unit__outputNode", ["genD", "rB"], None]]
         extra_vals = [["unit", "genD", "existing", b64(1000.0, "float")],
                       ["unit", "genD", "availability", _tmap([1.0] * 12 + [0.0] * 36)]]

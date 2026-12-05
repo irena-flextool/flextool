@@ -148,7 +148,9 @@ def _invest_objective(tmp_path_factory, chain: list[str], payback: float) -> dic
     """``{solve: {v_invest column of coal_plant: objective coefficient}}`` (unscaled build)."""
     values = [["unit", PLANT, name, b64(v, "float")] for name, v in (
         ("invest_cost", 1000.0), ("discount_rate", 0.05), ("fixed_cost", 0.0), ("lifetime_technical", 20.0),
-        ("payback_time", payback))] + [["unit", PLANT, "invest_method", b64("invest_no_limit", "str")]]
+        ("payback_time", payback))] + [["unit", PLANT, "invest_method", b64("invest_no_limit", "str")],
+                                       # the lifetime_method default before data version 86
+                                       ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")]]
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"payback_{len(chain)}_{int(payback)}", values=values,
                             base_chain=chain)
     out = {}
