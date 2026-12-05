@@ -795,8 +795,9 @@ def test_fan_without_realization_reports_investment_and_existing_fixed_cost(tmp_
     online: p2040 replacement 80 · 1000 · F_inv(p2040) and investment 40 · 1000 · F_inv(p2040).  The fixed cost of
     new capacity is that of the capacity in service in each period: p2035 80 · 20 000 · F_ops(p2035), p2040 (the
     replacement and the new 40 MW) 120 · 20 000 · F_ops(p2040)."""
-    fan = _results(tmp_path_factory, "stoch_fan_costs", FAN_VALUES, ["init", "base", "stoch"],
-                   fixture_json=FAN_JSON)
+    out = _write_csv(tmp_path_factory, "stoch_fan_costs", FAN_VALUES, ["init", "base", "stoch"],
+                     fixture_json=FAN_JSON)
+    fan = {stem: pd.read_csv(out / f"{stem}.csv") for stem in COST_STEMS if (out / f"{stem}.csv").exists()}
     discounted = fan["cost_unit_discounted__d"]
     first = _row(discounted, "p2035", "peaker")
     assert first["investment"] * MEGA == pytest.approx(80.0 * FAN_ANNUITY * FAN_F_INV["p2035"], rel=1e-7)
@@ -806,6 +807,15 @@ def test_fan_without_realization_reports_investment_and_existing_fixed_cost(tmp_
     assert second["replacement"] * MEGA == pytest.approx(80.0 * FAN_ANNUITY * FAN_F_INV["p2040"], rel=1e-7)
     assert second["fixed cost invested"] * MEGA == pytest.approx(120.0 * FAN_FIXED * FAN_F_OPS["p2040"], rel=1e-7)
     _assert_fan_reports_no_operations(fan)
+    # The fan's LP is solved, so what it computes is reported (not the investment-only output of a Benders solve
+    # without its final solve result): the investment marginal value of the peaker in both investment periods, and
+    # the capacity-margin penalty category (0: the fixture has no capacity margin).  The fan realizes no dispatch,
+    # so a table per time step has no row and is not written.
+    marginal = pd.read_csv(out / "unit_invest_marginal__d.csv")
+    assert set(marginal["period"]) == {"p2035", "p2040"}, marginal
+    total = fan["costs_discounted"].set_index("category").iloc[:, 0]
+    assert total["capacity margin penalty"] == 0.0
+    assert not [p.name for p in out.glob("*__dt*.csv")]
 
 
 FAN_LEAD_TIME = [["unit", "peaker", "construction_lead_time", b64(1.0, "float")]]

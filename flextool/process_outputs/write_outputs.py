@@ -1211,10 +1211,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             dispatch_required=not last_solve_investment_only,
         )
         start = log_time("Read flextool outputs", start, timing_recorder)
-        # No solve of the run has a dispatch (its only solve is a Benders solve without its final solve result,
-        # whose data realize no dispatch step): only the tables of INVESTMENT_ONLY_OUTPUTS.
-        no_dispatch = (last_solve_investment_only
-                       and not any(Path(raw_output_dir or 'output_raw').glob("v_flow__*.parquet")))
+        # The periods of Benders solves without their final solve result (their markers).  No solve of the run has
+        # a dispatch and such a Benders solve gave the results: only the tables of INVESTMENT_ONLY_OUTPUTS.
+        from flextool.process_outputs._no_dispatch_periods import read_benders_periods
+        benders_periods = read_benders_periods(raw_output_dir or 'output_raw')
+        no_dispatch = bool(benders_periods) and len(s.dt_realize_dispatch) == 0
         if no_dispatch:
             output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
@@ -1265,12 +1266,13 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 if func in INVESTMENT_ONLY_OUTPUTS:
                     investment_tables.add(table_name)
 
-        # Periods realized for investment only (a Benders solve without its final solve result) have no dispatch
-        # rows; without any dispatch the operation and penalty cost categories and the dispatch-only tables go.
+        # The periods of a Benders solve without its final solve result have no dispatch rows (and without any
+        # dispatch no operation and penalty cost categories); a run without a dispatch period writes no dispatch
+        # table that has no row.
         from flextool.process_outputs._no_dispatch_periods import apply_no_dispatch_periods
         operational = set(getattr(all_results.get("costs_dt_p"), "columns", ())) | {"capacity margin penalty"}
-        all_results = apply_no_dispatch_periods(all_results, s, investment_tables=investment_tables,
-                                                operational=operational)
+        all_results = apply_no_dispatch_periods(all_results, s, benders_periods,
+                                                investment_tables=investment_tables, operational=operational)
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
         hide_internal_entities(all_results, s)

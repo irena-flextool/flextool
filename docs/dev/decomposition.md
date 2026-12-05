@@ -387,17 +387,25 @@ result readers treat the Benders solve as one that reports its realized
 investment periods only.  As the last step, an `invest_slice` Benders step
 makes the CLI call `write_outputs(..., last_solve_investment_only=True)`
 (with the final solve off, and for a `none` step too, W-0570).
-`process_outputs/_no_dispatch_periods.apply_no_dispatch_periods` then
-drops the rows of the periods realized for investment only from every
-table outside `INVESTMENT_ONLY_OUTPUTS` and empties their operation and
-penalty cost cells; the solve label of such a period is its investment
-solve (`period_solve_labels`).  When no solve wrote a dispatch (no
-`v_flow` parquet): `read_variables` does not require `v_flow`, only
-`INVESTMENT_ONLY_OUTPUTS` run (input sets, costs, capacities, cohorts),
-the operation and penalty categories, the dispatch plot groups and every
-table with a `time` level are left out, and `summary_solve_text(...,
-investment_only=True)` writes the objective (the Benders upper bound) with
-the investment and fixed cost lines only.
+The slice also writes a marker of its realized investment periods
+(`_no_dispatch_periods.write_benders_marker`, `benders_no_dispatch__<solve>`
+in `output_raw/`); everything below keys on these Benders periods, never on
+a missing dispatch (a stochastic fan without a realization solve also
+realizes no dispatch, but its LP computed its investment marginal values,
+capacity-margin penalties and operation and penalty costs, and they are
+reported).  `process_outputs/_no_dispatch_periods.apply_no_dispatch_periods`
+drops the rows of the Benders periods that no solve realizes the dispatch
+of from every table outside `INVESTMENT_ONLY_OUTPUTS` and empties their
+operation and penalty cost cells; the solve label of such a period is its
+investment solve (`period_solve_labels`).  When those Benders periods are
+the run's only realized periods (no dispatch period): `read_variables` does
+not require `v_flow`, only `INVESTMENT_ONLY_OUTPUTS` run (input sets,
+costs, capacities, cohorts), the operation and penalty categories, the
+dispatch plot groups and every table with a `time` level are left out, and
+`summary_solve_text(..., investment_only=True)` writes the objective (the
+Benders upper bound) with the investment and fixed cost lines only.  In any
+other run without a dispatch period, a dispatch table without a row is not
+written.
 
 The `--region <GROUP_NAME>` flag is a separate, filter-only entry
 point that emits a per-region input directory and exits without

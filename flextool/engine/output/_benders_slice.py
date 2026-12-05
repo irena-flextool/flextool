@@ -143,6 +143,11 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
     # No dispatch: the slices realize the solve's investment periods only.
     flex_data = without_dispatch(flex_data)
     invest_periods = _load_realized_periods(realized_periods_csv, provider=provider)
+    # The marker: these periods have no dispatch from this solve (process_outputs._no_dispatch_periods).
+    from flextool.process_outputs._no_dispatch_periods import write_benders_marker
+
+    write_benders_marker(output_dir, roll_name,
+                         invest_periods if invest_periods is not None else flex_data.realized_invest_periods)
     write_all_params_realized_slice(flex_data, snap, solve_name=roll_name, output_dir=output_dir,
                                     realized_invest_periods=invest_periods)
     write_all_sets_realized_slice(flex_data, snap, solve_name=roll_name, output_dir=output_dir,
