@@ -1,4 +1,4 @@
-"""A nested lower solve starts where its upper solve's plan starts (4.9.0 D34).
+"""A nested lower solve starts where its upper solve's plan starts.
 
 Toy (the SL-1 toy U / V shapes of ``test_storage_level_plan``): two periods of 96 h at 1 h, each on its own timeline
 (p1: steps t0001-t0096, p2: u0001-u0096).  Demand 10 MW, PV 15 MW, gas 20 MW at 100 CUR/MWh, a round_trip storage S

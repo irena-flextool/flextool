@@ -82,7 +82,7 @@ def _shipped() -> tuple[dict, dict[str, list[str]]]:
         lists.setdefault(name, []).append(value)
     v83_back = {key: old for key, (old, _new) in v83._v83_superseded_texts().items()}
     before_v85 = names_before_v85()
-    # The 4.8.0 text where data version 86 edited it (4.9.0 D11 / D18: co2_max_period names co2_max_nested_method); a
+    # The 4.8.0 text where data version 86 edited it (co2_max_period names co2_max_nested_method); a
     # definition v86 renamed is under its name at 85.
     at_85 = {(cls, new): (cls, old) for cls, old, new in V86_RENAMES}
     keys = [(before_v85.get(at_85.get((r[0], r[1]), (r[0], r[1])), at_85.get((r[0], r[1]), (r[0], r[1]))),

@@ -1,4 +1,4 @@
-"""Data version 86 (FlexTool 4.9.0): the lifetime_method default and the existing schedule (EX-1), the storage plan
+"""Data version 86 (FlexTool 4.8.0): the lifetime_method default and the existing schedule (EX-1), the storage plan
 renames (SL-1) and co2_max_nested_method (CO2-H).
 
 One database at 85 (alternatives A, B; scenario S = [B, A] lowest rank first, T = [A]) touches all three:
@@ -186,7 +186,7 @@ def test_co2_max_nested_method(migrated) -> None:
 
 def test_definitions_match_the_schema(migrated) -> None:
     """Every definition the step adds, renames or edits has the default, list and description of the shipped schema
-    (the migrated 4.8.0 texts become the 4.9.0 ones)."""
+    (the migrated 4.8.0 texts become the data version 86 ones)."""
     url, _printed = migrated
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
     keys = [(cls, name) for cls in ("unit", "connection") for name in (

@@ -238,7 +238,7 @@ def test_compare_inputs_is_short(mctx) -> None:
     water_sink (only in test_a_lot) had 4 node values; it has ``node_type`` balance and 5 storage values (count,
     storage_method, storage_start_end_method, storage_state_start, unit_size_energy): +2.
 
-    Data version 86 (4.9.0 D10: lifetime_method defaults to reinvest_choice) writes reinvest_automatic next to each
+    Data version 86 (lifetime_method defaults to reinvest_choice) writes reinvest_automatic next to each
     lifetime_technical that relied on the old default, so the four differing lifetimes (battery_invest: storage
     battery and connection battery_inverter; coal_invest: unit coal_plant; wind_invest: unit wind_plant, all in
     test_a_lot only) bring four lifetime_method values: 164 + 4 = 168."""

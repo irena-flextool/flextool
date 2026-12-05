@@ -154,7 +154,7 @@ def test_definitions_keep_their_defaults_and_get_the_shipped_fields(renamed) -> 
 
 def test_descriptions_are_the_shipped_ones(renamed) -> None:
     """At 82 each text is the v82 one; the shipped text is that text as the later steps write it: v85 where it moved
-    the definition to ``storage``, v86 where 4.9.0 edited it (D10, D18 / D20: ``storage_nested_fix_method`` is
+    the definition to ``storage``, v86 where it edited it ( ``storage_nested_fix_method`` is
     ``storage_nested_method``)."""
     after, shipped = renamed["after"]["defs"], _shipped()
     for key, text in v82._v82_texts().items():

@@ -1,106 +1,15 @@
-## Release 4.9.0 (unreleased) — data version 86
+## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
-### Behaviour changes — read before upgrading
-
-- **A per-period `existing` is a schedule.** A period map of `existing` (unit, connection) or of
-  `number_of_existing_storages` (storage, and so its energy and flow capacity) is now the existing capacity of each
-  period: `lifetime_technical` and the age (`age_at_model_start`, `build_year`) never cut it, it is never replaced
-  (also with `lifetime_method` *reinvest_automatic*) and it has no salvage value; a retirement of it counts to the end
-  of the horizon (at most the lowest later value of the map). Before, the end of life (`lifetime_technical` minus the
-  age) set the capacity to 0 from there on with *reinvest_choice* / *no_reinvestment*, the age also applied to
-  capacity the map added in a later period, and with *reinvest_automatic* the values after the end of life were
-  priced as replacements. A constant `existing` keeps the rule it had: aged, it ends at its end of life (and is
-  replaced there with *reinvest_automatic*). An age given with a period map is ignored with warning **W-0596**; a
-  period map that leaves out a period of a solve is now an error naming the entity, the parameter, the periods and the
-  solve (before: 0 in that period). Results change for such entities. In a database upgraded to data version 86,
-  note **W-0644** names, at each run, the entities whose period map comes with a `lifetime_technical` or an age, with
-  where a constant `existing` would have gone out of service.
-- **The default `lifetime_method` is `reinvest_choice`** (was *reinvest_automatic*): capacity without a
-  `lifetime_method` retires at the end of its `lifetime_technical` and the model decides what to build. The upgrade
-  to data version 86 writes `reinvest_automatic` on the units, connections and storages that have a
-  `lifetime_technical` and relied on the old default, so their results do not change. Where a scenario takes the
-  method from another alternative that the written value would override, the upgrade writes nothing and prints the
-  entity: set its `lifetime_method` yourself (*reinvest_automatic* keeps the results). Note **W-0642** names the
-  entities written and not written at each run of an upgraded database.
-- **Without a `lifetime_technical` capacity never reaches an end of life**, whatever the `lifetime_method`. Before,
-  *reinvest_choice* or *no_reinvestment* without a `lifetime_technical` on an entity with existing capacity, or one
-  that invests or retires, was an input error.
-
-- **A solve that contains several solves hands its storage plans to each of them.** With
-  `plans_to_lower_solve_periods`, a solve whose `contains_solves` lists more than one solve now hands its
-  `storage_nested_method` levels to every one of them; before, it handed them to none (only a solve that contained a
-  single solve handed them on). Results change for such databases.
-- **Long-term storage levels from a representative-period investment solve.** An investment solve on representative
-  periods with `plans_to_lower_solve_periods` now hands each storage with a `*_blended_weights`
-  `storage_binding_method` and `storage_nested_method` *fix_quantity* a chronological level plan for each period:
-  the level its chain of base periods starts the period from and the rebuilt level at every hour. The rolling
-  dispatch it contains ends each horizon at the planned level of that hour, and the roll that begins a period of a
-  storage that closes on itself each period (*bind_within_period*) starts from the plan's start of the period, so no
-  storage solve is needed between them. A planned level above the dispatch's capacity is clipped (warning W-0645); a
-  stochastic investment solve hands its `realized: yes` branch (without one: a configuration error). Before, the
-  states of the representative periods were matched to the dispatch by compressed time, which gave wrong targets:
-  results change for such databases. Such a solve now stops before it is solved with a configuration error naming
-  the storages it cannot hand: *fix_usage* or *fix_price* (the plan is a level), and *fix_quantity* or
-  *follow_quantity* without a `*_blended_weights` `storage_binding_method` (no chronological level); and when a
-  solve it contains uses another timeline in a period it hands. Before, these got wrong targets, caps or prices
-  without a warning.
-- **A nested storage restarts from the plan of the solve that contains it.** A storage with
-  `storage_nested_method` *fix_quantity*, *follow_quantity* or *fix_usage* now starts from the upper solve's planned
-  level where that plan restarts, also when it carries a level from an earlier solve: at the start of each period for
-  *bind_within_period* (also *bind_within_period_blended_weights* and, in a rolling solve, *bind_within_timeblock*),
-  and at the start of the upper solve for *bind_within_solve* (also *bind_within_solve_blended_weights*) in a rolling
-  solve. A typical case: one storage solve per period, each containing its rolling dispatch. The dispatch of a later
-  period now starts from its own storage solve's plan, not from the level the previous period's dispatch ended at.
-  The same holds for the next period of a storage solve that closes the storage on each period. Before, the dispatch
-  continued from the carried level while the upper solve still fixed its end, so its year was open: it produced or
-  spilled the difference at the cost of the dispatch. Note **W-0651** names the storages whose level steps at such a
-  restart, with both levels in the debug log. *bind_forward_only*, *fix_price* and *fix_nothing* are unchanged.
-  Results change for such chains; in a database upgraded to data version 86, note **W-0652** names the storages at
-  each run.
-
-### New features
-
-- **`storage_nested_method` *follow_quantity*.** The lower solve's storage level at each horizon end is at least the
-  upper solve's planned level; each MWh below it costs the new `storage_nested_shortfall_penalty` (CUR/MWh, constant
-  or per period; empty: half the `penalty_up` of the storage's node, note W-0646, warning W-0647 when a value is at
-  or above it). A hard floor keeps the level at the plan at the end of the model, and at each period end for
-  storages bound over periods; the storage's upward balance slack fills a floor it cannot reach (a built-in storage
-  gets that slack on its state node; a storage whose node has none is a configuration error before the upper solve
-  runs). Works below any upper
-  solve, with the level plan of a representative-period solve or the level of another solve.
-- **Result table `storage_plan__dt`** (MWh): the plan's target or floor at each horizon end and period end of the
-  lower solves, the level reached, the shortfall and the part clipped to the capacity; the run log names each
-  sub-solve that ends below the plan. `storage_state_rp__dt` now also holds the periods a solve hands plans for, so
-  the plan of an investment solve can be plotted against the dispatch (default plot "Storage plan of an upper
-  solve"). Note W-0649 names long-duration storages (at least 168 h of storage) left without a plan in a rolling
-  solve below a solve with representative periods.
-- **CO2 limits of a rolling solve from the plan of the solve that contains it.** New group parameter
-  `co2_max_nested_method`: *evenly_over_time* (default, today's rule) gives each roll the part of `co2_max_period` /
-  `co2_max_total` its horizon reaches by hours, minus what earlier rolls emitted; *cap_from_upper_level* gives it the
-  CO2 that the containing solve planned up to the roll's horizon end, plus that solve's unused allowance spread by
-  hours, minus what earlier rolls emitted, for the periods of that solve's `plans_to_lower_solve_periods`. A rolling
-  dispatch below a full-year solve then uses the budget where the year's emissions fall, not evenly over the hours.
-  A rolling solve without such a plan keeps the hours share (warning W-0650); a containing solve with representative
-  periods, or a rolling one, cannot hand the plan (a configuration error). A nested solve whose `co2_max_total`
-  follows the plan need not see every period of the model; the solve that contains it still must. Result table
-  `group__co2_plan__period__t` (group "9. extras"): the planned and realised cumulative CO2 and each roll's limit.
-
-### Improvements
-
-- **Renamed: `storage_nested_fix_method` is `storage_nested_method`** (storage; its value list too, the values
-  *fix_nothing*, *fix_quantity*, *fix_price*, *fix_usage* keep their names), and **`fix_storage_periods` is
-  `plans_to_lower_solve_periods`** (solve): the periods for which a solve hands its plans to the solves it contains.
-  The upgrade to data version 86 renames them in your database; results do not change.
-
-## Release 4.8.0 (unreleased) — storages get their own class (data version 85)
-
-Data version 85. A migrated database solves the same model (the exceptions, printed by the migration, are below),
-and the numbers of its results do not change, but the storage results move to tables of their own and results of
-FlexTool 4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit
-profiles, where no reserve link of the model has a `max_share` (both fixed, see below), and in the marginal
-investment value of capped investments and of built-in storages (an output fix, below), and with
-representative periods for `*_blended_weights` storages (bounded within their capacity in every base period, below). Testers: the Storages
-reference page has a section "What changed for my storages in 4.8.0".
+Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated
+database solves the same model (the exceptions, printed by the migration, are below), and the numbers of its results
+do not change, but the storage results move to tables of their own and results of FlexTool 4.7 are no longer plotted
+(re-run the scenarios). Results change only where a connection profile meets unit profiles, where no reserve link of
+the model has a `max_share` (both fixed, see below), and in the marginal investment value of capped investments and of
+built-in storages (an output fix, below), and with representative periods for `*_blended_weights` storages (bounded
+within their capacity in every base period, below). Testers: the Storages reference page has a section "What changed
+for my storages in 4.8.0". Data version 86 changes results where the Behaviour changes below say so: the default
+`lifetime_method`, a per-period `existing` as a schedule, and the plans an upper solve hands to the solves it
+contains.
 
 ### Behaviour changes — read before upgrading
 
@@ -217,6 +126,60 @@ reference page has a section "What changed for my storages in 4.8.0".
   per window of that duration instead of per whole block: tighter for daily-cycling batteries, at the cost of a
   larger model. New warning **W-0595**: a blend of blocks of different lengths, where the window is not used. New
   result table `storage_state_rp__dt`: the level of such storages rebuilt on the time steps of each base period.
+- **A per-period `existing` is a schedule.** A period map of `existing` (unit, connection) or of
+  `number_of_existing_storages` (storage, and so its energy and flow capacity) is now the existing capacity of each
+  period: `lifetime_technical` and the age (`age_at_model_start`, `build_year`) never cut it, it is never replaced
+  (also with `lifetime_method` *reinvest_automatic*) and it has no salvage value; a retirement of it counts to the end
+  of the horizon (at most the lowest later value of the map). Before, the end of life (`lifetime_technical` minus the
+  age) set the capacity to 0 from there on with *reinvest_choice* / *no_reinvestment*, the age also applied to
+  capacity the map added in a later period, and with *reinvest_automatic* the values after the end of life were
+  priced as replacements. A constant `existing` keeps the rule it had: aged, it ends at its end of life (and is
+  replaced there with *reinvest_automatic*). An age given with a period map is ignored with warning **W-0596**; a
+  period map that leaves out a period of a solve is now an error naming the entity, the parameter, the periods and the
+  solve (before: 0 in that period). Results change for such entities. In a database upgraded to data version 86,
+  note **W-0644** names, at each run, the entities whose period map comes with a `lifetime_technical` or an age, with
+  where a constant `existing` would have gone out of service.
+- **The default `lifetime_method` is `reinvest_choice`** (was *reinvest_automatic*): capacity without a
+  `lifetime_method` retires at the end of its `lifetime_technical` and the model decides what to build. The upgrade
+  to data version 86 writes `reinvest_automatic` on the units, connections and storages that have a
+  `lifetime_technical` and relied on the old default, so their results do not change. Where a scenario takes the
+  method from another alternative that the written value would override, the upgrade writes nothing and prints the
+  entity: set its `lifetime_method` yourself (*reinvest_automatic* keeps the results). Note **W-0642** names the
+  entities written and not written at each run of an upgraded database.
+- **Without a `lifetime_technical` capacity never reaches an end of life**, whatever the `lifetime_method`. Before,
+  *reinvest_choice* or *no_reinvestment* without a `lifetime_technical` on an entity with existing capacity, or one
+  that invests or retires, was an input error.
+- **A solve that contains several solves hands its storage plans to each of them.** With
+  `plans_to_lower_solve_periods`, a solve whose `contains_solves` lists more than one solve now hands its
+  `storage_nested_method` levels to every one of them; before, it handed them to none (only a solve that contained a
+  single solve handed them on). Results change for such databases.
+- **Long-term storage levels from a representative-period investment solve.** An investment solve on representative
+  periods with `plans_to_lower_solve_periods` now hands each storage with a `*_blended_weights`
+  `storage_binding_method` and `storage_nested_method` *fix_quantity* a chronological level plan for each period:
+  the level its chain of base periods starts the period from and the rebuilt level at every hour. The rolling
+  dispatch it contains ends each horizon at the planned level of that hour, and the roll that begins a period of a
+  storage that closes on itself each period (*bind_within_period*) starts from the plan's start of the period, so no
+  storage solve is needed between them. A planned level above the dispatch's capacity is clipped (warning W-0645); a
+  stochastic investment solve hands its `realized: yes` branch (without one: a configuration error). Before, the
+  states of the representative periods were matched to the dispatch by compressed time, which gave wrong targets:
+  results change for such databases. Such a solve now stops before it is solved with a configuration error naming
+  the storages it cannot hand: *fix_usage* or *fix_price* (the plan is a level), and *fix_quantity* or
+  *follow_quantity* without a `*_blended_weights` `storage_binding_method` (no chronological level); and when a
+  solve it contains uses another timeline in a period it hands. Before, these got wrong targets, caps or prices
+  without a warning.
+- **A nested storage restarts from the plan of the solve that contains it.** A storage with
+  `storage_nested_method` *fix_quantity*, *follow_quantity* or *fix_usage* now starts from the upper solve's planned
+  level where that plan restarts, also when it carries a level from an earlier solve: at the start of each period for
+  *bind_within_period* (also *bind_within_period_blended_weights* and, in a rolling solve, *bind_within_timeblock*),
+  and at the start of the upper solve for *bind_within_solve* (also *bind_within_solve_blended_weights*) in a rolling
+  solve. A typical case: one storage solve per period, each containing its rolling dispatch. The dispatch of a later
+  period now starts from its own storage solve's plan, not from the level the previous period's dispatch ended at.
+  The same holds for the next period of a storage solve that closes the storage on each period. Before, the dispatch
+  continued from the carried level while the upper solve still fixed its end, so its year was open: it produced or
+  spilled the difference at the cost of the dispatch. Note **W-0651** names the storages whose level steps at such a
+  restart, with both levels in the debug log. *bind_forward_only*, *fix_price* and *fix_nothing* are unchanged.
+  Results change for such chains; in a database upgraded to data version 86, note **W-0652** names the storages at
+  each run.
 
 ### New features
 
@@ -323,6 +286,30 @@ reference page has a section "What changed for my storages in 4.8.0".
   *wind_hydrogen_separate* (a *separate* hydrogen tank in kg with an electrolyser and a fuel cell); the storage
   how-to describes both. The other examples keep their *node_is_the_storage* storages, so their results stay as in
   4.7.
+- **`storage_nested_method` *follow_quantity*.** The lower solve's storage level at each horizon end is at least the
+  upper solve's planned level; each MWh below it costs the new `storage_nested_shortfall_penalty` (CUR/MWh, constant
+  or per period; empty: half the `penalty_up` of the storage's node, note W-0646, warning W-0647 when a value is at
+  or above it). A hard floor keeps the level at the plan at the end of the model, and at each period end for
+  storages bound over periods; the storage's upward balance slack fills a floor it cannot reach (a built-in storage
+  gets that slack on its state node; a storage whose node has none is a configuration error before the upper solve
+  runs). Works below any upper
+  solve, with the level plan of a representative-period solve or the level of another solve.
+- **Result table `storage_plan__dt`** (MWh): the plan's target or floor at each horizon end and period end of the
+  lower solves, the level reached, the shortfall and the part clipped to the capacity; the run log names each
+  sub-solve that ends below the plan. `storage_state_rp__dt` now also holds the periods a solve hands plans for, so
+  the plan of an investment solve can be plotted against the dispatch (default plot "Storage plan of an upper
+  solve"). Note W-0649 names long-duration storages (at least 168 h of storage) left without a plan in a rolling
+  solve below a solve with representative periods.
+- **CO2 limits of a rolling solve from the plan of the solve that contains it.** New group parameter
+  `co2_max_nested_method`: *evenly_over_time* (default, today's rule) gives each roll the part of `co2_max_period` /
+  `co2_max_total` its horizon reaches by hours, minus what earlier rolls emitted; *cap_from_upper_level* gives it the
+  CO2 that the containing solve planned up to the roll's horizon end, plus that solve's unused allowance spread by
+  hours, minus what earlier rolls emitted, for the periods of that solve's `plans_to_lower_solve_periods`. A rolling
+  dispatch below a full-year solve then uses the budget where the year's emissions fall, not evenly over the hours.
+  A rolling solve without such a plan keeps the hours share (warning W-0650); a containing solve with representative
+  periods, or a rolling one, cannot hand the plan (a configuration error). A nested solve whose `co2_max_total`
+  follows the plan need not see every period of the model; the solve that contains it still must. Result table
+  `group__co2_plan__period__t` (group "9. extras"): the planned and realised cumulative CO2 and each roll's limit.
 
 ### Improvements
 
@@ -358,6 +345,10 @@ reference page has a section "What changed for my storages in 4.8.0".
   shipped 3.x files other than v3.22.0, hash-seed determinism probes beyond one cascade, 72-roll timeline twins).
   No CI job runs them; they run locally at each minor release (`pytest -m release_only -n 8`, see CONTRIBUTING.md
   "Releasing").  A cheaper test of each behaviour stays in the per-commit run.
+- **Renamed: `storage_nested_fix_method` is `storage_nested_method`** (storage; its value list too, the values
+  *fix_nothing*, *fix_quantity*, *fix_price*, *fix_usage* keep their names), and **`fix_storage_periods` is
+  `plans_to_lower_solve_periods`** (solve): the periods for which a solve hands its plans to the solves it contains.
+  The upgrade to data version 86 renames them in your database; results do not change.
 
 ### Fixes
 

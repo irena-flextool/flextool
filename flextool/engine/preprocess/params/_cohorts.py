@@ -128,7 +128,7 @@ BOUNDED_METHODS: tuple[str, ...] = (REINVEST_CHOICE, NO_REINVESTMENT)
 _INF = float("inf")
 #: The behaviour change of the ``closest_seam`` default of ``end_of_life_method`` (``_behaviour_changes``).
 END_OF_LIFE_CLOSEST_SEAM = "end_of_life_closest_seam"
-#: The behaviour-change markers of the 4.9.0 upgrade (data version 86) whose notices this module prints.
+#: The behaviour-change markers of the 4.8.0 upgrade to data version 86 whose notices this module prints.
 LIFETIME_METHOD_WRITTEN = "lifetime_method_written"
 EXISTING_SCHEDULE = "existing_schedule"
 

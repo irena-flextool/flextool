@@ -270,7 +270,7 @@ def imported(imported_with_report: tuple[str, ImportReport]) -> str:
 #:   availability x capacity, the other units and transfers by their flow,
 #:   exports on the demand side.  It is the pre-v79 counting that differed
 #:   from FT2, so a new import has nothing to warn about -> removed like the rest.
-#: * lifetime_method_written (v86, 4.9.0 D10 / D12): the importer writes a
+#: * lifetime_method_written (v86): the importer writes a
 #:   lifetime (lifetime_technical from v81) on the units, storages and
 #:   connections and no lifetime_method; v86 writes reinvest_automatic there,
 #:   the default the import was made under (FT2 pays the annuity for ever, it

@@ -100,7 +100,7 @@ OLD_LABELS = {
     ('storage_state_dt_e', 'chunks', '', 'ylabel'): 'MWh',
     ('storage_state_dt_e', 'default', '', 'ylabel'): 'MWh',
     ('storage_state_rp_dt_e', 'default', '', 'ylabel'): 'MWh',
-    # The plan of an upper solve (4.9.0): '{A}', the amount unit of the storage, MWh for an MWh storage.
+    # The plan of an upper solve (4.8.0): '{A}', the amount unit of the storage, MWh for an MWh storage.
     ('storage_plan_dt_ep', 'default', '', 'ylabel'): 'MWh',
     ('unit_VRE_potential_outputNode_d_ee', 'debug', '', 'xlabel'): 'MWh (annualized)',
     ('unit_VRE_potential_outputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',

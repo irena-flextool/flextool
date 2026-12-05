@@ -285,7 +285,7 @@ def test_plan_target_clipped_to_the_capacity():
 
 
 def test_stochastic_upper_solve_without_realized_branch_refused(tmp_path_factory):
-    """B5: a stochastic representative-period solve plans only the realised branch of a period (4.9.0 D4)."""
+    """B5: a stochastic representative-period solve plans only the realised branch of a period."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="realized: yes"):
@@ -356,7 +356,7 @@ def test_follow_quantity_floor_filled_by_slack(tmp_path_factory):
 
 
 def test_follow_quantity_without_upward_slack_refused(tmp_path_factory):
-    """Q-A (4.9.0 D17): a follow_quantity storage whose node has no upward slack is a configuration error."""
+    """Q-A: a follow_quantity storage whose node has no upward slack is a configuration error."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="no upward balance slack"):

@@ -367,7 +367,7 @@ def _obj_storage_follow_shortfall(b: _Build) -> Expr | None:
     # ─── OBJ. ─── storage_follow_quantity_shortfall ──────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # + Σ_{(n,d,t) ∈ follow_target} vq_follow_quantity_short[n,d,t] · λ[n,d,t] · w_ev[d,t]
-    #   λ = storage_nested_shortfall_penalty[n,d] where given, else ½ · penalty_up[n,d,t]   (4.9.0 D15)
+    #   λ = storage_nested_shortfall_penalty[n,d] where given, else ½ · penalty_up[n,d,t]
     #   w_ev = timestep_weight · inflation_op / period_share · branch_weight
     # Prices each MWh a follow_quantity storage ends a horizon below the planned level (CUR/MWh).  A point event
     # at the horizon end, weighted as the storage reference price term (no step_duration).

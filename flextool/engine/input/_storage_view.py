@@ -509,7 +509,7 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
     inflow = given.get("inflow")
     signs = _leaves(inflow) if inflow is not None else []
     up, down = any(x < 0.0 for x in signs), any(x > 0.0 for x in signs)
-    # follow_quantity needs the upward slack: it fills a hard floor the storage cannot reach (4.9.0 D14, D17).
+    # follow_quantity needs the upward slack: it fills a hard floor the storage cannot reach.
     up = up or value("storage_nested_method") == "follow_quantity"
     node_values["penalty_method"] = {(True, True): "regular", (True, False): "up_only", (False, True): "down_only",
                                      (False, False): "off"}[(up, down)]

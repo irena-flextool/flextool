@@ -207,7 +207,7 @@ def plan_report(d) -> "pl.DataFrame | None":
 def _follow_price(b: _Build, target: pl.DataFrame) -> pl.DataFrame:
     """``(n, d, t, value)``: the shortfall price (CUR/MWh) of each row of ``target``: the user's
     storage_nested_shortfall_penalty of the node in the period (``storage_roll_end`` ``follow_price``; a period row
-    wins over the constant), else half the penalty_up of the node at the step (4.9.0 D15).  Note W-0646 names the
+    wins over the constant), else half the penalty_up of the node at the step.  Note W-0646 names the
     nodes that take the default; warning W-0647 those whose own price is at or above penalty_up."""
     d = b.d
     keys = target.select("n", "d", "t").with_columns(_n=pl.col("n").cast(pl.Utf8), _d=pl.col("d").cast(pl.Utf8),

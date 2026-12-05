@@ -138,7 +138,7 @@ def without_built_in_storages(data: dict) -> dict:
 
 def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its class and name at data version 86) with the v86 text edits undone: the
-    description a database at 85 holds (the 4.8.0 shipped text, where the shipped schema has the 4.9.0 one)."""
+    description a database at 85 holds (the 4.8.0 shipped text, where the shipped schema has the one of data version 86)."""
     from flextool.update_flextool.db_migration import v86
 
     if text is None:

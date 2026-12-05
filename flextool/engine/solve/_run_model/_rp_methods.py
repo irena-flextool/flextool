@@ -107,7 +107,7 @@ def _check_nested_storage_plan(*, state, complete_solve_name: str, rp_periods: l
       whose period is on another base timeline than the plan (the plan is placed by its timeline steps);
     * any solve: a follow_quantity storage whose node has no upward balance slack (a node without a balance, or
       penalty_method off or down_only): its hard floor, where the plan cannot be reached, would be an infeasible LP
-      (4.9.0 D17, D28).  A built-in follow_quantity storage gets the slack on its state node (storage view).
+      A built-in follow_quantity storage gets the slack on its state node (storage view).
     """
     children = list(state.solve.contains_solves.get(complete_solve_name) or [])
     handed = {child: state.solve.plan_periods_handed(complete_solve_name, child) for child in children}

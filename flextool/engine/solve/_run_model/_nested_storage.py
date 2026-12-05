@@ -155,7 +155,7 @@ def check_plan_periods(*, state, solve: str, complete_solve_name: str, parent: "
                        parent_complete: "str | None", parent_handoff, active_time_lists: dict) -> None:
     """Raise when the representative-period upper solve ``parent_complete`` hands its plans for a period of
     ``solve`` (``SolveConfig.hands_plans``) and has storages with a plan method, but no plan for that period: a
-    stochastic upper solve plans only the realised branch of a period (4.9.0 D4), so one without a ``realized: yes``
+    stochastic upper solve plans only the realised branch of a period, so one without a ``realized: yes``
     branch there has none."""
     if parent is None or parent_complete is None or not plan_nodes(parent_handoff):
         return
@@ -191,7 +191,7 @@ def _upper_level_at(*, node: str, parent: str, parent_handoff, active_time_lists
 
 
 #: The lower-solve binding methods that bind a storage over periods: it gets the hard floor of follow_quantity at
-#: every period end (4.9.0 D14; the *_blended_weights forms fall back to these in a solve without representative
+#: every period end (the *_blended_weights forms fall back to these in a solve without representative
 #: periods).
 BOUND_OVER_PERIODS: frozenset[str] = frozenset({"bind_within_solve", "bind_forward_only"})
 _NSM_KEY = "input/node__storage_nested_method"
@@ -489,7 +489,7 @@ def _record_usage(store: "_RollingStorage", instance: tuple, handoff, period_bra
 def _upper_restart_level(*, node: str, method: str, at: tuple, upper: list, parent_handoff, time_index,
                          store: _RollingStorage, planned: bool) -> "float | None":
     """The level (MWh) the upper solve's plan for ``node`` restarts from at the instant ``at`` (``(period rank,
-    base index)``), or None where its plan continues there (4.9.0 D34).  ``method``: the node's binding method in the
+    base index)``), or None where its plan continues there.  ``method``: the node's binding method in the
     lower solve; ``upper``: the upper sub-solve's steps (:func:`_upper_steps`).
 
     * bind_within_period: where a period begins.  For a node of a representative-period plan, the plan's start of
@@ -543,7 +543,7 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     (:func:`plan_nodes`) borrows the plan's level at that instant (:func:`_plan_level`).
 
     A node the upper solve fixes by quantity or usage starts from the upper's level also when it carries a level,
-    where the upper's plan for it restarts (:func:`_upper_restart_level`, 4.9.0 D34): at the first step of a period
+    where the upper's plan for it restarts (:func:`_upper_restart_level`): at the first step of a period
     (bind_within_period) or at the upper solve's first step (bind_within_solve in a rolling solve), in a period the
     upper solve hands its plans for to this solve (``handed``, plans_to_lower_solve_periods; a forecast branch
     period by the period it branches from, ``period_branch``).  The carried

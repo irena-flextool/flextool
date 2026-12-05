@@ -132,7 +132,7 @@ def _shipped(*, as_v81: bool = False) -> tuple[dict, dict[str, list[str]]]:
     for name, value in schema["parameter_value_lists"]:
         lists.setdefault(name, []).append(value)
     before_v85 = names_before_v85()
-    # The 4.8.0 text where data version 86 edited it (4.9.0 D6 / D7: build_year and age_at_model_start apply to a
+    # The 4.8.0 text where data version 86 edited it (build_year and age_at_model_start apply to a
     # constant existing only); a definition v86 renamed is under its name at 85.
     at_85 = {(cls, new): (cls, old) for cls, old, new in V86_RENAMES}
     texts = {before_v85.get(at_85.get((r[0], r[1]), (r[0], r[1])), at_85.get((r[0], r[1]), (r[0], r[1]))):

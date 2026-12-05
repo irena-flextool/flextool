@@ -367,7 +367,7 @@ def test_time_range_on_a_period_time_map_keeps_every_period() -> None:
 
 #: unit coal_plant's parameters with a value in some alternative of tests.json (its parameter_values rows).
 #: lifetime_method: the v86 upgrade wrote reinvest_automatic where coal_plant has its lifetime_technical 30 (alternatives
-#: coal_invest and retire), the default it relied on before 4.9.0 (D10).
+#: coal_invest and retire), the default it relied on before data version 86.
 COAL_PLANT_STORED = [
     "availability", "conversion_method", "cumulative_max_capacity", "discount_rate", "efficiency",
     "efficiency_at_min_load", "existing", "fixed_cost", "invest_cost", "invest_max_period", "invest_max_total",

@@ -438,7 +438,7 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     (85, "node", "existing", "storage", "number_of_existing_storages"),
     (85, "node", "virtual_unitsize", "storage", "unit_size_energy"),
     (85, "node__profile", "profile_method", "storage__profile", "profile_method"),
-    # v86 (4.9.0 D18 / D19): the storage plan renames (v86.V86_RENAMES).
+    # v86: the storage plan renames (v86.V86_RENAMES).
     (86, "storage", "storage_nested_fix_method", "storage", "storage_nested_method"),
     (86, "solve", "fix_storage_periods", "solve", "plans_to_lower_solve_periods"),
 )

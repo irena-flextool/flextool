@@ -18,7 +18,7 @@ RERUNNABLE_HEAD_STEP: dict[int, Callable] = {86: _migrate_v86_schema_batch}
 
 def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the schema step of the current release adds: what a database at that version
-    must have (on the classes it has).  4.9.0 has one step, 86 (:func:`v86.v86_head_additions`)."""
+    must have (on the classes it has).  4.8.0 ends with step 86 (:func:`v86.v86_head_additions`)."""
     if FLEXTOOL_DB_VERSION != 86:
         return set(), {}
     return v86_head_additions()
@@ -59,7 +59,7 @@ def _head_schema_missing_ro(path) -> bool:
 
 def _head_superseded() -> dict[tuple[str, str], list[tuple[str | None, str]]]:
     """The superseded shipped ``(default, description)`` pairs that the refresh of the current data version replaces,
-    per definition.  None at 86: no 4.8.0 shipped pair is superseded by 4.9.0 other than through step 86."""
+    per definition.  None at 86: no 4.8.0 shipped pair is superseded other than through step 86."""
     return {}
 
 
@@ -133,7 +133,7 @@ def _refresh_v84_release(db) -> None:
     has (:data:`_V83_NEW_MEMBERS`), the v84 value list and definition it lacks
     (:func:`v84_branching._v84_definitions_part`) and the current description in place of a superseded shipped one
     (by text alone).  A file stamped 84 by a 4.7.0 pre-release build lacks some of them, and the walk from 84 runs
-    only step 85.  Removed with the other pre-release repairs by item 308 (4.9.0).  Idempotent."""
+    only step 85.  Removed with the other pre-release repairs by item 308 (after 4.8.0).  Idempotent."""
     from flextool.update_flextool.db_migration.v84_branching import (
         _v84_definitions_part,
         _v84_dispatch_realization_texts,

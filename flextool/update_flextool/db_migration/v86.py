@@ -1,4 +1,4 @@
-"""Data version 86 (FlexTool 4.9.0): ``lifetime_method`` defaults to ``reinvest_choice`` and a per-period existing is a
+"""Data version 86 (FlexTool 4.8.0): ``lifetime_method`` defaults to ``reinvest_choice`` and a per-period existing is a
 schedule (written where the old default applied, markers ``lifetime_method_written`` and ``existing_schedule``);
 ``storage_nested_fix_method`` is ``storage_nested_method`` (with ``follow_quantity`` and
 ``storage_nested_shortfall_penalty``) and ``fix_storage_periods`` is ``plans_to_lower_solve_periods`` (marker
@@ -321,7 +321,7 @@ def _v86_plan_start_marker(db) -> None:
     """The marker ``nested_storage_start_at_plan_start`` (``{"since": 86, "storages": [...]}``) when a solve has
     ``contains_solves`` and a storage has ``storage_nested_method`` fix_quantity or fix_usage (in some alternative;
     read after the rename): such a storage now starts from the upper solve's plan where it restarts, also over a
-    carried level (4.9.0 D34).  Broader than the change (alternatives are not combined per scenario); a run names
+    carried level.  Broader than the change (alternatives are not combined per scenario); a run names
     the storages that jump.  No value is rewritten; idempotent."""
     if not (db.get_item("entity_class", name="solve") and db.get_item("entity_class", name="storage")):
         return

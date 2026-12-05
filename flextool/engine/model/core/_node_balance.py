@@ -517,7 +517,7 @@ def _eq_storage_follow_quantity(b: _Build) -> None:
         # ─────────────────────────────────────────────────────────────────────────
         # v_state[n,d,t] · state_unitsize[n] ≥ F[n,d]
         #   ∀ n with storage_roll_end(follow_floor) F[n] for period d, (n,d,t) ∈ nodeState_last_dt
-        # The hard floor of follow_quantity (4.9.0 D14): F is the planned level at the end of the model (in the
+        # The hard floor of follow_quantity: F is the planned level at the end of the model (in the
         # roll whose horizon reaches it) and, for a storage bound over periods in this solve (bind_within_solve,
         # bind_forward_only), at the end of each period whose last step the horizon holds; clipped as L.  The
         # node's upward balance slack fills a floor the storage cannot reach (a configuration error before the
