@@ -14,6 +14,7 @@ from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG, child_env
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.project_utils import get_projects_dir
 from flextool.sqlite_url import sqlite_url_string
@@ -222,7 +223,8 @@ class AddDialog(tk.Toplevel):
 
         # ── Modal behaviour ─────────────────────────────────────────
         self.transient(parent)
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
 
         # No fixed size — the dialog takes only the space its widgets need.
         # The old fixed cw*77 x lh*45 box left most of it empty and grew huge
@@ -499,14 +501,15 @@ class AddDialog(tk.Toplevel):
         """
         if callback is None:
             return
-        had_grab = self.grab_current() is self
+        had_grab = self._grab.held
         if had_grab:
-            self.grab_release()
+            self._grab.release()
         try:
             callback(name)
         finally:
             if had_grab and self.winfo_exists():
-                self.grab_set()
+                self._grab = ModalGrab(self)
+                self._grab.start()
 
     def _on_choose_external(self) -> None:
         """Register external files as input source references (no copy)."""
@@ -893,5 +896,5 @@ class AddDialog(tk.Toplevel):
 
     def _on_back(self) -> None:
         """Close the dialog."""
-        self.grab_release()
+        self._grab.release()
         self.destroy()

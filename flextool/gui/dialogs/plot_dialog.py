@@ -8,6 +8,7 @@ from tkinter import ttk
 
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.config_parser import parse_plot_configs
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.data_models import PlotSettings, ProjectSettings
@@ -309,7 +310,8 @@ class PlotDialog(tk.Toplevel):
 
         # ── Modal behaviour ──────────────────────────────────────
         self.transient(parent)
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
 
         # ── Font metrics for DPI-aware sizing ───────────────────
         from flextool.gui.ui_metrics import get_metrics
@@ -433,7 +435,7 @@ class PlotDialog(tk.Toplevel):
             logger.error("Failed to save plot settings: %s", exc)
             message_box.tell(self, "The settings were not saved", str(exc), kind="error")
 
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
 

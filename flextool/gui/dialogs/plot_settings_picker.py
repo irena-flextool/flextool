@@ -41,6 +41,7 @@ import numpy as np
 import yaml
 
 from flextool import project_paths
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.scenario_comparison.plot_settings_seed import dump_plot_settings
 from flextool.sqlite_url import sqlite_url_string
 
@@ -527,28 +528,9 @@ class ColorPickerDialog(tk.Toplevel):
         self.bind("<Return>", lambda _e: self._on_ok())
         self.bind("<Escape>", lambda _e: self._on_cancel())
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        self._grab_when_viewable()
-
-    def _grab_when_viewable(self) -> None:
-        """Acquire the modal grab as soon as the window is mapped.
-
-        ``grab_set`` on a not-yet-mapped Toplevel raises ``"grab failed:
-        window not viewable"`` under some window managers (the Toplevel is
-        created but the WM hasn't mapped it yet).  Retry on the Tk event
-        loop until it maps, then take keyboard focus on OK (the Enter
-        target).  Guarded against a window destroyed before it ever mapped.
-        """
-        if not self.winfo_exists():
-            return
-        try:
-            self.grab_set()
-        except tk.TclError:
-            self.after(20, self._grab_when_viewable)
-            return
-        try:
-            self._ok_button.focus_set()
-        except tk.TclError:
-            pass
+        # The modal grab once the window is mapped, then the keyboard focus on OK (the Enter target).
+        self._grab = ModalGrab(self, focus=lambda: self._ok_button)
+        self._grab.start()
 
     # ── Link logic ────────────────────────────────────────────────
     def _on_pos_change(self, hex_str: str) -> None:

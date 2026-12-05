@@ -6,6 +6,8 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
+from flextool.gui.dialogs._modal_base import ModalGrab
+
 
 class UpdateDialog(tk.Toplevel):
     """Ask the user to confirm a FlexTool self-update.
@@ -145,7 +147,8 @@ class UpdateDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind("<Escape>", lambda _e: self._on_cancel())
 
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
         self.update_idletasks()
         pw, ph = parent.winfo_width(), parent.winfo_height()
         px, py = parent.winfo_rootx(), parent.winfo_rooty()
@@ -229,8 +232,5 @@ class UpdateDialog(tk.Toplevel):
         self._close()
 
     def _close(self) -> None:
-        try:
-            self.grab_release()
-        except tk.TclError:
-            pass
+        self._grab.release()
         self.destroy()

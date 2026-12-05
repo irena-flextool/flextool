@@ -9,6 +9,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from flextool.gui.data_models import TIMESTAMP_FORMAT
+from flextool.gui.dialogs._modal_base import ModalGrab
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +102,8 @@ class FilePickerDialog(tk.Toplevel):
 
         # ── Modal behaviour ──────────────────────────────────────
         self.transient(parent)
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
 
         # ── Dialog size ──────────────────────────────────────────
         # Em-derive defaults so the picker scales with the user's font size.
@@ -456,13 +458,13 @@ class FilePickerDialog(tk.Toplevel):
         else:
             self._result = selected_paths[0]
 
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
     def _on_cancel(self) -> None:
         """Cancel and close."""
         self._result = None
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
     # ── Helpers ──────────────────────────────────────────────────

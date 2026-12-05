@@ -25,6 +25,7 @@ from flextool import project_package as pp
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.dialogs import message_box
+from flextool.gui.dialogs._modal_base import ModalGrab
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +117,8 @@ class ExportDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Escape>", lambda _e: self._on_close())
         _centre(self, parent)
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
 
     # ── Widgets ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -350,7 +352,7 @@ class ExportDialog(tk.Toplevel):
         if self._worker is not None:
             self._set_status("The export is still being written; close when it is done.", ERROR_FG)
             return
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
 
@@ -391,7 +393,8 @@ class ImportDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind("<Escape>", lambda _e: self._on_cancel())
         _centre(self, parent)
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
 
     def _build(self) -> None:
         pad = dict(padx=10, pady=4)
@@ -433,7 +436,6 @@ class ImportDialog(tk.Toplevel):
 
         picker = FilePickerDialog(self, title="Choose a FlexTool project package", initialdir=str(Path.cwd()),
                                   filetypes=[("FlexTool project package", "*.zip"), ("All files", "*")])
-        self.grab_set()
         if picker.result:
             self.load(Path(picker.result))
 
@@ -515,7 +517,7 @@ class ImportDialog(tk.Toplevel):
             return
         self.report = worker.result  # type: ignore[assignment]
         self.result = self.report.name
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
     def _on_cancel(self) -> None:
@@ -523,16 +525,8 @@ class ImportDialog(tk.Toplevel):
             self.status_label.configure(text="The project is still being imported; close when it is done.")
             return
         self.result = None
-        self.grab_release()
+        self._grab.release()
         self.destroy()
-
-
-def _regrab(parent: tk.Misc) -> None:
-    try:
-        if isinstance(parent, tk.Toplevel) and parent.winfo_exists():
-            parent.grab_set()
-    except tk.TclError:
-        pass
 
 
 def show_export_dialog(parent: tk.Misc, project_dir: Path, *, jobs_running: Callable[[], bool] | None = None
@@ -540,7 +534,6 @@ def show_export_dialog(parent: tk.Misc, project_dir: Path, *, jobs_running: Call
     """Open the export dialog and wait; returns the manifest of the written package, or ``None``."""
     dlg = ExportDialog(parent, project_dir, jobs_running=jobs_running)
     parent.wait_window(dlg)
-    _regrab(parent)
     return dlg.manifest
 
 
@@ -548,5 +541,4 @@ def ask_import(parent: tk.Misc, projects_dir: Path) -> pp.ImportReport | None:
     """Open the import dialog and wait; returns the import report, or ``None`` when nothing was imported."""
     dlg = ImportDialog(parent, projects_dir)
     parent.wait_window(dlg)
-    _regrab(parent)
     return dlg.report

@@ -19,6 +19,7 @@ from flextool import project_paths
 from flextool import run_record
 from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
 from flextool._resources import package_data_path
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.project_utils import (
     get_projects_dir,
     list_projects,
@@ -6511,8 +6512,8 @@ class MainWindow(tk.Tk):
             dlg.geometry(f"+{px + (pw - dw) // 2}+{py + (ph - dh) // 2}")
         except tk.TclError:
             pass
-        dlg.grab_set()
-        dlg.focus_set()
+        # The grab once the dialog is viewable (a window manager maps it later than update_idletasks returns).
+        ModalGrab(dlg, focus=lambda: dlg).start()
 
     # ── Output generation button handlers ─────────────────────────
 

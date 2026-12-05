@@ -14,6 +14,10 @@
   one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row
   series became a single number.  Sets now come back as the sets the run held, also with more members (their
   CSVs no longer carry a `scenario` column).
+- **The window's dialogs open on every desktop.** The Project menu, Plot settings, parameter group, file, Update,
+  Add input sources, project export and import dialogs asked for the keyboard and mouse before the desktop had shown
+  them; on a desktop that shows windows a moment later this failed and the dialog did nothing.  Every dialog now
+  waits until it is shown, and closing a dialog opened over another gives the input back to the one underneath.
 - **An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.** The
   window's runtime context file now records when its process started; a file whose process id now belongs to
   another process is skipped and cleaned up at the next start.

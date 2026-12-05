@@ -2301,8 +2301,10 @@ class TestColorPickerDialogKeys:
         """A ``grab_set`` that fails because the window is not yet viewable
         must NOT propagate out of ``__init__`` — otherwise the whole color
         edit aborts and nothing is saved (the real-WM crash).  The grab is
-        retried on the event loop instead."""
+        taken once the window is viewable and retried on the event loop when
+        it fails there."""
         from flextool.gui.dialogs.plot_settings_picker import ColorPickerDialog
+        from tests.gui.assistant.tk_helpers import pump
 
         calls = {"n": 0}
         orig = tk.Toplevel.grab_set
@@ -2315,10 +2317,16 @@ class TestColorPickerDialogKeys:
 
         monkeypatch.setattr(tk.Toplevel, "grab_set", flaky)
         # Must construct cleanly despite the first grab_set raising.
-        dlg = ColorPickerDialog(tk_root, "coal", "#212121", "#212121", True)
-        assert dlg.winfo_exists()
-        assert calls["n"] >= 1
-        dlg._on_cancel()
+        host = tk.Toplevel(tk_root)     # a shown parent (a dialog over the withdrawn root is never mapped)
+        try:
+            pump(host, lambda: bool(host.winfo_viewable()), timeout=5)
+            dlg = ColorPickerDialog(host, "coal", "#212121", "#212121", True)
+            assert dlg.winfo_exists()
+            pump(dlg, lambda: dlg.grab_current() is dlg, timeout=5)
+            assert calls["n"] >= 2      # the first try raised, a later one took the grab
+            dlg._on_cancel()
+        finally:
+            host.destroy()
 
 
 class TestPickerKeyboardEdit:
