@@ -1530,7 +1530,8 @@ def native_run_model(state, solver) -> int:
             state=state, solve=solve, complete_solve_name=complete_solve[solve], parent=parent_roll.get(solve),
             parent_handoff=parent_handoff, provider=sub_solve_provider, routed_state=_routed_state,
             active_time_lists=active_time_lists, time_index=_time_index, model_start=_model_start,
-            is_rp=_is_rp_solve, store=_rolling_storage, handed=_handed)
+            is_rp=_is_rp_solve, store=_rolling_storage, handed=_handed,
+            period_branch=period__branch_lists[solve])
         # An upper-level fix restated at the horizon end: the level interpolated inside an upper step, the fix_usage
         # cap cumulative over the instance.
         _nested_rows = _nested_end_rows(
@@ -1565,8 +1566,7 @@ def native_run_model(state, solver) -> int:
             if parent_handoff is not None else set(),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
-            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve),
-            planned=plan_nodes(parent_handoff))
+            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve))
         for _key in (_provider_keys.HANDOFF_ROLL_END_STATE, _provider_keys.HANDOFF_UPWARD_ROLL_END_STATE):
             sub_solve_provider.put(
                 _key, _routed_state if _routed_state is not None

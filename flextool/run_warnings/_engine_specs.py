@@ -1342,4 +1342,25 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "*evenly_over_time*."
         ),
     ),
+    WarningSpec(
+        code="W-0651",
+        message="storage restarts from the plan of the upper solve in '{solve}'",
+        title="Nested solve: storage restarts from the upper plan",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages are fixed by the solve that contains this solve (`storage_nested_method` *fix_quantity*,"
+            " *follow_quantity* or *fix_usage*), and this solve starts where that solve's plan for them restarts: at the start of a "
+            "period for *bind_within_period* (also its *_blended_weights* form and *bind_within_timeblock* in a "
+            "rolling solve), or at the start of the containing solve for *bind_within_solve* in a rolling solve. "
+            "They start from the planned level there instead of the level realised before (for example by the "
+            "dispatch of the previous period under another storage solve), so the stored energy steps by the "
+            "difference. That is expected when the periods stand for separate years: each period then closes on "
+            "its own plan instead of buying or spilling the difference. The debug log gives both levels per "
+            "storage (MWh).\n\n"
+            "**How to fix:** nothing, unless the periods are meant to follow each other in time: then use "
+            "*bind_forward_only* or *bind_within_solve* in the storage solve so that its plan continues from the "
+            "level realised before it."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

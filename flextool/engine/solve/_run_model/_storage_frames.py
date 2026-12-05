@@ -78,6 +78,10 @@ class _RollingStorage:
         self.model_start: dict = {}
         # plan_points[node]: (the level plan, its known levels by period rank) (:func:`_nested_storage._plan_points`).
         self.plan_points: dict = {}
+        # restarted[solve]: the nodes a sub-solve starts from where its upper solve's plan restarts, also over a
+        # carried level (:func:`_nested_storage._borrow_upper_start`); a roll that begins a period continues it from
+        # there (:func:`_rolling_storage._scope_rows`).
+        self.restarted: dict = {}
 
     def model_start_of(self, level: int, node: str) -> "float | None":
         """The level (MWh) ``node`` started the model from at nesting ``level``; a level that did not start it

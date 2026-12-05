@@ -1281,7 +1281,15 @@ horizon end gets a `storage_roll_end` row `plan_fix_quantity`, which
 `node_balance_fix_quantity_eq_lower` target clipped to
 `p_state_upper · p_state_unitsize`; the start a lower level borrows, and
 the start of every roll that begins a `bind_within_period` period, come
-from the plan too.  `SolveConfig.hands_plans(upper, period, lower)` says
+from the plan too.  The same restart holds below any upper solve (4.9.0
+D34, `_nested_storage._upper_restart_level`): a node the upper fixes by
+quantity or usage starts, also over a carried level, where the upper's
+plan restarts — the first step of a period for `bind_within_period`
+(the upper's `scope_start_state`), the upper's first step for
+`bind_within_solve` in a rolling solve (`cycle_start_state`); the nodes go
+to `_RollingStorage.restarted`, so `_rolling_storage._scope_rows` gives
+the roll `scope_carry`, and a step in the level is noted (W-0651).
+`SolveConfig.hands_plans(upper, period, lower)` says
 whether a solve hands its plans for a period to a solve it contains.
 `_run_model._rp_methods._check_nested_storage_plan` checks a solve that
 hands plans before it is solved: from representative periods, the storages

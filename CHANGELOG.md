@@ -44,6 +44,19 @@
   *follow_quantity* without a `*_blended_weights` `storage_binding_method` (no chronological level); and when a
   solve it contains uses another timeline in a period it hands. Before, these got wrong targets, caps or prices
   without a warning.
+- **A nested storage restarts from the plan of the solve that contains it.** A storage with
+  `storage_nested_method` *fix_quantity*, *follow_quantity* or *fix_usage* now starts from the upper solve's planned
+  level where that plan restarts, also when it carries a level from an earlier solve: at the start of each period for
+  *bind_within_period* (also *bind_within_period_blended_weights* and, in a rolling solve, *bind_within_timeblock*),
+  and at the start of the upper solve for *bind_within_solve* (also *bind_within_solve_blended_weights*) in a rolling
+  solve. A typical case: one storage solve per period, each containing its rolling dispatch. The dispatch of a later
+  period now starts from its own storage solve's plan, not from the level the previous period's dispatch ended at.
+  The same holds for the next period of a storage solve that closes the storage on each period. Before, the dispatch
+  continued from the carried level while the upper solve still fixed its end, so its year was open: it produced or
+  spilled the difference at the cost of the dispatch. Note **W-0651** names the storages whose level steps at such a
+  restart, with both levels in the debug log. *bind_forward_only*, *fix_price* and *fix_nothing* are unchanged.
+  Results change for such chains; in a database upgraded to data version 86, note **W-0652** names the storages at
+  each run.
 
 ### New features
 

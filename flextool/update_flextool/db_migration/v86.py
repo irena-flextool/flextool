@@ -1,7 +1,8 @@
 """Data version 86 (FlexTool 4.9.0): ``lifetime_method`` defaults to ``reinvest_choice`` and a per-period existing is a
 schedule (written where the old default applied, markers ``lifetime_method_written`` and ``existing_schedule``);
 ``storage_nested_fix_method`` is ``storage_nested_method`` (with ``follow_quantity`` and
-``storage_nested_shortfall_penalty``) and ``fix_storage_periods`` is ``plans_to_lower_solve_periods``; the group
+``storage_nested_shortfall_penalty``) and ``fix_storage_periods`` is ``plans_to_lower_solve_periods`` (marker
+``nested_storage_start_at_plan_start``: nested storages restart from the upper plan); the group
 parameter ``co2_max_nested_method``.  The step :func:`_migrate_v86_schema_batch` is run by ``db_migration``."""
 from __future__ import annotations
 
@@ -312,6 +313,29 @@ def _v86_shortfall_definition(db) -> None:
                                     description=_SHORTFALL_TEXT)
 
 
+#: The behaviour-change marker of nested storages that now restart from the upper solve's plan (W-0652, NS-1).
+V86_PLAN_START_MARKER = "nested_storage_start_at_plan_start"
+
+
+def _v86_plan_start_marker(db) -> None:
+    """The marker ``nested_storage_start_at_plan_start`` (``{"since": 86, "storages": [...]}``) when a solve has
+    ``contains_solves`` and a storage has ``storage_nested_method`` fix_quantity or fix_usage (in some alternative;
+    read after the rename): such a storage now starts from the upper solve's plan where it restarts, also over a
+    carried level (4.9.0 D34).  Broader than the change (alternatives are not combined per scenario); a run names
+    the storages that jump.  No value is rewritten; idempotent."""
+    if not (db.get_item("entity_class", name="solve") and db.get_item("entity_class", name="storage")):
+        return
+    if not any(from_database(pv["value"], pv["type"]) is not None
+               for pv in db.find_parameter_values(entity_class_name="solve",
+                                                  parameter_definition_name="contains_solves")):
+        return
+    storages = sorted({pv["entity_byname"][0] for pv in db.find_parameter_values(
+        entity_class_name="storage", parameter_definition_name=V86_NESTED_LIST)
+        if from_database(pv["value"], pv["type"]) in ("fix_quantity", "fix_usage")})
+    if storages:
+        _v77_set_marker(db, V86_PLAN_START_MARKER, json.dumps({"since": 86, "storages": storages}))
+
+
 def _v86_storage_plan_renames(db) -> None:
     """SL-1 (D18-D20): ``storage.storage_nested_fix_method`` is ``storage_nested_method`` and
     ``solve.fix_storage_periods`` is ``plans_to_lower_solve_periods`` (values move with the definition), the value
@@ -392,10 +416,11 @@ def _v86_definitions(db) -> None:
 
 def _migrate_v86_schema_batch(db) -> None:
     """All schema changes of database version 86 (v85 -> v86), in one step committed at the end; each part is
-    idempotent: EX-1 (lifetime_method and the existing schedule), SL-1 (the storage plan renames), CO2-H
-    (co2_max_nested_method)."""
+    idempotent: EX-1 (lifetime_method and the existing schedule), SL-1 (the storage plan renames), NS-1 (the
+    marker of nested storages that restart from the upper plan), CO2-H (co2_max_nested_method)."""
     _v86_lifetime_method_and_schedule(db)
     _v86_storage_plan_renames(db)
+    _v86_plan_start_marker(db)
     _v86_co2_max_nested_method(db)
     _commit_step(db, "v86: lifetime_method defaults to reinvest_choice (reinvest_automatic written where the old "
                      "default applied); storage_nested_method and plans_to_lower_solve_periods renamed; "
