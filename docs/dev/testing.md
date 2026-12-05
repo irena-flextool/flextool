@@ -273,7 +273,7 @@ v3.22.0, hash-seed determinism probes beyond the `main` cascade, 72-roll twins o
 checks per commit.  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
 unless the `-m` expression names `release_only` (a command-line `-m` replaces the addopts one).  At each minor
 release (x.Y.0) the release procedure runs them locally:
-`FLEXTOOL_FULL_SUITE=1 POLARS_MAX_THREADS=2 heavy pytest -m release_only -n 8`.  Mark a test `release_only`
+`pytest -m release_only -n 8`.  Mark a test `release_only`
 only when a cheaper test of the same behaviour stays in the per-commit run.
 
 `.github/workflows/ci.yml` gates every push and PR:
