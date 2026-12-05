@@ -106,9 +106,9 @@ often the reason to use Benders — run with `--benders-final-solve off`
 only its investments, retirements, their costs and its `summary_solve`
 row (no investment marginal values, note W-0571), and a later dispatch
 solve (for example a rolling one, which needs less memory) writes the
-dispatch. A Benders solve that is the last solve writes no result tables
-with the final solve off (warning W-0570), so add a dispatch solve after
-it.
+dispatch. A run whose only solve is a Benders solve writes only those
+investment results with the final solve off (warning W-0570), so add a
+dispatch solve after it to get the dispatch.
 
 Connections between regions (or between a region and the master) are
 replaced by trade flows in the decomposition, so they cannot have a

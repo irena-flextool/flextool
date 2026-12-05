@@ -26,7 +26,7 @@ from flextool.process_outputs.read_highs_solution import empty_variable_frame
 from flextool.process_outputs.solve_order import load_solve_order
 
 
-def read_variables(output_dir, *, group_entity_invest: pd.DataFrame):
+def read_variables(output_dir, *, group_entity_invest: pd.DataFrame, dispatch_required: bool = True):
     """Read all variable outputs into a :class:`SimpleNamespace`.
 
     ``output_dir`` is the ``output_raw/`` path.  Raises ``FileNotFoundError``
@@ -41,7 +41,7 @@ def read_variables(output_dir, *, group_entity_invest: pd.DataFrame):
     """
     output_path = Path(output_dir)
 
-    if not any(output_path.glob("v_flow__*.parquet")):
+    if dispatch_required and not any(output_path.glob("v_flow__*.parquet")):
         raise FileNotFoundError(
             f"no per-solve parquet outputs in {output_path}; the cascade "
             f"writes output_raw/<var>__<solve>.parquet"

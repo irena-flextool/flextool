@@ -10,14 +10,17 @@ the Benders solve (the values come from the twin, never from the new code).
   ``costs_discounted``, ``summary_solve`` and the capacity tables (``invested`` included) equal the twin's within
   ``max(gap, 1e-6) * |objective|``; the investment marginal values are written and finite; the final objective is
   between the Benders bounds; exit 0, parquet ``written``, the run record has ``benders.final_solve.accepted``.
-* **T4** the same with ``--benders-final-solve off``: no table, W-0570, parquet ``skipped``, exit 0.
+* **T4** the same with ``--benders-final-solve off``: the investment-only results (no solve of the run has a
+  dispatch): the capacity tables and the investment cost lines equal the twin's within the gap, the other cost lines
+  are 0, ``summary_solve``'s objective is the Benders upper bound, no table per time step, no dispatch or
+  investment marginal table; W-0570 and W-0571, parquet ``written``, exit 0.
 * **T7** ``lh2_three_region_invest`` (Benders invest solve, then a dispatch solve) against the monolithic chain:
   cost, capacity and summary tables within the gap, the investment marginal tables written, the same warning
   codes; flows only as totals per period.
 * **T8** ``benders_max_iter = 1``: the Benders solve does not converge; the final solve still runs and the tables
   are written, the non-convergence banner fires, the run record keeps ``not_converged``, exit 0.
 * **T9** (the last-solve half) the final solve not accepted (acceptance patched): W-0572, the Benders step and its
-  handoff stay, ``benders.final_solve.accepted`` false, no table, parquet ``skipped``, exit 0.
+  handoff stay, ``benders.final_solve.accepted`` false, the investment-only results of T4, exit 0.
 * **T1** (P3) the chained Benders solve with ``--benders-final-solve off``: its investments, their costs and its
   ``summary_solve`` row equal the monolithic chain's within the gap; ``existing + invested - divested = total``;
   no investment marginal table, W-0571 once.
@@ -235,14 +238,47 @@ def test_benders_last_final_objective_is_inside_the_bounds_and_recorded(runs):
 # ---------------------------------------------------------------------------------------------------------------
 
 
-def test_benders_last_with_the_final_solve_off_writes_no_table(runs):
-    off = runs["ti_off"]
-    _ok(off)
-    assert "W-0570" in off.codes(), off.out
-    assert "W-0571" not in off.codes(), "a Benders last solve with the final solve off writes no investment slice"
-    assert not [p for p in off.csv.glob("*.csv") if p.name != "timings.csv"] if off.csv.exists() else True
+#: The cost lines of investments, retirements and fixed costs (costs_discounted.csv): a Benders solve without a
+#: dispatch has these; every other line is an operation or penalty cost, 0 without a dispatch.
+INVESTMENT_COST_LINES = ("investment", "replacement", "extension", "retirement", "salvage", "fixed cost pre-existing",
+                         "fixed cost invested", "fixed cost reduction of divestments")
+#: Tables of the dispatch (a sample over flows, nodes, prices and storage).
+DISPATCH_TABLES = ("unit__outputNode__d.csv", "connection__d.csv", "node__d.csv", "node_prices__dt.csv",
+                   "storage_state__dt.csv", "co2.csv")
+
+
+def _assert_lone_investment_results(run: Run, mono: Run, upper_bound: float) -> None:
+    """*run*: a run whose only solve is a Benders solve without a final solve result.  Its tables are the
+    investment-only ones: the capacity tables and the investment cost lines as the monolithic twin *mono* within the
+    gap, the other cost lines 0, ``summary_solve``'s objective = the Benders upper bound (CUR, the log's 6 digits),
+    no table per time step, no dispatch table, no investment marginal table, parquet ``written``."""
+    _ok(run)
+    _ok(mono)
+    atol = _tolerance(run, _objective(mono))
+    for name in CAPACITY_TABLES:
+        _assert_table_close(run, mono, name, max(atol, 1e-6))
+    invested = [r for r in run.table("connection_capacity__d.csv") if _numeric(r.get("invested", "")) or 0.0]
+    assert invested, "the trade pipes' investment is not in connection_capacity__d"
+    lines = {r[0]: _numeric(r[1]) or 0.0 for r in _cells(run, "costs_discounted.csv")[1:] if len(r) > 1}
+    lines_mono = {r[0]: _numeric(r[1]) or 0.0 for r in _cells(mono, "costs_discounted.csv")[1:] if len(r) > 1}
+    assert lines.keys() == lines_mono.keys()
+    assert lines["investment"] > 0
+    for line, value in lines.items():
+        expected = lines_mono[line] if line in INVESTMENT_COST_LINES else 0.0
+        assert value == pytest.approx(expected, abs=atol), (line, value, expected)
+    [objective_row] = [r for r in _cells(run, "summary_solve.csv") if r and r[0] == TRADE_SOLVE]
+    assert float(objective_row[1]) == pytest.approx(upper_bound / 1e6, rel=1e-5), objective_row
+    written = {p.name for p in run.csv.glob("*.csv")}
+    assert not [n for n in written if "__dt" in n], sorted(written)
+    assert not written & set(DISPATCH_TABLES) and not written & set(INVEST_MARGINAL), sorted(written)
+    assert run.status()["outputs"]["parquet_state"] == "written"
+
+
+def test_benders_last_with_the_final_solve_off_writes_its_investment_results(runs):
+    off, mono = runs["ti_off"], runs["ti_mono"]
+    _assert_lone_investment_results(off, mono, off.bounds()[1])
+    assert {"W-0570", "W-0571"} <= off.codes(), off.out
     status = off.status()
-    assert status["outputs"]["parquet_state"] == "skipped"
     [solve] = status["solves"]
     assert solve["acceptance"] == "converged" and "final_solve" not in (solve["benders"] or {})
     assert "final solve: the whole model" not in off.out
@@ -323,7 +359,7 @@ def restore_env():
     os.environ.update(saved)
 
 
-def test_final_solve_not_accepted_keeps_the_benders_result(restore_env, monkeypatch, tmp_path_factory, capsys,
+def test_final_solve_not_accepted_keeps_the_benders_result(runs, restore_env, monkeypatch, tmp_path_factory, capsys,
                                                           caplog):
     import dataclasses
 
@@ -359,10 +395,11 @@ def test_final_solve_not_accepted_keeps_the_benders_result(restore_env, monkeypa
     assert code == 0, text
     assert seen == [TRADE_SOLVE], seen
     assert "failed (kInfeasible) [W-0572]" in text, text
-    csv_dir = root / "out" / "output_csv" / scenario
-    assert not (csv_dir.exists() and [p for p in csv_dir.glob("*.csv") if p.name != "timings.csv"])
+    assert "[W-0570]" not in text and "[W-0571]" not in text
+    rejected = Run("reject", scenario, root, subprocess.CompletedProcess([], 0, stdout=text, stderr=""))
+    _assert_lone_investment_results(rejected, runs["ti_mono"], rejected.bounds()[1])
     status = run_record.read_status_file(folder)
-    assert status["state"] == "succeeded" and status["outputs"]["parquet_state"] == "skipped"
+    assert status["state"] == "succeeded"
     [solve] = status["solves"]
     assert (solve["state"], solve["acceptance"]) == ("accepted", "converged")
     assert solve["benders"]["final_solve"] == {"accepted": False, "model_status": "kInfeasible",
@@ -384,7 +421,7 @@ def test_final_solve_not_accepted_keeps_the_benders_step_and_handoff(monkeypatch
     steps = run_chain_from_db(url, scenario, work_folder=tmp_path_factory.mktemp("p287p2_reject_steps_w"),
                               keep_solutions=True)
     [step] = steps.values()
-    assert step.is_benders and step.benders_results == "none" and step.optimal is True
+    assert step.is_benders and step.benders_results == "invest_slice" and step.optimal is True
     assert isinstance(step.solution, _orchestration.SnapshotSolution)
     assert step.handoff is not None and not step.handoff.is_empty()
 

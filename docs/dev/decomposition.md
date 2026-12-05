@@ -373,14 +373,19 @@ through to the monolithic path** under the same solve name and the same
 | Value | When | Written under the solve's name |
 |---|---|---|
 | `full` | Final solve accepted | Every table, the full handoff |
-| `invest_slice` | Final solve off (W-0571) or not accepted (W-0572), and a later solve follows (`_later_solve_follows`) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
-| `none` | Last solve with the final solve off (W-0570) or not accepted (W-0572); or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI end-of-run skip (`is_benders and benders_results != "full"`) records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
+| `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
+| `none` | No incumbent, or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
 
-The dispatch-free slice cannot be the last solve's output: the output
-post-processing (`read_variables`, the `calc_*` steps) indexes the
-dispatch columns, so an investment-only table set for a Benders last solve
-is not built (4.7 candidate). Known limit of the slice: periods the
-Benders solve realizes but no later solve does have no dispatch rows.
+As the last step, an `invest_slice` Benders step makes the CLI call
+`write_outputs(..., last_solve_investment_only=True)` (with the final solve
+off it also gives W-0570).  When earlier solves wrote a dispatch, the
+tables are the usual union.  When none did (no `v_flow` parquet in
+`output_raw/`): `read_variables` does not require `v_flow`, the realized
+dispatch steps (`s.dt_realize_dispatch`) are emptied, only
+`INVESTMENT_ONLY_OUTPUTS` run (input sets, costs, capacities, cohorts) and
+every table with a `time` level is dropped. Known limit of the slice:
+periods the Benders solve realizes but no later solve does have no
+dispatch rows.
 
 The `--region <GROUP_NAME>` flag is a separate, filter-only entry
 point that emits a per-region input directory and exits without

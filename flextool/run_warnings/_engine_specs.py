@@ -828,20 +828,22 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0570",
-        message="benders solve '{solve}' is last and its final solve is off; no result tables written",
-        title="Benders solve without results",
+        message="benders solve '{solve}' is last and its final solve is off; only its investment results are written",
+        title="Benders solve without dispatch results",
         topic=_OUTPUTS,
         entityless=True,
         body=(
             "The named solve is decomposed with Benders (`decomposition` = `benders`), it is the last solve of the "
             "run, and its final solve is off (`--benders-final-solve off` / `FLEXTOOL_BENDERS_FINAL_SOLVE=off`). "
             "The final solve is what solves the whole model once with the investments the Benders solve found, "
-            "and it is what writes the solve's results. Without it no result table (csv, parquet, results "
-            "database, plots) is written. The Benders bounds and gap are in the log, and the run ends normally.\n\n"
+            "and it is what writes the dispatch of the solve. Without it, and with no other solve in the run, the "
+            "run writes only the investment results: the investment and retirement decisions, the capacity "
+            "tables, the investment and fixed costs, and `summary_solve` (objective = the Benders upper bound). "
+            "Tables of the dispatch (flows, node balances, prices, storage, slacks, emissions) and every table "
+            "per time step are not written; the operation and penalty cost lines are 0. The run ends normally.\n\n"
             "**How to fix:** drop `--benders-final-solve off` (and unset `FLEXTOOL_BENDERS_FINAL_SOLVE`) if the "
             "whole model fits in memory. If it does not, add a dispatch solve after the Benders solve (for "
-            "example a rolling solve): it receives the investments, and the Benders solve then writes its "
-            "investments and their costs."
+            "example a rolling solve): it receives the investments and writes the dispatch."
         ),
     ),
     WarningSpec(
@@ -877,9 +879,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "valid. A configuration, licence or internal error in the final solve (an option the solver "
             "refuses, a missing solver or licence) is not this warning: it stops the run with an error, as "
             "without Benders. "
-            "When the Benders solve is followed by other solves, it writes its investments and their costs (as "
-            "with `--benders-final-solve off`) and the later solves give the dispatch; when it is the last solve, "
-            "no result table is written.\n"
+            "The Benders solve writes its investments and their costs (as with `--benders-final-solve off`): "
+            "when it is followed by other solves, they give the dispatch; when it is the run's only solve, the "
+            "run's tables are the investment results only (no dispatch table, no table per time step).\n"
             "* **objective outside the Benders bounds**: the final solve's objective is not between the lower and "
             "upper bound of the Benders solve (the line gives the three values). The results of the final solve "
             "are written. The decomposed and the whole model then do not agree on the cost of the same "
@@ -888,7 +890,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "solution at most the upper bound. A failure points to numerical trouble (scaling) or to a problem in "
             "the decomposition.\n\n"
             "**How to fix:** out of memory: `--benders-final-solve off` (`FLEXTOOL_BENDERS_FINAL_SOLVE=off`) "
-            "skips the final solve; add a dispatch solve after the Benders solve to get results. Otherwise check "
+            "skips the final solve; add a dispatch solve after the Benders solve to get the dispatch. Otherwise "
+            "check "
             "the solver log of the final solve and the scaling lines (`--debug` shows "
             "more). Try the solve without decomposition (`decomposition` = `none`) on a smaller case; if the "
             "two disagree, report it with the debug log."

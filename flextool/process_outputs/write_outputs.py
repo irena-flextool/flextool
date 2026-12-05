@@ -397,6 +397,7 @@ def _read_outputs(
     solve_name=None,
     solve_steps=None,
     flex_data_provider=None,
+    dispatch_required=True,
 ):
     """Read solver output files and return (par, s, v).
 
@@ -441,7 +442,8 @@ def _read_outputs(
         p = union_params(last_par, output_dir)
         s = union_sets(last_s, output_dir)
         _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider))
+        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+                       dispatch_required=dispatch_required)
         return p, s, v
     if solve_steps is not None:
         if solution is None:
@@ -451,7 +453,8 @@ def _read_outputs(
         p = read_parameters_multi(solve_steps, solution)
         s = read_sets_multi(solve_steps, solution)
         _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider))
+        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+                       dispatch_required=dispatch_required)
         return p, s, v
     if flex_data is None or solution is None:
         raise ValueError(
@@ -461,8 +464,17 @@ def _read_outputs(
     p = read_parameters_static(flex_data, solution, solve_name=solve_name or "solve")
     s = read_sets_static(flex_data, solution, solve_name=solve_name or "solve")
     _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-    v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider))
+    v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+                       dispatch_required=dispatch_required)
     return p, s, v
+
+
+def _axis_names(table) -> tuple:
+    """The level names of a result table: an index (a dimension table), or a frame's / series' index and columns."""
+    if isinstance(table, pd.Index):
+        return tuple(table.names)
+    columns = table.columns.names if isinstance(table, pd.DataFrame) else ()
+    return (*table.index.names, *columns)
 
 
 def log_time(log_string, start, timing_recorder=None):
@@ -805,6 +817,20 @@ ALL_OUTPUTS = [
     dc_power_flow,
 ]
 
+#: The output functions of a run without any dispatch (its only solve is a Benders solve whose final solve is off
+#: or failed): the investments, capacities, their costs and the input sets; every other table needs a dispatch.
+INVESTMENT_ONLY_OUTPUTS = [
+    input_sets,
+    generic,
+    cost_summaries,
+    cost_breakdown_by_entity,
+    unit_capacity,
+    connection_capacity,
+    storage_capacity,
+    storage_flow_capacity,
+    cohort_capacity,
+]
+
 
 def _refuse_settings_server_url(results_db_url, write_methods, warn=logging.warning):
     """A results-database URL from the settings database that is not ``sqlite:`` (a database server): an error when
@@ -1009,7 +1035,7 @@ def _note_parquet_written(parquet_dir: str) -> None:
     _note_parquet(parquet_dir, written=True)
 
 
-def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, solve_steps=None, flex_data_provider=None, results_db_url=None, settings_warnings=True):
+def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, solve_steps=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
     """
     Write FlexTool outputs to various formats.
 
@@ -1177,8 +1203,16 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             solve_name=solve_name or scenario_name,
             solve_steps=solve_steps,
             flex_data_provider=flex_data_provider,
+            dispatch_required=not last_solve_investment_only,
         )
         start = log_time("Read flextool outputs", start, timing_recorder)
+        # No solve of the run has a dispatch (its only solve is a Benders solve without its final solve result):
+        # no realized dispatch step, and only the tables of INVESTMENT_ONLY_OUTPUTS.
+        no_dispatch = (last_solve_investment_only
+                       and not any(Path(raw_output_dir or 'output_raw').glob("v_flow__*.parquet")))
+        if no_dispatch:
+            s.dt_realize_dispatch = s.dt_realize_dispatch[:0]
+            output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
         # renderer of this call gets it in memory; only replays read it from _unit_context.json.
         unit_ctx = unit_context_from(s, par, flex_data_provider)
@@ -1224,6 +1258,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 # Use excel_sheet as the key to allow multiple outputs per function
                 all_results[table_name] = result_df
 
+        if no_dispatch:
+            # A table per time step (the input ones too: inflow, the cost lines per step) has no realized step.
+            all_results = {name: table for name, table in all_results.items() if "time" not in _axis_names(table)}
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
         hide_internal_entities(all_results, s)

@@ -152,7 +152,8 @@ class OrchestrationStep:
     """Benders steps only — what the solve gives the result tables (item 287): ``"full"`` (its final solve, the
     whole model with the Benders investments fixed, was accepted: ``solution`` is that solve's and every table is
     written as for a monolithic solve), ``"invest_slice"`` (its investments and their costs only: final solve off
-    or not accepted, followed by other solves) or ``"none"``.  ``optimal`` of a Benders step stays the Benders
+    or not accepted; as the last solve the run's tables are these) or ``"none"`` (no result: a failed slice write,
+    or a Benders solve without an incumbent).  ``optimal`` of a Benders step stays the Benders
     convergence (``near_optimal`` ``False``), whatever the final solve gave, so the CLI exit-code scan still
     reports a non-converged Benders solve."""
     captured_vars: "dict[str, pl.DataFrame]" = field(default_factory=dict)

@@ -833,17 +833,16 @@ def _drive_cascade(
                                         recorded: bool, bres, data) -> int:
             """The final solve of Benders solve *complete_solve_name* gave no accepted solution: W-0572, and the
             Benders step, its handoff and its run-record verdict stay (``benders.final_solve`` says it failed).
-            The run goes on (owner answer 287-Q6): the Benders result itself is valid.  With a later solve the
-            Benders solve writes its investment-only results (:meth:`_write_benders_invest_slice`); as the last
-            solve it writes none (the result tables need a dispatch, which no solve of the run then has)."""
+            The run goes on (owner answer 287-Q6): the Benders result itself is valid.  The Benders solve writes
+            its investment-only results (:meth:`_write_benders_invest_slice`): a later solve gives the dispatch; as
+            the last solve, the run's tables are the investment-only ones (``write_outputs(investment_only=True)``)."""
             if not recorded:
                 run_record.active().solve_benders_final(accepted=False, model_status=None, objective=None)
             run_warnings.warn("W-0572", solve=complete_solve_name, problem=problem, details=details)
             # The Benders step stays the solve's step (the final solve's step would have replaced it): the next
             # solve's cold-path slim releases its input data.
             self._prev_step_key = complete_solve_name
-            if self._later_solve_follows():
-                self._write_benders_invest_slice(complete_solve_name, bres, data)
+            self._write_benders_invest_slice(complete_solve_name, bres, data)
             return 0
 
         def _benders_final_out_of_memory(self, complete_solve_name: str, exc: BaseException, *, bres,
@@ -860,12 +859,6 @@ def _drive_cascade(
                 details=f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__,
                 recorded=False, bres=bres, data=data,
             )
-
-        def _later_solve_follows(self) -> bool:
-            """Whether a solve of the run comes after the one running (``_run_model`` sets the flag per solve;
-            unknown → False)."""
-            _window = getattr(self.state, "current_committed_window_check", None)
-            return bool(_window[2]) if _window is not None else False
 
         def _write_benders_invest_slice(self, complete_solve_name: str, bres, data) -> None:
             """The investment-only results of Benders solve *complete_solve_name* (no final solve result):
@@ -1278,9 +1271,9 @@ def _drive_cascade(
                     and math.isfinite(_bres.total_objective)
                 )
                 if _rc != 0 or not _final_on or not _has_incumbent:
-                    # Final solve off and a later solve gives the dispatch: the Benders solve writes its
-                    # investment-only results (W-0571: no investment marginal values).  Last: nothing (W-0570).
-                    if _rc == 0 and not _final_on and _has_incumbent and self._later_solve_follows():
+                    # Final solve off: the Benders solve writes its investment-only results (W-0571: no
+                    # investment marginal values); a later solve gives the dispatch, else none (W-0570).
+                    if _rc == 0 and not _final_on and _has_incumbent:
                         run_warnings.warn("W-0571", solve=complete_solve_name)
                         self._write_benders_invest_slice(complete_solve_name, _bres, data)
                     return _rc

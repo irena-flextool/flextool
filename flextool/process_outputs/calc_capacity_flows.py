@@ -99,7 +99,9 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
     slope = par.process_slope
     section = par.process_section
 
-    for row in s.process_method_sources_sinks:
+    # No realized dispatch step (a run whose only solve is a Benders solve without its final solve result, which
+    # has no flow variables at all): the flows stay an empty frame.
+    for row in (s.process_method_sources_sinks if len(s.dt_realize_dispatch) else ()):
         p = row[0]
         method = row[1]
         orig_source, orig_sink = row[2], row[3]

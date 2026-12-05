@@ -41,6 +41,12 @@
   error). A CO2 emission or removal credit on a connection between regions, or between a region and the master,
   was lost because each region holds only half of that flow; it now stops the run with an error naming the
   connection and the CO2 group (before, only a CO2-priced emission on a region–master connection did).
+- **A run whose only solve is a Benders solve writes its investment results without a final solve.** When the final
+  solve of the Benders solve is off (`--benders-final-solve off`, warning W-0570) or fails (W-0572), the run wrote
+  no result tables. It now writes the investment and retirement decisions, the capacity tables, the investment and
+  fixed costs and `summary_solve` (objective = the Benders upper bound), as a Benders solve followed by other solves
+  already did. There is no dispatch to report, so the dispatch tables and the tables per time step are not written
+  and the operation and penalty cost lines are 0.
 
 ### Fixes
 
