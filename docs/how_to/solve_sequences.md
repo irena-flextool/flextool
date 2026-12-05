@@ -131,7 +131,9 @@ there with each MWh below it priced by `storage_nested_shortfall_penalty` and ne
 model (*follow_quantity*: the dispatch keeps what the representative periods cannot see, such as a cloudier week, and
 pays for the energy it leaves out), and a roll that begins a period of a storage that closes on itself each period (*bind_within_period*) starts from the plan's start of the period. A planned level above the capacity the dispatch has in that period is
 clipped to it (warning W-0645). A stochastic investment solve hands the plan of the `realized: yes` branch of each
-period; without one it stops with a configuration error.
+period; without one it stops with a configuration error. *fix_usage* and *fix_price* storages, and storages without a
+`*_blended_weights` method, cannot follow a plan from representative periods: the investment solve stops before it
+runs, naming them; use a storage solve between the two for those.
 
 **Leave detail out of the investment solve.** Set `reduce_unit_detail_method` and `reduce_system_detail_method`
 on the investment solve and keep the full detail in the dispatch solves, as in

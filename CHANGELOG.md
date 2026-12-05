@@ -39,8 +39,11 @@
   storage solve is needed between them. A planned level above the dispatch's capacity is clipped (warning W-0645); a
   stochastic investment solve hands its `realized: yes` branch (without one: a configuration error). Before, the
   states of the representative periods were matched to the dispatch by compressed time, which gave wrong targets:
-  results change for such databases. A storage without a `*_blended_weights` method in such a solve now gets no
-  target from it (before: the wrong one).
+  results change for such databases. Such a solve now stops before it is solved with a configuration error naming
+  the storages it cannot hand: *fix_usage* or *fix_price* (the plan is a level), and *fix_quantity* or
+  *follow_quantity* without a `*_blended_weights` `storage_binding_method` (no chronological level); and when a
+  solve it contains uses another timeline in a period it hands. Before, these got wrong targets, caps or prices
+  without a warning.
 
 ### New features
 
@@ -49,7 +52,8 @@
   or per period; empty: half the `penalty_up` of the storage's node, note W-0646, warning W-0647 when a value is at
   or above it). A hard floor keeps the level at the plan at the end of the model, and at each period end for
   storages bound over periods; the storage's upward balance slack fills a floor it cannot reach (a built-in storage
-  gets that slack on its state node; a storage whose node has none is a configuration error). Works below any upper
+  gets that slack on its state node; a storage whose node has none is a configuration error before the upper solve
+  runs). Works below any upper
   solve, with the level plan of a representative-period solve or the level of another solve.
 - **Result table `storage_plan__dt`** (MWh): the plan's target or floor at each horizon end and period end of the
   lower solves, the level reached, the shortfall and the part clipped to the capacity; the run log names each

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import polars as pl
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._storage_view import state_node_name
 
 from flextool.engine.solve._run_model._storage_frames import _SBM_KEY, _SSE_KEY, _node_methods
 
@@ -54,6 +55,113 @@ def _check_rp_solve(*, complete_solve_name: str, rp_periods: list[str], period_o
             "storage_binding_method; the blocks of the periods without representative periods would be outside "
             "the base-period storage chain. Give every period of the solve a timeset with "
             "representative_period_weights, or use separate solves.")
+
+
+_NSM_KEY = "input/node__storage_nested_method"
+#: The storage_nested_method values a level plan carries from a solve on representative periods (SL-1).
+_PLAN_METHODS = ("fix_quantity", "follow_quantity")
+
+
+def _storage_name(node: str) -> str:
+    """A built-in storage by its own name, not by the node that holds its state."""
+    suffix = state_node_name("")
+    return node[:-len(suffix)] if node.endswith(suffix) else node
+
+
+def _rp_hand_off_problems(*, handed_rp: bool, provider) -> dict[str, str]:
+    """``{storage: why}``: the storages a solve on representative periods cannot hand to the solves it contains
+    (``handed_rp``: it hands its plans for a period on representative periods to one of them): a fix_usage or
+    fix_price storage (the plan is a level), and a fix_quantity or follow_quantity storage without a
+    ``*_blended_weights`` storage_binding_method (it has no chronological level, only states relative to each
+    representative block).  The one place of the condition."""
+    if not handed_rp:
+        return {}
+    binding = _node_methods(provider, _SBM_KEY, "storage_binding_method")
+    out: dict[str, str] = {}
+    for node, method in _node_methods(provider, _NSM_KEY, "storage_nested_method").items():
+        if method in ("fix_usage", "fix_price"):
+            out[_storage_name(node)] = f"{method}: not handed from representative periods, use fix_quantity or " \
+                                       "follow_quantity"
+        elif method in _PLAN_METHODS and binding.get(node) not in _BLENDED_METHODS:
+            out[_storage_name(node)] = (f"{method} with storage_binding_method {binding.get(node, 'bind_forward_only')}"
+                                        ": no chronological level on representative periods, use a "
+                                        "*_blended_weights method")
+    return out
+
+
+def _base_timeline(state, timeset: "str | None") -> "str | None":
+    """The timeline of ``timeset`` before any new_stepduration aggregation."""
+    timeline = state.timeline.timesets__timeline.get(timeset) if timeset is not None else None
+    seen: set = set()
+    while timeline in state.timeline.original_timeline and timeline not in seen:
+        seen.add(timeline)
+        timeline = state.timeline.original_timeline[timeline]
+    return timeline
+
+
+def _check_nested_storage_plan(*, state, complete_solve_name: str, rp_periods: list[str], provider) -> None:
+    """Raise before the solve ``complete_solve_name`` when the plans it hands to the solves it contains
+    (``SolveConfig.plan_periods_handed``) cannot be followed:
+
+    * from representative periods (``rp_periods``): a storage of :func:`_rp_hand_off_problems`, or a contained solve
+      whose period is on another base timeline than the plan (the plan is placed by its timeline steps);
+    * any solve: a follow_quantity storage whose node has no upward balance slack (a node without a balance, or
+      penalty_method off or down_only): its hard floor, where the plan cannot be reached, would be an infeasible LP
+      (4.9.0 D17, D28).  A built-in follow_quantity storage gets the slack on its state node (storage view).
+    """
+    children = list(state.solve.contains_solves.get(complete_solve_name) or [])
+    handed = {child: state.solve.plan_periods_handed(complete_solve_name, child) for child in children}
+    if not any(handed.values()):
+        return
+    rp_handed = {child: sorted(periods & set(rp_periods)) for child, periods in handed.items()}
+    problems = _rp_hand_off_problems(handed_rp=any(rp_handed.values()), provider=provider)
+    if problems:
+        listed = "; ".join(f"{s} ({why})" for s, why in sorted(problems.items()))
+        raise FlexToolConfigError(
+            f"Solve '{complete_solve_name}' uses representative periods and hands its storage plan to "
+            f"{', '.join(repr(c) for c in children if rp_handed[c])} (plans_to_lower_solve_periods), but cannot "
+            f"hand it for: {listed}. Change the storages as said, put a full-year storage solve between the solves "
+            "(a solve with new_stepduration and plans_to_lower_solve_periods that contains the dispatch), or "
+            "remove the periods from plans_to_lower_solve_periods.")
+    own = dict(state.solve.timesets_used_by_solves.get(complete_solve_name, []) or [])
+    for child, periods in rp_handed.items():
+        theirs = dict(state.solve.timesets_used_by_solves.get(child, []) or [])
+        for period in periods:
+            upper, lower = _base_timeline(state, own.get(period)), _base_timeline(state, theirs.get(period))
+            if lower is not None and upper != lower:
+                raise FlexToolConfigError(
+                    f"Solve '{complete_solve_name}' hands its storage plan for period {period} to solve '{child}', "
+                    f"but the plan is on timeline {upper} and '{child}' uses timeline {lower} in that period: the "
+                    "plan is placed by its timeline steps. Give both solves timesets of the same timeline in "
+                    f"{period}.")
+    _check_follow_slack(complete_solve_name=complete_solve_name, provider=provider)
+
+
+def _check_follow_slack(*, complete_solve_name: str, provider) -> None:
+    """Raise for the follow_quantity storages whose node has no upward balance slack (:func:`_check_nested_storage_plan`)."""
+    from pathlib import Path
+
+    from flextool.engine.preprocess.emit._mid_sets import derive_node_effective_type, derive_node_penalty_method
+
+    follow = sorted(n for n, m in _node_methods(provider, _NSM_KEY, "storage_nested_method").items()
+                    if m == "follow_quantity")
+    if not follow:
+        return
+    inputs = Path("input")
+    kinds = derive_node_effective_type(inputs, provider=provider)
+    penalties = derive_node_penalty_method(inputs, provider=provider)
+    kind = dict(zip(kinds["node"].cast(pl.Utf8).to_list(), kinds["type"].cast(pl.Utf8).to_list()))
+    method = dict(zip(penalties["node"].cast(pl.Utf8).to_list(), penalties["penalty_method"].cast(pl.Utf8).to_list()))
+    lacking = [n for n in follow
+               if kind.get(n) not in ("balance", "storage", "balance_within_period")
+               or method.get(n) not in ("regular", "up_only")]
+    if lacking:
+        raise FlexToolConfigError(
+            f"Storage(s) {', '.join(_storage_name(n) for n in lacking)} use storage_nested_method follow_quantity "
+            f"below solve '{complete_solve_name}', but have no upward balance slack (a node without a balance, or "
+            "penalty_method off or down_only): the hard floor at the end of the model, and at each period end of a "
+            "storage bound over periods, needs it where the plan cannot be reached. Give the node a penalty_method "
+            "with an upward slack, or use fix_quantity.")
 
 
 def _reject_rolling_rp(*, state, complete_solve_name: str, active_timeset_names: list) -> None:

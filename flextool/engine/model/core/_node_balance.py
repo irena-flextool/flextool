@@ -22,7 +22,6 @@ from flextool.engine.model._common import (
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._storage_links import (
-    _check_follow_slack,
     _check_user_end_floor,
     _fix_quantity_target,
     _fix_usage_target,
@@ -482,8 +481,6 @@ def _eq_storage_follow_quantity(b: _Build) -> None:
     _check_user_end_floor(b)
     if target is None and floor is None:
         return
-    _check_follow_slack(b, pl.concat([f.select(pl.col("n").cast(pl.Utf8)) for f in (target, floor)
-                                      if f is not None]).unique())
     if target is not None:
         over = target.select("n", "d", "t").unique()
 
@@ -523,9 +520,9 @@ def _eq_storage_follow_quantity(b: _Build) -> None:
         # The hard floor of follow_quantity (4.9.0 D14): F is the planned level at the end of the model (in the
         # roll whose horizon reaches it) and, for a storage bound over periods in this solve (bind_within_solve,
         # bind_forward_only), at the end of each period whose last step the horizon holds; clipped as L.  The
-        # node's upward balance slack fills a floor the storage cannot reach (a configuration error without one,
-        # D17).  A fix_end / fix_start_end of the user at the end of the model wins (warning W-0648 where it is
-        # below F).  Where a floor and storage_follow_quantity_ge fall on one step, only the floor is written.
+        # node's upward balance slack fills a floor the storage cannot reach (a configuration error before the
+        # upper solve without one, D17: _run_model._rp_methods._check_nested_storage_plan).  A fix_end /
+        # fix_start_end of the user at the end of the model wins (warning W-0648 where it is below F).  Where a floor and storage_follow_quantity_ge fall on one step, only the floor is written.
         b.m.add_cstr(
             "storage_follow_quantity_floor",
             over      = over,

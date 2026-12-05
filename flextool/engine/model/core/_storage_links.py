@@ -264,26 +264,6 @@ def _check_user_end_floor(b: _Build) -> None:
                                            rows.select("_n", "user", "plan").iter_rows()})
 
 
-def _check_follow_slack(b: _Build, nodes: pl.DataFrame) -> None:
-    """Raise when a follow_quantity node has no upward balance slack (penalty_method off or down_only): an
-    unreachable hard floor would then be an infeasible LP (4.9.0 D17)."""
-    from flextool.engine.model.core._variables import _balance_slack_index, _without_nodes
-
-    d = b.d
-    names = set(nodes.select(pl.col("n").cast(pl.Utf8))["n"].to_list())
-    with_slack = set(_without_nodes(_balance_slack_index(b), getattr(d, "nodeBalance_penalty_up_off", None))
-                     .select(pl.col("n").cast(pl.Utf8))["n"].to_list())
-    lacking = sorted(names - with_slack)
-    if lacking:
-        from flextool.engine.input._solve_state import FlexToolConfigError
-        raise FlexToolConfigError(
-            f"Storage node(s) {', '.join(lacking)} use storage_nested_method follow_quantity in solve "
-            f"'{b.solve_name}', but have no upward balance slack (a node without a balance, or penalty_method "
-            "off or down_only): the hard floor at the end of the model, and at each period end of a storage bound "
-            "over periods, needs it where the plan cannot be reached. Give the node a penalty_method with an upward "
-            "slack, or use fix_quantity.")
-
-
 def _restated(d, target: pl.DataFrame, kind: str) -> pl.DataFrame:
     """``target`` (n, d, t, value) with the value of each node that ``storage_roll_end`` restates by ``kind``
     (_run_model._nested_storage._nested_end_rows: the upper level interpolated inside an upper step, the cumulative

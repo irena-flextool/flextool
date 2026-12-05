@@ -1284,6 +1284,12 @@ horizon end gets a `storage_roll_end` row `plan_fix_quantity`, which
 the start of every roll that begins a `bind_within_period` period, come
 from the plan too.  `SolveConfig.hands_plans(upper, period, lower)` says
 whether a solve hands its plans for a period to a solve it contains.
+`_run_model._rp_methods._check_nested_storage_plan` checks a solve that
+hands plans before it is solved: from representative periods, the storages
+the plan cannot carry (`_rp_hand_off_problems`: fix_usage / fix_price, a
+plan method without `*_blended_weights`) and a contained solve on another
+base timeline; from any solve, a follow_quantity node without an upward
+balance slack (D17).
 A `follow_quantity` node (plan or `storage_level`) gets `follow_quantity`
 (the horizon-end target), `follow_floor` (with its period: the model end,
 and each period end of a storage bound over periods) and `follow_price`

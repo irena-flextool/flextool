@@ -8,6 +8,11 @@
   with equal weights or storage whose inflow timing does not matter; with unequal weights and a timed inflow, as in
   the reproduction below, energy charged in a period of low weight serves one of high weight.
 * A storage node with balance slack linked to a node with penalty_method off is named in a warning.
+* A solve on representative periods that hands its storage plan (plans_to_lower_solve_periods) to a solve it contains
+  stops before it is solved for a storage the plan cannot carry: fix_usage / fix_price (the plan is a level) and
+  fix_quantity / follow_quantity without a *_blended_weights binding method (no chronological level), and for a
+  contained solve on another timeline in a handed period.  Blended fix_quantity / follow_quantity storages run (the
+  level plan, tests/engine/test_storage_level_plan.py).
 
 The tiny tank model of ``test_rolling_storage_scopes`` (built from the schema JSON, never a checked-in ``.sqlite``),
 on a representative-period timeset ``rp``: timeline t01..t16 (1 h), base periods t01, t05, t09, t13 (4 h each);
@@ -146,3 +151,96 @@ def test_storage_slack_beside_a_hard_balance_is_warned_once(tmp_path, coded_log,
         return
     assert hits == ["Warning: storage slack in solve 'st' can bypass a linked hard balance ('tank') [W-0537]"], log
     assert "W-0537 tank: linked to penalty_method off node(s) load" in log
+
+
+def _run_nested(tmp_path, *, tank: dict, bat: dict, timeset: str = "rp", plans: bool = True,
+                other_timeline: bool = False) -> dict:
+    """The tank model with the single solve ``inv`` over p1 on ``timeset`` that contains the rolling solve ``disp``
+    on ``full`` (horizon 6 h, jump 4 h), and a built-in round_trip storage ``bat`` (20 MWh, 10 MW) on ``load``.
+    ``tank`` / ``bat``: their storage_binding_method and storage_nested_method.  ``inv`` has
+    plans_to_lower_solve_periods [p1] when ``plans``; with ``other_timeline`` ``disp`` uses ``full2``, a timeset of a
+    second timeline ``tl2`` with the same steps."""
+    from flextool.engine import run_chain_from_db
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    p1 = {"years_represented": T.tmap({"p1": 1.0}, "period"), "realized_periods": T.arr(["p1"])}
+    inv = {"solve_mode": "single_solve", "period_timeset": T.tmap({"p1": timeset}, "period"),
+           "contains_solves": T.arr(["disp"]), **p1}
+    if plans:
+        inv["plans_to_lower_solve_periods"] = T.arr(["p1"])
+    disp = {"solve_mode": "rolling_window", "rolling_solve_horizon": 6.0, "rolling_solve_jump": 4.0,
+            "period_timeset": T.tmap({"p1": "full2" if other_timeline else "full"}, "period"), **p1}
+    url = T.build_db(tmp_path, {"inv": inv, "disp": disp}, top=["inv"],
+                     tank={"storage_start_end_method": "fix_nothing", **tank},
+                     load=LOAD_B, gen=GEN_A, timesets={"rp": {"t01": 4.0, "t09": 4.0}})
+    rpw = api.Map(list(WEIGHTS), [api.Map([rep], [w], index_name="representative_period")
+                                  for rep, w in WEIGHTS.values()], index_name="base_period")
+    bat_values = {"storage_method": "round_trip", "unit_size_energy": 20.0, "unit_size_flow": 10.0,
+                  "number_of_existing_storages": 1.0, "round_trip_efficiency": 1.0,
+                  "storage_start_end_method": "fix_nothing", **bat}
+    entities = [("storage", "bat"), ("storage__node", ("bat", "load"))]
+    values = [("timeset", "rp", "representative_period_weights", rpw, T.ALT)]
+    if other_timeline:
+        entities += [("timeline", "tl2"), ("timeset", "full2")]
+        values += [("timeline", "tl2", "timestep_duration", T.tmap({t: 1.0 for t in T.STEPS}), T.ALT),
+                   ("timeset", "full2", "timeline", "tl2", T.ALT),
+                   ("timeset", "full2", "timeset_duration", T.tmap({"t01": 16.0}), T.ALT)]
+    with open_database_mapping(url) as db:
+        _count, errors = api.import_data(
+            db, entities=entities, entity_alternatives=[("storage", ("bat",), T.ALT, True)],
+            parameter_values=values + [("storage", "bat", name, value, T.ALT) for name, value in bat_values.items()])
+        assert not errors, errors
+        db.commit_session("nested solves and a built-in storage")
+    with contextlib.redirect_stdout(io.StringIO()):
+        steps = run_chain_from_db(url, T.SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)
+    assert steps
+    for step in steps.values():
+        assert step.solution is not None and step.solution.optimal
+    return steps
+
+
+_BLENDED = "bind_within_period_blended_weights"
+
+
+def test_rp_plan_storage_that_cannot_be_handed_is_an_error(tmp_path):
+    """``inv`` on representative periods hands p1 to ``disp``: the plain-binding tank (no chronological level) and
+    the fix_usage storage (the plan is a level) stop the run before ``inv`` is solved; the error names the solve,
+    the lower solve and each storage (sorted, the built-in one by its own name) with what to change."""
+    with pytest.raises(FlexToolConfigError) as exc:
+        _run_nested(tmp_path, tank={"storage_binding_method": "bind_within_period",
+                                    "storage_nested_method": "fix_quantity"},
+                    bat={"storage_binding_method": _BLENDED, "storage_nested_method": "fix_usage"})
+    message = str(exc.value)
+    assert message.startswith(
+        "Solve 'inv' uses representative periods and hands its storage plan to 'disp' (plans_to_lower_solve_periods), "
+        "but cannot hand it for: bat (fix_usage: not handed from representative periods, use fix_quantity or "
+        "follow_quantity); tank (fix_quantity with storage_binding_method bind_within_period: no chronological level "
+        "on representative periods, use a *_blended_weights method)."), message
+    assert "|state" not in message
+
+
+def test_rp_plan_on_another_timeline_is_an_error(tmp_path):
+    """The plan is placed by its timeline steps: ``disp`` on a second timeline in p1 is refused."""
+    with pytest.raises(FlexToolConfigError, match="the plan is on timeline tl and 'disp' uses timeline tl2"):
+        _run_nested(tmp_path, tank={"storage_binding_method": _BLENDED, "storage_nested_method": "fix_quantity"},
+                    bat={"storage_binding_method": _BLENDED, "storage_nested_method": "fix_nothing"},
+                    other_timeline=True)
+
+
+@pytest.mark.parametrize("case", ["blended_plans", "fix_nothing", "no_plans", "no_rp"])
+def test_rp_hand_off_that_sl1_follows_runs(tmp_path, case):
+    """What the narrowed guard lets through (every solve optimal): both storages blended with fix_quantity and
+    follow_quantity (the level plan); a plain-binding fix_usage storage that ``inv`` hands nothing for (fix_nothing,
+    or ``inv`` without plans_to_lower_solve_periods); and ``inv`` on the chronological timeset ``coarse``, whose
+    plain-binding fix_usage storage it hands as before."""
+    if case == "blended_plans":
+        tank = {"storage_binding_method": _BLENDED, "storage_nested_method": "fix_quantity"}
+        bat = {"storage_binding_method": _BLENDED, "storage_nested_method": "follow_quantity"}
+    else:
+        method = "fix_nothing" if case == "fix_nothing" else "fix_usage"
+        tank = {"storage_binding_method": "bind_within_period", "storage_nested_method": method}
+        bat = {"storage_binding_method": "bind_within_period", "storage_nested_method": method}
+    steps = _run_nested(tmp_path, tank=tank, bat=bat, timeset="coarse" if case == "no_rp" else "rp",
+                        plans=case != "no_plans")
+    assert any(str(name).startswith("disp") for name in steps), list(steps)

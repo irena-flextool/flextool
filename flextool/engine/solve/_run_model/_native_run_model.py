@@ -85,6 +85,7 @@ from flextool.engine.solve._run_model._rp_methods import (
     _fix_start_end_chains_forward,
     _reject_plain_forward_in_rp_solve,
     _reject_rolling_rp,
+    _check_nested_storage_plan,
     _rp_chain_reaches_model_end,
     _rp_period_previous,
     _warn_plain_cyclic_in_rp_solve,
@@ -1377,6 +1378,9 @@ def native_run_model(state, solver) -> int:
         _timeset_of = dict(solve_writers._with_branch_period_timesets(
             timesets_used, period__branch_lists.get(solve, [])))
         rp_periods = [p for p in _period_order if _timeset_of.get(p) in state.timeline.rp_weights]
+        # The storage plans this solve hands to the solves it contains, checked before it is solved.
+        _check_nested_storage_plan(state=state, complete_solve_name=complete_solve[solve], rp_periods=rp_periods,
+                                   provider=sub_solve_provider)
         if rp_periods:
             _check_rp_solve(
                 complete_solve_name=complete_solve[solve],
