@@ -1530,7 +1530,8 @@ def native_run_model(state, solver) -> int:
             state=state, solve=solve, complete_solve_name=complete_solve[solve], parent=parent_roll.get(solve),
             parent_handoff=parent_handoff, provider=sub_solve_provider, routed_state=_routed_state,
             active_time_lists=active_time_lists, time_index=_time_index, model_start=_model_start,
-            is_rp=_is_rp_solve, store=_rolling_storage, handed=_handed)
+            is_rp=_is_rp_solve, store=_rolling_storage, handed=_handed,
+            period_branch=period__branch_lists[solve])
         # An upper-level fix restated at the horizon end: the level interpolated inside an upper step, the fix_usage
         # cap cumulative over the instance.
         _nested_rows = _nested_end_rows(

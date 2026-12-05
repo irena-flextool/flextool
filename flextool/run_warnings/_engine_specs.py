@@ -1349,8 +1349,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         severity=NOTE,
         body=(
-            "These storages are fixed by the solve that contains this solve (`storage_nested_method` *fix_quantity*"
-            " or *fix_usage*), and this solve starts where that solve's plan for them restarts: at the start of a "
+            "These storages are fixed by the solve that contains this solve (`storage_nested_method` *fix_quantity*,"
+            " *follow_quantity* or *fix_usage*), and this solve starts where that solve's plan for them restarts: at the start of a "
             "period for *bind_within_period* (also its *_blended_weights* form and *bind_within_timeblock* in a "
             "rolling solve), or at the start of the containing solve for *bind_within_solve* in a rolling solve. "
             "They start from the planned level there instead of the level realised before (for example by the "

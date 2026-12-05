@@ -45,8 +45,8 @@
   solve it contains uses another timeline in a period it hands. Before, these got wrong targets, caps or prices
   without a warning.
 - **A nested storage restarts from the plan of the solve that contains it.** A storage with
-  `storage_nested_method` *fix_quantity* or *fix_usage* now starts from the upper solve's planned level where that
-  plan restarts, also when it carries a level from an earlier solve: at the start of each period for
+  `storage_nested_method` *fix_quantity*, *follow_quantity* or *fix_usage* now starts from the upper solve's planned
+  level where that plan restarts, also when it carries a level from an earlier solve: at the start of each period for
   *bind_within_period* (also *bind_within_period_blended_weights* and, in a rolling solve, *bind_within_timeblock*),
   and at the start of the upper solve for *bind_within_solve* (also *bind_within_solve_blended_weights*) in a rolling
   solve. A typical case: one storage solve per period, each containing its rolling dispatch. The dispatch of a later

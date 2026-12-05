@@ -486,36 +486,46 @@ def _record_usage(store: "_RollingStorage", instance: tuple, handoff, period_bra
             store.usage_realised[key] = store.usage_realised.get(key, 0.0) + float(value)
 
 
-def _upper_restart_level(*, node: str, method: str, at: tuple, upper_first: "tuple | None", parent_handoff,
-                         time_index, store: _RollingStorage, planned: bool) -> "float | None":
+def _upper_restart_level(*, node: str, method: str, at: tuple, upper: list, parent_handoff, time_index,
+                         store: _RollingStorage, planned: bool) -> "float | None":
     """The level (MWh) the upper solve's plan for ``node`` restarts from at the instant ``at`` (``(period rank,
     base index)``), or None where its plan continues there (4.9.0 D34).  ``method``: the node's binding method in the
-    lower solve.  bind_within_period: the upper's start of the period that begins at ``at`` (the plan's start of
-    the period, :func:`_plan_start`; else the upper's ``scope_start_state`` row there, or its start level,
-    ``cycle_start_state``, when ``at`` is the upper's first step).  bind_within_solve (a rolling lower solve): the
-    upper's start level when ``at`` is the upper's first step (``upper_first``)."""
+    lower solve; ``upper``: the upper sub-solve's steps (:func:`_upper_steps`).
+
+    * bind_within_period: where a period begins.  For a node of a representative-period plan, the plan's start of
+      the period (:func:`_plan_start`).  Otherwise ``at`` must be the upper's first step of the period (a timeblock
+      that starts inside the period does not count), and the level is the upper's ``scope_start_state`` row there
+      (a period the upper closes on itself), else its start level (``cycle_start_state``) at the upper's first step.
+    * bind_within_solve (a rolling lower solve): at the upper's first step, its start level; for a plan node, where
+      the plan's first period starts, the plan's start."""
+    if planned:
+        points = _plan_points(parent_handoff, node, time_index, store)
+        if method == "bind_within_solve" and (not points or at[0] != min(points)):
+            return None
+        return _plan_start(points, at) if method in ("bind_within_period", "bind_within_solve") else None
+    if method not in ("bind_within_period", "bind_within_solve") or not upper:
+        return None
+    upper_first = (upper[0][0], upper[0][2])
     if method == "bind_within_period":
-        if planned:
-            return _plan_start(_plan_points(parent_handoff, node, time_index, store), at)
+        period_first = next(((rank, start) for rank, _root, start, *_rest in upper if rank == at[0]), None)
+        if period_first != at:
+            return None
         frame = getattr(parent_handoff, "scope_start_state", None)
         if frame is not None and frame.height > 0:
             for period, step, value in frame.filter(pl.col("node").cast(pl.Utf8) == node).select(
                     pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8), "value").iter_rows():
                 if value is not None and time_index.position(period, step) == at:
                     return float(value)
-    elif method != "bind_within_solve":
+    if at != upper_first:
         return None
-    if upper_first is None or at != upper_first:
-        return None
-    if planned:
-        return _plan_start(_plan_points(parent_handoff, node, time_index, store), at)
     return _upper_start_level(parent_handoff, node)
 
 
 def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: "str | None", parent_handoff,
                         provider, routed_state: "pl.DataFrame | None", active_time_lists: dict, time_index,
                         model_start, is_rp: bool, store: _RollingStorage,
-                        handed: frozenset = frozenset()) -> "pl.DataFrame | None":
+                        handed: frozenset = frozenset(), period_branch: "list | None" = None
+                        ) -> "pl.DataFrame | None":
     """``routed_state`` with the start a nested lower level borrows from its upper solve (borrowed end ⇒ borrowed
     start).
 
@@ -534,7 +544,9 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
 
     A node the upper solve fixes by quantity or usage starts from the upper's level also when it carries a level,
     where the upper's plan for it restarts (:func:`_upper_restart_level`, 4.9.0 D34): at the first step of a period
-    (bind_within_period) or at the upper solve's first step (bind_within_solve in a rolling solve).  The carried
+    (bind_within_period) or at the upper solve's first step (bind_within_solve in a rolling solve), in a period the
+    upper solve hands its plans for to this solve (``handed``, plans_to_lower_solve_periods; a forecast branch
+    period by the period it branches from, ``period_branch``).  The carried
     level belongs to another plan there (another period's storage solve, or the previous period of a plan that
     closes each period on itself).  Such nodes are kept in ``store.restarted`` for :func:`_scope_rows`, and a carry
     that differs from the restart is noted (W-0651).  Returns the routed state (MWh, sorted by node) or None.
@@ -560,16 +572,16 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     borrowed: dict[str, float] = {}
     compare: list[str] = []
     restarted: list[tuple[str, float, float]] = []
-    if first_at is not None and not is_rp and rolling:
+    anchor = {str(b): str(p) for p, b in period_branch or () if b != p}
+    if first_at is not None and not is_rp and rolling and anchor.get(str(first[0]), str(first[0])) in handed:
         upper = _upper_steps(parent, active_time_lists, time_index)
-        upper_first = (upper[0][0], upper[0][2]) if upper else None
         carry = dict(zip(routed_state["node"].cast(pl.Utf8).to_list(), routed_state["value"].to_list())) \
             if routed_state is not None else {}
         for node in sorted(quantity_usage & carried):
             if sse.get(node) in ("fix_start", "fix_start_end") and at_start:
                 continue
             value = _upper_restart_level(node=node, method=sbm.get(node, "bind_forward_only"), at=first_at,
-                                         upper_first=upper_first, parent_handoff=parent_handoff,
+                                         upper=upper, parent_handoff=parent_handoff,
                                          time_index=time_index, store=store, planned=node in planned)
             if value is not None:
                 restarted.append((node, float(carry[node]), value))

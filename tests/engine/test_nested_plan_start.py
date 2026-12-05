@@ -38,11 +38,13 @@ P2_STARTS = [120.0, 60.0, 0.0, 60.0]
 
 def _build(tmp_path_factory, *, layout: str = "siblings", method: str = "fix_quantity",
            sbm: str = "bind_within_period_blended_weights", p1_data_v: bool = False,
-           capacity: tuple[float, float] = (1.0, 1.0), marker: bool = False) -> tuple[str, Path]:
+           capacity: tuple[float, float] = (1.0, 1.0), marker: bool = False,
+           handed: "list[str] | None" = None) -> tuple[str, Path]:
     """The toy database.  ``layout``: *siblings* (``sto_p1``, ``sto_p2`` at the top, each containing its dispatch),
     *rp_top* (the siblings contained in a representative-period investment solve ``inv`` that hands them no
     plans: the issue's chain), *one_upper_two_lower* (one storage solve over p1 and p2 containing ``disp_p1`` and
-    ``disp_p2``), *one_upper_one_lower* (one storage solve containing one dispatch over p1 and p2)."""
+    ``disp_p2``), *one_upper_one_lower* (one storage solve containing one dispatch over p1 and p2).  ``handed``:
+    the one storage solve's plans_to_lower_solve_periods (default: both periods)."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
 
@@ -89,7 +91,8 @@ def _build(tmp_path_factory, *, layout: str = "siblings", method: str = "fix_qua
                 **periods(names)}
 
     def storage_solve(names: list[str], contains: list[str]) -> dict:
-        return {"solve_mode": "single_solve", **periods(names), "plans_to_lower_solve_periods": api.Array(names),
+        return {"solve_mode": "single_solve", **periods(names),
+                "plans_to_lower_solve_periods": api.Array(names if handed is None else handed),
                 "contains_solves": api.Array(contains)}
 
     if layout in ("siblings", "rp_top"):
@@ -186,16 +189,19 @@ def test_capacity_only_in_the_later_period(tmp_path_factory, coded_log):
     carried 0, the year closes at 120 and the dispatch needs no gas (before: 120 MWh).  W-0651 names S."""
     steps = _run(tmp_path_factory, capacity=(0.0, 1.0))
     _assert_follows_p2_plan(steps)
-    assert "W-0651" in coded_log()
+    log = coded_log()
+    assert "W-0651" in log
+    assert f"{STATE}: carried 0 MWh, plan of solve 'sto_p2' 120 MWh" in log
 
 
 @pytest.mark.parametrize("layout", ["siblings", "rp_top"])
-def test_later_period_starts_from_its_own_plan(tmp_path_factory, layout):
+def test_later_period_starts_from_its_own_plan(tmp_path_factory, coded_log, layout):
     """Issue test 2: S in both periods, p1 ends empty (its plan), p2's plan starts full.  Also below a
     representative-period investment solve that hands the storage solves no plan (the UAE chain).  p1 is unchanged:
-    its rolls need no gas and end at 0."""
+    its rolls need no gas and end at 0.  W-0651 names the jump from 0 to 120 MWh."""
     steps = _run(tmp_path_factory, layout=layout)
     _assert_follows_p2_plan(steps)
+    assert "W-0651" in coded_log()
     p1 = [s for name, s in steps.items() if name.startswith("disp_p1")]
     assert sum(_realised_gas(r) for r in p1) == pytest.approx(0.0, abs=TOL)
 
@@ -206,6 +212,14 @@ def test_restart_for_the_binding_methods(tmp_path_factory, sbm):
     representative periods uses it as bind_within_solve: it restarts at the storage solve's first step) behave as
     bind_within_period_blended_weights."""
     _assert_follows_p2_plan(_run(tmp_path_factory, sbm=sbm))
+
+
+def test_restart_under_fix_usage(tmp_path_factory):
+    """fix_usage: the p2 dispatch starts from sto_p2's planned 120 MWh as well.  The usage cap from the start of p2
+    (the plan's net use) then lets the rolls serve the deficit days from the storage: no gas (before: 120 MWh)."""
+    rolls = _p2_rolls(_run(tmp_path_factory, method="fix_usage"))
+    assert _start(rolls[0]) == pytest.approx(120.0, abs=TOL)
+    assert sum(_realised_gas(r) for r in rolls) == pytest.approx(0.0, abs=TOL)
 
 
 @pytest.mark.parametrize("layout", ["one_upper_two_lower", "one_upper_one_lower"])
@@ -225,11 +239,14 @@ def test_rolls_inside_a_period_keep_the_carry(tmp_path_factory, coded_log):
     assert "W-0651" not in coded_log()
 
 
-@pytest.mark.parametrize("case", [{"sbm": "bind_forward_only"}, {"method": "fix_price"}, {"method": "fix_nothing"}])
+@pytest.mark.parametrize("case", [
+    {"sbm": "bind_forward_only"}, {"sbm": "bind_forward_only", "layout": "one_upper_two_lower"},
+    {"method": "fix_price"}, {"method": "fix_nothing"}, {"layout": "one_upper_two_lower", "handed": ["p1"]}])
 def test_unchanged_without_a_restart(tmp_path_factory, coded_log, case):
-    """Issue test 5 and the rule's limits: a forward chain keeps the carry (sto_p2 itself continued from it), and
-    fix_price (a price, no level) and fix_nothing take nothing from the plan: the first p2 roll starts at the
-    carried 0 and no note is given."""
+    """Issue test 5 and the rule's limits: a forward chain keeps the carry (sto_p2, or the one storage solve over
+    both periods, continued from it), fix_price (a price, no level) and fix_nothing take nothing from the plan, and
+    a storage solve that hands its plans for p1 only (plans_to_lower_solve_periods) gives p2 no restart: the first
+    p2 roll starts at the carried 0 and no note is given."""
     steps = _run(tmp_path_factory, **case)
     assert _start(_p2_rolls(steps)[0]) == pytest.approx(0.0, abs=TOL)
     assert "W-0651" not in coded_log()
