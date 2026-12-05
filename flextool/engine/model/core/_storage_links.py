@@ -31,7 +31,8 @@ def _period_end_steps(d) -> "pl.DataFrame | None":
         return None
     from flextool.engine.preprocess._step_relations import labels_with_steps
 
-    labels = sorted(set(labels_with_steps(d)) - set(str(x) for x in d.period_last["d"].to_list()))
+    last_periods = set(str(x) for x in d.period_last["d"].to_list()) if _has_rows(d.period_last) else set()
+    labels = sorted(set(labels_with_steps(d)) - last_periods)
     if labels:
         last = last.filter(~pl.col("d").cast(pl.Utf8).is_in(labels))
     return last if last.height > 0 else None
