@@ -1004,7 +1004,9 @@ class _BendersMaster:
         # 1-based iteration index, used to label ``project_point`` /
         # compaction diagnostics exactly as the in-module loop did.
         self._solve_count: int = 0
-        # Per-region power-of-two divisor of the cut rows (:meth:`add_cut`), fixed by the region's first cut.
+        # The cut rows' power-of-two divisor (:meth:`add_cut`): one per cut, or with ``common_cut_scale`` (set by
+        # the loop for the dominance compaction) one per region, fixed by its first cut.
+        self.common_cut_scale: bool = False
         self._cut_scale: dict[str, float] = {}
         # Save/restore state for the OPTIONAL trust-region coupling box
         # (:meth:`apply_coupling_box` / :meth:`clear_coupling_box`): the
@@ -1431,21 +1433,25 @@ class _BendersMaster:
         ``f_bar`` and ``slopes`` are keyed by MASTER f col-id.  Returns the
         appended row id.
 
-        The row is stored divided by the region's ``s = 2^k``, set by its first
-        cut: ``k = round(log2(sqrt(max|a| · min|a|)))`` over that cut's
-        coefficients ``a`` (η's 1 included), which makes their range symmetric
-        around 1.  In raw objective units (``scale_the_objective`` near 1) a
-        cut can reach a right-hand side near 1e10, where HiGHS's absolute
-        primal tolerance (1e-7) is below double precision; the divided row is
-        well scaled, and η's coefficient stays far above the solver's
-        small-coefficient drop (dividing by the largest coefficient or the
-        right-hand side would not).  A power of two divides exactly, so the row
-        is the same constraint; its dual (never read) is ``s`` times the
-        undivided row's.  One ``s`` per region keeps η's coefficient equal over
-        the region's cuts: the dominance compaction
-        (``WarmProblem.compact_cuts``) ranks the cuts of one η by their
-        right-hand sides net of the flow terms, which a per-cut divisor would
-        put on different scales.
+        The row is stored divided by ``s = 2^k`` (:func:`_cut_row_scale`): the
+        power of two nearest ``sqrt(hi · lo)``, ``hi`` the largest of η's
+        coefficient 1, ``|cost_r|``, ``|rhs|`` and the slopes, ``lo`` the
+        smallest of η's 1 and the slopes above a noise threshold
+        (``_CUT_SLOPE_NOISE · hi``), so the row's numbers sit symmetrically
+        around 1.  In raw objective units
+        (``scale_the_objective`` near 1) a cut can reach a right-hand side near
+        1e10, where HiGHS's absolute primal tolerance (1e-7) is below double
+        precision; the divided row is well scaled, and η's coefficient stays
+        far above the solver's small-coefficient drop (dividing by the largest
+        coefficient or the right-hand side would not).  A power of two divides
+        exactly, so the row is the same constraint; its dual (never read) is
+        ``s`` times the undivided row's.
+
+        Each cut gets its own ``s``, except under the dominance compaction
+        (``self.common_cut_scale``): polar-high's ``compact_cuts(policy=
+        "dominance")`` ranks the cuts of one η by ``lower − Σ coef·x`` over the
+        flow columns, which assumes the same η coefficient in every cut of the
+        region, so there the region's first cut fixes ``s`` for all its cuts.
         """
         eta_col = self._eta_col[region]
         col_ids: list[int] = [eta_col]
@@ -1457,11 +1463,11 @@ class _BendersMaster:
             col_ids.append(int(fcol))
             coefs.append(-float(slope))
             rhs -= slope * f_bar[fcol]
-        scale = self._cut_scale.get(region)
+        scale = self._cut_scale.get(region) if self.common_cut_scale else None
         if scale is None:
-            magnitudes = [abs(c) for c in coefs]
-            scale = math.ldexp(1.0, -round(0.5 * math.log2(max(magnitudes) * min(magnitudes))))
-            self._cut_scale[region] = scale
+            scale = _cut_row_scale(coefs, cost_r, rhs)
+            if self.common_cut_scale:
+                self._cut_scale[region] = scale
         return self._wp.add_cut_row(col_ids, [c * scale for c in coefs], float(rhs) * scale)
 
     def compact_cuts(
@@ -1746,6 +1752,23 @@ class _BendersMaster:
     def set_recourse_floor(self, floor: float) -> None:
         """Coordinator protocol name for :meth:`set_eta_floor`."""
         self.set_eta_floor(floor)
+
+
+#: A slope below this share of a cut's largest number does not choose the cut's scale (:func:`_cut_row_scale`): a
+#: noise-level dual would otherwise pull the scale far from the cut's real numbers.
+_CUT_SLOPE_NOISE = 1e-9
+
+
+def _cut_row_scale(coefs: list[float], cost: float, rhs: float) -> float:
+    """The power of two that divides a Benders cut row (:meth:`_BendersMaster.add_cut`): ``2^-k`` with
+    ``k = round(log2(sqrt(hi · lo)))``.  ``hi`` is the largest of η's coefficient (*coefs*[0], 1), ``|cost|``,
+    ``|rhs|`` and the slopes (*coefs*[1:]); ``lo`` the smallest of η's coefficient and the slopes of at least
+    ``_CUT_SLOPE_NOISE · hi``.  The cost and the right-hand side only raise ``hi`` (a cut without slopes is scaled
+    by its cost), and a near-zero one never pulls the scale down; nor does a noise-level slope."""
+    slopes = [abs(c) for c in coefs[1:]]
+    hi = max([abs(coefs[0]), abs(cost), abs(rhs)] + slopes)
+    lo = min([abs(coefs[0])] + [a for a in slopes if a >= _CUT_SLOPE_NOISE * hi])
+    return math.ldexp(1.0, -round(0.5 * math.log2(hi * lo)))
 
 
 def _master_autarky_cost(master: _BendersMaster) -> float:
@@ -2965,6 +2988,8 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
             compact_at,
         )
         compact_at = 0
+    # The dominance compaction compares the cuts of one η directly: they share one divisor (add_cut).
+    master.common_cut_scale = compact_at > 0 and cut_policy == "dominance"
 
     # --- Subproblem adapters.  ``solve_at`` is ``_pin_and_solve`` verbatim
     # (plan risk R13: the pin ×col_factors → solve → highs detach →

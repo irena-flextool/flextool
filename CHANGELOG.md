@@ -31,7 +31,7 @@
   node it did not adjust itself. Values of other classes in that alternative stay. A calibration that fails (a
   solve it cannot trust, or a stop) puts the earlier calibration's margins back.
 - **Benders cuts are scaled before they reach the solver.** Each optimality cut of the Benders master is divided by
-  a power of two that brings its coefficients around 1. A model with large costs and `scale_the_objective` near 1
+  a power of two that brings its numbers (coefficients, cost and right-hand side) around 1. A model with large costs and `scale_the_objective` near 1
   no longer ends master solves with residuals above the solver tolerance (or an unknown solver status). The cuts
   are the same constraints, but the solver works on different numbers: Benders bounds, investments and iteration
   counts can differ in the last digits from 4.8.0.

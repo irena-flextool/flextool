@@ -245,15 +245,8 @@ def test_flextool_master_matches_hand_master(ti_data, monolith) -> None:
         )
 
 
-def test_cut_row_is_divided_by_a_power_of_two_near_its_middle() -> None:
-    """A region's first cut ``η − 9.6e8·f ≥ 9.5e9 − 9.6e8·1`` (f̄ = 1) is
-    stored divided by s = 2^round(log2(sqrt(9.6e8 · 1))) = 2^round(14.92) =
-    2^15 = 32768 (η's coefficient 1 is the row's smallest): η 1/32768 =
-    3.0517578125e-5, f −9.6e8/32768 = −29296.875, RHS 8.54e9/32768 =
-    260620.1171875, all exact.  The region's next cut (slope 4e6, cost 1e9,
-    f̄ = 2: own middle 2^11) keeps s = 32768, so η's coefficient is the same
-    in every cut of the region: f −4e6/32768 = −122.0703125, RHS
-    (1e9 − 8e6)/32768 = 30273.4375."""
+def _cut_rows(*cuts, common=False):
+    """The rows ``add_cut`` hands polar-high for *cuts* ``(f_bar, cost, slopes)`` of one region."""
     from flextool.engine.solve._benders import _BendersMaster
 
     stored: list = []
@@ -267,10 +260,46 @@ def test_cut_row_is_divided_by_a_power_of_two_near_its_middle() -> None:
     master._eta_col = {"region_A": 7}
     master._wp = _Wp()
     master._cut_scale = {}
-    master.add_cut("region_A", {3: 1.0}, 9.5e9, {3: 9.6e8})
-    master.add_cut("region_A", {3: 2.0}, 1e9, {3: 4e6})
-    assert stored == [([7, 3], [3.0517578125e-5, -29296.875], 260620.1171875),
-                      ([7, 3], [3.0517578125e-5, -122.0703125], 30273.4375)]
+    master.common_cut_scale = common
+    for f_bar, cost, slopes in cuts:
+        master.add_cut("region_A", f_bar, cost, slopes)
+    return stored
+
+
+def test_each_cut_row_is_divided_by_its_own_power_of_two() -> None:
+    """Every cut is divided by the power of two nearest sqrt(max · min) of η's
+    1, |cost|, |rhs| and its slopes (all divisions exact):
+
+    * ``η − 9.6e8·f ≥ 9.5e9 − 9.6e8·1``: max 9.5e9, min 1, sqrt 97468 =
+      2^16.57 → 2^17 = 131072: η 1/131072 = 7.62939453125e-06,
+      f −9.6e8/131072 = −7324.21875, RHS 8.54e9/131072 = 65155.029296875;
+    * then ``η − 4e6·f ≥ 1e9 − 4e6·2``: max 1e9, sqrt 31623 = 2^14.95 → 2^15
+      = 32768 (its own scale): η 3.0517578125e-05, f −122.0703125,
+      RHS 9.92e8/32768 = 30273.4375."""
+    assert _cut_rows(({3: 1.0}, 9.5e9, {3: 9.6e8}), ({3: 2.0}, 1e9, {3: 4e6})) == [
+        ([7, 3], [7.62939453125e-06, -7324.21875], 65155.029296875),
+        ([7, 3], [3.0517578125e-05, -122.0703125], 30273.4375)]
+
+
+def test_a_cut_without_slopes_or_with_a_noise_slope_is_scaled_by_its_cost() -> None:
+    """A cut with no slope (``η ≥ 1e10``) or only a noise-level one (1e-10,
+    below 1e-9 · 1e10) is scaled by sqrt(1 · 1e10) = 1e5 = 2^16.61 → 2^17:
+    η 7.62939453125e-06, RHS 1e10/131072 = 76293.9453125 (1e10 − 1e-10 is
+    1e10 in double precision).  The next cut (slope 9.6e8) gets its own
+    scale, 2^17 as in the test above, not one fixed by the first cut."""
+    rows = _cut_rows(({}, 1e10, {}), ({3: 1.0}, 1e10, {3: 1e-10}), ({3: 1.0}, 9.5e9, {3: 9.6e8}))
+    assert rows[0] == ([7], [7.62939453125e-06], 76293.9453125)
+    assert rows[1] == ([7, 3], [7.62939453125e-06, -1e-10 / 131072], 76293.9453125)
+    assert rows[2] == ([7, 3], [7.62939453125e-06, -7324.21875], 65155.029296875)
+
+
+def test_dominance_compaction_keeps_one_scale_per_region() -> None:
+    """Under the dominance compaction the region's first cut fixes the scale
+    (η's coefficient must be the same in every cut of one η): the second cut
+    of the first test is divided by 2^17 too: f −4e6/131072 = −30.517578125,
+    RHS 9.92e8/131072 = 7568.359375."""
+    rows = _cut_rows(({3: 1.0}, 9.5e9, {3: 9.6e8}), ({3: 2.0}, 1e9, {3: 4e6}), common=True)
+    assert rows[1] == ([7, 3], [7.62939453125e-06, -30.517578125], 7568.359375)
 
 
 @pytest.mark.parametrize("master", ["hand", "flextool"])

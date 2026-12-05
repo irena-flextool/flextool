@@ -198,14 +198,19 @@ rows. The loop:
    solve, read `col_dual` of the pinned columns.
 4. **Cuts**: append one optimality cut per region via
    `WarmProblem.add_cut_row`, bounding that region's recourse `η_r`.
-   `_BendersMaster.add_cut` divides each row by its region's power of two,
-   the one nearest `sqrt(max|a| · min|a|)` of the region's first cut (η's 1
-   included), so a cut in raw objective units (`scale_the_objective` near
-   1, right-hand sides near 1e10) stays above double precision for HiGHS's
-   absolute 1e-7 primal tolerance and η's coefficient stays far from the
-   solver's small-coefficient drop.  The division is exact; one divisor per
-   region keeps η's coefficient equal over its cuts, as the dominance
-   compaction assumes.  The master is not autoscaled otherwise.
+   `_BendersMaster.add_cut` divides each row by a power of two
+   (`_cut_row_scale`): the one nearest `sqrt(hi · lo)`, `hi` the largest
+   of η's 1, the cut's cost, right-hand side and slopes, `lo` the smallest
+   of η's 1 and the slopes above a noise threshold (1e-9 · `hi`), so a
+   cut in raw objective units
+   (`scale_the_objective` near 1, right-hand sides near 1e10) stays above
+   double precision for HiGHS's absolute 1e-7 primal tolerance and η's
+   coefficient stays far from the solver's small-coefficient drop.  The
+   division is exact.  Each cut has its own divisor, except with the
+   dominance compaction (`FLEXTOOL_BENDERS_CUT_POLICY=dominance`): polar-high
+   ranks the cuts of one η assuming the same η coefficient, so the region's
+   first cut fixes the divisor of all its cuts.  The master is not
+   autoscaled otherwise.
 5. **Upper bound**: `UB = master invest cost(C) + Σ_r cost_r(f̄)`;
    incumbent = best (min) `UB`.
 6. Repeat from 2 until `gap = (best_UB − LB) / |best_UB| ≤ tol` or the
