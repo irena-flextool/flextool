@@ -270,8 +270,9 @@ def test_chain_and_single_solve_have_the_same_capacity_in_service(tmp_path_facto
 
 # coal: lifetime_method reinvest_choice, a 7-year life (lifetime_technical 7, also its payback time), end_of_life_method
 # next_seam (an end of life inside a period keeps that period) and 50 MW forced in p2025 (invest_min_period =
-# invest_max_period), on the falling map.
-CARRIED_EOL = [_existing(FALLING),
+# invest_max_period), with a constant existing 500 MW (a constant is aged and ends at its end of life; a period map
+# would be a schedule that the lifetime never cuts).
+CARRIED_EOL = [["unit", PLANT, "existing", b64(500.0, "float")],
                ["unit", PLANT, "lifetime_method", b64("reinvest_choice", "str")],
                ["unit", PLANT, "lifetime_technical", b64(7.0, "float")],
                ["unit", PLANT, "end_of_life_method", b64("next_seam", "str")],
@@ -286,13 +287,13 @@ def test_chain_carried_investment_reaches_its_end_of_life(tmp_path_factory) -> N
     By hand, in run years (period starts p2020 0, p2025 5, p2030 10, p2035 15; horizon end 20), with
     ``end_of_life_method`` next_seam (a cohort is in service in d iff y[d] < its rounded end of life):
 
-    * the existing cohort starts at 0: 0 + 7 = 7 → next period start 10, so it is in service in p2020 and p2025
-      only (500 and 300 MW from the map; the map's 100 MW in p2030 is past its end of life);
+    * the existing cohort (the constant 500 MW) starts at 0: 0 + 7 = 7 → next period start 10, so it is in service
+      in p2020 and p2025 only;
     * the p2025 investment (50 MW, decided by y2025_5week) starts at 5: 5 + 7 = 12 → 15, so it is in service in
       p2025 and p2030 only, and later solves carry it with that end of life.
 
     Each solve holds its own period and the next one:
-    ``p_entity_all_existing`` y2020 {p2020: 500, p2025: 300}; y2025 {p2025: 300, p2030: 0};
+    ``p_entity_all_existing`` y2020 {p2020: 500, p2025: 500}; y2025 {p2025: 500, p2030: 0};
     y2030 {p2030: 0 + 50, p2035: 0}; y2035 {p2035: 0}.  The carried investment in service
     (``p_entity_previously_invested_capacity``) is 50 in y2030's p2030 and 0 in p2035.
     """
@@ -300,8 +301,8 @@ def test_chain_carried_investment_reaches_its_end_of_life(tmp_path_factory) -> N
                                            base_chain=CHAIN_INVEST))
     assert list(steps) == ["y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week"]
     assert _invested_mw(steps["y2025_5week"]) == {"p2025": pytest.approx(50.0)}
-    want = {"y2020_5week": {"p2020": 500.0, "p2025": 300.0},
-            "y2025_5week": {"p2025": 300.0, "p2030": 0.0},
+    want = {"y2020_5week": {"p2020": 500.0, "p2025": 500.0},
+            "y2025_5week": {"p2025": 500.0, "p2030": 0.0},
             "y2030_5week": {"p2030": 50.0, "p2035": 0.0},
             "y2035_5week": {"p2035": 0.0}}
     for name, step in steps.items():
