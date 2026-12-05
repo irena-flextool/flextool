@@ -293,11 +293,19 @@ def _list_members(db, names) -> dict:
 
 def _renamed_later_members(db, lists) -> list:
     """*lists* without the members that a later step renames (v81 ``V81_LIST_MEMBER_RENAMES``, v85
-    ``V85_TRANSFER_RENAME``) where the list already has the new name: a step rerun over later content (a database
-    stamped older than its content) does not bring the old name back, which would move the members after it to the
-    end of the list when the later step removes it again."""
+    ``V85_TRANSFER_RENAME``) where the list already has the new name, and without the rows of a list that a later
+    step renames (v86 ``storage_nested_fix_method``) where only the new list is there: a step rerun over later content
+    (a database stamped older than its content) does not bring the old name back, which would move the members after
+    it to the end of the list when the later step removes it again."""
     from flextool.update_flextool.db_migration.v81 import V81_LIST_MEMBER_RENAMES
     from flextool.update_flextool.db_migration.v85 import V85_TRANSFER_LISTS, V85_TRANSFER_RENAME
+    from flextool.update_flextool.db_migration.v86 import V86_NESTED_LIST, V86_OLD_NESTED_LIST
+
+    if (db.get_item("parameter_value_list", name=V86_NESTED_LIST)
+            and not db.get_item("parameter_value_list", name=V86_OLD_NESTED_LIST)):
+        if any(row[0] == V86_OLD_NESTED_LIST for row in lists):
+            _already_applied(86, f"value list {V86_OLD_NESTED_LIST} is {V86_NESTED_LIST}")
+        lists = [row for row in lists if row[0] != V86_OLD_NESTED_LIST]
 
     renames = {**V81_LIST_MEMBER_RENAMES, **{name: V85_TRANSFER_RENAME for name in V85_TRANSFER_LISTS}}
     present: dict[str, set] = {}
