@@ -10,9 +10,8 @@ Production-path tests (provider clone + DB reader, ``load_scenario``):
 
 * A5-empty_when_pss_none on ``base`` (``tiny_run``).
 * A5-all_four_directions_independent: the ramp direction sets are
-  ``SIMPLE_PROJECTIONS`` of the DB (``params/_projection.py``) that keep
-  the provider seed when the DB has no member, so an overlay on a
-  direction the DB leaves empty is what the model sees.
+  ``SIMPLE_PROJECTIONS`` of the DB (``params/_projection.py``), authoritative
+  when empty, so a seeded direction the DB leaves empty is None.
 * ``pdt_online_zero_startup_cost_excluded`` calls ``_load_online``
   directly with a stub source returning ``startup_cost=0`` and the
   ``coal_min_load`` provider (the ``filter(value != 0)`` branch is
@@ -125,40 +124,30 @@ def test_ramp_blank_when_pss_none(tiny_run):
 def test_ramp_directions_independent(ramp_run):
     """Covers A5-all_four_directions_independent (direct).
 
-    The ``coal_ramp_limit`` provider holds the four direction sets
-    (``sink_up`` = the one ramp arc, the other three empty).  The overlay
-    removes all four keys and puts back *only* ``source_down`` populated.
-    Per ``_read_set``, a missing key -> None; this asserts no cross-fill
-    between directions.
-
-    Production path: the direction sets are DB projections that keep the
-    provider seed when the DB has no member.  The DB has no ``source_down``
-    arc, so the overlay is what the model sees; ``sink_up`` is re-derived
-    from the DB (the scenario's ramp arc) although its key was removed.
+    The four direction sets are ``SIMPLE_PROJECTIONS`` of the database, authoritative when empty
+    (``_AUTHORITATIVE_SETS``): each direction is a complete read of its own ``ramp_method`` side and
+    ``ramp_speed_*`` parameter, so neither a populated direction nor a seed fills another.  The overlay seeds all
+    four keys with the one arc (coal_plant, coal_market, west).  Hand-calc from the ``coal_ramp_limit`` scenario:
+    only ``unit__outputNode`` (coal_plant, west) has a ``ramp_method`` (ramp_limit) and only ``ramp_speed_up``, so
+    ``sink_up`` = [(coal_plant, coal_market, west)] and the other three are None (no input-side method: no
+    ``source_*``; no ``ramp_speed_down``: no ``sink_down``).  Before the sets were authoritative, the seeded rows
+    survived in the three directions the database leaves empty.
     """
     run, P = ramp_run
     for dirn in ("sink_up", "sink_down", "source_up", "source_down"):
         drop_frame(P, f"process_source_sink_ramp_limit_{dirn}.csv")
-    put_frame(P, "process_source_sink_ramp_limit_source_down.csv",
-              "process,source,sink\ncoal_plant,coal_market,west\n")
+        put_frame(P, f"process_source_sink_ramp_limit_{dirn}.csv", "process,source,sink\ncoal_plant,coal_market,west\n")
     data = load_scenario(run, provider=P)
-    # Hand-calc: only source_down populated by the overlay; sink_down and
-    # source_up stay None — no accidental fill from a populated direction.
-    assert data.process_source_sink_ramp_limit_source_down.height == 1
-    assert data.process_source_sink_ramp_limit_source_down["p"].to_list() == [
-        "coal_plant"]
+    up = data.process_source_sink_ramp_limit_sink_up
+    assert up.select(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink")).rows() == [
+        ("coal_plant", "coal_market", "west")]
     assert data.process_source_sink_ramp_limit_sink_down is None
     assert data.process_source_sink_ramp_limit_source_up is None
-    # The three directions the overlay did not populate equal the un-overlaid
-    # load whole (every column, every row): sink_up is the DB's own ramp arc,
-    # so a cross-fill of the source_down row into sink_up (same p, other
-    # source/sink) fails here.
-    for dirn in ("sink_up", "sink_down", "source_up"):
+    assert data.process_source_sink_ramp_limit_source_down is None
+    # The load without the overlay gives the same four sets: the seed has no effect.
+    for dirn in ("sink_up", "sink_down", "source_up", "source_down"):
         field = f"process_source_sink_ramp_limit_{dirn}"
         assert field_diff(getattr(data, field), getattr(run.last_flex_data, field)) is None, field
-    assert data.process_source_sink_ramp_limit_sink_up.height == 1
-    # The overlay is consumed: the un-overlaid load has no source_down set.
-    assert run.last_flex_data.process_source_sink_ramp_limit_source_down is None
 
 
 # --- the online roll carry lands on the ramp's seam roots ------------------------------------------------------
