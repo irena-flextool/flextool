@@ -44,6 +44,8 @@ import pytest
 
 from polar_high import Param, Problem
 
+from flextool.engine.input._solve_state import FlexToolConfigError
+
 from flextool.engine import build_flextool
 from flextool.engine.model._pdt_join import compute_pss_dt
 from flextool.engine.solve._region_filter import (
@@ -743,18 +745,71 @@ class TestMasterNetworkDataValidation:
         ):
             _master(data2, MASTER_BIG)
 
-    def test_co2_priced_coupling_arc_raises(self, lh2_data) -> None:
-        """A CO2-priced flow on a region↔master coupling arc cannot be
-        carried whole on either side."""
+    @pytest.mark.parametrize("field", [
+        "flow_from_co2_priced", "flow_to_co2_priced",
+        "flow_from_co2_capped", "flow_to_co2_capped", "flow_to_co2_capped_total",
+    ])
+    def test_co2_flow_on_a_coupling_arc_raises(self, lh2_data, field) -> None:
+        """A CO2 flow (priced or capped, emission or removal) on a
+        region↔master coupling arc cannot be carried whole on either side:
+        the region holds only the half-flow, the master keeps no CO2 row
+        of the arc.  Both the master and the split refuse it, naming the
+        connection and the CO2 group."""
+        data2 = _copy_with(
+            lh2_data,
+            **{field: pl.DataFrame({
+                "p": ["electrolyser_B"], "source": ["elec_B"],
+                "sink": ["h2_B"], "c": ["co2"], "g": ["daily_group"],
+            })},
+        )
+        with pytest.raises(FlexToolConfigError, match=r"electrolyser_B.*daily_group"):
+            _master(data2, MASTER_BIG)
+        with pytest.raises(FlexToolConfigError, match=r"electrolyser_B.*daily_group"):
+            split(data2, regions=REGIONS,
+                  region_membership=_membership_without(data2, MASTER_BIG),
+                  master_hosted_nodes=MASTER_BIG)
+
+    @pytest.mark.parametrize("removal, emission, group", [
+        ("flow_to_co2_capped", "flow_from_co2_capped", "group_co2_max_period"),
+        ("flow_to_co2_capped_total", "flow_from_co2_capped_total", "group_co2_max_total"),
+    ])
+    def test_co2_capped_group_with_a_master_removal_flow_straddles(
+        self, lh2_data, removal, emission, group
+    ) -> None:
+        """A capped group whose emitter is region-side (wind_C) and whose
+        removal flow is a master-local arc (pipe_AB under MASTER_BIG) has
+        its cap on neither side whole: the removal flow counts towards the
+        group's side like an emitter."""
+        data2 = _copy_with(
+            lh2_data,
+            **{emission: pl.DataFrame({
+                "p": ["wind_C"], "source": ["wind_C"], "sink": ["elec_C"],
+                "c": ["co2"], "g": ["daily_group"]}),
+               removal: pl.DataFrame({
+                "p": ["pipe_AB"], "source": ["lh2_A"], "sink": ["lh2_B"],
+                "c": ["co2"], "g": ["daily_group"]}),
+               group: pl.DataFrame({"g": ["daily_group"]})},
+        )
+        with pytest.raises(RuntimeError, match=r"daily_group.*straddles"):
+            _master(data2, MASTER_BIG)
+        with pytest.raises(RuntimeError, match=r"daily_group.*straddles"):
+            split(data2, regions=REGIONS,
+                  region_membership=_membership_without(data2, MASTER_BIG),
+                  master_hosted_nodes=MASTER_BIG)
+
+    def test_co2_flow_on_a_connection_between_regions_raises(self, lh2_data) -> None:
+        """Plain split (no master-hosted node): a CO2 row on pipe_AB, a
+        connection between region_A and region_B, would be lost (each
+        region holds a half-flow, the master no CO2 row) — refused,
+        naming the connection and the CO2 group."""
         data2 = _copy_with(
             lh2_data,
             flow_from_co2_priced=pl.DataFrame({
-                "p": ["electrolyser_B"], "source": ["elec_B"],
-                "sink": ["h2_B"], "c": ["co2"], "g": ["daily_group"],
-            }),
+                "p": ["pipe_AB"], "source": ["lh2_A"], "sink": ["lh2_B"],
+                "c": ["co2"], "g": ["daily_group"]}),
         )
-        with pytest.raises(RuntimeError, match=r"CO2-priced"):
-            _master(data2, MASTER_BIG)
+        with pytest.raises(FlexToolConfigError, match=r"pipe_AB.*daily_group"):
+            split(data2, regions=REGIONS)
 
     def test_co2_capped_group_straddle_raises(self, lh2_data) -> None:
         """A capped group mixing a master-local flow and a region-side
@@ -893,6 +948,45 @@ class TestAllMasterContentPartition:
             assert gm is None or "daily_group" not in _col_values(gm, "g"), \
                 s.region
             assert s.data.flow_from_co2_capped.height == 0, s.region
+
+    def test_all_master_removal_flow_kept_in_master_only(self, lh2_data) -> None:
+        """Under MASTER_ALL6 a cap whose emitter (pipe_AB) and removal flow
+        (pipe_BC) are both master-local is all-master: the master keeps the
+        removal row of that group and not the removal row of a region
+        group (wind_A in ``region_group``, emitter wind_B: region side);
+        no region carries the master group's removal row.  The plain
+        (network-only) master has no CO2 rows at all."""
+        data2 = _copy_with(
+            lh2_data,
+            flow_from_co2_capped=pl.DataFrame({
+                "p": ["pipe_AB", "wind_B"], "source": ["lh2_A", "wind_B"],
+                "sink": ["lh2_B", "elec_B"], "c": ["co2", "co2"],
+                "g": ["daily_group", "region_group"]}),
+            flow_to_co2_capped=pl.DataFrame({
+                "p": ["pipe_BC", "wind_A"], "source": ["lh2_B", "wind_A"],
+                "sink": ["lh2_C", "elec_A"], "c": ["co2", "co2"],
+                "g": ["daily_group", "region_group"]}),
+            group_co2_max_period=pl.DataFrame({"g": ["daily_group", "region_group"]}),
+        )
+        md = _master(data2, MASTER_ALL6)
+        assert sorted(md.flow_to_co2_capped.select(
+            pl.col("p", "g").cast(pl.Utf8)).iter_rows()) == [("pipe_BC", "daily_group")]
+        splits = split(
+            data2, regions=REGIONS,
+            region_membership=_membership_without(data2, MASTER_ALL6),
+            master_hosted_nodes=MASTER_ALL6,
+        )
+        for s in splits:
+            ftc = s.data.flow_to_co2_capped
+            assert ftc is None or "daily_group" not in _col_values(ftc, "g"), s.region
+        # Plain split: the pipes are connections between regions (their CO2
+        # rows are refused), so only the region group's rows stay here.
+        region_only = _copy_with(
+            data2,
+            flow_from_co2_capped=data2.flow_from_co2_capped.filter(pl.col("g") == "region_group"),
+            flow_to_co2_capped=data2.flow_to_co2_capped.filter(pl.col("g") == "region_group"),
+        )
+        assert master_network_data(region_only, REGIONS).flow_to_co2_capped is None
 
 
 # ---------------------------------------------------------------------------

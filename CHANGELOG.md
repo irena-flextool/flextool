@@ -34,6 +34,13 @@
   no longer ends master solves with residuals above the solver tolerance (or an unknown solver status). The cuts
   are the same constraints, but the solver works on different numbers: Benders bounds, investments and iteration
   counts can differ in the last digits from 4.8.0.
+- **Benders: CO2 terms that the decomposition would lose are errors.** A CO2 removal credit (a flow into a node of a
+  CO2-priced or CO2-capped group) was left out of the master's side of a CO2 cap with master-hosted nodes, so a
+  removal flow in the master was dropped from a regional cap and a regional one from a master cap. A removal flow
+  now counts towards the side of its cap like an emission (a cap split between the master and a region stays an
+  error). A CO2 emission or removal credit on a connection between regions, or between a region and the master,
+  was lost because each region holds only half of that flow; it now stops the run with an error naming the
+  connection and the CO2 group (before, only a CO2-priced emission on a region–master connection did).
 
 ### Fixes
 

@@ -877,11 +877,11 @@ def test_co2_cap_partition_counts_the_start_up_draws() -> None:
                            "g": [g for _, g in draws]}, schema={"p": pl.Utf8, "n": pl.Utf8, "c": pl.Utf8, "g": pl.Utf8})
         return SimpleNamespace(flow_from_co2_capped=flows, startup_from_co2_capped=su if draws else None)
 
-    assert _co2_master_partition(data(("liq", "cap")), ml, set(), {"liq"}) == {"cap"}
-    assert _co2_master_partition(data(("liq", "drawonly")), ml, set(), {"liq"}) == {"cap", "drawonly"}
-    assert _co2_master_partition(data(("u_A", "regiong")), ml, set(), {"liq"}) == {"cap"}
+    assert _co2_master_partition(data(("liq", "cap")), ml, {"liq"}) == {"cap"}
+    assert _co2_master_partition(data(("liq", "drawonly")), ml, {"liq"}) == {"cap", "drawonly"}
+    assert _co2_master_partition(data(("u_A", "regiong")), ml, {"liq"}) == {"cap"}
     with pytest.raises(RuntimeError, match=r"CO2-capped group 'cap' straddles.*start-up draw"):
-        _co2_master_partition(data(("u_A", "cap")), ml, set(), {"liq"})
+        _co2_master_partition(data(("u_A", "cap")), ml, {"liq"})
 
 
 def test_co2_cap_loaders_keep_a_start_up_only_emitter_without_arcs() -> None:
