@@ -429,9 +429,7 @@ def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
                         minload = online
 
     if startup.height > 0:
-        startup = startup.cast({"attr_node": emis.schema["attr_node"], "period": emis.schema["period"],
-                                "t": emis.schema["t"]})
-    minload = minload.cast({"t": emis.schema["t"]})
+        startup = startup.cast({"attr_node": emis.schema["attr_node"], "period": emis.schema["period"]})
     contrib = pl.concat([emis, rem, minload, startup], how="vertical")
     if contrib.height == 0:
         return _empty_contributions()
@@ -475,7 +473,7 @@ def _startup_contribution(flex_data, sol, dt: "pl.DataFrame | None", cn_co2: pl.
     from flextool.engine.output._coarse_flows import var_values
 
     empty = pl.DataFrame(schema={"attr_node": schema_dtype(None, "e"), "period": schema_dtype(None, "d"),
-                                 "t": pl.Utf8, "contribution": pl.Float64})
+                                 "t": schema_dtype(None, "t"), "contribution": pl.Float64})
     pn = getattr(flex_data, "process_startup_node", None)
     se = getattr(flex_data, "p_startup_energy", None)
     if pn is None or pn.height == 0 or se is None:
@@ -510,7 +508,7 @@ def _startup_contribution(flex_data, sol, dt: "pl.DataFrame | None", cn_co2: pl.
     return out.select(
         cast_dim(pl.col("n"), None, "e").alias("attr_node"),
         pl.col("d").cast(empty.schema["period"]).alias("period"),
-        pl.col("t"),
+        cast_dim(pl.col("t"), None, "t").alias("t"),
         (pl.col("content") * pl.col("value") * pl.col("se") * pl.col("us") * pl.col("rpw")).alias("contribution"))
 
 
