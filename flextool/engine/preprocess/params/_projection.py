@@ -2255,6 +2255,10 @@ _AUTHORITATIVE_SETS: tuple[str, ...] = (
     "g_invest_total", "g_divest_total", "g_invest_cumulative",
     # Gated by ramp_cost > 0 (ramp_cost_arc_frame): "no priced arc" must not fall back to a seed.
     "process_source_sink_ramp_cost",
+    # Gated by ramp_method (ramp_limit / both) and ramp_speed_* > 0 (_ramp_limit_set), complete reads like the seed
+    # (emit._arc_unions._compute_ramp_family): "no limited arc" must not fall back to a seed.
+    "process_source_sink_ramp_limit_source_up", "process_source_sink_ramp_limit_source_down",
+    "process_source_sink_ramp_limit_sink_up", "process_source_sink_ramp_limit_sink_down",
     # Method-gated (co2_method / reserve_method), complete reads: with no period cap / only no_reserve
     # groups the seed is empty too, so a stale seed must not come back.
     "group_co2_max_period", "reserve_upDown_group",
