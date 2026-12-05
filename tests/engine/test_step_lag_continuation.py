@@ -211,18 +211,19 @@ def _steps(atl):
 
 
 def test_dtttdt_deterministic_two_period_byte_parity() -> None:
-    """Captured from PRE-change HEAD — must stay byte-identical.
-    NB: first-of-period ``t_previous`` is the CROSS-period predecessor
-    here (unlike step_previous.csv's within-period cyclic column —
-    pre-existing divergence, design §3.3)."""
+    """The rows of ``make_step_jump`` (step_previous.csv) on the same shape: a period's first step has
+    ``t_previous`` = the period's own last step (cyclic within the period), and the cross-period predecessor only in
+    ``d_previous`` / ``t_previous_within_solve``.  Before, the first-of-period ``t_previous`` was the previous
+    period's last step (t0006 at p2035 t0001, t0003 at p2040 t0004)."""
     frames = _frames(_steps(DET_ATL), ["p2035", "p2040"], DET_PB, DET_SBTB)
     df = dtttdt_from_source(StubSource(TL), "det", WD,
                             provider=StubProvider(frames))
+    assert df.rows() == [r[:6] for r in make_step_jump(DET_ATL, DET_PB, DET_SBTB)]
     assert df.rows() == [
-        ("p2035", "t0001", "t0006", "t0003", "p2040", "t0006"),
+        ("p2035", "t0001", "t0003", "t0003", "p2040", "t0006"),
         ("p2035", "t0002", "t0001", "t0001", "p2035", "t0001"),
         ("p2035", "t0003", "t0002", "t0002", "p2035", "t0002"),
-        ("p2040", "t0004", "t0003", "t0006", "p2035", "t0003"),
+        ("p2040", "t0004", "t0006", "t0006", "p2035", "t0003"),
         ("p2040", "t0005", "t0004", "t0004", "p2040", "t0004"),
         ("p2040", "t0006", "t0005", "t0005", "p2040", "t0005"),
     ]
@@ -273,7 +274,8 @@ def test_dtttdt_multi_period_stochastic_continuation() -> None:
         ("p2035_low", "t0001", "t0003", "t0003", "p2035_low", "t0003"),
         ("p2035_low", "t0002", "t0001", "t0001", "p2035_low", "t0001"),
         ("p2035_low", "t0003", "t0002", "t0002", "p2035_low", "t0002"),
-        ("p2040_low", "t0004", "t0003", "t0006", "p2035_low", "t0003"),
+        # t_previous: p2040_low's own last step, as make_step_jump (the cross-period link is in the last two).
+        ("p2040_low", "t0004", "t0006", "t0006", "p2035_low", "t0003"),
         ("p2040_low", "t0005", "t0004", "t0004", "p2040_low", "t0004"),
         ("p2040_low", "t0006", "t0005", "t0005", "p2040_low", "t0005"),
     ]
