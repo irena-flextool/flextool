@@ -9,9 +9,32 @@ from flextool.engine.model.core._context import _Build
 
 
 def _nested_nodes(b: _Build, *, with_price: bool) -> "pl.DataFrame | None":
-    """``(n,)`` Utf8: the nodes an upper-level solve fixes at some step of this solve (_nested_fixed_end)."""
+    """``(n,)`` Utf8: the nodes an upper-level solve fixes at the horizon end of this solve (_nested_fixed_end at a
+    step of a last period, ``period_last``): the end conditions of the horizon (the matching end, fix_end, the
+    reference value) yield to that fix.  A node fixed only at the end of an earlier period keeps them."""
     steps = _nested_fixed_end(b, with_price=with_price)
-    return None if steps is None else steps.select("n").unique()
+    if steps is None or not _has_rows(b.d.period_last):
+        return None
+    last = b.d.period_last.select(pl.col("d").cast(pl.Utf8)).unique()
+    nodes = steps.join(last, on="d", how="semi").select("n").unique()
+    return nodes if nodes.height > 0 else None
+
+
+def _period_end_steps(d) -> "pl.DataFrame | None":
+    """``(n, d, t)`` of ``nodeState_last_dt``: the last step in the solve of each period, where an upper-level
+    fix_quantity / fix_usage applies: the horizon end in the last periods (``period_last``) and the real end of every
+    other period, which ends inside the solve.  A split realization roll's period label (``labels_with_steps``: the
+    roll's jump steps of a period whose tail its branch periods hold) is left out: its last step is not the end of
+    the period.  None without rows."""
+    last = d.nodeState_last_dt
+    if not _has_rows(last):
+        return None
+    from flextool.engine.preprocess._step_relations import labels_with_steps
+
+    labels = sorted(set(labels_with_steps(d)) - set(str(x) for x in d.period_last["d"].to_list()))
+    if labels:
+        last = last.filter(~pl.col("d").cast(pl.Utf8).is_in(labels))
+    return last if last.height > 0 else None
 
 
 def _start_decision_periods(b: _Build) -> dict[str, set[str]]:
@@ -43,13 +66,14 @@ def _invest_at_start_nodes(b: _Build, nodes: "pl.DataFrame | None", periods: lis
 
 
 def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
-    """``(n, d, t, value)``: the storage state (MWh) an upper-level solve fixes at the last step in the solve of every
-    period (node_balance_fix_quantity_eq_lower): the upper level at the matching step (``fix_storage_quantity``),
-    restated at the horizon end (:func:`_restated`), or the level plan of a representative-period upper solve at
-    the horizon end (:func:`_plan_target`); None when the solve has no such fix.  Every period but the last ends
-    inside the solve, so its row is at its real end."""
+    """``(n, d, t, value)``: the storage state (MWh) an upper-level solve fixes at the end of every period of the solve
+    (:func:`_period_end_steps`: the horizon end in the last periods, the real end of the others;
+    node_balance_fix_quantity_eq_lower): the upper level at the matching step (``fix_storage_quantity``), restated at
+    the horizon end (:func:`_restated`), or the level plan of a representative-period upper solve at the horizon end
+    (:func:`_plan_target`); None when the solve has no such fix."""
     d = b.d
     plan = _plan_target(b)
+    ends = _period_end_steps(d)
     if not (b.has_storage
             and _has_rows(d.n_fix_storage_quantity)
             and _has_rows(d.ndt_fix_storage_quantity)
@@ -58,14 +82,14 @@ def _fix_quantity_target(b: _Build) -> "pl.DataFrame | None":
             and d.period_last is not None
             and d.p_fix_storage_quantity is not None
             and d.p_state_unitsize is not None
-            and d.nodeState_last_dt is not None):
+            and ends is not None):
         return plan
     target = (d.n_fix_storage_quantity
               .join(d.p_fix_storage_quantity.frame.pipe(rename_to_axis, {"d": "d_upper", "t": "t_upper"}),
                     on="n", how="inner")
               .join(d.period_branch, on="d_upper", how="inner")
               .join(d.dtt_timeline_matching, on=["d", "t_upper"], how="inner")
-              .join(d.nodeState_last_dt, on=["n", "d", "t"], how="inner")
+              .join(ends, on=["n", "d", "t"], how="inner")
               # Fixed summation order: the joins above leave row order unspecified.
               .sort(["n", "d", "t", "d_upper", "t_upper"])
               .group_by(["n", "d", "t"], maintain_order=True)
@@ -283,10 +307,11 @@ def _restated(d, target: pl.DataFrame, kind: str) -> pl.DataFrame:
 
 def _fix_usage_target(b: _Build) -> "pl.DataFrame | None":
     """``(n, d, t, value)``: the storage usage (MWh) an upper-level solve caps over every period of the solve, at the
-    period's last step in the solve (node_storage_usage_fix_le): the upper usage of the windows matched to the
+    period's end (:func:`_period_end_steps`; node_storage_usage_fix_le): the upper usage of the windows matched to the
     period, restated at the horizon end (:func:`_restated`) and, in a roll, in its earlier periods
     (:func:`_with_period_caps`); None when the solve has no such cap."""
     d = b.d
+    ends = _period_end_steps(d)
     if not (b.has_proc
             and b.has_storage
             and _has_rows(d.n_fix_storage_usage)
@@ -295,7 +320,7 @@ def _fix_usage_target(b: _Build) -> "pl.DataFrame | None":
             and d.period_branch is not None
             and d.period_last is not None
             and d.p_fix_storage_usage is not None
-            and d.nodeState_last_dt is not None):
+            and ends is not None):
         return None
     target = (d.n_fix_storage_usage
               .join(d.p_fix_storage_usage.frame.pipe(rename_to_axis, {"d": "d_upper", "t": "t_upper"}),
@@ -303,7 +328,7 @@ def _fix_usage_target(b: _Build) -> "pl.DataFrame | None":
               .join(d.period_branch, on="d_upper", how="inner")
               .join(d.dtt_timeline_matching.select("d", "t_upper").unique(), on=["d", "t_upper"], how="inner")
               # On (n, d) only: every window of the period sums onto its last step.
-              .join(d.nodeState_last_dt, on=["n", "d"], how="inner")
+              .join(ends, on=["n", "d"], how="inner")
               # Fixed summation order: the joins above leave row order
               # hash-dependent, which changes the float sum in the last bit.
               .sort(["n", "d", "t", "d_upper", "t_upper"])
@@ -368,10 +393,12 @@ def _fix_price_steps(b: _Build) -> "pl.DataFrame | None":
 
 
 def _nested_fixed_end(b: _Build, *, with_price: bool) -> "pl.DataFrame | None":
-    """``(n, d, t)``, all Utf8: the steps at which an upper-level solve fixes a nested storage node, i.e. the end of a
-    last period: node_balance_fix_quantity_eq_lower (fix_quantity), node_storage_usage_fix_le (fix_usage),
-    storage_follow_quantity_ge and storage_follow_quantity_floor (follow_quantity: the floor also at a period end)
-    and, with ``with_price``, the nested fix_price steps.  None when there are none."""
+    """``(n, d, t)``, all Utf8: the steps at which an upper-level solve fixes a nested storage node:
+    node_balance_fix_quantity_eq_lower (fix_quantity) and node_storage_usage_fix_le (fix_usage) at the end of every
+    period (:func:`_period_end_steps`), storage_follow_quantity_ge at the horizon end and
+    storage_follow_quantity_floor (follow_quantity: the floor also at a period end), and, with ``with_price``, the
+    nested fix_price steps at the horizon end.  The end conditions on these steps yield to the fix; :func:`_nested_nodes`
+    gives the nodes fixed at the horizon end.  None when there are none."""
     parts = [_fix_quantity_target(b), _fix_usage_target(b), _follow_target(b), _follow_floor(b)]
     if with_price:
         parts.append(_fix_price_steps(b))

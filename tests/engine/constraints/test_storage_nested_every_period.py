@@ -27,7 +27,7 @@ def _dt() -> pl.DataFrame:
     return pl.DataFrame([(d, t) for d, ts in _STEPS.items() for t in ts], schema=["d", "t"], orient="row")
 
 
-def _lower(**handoff) -> FlexData:
+def _lower(*, fix_start: bool = True, **handoff) -> FlexData:
     periods = list(_STEPS)
     _dt0, p_step, p_rp, p_infl, p_psh = _time_axes(periods, 2)
     dt = _dt()
@@ -60,7 +60,7 @@ def _lower(**handoff) -> FlexData:
         p_state_self_discharge=Param(("n",), pl.DataFrame({"n": ["s"], "value": [0.0]})),
         p_state_existing_capacity=Param(("n", "d"), per_d.with_columns(value=pl.lit(10.0))),
         p_state_start=Param(("n", "d"), per_d.with_columns(value=pl.lit(1.0))),
-        dtttdt=dtttdt, storage_bind_forward_only=node_state, storage_fix_start=node_state,
+        dtttdt=dtttdt, storage_bind_forward_only=node_state, storage_fix_start=node_state if fix_start else None,
         dtttdt_forward_only=dtttdt.sort("d", "t").slice(1),
         process_source_sink=pss, process_source_sink_eff=pss.clone(),
         process_source_sink_noEff=pss.clear(), pss_dt=pss_dt, flow_to_n=pss.with_columns(n=pl.col("sink")),
@@ -114,3 +114,66 @@ def test_fix_quantity_fixes_every_period_end() -> None:
     state = {(d, t): v for _n, d, t, v in sol.value("v_state").iter_rows()}
     assert state[("d1", "t02")] * 10 == pytest.approx(5.0)
     assert state[("d2", "t04")] * 10 == pytest.approx(3.0)
+
+
+def _roll_end(*rows: tuple[str, str, float, "str | None"]) -> pl.DataFrame:
+    return pl.DataFrame(list(rows), schema={"n": pl.Utf8, "kind": pl.Utf8, "value": pl.Float64, "period": pl.Utf8},
+                        orient="row")
+
+
+def test_horizon_end_restatement_leaves_earlier_periods_alone() -> None:
+    """The cascade restates the horizon-end level (storage_roll_end fix_quantity, 4 MWh: the upper level interpolated
+    inside its step) and the horizon-end usage cap (usage_cap, 2 MWh): only the last period's row (d2) takes it, d1
+    keeps the upper value of its own end (5 MWh) and usage (1 MWh)."""
+    keys, level = _upper({"tu1": 5.0, "tu2": 3.0})
+    pb, _sol = _solve(_lower(n_fix_storage_quantity=pl.DataFrame({"n": ["s"]}), ndt_fix_storage_quantity=keys,
+                             p_fix_storage_quantity=level, storage_roll_end=_roll_end(("s", "fix_quantity", 4.0, None))))
+    assert {k: v[0] for k, v in row_bounds(pb, "node_balance_fix_quantity_eq_lower").items()} == {
+        "node_balance_fix_quantity_eq_lower[s,d1,t02]": pytest.approx(5.0),
+        "node_balance_fix_quantity_eq_lower[s,d2,t04]": pytest.approx(4.0)}
+    keys, cap = _upper({"tu1": 1.0, "tu2": 5.0})
+    pb, _sol = _solve(_lower(n_fix_storage_usage=pl.DataFrame({"n": ["s"]}), ndt_fix_storage_usage=keys,
+                             p_fix_storage_usage=cap, storage_roll_end=_roll_end(("s", "usage_cap", 2.0, None))))
+    assert {k: v[1] for k, v in row_bounds(pb, "node_storage_usage_fix_le").items()} == {
+        "node_storage_usage_fix_le[s,d1,t02]": pytest.approx(1.0),
+        "node_storage_usage_fix_le[s,d2,t04]": pytest.approx(2.0)}
+
+
+def test_roll_period_cap_replaces_the_default_cap() -> None:
+    """A roll's usage_cap_period of d1 (0.5 MWh: the cumulative cap, the upper usage of d1 less what the earlier rolls
+    realised there) replaces d1's default cap (the upper usage of its window, 1 MWh); d2 keeps its own (5 MWh)."""
+    keys, cap = _upper({"tu1": 1.0, "tu2": 5.0})
+    pb, _sol = _solve(_lower(n_fix_storage_usage=pl.DataFrame({"n": ["s"]}), ndt_fix_storage_usage=keys,
+                             p_fix_storage_usage=cap,
+                             storage_roll_end=_roll_end(("s", "usage_cap_period", 0.5, "d1"))))
+    assert {k: v[1] for k, v in row_bounds(pb, "node_storage_usage_fix_le").items()} == {
+        "node_storage_usage_fix_le[s,d1,t02]": pytest.approx(0.5),
+        "node_storage_usage_fix_le[s,d2,t04]": pytest.approx(5.0)}
+
+
+def test_a_split_roll_label_is_not_a_period_end() -> None:
+    """d1 is the period label of a split realization roll (period_branch_full (d1, d1), (d1, d1_f): its steps are the
+    roll's jump, its tail is the forecast d1_f): the last step of d1 in the solve is not the end of the period, so
+    no fix row sits there; d2 (period_last) keeps its row."""
+    keys, level = _upper({"tu1": 5.0, "tu2": 3.0})
+    data = _lower(n_fix_storage_quantity=pl.DataFrame({"n": ["s"]}), ndt_fix_storage_quantity=keys,
+                  p_fix_storage_quantity=level,
+                  period_branch_full=pl.DataFrame({"d": ["d1", "d1", "d2"], "b": ["d1", "d1_f", "d2"]}))
+    from flextool.engine.model.core._storage_links import _period_end_steps
+
+    assert _period_end_steps(data).select("n", "d", "t").rows() == [("s", "d2", "t04")]
+
+
+def test_end_match_stays_where_the_horizon_end_is_not_fixed() -> None:
+    """Free start (no fix_start), the solve holds the end of the model, the upper solve hands d1 only: the chain's
+    matching end (storage_state_end_match: end ≥ start) stays at the end of d2, beside d1's fix row.  A node fixed
+    only at the end of an earlier period keeps the end conditions of the horizon."""
+    keys, level = _upper({"tu1": 5.0, "tu2": 3.0})
+    pb, sol = _solve(_lower(fix_start=False, storage_solve_at_model_end=True,
+                            n_fix_storage_quantity=pl.DataFrame({"n": ["s"]}),
+                            ndt_fix_storage_quantity=keys.filter(pl.col("d") == "d1"),
+                            p_fix_storage_quantity=Param(("n", "d", "t"), level.frame.filter(pl.col("d") == "d1"))))
+    assert sol.optimal
+    assert set(row_bounds(pb, "node_balance_fix_quantity_eq_lower")) == {"node_balance_fix_quantity_eq_lower[s,d1,t02]"}
+    ends = {r.rsplit(",", 2)[-2] + "," + r.rsplit(",", 2)[-1] for r in row_bounds(pb, "storage_state_end_match")}
+    assert ends == {"d2,t04]"}

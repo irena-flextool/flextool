@@ -54,7 +54,7 @@ from flextool.engine.model.core._context import (
     _check_covers_dt,
     _check_covers_dt_steps,
 )
-from flextool.engine.model.core._storage_links import _nested_fixed_end, _start_decision_periods
+from flextool.engine.model.core._storage_links import _nested_nodes, _start_decision_periods
 from flextool.engine.model.core._rp_storage import rp_block_steps
 from flextool.engine.model.core._flows import _max_flow_rhs
 from flextool.engine.model.core._conversion import _validate_startup_inputs
@@ -424,9 +424,9 @@ def _check_storage_accounting(b: _Build) -> None:
     if not forward:
         return
     nested = set()
-    steps = _nested_fixed_end(b, with_price=True)
-    if steps is not None:
-        nested = set(steps["n"].to_list())
+    fixed = _nested_nodes(b, with_price=True)
+    if fixed is not None:
+        nested = set(fixed["n"].to_list())
     reference = (set(str(n) for n in d.storage_use_reference_value["n"].to_list())
                  if _has_rows(d.storage_use_reference_value) else set())
     open_end = forward - nested - reference - fix_end
