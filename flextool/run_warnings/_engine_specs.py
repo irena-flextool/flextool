@@ -828,7 +828,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0570",
-        message="benders solve '{solve}' is last and its final solve is off; its periods have no dispatch results",
+        message="benders solve '{solve}' is last, final solve off: its periods have no dispatch results",
         title="Benders solve without dispatch results",
         topic=_OUTPUTS,
         entityless=True,
