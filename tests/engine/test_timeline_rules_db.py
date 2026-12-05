@@ -27,6 +27,7 @@ from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
+from tests.engine.test_timeline_default_db import THREE_ROLLS, three_rolls
 from tests.engine.test_years_represented_default import SOLVE, _solve_config
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -372,8 +373,24 @@ def _roll_case(data: dict) -> dict:
     return _lp_snapshot()._overlay(data, name="roll_rule5b", base="fullYear_roll", values=[])
 
 
+def test_rolling_solve_without_period_timeset_builds_the_same_lp_in_three_rolls(tmp_path_factory) -> None:
+    """As the 72-roll test below, on 3 rolls (``three_rolls``): the rolls of the case without ``period_timeset``
+    build the LP of the re-rolled plain ``fullYear_roll``."""
+    def case_data(data):
+        data = _roll_case(data)
+        assert not [v for v in data["parameter_values"] if v[0] == "solve" and v[2] == "period_timeset"
+                    and v[1] == "dispatch_fullYear_roll"]
+        return three_rolls(data, name="roll_rule5b_3", base="roll_rule5b")
+
+    case = _build_and_run(tmp_path_factory, case_data, "roll_rule5b_3")
+    twin = _build_and_run(
+        tmp_path_factory, lambda d: three_rolls(d, name="fullYear_roll_3", base="fullYear_roll"), "fullYear_roll_3")
+    assert len(case[0]) == len(twin[0]) == THREE_ROLLS
+    _assert_same_lp(case, twin)
+
+
 @pytest.mark.slow
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_solve_without_period_timeset_builds_the_same_lp(tmp_path_factory) -> None:
     """``fullYear_roll`` without ``period_timeset`` (sole timeset ``fullYear``) builds, roll by roll, the LP of
     plain ``fullYear_roll``: the rolls (synthetic names) keep their workdir path, the parent solve gets the

@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       nightly_heavy:
-        description: "Also run the nightly-heavy job (~40 min, 2 Linux jobs)"
+        description: "Also run the nightly-heavy job (~20 min, 2 Linux jobs)"
         type: boolean
         default: true
 
@@ -114,9 +114,10 @@ jobs:
           -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"
 
   nightly-heavy:
-    # The `nightly_heavy` tests (~1 h of worker time: rolling twin-LP builds,
-    # nested-cascade determinism, calibration loop, energy-margin adder
-    # cascades, ...) that the PR `test` job deselects. A fast representative of
+    # The `nightly_heavy` tests (~20 min of worker time: energy-margin adder
+    # cascades, calibration loop, a rolling silent-label twin, the rename
+    # registry check) that the PR `test` job deselects. The `release_only`
+    # tests run in no CI job (locally at each minor release). A fast representative of
     # each area stays in the PR run. Linux only: Linux is the authoritative
     # platform (Windows / macOS are non-blocking). A manual dispatch runs it unless
     # its `nightly_heavy` input is unticked.

@@ -220,7 +220,7 @@ def test_a_kill_after_a_base_write_converges(chain, tmp_path) -> None:
         j: [] for j in (d1 - 1, d1, d2, f)}
 
 
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_every_kill_inside_step_56_converges(chain, tmp_path) -> None:
     clean = {55: chain[55], 56: chain[56]}
     commits = len(commit_messages(chain[55], 56))

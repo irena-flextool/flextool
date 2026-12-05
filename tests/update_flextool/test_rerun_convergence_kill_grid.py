@@ -1,4 +1,4 @@
-"""Every kill inside every migration step converges on a rerun (nightly): the grid of
+"""Every kill inside every migration step converges on a rerun (release_only): the grid of
 ``test_every_kill_inside_a_step_converges``, in a module of its own so that it runs next to the other rerun tests
 (``test_rerun_convergence.py``, the restamp grid) instead of after them on the same worker.  The clean chains are
 the fixtures of ``tests/update_flextool/conftest.py``."""
@@ -11,7 +11,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from tests.update_flextool._rerun import commit_messages, kill_and_rerun
 
 
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 @pytest.mark.timeout(3600)
 def test_every_kill_inside_a_step_converges(v2_chain, v25_chain, v75_chain, online_chain, tmp_path) -> None:
     """For every step k (12..current on the v2 chain, 76..current on the v75 and online chains, 56 (V5: the one

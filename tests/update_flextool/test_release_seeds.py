@@ -90,7 +90,12 @@ def _members(db, name: str) -> list:
                                               key=lambda x: x["index"])]
 
 
-@pytest.fixture(scope="module", params=sorted(TRAITS))
+#: v3.22.0 runs per commit; the other seeds run at each minor release (``release_only``).
+PER_COMMIT_SEED = "v3_22_0"
+
+
+@pytest.fixture(scope="module", params=[
+    name if name == PER_COMMIT_SEED else pytest.param(name, marks=pytest.mark.release_only) for name in sorted(TRAITS)])
 def release(request, tmp_path_factory) -> dict:
     """``{"name", "seed", "built", 82, 83, "records"}``: the seed rebuilt, migrated to 82, and migrated to 83 in one
     run (with the ``_already_applied`` records of that run)."""
