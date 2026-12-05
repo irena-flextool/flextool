@@ -381,16 +381,23 @@ through to the monolithic path** under the same solve name and the same
 | `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
 | `none` | No incumbent, or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
 
-As the last step, an `invest_slice` Benders step makes the CLI call
-`write_outputs(..., last_solve_investment_only=True)` (with the final solve
-off it also gives W-0570).  When earlier solves wrote a dispatch, the
-tables are the usual union.  When none did (no `v_flow` parquet in
-`output_raw/`): `read_variables` does not require `v_flow`, the realized
-dispatch steps (`s.dt_realize_dispatch`) are emptied, only
-`INVESTMENT_ONLY_OUTPUTS` run (input sets, costs, capacities, cohorts) and
-every table with a `time` level is dropped. Known limit of the slice:
-periods the Benders solve realizes but no later solve does have no
-dispatch rows.
+The slice and, as the last step, the step's `flex_data` realize no dispatch
+(`_benders_slice.without_dispatch`: `realized_dispatch` emptied), so the
+result readers treat the Benders solve as one that reports its realized
+investment periods only.  As the last step, an `invest_slice` Benders step
+makes the CLI call `write_outputs(..., last_solve_investment_only=True)`
+(with the final solve off, and for a `none` step too, W-0570).
+`process_outputs/_no_dispatch_periods.apply_no_dispatch_periods` then
+drops the rows of the periods realized for investment only from every
+table outside `INVESTMENT_ONLY_OUTPUTS` and empties their operation and
+penalty cost cells; the solve label of such a period is its investment
+solve (`period_solve_labels`).  When no solve wrote a dispatch (no
+`v_flow` parquet): `read_variables` does not require `v_flow`, only
+`INVESTMENT_ONLY_OUTPUTS` run (input sets, costs, capacities, cohorts),
+the operation and penalty categories, the dispatch plot groups and every
+table with a `time` level are left out, and `summary_solve_text(...,
+investment_only=True)` writes the objective (the Benders upper bound) with
+the investment and fixed cost lines only.
 
 The `--region <GROUP_NAME>` flag is a separate, filter-only entry
 point that emits a per-region input directory and exits without

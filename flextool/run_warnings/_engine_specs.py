@@ -828,7 +828,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0570",
-        message="benders solve '{solve}' is last and its final solve is off; only its investment results are written",
+        message="benders solve '{solve}' is last and its final solve is off; its periods have no dispatch results",
         title="Benders solve without dispatch results",
         topic=_OUTPUTS,
         entityless=True,
@@ -836,11 +836,15 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "The named solve is decomposed with Benders (`decomposition` = `benders`), it is the last solve of the "
             "run, and its final solve is off (`--benders-final-solve off` / `FLEXTOOL_BENDERS_FINAL_SOLVE=off`). "
             "The final solve is what solves the whole model once with the investments the Benders solve found, "
-            "and it is what writes the dispatch of the solve. Without it, and with no other solve in the run, the "
-            "run writes only the investment results: the investment and retirement decisions, the capacity "
-            "tables, the investment and fixed costs, and `summary_solve` (objective = the Benders upper bound). "
-            "Tables of the dispatch (flows, node balances, prices, storage, slacks, emissions) and every table "
-            "per time step are not written; the operation and penalty cost lines are 0. The run ends normally.\n\n"
+            "and it is what writes the dispatch of the solve. Without it the Benders solve writes its investment "
+            "results: the investment and retirement decisions, the capacity tables and the investment and fixed "
+            "costs. Its periods have no dispatch: the dispatch tables (flows, node balances, prices, storage, "
+            "slacks, emissions) have no rows for them and their operation and penalty costs are empty. The "
+            "earlier solves' results are written as usual. When the Benders solve is the run's only solve, the "
+            "tables of the dispatch and every table per time step are not written at all, the cost tables have "
+            "only the investment and fixed cost categories, and `summary_solve` gives the Benders upper bound "
+            "as the objective and only the investment and fixed cost lines. Without an incumbent (no Benders "
+            "result) nothing is written. The run ends normally.\n\n"
             "**How to fix:** drop `--benders-final-solve off` (and unset `FLEXTOOL_BENDERS_FINAL_SOLVE`) if the "
             "whole model fits in memory. If it does not, add a dispatch solve after the Benders solve (for "
             "example a rolling solve): it receives the investments and writes the dispatch."
@@ -879,9 +883,10 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "valid. A configuration, licence or internal error in the final solve (an option the solver "
             "refuses, a missing solver or licence) is not this warning: it stops the run with an error, as "
             "without Benders. "
-            "The Benders solve writes its investments and their costs (as with `--benders-final-solve off`): "
-            "when it is followed by other solves, they give the dispatch; when it is the run's only solve, the "
-            "run's tables are the investment results only (no dispatch table, no table per time step).\n"
+            "The Benders solve writes its investments and their costs (as with `--benders-final-solve off`, see "
+            "W-0570): later solves give the dispatch of the periods they realize; a period only the Benders solve "
+            "realizes has no dispatch rows, and a run whose only solve it is writes the investment results "
+            "only.\n"
             "* **objective outside the Benders bounds**: the final solve's objective is not between the lower and "
             "upper bound of the Benders solve (the line gives the three values). The results of the final solve "
             "are written. The decomposed and the whole model then do not agree on the cost of the same "

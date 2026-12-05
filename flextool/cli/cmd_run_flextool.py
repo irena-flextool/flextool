@@ -1277,11 +1277,12 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
         ) or scenario_name
         # A Benders last solve whose final solve (item 287) did not give the whole-model results (final solve
         # off: W-0570, or not accepted: W-0572) wrote its investment-only results (``"invest_slice"``): the run's
-        # tables are those, without dispatch.  Without them (``"none"``: no incumbent, or the write failed) there
-        # is no table.  With the final solve accepted (``"full"``) the step is an ordinary monolithic one.
+        # tables are the earlier solves' and those, without dispatch rows for its periods.  Without them
+        # (``"none"``: no incumbent, or the write failed) there is no table.  With the final solve accepted
+        # (``"full"``) the step is an ordinary monolithic one.
         _benders_results = (getattr(last_step, "benders_results", None)
                             if last_step is not None and getattr(last_step, "is_benders", False) else "full")
-        if _benders_results == "invest_slice":
+        if _benders_results != "full":
             from flextool.engine.solve._benders_final import final_solve_on
             if not final_solve_on(run_options):
                 from flextool import run_warnings
@@ -1301,6 +1302,10 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                 # carries solve labels via parquet filenames + the
                 # ``output_raw/_solve_order.txt`` creation-order manifest.
                 wo_flex_data = last_step.flex_data if last_step else None
+                if _benders_results == "invest_slice":
+                    # The Benders solve has no dispatch: its data realize no dispatch step (as its slices do).
+                    from flextool.engine.output._benders_slice import without_dispatch
+                    wo_flex_data = without_dispatch(wo_flex_data)
                 wo_solution = last_step.solution if last_step else None
                 solve_summary = write_outputs(
                     scenario_name=scenario_name,

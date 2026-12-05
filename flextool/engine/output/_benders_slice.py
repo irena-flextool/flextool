@@ -16,7 +16,8 @@ retirements and their costs, and its ``summary_solve`` row:
 
 Not written: dispatch variables, prices and other duals, the investment marginal values (W-0571 says so), the
 capacity margin and reserve reports, the handoff CSVs.  A family the solve does not have is absent, never an empty
-part.  Periods the Benders solve realizes but no later solve does have no dispatch rows.
+part.  The slices are written as of a solve that realizes no dispatch (:func:`without_dispatch`): the periods the
+Benders solve realizes get no dispatch rows (absent, not zero) unless a later solve realizes them.
 """
 from __future__ import annotations
 
@@ -73,6 +74,21 @@ class _FrameHighs:
         return self._flextool_unscaled_objective
 
 
+def without_dispatch(flex_data):
+    """A shallow copy of *flex_data* that realizes no dispatch (``realized_dispatch`` empty): the result readers then
+    treat it as a solve that reports only its realized investment periods (``read_sets``), as a Benders solve without
+    a final solve result is (it has no dispatch).  ``None`` stays ``None``."""
+    import copy
+
+    if flex_data is None:
+        return None
+    out = copy.copy(flex_data)
+    rd = getattr(flex_data, "realized_dispatch", None)
+    if rd is not None:
+        out.realized_dispatch = rd.clear()
+    return out
+
+
 def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: float, *, work_folder: Path | str,
                                solve_name: str, flex_data, provider, scale_the_objective: float) -> None:
     """Write the investment-only results of Benders solve *solve_name* (module docstring) to
@@ -124,6 +140,8 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
     write_cohort_capacity(snap, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
     if flex_data is None:
         return
+    # No dispatch: the slices realize the solve's investment periods only.
+    flex_data = without_dispatch(flex_data)
     invest_periods = _load_realized_periods(realized_periods_csv, provider=provider)
     write_all_params_realized_slice(flex_data, snap, solve_name=roll_name, output_dir=output_dir,
                                     realized_invest_periods=invest_periods)
@@ -131,4 +149,4 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
                                   realized_invest_periods=invest_periods)
 
 
-__all__ = ["write_benders_invest_slice"]
+__all__ = ["without_dispatch", "write_benders_invest_slice"]

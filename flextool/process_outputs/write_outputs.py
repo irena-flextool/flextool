@@ -469,14 +469,6 @@ def _read_outputs(
     return p, s, v
 
 
-def _axis_names(table) -> tuple:
-    """The level names of a result table: an index (a dimension table), or a frame's / series' index and columns."""
-    if isinstance(table, pd.Index):
-        return tuple(table.names)
-    columns = table.columns.names if isinstance(table, pd.DataFrame) else ()
-    return (*table.index.names, *columns)
-
-
 def log_time(log_string, start, timing_recorder=None):
     """Print and record one ``write_outputs`` sub-phase.
 
@@ -543,9 +535,14 @@ def print_namespace_structure(namespace, name='r', max_items=3, output_file='nam
 SUMMARY_TITLE = "Diagnostic results from all solves. Output at (UTC): "
 
 
-def summary_solve_text(par, s, v, r, timestamp=None) -> str:
+def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = False) -> str:
     """The content of ``summary_solve.csv`` (the GNU MathProg format): the run's costs, period factors,
-    emissions and slacks.  Its first line is :data:`SUMMARY_TITLE` and *timestamp* (default: now, UTC)."""
+    emissions and slacks.  Its first line is :data:`SUMMARY_TITLE` and *timestamp* (default: now, UTC).
+
+    *investment_only*: the run has no dispatch (its only solve is a Benders solve without its final solve
+    result).  The objective row is the Benders upper bound; only the investment-type and fixed cost lines and the
+    period factors follow (no calculated totals, operation, penalty, emission or slack rows, which need a
+    dispatch)."""
     # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool` must not.
     from flextool.engine.preprocess.params._cost_lines import PRE_EXISTING_LINES
 
@@ -574,7 +571,11 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     # the writer-side guard that matches v3.32.0's numeric solve
     # ordering.
     f.write('\n')
-    f.write('"Solve","Objective","Total cost from solver, includes all penalty costs"\n')
+    if investment_only:
+        f.write('"Solve","Objective","The Benders upper bound (investment, operation and penalty costs); the run '
+                'has no dispatch, so only the investment and fixed costs are reported below"\n')
+    else:
+        f.write('"Solve","Objective","Total cost from solver, includes all penalty costs"\n')
     sorted_solves = sorted(
         v.obj.index,
         key=lambda s: [int(t) if t.isdigit() else t
@@ -604,21 +605,22 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     realized_periods = s.d_realized_period.union(s.d_realize_invest)
     total_cost_realized = total_cost_d[total_cost_d.index.isin(realized_periods)].sum(axis=0) / 1000000
 
-    f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Annualized operational, penalty and investment costs"\n')
-    f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
-    # The total the objectives count: the calculated total without the objective constants of existing capacity
-    # (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which the
-    # optimised objective leaves out (include_existing_fixed_cost is not set by a run).
-    constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
-    f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
-            '"The solver objective for one deterministic solve that realizes every period it optimises; with '
-            'look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective '
-            'only); for several solves or a stochastic solve, the realized run total priced as the objectives '
-            'price it"\n')
+    if not investment_only:
+        f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Annualized operational, penalty and investment costs"\n')
+        f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
+        # The total the objectives count: the calculated total without the objective constants of existing
+        # capacity (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which
+        # the optimised objective leaves out (include_existing_fixed_cost is not set by a run).
+        constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
+        f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
+                '"The solver objective for one deterministic solve that realizes every period it optimises; with '
+                'look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective '
+                'only); for several solves or a stochastic solve, the realized run total priced as the objectives '
+                'price it"\n')
 
-    # Operational costs for realized periods (M CUR)
-    operational_costs = r.costOper_d.sum(axis=0) / 1000000
-    f.write(f'"Operational costs for realized periods (M CUR)",{operational_costs:.12g}\n')
+        # Operational costs for realized periods (M CUR)
+        operational_costs = r.costOper_d.sum(axis=0) / 1000000
+        f.write(f'"Operational costs for realized periods (M CUR)",{operational_costs:.12g}\n')
 
     # The investment-type costs by cost line (M CUR), each counted in the period its event is reported in.
     # A positive salvage value shows as a negative cost.  The pre-existing lines only where they are not 0.
@@ -639,8 +641,9 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     f.write(f'"Fixed cost removal due to divested entities (M CUR)",{fixed_costs_divested:.12g}\n')
 
     # Penalty (slack) costs for realized periods (M CUR)
-    penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
-    f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
+    if not investment_only:
+        penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
+        f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
 
     # Period information table
     f.write('\nPeriod')
@@ -674,6 +677,8 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     for d in period_in_use:
         f.write(f',{p_inflation_factor_investment_yearly[d]:.12g}')
     f.write('\n\n')
+    if investment_only:
+        return f.getvalue()
 
     # Emissions section
     f.write('Emissions\n')
@@ -1206,12 +1211,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             dispatch_required=not last_solve_investment_only,
         )
         start = log_time("Read flextool outputs", start, timing_recorder)
-        # No solve of the run has a dispatch (its only solve is a Benders solve without its final solve result):
-        # no realized dispatch step, and only the tables of INVESTMENT_ONLY_OUTPUTS.
+        # No solve of the run has a dispatch (its only solve is a Benders solve without its final solve result,
+        # whose data realize no dispatch step): only the tables of INVESTMENT_ONLY_OUTPUTS.
         no_dispatch = (last_solve_investment_only
                        and not any(Path(raw_output_dir or 'output_raw').glob("v_flow__*.parquet")))
         if no_dispatch:
-            s.dt_realize_dispatch = s.dt_realize_dispatch[:0]
             output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
         # renderer of this call gets it in memory; only replays read it from _unit_context.json.
@@ -1229,7 +1233,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         warn_piecewise_excess(par, s, unit_ctx.node_units)
         start = log_time("Post-processed outputs", start, timing_recorder)
         try:
-            summary_text = summary_solve_text(par, s, v, r)
+            summary_text = summary_solve_text(par, s, v, r, investment_only=no_dispatch)
         except Exception as exc:  # noqa: BLE001 - the console summary must not fail a run that writes no CSV
             logging.warning("The solve summary could not be built: %s", exc)
 
@@ -1245,6 +1249,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         output_funcs = output_funcs or ALL_OUTPUTS
 
         all_results = {}
+        investment_tables: set[str] = set()
         for func in output_funcs:
             func_results = func(par, s, v, r, debug)
             if not func_results:
@@ -1257,10 +1262,15 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             for result_df, table_name in func_results:
                 # Use excel_sheet as the key to allow multiple outputs per function
                 all_results[table_name] = result_df
+                if func in INVESTMENT_ONLY_OUTPUTS:
+                    investment_tables.add(table_name)
 
-        if no_dispatch:
-            # A table per time step (the input ones too: inflow, the cost lines per step) has no realized step.
-            all_results = {name: table for name, table in all_results.items() if "time" not in _axis_names(table)}
+        # Periods realized for investment only (a Benders solve without its final solve result) have no dispatch
+        # rows; without any dispatch the operation and penalty cost categories and the dispatch-only tables go.
+        from flextool.process_outputs._no_dispatch_periods import apply_no_dispatch_periods
+        operational = set(getattr(all_results.get("costs_dt_p"), "columns", ())) | {"capacity margin penalty"}
+        all_results = apply_no_dispatch_periods(all_results, s, investment_tables=investment_tables,
+                                                operational=operational)
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
         hide_internal_entities(all_results, s)

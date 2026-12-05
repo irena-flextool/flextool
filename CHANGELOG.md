@@ -44,12 +44,15 @@
   error naming the connection or unit and the CO2 group (before, only a CO2-priced emission on a region–master
   connection did). A connection with both nodes in the same CO2 group is still allowed: its emission and credit
   cancel, and only the CO2 of its losses is left out, as before.
-- **A run whose only solve is a Benders solve writes its investment results without a final solve.** When the final
-  solve of the Benders solve is off (`--benders-final-solve off`, warning W-0570) or fails (W-0572), the run wrote
-  no result tables. It now writes the investment and retirement decisions, the capacity tables, the investment and
-  fixed costs and `summary_solve` (objective = the Benders upper bound), as a Benders solve followed by other solves
-  already did. There is no dispatch to report, so the dispatch tables and the tables per time step are not written
-  and the operation and penalty cost lines are 0.
+- **A Benders solve that is the last solve writes its investment results without a final solve.** When the final
+  solve of a last Benders solve is off (`--benders-final-solve off`, warning W-0570) or fails (W-0572), the run
+  wrote no result tables. It now writes the investment and retirement decisions, the capacity tables and the
+  investment and fixed costs, as a Benders solve followed by other solves already did, next to the earlier solves'
+  results. Its periods have no dispatch: the dispatch tables have no rows for them and their operation and penalty
+  costs are empty (a Benders solve followed by other solves wrote zero dispatch rows for a period no later solve
+  realized; those rows are gone too). When it is the run's only solve, the dispatch tables and the tables per time
+  step are not written, the cost tables have only the investment and fixed cost categories, and `summary_solve`
+  gives the Benders upper bound as the objective with the investment and fixed cost lines only.
 
 ### Fixes
 
