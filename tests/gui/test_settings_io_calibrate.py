@@ -67,6 +67,15 @@ def test_calib_settings_round_trip(tmp_path: Path):
         assert getattr(loaded, name) == getattr(settings, name), name
 
 
+def test_force_window_whole_period_round_trip(tmp_path: Path):
+    """The force-include window defaults to the whole period (``None``, the command line's default) and a saved
+    ``None`` loads as ``None``; a saved number stays that number."""
+    assert ProjectSettings().calib_rp_force_window is None
+    for window in (None, 24):
+        save_project_settings(tmp_path, ProjectSettings(calib_rp_force_window=window))
+        assert load_project_settings(tmp_path).calib_rp_force_window == window
+
+
 def test_calib_settings_defaults_when_absent(tmp_path: Path):
     """A settings.yaml lacking the calib_* keys yields the defaults."""
     (tmp_path / SETTINGS).write_text(

@@ -179,7 +179,7 @@ def load_project_settings(
     if isinstance(_c_peak, bool):
         settings.calib_rp_force_peak = _c_peak
     _c_win = data.get("calib_rp_force_window", settings.calib_rp_force_window)
-    if isinstance(_c_win, int) and not isinstance(_c_win, bool):
+    if _c_win is None or (isinstance(_c_win, int) and not isinstance(_c_win, bool)):
         settings.calib_rp_force_window = _c_win
     _c_mode = data.get("calib_rp_scenario_mode")
     if isinstance(_c_mode, str) and _c_mode in ("detached", "add", "new_scenario"):

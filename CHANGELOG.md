@@ -1,5 +1,12 @@
 ## Release 4.8.1 (unreleased) — bug fixes (no data-version change)
 
+### Behaviour changes — read before upgrading
+
+- **The representative periods built from the window score sustained net load over the whole period by default,
+  as the command line does.** The "Calibrate investments" dialog's force-include **Window** was 24 time steps, while
+  `--force-window` defaults to the whole period, so the same request could force a different base period in.  An
+  empty Window now means the whole period, and a new project starts empty; a project that saved a window keeps it.
+
 ### Fixes
 
 - **Re-plotting results from their parquet files keeps one-row tables as the run wrote them.** A re-plot (the

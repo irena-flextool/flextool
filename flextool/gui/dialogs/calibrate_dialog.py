@@ -142,8 +142,9 @@ _TIPS = {
     "force_window": (
         "The length (in time steps) of the rolling window used to score the "
         "'sustained net load' above. A smaller window reacts to short sharp "
-        "lulls; a larger one favours long multi-day droughts. Only relevant "
-        "when 'Force highest sustained net load' is ticked."
+        "lulls; a larger one favours long multi-day droughts. Empty: the "
+        "whole period. Only relevant when 'Force highest sustained net load' "
+        "is ticked."
     ),
     "solves": (
         "Which solves get their periods rebuilt. Only these solves have their "
@@ -372,7 +373,7 @@ class CalibrateDialog(tk.Toplevel):
         self._var_period_length.set(str(s.calib_rp_period_length))
         self._var_force_sustained.set(bool(s.calib_rp_force_sustained))
         self._var_force_peak.set(bool(s.calib_rp_force_peak))
-        self._var_force_window.set(str(s.calib_rp_force_window))
+        self._var_force_window.set("" if s.calib_rp_force_window is None else str(s.calib_rp_force_window))
         self._var_rp_mode.set(s.calib_rp_scenario_mode or "add")
         self._var_max_iterations.set(str(s.calib_max_iterations))
         self._var_sizing.set(s.calib_sizing or "timed")
@@ -962,6 +963,20 @@ class CalibrateDialog(tk.Toplevel):
             return fallback
 
     @staticmethod
+    def _as_window(var: tk.StringVar, fallback: int | None) -> int | None:
+        """The force-include window: empty is the whole period (``None``); bad input keeps *fallback*."""
+        try:
+            text = var.get().strip()
+        except tk.TclError:
+            return fallback
+        if not text:
+            return None
+        try:
+            return int(float(text))
+        except ValueError:
+            return fallback
+
+    @staticmethod
     def _as_float(var: tk.StringVar, fallback: float) -> float:
         try:
             return float(var.get().strip())
@@ -981,7 +996,7 @@ class CalibrateDialog(tk.Toplevel):
         )
         s.calib_rp_force_sustained = bool(self._var_force_sustained.get())
         s.calib_rp_force_peak = bool(self._var_force_peak.get())
-        s.calib_rp_force_window = self._as_int(
+        s.calib_rp_force_window = self._as_window(
             self._var_force_window, s.calib_rp_force_window
         )
         rp_mode = self._var_rp_mode.get()

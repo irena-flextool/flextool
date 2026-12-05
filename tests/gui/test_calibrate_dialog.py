@@ -163,6 +163,36 @@ def test_dialog_cli_previews_and_rp_naming(tk_root, tmp_path: Path):
         dialog.destroy()
 
 
+def test_force_window_defaults_to_the_whole_period(tk_root, tmp_path: Path):
+    """The force-include window starts empty (the whole period, as ``--force-window``'s command-line default), so the
+    representative-period command has no ``--force-window``; a typed number is passed, an empty field is the whole
+    period again and text that is not a number keeps the last value."""
+    url = _build_db(str(tmp_path / "calib.sqlite"))
+    scenario = types.SimpleNamespace(name=SCENARIO, is_xlsx=False)
+    settings = ProjectSettings()
+    settings.calib_rp_force_sustained = True
+    dialog = CalibrateDialog(
+        tk_root, scenarios=[scenario], project_path=tmp_path, settings=settings, execution_mgr=None,
+        python_exe=sys.executable, resolve_db_url=lambda _sc: url, save_settings=lambda: None,
+    )
+    try:
+        assert dialog._var_force_window.get() == ""
+        assert "--force-window" not in dialog._rp_cli_text.get("1.0", "end")
+        dialog._var_force_window.set("48")
+        dialog._flush()
+        assert settings.calib_rp_force_window == 48
+        assert "--force-window 48" in dialog._rp_cli_text.get("1.0", "end")
+        dialog._var_force_window.set("4x")
+        dialog._flush()
+        assert settings.calib_rp_force_window == 48
+        dialog._var_force_window.set("")
+        dialog._flush()
+        assert settings.calib_rp_force_window is None
+        assert "--force-window" not in dialog._rp_cli_text.get("1.0", "end")
+    finally:
+        dialog.destroy()
+
+
 def _build_db_with_solves(
     db_path: str, scenario: str, solves: list[str], *, invest: bool = True
 ) -> str:

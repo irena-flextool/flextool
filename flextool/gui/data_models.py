@@ -146,7 +146,8 @@ class ProjectSettings:
     calib_rp_period_length: int = 108
     calib_rp_force_sustained: bool = True
     calib_rp_force_peak: bool = False
-    calib_rp_force_window: int = 24
+    # The sustained net-load score's window in time steps; None: the whole period (as the command line).
+    calib_rp_force_window: int | None = None
     # Disposition of the freshly built RP alternative:
     #   "detached"     — create the alternative but attach it to nothing;
     #   "add"          — append it to each selected scenario's stack (default,
