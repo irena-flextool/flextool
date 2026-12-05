@@ -605,7 +605,7 @@ def _compute_p_entity_unitsize(inp: dict) -> pl.DataFrame:
     else 1000) of :func:`params._derived.unitsize_cascade` — the same function
     the DB-side ``_entity_unitsize_lf`` / ``_node_unitsize_lf`` use.  ``existing``
     is read from both ``p_<class>`` (a constant) and ``pd_<class>`` (a period
-    Map, reduced to the per-entity MAX); reading the constant table only gave a
+    Map, reduced to its value of the largest magnitude); reading the constant table only gave a
     period-Map ``existing`` the 1000 fallback, which the per-roll rolling solves
     carried into ``p_unitsize`` and ``p_process_existing_count`` (capacity/1000
     units: integer online units could not start).  Entities that are neither a

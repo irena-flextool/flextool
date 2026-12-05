@@ -57,10 +57,12 @@ def unitsize_cascade(base: pl.LazyFrame,
     and ``ex`` is ``[key, ex]`` with only the explicitly set values
     (``None`` when there are none).  ``existing`` is a constant (one row
     per entity) or a period Map (one row per period): it is reduced to
-    the per-entity MAX, which is non-zero iff any period is — the cascade
-    only checks "non-zero".  ``virtual_unitsize`` is a constant in the
-    schema; it is reduced the same way so a stray row cannot duplicate
-    an entity.
+    its value of the largest magnitude, sign kept (a tie between +x and
+    −x takes +x), which is non-zero iff any period is.  So a map
+    ``{p2020: -50, p2025: 0}`` of an anti-energy unit gives -50, as a
+    constant -50 does, and its capacity keeps the sign-flipped row
+    (``pd_neg_cap``).  ``virtual_unitsize`` is a constant in the schema;
+    it is reduced by its max so a stray row cannot duplicate an entity.
 
     The ONE implementation of the cascade: the DB-side
     :func:`_entity_unitsize_lf` / :func:`_node_unitsize_lf` and the
@@ -74,8 +76,13 @@ def unitsize_cascade(base: pl.LazyFrame,
         if frame is None:
             out = out.with_columns(pl.lit(None, dtype=pl.Float64).alias(name))
             continue
-        reduced = (frame.select(key, pl.col(name).cast(pl.Float64))
-                   .group_by(key).agg(pl.col(name).max()))
+        value = pl.col(name).cast(pl.Float64)
+        if name == "ex":
+            # The largest magnitude, sign kept; a tie between +x and -x takes +x.
+            agg = pl.col(name).sort_by([pl.col(name).abs(), pl.col(name)], descending=[True, True]).first()
+        else:
+            agg = pl.col(name).max()
+        reduced = frame.select(key, value.alias(name)).group_by(key).agg(agg)
         out = out.join(reduced, on=key, how="left")
     return out.with_columns(
         us=pl.when(pl.col("vu").fill_null(0.0) > 0.0)
@@ -99,10 +106,9 @@ def _entity_unitsize_lf(source: "InputSource") -> pl.LazyFrame:
     ``virtual_unitsize`` nor ``existing`` get the canonical fallback
     ``1000.0``.
 
-    For ``existing`` 1d_map(period) values, the per-period MAX is used
-    as the cascade input (matches flextool's flat ``p_unit/p_node`` Map
-    -agnostic read; the cascade only checks "non-zero", and the per-
-    period MAX is non-zero iff any period is).
+    For ``existing`` 1d_map(period) values, the period value of the
+    largest magnitude (sign kept) is the cascade input
+    (:func:`unitsize_cascade`).
 
     Solve-invariant: the cascade depends only on ``source`` (entities +
     per-entity params), so the collected frame is memoized per source
@@ -140,12 +146,10 @@ def _entity_unitsize_lf(source: "InputSource") -> pl.LazyFrame:
             # collapses the cascade input to 0, defaults unitsize to
             # ``1000`` and turns ``existing_count = capacity/unitsize``
             # into a spurious fraction (caps continuous online below 1
-            # and forbids integer online entirely).  Take the per-entity
-            # MAX over whatever period rows exist — index-name-agnostic
-            # per CLAUDE.md Invariant #2; a scalar's single row makes the
-            # group_by a no-op.  The cascade only checks "non-zero", and
-            # the per-period MAX is non-zero iff any period is.
-            # (The per-entity MAX is taken in :func:`unitsize_cascade`.)
+            # and forbids integer online entirely).  Every period row is
+            # passed on — index-name-agnostic per CLAUDE.md Invariant #2;
+            # :func:`unitsize_cascade` reduces them to the value of the
+            # largest magnitude (a scalar's single row is kept as it is).
             ex_parts.append(ex.lazy().select(
                 alias_to_axis("name", "e"),
                 pl.col("value").cast(pl.Float64).alias("ex")))
@@ -198,7 +202,7 @@ def _node_unitsize_lf(source: "InputSource") -> pl.LazyFrame:
     # virtual_unitsize / existing may carry a period dim authored as a Spine
     # Map; the index column inherits the Map's ``index_name`` and may be
     # named ``period``, ``x``, etc.  :func:`unitsize_cascade` collapses any
-    # number of rows per node to one (per-node MAX), so the index column
+    # number of rows per node to one (no period column needed), so the index column
     # is not read.  Existing has no default (schema-None policy); rows
     # present == explicit.
     def _rows(frame, name):
