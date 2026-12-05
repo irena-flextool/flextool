@@ -3,9 +3,9 @@
 While a project is open in the FlexTool window (also without a chat window, P2-O1) its process keeps one file::
 
     <config>/assistant/runtime/<project key>.<pid>.json
-    {"format": 1, "pid": 4242, "written_at": "2026-11-07T10:00:00Z", "changed_at": "2026-11-07T09:58:12Z",
-     "active_at": "2026-11-07T09:59:40Z", "flextool_version": "4.0.0", "project": {"key": "…", "name": "…"},
-     "context": snapshot_payload(…)}
+    {"format": 1, "pid": 4242, "started": 1793782680.25, "written_at": "2026-11-07T10:00:00Z",
+     "changed_at": "2026-11-07T09:58:12Z", "active_at": "2026-11-07T09:59:40Z", "flextool_version": "4.0.0",
+     "project": {"key": "…", "name": "…"}, "context": snapshot_payload(…)}
 
 It holds names and selections only — no paths, no data values, nothing from the chats — and reaches a provider
 only through an agent the user runs.  :class:`RuntimeContextWriter` writes it from a daemon thread (UTF-8, LF,
@@ -22,7 +22,9 @@ while one is open.
 ``written_at`` (a field a file lacks — one of an older FlexTool — counts as earliest).  When there is no fresh
 file but a live process's file is stale, the window is open but not answering (busy, or hung): ``"running"``
 with no context.  Several FlexTool windows on one project each keep their own file.  :func:`cleanup` (at GUI
-start) deletes the files of processes that are gone.
+start) deletes the files of processes that are gone.  A file's process is the one with its process id and, when the
+file records it (``started``, seconds since the epoch), the same start time: an id the system gave to a new process
+after the window ended does not keep its file alive (:func:`writer_running`).
 
 Standard library, :mod:`._files` (``psutil`` when installed, for the process check) and :mod:`.redact`.
 """
@@ -57,6 +59,25 @@ def runtime_path(project_path: Path | str, *, config_root: Path | None = None, p
     return runtime_dir(config_root) / f"{key}.{os.getpid() if pid is None else pid}.json"
 
 
+def writer_running(path: Path, data: dict[str, Any] | None = None) -> bool:
+    """Whether the process that wrote the runtime file *path* still runs: its process id (from the name) is alive
+    and, when the file records ``started``, has that start time (*data*: the file's JSON when already read).  A
+    file that cannot be read, or one of an older FlexTool, is checked by its process id only.  ``False`` for a name
+    that is not a runtime file's."""
+    parsed = _file_pid(path.name)
+    if parsed is None:
+        return False
+    if data is None:
+        try:
+            data = _files.read_json(path)
+        except (OSError, _files.UnreadableFile):
+            data = None
+    started = data.get("started") if isinstance(data, dict) else None
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        started = None
+    return _files.pid_alive(parsed[1], started)
+
+
 def _file_pid(name: str) -> tuple[str, int] | None:
     """(project key, pid) of a runtime file name, ``None`` for any other name."""
     if not name.endswith(".json"):
@@ -84,6 +105,7 @@ class RuntimeContextWriter:
         self.project_path = Path(project_path)
         self.project_name = project_name
         self.pid = os.getpid() if pid is None else pid
+        self._started = _files._own_start() if self.pid == os.getpid() else _files._start_time(self.pid)
         self.path = runtime_path(self.project_path, config_root=config_root, pid=self.pid)
         self.heartbeat_s = heartbeat_s
         self._key = _files.project_key(self.project_path)
@@ -157,7 +179,8 @@ class RuntimeContextWriter:
     def _record(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._guard:
             changed, active = self._changed_at, self._active_at
-        return {"format": _files.FORMAT, "pid": self.pid, "written_at": _files.iso(self._clock()),
+        return {"format": _files.FORMAT, "pid": self.pid, "started": self._started,
+                "written_at": _files.iso(self._clock()),
                 "changed_at": _files.iso(changed) if changed is not None else None,
                 "active_at": _files.iso(active) if active is not None else None,
                 "flextool_version": self._version, "project": {"key": self._key, "name": self.project_name},
@@ -225,11 +248,13 @@ def read_runtime_context(project_path: Path | str, *, config_root: Path | None =
     stale_alive = False
     for name in names:
         parsed = _file_pid(name)
-        if parsed is None or parsed[0] != key or not _files.pid_alive(parsed[1]):
+        if parsed is None or parsed[0] != key:
             continue
         try:
             data = _files.read_json(folder / name)
         except (OSError, _files.UnreadableFile):
+            continue
+        if not writer_running(folder / name, data):
             continue
         if not data or _files.is_newer(data) or not isinstance(data.get("context"), dict):
             continue
@@ -268,9 +293,8 @@ def cleanup(config_root: Path | None = None) -> int:
         return 0
     removed = 0
     for name in names:
-        parsed = _file_pid(name)
-        if parsed is not None:
-            if _files.pid_alive(parsed[1]):
+        if _file_pid(name) is not None:
+            if writer_running(folder / name):
                 continue
         elif not _files.temp_orphan(folder / name):
             continue

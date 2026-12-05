@@ -151,6 +151,33 @@ def test_the_newest_live_file_wins_and_gone_or_stale_ones_are_ignored(project):
     assert not mine.path.exists() and not other.path.exists()
 
 
+def test_a_file_whose_process_id_went_to_a_new_process_is_not_a_window(project):
+    """The file records its process's start time: a live process with the file's id but another start time (the
+    system gave the id of a window that ended to a new process) is not that window, so the reader skips the file
+    and ``cleanup`` deletes it; with the start time of that process the file is a running window."""
+    real_start = _files._start_time(os.getppid())
+    assert real_start is not None
+    writer = RuntimeContextWriter(project, project.name, heartbeat_s=3600, pid=os.getppid())   # a live process
+    writer.start()
+    writer.publish_snapshot(snapshot(project, "kept_1"))
+    try:
+        assert wait_for(lambda: writer.path.exists() and b"kept_1" in writer.path.read_bytes())
+        assert json.loads(writer.path.read_text(encoding="utf-8"))["started"] == real_start
+    finally:
+        assert writer.stop()
+    path = runtime_path(project, pid=os.getppid())
+    now = datetime.now(timezone.utc)
+    record = {"format": 1, "pid": os.getppid(), "started": real_start, "written_at": iso(now),
+              "project": {"key": _files.project_key(project), "name": project.name},
+              "context": {"project": project.name, "results_checked": [{"folder": "kept_1"}]}}
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert read_runtime_context(project, now=now)[1] == "running"
+    assert cleanup() == 0 and path.exists()
+    path.write_text(json.dumps({**record, "started": real_start + 3600.0}), encoding="utf-8")
+    assert read_runtime_context(project, now=now) == (None, "not running")
+    assert cleanup() == 1 and not path.exists()
+
+
 def test_stop_leaves_no_file_even_with_a_write_under_way(project, monkeypatch):
     writer = RuntimeContextWriter(project, project.name, heartbeat_s=3600)
     entered, release = threading.Event(), threading.Event()

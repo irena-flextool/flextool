@@ -335,24 +335,17 @@ def snapshot(dirs: tuple[Path, ...]) -> Snapshot:
     return found
 
 
-def _alive(pid: int) -> bool:
-    if pid == os.getpid():
-        return False
-    try:
-        import psutil
-
-        return psutil.pid_exists(pid)
-    except ImportError:
-        return False
-
-
 def _of_a_running_window(path: str) -> bool:
     """*path* is the runtime context file of a FlexTool process that still runs, or the runtime folder."""
     parent, name = os.path.split(path)
     if name == "runtime":
         return True
     found = _RUNTIME_FILE.match(name)
-    return os.path.basename(parent) == "runtime" and found is not None and _alive(int(found.group(1)))
+    if os.path.basename(parent) != "runtime" or found is None or int(found.group(1)) == os.getpid():
+        return False        # a runtime file of this process: a test left it there
+    from flextool.assistant.runtime_context import writer_running
+
+    return writer_running(Path(path))
 
 
 def changes(before: Snapshot, after: Snapshot) -> list[str]:

@@ -173,8 +173,8 @@ worker, the provider gate, the Markdown parser, the window geometry, the strings
   (`flextool/assistant/runtime_context.py`): one file per process,
   `<config>/assistant/runtime/<project key>.<pid>.json`, names and selections only, rewritten every 30 s while the
   poll ticks (a hung Tk thread's file goes stale), deleted by the writer thread at close. An agent's
-  `get_gui_context` (`--mcp`, `--call`) reads the file of the window in use (`read_runtime_context`: process alive,
-  written within 120 s; the latest focus `active_at`, then `changed_at`, then `written_at`); a live process with
+  `get_gui_context` (`--mcp`, `--call`) reads the file of the window in use (`read_runtime_context`: process alive
+  — its id and the start time the file records, so a reused id is not the window — written within 120 s; the latest focus `active_at`, then `changed_at`, then `written_at`); a live process with
   only a stale file reads as open but not answering (`responding: false`).
 
 Tests: `tests/assistant/llm/` — no network (a socket guard refuses anything but loopback), synthetic provider

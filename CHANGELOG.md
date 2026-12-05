@@ -14,6 +14,9 @@
   one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row
   series became a single number.  Sets now come back as the sets the run held, also with more members (their
   CSVs no longer carry a `scenario` column).
+- **An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.** The
+  window's runtime context file now records when its process started; a file whose process id now belongs to
+  another process is skipped and cleaned up at the next start.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
