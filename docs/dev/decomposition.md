@@ -403,9 +403,8 @@ not require `v_flow`, only `INVESTMENT_ONLY_OUTPUTS` run (input sets,
 costs, capacities, cohorts), the operation and penalty categories, the
 dispatch plot groups and every table with a `time` level are left out, and
 `summary_solve_text(..., investment_only=True)` writes the objective (the
-Benders upper bound) with the investment and fixed cost lines only.  In any
-other run without a dispatch period, a dispatch table without a row is not
-written.
+Benders upper bound) with the investment and fixed cost lines only.  A run
+without such Benders periods writes every table, empty ones too.
 
 The `--region <GROUP_NAME>` flag is a separate, filter-only entry
 point that emits a per-region input directory and exits without

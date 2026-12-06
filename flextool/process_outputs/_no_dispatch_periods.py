@@ -10,9 +10,8 @@ plot groups and indicators.
 
 Only Benders periods are treated so.  Another solve that realizes investment periods without dispatch (a
 stochastic fan without a realization solve) keeps every value its LP computed (investment marginal values,
-capacity-margin penalties, the operation and penalty cost lines as computed).  In any run without a dispatch
-period, a dispatch table without a row (every table per time step, the dispatch plot groups and indicators) is
-not written.
+capacity-margin penalties, the operation and penalty cost lines as computed) and writes every table, also a
+dispatch table without a row.
 """
 from __future__ import annotations
 
@@ -65,18 +64,18 @@ def apply_no_dispatch_periods(results: dict, s, benders_periods: set[str], *, in
     their rows in every table outside *investment_tables* (the tables of the investment, capacity and cost output
     functions), and their *operational* (operation and penalty cost) cells are emptied.  When no period has a
     dispatch and every realized period is such a Benders period, the operational categories and every dispatch-only
-    table (:data:`DISPATCH_SET_PREFIXES`, a ``time`` level: input tables per step too) are left out.  In any other
-    run without a dispatch period, a dispatch-only table without a row is not written."""
+    table (:data:`DISPATCH_SET_PREFIXES`, a ``time`` level: input tables per step too) are left out; with other
+    realized periods but no dispatch period, a dispatch-only table without a row is not written.  A run without
+    such Benders periods keeps every table, empty ones too."""
     dispatch = set(s.dt_realize_dispatch.get_level_values("period")) if len(s.dt_realize_dispatch) else set()
     no_dispatch = set(benders_periods) - dispatch
     realized = {str(d) for d in s.d_realize_invest} | {str(d) for d in s.d_realized_period}
-    benders_only = bool(no_dispatch) and not dispatch and realized <= no_dispatch
+    if not no_dispatch:
+        return results
+    benders_only = not dispatch and realized <= no_dispatch
     out = {}
     for name, table in results.items():
         if not dispatch and _dispatch_only(name, table) and (benders_only or len(table) == 0):
-            continue
-        if not no_dispatch:
-            out[name] = table
             continue
         if isinstance(table, pd.Index) or "period" not in table.index.names:
             if benders_only and isinstance(table, pd.Series) and table.index.name == "category":

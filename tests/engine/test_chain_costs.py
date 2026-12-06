@@ -810,12 +810,14 @@ def test_fan_without_realization_reports_investment_and_existing_fixed_cost(tmp_
     # The fan's LP is solved, so what it computes is reported (not the investment-only output of a Benders solve
     # without its final solve result): the investment marginal value of the peaker in both investment periods, and
     # the capacity-margin penalty category (0: the fixture has no capacity margin).  The fan realizes no dispatch,
-    # so a table per time step has no row and is not written.
+    # so its tables per time step have a header and no row, and they are written as in 4.8.0.
     marginal = pd.read_csv(out / "unit_invest_marginal__d.csv")
     assert set(marginal["period"]) == {"p2035", "p2040"}, marginal
     total = fan["costs_discounted"].set_index("category").iloc[:, 0]
     assert total["capacity margin penalty"] == 0.0
-    assert not [p.name for p in out.glob("*__dt*.csv")]
+    for name in ("costs__dt.csv", "node__dt.csv"):
+        lines = (out / name).read_text(encoding="utf-8").splitlines()
+        assert lines and not [x for x in lines if x.split(",")[1:2] in (["p2035"], ["p2040"])], (name, lines)
 
 
 FAN_LEAD_TIME = [["unit", "peaker", "construction_lead_time", b64(1.0, "float")]]

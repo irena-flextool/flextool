@@ -53,10 +53,6 @@
   realized; those rows are gone too). When it is the run's only solve, the dispatch tables and the tables per time
   step are not written, the cost tables have only the investment and fixed cost categories, and `summary_solve`
   gives the Benders upper bound as the objective with the investment and fixed cost lines only.
-- **A run that realizes no dispatch no longer writes empty dispatch tables.** In a stochastic fan without a
-  realization solve, the tables per time step and the dispatch plot groups and indicators had a header and no row;
-  they are not written. Its other results (investments, capacities, costs, investment marginal values) are as
-  before.
 
 ### Fixes
 
