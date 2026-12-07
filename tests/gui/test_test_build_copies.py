@@ -360,7 +360,7 @@ def test_add_dialog_refuses_another_test_builds_name(tmp_path, monkeypatch, acti
 def test_add_dialog_copies_one_file_under_the_typed_name(tmp_path, monkeypatch, normal_build, typed):
     """A name typed in the copy section names the copy; the file's own extension is kept and a typed one is not
     doubled."""
-    input_dir, told = _add_files(tmp_path, monkeypatch, ["time_settings_only.sqlite"], copy_name=typed)
+    input_dir, told = _add_files(tmp_path, monkeypatch, ["seed.sqlite"], copy_name=typed)
     assert [p.name for p in input_dir.iterdir()] == ["tutorial.sqlite"]
     assert told == [("File added", ("'tutorial.sqlite' is copied into the project's input sources.",))]
 
