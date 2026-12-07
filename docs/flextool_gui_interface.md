@@ -103,11 +103,11 @@ Excel input is described in [Excel interface](excel_interface.md); the Spine dat
 
 ### Copy an input file into the project
 
-**Add → Copy a FlexTool template to the project** opens the file chooser in FlexTool's `templates` folder (in the
+**Add → Copy from FlexTool template** opens the file chooser in FlexTool's `templates` folder (in the
 folder FlexTool was started from: `time_settings_only.sqlite`, the seed of the [tutorial](tutorial.md), and
-`examples.sqlite`). **Add → Copy an existing FlexTool 3.x input file to the project** opens it in the folder
+`examples.sqlite`). **Add → Copy existing FlexTool input file to the project** opens it in the folder
 FlexTool was started from. Both copy the files you choose into the project's `input_sources/` folder. To give the
-copy another name, type it in the section's **Name** field before you click its button and choose one file: the copy keeps the file's extension (`tutorial` or `tutorial.sqlite` both give
+copy another name, type it in the section's **New name** field before you click its button and choose one file: the copy keeps the file's extension (`tutorial` or `tutorial.sqlite` both give
 `tutorial.sqlite`). With the field empty, every chosen file keeps its own name. A file already in the input sources
 with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
 update it as Excel; an older `.sqlite` is migrated when the list is refreshed (above).

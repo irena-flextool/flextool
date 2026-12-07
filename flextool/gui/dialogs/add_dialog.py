@@ -258,13 +258,13 @@ class AddDialog(tk.Toplevel):
         from flextool.gui.ui_metrics import get_metrics
         lh = get_metrics(self).lh
 
-        # Section titles two points smaller than the body text.  The dialog is modal, so the UI font size cannot
+        # Section titles one point smaller than the body text.  The dialog is modal, so the UI font size cannot
         # change while it is open and a font made here stays right.
         body = tkfont.nametofont("TkDefaultFont", root=self)
         size = body.actual("size")
         self._title_font = tkfont.Font(
             root=self, family=body.actual("family"),
-            size=max(size - 2, 6) if size > 0 else min(size + 2, -6),
+            size=max(size - 1, 6) if size > 0 else min(size + 1, -6),
         )
         style = ttk.Style()
         style.configure("AddDialog.TLabelframe.Label", font=self._title_font)
@@ -282,25 +282,20 @@ class AddDialog(tk.Toplevel):
             return frame
 
         def copy_section(title: str, button: str, command) -> tk.StringVar:
-            """A copy section: a Name field for the copy of one file and the button that chooses the files."""
+            """A copy section: a New name field for the copy of one file and the button that chooses the files."""
             frame = section(title)
             row = ttk.Frame(frame)
             row.pack(fill="x", pady=(0, 5))
-            ttk.Label(row, text="Name:").pack(side="left")
+            ttk.Label(row, text="New name:").pack(side="left")
             name_var = tk.StringVar(value="")
             ttk.Entry(row, textvariable=name_var, width=25).pack(side="left", padx=(5, 5))
-            ttk.Label(row, text="(for one file; empty keeps the file's name)").pack(side="left")
+            ttk.Label(row, text="(empty keeps the file's name)").pack(side="left")
             ttk.Button(frame, text=button, command=command).pack(fill="x")
             return name_var
 
-        # ── Copy from FlexTool's templates ──────────────────────────
-        self._template_name_var = copy_section(
-            "Copy a FlexTool template to the project", "Choose and copy templates...", self._on_copy_template,
-        )
-
         # ── Copy to project section ─────────────────────────────────
         self._copy_name_var = copy_section(
-            "Copy an existing FlexTool 3.x input file to the project", "Choose and copy files...",
+            "Copy existing FlexTool input file to the project", "Choose and copy files...",
             self._on_choose_and_copy,
         )
 
@@ -364,6 +359,11 @@ class AddDialog(tk.Toplevel):
         )
         convert_btn.pack(side="left")
 
+        # ── Copy from FlexTool's templates ──────────────────────────
+        self._template_name_var = copy_section(
+            "Copy from FlexTool template", "Choose and copy templates...", self._on_copy_template,
+        )
+
         # ── Close button (very bottom) ───────────────────────────────
         close_frame = ttk.Frame(self)
         close_frame.pack(fill="x", side="bottom", padx=10, pady=(15, 10))
@@ -425,7 +425,7 @@ class AddDialog(tk.Toplevel):
             message_box.tell(
                 self, "Choose one file",
                 f"The name '{copy_name}' is for one file, and {len(filepaths)} files were chosen.",
-                "Choose one file, or empty the Name field to copy the files under their own names.",
+                "Choose one file, or empty the New name field to copy the files under their own names.",
                 kind="warning",
             )
             return
