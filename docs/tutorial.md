@@ -69,10 +69,17 @@ The alternative column makes the node active in *west*: the **Entity alternative
 
 Set the following parameters on the *west* node, all under the *west* alternative:
 
-- `inflow` — a map of negative values, one per timestep, representing demand. Map-type parameters take a column of timestep names and a column of values. Typing 48 rows by hand is tedious, so the easiest way is to copy the map of the *west* node (alternative *west*) from `templates/examples.sqlite` (opened as a second input source) and paste it into your *west* node. It covers t0001–t0072, which includes the 48 hours that *init_2day-test* solves.
+- `inflow` — a map of negative values, one per timestep, representing demand. A Map value is a table: the first column has the timestep names (*t0001*, *t0002*, …, the names of the timeline in *init*) and the second the values. Typing 48 rows by hand is tedious, so copy the map of the *west* node from `examples.sqlite` as shown in the box below. It covers t0001–t0072, which includes the 48 hours that *init_2day-test* solves.
 - `penalty_up` — e.g. `9000`. Cost of unmet upward demand. If nothing else can meet demand, the model "creates" energy at this price using an upward slack variable.
 - `penalty_down` — e.g. `8000`. Cost of unabsorbed downward energy.
 - `node_type` — *balance*. Forces the node to maintain an energy balance at every timestep. This is the default, so it can be left blank.
+
+!!! tip "Copying a time series map from examples.sqlite"
+    1. Open `examples.sqlite` next to `tutorial.sqlite`: add it with **Add…** → **Copy from FlexTool template** (New name empty) and double-click it in **Input sources**. It opens in a database editor window of its own. (In the database editor, *File → Open in new tab…* does the same in a new tab.)
+    2. In the `examples.sqlite` editor, select the alternative *west* in the **Alternative** dock. The **Parameter value** table then shows only the values of *west*. Double-click **Map** in the *west*, `inflow` row. The **Edit value** window shows the map as a table: click a cell of the table, press **Ctrl-A** and **Ctrl-C**, and close the window with **Cancel**.
+    3. In the `tutorial.sqlite` editor, with *west* selected in the Alternative dock, fill the empty last row of the **Parameter value** table: class *node*, entity *west*, parameter *inflow* (the alternative is already *west*). Double-click its **value** cell, choose **Map** as the **Parameter type**, click the first cell of the table and press **Ctrl-V**: the table grows to the 72 rows. Click **OK**.
+
+    The `profile` of Step 3 is copied the same way (alternative *wind*, *wind_profile*, `profile`).
 
 Penalties and slack variables keep the LP feasible at every timestep even when supply and demand do not match. They default to `10000` if not set; you change them only when you have real values, or when you want one node to be preferred over another for last-resort balancing (Step 4 uses this).
 
@@ -161,7 +168,7 @@ On *wind_plant* (under *wind*):
 
 On *wind_profile*:
 
-- `profile` — a map of hourly capacity factors (0–1). Copy the map of *wind_profile* (alternative *wind*) from `templates/examples.sqlite` the same way you copied the `inflow` map.
+- `profile` — a map of hourly capacity factors (0–1). Copy the map of *wind_profile* (alternative *wind*) from `examples.sqlite` the same way you copied the `inflow` map (the tip in Step 1).
 
 On the *wind_plant, west, wind_profile* relationship:
 

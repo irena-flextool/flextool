@@ -401,7 +401,7 @@ contains.
 - **The tutorial matches the FlexTool window and the Spine database editor of today** (#388): the set-up steps
   follow the Add dialog, entities are put in the step's alternative in the Add entities dialog, *west* is added to
   the seed's existing *Test-scenario*, the `coal_market` node is a *commodity* node, runs start when scenarios are
-  added, and the screenshots are new. The *init_2day-test* alternative of `templates/time_settings_only.sqlite` now
+  added, a box shows how to copy the `inflow` and `profile` maps from `examples.sqlite`, and the screenshots are new. The *init_2day-test* alternative of `templates/time_settings_only.sqlite` now
   solves t0001–t0048 (it was t4001–t4048), so the `inflow` and `profile` maps the tutorial copies from
   `templates/examples.sqlite` (t0001–t0072) cover the solved hours. A seed left by FlexTool 4.7 is rebuilt when
   FlexTool sets up its runtime files; copies already in a project do not change. The Results viewer keys in the
