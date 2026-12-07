@@ -392,6 +392,10 @@ contains.
   `.v<number>test.` mark); the FlexTool window leaves those files out of a project's input sources and project
   packages leave them out, so a test copy is never upgraded, edited, run or shared by mistake. Delete them when the
   test is over. The Add dialog refuses a file whose name has such a mark and says why.
+- **A file copied into a project can get a new name.** The Add dialog's "Copy an existing FlexTool 3.x input file"
+  section has a Name field: a name typed there names the copy of the one file chosen (the file's extension is kept),
+  so a project can start from `templates/time_settings_only.sqlite` copied as `tutorial.sqlite`. Empty, every chosen
+  file keeps its name, as before. The tutorial's set-up steps follow the dialog (#388).
 - Developers: a `release_only` test marker for fringe, expensive tests (the migration kill and restamp grids, old
   shipped 3.x files other than v3.22.0, hash-seed determinism probes beyond one cascade, 72-roll timeline twins).
   No CI job runs them; they run locally at each minor release (`pytest -m release_only -n 8`, see CONTRIBUTING.md

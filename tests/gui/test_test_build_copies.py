@@ -316,9 +316,9 @@ def test_gui_run_writes_this_builds_result_folders(tmp_path, test_db_url, test_s
     assert _fingerprint(original) == before
 
 
-def _add_files(tmp_path: Path, monkeypatch, names: list[str]) -> tuple[Path, list[tuple]]:
-    """The Add dialog's "copy files into the project" step on *names* (Tk-free: the method runs unbound on a
-    stand-in host); returns the input folder and the messages shown."""
+def _add_files(tmp_path: Path, monkeypatch, names: list[str], copy_name: str = "") -> tuple[Path, list[tuple]]:
+    """The Add dialog's "copy files into the project" step on *names*, with *copy_name* typed in its Name field
+    (Tk-free: the method runs unbound on a stand-in host); returns the input folder and the messages shown."""
     from types import SimpleNamespace
 
     from flextool.gui.dialogs import add_dialog
@@ -334,7 +334,7 @@ def _add_files(tmp_path: Path, monkeypatch, names: list[str]) -> tuple[Path, lis
     input_dir = tmp_path / "P" / "input_sources"
     input_dir.mkdir(parents=True)
     host = SimpleNamespace(_flextool_root=tmp_path, _input_dir=input_dir, result=False, files_to_convert=[],
-                           files_to_update_xlsx=[])
+                           files_to_update_xlsx=[], _copy_name_var=SimpleNamespace(get=lambda: copy_name))
     add_dialog.AddDialog._on_choose_and_copy(host)
     return input_dir, told
 
@@ -354,6 +354,29 @@ def test_add_dialog_refuses_another_test_builds_name(tmp_path, monkeypatch, acti
     input_dir, told = _add_files(tmp_path, monkeypatch, ["plan.v84test.sqlite"])
     assert list(input_dir.iterdir()) == []
     assert [title for title, _text in told] == ["Choose another file name"]
+
+
+@pytest.mark.parametrize("typed", ["tutorial", " tutorial.sqlite "])
+def test_add_dialog_copies_one_file_under_the_typed_name(tmp_path, monkeypatch, normal_build, typed):
+    """A name typed in the copy section names the copy; the file's own extension is kept and a typed one is not
+    doubled."""
+    input_dir, told = _add_files(tmp_path, monkeypatch, ["time_settings_only.sqlite"], copy_name=typed)
+    assert [p.name for p in input_dir.iterdir()] == ["tutorial.sqlite"]
+    assert told == [("File added", ("'tutorial.sqlite' is copied into the project's input sources.",))]
+
+
+def test_add_dialog_typed_name_with_several_files_copies_nothing(tmp_path, monkeypatch, normal_build):
+    """A typed name is for one file: with two files chosen nothing is copied and the message says why."""
+    input_dir, told = _add_files(tmp_path, monkeypatch, ["a.sqlite", "b.sqlite"], copy_name="tutorial")
+    assert list(input_dir.iterdir()) == []
+    assert [title for title, _text in told] == ["Choose one file"]
+
+
+def test_add_dialog_empty_name_keeps_the_file_names(tmp_path, monkeypatch, normal_build):
+    """With the Name field empty every chosen file keeps its own name."""
+    input_dir, told = _add_files(tmp_path, monkeypatch, ["a.sqlite", "b.sqlite"])
+    assert sorted(p.name for p in input_dir.iterdir()) == ["a.sqlite", "b.sqlite"]
+    assert [title for title, _text in told] == ["Files added"]
 
 
 @pytest.mark.parametrize("build", ["normal_build", "active"])

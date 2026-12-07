@@ -270,6 +270,13 @@ class AddDialog(tk.Toplevel):
         )
         copy_frame.pack(fill="x", **pad)
 
+        copy_row = ttk.Frame(copy_frame)
+        copy_row.pack(fill="x", pady=(0, 5))
+        ttk.Label(copy_row, text="Name:").pack(side="left")
+        self._copy_name_var = tk.StringVar(value="")
+        ttk.Entry(copy_row, textvariable=self._copy_name_var, width=25).pack(side="left", padx=(5, 5))
+        ttk.Label(copy_row, text="(for one file; empty keeps the file's name)").pack(side="left")
+
         choose_copy_btn = ttk.Button(
             copy_frame,
             text="Choose and copy files...",
@@ -397,6 +404,15 @@ class AddDialog(tk.Toplevel):
         filepaths = picker.result
         if not filepaths:
             return
+        copy_name = self._copy_name_var.get().strip()
+        if copy_name and len(filepaths) > 1:
+            message_box.tell(
+                self, "Choose one file",
+                f"The name '{copy_name}' is for one file, and {len(filepaths)} files were chosen.",
+                "Choose one file, or empty the Name field to copy the files under their own names.",
+                kind="warning",
+            )
+            return
 
         # Validate and copy files
         from flextool.process_inputs import (
@@ -443,14 +459,19 @@ class AddDialog(tk.Toplevel):
                     if migration_choice == "cancel":
                         continue
 
-            if not _listed_or_tell(self, fp.name):
+            # A typed name keeps the file's own extension; a typed copy of that extension is not doubled.
+            name = fp.name
+            if copy_name:
+                stem = copy_name[: -len(fp.suffix)] if copy_name.lower().endswith(fp.suffix.lower()) else copy_name
+                name = stem + fp.suffix
+            if not _listed_or_tell(self, name):
                 continue
-            dest = self._input_dir / fp.name
-            if dest.exists() and not _ask_replace(self, fp.name):
+            dest = self._input_dir / name
+            if dest.exists() and not _ask_replace(self, name):
                 continue
             try:
                 shutil.copy2(str(fp), str(dest))
-                copied_names.append(fp.name)
+                copied_names.append(name)
             except OSError as exc:
                 errors.append(f"{fp.name}: {exc}")
                 logger.error("Failed to copy %s: %s", fp, exc)
@@ -459,11 +480,11 @@ class AddDialog(tk.Toplevel):
             # Start the migration job immediately so the user does not have to
             # close the dialog first; progress streams to the Execution window.
             if migration_choice == "sqlite":
-                self.files_to_convert.append(fp.name)
-                self._run_migration_callback(self._convert_callback, fp.name)
+                self.files_to_convert.append(name)
+                self._run_migration_callback(self._convert_callback, name)
             elif migration_choice == "excel":
-                self.files_to_update_xlsx.append(fp.name)
-                self._run_migration_callback(self._update_xlsx_callback, fp.name)
+                self.files_to_update_xlsx.append(name)
+                self._run_migration_callback(self._update_xlsx_callback, name)
 
         if errors:
             message_box.tell(

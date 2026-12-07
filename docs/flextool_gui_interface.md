@@ -101,6 +101,15 @@ Editing a frozen database in the database editor is not prevented; a frozen data
 
 Excel input is described in [Excel interface](excel_interface.md); the Spine database editor is described in [Spine database](spine_database.md).
 
+### Copy an input file into the project
+
+**Add → Copy an existing FlexTool 3.x input file to the project** copies the files you choose into the project's
+`input_sources/` folder. To give the copy another name, type it in the **Name** field before you click **Choose and
+copy files...** and choose one file: the copy keeps the file's extension (`tutorial` or `tutorial.sqlite` both give
+`tutorial.sqlite`). With the field empty, every chosen file keeps its own name. A file already in the input sources
+with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
+update it as Excel; an older `.sqlite` is migrated when the list is refreshed (above).
+
 ### Add empty FlexTool input Excel
 
 When you choose **Add → empty Excel**, the **parameter-group picker** dialog opens. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently `timeline`, `model`, `solve_basics`, `basics`) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. Bulk-action buttons select all, select required only, or clear all. The highlight colour adapts to the active dark / light theme.
