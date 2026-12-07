@@ -1,90 +1,3 @@
-## Release 4.8.1 (unreleased) — bug fixes (no data-version change)
-
-### Behaviour changes — read before upgrading
-
-- **The representative periods built from the window score sustained net load over the whole period by default,
-  as the command line does.** The "Calibrate investments" dialog's force-include **Window** was 24 time steps, while
-  `--force-window` defaults to the whole period, so the same request could force a different base period in.  An
-  empty Window now means the whole period, and a new project starts empty; a project that saved a window keeps it.
-- **Spine Toolbox's "Read input spreadsheet" step (and `flextool-read-tabular-input`) converts a workbook as the
-  window does.** It wrote a FlexTool 3.x specification workbook straight into the input database: a database at the
-  current version lost what the 3.x names no longer hold (since 4.8.0 every storage parameter), and an older database
-  was refused.  It now reads a FlexTool workbook of any format and version, builds the database from the matching
-  template, migrates it to the current data version and then replaces the input database's data with it; after a
-  failed step the database is unchanged, and a frozen database is refused.  `flextool-execute-workflow
-  --tabular-file-path` does the same.
-- **A storage fixed by an upper solve is fixed at the end of every period of the lower solve.** With
-  `storage_nested_method` *fix_quantity* the lower solve's storage level equals the upper solve's level at the end of
-  every period it holds, and with *fix_usage* its use is capped in every period it holds, as the Storages reference
-  describes. Before, only the last period of the lower solve was fixed or capped: a single dispatch solve over several
-  years, or a roll whose horizon crosses the end of a year, could empty the storage in its earlier years beyond what
-  the upper solve planned. Results change for nested solves whose lower solve holds more than one period under
-  *fix_quantity* or *fix_usage*; *fix_price* still values only the end of the horizon.
-- **A unit whose `existing` is negative in some period gets that size as its unit size.** The unit size of an entity
-  without `virtual_unitsize` comes from `existing`; for a period map it is now the non-zero value of the largest
-  magnitude, sign kept. A unit with `existing` {p2020: -50, p2025: 0} (an "anti-energy" unit) got the 1000 fallback
-  and made the solve infeasible; it now gets -50, as a constant -50 does. Other maps are unchanged unless they mix
-  signs.
-- **Calibrating a scenario again replaces its earlier calibration.** The calibrator writes its margins into the
-  `<scenario>_adeq_calib` alternative. A second calibration of the same scenario now first removes the node values
-  the earlier one left there; before, it started its baseline solve with the earlier margins and kept them on every
-  node it did not adjust itself. Values of other classes in that alternative stay. A calibration that fails (a
-  solve it cannot trust, or a stop) puts the earlier calibration's margins back.
-- **Benders cuts are scaled before they reach the solver.** Each optimality cut of the Benders master is divided by
-  a power of two that brings its numbers (coefficients, cost and right-hand side) around 1. A model with large costs and `scale_the_objective` near 1
-  no longer ends master solves with residuals above the solver tolerance (or an unknown solver status). The cuts
-  are the same constraints, but the solver works on different numbers: Benders bounds, investments and iteration
-  counts can differ in the last digits from 4.8.0.
-- **Benders: CO2 terms that the decomposition would lose are errors.** A CO2 removal credit (a flow into a node of a
-  CO2-priced or CO2-capped group) was left out of the master's side of a CO2 cap with master-hosted nodes, so a
-  removal flow in the master was dropped from a regional cap and a regional one from a master cap. A removal flow
-  now counts towards the side of its cap like an emission (a cap split between the master and a region stays an
-  error). A CO2 emission or removal credit on a connection (or a unit cut like one) between regions, or between a
-  region and the master, was lost because each region holds only half of that flow; it now stops the run with an
-  error naming the connection or unit and the CO2 group (before, only a CO2-priced emission on a region–master
-  connection did). A connection with both nodes in the same CO2 group is still allowed: its emission and credit
-  cancel, and only the CO2 of its losses is left out, as before.
-- **A Benders solve that is the last solve writes its investment results without a final solve.** When the final
-  solve of a last Benders solve is off (`--benders-final-solve off`, warning W-0570) or fails (W-0572), the run
-  wrote no result tables. It now writes the investment and retirement decisions, the capacity tables and the
-  investment and fixed costs, as a Benders solve followed by other solves already did, next to the earlier solves'
-  results. Its periods have no dispatch: the dispatch tables have no rows for them and their operation and penalty
-  costs are empty (a Benders solve followed by other solves wrote zero dispatch rows for a period no later solve
-  realized; those rows are gone too). When it is the run's only solve, the dispatch tables and the tables per time
-  step are not written, the cost tables have only the investment and fixed cost categories, and `summary_solve`
-  gives the Benders upper bound as the objective with the investment and fixed cost lines only.
-
-### Fixes
-
-- **Re-plotting results from their parquet files keeps one-row tables as the run wrote them.** A re-plot (the
-  window's re-plot, `flextool-write-outputs`) squeezed every one-column table: a set with one member (for example
-  one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row
-  series became a single number.  Sets now come back as the sets the run held, also with more members (their
-  CSVs no longer carry a `scenario` column).  The CSV of a set (`nodeGroupIndicators.csv`, `nodeGroupDispatch.csv`
-  and the like) also lost its leading `index` column of row numbers, as the Excel sheets of the sets never had it.
-- **The window's dialogs open on every desktop.** The Project menu, Plot settings, parameter group, file, Update,
-  Add input sources, project export and import dialogs asked for the keyboard and mouse before the desktop had shown
-  them; on a desktop that shows windows a moment later this failed and the dialog did nothing.  Every dialog now
-  waits until it is shown, and closing a dialog opened over another gives the input back to the one underneath.
-- **An Excel round trip keeps every alternative.** The workbook wrote an alternative only where it had data or a
-  scenario used it, so an alternative with neither (for example `Base`) was lost on import.  A new `alternative`
-  sheet lists every alternative with its description; the import adds them in that order.  Workbooks of earlier
-  versions, without the sheet, import as before.
-- **An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.** The
-  window's runtime context file now records when its process started; a file whose process id now belongs to
-  another process is skipped and cleaned up at the next start.
-- **A unit profile on the input node of a unit with one input and one output no longer stops the solve.** Such a
-  `unit__node__profile` acts on the unit's one flow, as the Units reference says; the model put it on a flow that does
-  not exist and the solve stopped with "Error: 1".
-- **`--csv-dump` shows the profile values the model used.** `solve_data/pdtProfile.csv` showed 0 for a profile given
-  per period or per period and time step, although the model used its values.
-- **A `balance_within_period` node has a price.** Such a node balances its energy over the period, not in each time
-  step, so it had no price in the results, although the documentation promised one for every node with an energy
-  balance. Its price is now in the new table `node_prices_d_e` (CSV `node_prices__d`, an Excel sheet, the plot "Node
-  period prices") and in the results database as the `node` parameter `price_period`: per solve and period, the
-  cost of one more MWh of demand in the period, in the same price base as `price_t`. In a rolling solve each roll
-  reports its own price for the periods it realizes. Models without such nodes get no new table.
-
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
 Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated
@@ -267,6 +180,57 @@ contains.
   restart, with both levels in the debug log. *bind_forward_only*, *fix_price* and *fix_nothing* are unchanged.
   Results change for such chains; in a database upgraded to data version 86, note **W-0652** names the storages at
   each run.
+- **The representative periods built from the window score sustained net load over the whole period by default,
+  as the command line does.** The "Calibrate investments" dialog's force-include **Window** was 24 time steps, while
+  `--force-window` defaults to the whole period, so the same request could force a different base period in.  An
+  empty Window now means the whole period, and a new project starts empty; a project that saved a window keeps it.
+- **Spine Toolbox's "Read input spreadsheet" step (and `flextool-read-tabular-input`) converts a workbook as the
+  window does.** It wrote a FlexTool 3.x specification workbook straight into the input database: a database at the
+  current version lost what the 3.x names no longer hold (since 4.8.0 every storage parameter), and an older database
+  was refused.  It now reads a FlexTool workbook of any format and version, builds the database from the matching
+  template, migrates it to the current data version and then replaces the input database's data with it; after a
+  failed step the database is unchanged, and a frozen database is refused.  `flextool-execute-workflow
+  --tabular-file-path` does the same.
+- **A storage fixed by an upper solve is fixed at the end of every period of the lower solve.** With
+  `storage_nested_method` *fix_quantity* the lower solve's storage level equals the upper solve's level at the end of
+  every period it holds, and with *fix_usage* its use is capped in every period it holds, as the Storages reference
+  describes. Before, only the last period of the lower solve was fixed or capped: a single dispatch solve over several
+  years, or a roll whose horizon crosses the end of a year, could empty the storage in its earlier years beyond what
+  the upper solve planned. Results change for nested solves whose lower solve holds more than one period under
+  *fix_quantity* or *fix_usage*; *fix_price* still values only the end of the horizon.
+- **A unit whose `existing` is negative in some period gets that size as its unit size.** The unit size of an entity
+  without `virtual_unitsize` comes from `existing`; for a period map it is now the non-zero value of the largest
+  magnitude, sign kept. A unit with `existing` {p2020: -50, p2025: 0} (an "anti-energy" unit) got the 1000 fallback
+  and made the solve infeasible; it now gets -50, as a constant -50 does. Other maps are unchanged unless they mix
+  signs.
+- **Calibrating a scenario again replaces its earlier calibration.** The calibrator writes its margins into the
+  `<scenario>_adeq_calib` alternative. A second calibration of the same scenario now first removes the node values
+  the earlier one left there; before, it started its baseline solve with the earlier margins and kept them on every
+  node it did not adjust itself. Values of other classes in that alternative stay. A calibration that fails (a
+  solve it cannot trust, or a stop) puts the earlier calibration's margins back.
+- **Benders cuts are scaled before they reach the solver.** Each optimality cut of the Benders master is divided by
+  a power of two that brings its numbers (coefficients, cost and right-hand side) around 1. A model with large costs and `scale_the_objective` near 1
+  no longer ends master solves with residuals above the solver tolerance (or an unknown solver status). The cuts
+  are the same constraints, but the solver works on different numbers: Benders bounds, investments and iteration
+  counts can differ in the last digits from 4.7.
+- **Benders: CO2 terms that the decomposition would lose are errors.** A CO2 removal credit (a flow into a node of a
+  CO2-priced or CO2-capped group) was left out of the master's side of a CO2 cap with master-hosted nodes, so a
+  removal flow in the master was dropped from a regional cap and a regional one from a master cap. A removal flow
+  now counts towards the side of its cap like an emission (a cap split between the master and a region stays an
+  error). A CO2 emission or removal credit on a connection (or a unit cut like one) between regions, or between a
+  region and the master, was lost because each region holds only half of that flow; it now stops the run with an
+  error naming the connection or unit and the CO2 group (before, only a CO2-priced emission on a region–master
+  connection did). A connection with both nodes in the same CO2 group is still allowed: its emission and credit
+  cancel, and only the CO2 of its losses is left out, as before.
+- **A Benders solve that is the last solve writes its investment results without a final solve.** When the final
+  solve of a last Benders solve is off (`--benders-final-solve off`, warning W-0570) or fails (W-0572), the run
+  wrote no result tables. It now writes the investment and retirement decisions, the capacity tables and the
+  investment and fixed costs, as a Benders solve followed by other solves already did, next to the earlier solves'
+  results. Its periods have no dispatch: the dispatch tables have no rows for them and their operation and penalty
+  costs are empty (a Benders solve followed by other solves wrote zero dispatch rows for a period no later solve
+  realized; those rows are gone too). When it is the run's only solve, the dispatch tables and the tables per time
+  step are not written, the cost tables have only the investment and fixed cost categories, and `summary_solve`
+  gives the Benders upper bound as the objective with the investment and fixed cost lines only.
 
 ### New features
 
@@ -453,6 +417,34 @@ contains.
   with online variables availability derates its capacity, not the units online, and a unit online keeps its full
   capacity and `min_load`. A built-in storage's `availability_flow` derates its flow capacity in the same way (its
   connection and units have no online variables).
+- **Re-plotting results from their parquet files keeps one-row tables as the run wrote them.** A re-plot (the
+  window's re-plot, `flextool-write-outputs`) squeezed every one-column table: a set with one member (for example
+  one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row
+  series became a single number.  Sets now come back as the sets the run held, also with more members (their
+  CSVs no longer carry a `scenario` column).  The CSV of a set (`nodeGroupIndicators.csv`, `nodeGroupDispatch.csv`
+  and the like) also lost its leading `index` column of row numbers, as the Excel sheets of the sets never had it.
+- **The window's dialogs open on every desktop.** The Project menu, Plot settings, parameter group, file, Update,
+  Add input sources, project export and import dialogs asked for the keyboard and mouse before the desktop had shown
+  them; on a desktop that shows windows a moment later this failed and the dialog did nothing.  Every dialog now
+  waits until it is shown, and closing a dialog opened over another gives the input back to the one underneath.
+- **An Excel round trip keeps every alternative.** The workbook wrote an alternative only where it had data or a
+  scenario used it, so an alternative with neither (for example `Base`) was lost on import.  A new `alternative`
+  sheet lists every alternative with its description; the import adds them in that order.  Workbooks of earlier
+  versions, without the sheet, import as before.
+- **An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.** The
+  window's runtime context file now records when its process started; a file whose process id now belongs to
+  another process is skipped and cleaned up at the next start.
+- **A unit profile on the input node of a unit with one input and one output no longer stops the solve.** Such a
+  `unit__node__profile` acts on the unit's one flow, as the Units reference says; the model put it on a flow that does
+  not exist and the solve stopped with "Error: 1".
+- **`--csv-dump` shows the profile values the model used.** `solve_data/pdtProfile.csv` showed 0 for a profile given
+  per period or per period and time step, although the model used its values.
+- **A `balance_within_period` node has a price.** Such a node balances its energy over the period, not in each time
+  step, so it had no price in the results, although the documentation promised one for every node with an energy
+  balance. Its price is now in the new table `node_prices_d_e` (CSV `node_prices__d`, an Excel sheet, the plot "Node
+  period prices") and in the results database as the `node` parameter `price_period`: per solve and period, the
+  cost of one more MWh of demand in the period, in the same price base as `price_t`. In a rolling solve each roll
+  reports its own price for the periods it realizes. Models without such nodes get no new table.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 
