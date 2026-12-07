@@ -255,7 +255,7 @@ class AddDialog(tk.Toplevel):
     # ── Widget construction ─────────────────────────────────────────
 
     def _build_widgets(self) -> None:
-        from flextool.gui.ui_metrics import get_metrics
+        from flextool.gui.ui_metrics import blend_rgb, get_metrics, rgb_hex
         lh = get_metrics(self).lh
 
         # Section titles one point smaller than the body text.  The dialog is modal, so the UI font size cannot
@@ -269,13 +269,19 @@ class AddDialog(tk.Toplevel):
         style = ttk.Style()
         style.configure("AddDialog.TLabelframe.Label", font=self._title_font)
 
+        # The separator lines halfway between the theme's background and text colours: ttk.Separator and the
+        # LabelFrame borders are barely visible in the dark theme.
+        background = self.winfo_rgb(style.lookup("TFrame", "background") or self.cget("background"))
+        foreground = self.winfo_rgb(style.lookup("TLabel", "foreground") or "black")
+        line_colour = blend_rgb(background, rgb_hex(foreground), 0.5)
+
         sections = 0
 
         def section(title: str) -> ttk.LabelFrame:
             """A titled section, the same space around each and a separator line between two."""
             nonlocal sections
             if sections:
-                ttk.Separator(self, orient="horizontal").pack(fill="x", padx=10, pady=(lh // 2, 0))
+                tk.Frame(self, height=2, background=line_colour).pack(fill="x", padx=10, pady=(lh // 2, 0))
             sections += 1
             frame = ttk.LabelFrame(self, text=title, padding=8, style="AddDialog.TLabelframe")
             frame.pack(fill="x", padx=10, pady=(lh // 2, 0))

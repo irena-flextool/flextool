@@ -397,7 +397,7 @@ contains.
   "Copy an existing FlexTool 3.x input file to the project") have a New name field: a name typed there names the copy
   of the one file chosen (the file's extension is kept), so a project can start from `time_settings_only.sqlite`
   copied as `tutorial.sqlite`. Empty, every chosen file keeps its name, as before. The section titles are a point
-  smaller, with a line and the same space between the sections.
+  smaller, with a line (visible in the dark theme too) and the same space between the sections.
 - **The tutorial matches the FlexTool window and the Spine database editor of today** (#388): the set-up steps
   follow the Add dialog, entities are put in the step's alternative in the Add entities dialog, *west* is added to
   the seed's existing *Test-scenario*, the `coal_market` node is a *commodity* node, runs start when scenarios are
