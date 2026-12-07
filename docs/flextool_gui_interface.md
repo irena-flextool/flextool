@@ -243,14 +243,14 @@ The **Result viewer** is its own window. It reads scenarios directly from parque
 | --- | --- |
 | S | Focus the Scenarios list |
 | P | Focus the Plots list |
-| V | Switch to single-scenario view |
-| X | Switch to comparison view |
 | ↑ / ↓ | Navigate scenarios / plots |
 | ← / → | Previous / next variant in the current plot |
-| PgUp / PgDn | Previous / next variant (alias) |
+| PgUp / PgDn | Previous / next file of the plot ("File n/m") |
 | Ctrl-A | Select all comparison rows |
 | Alt-↑ / Alt-↓ | Reorder comparison rows |
 | Tab | Cycle focus between the three panes |
+
+The **Single**, **Comparison**, **Dispatch** and **Network** buttons next to the file arrows choose the view.
 
 In **Dispatch** mode a selector next to the time range chooses what the selected node or node group shows: **Dispatch** (the stacked flows), **Ramp envelope** (how much the flows could still change toward the next step, over the Start / Duration window, with the net-load and demand ramps as lines) or **Ramp frequency** (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See [Ramp envelope](results.md#ramp-envelope).
 
@@ -297,7 +297,8 @@ The shipped solver options are unpacked to `solver_config/` in the project, wher
 - `output_plots/<scenario>_<src#>/` — PNGs from scenario plots.
 - `output_excel/output_<scenario>_<src#>.xlsx` — Excel export of one scenario, named after its result folder (before FlexTool 4.4, `output_<scenario>.xlsx`, shared by all sources of the scenario).
 - `output_csv/<scenario>_<src#>/` — CSV export of one scenario.
-- `output_plot_comparisons/` — comparison plots and Excel workbook.
+- `output_plot_comparisons/` — comparison plots.
+- `compare_<N>_scens.xlsx` in the project folder — the comparison Excel workbook.
 - `output_parquet_comparison/` — parquet feeding the comparison plots and viewer.
 
 ## See also

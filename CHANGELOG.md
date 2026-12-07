@@ -395,7 +395,16 @@ contains.
 - **A file copied into a project can get a new name.** The Add dialog's "Copy an existing FlexTool 3.x input file"
   section has a Name field: a name typed there names the copy of the one file chosen (the file's extension is kept),
   so a project can start from `templates/time_settings_only.sqlite` copied as `tutorial.sqlite`. Empty, every chosen
-  file keeps its name, as before. The tutorial's set-up steps follow the dialog (#388).
+  file keeps its name, as before.
+- **The tutorial matches the FlexTool window and the Spine database editor of today** (#388): the set-up steps
+  follow the Add dialog, entities are put in the step's alternative in the Add entities dialog, *west* is added to
+  the seed's existing *Test-scenario*, the `coal_market` node is a *commodity* node, runs start when scenarios are
+  added, and the screenshots are new. The *init_2day-test* alternative of `templates/time_settings_only.sqlite` now
+  solves t0001–t0048 (it was t4001–t4048), so the `inflow` and `profile` maps the tutorial copies from
+  `templates/examples.sqlite` (t0001–t0072) cover the solved hours. A seed left by FlexTool 4.7 is rebuilt when
+  FlexTool sets up its runtime files; copies already in a project do not change. The Results viewer keys in the
+  FlexTool GUI page (V and X are main-window keys; PgUp / PgDn page through files) and the place of the comparison
+  workbook (`compare_<N>_scens.xlsx` in the project folder) are corrected.
 - Developers: a `release_only` test marker for fringe, expensive tests (the migration kill and restamp grids, old
   shipped 3.x files other than v3.22.0, hash-seed determinism probes beyond one cascade, 72-roll timeline twins).
   No CI job runs them; they run locally at each minor release (`pytest -m release_only -n 8`, see CONTRIBUTING.md

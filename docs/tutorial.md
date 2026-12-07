@@ -9,7 +9,7 @@ This tutorial walks you through building a small Coal + Wind power system from s
     The model data shown in the screenshots below is edited in the **Spine database editor**, which the FlexTool GUI launches when you double-click an input source. If you would rather edit in a spreadsheet, export an Excel template, edit it, and re-import. See [Excel as input/output](excel_interface.md). The modelling concepts in this tutorial are identical regardless of the editor.
 
 !!! note "Just want to see the finished version?"
-    The same Coal + Wind scenarios are pre-built in `templates/examples.sqlite`. Add that file as an input source in a fresh project and you can run every scenario in this tutorial without building anything by hand. Building it step-by-step is the recommended way to learn the concepts.
+    `templates/examples.sqlite` has scenarios built the same way: *coal* (*init*, *west*, *coal*), *wind* (*init*, *west*, *wind*), *network_coal_wind* (*init*, *west*, *coal*, *wind*, *network*) and *wind_battery_invest*. Their data are close to, but not the same as, the values used below. Add that file as an input source in a fresh project to run them without building anything by hand. Building the model step by step is the recommended way to learn the concepts.
 
 ## What you're building
 
@@ -29,9 +29,13 @@ The model grows one **alternative** at a time. Each alternative is a self-contai
 
     (`python -m flextool.gui` does the same.)
 
-2. **Create a new project.** From the **Project** menu choose *New project*, name it `tutorial`, and pick a location. The GUI creates `projects/tutorial/` with an empty `input_sources/` folder and a `settings.yaml`.
+2. **Create a new project.** Click **Projects…** at the top of the window. Under **Create an empty project**, type `tutorial` as the **Name** and click **Create**. The GUI creates `projects/tutorial/` in the folder you started FlexTool from, with an empty `input_sources/` folder and the folders for results.
 
-3. **Add the seed input source.** Click **Add** in the **Input sources** panel and pick `templates/time_settings_only.sqlite` from the FlexTool installation directory. The GUI copies the file into your project's `input_sources/` (migrating it to the current schema version if needed) and renames it to whatever you typed in the dialog — `tutorial.sqlite` is a good name. This seed database already contains the basic time settings (`init` and `init_2day-test` alternatives) that every FlexTool model needs. See [How to create basic time settings](how_to/index.md) if you want to know how those were built.
+3. **Copy the seed input source into the project.** Click **Add…** in the **Input sources** panel. In the dialog, under **Copy an existing FlexTool 3.x input file to the project**, type `tutorial` in the **Name** field, click **Choose and copy files...** and pick `templates/time_settings_only.sqlite` (the file chooser starts in the folder you started FlexTool from, which has the `templates` folder). The GUI copies the file into the project's `input_sources/` as `tutorial.sqlite` (with the Name field empty, the copy keeps the name `time_settings_only.sqlite`). Close the dialog.
+
+    ![Add input sources dialog](./img/tutorial/add_input_source.png)
+
+    This seed database already contains the basic time settings that every FlexTool model needs: the alternatives *init* (a full year) and *init_2day-test* (48 hours, t0001–t0048), *init_5week-invest* (five weeks for investment runs), an empty *base*, and a scenario *Test-scenario* that you will fill in Step 1. See [How to create basic temporal structures](how_to/basics.md#how-to-create-basic-temporal-structures-for-your-model) if you want to know how those were built.
 
 4. **Open the input source in the Spine database editor.** Double-click the `tutorial.sqlite` row in **Input sources** (or select it and press **Edit**). The Spine database editor opens in its own window — that is where the rest of the modelling steps happen. It comes with the recommended install (`flextool[toolbox]`); the lighter install without Spine Toolbox does not have it.
 
@@ -44,18 +48,20 @@ The first alternative holds nothing but a single demand node. Running it on its 
 
 ### Add the alternative
 
-In the **Alternative tree** widget of the Spine database editor, add a new alternative called *west*. Every entity and parameter added in this step will live under this alternative, so it can be combined into scenarios cleanly later on.
+In the **Alternative** dock of the Spine database editor, click *Type new alternative name here...* below the existing alternatives and type *west*. Every entity and parameter added in this step will live under this alternative, so it can be combined into scenarios cleanly later on. The top row of the dock is the database, named after its file (*tutorial*).
+
+Keep *west* selected: the Add entities dialog below then puts new entities in *west*, and the parameter table shows only the values of *west*.
 
 ![Add alternative](./img/toolbox/add_alternative.png)
 
 ### Add the entity
 
-Right-click the `node` class in the **Entity tree** and choose **Add entities**. Name the new node *west* and click **OK**.
+Right-click the `node` class in the **Entity tree** and choose **Add entities...** (or click the green **+** next to the class name). Type *west* as the **entity name**. The **alternative** column already says *west*, the alternative selected in the Alternative dock; if it says something else (for example *base*, when no alternative is selected), change it to *west*. Click **OK**.
 
-![Add object](./img/toolbox/add_object_dialog.png)
-![Add object dialog](./img/toolbox/add_object_dialog2.png)
+![Add entities in the entity tree menu](./img/toolbox/add_object_dialog.png)
+![Add entities dialog](./img/toolbox/add_object_dialog2.png)
 
-Open the **Entity Alternative** sheet and activate *west* in the *west* alternative. `Entity Alternative` decides whether an entity is part of a given alternative; parameter rows have their own `alternative_name` column and are independent.
+The alternative column makes the node active in *west*: the **Entity alternative** table now has the row *node*, *west*, *west*, *true*. An entity takes part in a scenario only when it is active in one of the scenario's alternatives; parameter values have their own alternative column and are independent. Entities of classes that are active by default (`commodity`, `profile` and the relationship classes such as `unit__outputNode`) need no Entity alternative row: for them the dialog leaves the alternative column empty, and you can leave it so.
 
 ![Entity alternative](./img/concept/entity_alternative.png)
 
@@ -63,7 +69,7 @@ Open the **Entity Alternative** sheet and activate *west* in the *west* alternat
 
 Set the following parameters on the *west* node, all under the *west* alternative:
 
-- `inflow` — a map of negative values, one per timestep, representing demand. Map-type parameters take a column of timestep names and a column of values. Typing 48 rows by hand is tedious, so the easiest way is to copy the column from `templates/examples.sqlite` (opened as a second input source) and paste it into your *west* node.
+- `inflow` — a map of negative values, one per timestep, representing demand. Map-type parameters take a column of timestep names and a column of values. Typing 48 rows by hand is tedious, so the easiest way is to copy the map of the *west* node (alternative *west*) from `templates/examples.sqlite` (opened as a second input source) and paste it into your *west* node. It covers t0001–t0072, which includes the 48 hours that *init_2day-test* solves.
 - `penalty_up` — e.g. `9000`. Cost of unmet upward demand. If nothing else can meet demand, the model "creates" energy at this price using an upward slack variable.
 - `penalty_down` — e.g. `8000`. Cost of unabsorbed downward energy.
 - `node_type` — *balance*. Forces the node to maintain an energy balance at every timestep. This is the default, so it can be left blank.
@@ -78,17 +84,16 @@ Commit with **Ctrl-Enter** and write an informative commit message. Until you co
 
 Back in the FlexTool GUI:
 
-1. The **Available scenarios** panel rescans `tutorial.sqlite` automatically when you commit, but if it does not, press the **Refresh** button on the **Input sources** panel.
-2. You need a scenario to execute. Switch to the Spine database editor's **Scenario tree** and create a scenario *Test-scenario* that includes the alternatives *init*, *init_2day-test*, and *west*, in that order. Commit.
+1. You need a scenario to execute. The seed already has *Test-scenario* with the alternatives *init*, *init_2day-test* and *base*. In the Spine database editor's **Scenario tree** dock, expand *Test-scenario*, click *Type scenario alternative name here...* below *base* and type *west* (or drag *west* from the Alternative dock onto *Test-scenario*). *base* is empty, so it can stay. Commit.
 
     ![Add scenario](./img/toolbox/add_scenario.png)
 
-3. In **Available scenarios**, check *Test-scenario* and click **Add checked scenarios to the execution list** (or press **F9**).
-4. Press **Execute** in the **Execution jobs** panel. The job appears in the queue and produces a parquet result tree under `output_parquet/Test-scenario/` when it finishes.
-5. Press **Results viewer** under **Output actions** to inspect dispatch and slack. With no generators present, you should see the upward slack variable taking the full demand at penalty cost.
+2. Press **Refresh** in the **Input sources** panel. The FlexTool GUI reads the scenarios of an input source when the project opens, when the source is added and when you press Refresh, so a scenario committed later appears only after a Refresh.
+3. In **Available scenarios**, check *Test-scenario* and click **Add checked scenarios to the execution list** (or press **F9**). While `tutorial.sqlite` is open in the database editor, FlexTool asks *Run with uncommitted changes?*: if you have committed, click **Run anyway**. The run starts by itself; **Execution jobs…** in the side menu shows its progress and log. When it finishes, *Test-scenario* appears in **Executed scenarios** and its results are in `output_parquet/Test-scenario_1/` (the scenario name and the input source number).
+4. Click **Results viewer…** in the side menu to inspect dispatch and slack. With no generators present, you should see the upward slack variable taking the full demand at penalty cost.
 
 !!! info "Alternative order matters"
-    Lower alternatives override higher ones if they touch the same parameter. *Test-scenario* uses *init_2day-test* below *init*, so the 2-day timeset wins over *init*'s full-year timeset — only 48 hours are solved.
+    Lower alternatives override higher ones if they touch the same parameter. *Test-scenario* uses *init_2day-test* below *init*, so the 2-day solve wins over *init*'s full-year solve — only 48 hours are solved.
 
 ## Step 2 — Add a coal unit
 
@@ -96,7 +101,7 @@ Add a coal power plant feeding the *west* node from a fuel commodity.
 
 ### Alternative and entities
 
-Add a new alternative *coal*. Then add the following entities (all under *coal* in **Entity Alternative**, except `commodity` which is active by default):
+Add a new alternative *coal* and keep it selected. Then add the following entities; the Add entities dialog puts the unit and the node in *coal*, and the `commodity` and the relationships are active by default:
 
 - `unit` *coal_plant*
 - `node` *coal_market*
@@ -112,6 +117,10 @@ On *coal_plant* (all under *coal*):
 - `efficiency` = `0.4` — 40 % thermal efficiency.
 - `existing` = `500` — 500 MW of existing capacity.
 
+On *coal_market*:
+
+- `node_type` = *commodity* — the node buys the fuel at the commodity's price. Left at the default *balance*, the node would need its own supply and the coal would come from its slack.
+
 On the *coal* commodity:
 
 - `price` = `20` — €/MWh of fuel.
@@ -122,10 +131,10 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-In the Spine database editor, create a new scenario *coal* with alternatives *init*, *init_2day-test*, *west*, *coal* (in that order), and commit. In the FlexTool GUI:
+In the Spine database editor's **Scenario tree**, click *Type new scenario name here...*, type *coal* and give it the alternatives *init*, *init_2day-test*, *west*, *coal* (in that order). Commit. In the FlexTool GUI:
 
-1. Check *coal* in **Available scenarios**, **Add checked** to the queue, and **Execute**.
-2. Open the **Result viewer** and switch to comparison view (press **X**) to compare *Test-scenario* and *coal* side by side. The coal scenario should show the coal plant doing most of the work and the upward slack falling sharply.
+1. Press **Refresh** in **Input sources**, check *coal* in **Available scenarios** and click **Add checked scenarios to the execution list**.
+2. Open the **Results viewer…**, choose **Comparison** and select *Test-scenario* and *coal* to compare them side by side. The coal scenario should show the coal plant doing most of the work and the upward slack falling sharply.
 
 ## Step 3 — Add a wind plant
 
@@ -133,14 +142,14 @@ Wind generation is modelled as a unit whose maximum output follows a time-varyin
 
 ### Alternative and entities
 
-Add alternative *wind*, then:
+Add alternative *wind* and keep it selected, then:
 
 - `unit` *wind_plant*
 - `profile` *wind_profile* — time-varying capacity factor (no commodity).
 - `unit__node__profile` *wind_plant, west, wind_profile* — binds the profile to this unit and node.
 - `unit__outputNode` *wind_plant, west*
 
-Add *wind_plant* to **Entity Alternative** under *wind*. `profile` is active by default and is only used when bound through `unit__node__profile` (or `node_profile`).
+The Add entities dialog puts *wind_plant* in *wind*. `profile` is active by default and is only used when bound through `unit__node__profile`.
 
 ### Parameters
 
@@ -152,7 +161,7 @@ On *wind_plant* (under *wind*):
 
 On *wind_profile*:
 
-- `profile` — a map of hourly capacity factors (0–1). Copy this from `templates/examples.sqlite` the same way you copied the `inflow` map.
+- `profile` — a map of hourly capacity factors (0–1). Copy the map of *wind_profile* (alternative *wind*) from `templates/examples.sqlite` the same way you copied the `inflow` map.
 
 On the *wind_plant, west, wind_profile* relationship:
 
@@ -164,7 +173,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI check *wind*, queue it, and execute. With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. In the Result viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
+Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. In the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
 
 ## Step 4 — Connect a three-node network
 
@@ -172,7 +181,7 @@ The final alternative widens the model from one demand node to three, joined by 
 
 ### Alternative and entities
 
-Add alternative *network*. Then add:
+Add alternative *network* and keep it selected. Then add:
 
 - `node` *east*
 - `node` *north*
@@ -183,7 +192,7 @@ Add alternative *network*. Then add:
 - `connection__node__node` *west_east, west, east*
 - `connection__node__node` *west_north, west, north*
 
-Activate all five new entities (two nodes + three connections) in **Entity Alternative** under *network*.
+The Add entities dialog puts the five new entities (two nodes + three connections) in *network*.
 
 ### Parameters
 
@@ -204,14 +213,14 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, queue, execute. In the Result viewer:
+Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. In the Results viewer:
 
-- Switch to comparison view and tick all four executed scenarios — *Test-scenario*, *coal*, *wind*, *network*.
+- Choose **Comparison** and select all four executed scenarios — *Test-scenario*, *coal*, *wind*, *network*.
 - Watch the dispatch shift: with a wider network and the *north* node providing the cheapest slack, you should see the model trade off transmission limits against slack penalty at *north*.
-- Use **PgUp / PgDn** to flick through plot variants (per-node, per-unit, totals).
+- Use **PgUp / PgDn** to page through the files of a plot (for example one file per node).
 
-!!! tip "Enable Auto-generate for repeated runs"
-    The **Auto-generate** checkboxes in the main GUI window (Scenario plots, Comparison plots, Comparison Excel, …) run the same outputs automatically after each execution. Tick them once and every subsequent **Execute** produces a fresh set of PNGs and workbooks without further input.
+!!! tip "Enable Auto-gen for repeated runs"
+    The **Auto-gen** checkboxes in the **File outputs** panel of the main window (Scenario pngs, Scenario Excels, Comparison pngs, Comparison Excel, …) make the same outputs automatically after each run. Tick them once and every later run produces a fresh set of PNGs and workbooks without further input.
 
 ## Step 5 — Let the model invest
 
@@ -240,7 +249,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind_invest* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*, *wind_invest*. Commit, queue, execute. In the results:
+Create a scenario *wind_invest* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*, *wind_invest*. Commit, refresh and add it to the execution list. In the results:
 
 - **Capacity.** The unit capacity table (`unit_capacity__d`) shows the *existing* capacity of *wind_plant*, the capacity *invested* and the *total*. The model builds wind until one more MW would save less in fuel and penalties than its annuity.
 - **Costs.** The annualized costs (`annualized_costs__d`) now have an *investment* category: in this one-year period, the annuity of the new capacity for its one year in the model, in M CUR.
@@ -253,25 +262,25 @@ See [Reading results](reading_results.md) for the order in which to check the re
 
 ## Inspecting and comparing results
 
-The **Result viewer** reads parquet directly, so it is always live: changing scenarios or plots does not re-run anything.
+The **Results viewer** reads parquet directly, so it is always live: changing scenarios or plots does not re-run anything. The **Single**, **Comparison**, **Dispatch** and **Network** buttons choose the view.
 
-- **Single-scenario view** (press **V**) — one scenario at a time. Use **↑ / ↓** to navigate plots; **← / →** cycles through variants of the current plot.
-- **Comparison view** (press **X**) — Ctrl-A to select all rows, Alt-↑ / Alt-↓ to reorder. Useful for stacking *Test-scenario*, *coal*, *wind*, *network* and reading the convergence story top to bottom.
+- **Single** — one scenario at a time. Use **↑ / ↓** to move in the plot list; **PgUp / PgDn** page through the files of the current plot. **S** and **P** move the focus to the Scenarios and Plots lists.
+- **Comparison** — several scenarios side by side: Ctrl-A selects all rows, Alt-↑ / Alt-↓ reorder them. Useful for stacking *Test-scenario*, *coal*, *wind*, *network* and reading the story top to bottom.
 
-For static output:
+For files, use the **File outputs** panel of the main window: select executed scenarios and click the **Gen.** button of a row.
 
-- **Output actions → Re-plot scenarios** writes PNGs into `output_plots/<scenario>/`.
-- **Output actions → Scenarios to Excel** dumps the parquet to `output_excel/output_<scenario>_<source number>.xlsx`.
-- **Output actions → Comparison to Excel** writes a cross-scenario workbook into `output_plot_comparisons/`.
-- The same generators run automatically after each execution if their **Auto-generate** checkboxes are ticked.
+- **Scenario pngs** writes PNGs into `output_plots/<scenario>_<source number>/`.
+- **Scenario Excels** writes the results to `output_excel/output_<scenario>_<source number>.xlsx`.
+- **Comparison pngs** writes comparison plots into `output_plot_comparisons/`, and **Comparison Excel** writes a cross-scenario workbook `compare_<N>_scens.xlsx` in the project folder.
+- The same outputs are made automatically after each run if their **Auto-gen** checkboxes are ticked.
 
-If you want PNGs trimmed to a specific window of the timeline, open **Png settings** in the top-right of the central column and set **Start timestep** and **Duration**. The Result viewer ignores these settings — they only constrain pre-rendered PNGs.
+If you want PNGs trimmed to a specific window of the timeline, click **Png settings…** in the side menu and set **Start timestep** and **Duration**. The Results viewer ignores these settings — they only constrain pre-rendered PNGs.
 
 ## Cleaning up between runs
 
 After many iterations the database accumulates committed alternatives and scenarios you no longer need. Two cleanup paths:
 
-- **Inside the Spine database editor**: *Session → Purge…*. Tick *Select scenario items* (and *Select entity and value items* if you want a full reset), purge, then *Session → Vacuum* to actually shrink the file.
+- **Inside the Spine database editor**: **Purge** on the toolbar removes items by type. *Select scenario items* also ticks the alternatives, which would remove *init* and *init_2day-test* too, so untick what you want to keep. After purging, *Edit → Vacuum* shrinks the file.
 - **From the FlexTool GUI**: select an executed scenario and click **Delete selected results irrevocably** to drop its parquet plus any derived plots / Excel / CSV from disk. Input data is untouched.
 
 ## More functionality

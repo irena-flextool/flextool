@@ -10,7 +10,7 @@
     ],
     [
       "init_2day-test",
-      "Time settings for running a 2-day model (t4001-t4048)"
+      "Time settings for running a 2-day model (t0001-t0048)"
     ],
     [
       "init_5week-invest",
@@ -7872,7 +7872,7 @@
       "2day",
       "timeset_duration",
       [
-        "{\"index_type\": \"str\", \"data\": [[\"t4001\", 48.0]]}",
+        "{\"index_type\": \"str\", \"data\": [[\"t0001\", 48.0]]}",
         "map"
       ],
       "init_2day-test"
