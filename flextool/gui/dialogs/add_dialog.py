@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import ttk
 
@@ -254,43 +255,57 @@ class AddDialog(tk.Toplevel):
     # ── Widget construction ─────────────────────────────────────────
 
     def _build_widgets(self) -> None:
-        pad = dict(padx=10, pady=5)
         from flextool.gui.ui_metrics import get_metrics
         lh = get_metrics(self).lh
-        section_pad = dict(padx=10, pady=(lh, 5))
 
-        # Use the named-font string so a live UI font size change reaches
-        # these LabelFrame titles.
+        # Section titles two points smaller than the body text.  The dialog is modal, so the UI font size cannot
+        # change while it is open and a font made here stays right.
+        body = tkfont.nametofont("TkDefaultFont", root=self)
+        size = body.actual("size")
+        self._title_font = tkfont.Font(
+            root=self, family=body.actual("family"),
+            size=max(size - 2, 6) if size > 0 else min(size + 2, -6),
+        )
         style = ttk.Style()
-        style.configure("AddDialog.TLabelframe.Label", font="TkDefaultFont")
+        style.configure("AddDialog.TLabelframe.Label", font=self._title_font)
+
+        sections = 0
+
+        def section(title: str) -> ttk.LabelFrame:
+            """A titled section, the same space around each and a separator line between two."""
+            nonlocal sections
+            if sections:
+                ttk.Separator(self, orient="horizontal").pack(fill="x", padx=10, pady=(lh // 2, 0))
+            sections += 1
+            frame = ttk.LabelFrame(self, text=title, padding=8, style="AddDialog.TLabelframe")
+            frame.pack(fill="x", padx=10, pady=(lh // 2, 0))
+            return frame
+
+        def copy_section(title: str, button: str, command) -> tk.StringVar:
+            """A copy section: a Name field for the copy of one file and the button that chooses the files."""
+            frame = section(title)
+            row = ttk.Frame(frame)
+            row.pack(fill="x", pady=(0, 5))
+            ttk.Label(row, text="Name:").pack(side="left")
+            name_var = tk.StringVar(value="")
+            ttk.Entry(row, textvariable=name_var, width=25).pack(side="left", padx=(5, 5))
+            ttk.Label(row, text="(for one file; empty keeps the file's name)").pack(side="left")
+            ttk.Button(frame, text=button, command=command).pack(fill="x")
+            return name_var
+
+        # ── Copy from FlexTool's templates ──────────────────────────
+        self._template_name_var = copy_section(
+            "Copy a FlexTool template to the project", "Choose and copy templates...", self._on_copy_template,
+        )
 
         # ── Copy to project section ─────────────────────────────────
-        copy_frame = ttk.LabelFrame(
-            self, text="Copy an existing FlexTool 3.x input file to the project", padding=8, style="AddDialog.TLabelframe",
+        self._copy_name_var = copy_section(
+            "Copy an existing FlexTool 3.x input file to the project", "Choose and copy files...",
+            self._on_choose_and_copy,
         )
-        copy_frame.pack(fill="x", **pad)
-
-        copy_row = ttk.Frame(copy_frame)
-        copy_row.pack(fill="x", pady=(0, 5))
-        ttk.Label(copy_row, text="Name:").pack(side="left")
-        self._copy_name_var = tk.StringVar(value="")
-        ttk.Entry(copy_row, textvariable=self._copy_name_var, width=25).pack(side="left", padx=(5, 5))
-        ttk.Label(copy_row, text="(for one file; empty keeps the file's name)").pack(side="left")
-
-        choose_copy_btn = ttk.Button(
-            copy_frame,
-            text="Choose and copy files...",
-            command=self._on_choose_and_copy,
-        )
-        choose_copy_btn.pack(fill="x")
 
         # ── Add external reference section ──────────────────────────
-        ext_frame = ttk.LabelFrame(
-            self,
-            text="Add outside input file to the project (reference only, not copied)",
-            padding=8, style="AddDialog.TLabelframe",
-        )
-        ext_frame.pack(fill="x", **pad)
+        ext_frame = section("Add outside input file to the project (reference only, not copied)")
 
         choose_ext_btn = ttk.Button(
             ext_frame,
@@ -300,11 +315,7 @@ class AddDialog(tk.Toplevel):
         choose_ext_btn.pack(fill="x")
 
         # ── Add empty FlexTool input Excel section ──────────────────
-        xlsx_frame = ttk.LabelFrame(
-            self, text="Add empty FlexTool input Excel", padding=8,
-            style="AddDialog.TLabelframe",
-        )
-        xlsx_frame.pack(fill="x", **section_pad)
+        xlsx_frame = section("Add empty FlexTool input Excel")
 
         xlsx_row = ttk.Frame(xlsx_frame)
         xlsx_row.pack(fill="x")
@@ -323,11 +334,7 @@ class AddDialog(tk.Toplevel):
         xlsx_add_btn.pack(side="right")
 
         # ── Add empty FlexTool input database section ───────────────
-        sqlite_frame = ttk.LabelFrame(
-            self, text="Add empty FlexTool input database", padding=8,
-            style="AddDialog.TLabelframe",
-        )
-        sqlite_frame.pack(fill="x", **section_pad)
+        sqlite_frame = section("Add empty FlexTool input database")
 
         sqlite_row = ttk.Frame(sqlite_frame)
         sqlite_row.pack(fill="x")
@@ -346,11 +353,7 @@ class AddDialog(tk.Toplevel):
         sqlite_add_btn.pack(side="right")
 
         # ── Convert from old FlexTool section ─────────────────────────
-        old_frame = ttk.LabelFrame(
-            self, text="Convert from FlexTool 2.0 input file", padding=8,
-            style="AddDialog.TLabelframe",
-        )
-        old_frame.pack(fill="x", **section_pad)
+        old_frame = section("Convert from FlexTool 2.0 input file")
 
         convert_row = ttk.Frame(old_frame)
         convert_row.pack(fill="x")
@@ -372,11 +375,24 @@ class AddDialog(tk.Toplevel):
 
     # ── Event handlers ──────────────────────────────────────────────
 
+    def _on_copy_template(self) -> None:
+        """Copy files from FlexTool's ``templates`` folder (in the folder FlexTool was started from)."""
+        templates = self._flextool_root / "templates"
+        if not templates.is_dir():
+            _tell_template_missing(self, templates)
+            return
+        self._choose_and_copy(templates, self._template_name_var)
+
     def _on_choose_and_copy(self) -> None:
-        """Open a file chooser and immediately copy selected files."""
+        """Copy files chosen anywhere, starting from the folder FlexTool was started from."""
         initial_dir = self._flextool_root
         if not initial_dir.is_dir():
             initial_dir = Path.home()
+        self._choose_and_copy(initial_dir, self._copy_name_var)
+
+    def _choose_and_copy(self, initial_dir: Path, name_var: tk.StringVar) -> None:
+        """Open a file chooser at *initial_dir* and copy the chosen files at once; a name in *name_var* names the
+        copy of one chosen file."""
 
         # Determine dialog size from the main window
         try:
@@ -404,7 +420,7 @@ class AddDialog(tk.Toplevel):
         filepaths = picker.result
         if not filepaths:
             return
-        copy_name = self._copy_name_var.get().strip()
+        copy_name = name_var.get().strip()
         if copy_name and len(filepaths) > 1:
             message_box.tell(
                 self, "Choose one file",

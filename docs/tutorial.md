@@ -31,7 +31,7 @@ The model grows one **alternative** at a time. Each alternative is a self-contai
 
 2. **Create a new project.** Click **Projects…** at the top of the window. Under **Create an empty project**, type `tutorial` as the **Name** and click **Create**. The GUI creates `projects/tutorial/` in the folder you started FlexTool from, with an empty `input_sources/` folder and the folders for results.
 
-3. **Copy the seed input source into the project.** Click **Add…** in the **Input sources** panel. In the dialog, under **Copy an existing FlexTool 3.x input file to the project**, type `tutorial` in the **Name** field, click **Choose and copy files...** and pick `templates/time_settings_only.sqlite` (the file chooser starts in the folder you started FlexTool from, which has the `templates` folder). The GUI copies the file into the project's `input_sources/` as `tutorial.sqlite` (with the Name field empty, the copy keeps the name `time_settings_only.sqlite`). Close the dialog.
+3. **Copy the seed input source into the project.** Click **Add…** in the **Input sources** panel. In the dialog, under **Copy a FlexTool template to the project**, type `tutorial` in the **Name** field and click **Choose and copy templates...**. The file chooser opens in FlexTool's template folder: pick `time_settings_only.sqlite`. The GUI copies it into the project's `input_sources/` as `tutorial.sqlite` (with the Name field empty, the copy keeps the name `time_settings_only.sqlite`). Close the dialog.
 
     ![Add input sources dialog](./img/tutorial/add_input_source.png)
 

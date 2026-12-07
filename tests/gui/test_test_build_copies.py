@@ -334,8 +334,8 @@ def _add_files(tmp_path: Path, monkeypatch, names: list[str], copy_name: str = "
     input_dir = tmp_path / "P" / "input_sources"
     input_dir.mkdir(parents=True)
     host = SimpleNamespace(_flextool_root=tmp_path, _input_dir=input_dir, result=False, files_to_convert=[],
-                           files_to_update_xlsx=[], _copy_name_var=SimpleNamespace(get=lambda: copy_name))
-    add_dialog.AddDialog._on_choose_and_copy(host)
+                           files_to_update_xlsx=[])
+    add_dialog.AddDialog._choose_and_copy(host, tmp_path, SimpleNamespace(get=lambda: copy_name))
     return input_dir, told
 
 
@@ -377,6 +377,39 @@ def test_add_dialog_empty_name_keeps_the_file_names(tmp_path, monkeypatch, norma
     input_dir, told = _add_files(tmp_path, monkeypatch, ["a.sqlite", "b.sqlite"])
     assert sorted(p.name for p in input_dir.iterdir()) == ["a.sqlite", "b.sqlite"]
     assert [title for title, _text in told] == ["Files added"]
+
+
+def test_add_dialog_template_copy_starts_in_templates(tmp_path, monkeypatch):
+    """"Choose and copy templates..." opens the chooser in ``templates`` of the folder FlexTool was started from,
+    with the template section's own Name field."""
+    from types import SimpleNamespace
+
+    from flextool.gui.dialogs import add_dialog
+
+    (tmp_path / "templates").mkdir()
+    calls = []
+    name_var = SimpleNamespace(get=lambda: "tutorial")
+    host = SimpleNamespace(_flextool_root=tmp_path, _template_name_var=name_var,
+                           _choose_and_copy=lambda folder, var: calls.append((folder, var)))
+    add_dialog.AddDialog._on_copy_template(host)
+    assert calls == [(tmp_path / "templates", name_var)]
+
+
+def test_add_dialog_template_copy_without_templates_folder(tmp_path, monkeypatch):
+    """No ``templates`` folder: nothing is chosen and the message names the missing folder."""
+    from types import SimpleNamespace
+
+    from flextool.gui.dialogs import add_dialog
+
+    told: list[tuple] = []
+    monkeypatch.setattr(add_dialog.message_box, "tell", lambda _parent, title, *text, **_k: told.append((title, text)))
+    calls = []
+    host = SimpleNamespace(_flextool_root=tmp_path, _template_name_var=None,
+                           _choose_and_copy=lambda *a: calls.append(a))
+    add_dialog.AddDialog._on_copy_template(host)
+    assert calls == []
+    assert [title for title, _text in told] == ["FlexTool's template file is missing"]
+    assert str(tmp_path / "templates") in told[0][1][0]
 
 
 @pytest.mark.parametrize("build", ["normal_build", "active"])
