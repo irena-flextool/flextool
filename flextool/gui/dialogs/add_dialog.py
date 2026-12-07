@@ -258,12 +258,12 @@ class AddDialog(tk.Toplevel):
         from flextool.gui.ui_metrics import blend_rgb, get_metrics, rgb_hex
         lh = get_metrics(self).lh
 
-        # Section titles one point smaller than the body text.  The dialog is modal, so the UI font size cannot
+        # Section titles in bold, one point smaller than the body text.  The dialog is modal, so the UI font size cannot
         # change while it is open and a font made here stays right.
         body = tkfont.nametofont("TkDefaultFont", root=self)
         size = body.actual("size")
         self._title_font = tkfont.Font(
-            root=self, family=body.actual("family"),
+            root=self, family=body.actual("family"), weight="bold",
             size=max(size - 1, 6) if size > 0 else min(size + 1, -6),
         )
         style = ttk.Style()
