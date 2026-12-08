@@ -3311,7 +3311,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Includes the stochastic branches to be used for the nodes/units/connections in this group",
+      "[yes/no] Includes the stochastic branches to be used for the nodes/units/connections in this group (a node of a commodity in the group also makes the commodity's stochastic-time price per forecast)",
       "model"
     ],
     [
