@@ -8,9 +8,9 @@ live, :func:`write_priced_limits_report` reads the deviation variables of every 
     entity     the limit's entity (the constraint)
     side       above / below
     tier       the fee tier (params/_fees.ONE_TIER for a constant, period or time fee)
-    level      step (a row per time step) / period (a row per period, its deviation per year)
+    level      step (a row per time step) / period (a row per period)
     period, time   the row's period and time step (time empty on a period row)
-    deviation  in the limit's unit (per year on a period row)
+    deviation  in the limit's unit (per year on an annualised period_total row)
     fee        CUR per unit of deviation (per hour on a step row, per year on a period row)
     cost       CUR: deviation · fee · step_duration · timestep_weight on a step row (the cost of the step, as the
                other per-step costs), deviation · fee on a period row (a year's cost)

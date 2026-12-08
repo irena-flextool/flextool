@@ -14,8 +14,8 @@ over the periods of the solve (``dt``; a stochastic branch period takes its anch
 period-keyed input).  The tier column is ``tier`` (Utf8, the user's own labels), not the commodity ladders' axis
 ``i``.  Checks (:class:`FlexToolConfigError`): a negative or NaN fee, a tier quantity ≤ 0 or NaN, a tier without a
 price, fees that decrease from one tier to the next, a time series where the family allows none, a time series that
-leaves out a time step of the solve.  A tier with fee ``inf`` ends the ladder: deviation beyond the earlier tiers is
-hard (an ``inf`` constant: no tier at all, the side stays hard).
+leaves out a time step of the solve or has ``inf`` in a step.  A tier with fee ``inf`` ends the ladder: deviation
+beyond the earlier tiers is not allowed (an ``inf`` constant or period value: no tier at all, no fee there).
 """
 from __future__ import annotations
 
@@ -179,6 +179,13 @@ def _checked(long: pl.DataFrame, entity_axis: str, what: str) -> pl.DataFrame:
         raise FlexToolConfigError(
             f"{what}: a ladder's prices must not decrease from one tier to the next ({', '.join(cases)}). Order the "
             "tiers from the cheapest to the dearest.")
+    if "t" in long.columns:
+        timed_inf = long.filter(pl.col("t").is_not_null() & pl.col("fee").is_infinite())
+        if timed_inf.height > 0:
+            names = sorted(timed_inf.get_column(entity_axis).unique().to_list())
+            raise FlexToolConfigError(
+                f"{what}: a time series of fees has inf in some time steps ({', '.join(names)}). Give a fee for "
+                "every time step, or leave the fee out (a constant or period inf: no fee).")
     ended = (long.filter(pl.col("fee").is_infinite()).group_by(entity_axis, "d")
                  .agg(pl.col("rank").min().alias("__end")))
     if ended.height > 0:

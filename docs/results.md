@@ -629,9 +629,9 @@ constraints reference, "Compliance fees"). Only a run with a fee has these table
 - `constraint_fee_dt_cstp` — each realized time step × (constraint, side, tier, quantity): `deviation`, in the
   constraint's own unit, of the rows per time step, and `cost` [CUR] = deviation · fee · step duration · timestep
   weight.
-- `constraint_fee_d_cstp` — each period × (constraint, side, tier, quantity), per year: `deviation` (a row per time
-  step: Σ deviation · step duration · weight / period share; a period row, `period_total` or capacity terms only, its
-  own deviation) and `cost` [CUR/a].
+- `constraint_fee_d_cstp` — each period × (constraint, side, tier, quantity): `deviation` (a row per time step: per
+  year, Σ deviation · step duration · weight / period share; a period row its own deviation: per year for a
+  `period_total` row, in the constraint's unit for a row of capacity terms only) and `cost` [CUR/a].
 - The cost tables: *user constraint fee* (rows per time step, in `costs__dt` and annualised / discounted like the
   operating costs) and *user constraint period fee* (period rows, a year's fee discounted like operations).
 

@@ -316,6 +316,8 @@ def _eq_user_constraints(b: _Build) -> None:
     pt_cns = (sorted(period_total.get_column("cn").cast(pl.Utf8).unique().to_list())
               if period_total is not None and period_total.height > 0 else [])
     pending: list[tuple[str, str, pl.DataFrame, list, "pl.DataFrame | None"]] = []
+    fees = _user_constraint_fees(b)
+    fee_live = _fee_live_keys(fees)
     for over, sense, name in (
         (d.cdt_eq, "==", "process_constraint_equal"),
         (d.cdt_le, "<=", "process_constraint_less_than"),
@@ -334,7 +336,7 @@ def _eq_user_constraints(b: _Build) -> None:
             if rows.height == 0:
                 continue
             has_var = (pl.repeat(True, rows.height, eager=True) if "*" in live
-                       else _cn_d_key(rows).is_in(sorted(live)))
+                       else _cn_d_key(rows).is_in(sorted(live | fee_live)))
             empty_rows.append((rows.filter(~has_var).select("cn", "d"), sense))
             rows = rows.filter(has_var)
             if rows.height == 0:
@@ -342,14 +344,15 @@ def _eq_user_constraints(b: _Build) -> None:
             pending.append((family, sense, rows, terms,
                             None if uc_members is None or "t" not in rows.columns
                             else _coarse_flows.row_partition(b, uc_members, rows)))
-    fees = _user_constraint_fees(b)
     slacks = {}
     if fees:
         step = [(s, r, p) for _f, s, r, _t, p in pending if "t" in r.columns]
         period = [(s, r, None) for _f, s, r, _t, _p in pending if "t" not in r.columns]
         slacks = {**_declare_fee_slacks(b, fees, step, ""), **_declare_fee_slacks(b, fees, period, "_period")}
     for family, sense, rows, terms, partition in pending:
-        lhs: dict = {"contribution": _sum_terms(terms)}
+        contribution = _sum_terms(terms)
+        # None: the rows of this solve have only constants and a fee's deviation variable (_fee_live_keys).
+        lhs: dict = {} if contribution is None else {"contribution": contribution}
         for i, const in enumerate(const_terms):
             lhs[f"prebuilt_const_{i}"] = const
         level = "" if "t" in rows.columns else "_period"
@@ -539,22 +542,25 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
             live = {f"{cn}\x1f{row}" for cn, cell in (k.split("\x1f") for k in live) for row in rows_of.get(cell, ())}
     empty_rows: list[tuple[pl.DataFrame, str]] = []
     pending: list[tuple[str, str, pl.DataFrame]] = []
+    fees = _user_constraint_fees(b)
+    fee_live = _fee_live_keys(fees)
     for rows, sense, name in rows_by_sense:
         if path is not None:
             rows = path_rows(rows, path)
         if whole is not None:
             rows = rows.filter(pl.col("d").cast(pl.Utf8).is_in(whole))
         has_var = (pl.repeat(True, rows.height, eager=True) if "*" in live
-                   else _cn_d_key(rows).is_in(sorted(live)))
+                   else _cn_d_key(rows).is_in(sorted(live | fee_live)))
         empty_rows.append((rows.filter(~has_var), sense))
         rows = rows.filter(has_var)
         if rows.height == 0:
             continue
         pending.append((name, sense, rows))
-    fees = _user_constraint_fees(b)
     slacks = (_declare_fee_slacks(b, fees, [(s, r, None) for _n, s, r in pending], "_period_total")
               if fees else {})
-    lhs: dict = {"contribution": _sum_terms(terms)}
+    contribution = _sum_terms(terms)
+    # None: the rows of this solve have only constants and a fee's deviation variable (_fee_live_keys).
+    lhs: dict = {} if contribution is None else {"contribution": contribution}
     for i, const in enumerate(consts):
         lhs[f"prebuilt_const_{i}"] = const
     lhs.update(_fee_slack_terms(slacks, "_period_total"))
@@ -584,6 +590,16 @@ def _user_constraint_fees(b: _Build) -> dict:
         if fee is not None and quantity is not None:
             out[side] = (fee, quantity, _priced_limits.fee_keys(quantity, ("cn", "d")))
     return out
+
+
+def _fee_live_keys(fees: dict) -> set[str]:
+    """The :func:`_cn_d_key` keys of the (cn, d) with a fee on either side: such a row has a deviation variable,
+    so it is built even when its other terms are all constants in this solve (the fee prices what the constants
+    miss)."""
+    keys: set[str] = set()
+    for _fee, _quantity, frame in fees.values():
+        keys.update(_cn_d_key(frame).to_list())
+    return keys
 
 
 def _declare_fee_slacks(b: _Build, fees: dict, entries: list, level: str) -> dict:
@@ -632,12 +648,13 @@ def _fee_row_split(family: str, sense: str, rows: pl.DataFrame, fees: dict) -> l
     return [entry for entry in out if entry[2].height > 0]
 
 
-def _period_fee(fee: Param) -> Param:
-    """``fee`` as (cn, d, tier) for the per-period rows: a fee given as a time series must be the same in every
-    step of the period there (else :class:`FlexToolConfigError`: a row per period has no time steps to price)."""
+def _period_fee(fee: Param, cns: pl.Series) -> Param:
+    """``fee`` as (cn, d, tier) for the per-period rows of the constraints ``cns``: a fee given as a time series must
+    be the same in every step of the period there (else :class:`FlexToolConfigError`: a row per period has no time
+    steps to price).  The fees of the other constraints (rows per time step) are not looked at."""
     if "t" not in fee.dims:
         return fee
-    frame = _collected(fee.frame)
+    frame = _collected(fee.frame).filter(pl.col("cn").cast(pl.Utf8).is_in(cns.cast(pl.Utf8).unique().to_list()))
     per = frame.group_by("cn", "d", "tier").agg(pl.col("value").n_unique().alias("n"), pl.col("value").first())
     varying = per.filter(pl.col("n") > 1)
     if varying.height > 0:
@@ -669,8 +686,9 @@ def _obj_user_constraint_fees(b: _Build) -> "Expr | None":
     for (side, level), var in b.user_cstr_fee_slacks.items():
         fee = fees[side][0]
         if level:
-            periods = _collected(var.frame).select("d")
-            pieces.append(_priced_limits.fee_cost(var, _period_fee(fee), _priced_limits.period_weight(b, periods)))
+            cells = _collected(var.frame)
+            pieces.append(_priced_limits.fee_cost(var, _period_fee(fee, cells.get_column("cn")),
+                                                  _priced_limits.period_weight(b, cells.select("d"))))
         else:
             pieces.append(_priced_limits.fee_cost(var, fee, b.op_factor))
     return _sum_terms(pieces)

@@ -6,8 +6,8 @@ tables add:
 
 * ``constraint_fee_dt_cstp`` (period, time) × (constraint, side, tier, quantity): ``deviation`` (the constraint's
   unit) and ``cost`` (CUR in the step: deviation · fee · step_duration · timestep_weight) of the rows per time step;
-* ``constraint_fee_d_cstp`` period × (constraint, side, tier, quantity): ``deviation`` (per year: a row per time
-  step Σ_t deviation · step_duration · timestep_weight / period share, a period row its own deviation) and ``cost``
+* ``constraint_fee_d_cstp`` period × (constraint, side, tier, quantity): ``deviation`` (a row per time step: per
+  year, Σ_t deviation · step_duration · timestep_weight / period share; a period row its own deviation) and ``cost``
   (CUR per year, likewise).
 
 Cost lines (:func:`fee_cost_lines`): ``user constraint fee`` per step (``costs_dt_p``, then annualised and

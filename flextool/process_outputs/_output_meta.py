@@ -516,8 +516,9 @@ FEE_DEVIATION = Transform(
 )
 FEE_DEVIATION_ANNUAL = Transform(
     "unit of the constraint/a", Semantics.ANNUALIZED,
-    "Deviation of the user constraint over the period, per year: a row per time step Σ deviation · step_duration "
-    "· weight / period share; a period row its own deviation.",
+    "Deviation of the user constraint over the period: a row per time step Σ deviation · step_duration · weight / "
+    "period share (per year); a period row its own deviation (per year for period_total, else the constraint's "
+    "unit).",
     algebra="Σₜ vq · Δt · w / period_share;  period row: vq",
 )
 FEE_COST_ANNUAL = Transform(

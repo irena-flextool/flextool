@@ -269,6 +269,8 @@ def test_stochastic_map_and_ladder_equal_the_constant(tmp_path_factory, shape) -
     (scalar(-1.0), "must be 0 or more"),
     (ladder([("a", 30.0, 10.0), ("b", 20.0, None)]), "must not decrease"),
     (ladder([("a", 30.0, -5.0)]), "quantity must be above 0"),
+    (b64({"index_type": "str", "index_name": "time", "data": [[t, float("inf") if t == "t0002" else 20.0]
+                                                             for t in T48]}, "map"), "inf in some time steps"),
 ])
 def test_bad_fee_is_an_error(tmp_path_factory, value, words) -> None:
     with pytest.raises(FlexToolConfigError, match=words):
@@ -324,3 +326,43 @@ def test_period_fee_results(tmp_path_factory) -> None:
     annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
     (line,) = [c for c in annual.columns if "'user constraint period fee'" in c]
     assert annual[line].to_list() == pytest.approx([20.0 * 150.0 * 8760.0 / 1e6], rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# A row of constants only, and a mix of row kinds
+
+_CAP_FLOOR = [["constraint", "cap_floor", None]]
+
+
+def _cap_floor(fee: "list | None") -> list:
+    """``cap_floor``: coal_plant's capacity (500 MW existing, no investment: a constant in this solve) >= 600 MW,
+    a row per period (capacity terms only)."""
+    coef = b64({"index_type": "str", "index_name": "constraint", "data": [["cap_floor", 1.0]]}, "map")
+    values = [["constraint", "cap_floor", "sense", b64("greater_than", "str")],
+              ["constraint", "cap_floor", "constant", scalar(600.0)],
+              ["unit", "coal_plant", "constraint_capacity_coeff", coef]]
+    return values + ([["constraint", "cap_floor", "fee_below", fee]] if fee is not None else [])
+
+
+def test_row_of_constants_with_a_fee_pays_the_shortfall(tmp_path_factory) -> None:
+    """500 >= 600 cannot hold: without a fee the run stops; with fee_below the row is built and the shortfall is
+    600 - 500 = 100 MW."""
+    with pytest.raises(FlexToolConfigError, match="cannot hold"):
+        _RUNS.get(tmp_path_factory, alt="fee_capfloor_hard", values=_cap_floor(None), base_chain=BASE,
+                  entities=_CAP_FLOOR)
+    steps = _run(tmp_path_factory, "fee_capfloor", _cap_floor(scalar(20.0)), chain=BASE, entities=_CAP_FLOOR)
+    dev = utf8(_last(steps).solution.value("vq_constraint_below_period"))
+    assert dev["value"].to_list() == pytest.approx([100.0], abs=1e-6)
+
+
+def test_time_fee_on_one_constraint_and_period_rows_on_another(tmp_path_factory) -> None:
+    """A fee that varies in time on the per-step floor does not stop a constant fee on another constraint's period
+    row."""
+    varying = b64({"index_type": "str", "index_name": "time",
+                   "data": [[t, 20.0 if i % 2 else 25.0] for i, t in enumerate(T48)]}, "map")
+    steps = _run(tmp_path_factory, "fee_mixed_kinds",
+                 _cap_floor(scalar(20.0)) + [["constraint", "coal_plant_floor", "fee_below", varying]],
+                 entities=_CAP_FLOOR)
+    step = _last(steps)
+    assert utf8(step.solution.value("vq_constraint_below_period"))["value"].to_list() == pytest.approx([100.0])
+    assert _coal(step) == [0.0] * 48
