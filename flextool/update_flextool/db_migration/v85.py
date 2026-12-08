@@ -62,7 +62,7 @@ V85_LISTS: dict[str, tuple[str, ...]] = {
 #: ``(name, dimensions, description, display_icon, active_by_default)`` of the new classes.
 V85_CLASSES: tuple[tuple, ...] = (
     ("storage", (), "A storage: its energy capacity, state, investment and retirement. Linked to one balance node "
-                    "by storage__node.", 280655732797997, False),
+                    "by storage__node.", 280655732798943, False),
     ("storage__node", ("storage", "node"), "The balance node of a storage (exactly one per storage).", None, True),
     ("storage__profile", ("storage", "profile"), "A profile limit on the state of a storage, or on the charge or the "
                                                  "discharge of a built-in storage (profile_target).", 280798025740550,

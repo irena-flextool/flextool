@@ -261,7 +261,7 @@ And parameters:
 - `efficiency`: 1
 - `existing`: large enough that the spill is not limited in practice. The example uses 1 000 000 m^3/h, far above any inflow into the reservoir. Do not go much further (such as 1e9): a capacity many orders of magnitude above the system's other flows can make the solve numerically unstable. The peak inflow into the reservoir is a safe size.
 
-The figure shows the scenario *hydro_with_downriver_spill_unit* in the graph view of the Spine database editor. The node *reservoir* and the storage *reservoir* have the same name: the storage is the circle linked to the node by `storage__node`.
+The figure shows the scenario *hydro_with_downriver_spill_unit* in the graph view of the Spine database editor. The node *reservoir* and the storage *reservoir* have the same name: the storage is the battery icon linked to the node by `storage__node`.
 
 ![Hydro reservoir with downriver](../img/concept/hydro_reservoir_with_downriver.png)
 
@@ -345,7 +345,7 @@ Set the entities as follows:
 - `unit__outputNode` for (hydro_plant | nodeA), (hydro_plant | pump_storage ), (hydro_pump | reservoir)
 - `unit__inputNode` for (hydro_plant | reservoir), (hydro_pump | pump_storage), (hydro_pump | nodeA)
 
-Your system should look something like this (the scenario *hydro_with_pump* in the graph view; each storage is the circle linked to its node of the same name):
+Your system should look something like this (the scenario *hydro_with_pump* in the graph view; each storage is the battery icon linked to its node of the same name):
 
 ![Hydro pump](../img/concept/hydro_pump.png)
 

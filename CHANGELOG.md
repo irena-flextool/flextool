@@ -27,7 +27,8 @@ contains.
   of one unit, required) and `number_of_existing_storages` (default 0). `storage_method` `node_is_the_storage` is
   today's storage node: the units and connections attached to the node charge and discharge it. State profiles
   are `storage__profile`; `group__storage` puts a storage in a group's investment, retirement and cumulative
-  capacity limits (a `group__node` membership of its node still counts there, once).
+  capacity limits (a `group__node` membership of its node still counts there, once). In the Spine database
+  editor a storage has a car-battery icon, so it stands apart from its node of the same name in the graph view.
 - **Migration.** Each storage node becomes a storage of the same name with `storage_method` `node_is_the_storage`,
   active in the alternatives where `node_type` was `storage` and inactive where it had another value or where
   the node itself was switched off; `node_type` becomes `balance`. An `existing`
@@ -403,7 +404,8 @@ contains.
   `penalty_up`, `peak_inflow`, `scale_to_annual_flow`, `group: sum_flow_t`, `unit_invest_marginal__d`), output
   toggles removed in earlier versions are no longer described, descriptions of the example databases follow the data,
   the Results viewer and run-log texts are those of today, and the screenshots from the old database editor are
-  retaken. The wind plants use `conversion_method` *none* (a unit without inputs).
+  retaken. The wind plants use `conversion_method` *none* (a unit without inputs), in the pages and in the how-to
+  example databases.
 - **The tutorial matches the FlexTool window and the Spine database editor of today** (#388): the set-up steps
   follow the Add dialog, entities are put in the step's alternative in the Add entities dialog, *west* is added to
   the seed's existing *Test-scenario*, the `coal_market` node is a *commodity* node, runs start when scenarios are

@@ -34,7 +34,7 @@ Notes about the storage options with stochastics:
 
 - Representative periods (a timeset with `representative_period_weights`) work in stochastic solves: each forecast branch period uses the representative periods of the period it branches from (all branches share that selection). The *_blended_weights* methods follow the same rules per branch: the first branch period continues from the last base period of the trunk period (the shared period before the split), a later one from the previous period of the same branch; *bind_within_solve_blended_weights* closes once per path, so every branch's last period ends at the level the trunk period starts from; *bind_within_period_blended_weights* closes each branch period on itself. When the fan opens in the solve's first period, the forecasts start from the same level (the fan has only forecasts, no realized member, so this equal start is what ties them). For a storage whose node is in an `include_stochastics` group the start levels of the representative blocks are tied across the forecasts inside the non-anticipativity window, like the storage state.
 
-The test system of the scenario *2_day_stochastic_dispatch* in the graph view (the node *hydro_reservoir* and its storage of the same name are linked by `storage__node`):
+The test system of the scenario *2_day_stochastic_dispatch* in the graph view (the node *hydro_reservoir* and its storage of the same name, the battery icon, are linked by `storage__node`):
 
 ![Stochastic system](../img/concept/stochastic_system.png)
 

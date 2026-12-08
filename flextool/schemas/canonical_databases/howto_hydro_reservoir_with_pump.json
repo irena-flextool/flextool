@@ -328,7 +328,7 @@
       "storage",
       [],
       "A storage: its energy capacity, state, investment and retirement. Linked to one balance node by storage__node.",
-      280655732797997,
+      280655732798943,
       false
     ],
     [
@@ -8346,7 +8346,7 @@
       "wind_plant",
       "conversion_method",
       [
-        "\"constant_efficiency\"",
+        "\"none\"",
         "str"
       ],
       "wind"
