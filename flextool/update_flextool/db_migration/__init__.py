@@ -1,6 +1,6 @@
 """Migrate a FlexTool database to the current data version: the package's public names.
 
-One module per data-version step (``v01_v25`` .. ``v83``, ``v84_branching``, ``v85``, ``v86``), the shared helpers in ``common``, the
+One module per data-version step (``v01_v25`` .. ``v83``, ``v84_branching``, ``v85``, ``v86``, ``v87``), the shared helpers in ``common``, the
 walk over the steps in ``runner`` and the refresh of a database at the current version in ``head``."""
 from flextool.update_flextool.db_migration.common import (
     ALREADY_APPLIED_PREFIX,

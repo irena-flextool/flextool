@@ -7,21 +7,25 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration.common import _append_list_members, _pair_is, _replace_text_pairs
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
-from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch, _v86_definitions, v86_head_additions
+from flextool.update_flextool.db_migration.v86 import _v86_definitions, v86_head_additions
+from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch, v87_head_additions
 
 
 #: The schema step of the current data version.  The template sync reruns it on the master template, so that schema
 #: entries appended to its tables after the version was first stamped reach the shipped schema (a database at the
 #: current version is otherwise not migrated again).
-RERUNNABLE_HEAD_STEP: dict[int, Callable] = {86: _migrate_v86_schema_batch}
+RERUNNABLE_HEAD_STEP: dict[int, Callable] = {87: _migrate_v87_schema_batch}
 
 
 def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the schema step of the current release adds: what a database at that version
-    must have (on the classes it has).  4.8.0 ends with step 86 (:func:`v86.v86_head_additions`)."""
-    if FLEXTOOL_DB_VERSION != 86:
+    must have (on the classes it has): those of step 87 (:func:`v87.v87_head_additions`) and of step 86, the
+    step of 4.8.0 (:func:`v86.v86_head_additions`)."""
+    if FLEXTOOL_DB_VERSION != 87:
         return set(), {}
-    return v86_head_additions()
+    defs86, lists86 = v86_head_additions()
+    defs87, lists87 = v87_head_additions()
+    return defs86 | defs87, {**lists86, **lists87}
 
 
 def _head_schema_missing_ro(path) -> bool:
@@ -59,13 +63,13 @@ def _head_schema_missing_ro(path) -> bool:
 
 def _head_superseded() -> dict[tuple[str, str], list[tuple[str | None, str]]]:
     """The superseded shipped ``(default, description)`` pairs that the refresh of the current data version replaces,
-    per definition.  None at 86: no 4.8.0 shipped pair is superseded other than through step 86."""
+    per definition.  None at 87: no shipped pair is superseded other than through steps 86 and 87."""
     return {}
 
 
 def _head_superseded_texts() -> dict[tuple[str, str], tuple[str, str]]:
     """``{(class, name): (old, new)}``: the superseded shipped descriptions that the refresh of the current data
-    version replaces by text alone, whatever the default.  None at 86."""
+    version replaces by text alone, whatever the default.  None at 87."""
     return {}
 
 
@@ -122,8 +126,8 @@ def _head_defaults_stale_ro(path) -> bool:
 def _refresh_head_schema(db) -> None:
     """Bring a database at the current data version to the schema of its release's step: the v86 definitions and
     list members it lacks (:func:`v86._v86_definitions`; an existing definition keeps its fields, no value is
-    written).  Idempotent."""
-    if FLEXTOOL_DB_VERSION == 86:
+    written; step 87 adds no definition).  Idempotent."""
+    if FLEXTOOL_DB_VERSION == 87:
         _v86_definitions(db)
 
 
