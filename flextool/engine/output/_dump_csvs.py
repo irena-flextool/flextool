@@ -155,6 +155,14 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "group_co2_max_total":  ("solve_data", "group_co2_max_total.csv",
                               {"g": "group"}),
     # ─── User-defined flow constraints ───────────────────────────────
+    "p_constraint_fee_above": ("solve_data", "p_constraint_fee_above.csv",
+                               {"cn": "constraint", "d": "period", "t": "time", "tier": "tier"}),
+    "p_constraint_fee_above_quantity": ("solve_data", "p_constraint_fee_above_quantity.csv",
+                                        {"cn": "constraint", "d": "period", "tier": "tier"}),
+    "p_constraint_fee_below": ("solve_data", "p_constraint_fee_below.csv",
+                               {"cn": "constraint", "d": "period", "t": "time", "tier": "tier"}),
+    "p_constraint_fee_below_quantity": ("solve_data", "p_constraint_fee_below_quantity.csv",
+                                        {"cn": "constraint", "d": "period", "tier": "tier"}),
     # ─── Profiles ────────────────────────────────────────────────────
     # ─── Invest / divest sets ────────────────────────────────────────
     "ed_invest_set": ("solve_data", "ed_invest.csv",

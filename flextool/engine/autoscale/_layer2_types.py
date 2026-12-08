@@ -198,6 +198,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_inertia": VarFamily(QuantityType.INERTIA),
     # flextool/engine/model/_group_slack.py add_variables
     "vq_non_synchronous": VarFamily(QuantityType.POWER),
+    # The deviation of a user constraint's row with a compliance fee, in the constraint's own unit (its rows are
+    # CstrFamily(None)): flextool/engine/model/core/_user_constraints.py _declare_fee_slacks
+    **{f"vq_constraint_{side}{level}": VarFamily(QuantityType.DIMENSIONLESS)
+       for side in ("above", "below") for level in ("", "_period", "_period_total")},
 
     # ── DC power flow.
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.
@@ -537,6 +541,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "process_constraint_equal_coarse": CstrFamily(None),
     "process_constraint_less_than_coarse": CstrFamily(None),
     "process_constraint_greater_than_coarse": CstrFamily(None),
+    # The rows whose free side carries a compliance fee become equalities in their own family
+    # (_user_constraints._fee_row_split, model/_priced_limits.family_with_fee).
+    **{f"process_constraint_{sense}{level}_with_fee_{side}{coarse}": CstrFamily(None)
+       for sense, side in (("less_than", "below"), ("greater_than", "above"))
+       for level, coarse in (("", ""), ("", "_coarse"), ("_period", ""), ("_period_total", ""))},
 
     # ── Node-balance fix (used by manual demand patching).  Zero RHS
     # in the most common case; treat as DIMENSIONLESS so the row

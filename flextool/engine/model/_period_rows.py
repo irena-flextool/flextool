@@ -54,6 +54,8 @@ _INVEST_NAMES = (
     # rows of invest and capacity terms only (core._user_constraints._eq_user_constraints)
     "process_constraint_equal_period", "process_constraint_less_than_period",
     "process_constraint_greater_than_period",
+    # the same rows with a compliance fee on their free side (_user_constraints._fee_row_split)
+    "process_constraint_less_than_period_with_fee_below", "process_constraint_greater_than_period_with_fee_above",
 )
 
 PERIOD_ROW_KINDS: dict[str, str] = {
@@ -65,6 +67,8 @@ PERIOD_ROW_KINDS: dict[str, str] = {
     "process_constraint_equal_period_total": PATH,
     "process_constraint_less_than_period_total": PATH,
     "process_constraint_greater_than_period_total": PATH,
+    "process_constraint_less_than_period_total_with_fee_below": PATH,
+    "process_constraint_greater_than_period_total_with_fee_above": PATH,
     "node_storage_usage_fix_le": PATH_AT_STEP,   # a period sum anchored at a step (over has t)
     "commodity_ladder_balance": FRAGMENT,        # v_trade[d] buys d's own cells: right per name
     **dict.fromkeys(_INVEST_NAMES, INVEST),
@@ -124,7 +128,9 @@ REVIEWED_STEP_LEVEL = frozenset({
     "non_sync_constraint_coarse", "online_change_integer", "online_change_linear", "online_fix_eq_integer",
     "online_fix_eq_linear", "process_constraint_equal", "process_constraint_equal_coarse",
     "process_constraint_greater_than", "process_constraint_greater_than_coarse", "process_constraint_less_than",
-    "process_constraint_less_than_coarse", "profile_flow_fixed", "profile_flow_fixed_coarse",
+    "process_constraint_less_than_coarse", "process_constraint_less_than_with_fee_below",
+    "process_constraint_less_than_with_fee_below_coarse", "process_constraint_greater_than_with_fee_above",
+    "process_constraint_greater_than_with_fee_above_coarse", "profile_flow_fixed", "profile_flow_fixed_coarse",
     "profile_flow_lower_limit", "profile_flow_lower_limit_coarse", "profile_flow_lower_limit_reserve",
     "profile_flow_lower_limit_reserve_coarse", "profile_flow_upper_limit", "profile_flow_upper_limit_coarse",
     "profile_flow_upper_limit_reserve", "profile_flow_upper_limit_reserve_coarse", "profile_state_fixed", "profile_state_lower_limit",

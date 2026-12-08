@@ -350,6 +350,10 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # (core._user_constraints._eq_user_constraints), the storage state profiles (core._storage_state._eq_state_profiles), the share rows of the
     # roll-end anchor / close (core._storage_state._eq_storage_roll_end).
     *(f"process_constraint_{s}_period" for s in ("equal", "less_than", "greater_than")),
+    # The rows whose free side has a compliance fee (core._user_constraints._fee_row_split →
+    # _priced_limits.family_with_fee), and their coarse rows (add_row_rule_cstr).
+    *(f"process_constraint_{s}{lvl}_with_fee_{side}{c}" for s, side in (("less_than", "below"), ("greater_than", "above"))
+      for lvl, c in (("", ""), ("", "_coarse"), ("_period", ""), ("_period_total", ""))),
     "profile_state_fixed", "profile_state_lower_limit", "profile_state_upper_limit",
     "storage_state_roll_anchor_share", "storage_state_roll_close_share",
 ]

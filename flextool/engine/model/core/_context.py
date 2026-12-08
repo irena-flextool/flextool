@@ -366,6 +366,8 @@ class _Build:
     v_angle: Var | None = None
     angle_steps: pl.DataFrame | None = None      # (n, d, b_first, t) of the coarse-angle nodes (_dc_power_flow)
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
+    # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
+    user_cstr_fee_slacks: dict = field(default_factory=dict)
     v_trade: Var | None = None
 
     # ── shared expressions ──

@@ -596,9 +596,16 @@ def _time_levels(levels: list[tuple[str | None, list]], allowed, periods: set[st
       :func:`validate_period_keys` reports; else it is a time level.  On 2 levels an unnamed outer level that hits
       no period is not checked (a branch level of a 2-level stochastic profile).
     """
-    from flextool.engine.input._param_shapes import _infer_silent_default_labels, _normalise_label
+    from flextool.engine.input._param_shapes import (
+        _FACET_SHAPES,
+        _infer_silent_default_labels,
+        _normalise_label,
+        is_ladder_path,
+    )
 
     depth = len(levels)
+    if allowed and set(allowed) & _FACET_SHAPES and is_ladder_path(tuple(name for name, _keys in levels)):
+        return []  # a tier ladder of a parameter that also takes time maps (a compliance fee): no time level
     if depth == 3:
         return [1, 2]
     if depth not in (1, 2):
