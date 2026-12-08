@@ -3174,7 +3174,7 @@
         null
       ],
       null,
-      "[CUR/MWh or other unit] Price of the commodity. Constant, period or time.",
+      "[CUR/MWh or other unit] Price of the commodity. Constant, period, time or stochastic time. A stochastic-time price is read per forecast when a node of the commodity is in a group with include_stochastics; otherwise every forecast reads the price of the realized branch.",
       "basics"
     ],
     [
@@ -4314,7 +4314,7 @@
       "model",
       "version",
       [
-        "ODYuMA==",
+        "ODcuMA==",
         "float"
       ],
       null,
@@ -6738,6 +6738,12 @@
       "price",
       "map",
       1
+    ],
+    [
+      "commodity",
+      "price",
+      "map",
+      3
     ],
     [
       "commodity",
