@@ -1038,6 +1038,7 @@ _CSV_SERIES: dict[str, tuple[tuple[str, ...], "str | None"]] = {
     "pt_process_source.csv": (("unit__inputNode",), None),
     "pt_process_sink.csv": (("unit__outputNode",), None),
     "pt_reserve__upDown__group.csv": (("reserve__upDown__group",), None),
+    "pbt_commodity.csv": (("commodity",), None),
     "pbt_node_inflow.csv": (("node",), "inflow"),
     "pbt_node.csv": (("node",), None),
     "pbt_process.csv": (("unit", "connection"), None),

@@ -532,7 +532,7 @@ def _subject(kind: str, ent: tuple, labels: "dict[str, str] | None" = None) -> s
     return f"{_KIND_NAME[kind]} '{ent[0]}'"
 
 
-_KIND_NAME = {"node": "node", "process": "unit or connection", "profile": "profile"}
+_KIND_NAME = {"node": "node", "process": "unit or connection", "profile": "profile", "commodity": "commodity"}
 
 _NOT_GROUPED = {
     "node": "The node is not in a group with include_stochastics",
@@ -540,6 +540,7 @@ _NOT_GROUPED = {
     "process_side": "The unit or connection is not in a group with include_stochastics",
     "profile": "No unit, connection or node that uses this profile is in a group with include_stochastics",
     "reserve": "The group of this reserve does not have include_stochastics",
+    "commodity": "No node of this commodity is in a group with include_stochastics",
 }
 
 _GROUP_FIX = {
@@ -549,6 +550,7 @@ _GROUP_FIX = {
     "profile": lambda ent: (f"Add a unit, connection or node that uses profile '{ent[0]}' to a group that has "
                             "include_stochastics"),
     "reserve": lambda ent: f"Set include_stochastics on group '{ent[2]}'",
+    "commodity": lambda ent: f"Add a node of commodity '{ent[0]}' to a group that has include_stochastics",
 }
 
 
@@ -584,7 +586,7 @@ def _check_pbt_branch_coverage(
     1 members can never be "partial", so those cohorts are skipped.  The cohort's time starts are its
     members' first steps (the period label has no steps of its own) and the fan start they fall back to
     (*fan_for_d*, ``branch_time_start``).  *kind* (``node`` / ``process`` / ``process_side`` / ``profile`` /
-    ``reserve``) names the entity in the message.
+    ``reserve`` / ``commodity``) names the entity in the message.
     """
     fan_for_d = fan_for_d or {}
     flat = getattr(fan_for_d, "flat", frozenset())

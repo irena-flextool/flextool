@@ -7,9 +7,10 @@ the legacy per-cell-loop ``derive_pdtCommodity`` on BOTH fixtures:
 * ``fullYear``                     — rolling, non-stochastic.
 * ``2_day_stochastic_dispatch``    — stochastic.
 
-``pdtCommodity`` is a pure inline 3-branch cascade
-(``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → ``0.0``) — no
-fold, so it is byte-exact on both fixtures regardless of stochasticity.
+``pdtCommodity`` is the stochastic + parent-period fold of
+``pbt_commodity`` followed by the inline cascade (``pt_commodity`` →
+``pd_commodity`` → ``p_commodity`` → ``0.0``); neither fixture has a
+stochastic-time price, so the fold case is the synthetic one below.
 
 The Provider is reconstructed by globbing EVERY CSV in ``work/input``
 and ``work/solve_data`` and dual-registering each under both the
@@ -129,3 +130,52 @@ def test_vectorized_pdtCommodity_branch_period_inherits_anchor_pd(tmp_path):
     assert df_vec.equals(df_legacy), (
         f"branch-period pd_commodity: vectorized != legacy.\n"
         f"legacy:\n{df_legacy}\nvec:\n{df_vec}")
+
+
+def test_vectorized_pdtCommodity_stochastic_fold(tmp_path):
+    """A stochastic-time price (``pbt_commodity``), in both twins:
+
+    * ``coal`` has a node in an ``include_stochastics`` group: each forecast period reads its own branch
+      (``d1_a`` 40, ``d1_b`` 20) and the anchor ``d1`` its realized branch ``r`` (30).
+    * ``gas`` has no such node: every period reads the realized branch (30), not its scalar 9.
+    * ``oil`` has no stochastic value: its scalar 7 everywhere.
+    """
+    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+
+    provider = FlexDataProvider()
+
+    def put(parent: str, stem: str, df: pl.DataFrame) -> None:
+        provider.put(f"{parent}/{stem}", df)
+        provider.put(stem, df)
+
+    periods = ["d1", "d1_a", "d1_b"]
+    put("input", "commodity", pl.DataFrame({"commodity": ["coal", "gas", "oil"]}))
+    put("input", "commodity__node", pl.DataFrame({"commodity": ["coal", "gas"], "node": ["coal_n", "gas_n"]}))
+    put("input", "group__node", pl.DataFrame({"group": ["sg", "other"], "node": ["coal_n", "gas_n"]}))
+    put("input", "groupIncludeStochastics", pl.DataFrame({"group": ["sg"]}))
+    put("input", "p_commodity", pl.DataFrame({
+        "commodity": ["gas", "oil"], "param": ["price", "price"], "value": [9.0, 7.0]}))
+    put("solve_data", "period__branch", pl.DataFrame({"period": ["d1"] * 3, "branch": periods}))
+    put("solve_data", "solve_branch__time_branch", pl.DataFrame({"period": periods, "branch": ["r", "a", "b"]}))
+    put("solve_data", "first_timesteps", pl.DataFrame({"period": periods, "step": ["t1"] * 3}))
+    put("solve_data", "steps_in_use", pl.DataFrame({
+        "period": [d for d in periods for _ in (1, 2)], "time": ["t1", "t2"] * 3}))
+    price = {"a": 40.0, "b": 20.0, "r": 30.0}
+    rows = [(c, "price", b, "t1", t, v) for c in ("coal", "gas") for b, v in price.items() for t in ("t1", "t2")]
+    put("solve_data", "pbt_commodity", pl.DataFrame(rows, orient="row", schema=[
+        "commodity", "commodityParam", "branch", "time_start", "time", "pbt_commodity"]))
+
+    inp = tmp_path / "input"
+    sdd = tmp_path / "solve_data"
+    df_legacy = derive_pdtCommodity(inp, sdd, provider=provider)
+    df_vec = derive_pdtCommodity_vectorized(inp, sdd, provider=provider)
+
+    got = {(r[0], r[2], r[3]): r[4] for r in df_legacy.iter_rows()}
+    want = {"d1": 30.0, "d1_a": 40.0, "d1_b": 20.0}
+    for t in ("t1", "t2"):
+        for d in periods:
+            assert got[("coal", d, t)] == repr(want[d]), (d, t, got)
+            assert got[("gas", d, t)] == repr(30.0), (d, t, got)
+            assert got[("oil", d, t)] == repr(7.0), (d, t, got)
+    assert df_vec.equals(df_legacy), (
+        f"stochastic pdtCommodity: vectorized != legacy.\nlegacy:\n{df_legacy}\nvec:\n{df_vec}")

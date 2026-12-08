@@ -1,3 +1,18 @@
+## Release 4.9.0 (unreleased) — data version 87
+
+Data version 87: an upgrade from 4.8 widens the allowed value types of `commodity.price`; a migrated database solves
+the same model.
+
+### New features
+
+- **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
+  and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
+  in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;
+  otherwise every forecast pays the price of the branch marked `realized: yes`. The checks of the other
+  stochastic-time values apply (every forecast or none, a realized branch for a commodity outside such a group in a
+  forecasts-only fan, forecasts that cover the horizon). Fuel-price uncertainty no longer has to be given as
+  `other_operational_cost` on each unit that burns the fuel.
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
 Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated

@@ -99,6 +99,13 @@ _PARAMETER_SPECS: list[dict] = [
         "param_print": True,
     },
     {
+        "cl_pars": [("commodity", "price")],
+        "header": "commodity,commodityParam,branch,time_start,time,pbt_commodity",
+        "filename": "input/pbt_commodity.csv",
+        "filter_in_type": ["3d_map"],
+        "param_print": True,
+    },
+    {
         "cl_pars": [("commodity", "price"), ("commodity", "co2_content")],
         "header": "commodity,commodityParam,p_commodity",
         "filename": "input/p_commodity.csv",
