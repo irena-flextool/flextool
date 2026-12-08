@@ -485,6 +485,7 @@
  "tests/engine/test_reserve_n_1_total.py": 26.7,
  "tests/engine/test_reserve_outputs.py": 8.2,
  "tests/engine/test_reserve_penalty_default.py": 26.3,
+ "tests/engine/test_reserve_price_results_db.py": 8.0,
  "tests/engine/test_reserve_price_sum.py": 59.3,
  "tests/engine/test_reserve_shortfall_scale.py": 30.3,
  "tests/engine/test_results_schema_json.py": 0.5,

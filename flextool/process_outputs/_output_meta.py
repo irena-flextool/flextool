@@ -352,9 +352,9 @@ SHARE_OF_YEAR = Transform(
     algebra="complete hours of the period in the realising solve / 8760",
 )
 PRICE_RESERVE = Transform(
-    "CUR/MW", Semantics.PRICE,
+    "CUR/MWh", Semantics.PRICE,
     "Reserve price (dual of the reserve balance) — CUR per MW of reserve held "
-    "for one hour (CUR/MWh).",
+    "for one hour.",
     algebra="dual(reserve_balance) / s / (step_duration · timestep_weight · operational_discount_factor / period_share "
             "· branch_weight)",
 )

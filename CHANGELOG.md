@@ -15,6 +15,16 @@ Data version 87 adds parameters only: a model without them solves the same LP as
   `user constraint fee` / `user constraint period fee` in a run with a fee. Reference: User constraints,
   "Compliance fees".
 
+### Improvements
+
+- **Reserve prices in the results database.** A run with the results database on writes the reserve price of each
+  reserve, direction and group as `group__reserve__upDown` `price_t` (solve → period → time), the same values as
+  the `reserve_price__upDown__group__dt` table.  A results database made by an earlier version gets the new
+  parameter at the next run.
+- **Reserve price unit label is CUR/MWh.** The reserve price was labelled CUR/MW in the unit row of the CSV and
+  Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
+  one hour, CUR/MWh (the unit of `penalty_reserve`, CUR per MW per hour).  The values do not change.
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
 Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated
