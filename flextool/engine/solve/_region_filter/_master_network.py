@@ -76,6 +76,8 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "flow_from_co2_capped_total_noEff", "p_co2_max_total",
     "flow_to_co2_capped", "flow_to_co2_capped_total",
     "flow_constraint_idx", "p_flow_constraint_coef", "p_constraint_constant",
+    "p_constraint_fee_above", "p_constraint_fee_above_quantity",
+    "p_constraint_fee_below", "p_constraint_fee_below_quantity",
     "cdt_eq", "cdt_le", "cdt_ge",
     "p_node_constraint_invested_capacity_coeff",
     "p_process_constraint_invested_capacity_coeff",
@@ -139,6 +141,8 @@ _MASTER_N_KEYED_FIELDS: tuple[str, ...] = (
 _MASTER_CN_KEYED_FIELDS: tuple[str, ...] = (
     "flow_constraint_idx", "p_flow_constraint_coef",
     "p_constraint_constant", "cdt_eq", "cdt_le", "cdt_ge",
+    "p_constraint_fee_above", "p_constraint_fee_above_quantity",
+    "p_constraint_fee_below", "p_constraint_fee_below_quantity",
     "p_node_constraint_invested_capacity_coeff",
     "p_process_constraint_invested_capacity_coeff",
     "p_node_constraint_state_coeff",

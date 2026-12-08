@@ -519,6 +519,15 @@ def write_outputs_for_solve(
     except Exception as exc:  # noqa: BLE001
         _logger.error("reserve requirement report failed for solve '%s': %s", solve_name, exc)
 
+    # The compliance fees of the priced limits: the deviations and their fees over the realized rows (unioned with
+    # the last solve winning a row).
+    try:
+        from flextool.engine.output._priced_limits_report import write_priced_limits_report
+
+        write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+    except Exception as exc:  # noqa: BLE001
+        _logger.error("priced limits report failed for solve '%s': %s", solve_name, exc)
+
     try:
         write_all_handoffs(
             h, solve_name=roll_name, work_folder=work_folder,

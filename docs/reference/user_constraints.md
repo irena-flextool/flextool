@@ -9,6 +9,7 @@ A user constraint is a linear row that you write yourself. It ties flows, storag
     - `sense` - The sense of the constraint: `greater_than`, `less_than`, or `equal`.
     - `constant` - Right-hand side of the user constraint (default 0). A period map gives each period its own value; it must cover every period of the solve (a missing period is an error). Constant or period. For a *less_than* constraint `inf`, for a *greater_than* constraint `-inf`, means no constraint in that period (a constant: in no period); its rows are left out. An infinite constant of an *equal* constraint, or the opposite infinity, is an error. FlexTool warns about a finite *less_than* / *greater_than* constant of 1e15 or more: a number that large makes the solve numerically unstable.
     - `constraint_period_method` - `per_timestep` (default) or `period_total`: whether the constraint holds in each time step or once for the total of each period (see [Rows per period or per time step](#rows-per-period-or-per-time-step)).
+    - `fee_above`, `fee_below` - Compliance fees [CUR per unit of the constraint]: the price of the left-hand side going above, or staying below, the `constant`. Without a fee the constraint is hard, as before (see [Compliance fees](#compliance-fees)).
 
   Capacity terms, all in MW (MWh for storages) and multiplied by the coefficient: *invested* (`constraint_invested_capacity_coeff`) is the capacity that comes online in the period, *in construction* (`constraint_in_construction_capacity_coeff`) the capacity decided but not yet operating, *retired* (`constraint_retired_capacity_coeff`) what is retired in it, *pre-built* (`constraint_cumulative_pre_built_capacity_coeff`) the capacity in service at the start of the period and *capacity* (`constraint_capacity_coeff`) the capacity in service in the period — the same capacity that limits the flows. Capacity = pre-built + invested − retired holds with or without a construction lead time; capacity in construction is not in *capacity*.
 
@@ -42,6 +43,39 @@ A user constraint is a linear row that you write yourself. It ties flows, storag
 
 The full descriptions are with each entity: [storages](storages.md#investment-and-data-for-storages), [units](units.md#investment-parameters-for-capacity-expansion), [unit flows](units.md#properties-of-unit-inputnode-and-unit-outputnode-entities) and [connections](connections.md#investment-parameters-for-connections).
 
+## Compliance fees
+
+**What a fee does.** A row compares its left-hand side with the `constant`. It has two sides: *above* (left side > constant) and *below* (left side < constant). The `sense` makes each side hard (not allowed) or free (allowed at no cost): *less_than* makes above hard and below free, *greater_than* the other way round, *equal* both hard. `fee_above` and `fee_below` put a price on a side:
+
+- **On a hard side the limit becomes soft.** The row may be broken at the fee per unit of deviation. This is an alternative compliance payment: for a *greater_than* share of renewable energy, `fee_below` is the payment per MWh of shortfall. The model complies where complying costs less than the fee and pays the fee where it costs more.
+- **On a free side the fee prices the deviation from a target.** `fee_below` on a *less_than* row charges for staying below the constant (and the row becomes an equality: left side − above deviation + below deviation = constant). Use it for goal programming or a deviation cost.
+
+A fee is a cost the modelled actor would pay. It is not a slack penalty (`penalty_up`, `penalty_inertia`, …): those keep a solve feasible and are artificial. The fees are reported as their own cost lines (see below).
+
+**Unit.** The fee is in currency per unit of the constraint, the unit your coefficients give the row. It is per hour on a row per time step (a fee of 20 on a row in MW charges 20 CUR per MWh of deviation), and per year on a period row (a *period_total* row, already annualised, or a row of capacity terms only). A constraint whose rows are per period takes a time map only when its values are the same in every time step of a period.
+
+**Shapes.** A constant, a period map, a time map or a period + time map (a time map only on a constraint with a row per time step; a time map must give every time step of the solve), or a **fee ladder**: a map over `tier` of `price` and `quantity`, optionally under `period`. The ladder splits the deviation into tiers: the first `quantity` units cost the first `price`, the next tier's units the next price, and so on. Prices must not decrease from one tier to the next. The last tier may leave its `quantity` out (or give `inf`): unlimited. If the last tier has a quantity, deviation beyond the ladder is not allowed: on a side the `sense` makes hard the limit holds again beyond the ladder; on the free side the ladder sets a limit of its own (a *less_than* 150 row with a `fee_below` ladder of 100 units in all must reach at least 50). A tier with price `inf` ends the ladder in the same way. A first tier with price 0 is a dead band. Name the tier level of the map `tier`: that tells a ladder from a period + time map.
+
+**Special values.** Not set, or `inf` as a constant or a period value: no fee (the side keeps its sense). A time map must not contain `inf`. 0: free (on a hard side this removes the limit, and FlexTool warns). A negative fee, a tier quantity of 0 or less, and a decreasing ladder are errors.
+
+**Duals.** The dual of a row with a fee is at most the fee: an alternative compliance payment caps the certificate price.
+
+**Rolling and stochastic solves.** A row per time step pays the fee in each time step, as any operating cost. A *period_total* row in a rolling solve is written only in the rolls that realize whole periods (see below), and pays its fee there. In a stochastic solve each forecast branch period has its own row and deviation, weighted by its probability; a period map or a ladder under a period gives a branch period the value of its period.
+
+**Results.** `constraint_fee_dt_cstp` (each time step) and `constraint_fee_d_cstp` (each period, annualised) give the deviation in the constraint's unit and its fee per constraint, side and tier. In the cost tables the fees are the lines `user constraint fee` (rows per time step) and `user constraint period fee` (period rows); they appear only in a run with a fee.
+
+## Example: a renewable portfolio standard with an alternative compliance payment
+
+**Goal.** Over each year, wind supplies at least 30 % of the electricity into *elec*; a retailer that falls short pays 40 CUR per MWh of shortfall instead.
+
+**Data.**
+
+- `constraint` *rps*: `sense` *greater_than*, `constant` 0, `constraint_period_method` *period_total*, `fee_below` 40
+- `unit__outputNode` (*wind* | *elec*): `constraint_flow_coeff` Map (*rps* | 0.7)
+- `unit__outputNode` (*coal_plant* | *elec*): `constraint_flow_coeff` Map (*rps* | -0.3)
+
+**The row.** Once per year: 0.7 × wind − 0.3 × coal + shortfall ≥ 0 (MWh per year), and the shortfall costs 40 CUR/MWh. Where adding wind costs more than 40 CUR per MWh of the requirement, the model pays the fee for the rest.
+
 ## Rows per period or per time step
 
 **Capacity terms only.** A constraint that has only capacity terms is the same in every time step of a period. The model writes it once per period, and a period map in `constant` gives each period its own right-hand side.
@@ -62,7 +96,7 @@ The full descriptions are with each entity: [storages](storages.md#investment-an
 
 **Rolling solves.** A row needs the whole period. In a rolling solve, the row is written in a roll that realizes the whole period (its `rolling_solve_jump` is a multiple of the period length and starts at a period start); a period that a roll holds only in its look-ahead in part gets no row in that roll. So the look-ahead tail of a roll is free of the constraint (unlike a *per_timestep* constraint, which holds in the look-ahead steps too): for example, gas limited by a yearly share is not limited in the look-ahead, which can change how the roll uses storage at the end of its realized part. When the rolls of a rolling solve do not each realize whole periods, that solve leaves the *period_total* constraints out and the run log warns, naming the constraints, the solve and the period. A typical case is an investment solve on representative periods followed by a rolling dispatch solve with daily rolls: the investment solve enforces the constraint, the dispatch does not. When no solve of the run enforces the constraint, the run stops with an error.
 
-**Chains of solves.** Each solve writes the rows of its own whole periods, so an investment solve and a later dispatch solve both enforce the constraint, each on its own time steps. Because the row is annualised, the two are comparable. A *greater_than* row in a dispatch solve has no slack: if the investment solve built too little for it, the dispatch solve is infeasible (as with a *per_timestep* row).
+**Chains of solves.** Each solve writes the rows of its own whole periods, so an investment solve and a later dispatch solve both enforce the constraint, each on its own time steps. Because the row is annualised, the two are comparable. A *greater_than* row in a dispatch solve has no slack: if the investment solve built too little for it, the dispatch solve is infeasible (as with a *per_timestep* row), unless the constraint has a `fee_below`, which prices the shortfall instead.
 
 **Stochastic solves.** Each forecast branch period has its own row: every forecast meets the limit on its own, without a probability weight.
 

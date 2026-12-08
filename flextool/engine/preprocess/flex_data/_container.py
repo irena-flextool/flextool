@@ -241,6 +241,13 @@ class FlexData:
     cdt_eq: pl.DataFrame | None = None  # (cn, d, t)
     cdt_le: pl.DataFrame | None = None  # (cn, d, t)
     cdt_ge: pl.DataFrame | None = None  # (cn, d, t)
+    # Compliance fees (priced limits, params/_fees.fee_from_source): the fee of each tier [CUR per unit of the
+    # constraint], (cn, d, tier) or (cn, d, t, tier) with a time series, and the tier's cap, (cn, d, tier), inf =
+    # unlimited.  None without a fee on that side.
+    p_constraint_fee_above: Param | None = None
+    p_constraint_fee_above_quantity: Param | None = None
+    p_constraint_fee_below: Param | None = None
+    p_constraint_fee_below_quantity: Param | None = None
     # Constraints with constraint_period_method period_total (one annualised row per period); None = all per_timestep.
     constraint_period_total: pl.DataFrame | None = None  # set: (cn,)
     # A rolling solve whose rolls do not each realize whole periods leaves the period_total rows out

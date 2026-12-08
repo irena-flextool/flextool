@@ -508,6 +508,26 @@ _NODEGROUP_G_P = {
     '5. Inflow (horizon total)': ENERGY_HORIZON,
     '6. Curtailed VRE of potential VRE': RATIO,
 }
+#: The compliance fees of the user constraints (out_fees): the deviation in the constraint's own unit and its fee.
+FEE_DEVIATION = Transform(
+    "unit of the constraint", Semantics.LEVEL,
+    "Deviation of the user constraint's left side from its constant on the side and tier (the constraint's unit).",
+    algebra="vq_constraint_<side>",
+)
+FEE_DEVIATION_ANNUAL = Transform(
+    "unit of the constraint/a", Semantics.ANNUALIZED,
+    "Deviation of the user constraint over the period: a row per time step Σ deviation · step_duration · weight / "
+    "period share (per year); a period row its own deviation (per year for period_total, else the constraint's "
+    "unit).",
+    algebra="Σₜ vq · Δt · w / period_share;  period row: vq",
+)
+FEE_COST_ANNUAL = Transform(
+    "CUR/a", Semantics.ANNUALIZED,
+    "Compliance fee of the deviation, per year (not discounted).",
+    algebra="Σₜ deviation · fee · Δt · w / period_share;  period row: deviation · fee",
+)
+_FEE_DT = {'deviation': FEE_DEVIATION, 'cost': MONEY_PERSTEP}
+_FEE_D = {'deviation': FEE_DEVIATION_ANNUAL, 'cost': FEE_COST_ANNUAL}
 _RESERVE_REQUIREMENT_D = {
     'requirement_avg': RESERVE_REQUIREMENT_AVG,
     'provided_avg': RESERVE_REQUIREMENT_AVG,
@@ -658,6 +678,8 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "nodeGroup_slack_reserve_d_eeg": ENERGY_ANNUAL,
     "nodeGroup_reserve_dt_eegp": RESERVE_REQUIREMENT_MW,
     "nodeGroup_reserve_d_eegp": _RESERVE_REQUIREMENT_D,
+    "constraint_fee_dt_cstp": _FEE_DT,
+    "constraint_fee_d_cstp": _FEE_D,
     "nodeGroup_reserve_provider_dt_eegee": RESERVE_PROVIDER_MW,
     "nodeGroup_slack_capacity_margin_d_g": SLACK_CAP_MARGIN,
     "nodeGroup_capacity_margin_d_g": _CAPACITY_MARGIN_D_G,
@@ -721,6 +743,8 @@ DOCS_ANCHOR: dict[str, str] = {
        for c in ("unit", "connection", "storage") for t in ("cohort_capacity", "retirement")},
     "annualized_costs_d_p": "results.html#costs",
     "costs_dt_p": "results.html#costs",
+    "constraint_fee_dt_cstp": "results.html#compliance-fees",
+    "constraint_fee_d_cstp": "results.html#compliance-fees",
     "cost_unit_annualized_d_ec": "results.html#cost-by-entity",
     "cost_connection_annualized_d_ec": "results.html#cost-by-entity",
     "cost_node_annualized_d_ec": "results.html#cost-by-entity",
@@ -811,6 +835,8 @@ _COHORT_PARTS = ("cohort", "kind", "period_online", "period_end_of_life")
 _COHORT_KINDS = tuple((level, "part") for level in _COHORT_PARTS)
 _PARAM_QUANTITY = (("param", "quantity"),)
 _RESERVE_QUANTITY = (("reserve", "quantity"), ("updown", "quantity"))
+#: A fee table: constraints are entities (their units differ, so a sum is per constraint), side and tier quantities.
+_FEE_KINDS = (("constraint", "quantity"), ("side", "quantity"), ("tier", "part"), ("quantity", "quantity"))
 _NODE_CATEGORY = (("category", "quantity"),)              # signed balance terms: their sum is the net (about 0)
 _GROUP_FLOW_KINDS = (("type", "quantity"), ("item", "entity"))
 _BAND_QUANTITY = (("band", "quantity"),)                 # the ramp lines and the up / down room of each band
@@ -1043,6 +1069,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                                  "shortfall), the need of each method, the reserve provided and the shortfall.",
     "nodeGroup_reserve_d_eegp": "Reserve requirement, provision and shortfall of each reserve, direction and group "
                                 "in each period: time-step-weighted averages and step maxima.",
+    "constraint_fee_dt_cstp": "Compliance fee of each user constraint with a fee_above / fee_below in each time "
+                              "step: the deviation above or below the constant per fee tier and its cost.",
+    "constraint_fee_d_cstp": "Compliance fee of each user constraint with a fee_above / fee_below in each period, "
+                             "per year: the deviation per fee tier and its cost.",
     "nodeGroup_reserve_provider_dt_eegee": "Counted reserve (× reliability) of each unit, connection or storage at each "
                                            "node for each reserve, direction and group in each time step, summing "
                                            "to the group's provided reserve.",
@@ -1227,6 +1257,10 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "nodeGroup_reserve_d_eegp": OutputDims(_D, ("reserve", "updown", "node_group", "quantity"),
                                            "nodeGroup_reserve_dt_eegp",
                                            (*_RESERVE_QUANTITY, ("quantity", "quantity"))),
+    "constraint_fee_dt_cstp": OutputDims(_DT, ("constraint", "side", "tier", "quantity"), "constraint_fee_d_cstp",
+                                         _FEE_KINDS),
+    "constraint_fee_d_cstp": OutputDims(_D, ("constraint", "side", "tier", "quantity"), "constraint_fee_dt_cstp",
+                                        _FEE_KINDS),
     "nodeGroup_reserve_provider_dt_eegee": OutputDims(_DT, ("reserve", "updown", "node_group", "process", "node"),
                                                       None,
                                                       (*_RESERVE_QUANTITY, ("process", "part"), ("node", "part"))),

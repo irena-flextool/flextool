@@ -1,6 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
+from flextool.process_outputs.out_fees import PERIOD_LINE as FEE_PERIOD_LINE, STEP_LINE as FEE_STEP_LINE, fee_cost_lines
 from flextool.process_outputs.out_storage import by_storage, storage_flows
 
 
@@ -78,6 +79,11 @@ def cost_summaries(par, s, v, r, debug):
         costs_dt['downward reserve slack penalty'] = r.costPenalty_reserve_upDown_dt.xs('down', level='updown', axis=1).sum(axis=1)
     except KeyError:
         costs_dt['downward reserve slack penalty'] = 0.0
+    # The compliance fees (out_fees): a line only in a run with a fee, so the tables of the other runs keep their
+    # columns.  Not slack penalties: their own lines.
+    fee_dt, _fee_period = fee_cost_lines(v, costs_dt.index)
+    if fee_dt is not None:
+        costs_dt[FEE_STEP_LINE] = fee_dt
 
     results.append((costs_dt, 'costs_dt_p'))
 
@@ -129,6 +135,10 @@ def cost_summaries(par, s, v, r, debug):
     investment_costs['fixed cost invested'] = r.costFixedInvested_d / to_millions
     investment_costs['fixed cost reduction of divestments'] = r.costFixedDivested_d / to_millions
     investment_costs['capacity margin penalty'] = r.costPenalty_capacity_margin_d / to_millions
+    _fee_dt, fee_period = fee_cost_lines(v, costs_dt.index, period_index=investment_index)
+    if fee_period is not None:
+        # A year's fee of the per-period rows, discounted like operations.
+        investment_costs[FEE_PERIOD_LINE] = fee_period.mul(discount_ops.reindex(investment_index)) / to_millions
     investment_costs = investment_costs.fillna(0.0)
 
     # Annualized: every category is the discounted cost divided by the period's discount factor (investment for the
@@ -140,7 +150,7 @@ def cost_summaries(par, s, v, r, debug):
     for line in shown:
         annual_invest_costs[line] = investment_costs[line].div(discount_inv.reindex(investment_index), axis=0)
     for column in ('fixed cost pre-existing', 'fixed cost invested', 'fixed cost reduction of divestments',
-                   'capacity margin penalty'):
+                   'capacity margin penalty', *([FEE_PERIOD_LINE] if fee_period is not None else [])):
         annual_invest_costs[column] = investment_costs[column].div(discount_ops.reindex(investment_index), axis=0)
     annual_invest_costs = annual_invest_costs.fillna(0.0)
 

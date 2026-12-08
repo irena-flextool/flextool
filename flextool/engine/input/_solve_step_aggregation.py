@@ -65,6 +65,9 @@ TIME_AGGREGATION: dict[tuple[str, str], Agg] = {
     ("connection", "availability"): Agg.MEAN,
     ("connection", "efficiency"): Agg.HARMONIC,
     ("connection", "other_operational_cost"): Agg.MEAN,
+    # A compliance fee is a price per unit of deviation per hour (priced limits).
+    ("constraint", "fee_above"): Agg.MEAN,
+    ("constraint", "fee_below"): Agg.MEAN,
     ("flowGroup", "max_instant_flow"): Agg.MEAN,
     ("flowGroup", "min_instant_flow"): Agg.MEAN,
     ("group", "co2_price"): Agg.MEAN,

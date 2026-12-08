@@ -622,8 +622,7 @@ class SpineDbReader:
         # rather than just the deepest row's raw label.  Falls back to the
         # legacy deepest-wins path when classification is not possible
         # (no enums + silent labels, etc.).
-        from flextool.engine.input._param_shapes import PERIOD_TIME_PARAMS
-        if (entity_class, parameter_name) in PERIOD_TIME_PARAMS:
+        if self._period_time_placement(entity_class, parameter_name, rows):
             non_null = [(eid, v) for eid, v in rows if v is not None]
             if non_null:
                 rows_axes = self._classify_pt_rows(
@@ -678,10 +677,9 @@ class SpineDbReader:
             raise KeyError(
                 f"unknown parameter ({entity_class!r}, {parameter_name!r})"
             )
-        from flextool.engine.input._param_shapes import PERIOD_TIME_PARAMS
-        if (entity_class, parameter_name) not in PERIOD_TIME_PARAMS:
-            return set()
         rows = self._param_rows.get((cls_id, pdef["id"]), [])
+        if not self._period_time_placement(entity_class, parameter_name, rows):
+            return set()
         non_null = [(eid, v) for eid, v in rows if v is not None]
         if not non_null:
             # No explicit rows — the parameter resolves from its default.
@@ -740,6 +738,28 @@ class SpineDbReader:
             if self._entity_by_id[eid][0] == cls_id:
                 dims_of[eid] = tuple(elements)
         return dims_of
+
+    def _period_time_placement(self, entity_class: str, parameter_name: str,
+                               rows: "list[tuple[int, Any]]") -> bool:
+        """Whether the rows of ``entity_class.parameter_name`` are placed by the period / time classifier: a
+        :data:`._param_shapes.PERIOD_TIME_PARAMS` key, unless it is a :data:`._param_shapes.LADDER_PARAMS` key whose
+        rows are all ladders (a tier level named ``tier``; read positionally like the commodity ladders).  Ladder
+        and period / time rows of one parameter cannot share a frame: the fee reader reads each kind on its own view
+        (:func:`._param_shapes.resolve_ladder_param`), so meeting both here raises."""
+        from flextool.engine.input._param_shapes import LADDER_PARAMS, PERIOD_TIME_PARAMS, is_ladder_path
+        key = (entity_class, parameter_name)
+        if key not in PERIOD_TIME_PARAMS:
+            return False
+        if key not in LADDER_PARAMS:
+            return True
+        ladder = [is_ladder_path(tuple(self._index_name_path(v))) for _eid, v in rows if v is not None]
+        if not any(ladder):
+            return True
+        if all(ladder):
+            return False
+        raise FlexToolConfigError(
+            f"{entity_class}.{parameter_name}: internal error -- fee ladders and period / time values read in one "
+            "frame; read the parameter through resolve_ladder_param.")
 
     def without_entities(self, entity_class: str, parameter_name: str,
                          entities: "Iterable[tuple[str, ...]]") -> "SpineDbReader":
@@ -1232,9 +1252,8 @@ class SpineDbReader:
         # parameter no longer collide by position.  Returns ``None`` when
         # nothing can be classified (no enums + silent labels, etc.); the
         # legacy positional path below then runs, byte-for-byte as before.
-        from flextool.engine.input._param_shapes import PERIOD_TIME_PARAMS
         if (_PERIOD_TIME_PLACEMENT_ENABLED
-                and (entity_class, parameter_name) in PERIOD_TIME_PARAMS):
+                and self._period_time_placement(entity_class, parameter_name, rows)):
             pt = self._unroll_period_time_rows(
                 rows, ent_cols, parameter_name, entity_class,
             )

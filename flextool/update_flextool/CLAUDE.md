@@ -14,7 +14,7 @@
   `tests/test_export_to_tabular.py` catches drift).
 - Versions ≤ 24 use the `_pre_v26_template` JSON path, ≥ 25 the add_update_item path; the one canonical v25 template
   is `flextool/schemas/pre_v26/flextool_template_v25.json`.
-- `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`), shared
+- `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`, `v87`), shared
   helpers in `common.py`, the walk over the steps in `runner.py` (one `elif next_version == N:` per version), the
   refresh of a database at the current version in `head.py`; the public names in `__init__.py`.  A new version is a
   new `v<N>.py` and one elif in `runner.py`.  A module split is proved with `tools/split_check.py`.

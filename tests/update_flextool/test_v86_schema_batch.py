@@ -38,7 +38,6 @@ from spinedb_api import Array, Map, to_database
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX, migrate_database
-from flextool.update_flextool.db_migration.head import _refresh_head_schema
 from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch, plan_lifetime_method
 
 from tests.update_flextool._rerun import snapshot
@@ -228,36 +227,6 @@ def test_rerun_changes_nothing(migrated, tmp_path) -> None:
         _migrate_v86_schema_batch(db)
     assert snapshot(copy) == before
     assert "lifetime_method" not in out.getvalue()
-
-
-def test_head_refresh_adds_the_86_definitions(migrated, tmp_path) -> None:
-    """A database at 86 without the added definitions and members gets them from the refresh."""
-    url, _printed = migrated
-    copy = tmp_path / "head.sqlite"
-    shutil.copy(url.removeprefix("sqlite:///"), copy)
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        for cls, name in (("group", "co2_max_nested_method"), ("storage", "storage_nested_shortfall_penalty"),
-                          ("solve", "plans_to_lower_solve_periods")):
-            db.remove_item("parameter_definition", db.get_item("parameter_definition", entity_class_name=cls,
-                                                               name=name)["id"])
-        follow = next(lv for lv in db.get_items("list_value", parameter_value_list_name="storage_nested_method")
-                      if lv["parsed_value"] == "follow_quantity")
-        db.remove_item("list_value", follow["id"])
-        db.commit_session("drop the 86 additions")
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        _refresh_head_schema(db)
-        db.commit_session("refresh")
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        pdef = db.get_item("parameter_definition", entity_class_name="group", name="co2_max_nested_method")
-        assert pdef["parsed_value"] == "evenly_over_time"
-        assert db.get_item("parameter_definition", entity_class_name="storage",
-                           name="storage_nested_shortfall_penalty")
-        # A renamed definition comes back as the shipped schema has it (the refresh's test of a database at 86
-        # requires it, so without it the database would be refreshed at every open).
-        pdef = db.get_item("parameter_definition", entity_class_name="solve", name="plans_to_lower_solve_periods")
-        assert tuple(pdef["parameter_type_list"]) == ("array", "2d_map")
-        assert "follow_quantity" in {lv["parsed_value"] for lv in db.get_items(
-            "list_value", parameter_value_list_name="storage_nested_method")}
 
 
 def test_plan_without_scenarios_and_null_rows() -> None:

@@ -147,6 +147,10 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('constraint_period_method', 'constraint'): QuantityType.DIMENSIONLESS,
     # Whether a user constraint has a row per time step or one annualised total per period — an enum string.
     ('constant', 'constraint'): QuantityType.DIMENSIONLESS,
+    # Compliance fees of a user constraint: a price per unit of the constraint's own (user-chosen) unit, so no
+    # quantity type; the row's slack columns are unscaled like the row (CstrFamily(None)).
+    ('fee_above', 'constraint'): QuantityType.DIMENSIONLESS,
+    ('fee_below', 'constraint'): QuantityType.DIMENSIONLESS,
     # Right-hand side of the user constraint. A period map gives each period its own value; it must cover every period of the solve. Constant or p...
     # User constraints aggregate LHS terms whose units depend on the user's coefficient choices; the RHS constant lives
     # in that same composite coordinate. Layer-2 does not apply a per-row factor — column scalers propagate via the LHS.
@@ -781,6 +785,9 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     ("price_ladder_annual", "commodity"): "[CUR/MWh; MWh/a]",
     ("price_ladder_cumulative", "commodity"): "[CUR/MWh; MWh]",
     ("price", "commodity"): "[CUR/MWh or other unit]",
+    # A compliance fee per unit of the user constraint's own unit.
+    ("fee_above", "constraint"): "[CUR per unit of the constraint]",
+    ("fee_below", "constraint"): "[CUR per unit of the constraint]",
     # A capacity, or a number of units with virtual_unitsize.
     ("existing", "unit"): "[MW or count]",
     ("existing", "connection"): "[MW or count]",

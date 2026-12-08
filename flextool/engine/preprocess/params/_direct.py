@@ -226,6 +226,38 @@ def apply_constraint_no_limit(source: "InputSource", flex_data: object) -> None:
         flex_data.p_constraint_constant = Param(const.dims, kept.lazy())
 
 
+#: The sides of a user constraint that its sense makes hard (the others are free): a fee makes a side priced.
+CONSTRAINT_HARD_SIDES: dict[str, tuple[str, ...]] = {
+    "equal": ("above", "below"), "less_than": ("above",), "greater_than": ("below",),
+}
+
+
+def apply_constraint_fees(source: "InputSource", flex_data: object, dt: "pl.DataFrame | None") -> None:
+    """``constraint.fee_above`` / ``fee_below`` → ``p_constraint_fee_<side>`` and ``..._quantity``
+    (:func:`params._fees.fee_from_source`; None without a fee on that side).  A fee of 0 on an unlimited tier of a
+    side the constraint's sense makes hard (``CONSTRAINT_HARD_SIDES``) makes the limit free there: warning W-0597."""
+    from flextool.engine.preprocess.params._fees import TIER, fee_from_source
+
+    senses = dict(constraint_sense_from_source(source).select(pl.col("cn").cast(pl.Utf8),
+                                                              pl.col("sense").cast(pl.Utf8)).iter_rows())
+    free: list[tuple[str, str]] = []
+    for side in ("above", "below"):
+        fee = fee_from_source(source, "constraint", f"fee_{side}", "cn", dt)
+        setattr(flex_data, f"p_constraint_fee_{side}", None if fee is None else fee[0])
+        setattr(flex_data, f"p_constraint_fee_{side}_quantity", None if fee is None else fee[1])
+        if fee is None:
+            continue
+        price, cap = (p.frame.collect() if isinstance(p.frame, pl.LazyFrame) else p.frame for p in fee)
+        zero = (price.filter(pl.col("value") == 0.0).select("cn", "d", TIER).unique()
+                .join(cap.filter(pl.col("value").is_infinite()), on=["cn", "d", TIER], how="semi"))
+        free += [(cn, side) for cn in sorted(zero.get_column("cn").cast(pl.Utf8).unique().to_list())
+                 if side in CONSTRAINT_HARD_SIDES.get(senses.get(cn, "equal"), ())]
+    if free:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0597", [cn for cn, _side in free], per_run=True,
+                                  details={cn: f"fee_{side} 0" for cn, side in free})
+
+
 def constraint_period_total_from_source(source: "InputSource") -> pl.DataFrame | None:
     """``constraint.constraint_period_method`` → the ``(cn,)`` set of the constraints with ``period_total`` (one
     annualised row per period, ``_eq_user_constraints``); None when no constraint has it (the default
@@ -3053,6 +3085,7 @@ def apply_direct_params_b(source: "InputSource",
     flex_data.p_constraint_constant = p_constraint_constant_from_source(source, period_filter=dt,
                                                                         active_solve=active_solve)
     apply_constraint_no_limit(source, flex_data)
+    apply_constraint_fees(source, flex_data, dt)
 
     # ─── Δ.4b — group scalar (no period) ─────────────────────────────────
     for fn, field in (

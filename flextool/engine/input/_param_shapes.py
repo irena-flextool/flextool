@@ -319,6 +319,17 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # cost wiring in ``_load_online``).
     # User-constraint right-hand side: constant, or a period map that covers every period of the solve.
     ("constraint", "constant"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # Compliance fees of a user constraint (priced limits): constant, period, time, period + time, or a fee ladder
+    # (tier -> {price, quantity}, optionally under a period).  Both numeric and ladder shapes: a value is a ladder when
+    # its tier level is named ``tier`` (:func:`ladder_entities`); read by ``params/_fees.fee_from_source``.
+    ("constraint", "fee_above"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    },
+    ("constraint", "fee_below"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    },
     ("unit", "startup_cost"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # Connection startup cost (connections with a startup_method): same shapes as the unit's.
     ("connection", "startup_cost"): {Shape.SCALAR, Shape.MAP_PERIOD},
@@ -1005,6 +1016,28 @@ _FACET_SHAPES: "frozenset[Shape]" = frozenset((Shape.MAP_TIER_FACET, Shape.MAP_P
 _CURVE_SHAPES: "frozenset[Shape]" = frozenset((Shape.MAP_LOAD, Shape.MAP_PERIOD_LOAD))
 
 
+# ---------------------------------------------------------------------------
+# LADDER_PARAMS — parameters that take a number / period / time value or a tier ladder
+# ---------------------------------------------------------------------------
+#
+# The compliance fees of the priced limits take both: a constant, period or time value, or a ladder
+# ``tier -> {price, quantity}`` (optionally under a period).  The facet recogniser is label-agnostic only where the
+# depth is unambiguous; here a depth-2 value can be a period + time map or a ladder, so a value is a ladder when its
+# tier level (the level above the price / quantity level) is named ``tier`` (:func:`is_ladder_path`).  Each kind is
+# read on its own view (:func:`resolve_ladder_param`).
+LADDER_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
+    key
+    for key, shapes in PARAM_ALLOWED_SHAPES.items()
+    if _FACET_SHAPES & set(shapes) and set(shapes) - _FACET_SHAPES
+)
+
+
+def is_ladder_path(path: "tuple[str | None, ...]") -> bool:
+    """Whether a value with the raw per-level labels *path* is a tier ladder of a :data:`LADDER_PARAMS` parameter:
+    two or three levels, the one above the last (the price / quantity level) named ``tier``."""
+    return len(path) in (2, 3) and _normalise_label(path[-2]) == "tier"
+
+
 def _levels(n: int) -> str:
     return f"{n} level" if n == 1 else f"{n} levels"
 
@@ -1040,8 +1073,14 @@ def _label_path_problem(path: "tuple[str | None, ...]", allowed: "set[Shape]",
     the value's keys later.  Price-ladder levels: level 1 of a 3-level ladder is the period (named ``period``
     or unnamed); the tier and price / quantity levels may have any name except ``period`` / ``time``.  Part-load
     curve levels: level 1 of a 2-level curve is the period (named ``period`` or unnamed); the load level may have
-    any name except ``period`` / ``time``.
+    any name except ``period`` / ``time``.  A parameter that takes both numbers and ladders (:data:`LADDER_PARAMS`):
+    a value whose tier level is named ``tier`` (:func:`is_ladder_path`) is checked as a ladder, any other as a
+    constant or a period / time map.
     """
+    if allowed & _FACET_SHAPES and allowed - _FACET_SHAPES:
+        if is_ladder_path(tuple(path)):
+            return _label_path_problem(path, allowed & _FACET_SHAPES, False)
+        allowed = allowed - _FACET_SHAPES
     norm = ["time" if n == "t" else n for n in (_normalise_label(lbl) for lbl in path)]
     depth = len(norm)
     candidates = [s for s in allowed if shape_rank(s) == depth]
@@ -1128,6 +1167,9 @@ def entity_label_path_error(entity_class: str, parameter_name: str,
     more = f" (and {len(problems) - 5} more)" if len(problems) > 5 else ""
     if allowed <= _CURVE_SHAPES:
         hint = "Name level 1 of a curve per period 'period' or leave it unnamed."
+    elif allowed & _FACET_SHAPES and allowed - _FACET_SHAPES:
+        hint = ("Name the map's index levels 'period' / 'time' as the parameter expects, or leave them unnamed; name "
+                "the tier level of a ladder 'tier'.")
     else:
         hint = "Name the map's index levels 'period' / 'time' as the parameter expects, or leave them unnamed."
     return (f"{'; '.join(problems[:5])}{more}. This parameter takes {allowed_shapes_in_words(allowed)}. "
@@ -2164,6 +2206,8 @@ def resolve_param_shape(
     entity_class: str,
     parameter_name: str,
     period_filter: "pl.DataFrame | None" = None,
+    *,
+    shapes: "frozenset[Shape] | None" = None,
 ) -> "ResolvedShape | None":
     """DB-driven shape detection + per-parameter allow-list validation.
 
@@ -2226,7 +2270,7 @@ def resolve_param_shape(
     level is unnamed, each depth is read on its own (:func:`_resolve_by_depth`).  When a shape was read from
     an unnamed map's depth or keys, a one-line note says so (once per parameter and run).
     """
-    resolved = _resolve_param_shape(source, entity_class, parameter_name, period_filter)
+    resolved = _resolve_param_shape(source, entity_class, parameter_name, period_filter, shapes)
     if resolved is not None:
         _shape_read_notice(source, entity_class, parameter_name, resolved)
         if resolved.key != (entity_class, parameter_name):
@@ -2239,8 +2283,11 @@ def _resolve_param_shape(
     entity_class: str,
     parameter_name: str,
     period_filter: "pl.DataFrame | None",
+    shapes: "frozenset[Shape] | None" = None,
 ) -> "ResolvedShape | None":
-    """:func:`resolve_param_shape` without the note."""
+    """:func:`resolve_param_shape` without the note.  *shapes* narrows the allow-list (a subset of it); a
+    :data:`LADDER_PARAMS` parameter without it is read as a number / period / time value (its ladders are read by
+    :func:`resolve_ladder_param`)."""
     key = (entity_class, parameter_name)
     allowed = PARAM_ALLOWED_SHAPES.get(key)
     if allowed is None:
@@ -2248,6 +2295,13 @@ def _resolve_param_shape(
             f"resolve_param_shape: parameter {key!r} is not in "
             f"PARAM_ALLOWED_SHAPES.  Add an explicit allow-list entry "
             f"to flextool/engine/input/_param_shapes.py.")
+    if shapes is not None:
+        if not set(shapes) <= allowed:
+            raise FlexToolConfigError(f"resolve_param_shape: shapes {sorted(s.value for s in shapes)} of {key!r} "
+                                      "are not all in its PARAM_ALLOWED_SHAPES entry.")
+        allowed = set(shapes)
+    elif key in LADDER_PARAMS:
+        allowed = allowed - _FACET_SHAPES
 
     stochastic = stochastic_time_entities(source, entity_class, parameter_name)
     if stochastic:
@@ -2262,7 +2316,8 @@ def _resolve_param_shape(
                 frame=pl.DataFrame(schema={**{c: pl.Utf8 for c in ent_cols}, "value": pl.Float64}),
                 entity_dim_columns=tuple(ent_cols), period_index_column=None, time_index_column=None)
         else:
-            resolved = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter)
+            resolved = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter,
+                                           shapes=shapes)
             if resolved is None:
                 return None
         return dataclasses.replace(resolved, stochastic_entities=stochastic, stochastic_key=key)
@@ -2364,7 +2419,7 @@ def _resolve_param_shape(
                         source, entity_class, parameter_name, drop, "no_key_in_solve",
                     )
                     return resolve_param_shape(
-                        view, entity_class, parameter_name, period_filter=period_filter,
+                        view, entity_class, parameter_name, period_filter=period_filter, shapes=shapes,
                     )
                 if axis_of:
                     return _per_entity_resolved(
@@ -2482,6 +2537,8 @@ def resolve_facet_groups(
     source: "InputSource",
     entity_class: str,
     parameter_name: str,
+    *,
+    shapes: "frozenset[Shape] | None" = None,
 ) -> "list[ResolvedShape]":
     """Resolve a facet-leaf parameter (the commodity price ladders) whose entities may author it at more
     than one depth: ``commodity.price_ladder_annual`` admits both the depth-2 form (``tier -> {price,
@@ -2506,7 +2563,7 @@ def resolve_facet_groups(
     level raises ``FlexToolConfigError`` naming the entity.  Different depths are fine (split here).  A source without
     ``parameter_entity_label_paths`` (or that raises ``KeyError`` for this key) falls back to a single
     whole-frame :func:`resolve_param_shape` call -- the pre-existing behaviour for every reader that
-    cannot report per-entity depths.
+    cannot report per-entity depths.  *shapes* narrows the allow-list (:func:`resolve_param_shape`).
     """
     fn = getattr(source, "parameter_entity_label_paths", None)
     if fn is not None:
@@ -2517,24 +2574,25 @@ def resolve_facet_groups(
     else:
         paths = None
     if paths is None:
-        resolved = resolve_param_shape(source, entity_class, parameter_name)
+        resolved = resolve_param_shape(source, entity_class, parameter_name, shapes=shapes)
         return [resolved] if resolved is not None else []
     allowed = PARAM_ALLOWED_SHAPES.get((entity_class, parameter_name))
     if allowed is not None:
-        _check_entity_label_paths(source, entity_class, parameter_name, allowed)
+        _check_entity_label_paths(source, entity_class, parameter_name,
+                                  set(shapes) if shapes is not None else allowed)
 
     by_depth: "dict[int, list[tuple[str, ...]]]" = {}
     for ent, path in paths.items():
         by_depth.setdefault(len(path), []).append(ent)
     if len(by_depth) <= 1:
-        resolved = resolve_param_shape(source, entity_class, parameter_name)
+        resolved = resolve_param_shape(source, entity_class, parameter_name, shapes=shapes)
         return [resolved] if resolved is not None else []
 
     out: "list[ResolvedShape]" = []
     for depth in sorted(by_depth):
         others = frozenset(e for d, ents in by_depth.items() if d != depth for e in ents)
         view = _view_without(source, entity_class, parameter_name, others, "facet_depth")
-        resolved = resolve_param_shape(view, entity_class, parameter_name)
+        resolved = resolve_param_shape(view, entity_class, parameter_name, shapes=shapes)
         if resolved is not None:
             out.append(resolved)
     return out
@@ -2616,6 +2674,38 @@ def facet_long_frame(
 
     raise FlexToolConfigError(
         f"facet_long_frame: unsupported shape {resolved.shape!r} (expected a facet-leaf shape).")
+
+
+def resolve_ladder_param(
+    source: "InputSource",
+    entity_class: str,
+    parameter_name: str,
+    period_filter: "pl.DataFrame | None" = None,
+) -> "tuple[ResolvedShape | None, list[ResolvedShape]]":
+    """``(numbers, ladders)`` of a :data:`LADDER_PARAMS` parameter: the entities whose value is a constant or a
+    period / time map resolved as by :func:`resolve_param_shape`, and the facet groups
+    (:func:`resolve_facet_groups`) of the entities whose value is a tier ladder (:func:`is_ladder_path`).  Each kind
+    is read on a view without the other kind's values, so the reader never meets both in one frame.  Every entity's
+    label path is checked against the whole allow-list first (:func:`_check_entity_label_paths`)."""
+    key = (entity_class, parameter_name)
+    if key not in LADDER_PARAMS:
+        raise FlexToolConfigError(f"resolve_ladder_param: {key!r} is not a LADDER_PARAMS parameter.")
+    _check_entity_label_paths(source, entity_class, parameter_name, PARAM_ALLOWED_SHAPES[key])
+    fn = getattr(source, "parameter_entity_label_paths", None)
+    try:
+        paths = fn(entity_class, parameter_name) if fn is not None else {}
+    except KeyError:
+        paths = {}
+    ladders = frozenset(e for e, path in paths.items() if is_ladder_path(tuple(path)))
+    if not ladders:
+        return resolve_param_shape(source, entity_class, parameter_name, period_filter=period_filter), []
+    others = frozenset(e for e in paths if e not in ladders)
+    numbers = None
+    if others:
+        view = _view_without(source, entity_class, parameter_name, ladders, "ladder_numbers")
+        numbers = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter)
+    view = _view_without(source, entity_class, parameter_name, others, "ladder_tiers") if others else source
+    return numbers, resolve_facet_groups(view, entity_class, parameter_name, shapes=_FACET_SHAPES)
 
 
 # ---------------------------------------------------------------------------

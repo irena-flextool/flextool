@@ -249,6 +249,7 @@ def add_cstr(b: "_Build", name: str, *, over: pl.DataFrame, sense: str, lhs_term
     #             (add_row_rule_cstr): dc_flow_eq_coarse, capacityMargin_coarse, inertia_constraint_coarse,
     #             non_sync_constraint_coarse, {max,min}Instant_flow_coarse,
     #             process_constraint_{equal,less_than,greater_than}_coarse,
+    #             process_constraint_less_than_with_fee_below_coarse, process_constraint_greater_than_with_fee_above_coarse,
     #             non_anticipativity_storage_use_coarse   ({sfx} = _linear / _integer) ─────────────────────────
     # Σ_{t∈b} w[K,d,b,t] · ( LHS_t − RHS_t )  {≤,=,≥}  E[K,d,b]      w = Δt / Δ_b,  Δ_b = Σ_{t∈b} Δt
     #   ∀ coarse row key K (a coarse process p, or a row key whose every member is coarse: row_partition — a group
