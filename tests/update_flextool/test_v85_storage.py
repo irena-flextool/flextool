@@ -251,7 +251,7 @@ def test_a_built_file_keeps_no_copy(v84_db: Path, tmp_path: Path) -> None:
 
 def test_head_refresh_adds_a_missing_definition(migrated: dict, tmp_path: Path) -> None:
     """A database at the current version without a definition its step adds is refreshed (the definition comes back,
-    no value is written): at 86, ``storage.storage_nested_shortfall_penalty``."""
+    no value is written): at 87, ``constraint.fee_above``."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration import head, runner
 
@@ -259,8 +259,7 @@ def test_head_refresh_adds_a_missing_definition(migrated: dict, tmp_path: Path) 
     shutil.copy(migrated["path"], dst)
     url = f"sqlite:///{dst}"
     with open_database_mapping(url) as db:
-        (pdef,) = db.get_items("parameter_definition", entity_class_name="storage",
-                               name="storage_nested_shortfall_penalty")
+        (pdef,) = db.get_items("parameter_definition", entity_class_name="constraint", name="fee_above")
         db.remove_item("parameter_definition", pdef["id"])
         db.commit_session("a database at the current version without a definition of its step")
     assert head._head_schema_missing_ro(dst)
