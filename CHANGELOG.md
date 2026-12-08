@@ -6,6 +6,9 @@
   reserve, direction and group as `group__reserve__upDown` `price_t` (solve → period → time), the same values as
   the `reserve_price__upDown__group__dt` table.  A results database made by an earlier version gets the new
   parameter at the next run.
+- **Reserve price unit label is CUR/MWh.** The reserve price was labelled CUR/MW in the unit row of the CSV and
+  Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
+  one hour, CUR/MWh (the unit of `penalty_reserve`, CUR per MW per hour).  The values do not change.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

@@ -324,6 +324,10 @@ def test_reserve_price_round_trip(tmp_path):
         assert list(value.indexes) == ["s1"]
         assert value.get_value("s1").get_value("p2020").get_value("t01") == 12.5
         assert value.get_value("s1").get_value("p2020").get_value("t02") == 900.0
+        # CUR per MW held for one hour: the reserve rows are in MW and their shortfall costs penalty_reserve
+        # [CUR/MW per hour] · Δt, and the price divides the dual by Δt.
+        (definition,) = db.get_parameter_definition_items(entity_class_name="group__reserve__upDown", name="price_t")
+        assert definition["description"].startswith("[CUR/MWh] ")
 
 
 def test_two_runs_two_alternatives(tmp_path):
