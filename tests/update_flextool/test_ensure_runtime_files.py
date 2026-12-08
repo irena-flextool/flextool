@@ -259,3 +259,73 @@ def test_template_workbook_older_than_its_sqlite_is_rebuilt(workspace):
     os.utime(xlsx, (newer, newer))
     ensure_runtime_files()
     assert xlsx.stat().st_mtime == newer
+
+
+# ---------------------------------------------------------------------------
+# templates/input_data_template.sqlite is FlexTool's own: one left by an earlier FlexTool (an older data version) is
+# rebuilt from the master JSON, its old file kept as a .bak, and the empty Excel template made from it follows.
+# ---------------------------------------------------------------------------
+
+
+def _input_template(workspace):
+    return workspace / "templates" / "input_data_template.sqlite", workspace / "templates" / "empty_input_template.xlsx"
+
+
+def test_input_template_of_an_older_version_is_rebuilt_and_its_workbook_follows(workspace):
+    import os
+    import zipfile
+
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool import frozen as fz
+    from tests.update_flextool.test_frozen_guard import OLD, _set_version
+
+    ensure_runtime_files()
+    sqlite, xlsx = _input_template(workspace)
+    _set_version(sqlite, OLD)
+    old_digest = fz.sha256_of(sqlite)
+    # A workbook newer than the old template (both in the past): only a rebuilt template makes it older, so only then
+    # is it remade.
+    xlsx.write_bytes(b"a workbook of an earlier FlexTool")
+    past = sqlite.stat().st_mtime - 1000
+    os.utime(sqlite, (past, past))
+    os.utime(xlsx, (past + 10, past + 10))
+    user_db = workspace / "input_data.sqlite"
+    user_digest = fz.sha256_of(user_db)
+
+    ensure_runtime_files()
+
+    assert fz.read_db_version_ro(sqlite) == FLEXTOOL_DB_VERSION
+    backup = sqlite.with_name(f"input_data_template.sqlite.v{OLD}.bak")
+    assert fz.sha256_of(backup) == old_digest
+    with zipfile.ZipFile(xlsx) as book:
+        assert "storage_c" in book.read("xl/workbook.xml").decode("utf-8")
+    assert fz.sha256_of(user_db) == user_digest  # the user's own input database is not touched
+
+
+def test_current_input_template_is_left_untouched(workspace):
+    from flextool.update_flextool import frozen as fz
+
+    ensure_runtime_files()
+    sqlite, xlsx = _input_template(workspace)
+    digest, mtime, xlsx_mtime = fz.sha256_of(sqlite), sqlite.stat().st_mtime_ns, xlsx.stat().st_mtime_ns
+
+    ensure_runtime_files()
+
+    assert (fz.sha256_of(sqlite), sqlite.stat().st_mtime_ns, xlsx.stat().st_mtime_ns) == (digest, mtime, xlsx_mtime)
+    assert not list(sqlite.parent.glob("input_data_template.sqlite.v*.bak"))
+
+
+def test_frozen_input_template_of_an_older_version_is_not_replaced(workspace):
+    from flextool.update_flextool import frozen as fz
+    from tests.update_flextool.test_frozen_guard import OLD, _mark_frozen, _set_version
+
+    ensure_runtime_files()
+    sqlite, _ = _input_template(workspace)
+    _set_version(sqlite, OLD)
+    _mark_frozen(sqlite)
+    digest = fz.sha256_of(sqlite)
+
+    ensure_runtime_files()
+
+    assert fz.sha256_of(sqlite) == digest
+    assert not list(sqlite.parent.glob("input_data_template.sqlite.v*.bak"))

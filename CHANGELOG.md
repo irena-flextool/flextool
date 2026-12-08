@@ -418,6 +418,13 @@ contains.
 
 ### Fixes
 
+- **The empty Excel template of a workspace set up by FlexTool 4.7 gets the storage sheets.** FlexTool made
+  `templates/input_data_template.sqlite` only when it was missing, so a workspace from an earlier FlexTool kept the
+  old one and `templates/empty_input_template.xlsx` made from it had no storage sheets (and still had
+  `node_s_availability` and `node_profile`). FlexTool now rebuilds that template when it is older than the current
+  data version, as it does for the example databases, keeps the old file as
+  `input_data_template.sqlite.v<version>.bak`, and the Excel template follows.
+
 - **A database upgrade no longer leaves `<database>.migrate.lock` files beside the database.** The lock that keeps
   two upgrades of one database apart is removed when the upgrade ends (also when it fails or is cancelled). A lock
   file left by FlexTool 4.7 and older goes at the next upgrade of its database, and the FlexTool window removes the

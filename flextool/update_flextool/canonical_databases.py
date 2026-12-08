@@ -117,6 +117,26 @@ def _build(json_abs: Path, sqlite_abs: Path) -> None:
         staging.unlink(missing_ok=True)
 
 
+def rebuild_if_stale(json_abs: Path, sqlite_abs: Path) -> bool:
+    """Rebuild the FlexTool-owned *sqlite_abs* from *json_abs* when it is older than this FlexTool.
+
+    Stale is :func:`_stale_version`: an older data version (or a current one missing part of the current schema
+    step); a frozen file, or one whose version cannot be read, is left as it is.  The old file is kept as
+    ``<name>.v<version>.bak`` (an existing backup of that version is not overwritten).  Returns whether it rebuilt.
+    """
+    old_version = _stale_version(sqlite_abs)
+    if old_version is None:
+        return False
+    backup = sqlite_abs.with_name(f"{sqlite_abs.name}.v{old_version}.bak")
+    if not backup.exists():
+        staging = backup.with_name(f".{backup.name}.{os.getpid()}")
+        shutil.copy2(sqlite_abs, staging)
+        os.replace(staging, backup)
+    _build(json_abs, sqlite_abs)
+    print(f"Rebuilt {sqlite_abs.name} (version {old_version}) from {json_abs.name}; old file: {backup.name}")
+    return True
+
+
 def materialize(overwrite: bool = False) -> None:
     """Create every canonical SQLite from its JSON source.
 
@@ -140,16 +160,7 @@ def materialize(overwrite: bool = False) -> None:
             print(f"!! canonical JSON missing in package: {db.json_name}")
             continue
         if sqlite_abs.exists() and not overwrite:
-            old_version = _stale_version(sqlite_abs)
-            if old_version is None:
-                continue
-            backup = sqlite_abs.with_name(f"{sqlite_abs.name}.v{old_version}.bak")
-            if not backup.exists():
-                staging = backup.with_name(f".{backup.name}.{os.getpid()}")
-                shutil.copy2(sqlite_abs, staging)
-                os.replace(staging, backup)
-            _build(json_abs, sqlite_abs)
-            print(f"Rebuilt {db.sqlite_path} (version {old_version}) from {db.json_name}; old file: {backup.name}")
+            rebuild_if_stale(json_abs, sqlite_abs)
             continue
         if sqlite_abs.exists():
             sqlite_abs.unlink()
