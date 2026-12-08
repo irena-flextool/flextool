@@ -1,6 +1,7 @@
-## Release 4.9.0 (unreleased) — compliance fees on limits (data version 87)
+## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price (data version 87)
 
-Data version 87 adds parameters only: a model without them solves the same LP as in 4.8.0.
+Data version 87 adds parameters and widens the allowed value types of `commodity.price`: a migrated database
+solves the same model, and a model without the new values solves the same LP as in 4.8.0.
 
 ### New features
 
@@ -14,6 +15,13 @@ Data version 87 adds parameters only: a model without them solves the same LP as
   give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
   `user constraint fee` / `user constraint period fee` in a run with a fee. Reference: User constraints,
   "Compliance fees".
+- **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
+  and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
+  in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;
+  otherwise every forecast pays the price of the branch marked `realized: yes`. The checks of the other
+  stochastic-time values apply (a forecasts-only fan needs a value for every forecast or none, and a realized branch
+  for a commodity outside such a group; the forecasts must cover the horizon). Fuel-price uncertainty no longer has to be given as
+  `other_operational_cost` on each unit that burns the fuel.
 
 ### Improvements
 

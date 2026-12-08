@@ -89,7 +89,7 @@ The emissions that the CO2 price and the limits apply to are the fuel drawn from
 
 ## Stochastics
 
-- `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it.
+- `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it. A node of a commodity in the group makes the commodity's stochastic-time `price` per forecast for every unit that uses the commodity's nodes, and a unit, node or connection in the group does the same for a stochastic-time profile it uses.
 
 ## Decomposition (spatial Benders)
 

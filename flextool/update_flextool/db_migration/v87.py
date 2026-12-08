@@ -1,9 +1,16 @@
 """Data version 87 (FlexTool 4.9.0): one step, :func:`_migrate_v87_schema_batch`, made of one part per feature.  The
 parts so far: the compliance fees of the priced limits on user constraints (``constraint.fee_above`` /
-``fee_below``).  The step is run by ``db_migration``."""
+``fee_below``) and the stochastic commodity price (``commodity.price`` takes a stochastic-time map).  The step is run
+by ``db_migration``."""
 from __future__ import annotations
 
-from flextool.update_flextool.db_migration.common import _commit_step, _ensure_parameter_group, _pdef_or_none
+from flextool.update_flextool.db_migration.common import (
+    _apply_text_edits,
+    _commit_step,
+    _ensure_parameter_group,
+    _pdef_or_none,
+)
+from flextool.update_flextool.db_migration.v77 import _v77_union_types
 
 
 # --- PL: priced limits (compliance fees) --------------------------------------------------------------------------
@@ -48,10 +55,41 @@ def _v87_priced_limits_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+# --- SCP: stochastic commodity price -----------------------------------------------------------------------------
+
+#: The type list ``commodity.price`` is widened to (a union: a type the database already allows stays).
+V87_COMMODITY_PRICE_TYPES: tuple[str, ...] = ("float", "1d_map", "3d_map")
+
+_V87_COMMODITY_PRICE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("commodity", "price"): (
+        ("Price of the commodity. Constant, period or time.",
+         "Price of the commodity. Constant, period, time or stochastic time. A stochastic-time price is read "
+         "per forecast when a node of the commodity is in a group with include_stochastics; otherwise every "
+         "forecast reads the price of the realized branch."),),
+    ("group", "include_stochastics"): (
+        ("Includes the stochastic branches to be used for the nodes/units/connections in this group",
+         "Includes the stochastic branches to be used for the nodes/units/connections in this group (a node of a "
+         "commodity in the group also makes the commodity's stochastic-time price per forecast)"),),
+}
+
+
+def _v87_scp_commodity_price(db) -> None:
+    """``commodity.price``: the type list gains ``3d_map`` (stochastic time) and the description says so; the
+    description of ``group.include_stochastics`` names the commodity price (a description the user edited keeps its
+    other text).  No value is rewritten; results unchanged: no marker.  Idempotent; no commit."""
+    pdef = _pdef_or_none(db, "commodity", "price")
+    if pdef is not None:
+        union = _v77_union_types(pdef["parameter_type_list"], V87_COMMODITY_PRICE_TYPES)
+        if tuple(pdef["parameter_type_list"] or ()) != union:
+            db.update_parameter_definition(id=pdef["id"], parameter_type_list=union)
+    _apply_text_edits(db, _V87_COMMODITY_PRICE_TEXT_EDITS)
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has)."""
+    """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
+    The commodity price part adds none (it widens a type list)."""
     return {(cls, name) for cls, name, *_rest in V87_FEE_DEFINITIONS}, {}
 
 
@@ -63,6 +101,8 @@ def _v87_definitions(db) -> None:
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
-    idempotent: PL (the compliance fees of the priced limits)."""
+    idempotent: PL (the compliance fees of the priced limits), SCP (``commodity.price`` takes a stochastic-time map)."""
     _v87_priced_limits_definitions(db)
-    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints")
+    _v87_scp_commodity_price(db)
+    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints; commodity.price takes a "
+                     "stochastic-time map")

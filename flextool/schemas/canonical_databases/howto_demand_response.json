@@ -608,7 +608,7 @@
       "price",
       null,
       null,
-      "[CUR/MWh or other unit] Price of the commodity. Constant, period or time.",
+      "[CUR/MWh or other unit] Price of the commodity. Constant, period, time or stochastic time. A stochastic-time price is read per forecast when a node of the commodity is in a group with include_stochastics; otherwise every forecast reads the price of the realized branch.",
       "basics"
     ],
     [
@@ -1277,7 +1277,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Includes the stochastic branches to be used for the nodes/units/connections in this group",
+      "[yes/no] Includes the stochastic branches to be used for the nodes/units/connections in this group (a node of a commodity in the group also makes the commodity's stochastic-time price per forecast)",
       "model"
     ],
     [
@@ -3614,6 +3614,12 @@
       "price",
       "map",
       1
+    ],
+    [
+      "commodity",
+      "price",
+      "map",
+      3
     ],
     [
       "commodity",

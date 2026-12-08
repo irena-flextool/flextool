@@ -261,7 +261,7 @@ class ParamAxes:
 # meaning: 1d_map(period) or scalar, no time variant.  Used for
 # parameters in ``X_PERIOD_PARAM`` but NOT ``X_TIME_PARAM``.
 #
-# `write_pdtCommodity` cascade is pt → pd → p → 0 (no pbt).
+# `write_pdtCommodity` cascade is pbt fold → pt → pd → p → 0 (the pbt fold: STOCHASTIC_TIME_PARAMS).
 PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # ─── group: (period, time) Params ────────────────────────────────────
     # GROUP_TIME_PARAM = {co2_price, max_instant_flow, min_instant_flow}.
@@ -460,7 +460,8 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     },
     # ─── commodity: time Params ──────────────────────────────────────────
     # commodityTimeParam = {price}.
-    # Cascade: pt → pd → p → 0 (write_pdtCommodity, no pbt).
+    # Cascade: pt → pd → p → 0 (write_pdtCommodity); a stochastic-time map is read from the emit fold
+    # (STOCHASTIC_TIME_PARAMS).
     ("commodity", "price"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME,
     },
@@ -653,6 +654,9 @@ PERIOD_TIME_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
 #   reserve__upDown__group.reservation
 #                                pdtReserve_upDown_group: every reserve__upDown__group row; consumer:
 #                                the same rows                                                covered
+#   commodity.price              pdtCommodity: every commodity (per forecast branch when a node of the
+#                                commodity is in an include_stochastics group, else the realized branch);
+#                                consumer: the commodity cost terms                           covered
 # Connection parameters have no rank 3 in the schema and stay out (a labelled rank-3 connection value keeps
 # the classifier's "not a valid axis" error).
 STOCHASTIC_TIME_PARAMS: "dict[tuple[str, str], tuple[str, tuple[str, ...]]]" = {
@@ -666,6 +670,7 @@ STOCHASTIC_TIME_PARAMS: "dict[tuple[str, str], tuple[str, tuple[str, ...]]]" = {
     ("unit__outputNode", "other_operational_cost"): ("solve_data/pdtProcess_sink", ("process", "sink")),
     ("reserve__upDown__group", "reservation"): ("solve_data/pdtReserve_upDown_group",
                                                 ("reserve", "upDown", "group")),
+    ("commodity", "price"): ("solve_data/pdtCommodity", ("commodity",)),
 }
 
 # Accepted index_name per level of a stochastic-time map (a silent ``x`` / empty label is accepted at any
