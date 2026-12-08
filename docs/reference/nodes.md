@@ -13,7 +13,7 @@ These parameters will define how the node will behave and use the data it is giv
     - *use_original* - does not scale the original time series (no value defaults here)
     - *no_inflow* - ignores any inserted inflow time series
     - *scale_to_annual_flow* - will scale the time series to match the `annual_flow` so that the sum of inflow is multiplied by 8760/`hours_in_solve`
-    - *scale_in_proprotion* - calculates a scaling factor by dividing `annual_flow` with the sum of time series inflow (after it has been annualized using `timeline_duration_in_years`)
+    - *scale_in_proportion* - calculates a scaling factor by dividing `annual_flow` with the sum of the period's time series inflow, annualized by the length of the whole timeline (its hours / 8760)
 	- *scale_to_annual_and_peak_flow* - scales the time series to match the 'annual_flow' target while transforming the time series to match the highest load with the 'peak_inflow'
 - `unit_of_measure` - [text] The unit of the node's amounts, for example *m3*, *t* or *MWh_th* (default *MWh*). A label only: FlexTool converts nothing. The node's results and the inputs about it are labelled in it: flows and the capacity of a unit on its side per hour (m3 → m3/h), storage and `inflow` per time step in the unit (m3), annual results per year (m3/a), prices and penalties per the unit (CUR/m3). See [Unit of measure](#unit-of-measure).
 

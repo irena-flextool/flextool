@@ -128,7 +128,6 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
 - `timeline`: continuous timeline with a user-defined duration for each timestep. Timelines are used by time series data. A time series value whose time step is not a step of any timeline is not used (a warning names the parameter and the first such steps); a time series with none of its steps on a timeline is an error.
 
   - *timestep_duration*: a map with *timestep_name* as an index and *duration* as a value (hours, above 0). Only the timelines a solve uses (through the timesets of its `period_timeset`, or the timeset a solve without `period_timeset` takes by default) need durations; a spare timeline without them is ignored.
-  - *timeline_duration_in_years* Total duration of the timeline in years. Used to relate operational part of the model with the annualized part of the model.
 
 ### Leaving out detail in a solve
 
