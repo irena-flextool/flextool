@@ -1,4 +1,4 @@
-"""A stochastic-time ``commodity.price`` (item 1006, 4.9.0 D4).
+"""A stochastic-time ``commodity.price``.
 
 ``docs/how_to/stochastics.md`` and ``docs/reference/commodities.md``: ``price`` takes the three-level map
 ``branch → analysis_time → time`` of the other stochastic-time parameters.  When a node of the commodity

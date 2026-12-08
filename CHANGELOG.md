@@ -9,8 +9,8 @@ the same model.
   and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
   in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;
   otherwise every forecast pays the price of the branch marked `realized: yes`. The checks of the other
-  stochastic-time values apply (every forecast or none, a realized branch for a commodity outside such a group in a
-  forecasts-only fan, forecasts that cover the horizon). Fuel-price uncertainty no longer has to be given as
+  stochastic-time values apply (a forecasts-only fan needs a value for every forecast or none, and a realized branch
+  for a commodity outside such a group; the forecasts must cover the horizon). Fuel-price uncertainty no longer has to be given as
   `other_operational_cost` on each unit that burns the fuel.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)

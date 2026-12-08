@@ -1669,15 +1669,17 @@ class _CommodityFold:
     """The stochastic-time inputs of ``pdtCommodity``, shared by :func:`derive_pdtCommodity` and
     :func:`derive_pdtCommodity_vectorized`.
 
-    ``pbt`` (``solve_data/pbt_commodity``, keys ``(commodity, param, branch, analysis_time, time)``), the fold
-    indexes of the solve, and ``stoch``: the commodities read per forecast branch -- those with a node
-    (``commodity__node``) in a group with ``include_stochastics`` (4.9.0 D4).  Every other commodity reads the
-    realized branch (the parent-period fold).  The input checks of the other stochastic-time readers run here.
+    ``pbt`` (``solve_data/pbt_commodity``, keys ``(commodity, param, branch, analysis_time, time)``; commodities
+    with a price ladder are left out, their ``price`` is not used), the fold indexes of the solve, and ``stoch``: the
+    commodities read per forecast branch -- those with a node (``commodity__node``) in a group with
+    ``include_stochastics``.  Every other commodity reads the realized branch (the parent-period fold).  The input
+    checks of the other stochastic-time readers run here.
     """
 
     def __init__(self, input_dir: Path, solve_data_dir: Path, commodities: list[str],
                  *, provider: "object | None") -> None:
-        read = set(commodities)
+        read = set(commodities) - set(_read_singles(solve_data_dir / "commodity_with_ladder.csv",
+                                                    provider=provider))
         self.pbt = {k: v for k, v in _read_pbt(solve_data_dir / "pbt_commodity.csv", provider=provider).items()
                     if k[0] in read}
         self.stoch: set[str] = set()

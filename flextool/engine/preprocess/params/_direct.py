@@ -2658,13 +2658,10 @@ def p_commodity_price_from_source(source: "InputSource",
                                    ) -> Param | None:
     """``commodity.price`` → ``Param(("c", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
-    shapes: scalar / 1d_map[period] / 1d_map[time] (no 2d_map per
-    flextool's ``write_pdtCommodity`` cascade pt → pd → p → 0).  None
-    default on the schema; CSV path slices ``pdtCommodity.csv``
-    (param='price') and emits explicit rows only.  A commodity whose price
-    is a stochastic-time map takes the emit's fold from ``pdtCommodity``
-    (``_param_shapes.STOCHASTIC_TIME_PARAMS``).
+    Uses :func:`._param_shapes.resolve_param_shape`: scalar / 1d_map[period] /
+    1d_map[time] (no 2d_map), or a stochastic-time map, which takes the
+    emit's fold from ``pdtCommodity`` (``_param_shapes.STOCHASTIC_TIME_PARAMS``).
+    None default on the schema; explicit rows only.
     """
     resolved = resolve_param_shape(
         source, "commodity", "price", period_filter=period_filter)

@@ -172,6 +172,8 @@ sheet_order:
   - storage_node
   - commodity_c
   - commodity_p
+  - commodity_t
+  - commodity_s
   - commodity_node
   - connection_c
   - connection_p
@@ -243,7 +245,7 @@ navigate_groups:
       - [storage_c, storage_p, storage_t, storage_s_availability]
       - ["", "", "", storage_s_inflow]
       - [storage_node]
-      - [commodity_c, commodity_p]
+      - [commodity_c, commodity_p, commodity_t, commodity_s]
       - [commodity_node]
       - [connection_c, connection_p, connection_t]
       - [connection_node]

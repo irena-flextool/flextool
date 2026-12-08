@@ -139,6 +139,8 @@ def test_vectorized_pdtCommodity_stochastic_fold(tmp_path):
       (``d1_a`` 40, ``d1_b`` 20) and the anchor ``d1`` its realized branch ``r`` (30).
     * ``gas`` has no such node: every period reads the realized branch (30), not its scalar 9.
     * ``oil`` has no stochastic value: its scalar 7 everywhere.
+    * ``lad`` has a price ladder: its stochastic-time price (a forecast left out, which would otherwise be an
+      error) is not read, so its scalar 5 stays.
     """
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
@@ -149,12 +151,13 @@ def test_vectorized_pdtCommodity_stochastic_fold(tmp_path):
         provider.put(stem, df)
 
     periods = ["d1", "d1_a", "d1_b"]
-    put("input", "commodity", pl.DataFrame({"commodity": ["coal", "gas", "oil"]}))
+    put("input", "commodity", pl.DataFrame({"commodity": ["coal", "gas", "oil", "lad"]}))
+    put("solve_data", "commodity_with_ladder", pl.DataFrame({"commodity": ["lad"]}))
     put("input", "commodity__node", pl.DataFrame({"commodity": ["coal", "gas"], "node": ["coal_n", "gas_n"]}))
     put("input", "group__node", pl.DataFrame({"group": ["sg", "other"], "node": ["coal_n", "gas_n"]}))
     put("input", "groupIncludeStochastics", pl.DataFrame({"group": ["sg"]}))
     put("input", "p_commodity", pl.DataFrame({
-        "commodity": ["gas", "oil"], "param": ["price", "price"], "value": [9.0, 7.0]}))
+        "commodity": ["gas", "oil", "lad"], "param": ["price"] * 3, "value": [9.0, 7.0, 5.0]}))
     put("solve_data", "period__branch", pl.DataFrame({"period": ["d1"] * 3, "branch": periods}))
     put("solve_data", "solve_branch__time_branch", pl.DataFrame({"period": periods, "branch": ["r", "a", "b"]}))
     put("solve_data", "first_timesteps", pl.DataFrame({"period": periods, "step": ["t1"] * 3}))
@@ -162,6 +165,7 @@ def test_vectorized_pdtCommodity_stochastic_fold(tmp_path):
         "period": [d for d in periods for _ in (1, 2)], "time": ["t1", "t2"] * 3}))
     price = {"a": 40.0, "b": 20.0, "r": 30.0}
     rows = [(c, "price", b, "t1", t, v) for c in ("coal", "gas") for b, v in price.items() for t in ("t1", "t2")]
+    rows += [("lad", "price", "a", "t1", t, 50.0) for t in ("t1", "t2")]
     put("solve_data", "pbt_commodity", pl.DataFrame(rows, orient="row", schema=[
         "commodity", "commodityParam", "branch", "time_start", "time", "pbt_commodity"]))
 
@@ -177,5 +181,6 @@ def test_vectorized_pdtCommodity_stochastic_fold(tmp_path):
             assert got[("coal", d, t)] == repr(want[d]), (d, t, got)
             assert got[("gas", d, t)] == repr(30.0), (d, t, got)
             assert got[("oil", d, t)] == repr(7.0), (d, t, got)
+            assert got[("lad", d, t)] == repr(5.0), (d, t, got)
     assert df_vec.equals(df_legacy), (
         f"stochastic pdtCommodity: vectorized != legacy.\nlegacy:\n{df_legacy}\nvec:\n{df_vec}")
