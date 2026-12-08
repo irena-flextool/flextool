@@ -447,7 +447,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "the shortfall (MW), the time step that binds and the penalty; the results have "
             "`capacity_margin_report` tables.\n\n"
             "**How to fix:** allow more investment (or existing capacity) in the group, lower "
-            "`capacity_margin`, or accept the penalty if it is meant as a price."
+            "`capacity_margin_absolute` or `capacity_margin_relative`, or accept the penalty if it is meant as a price."
         ),
     ),
     WarningSpec(

@@ -14,8 +14,8 @@ Both solves should solve the *same* periods using *different* `timeset` to repre
 
 Investment solve requires the parameters:
 
-- `Invest_periods`: Array of periods where investments can be made
-- `realised_invest_periods`: Array of periods that are output for investment decisions
+- `invest_periods`: Array of periods where investments can be made
+- `realized_invest_periods`: Array of periods that are output for investment decisions
 - `period_timeset`: Uses the *5weeks* as the timeset 
 
 Note that the `realized_invest_periods` is used instead of `realized_periods`, because we want the investment solve to only output investments.
@@ -26,23 +26,25 @@ The dispatch solve requires the parameters:
 - `realized_periods`: Array of output periods
 - `period_timeset`: Uses the *fullYear* as the timeset
 
-The sequence of solves is defined by the `model` parameter `solves`. Here it is an array where the first item is an investment_solve *5weeks_only_invest* and the second is the dispatch solve *y2020_fullYear_dispatch*. This is enough for the model to know to pass the investment decisions of the period to the period of the same name in the second solve.
+The sequence of solves is defined by the `model` parameter `solves`. Here it is an array where the first item is the investment solve *invest_1year_5weeks* (in the alternative *5weeks_only_invest*) and the second is the dispatch solve *y2020_fullYear_dispatch*. This is enough for the model to know to pass the investment decisions of the period to the period of the same name in the second solve.
 
-Note that the picture has two `model`: *solves* parameters defined one for each alternative. Only the parameter from the *5weeks_only_invest* is used as the lower alternatives in the scenario tree override the values from the higher alternatives and only one model can be run.
+Note that the scenario has three `model`: *solves* parameters, one in each of the alternatives *fullYear*, *5weeks* and *5weeks_only_invest*. Only the parameter from *5weeks_only_invest* is used, as the lower alternatives in the scenario tree override the values from the higher alternatives and only one model can be run.
 
 ![Invest_and_dispatch](../img/concept/invest_and_dispatch.png)
 
 **Check the investment solve's capacity margin.** A group's capacity margin (`capacity_margin_method`) applies only
 in a solve with investment periods, so here only the investment solve has it; the dispatch solve does not check it
 again, and nor does a rolling solve (its rolls build no investment, even with `invest_periods`). When the investment solve leaves a shortfall (the plan does not hold the margin, because the penalty is
-cheaper than the capacity or the capacity cannot be built), the run log says so right after that solve:
+cheaper than the capacity or the capacity cannot be built), the run log says so right after that solve, naming the group and the period:
 
 ```
-capacity margin shortfall: solve <solve>, group <group>, period <period>: <MW> MW at <time step> (penalty <M CUR> M CUR)
+Warning: capacity margin not met in solve '<solve>'; penalty paid ('<group>, <period>') [W-0530]
 ```
 
-A period that is a look-ahead period of one investment solve and an investment period of the next gets a line from
-each solve that leaves a shortfall in it: the solve name says which plan the line is about.
+With several groups or periods the line counts them and names the first ones. The debug log gives, for each group
+and period, the shortfall [MW], the time step that binds and the penalty [M CUR]. A period that is a look-ahead
+period of one investment solve and an investment period of the next gets a line from each solve that leaves a
+shortfall in it: the solve name says which plan the line is about.
 
 The results then show:
 
@@ -149,8 +151,8 @@ the dispatch results: if a dispatch solve shows unserved energy or reserve short
 margins and run again.
 
 **Examples.** In *examples.sqlite*, `5weeks_invest_fullYear_dispatch_coal_wind` is the sequential set-up with one
-milestone, and `multi_fullYear_battery_nested_multi_invest` is a nested set-up with four milestones, investment
-solves (each on the sample timeset of two milestones), a storage solve at 6 h steps and a rolling dispatch. To
+milestone, and `multi_fullYear_battery_nested_multi_invest` is a nested set-up with four milestones, four investment
+solves (each on the sample timeset of two milestones, the last of only *p2035*), a storage solve at 6 h steps and a rolling dispatch. To
 run in seconds, these examples use short stand-ins: their *fullYear* timeset is 72 hours and *5weeks* is five
 blocks of 4 hours. In a real model, the dispatch timeset covers the 8760 hours of the year and the sample holds
 whole weeks.
@@ -171,7 +173,7 @@ The rolling window solve splits the time dimension into overlapping parts and so
 
 ![Rolling](../img/concept/rolling.png)
 
-The rolling solve could be setup also manually as described in the 'How to run a multi year model' - just using shorter periods. 
+The rolling solve could be setup also manually as described in [How to create a multi-year model](investment.md#how-to-create-a-multi-year-model) - just using shorter periods. 
 
 However, this would be tedious if there are many solves. In a rolling window model, the user can set the `rolling_solve_jump` and `rolling_solve_horizon` parameters, which are expressed in hours. 
 
@@ -242,9 +244,10 @@ Each of these have their pros and cons:
 
 The investment decisions with less information are always less optimal than with complete solves. Therefore, when they are passed to the dispatch solve, it will in some cases cause penalties in the results when the invested portfolio is not sufficient to meet the demand at all times.
 
-The long term storage solve can be implemented using a lower resolution solve. The storage state behaviour from the storage solve is used as a target for the dispatch solve. There are three options for doing this: 
+The long term storage solve can be implemented using a lower resolution solve. The storage state behaviour from the storage solve is used as a target for the dispatch solve. There are four options for doing this: 
 
 - *fix_quantity* creates a constraint that forces the end storage state to be the same as in the storage solve at this timestep: at the end of the dispatch horizon and at the end of every period the dispatch solve holds (a single dispatch over several years is fixed at the end of each year).
+- *follow_quantity* asks for at least the storage solve's level at the end of each dispatch horizon: each MWh below it costs `storage_nested_shortfall_penalty` (empty: half the `penalty_up` of the storage's node), and the level is never below the plan at the end of the model (and, for a storage bound over periods, at the end of each period). The dispatch can keep more energy than the storage solve planned, for example for a week the storage solve's coarser view does not see.
 - *fix_usage* does the same but not taking into account the inflow or slacks. Forces the summed usage of the storage during the dispatch solve to be the same as during the same time span in the storage solve. This avoids infeasibilities when modelling inflow stochastics in comparison to the *fix_quantity*. In a rolling dispatch the usage is counted from the start of the period: each roll may use what the storage solve planned up to the end of its horizon less what the earlier rolls already used, so the realised rolls together use no more than the storage solve planned (a storage-solve step that the horizon cuts counts pro rata). A roll whose horizon reaches into the next period is capped in each period it holds: up to the end of the earlier period, and up to its horizon end in the last one. A dispatch solve that is not rolling and holds several periods is capped in each of them by the storage solve's usage in that period.
 
 Where a dispatch horizon ends inside a step of the storage solve, *fix_quantity* takes the storage solve's level interpolated at that moment (its level changes linearly within its step) and *fix_price* the price of that step.
@@ -260,7 +263,7 @@ To create a nested solve sequence, you need two or three `solve` entities. Eithe
 To create a storage solve:
 
 - `solve` parameter `plans_to_lower_solve_periods`: Array of periods for which the storage solve hands its plans (the planned storage levels) to the dispatch solve it contains. Should be the same as `realized_periods` for the dispatch solve. (Called `fix_storage_periods` before FlexTool 4.8.0.)
-- `storage` parameter `storage_nested_method`: *fix_quantity*, *fix_price* or *fix_usage* (called `storage_nested_fix_method` before FlexTool 4.8.0)
+- `storage` parameter `storage_nested_method`: *fix_quantity*, *follow_quantity*, *fix_price* or *fix_usage* (called `storage_nested_fix_method` before FlexTool 4.8.0)
 - `group` parameter `co2_max_nested_method`: *cap_from_upper_level* (optional) for a group with `co2_max_period` or `co2_max_total`: the storage solve then also hands its planned CO2 emissions for the periods of `plans_to_lower_solve_periods`, and each roll of the dispatch solve may emit what the storage solve planned up to the roll's horizon end, plus the storage solve's unused allowance spread by hours, minus what earlier rolls emitted. Without it (*evenly_over_time*) each roll gets the limit evenly by hours, which can leave the dispatch short of budget in the season when most emissions fall. A storage solve on representative periods, or a rolling one, cannot hand a CO2 plan.
 
 To create an investment_solve:
@@ -269,7 +272,7 @@ To create an investment_solve:
 - `solve` parameter `realized_invest_periods`: Array of periods where the model will realize investment decisions to the lower solves and results.
 - `solve` parameter `realized_periods`: Should not be used in this solve! You don't want the dispatch results from this solve, but from the dispatch solve.
 
-In addition, the rolling dispatch solve should be created as in the *How to use rolling window solve for dispatch*. To set a dispatch rolling window model you need to set the entity `solve` parameters:
+In addition, the rolling dispatch solve should be created as in [How to use a rolling window for a dispatch model](#how-to-use-a-rolling-window-for-a-dispatch-model). To set a dispatch rolling window model you need to set the entity `solve` parameters:
 
 - `solve_mode`: *rolling_window*
 - `rolling_solve_jump`: Hours, the desired length of the solve interval
@@ -305,6 +308,9 @@ To create a lower resolution (longer timesteps) solve:
 - Set `solve` parameter `new_stepduration`: Hours
 
 The model will create a new timeline for this solve with the `new_stepduration`. Each time series gets one value per new time step, by a rule that depends on the parameter (see [`new_stepduration` in the reference](../reference/entities_and_time.md)): `inflow` and `energy_margin_adder` are summed over the time steps that form each new time step (a constant counts once per time step it combines); prices, costs, limits, availability, `min_load`, penalties, reservations, `self_discharge_loss`, weights and profiles are averaged over them, weighted by their durations; `efficiency` and `efficiency_at_min_load` take the mean of 1/efficiency (exact fuel use at a constant flow); `storage_state_reference_value` takes the value at the new step's end. Stochastic (branch) time series are combined the same way, branch by branch. `peak_inflow` stays per time step of the timeline: `scale_to_annual_and_peak_flow` scales each time step of the timeline as without `new_stepduration` and a new time step gets their sum, so the peak is matched by the timeline's time step, not by the average of a new time step. The `new_stepduration` must be a whole multiple of the timeline's time steps; on a timeline with time steps of different lengths every new time step must end where a time step of the timeline ends. FlexTool stops with an error otherwise. Steps are aggregated from the start of each block of the `timeset_duration`; if a block is not a multiple of the `new_stepduration` its last timestep will be shorter than the rest. A gap between two blocks stays a gap, so storage, ramps and on-line status treat the blocks as they do without `new_stepduration`. When several timesets of the solve share a timeline (e.g. one timeset per period), each period keeps its own timesteps; if a block of one timeset starts or ends inside a timestep of another timeset's block, that timestep is cut there (a warning names both timesets). A timeset used by a solve with `new_stepduration` cannot also be used by a solve without it, or by a solve with a different `new_stepduration`: give such solves their own timesets.
+
+In *examples.sqlite* the storage solve *storage_fullYear_6h* has `new_stepduration` 6 and uses the timeset *fullYear_6h*, which has the same timeline and `timeset_duration` (72 hours, a short stand-in for 8760) as *fullYear*:
+
 ![New step duration](../img/concept/new_stepduration.png)
 
 Some nodes can also be balanced at a coarser step than the rest of the solve: put them in a `group` with its own `new_stepduration` (e.g. hydrogen and its storage at 24 h while electricity stays hourly). Each node of the group is balanced once per coarse step, summing its flows over the step, and a storage node of the group keeps one state per coarse step. A unit or connection with a node outside the group keeps the solve's time step: an electrolyser between an hourly electricity node and a daily hydrogen node uses electricity in every hour it produces hydrogen. A unit or connection whose nodes are all coarse (e.g. a hydrogen liquefier or a hydrogen pipeline between daily nodes) has one flow per coarse step, which makes the model smaller. Its limits (capacity, availability, profiles, efficiency) apply to their average over the step, and ramp limits apply between coarse steps. The result is the same as with hourly flows when at most one limit of each flow varies within the step and its cost and efficiency do not; otherwise it can differ a little. A unit with online variables between coarse nodes decides its units online, start-ups and shut-downs once per coarse step, and its minimum up and down times count whole coarse steps; with ramp limits, its start-up and shut-down capacity reduction uses the coarse step (the average output over the whole step of a unit that starts at its start, ramping up from minimum load). A unit or connection between coarse nodes that provides reserves holds one reserve per coarse step: its reserve limits apply to the average over the step (with the average availability or profile), its reserve ramp room is the smallest of the step's time steps, and the reserve requirement is still checked at every time step of the solve, so it must be met by the step's one reserve in each of them. Nodes of a coarse group can be in reserve groups. An `exclusive_mip` connection between coarse nodes chooses its direction once per coarse step, and DC power-flow lines between coarse nodes have one flow per coarse step (with one voltage angle per coarse step at the nodes of a DC network whose lines are all coarse; a DC network with an hourly line keeps every angle hourly). Rows that combine several units and connections — capacity margin, inertia and non-synchronous limits of a group, flow group instant limits, user constraints and DC power flow — are averaged over the coarse step when all their units and connections use it: they then see the step mean of demand, inflows, profiles and limits (a capacity margin on daily steps covers the mean net demand of the day, not its peak hour). A row that mixes coarse and hourly units or connections is still checked at every time step, with the coarse flows constant through their step. Only units and connections with a delay keep the solve's time step (and, in a Benders decomposition, flows that cross regions or live in the master; in a stochastic solve, those whose coarse step is tied between the forecasts over only part of it). An info line names the units and connections that keep the solve's step and the reason, and a database upgraded from an earlier FlexTool version prints a notice naming the coarse ones whose results can differ from hourly flows. Results are written at every time step: flows, units online and reserves hold the same value through the coarse step, and start-ups and shut-downs are written at the first time step of their coarse step. Listing a unit or connection in such a group has no effect on time resolution. The group step must be a multiple of the solve's time step.
@@ -314,7 +320,7 @@ Other reason might be that both dispatch and storage solves are aggregated with 
 
 To create a sample solve with representative periods:
 
-The tutorial contains an example of representaive periods under alternative *5weeks* where the year is represented with five sample weeks. It is done with the `timeset` parameter `timeset_duration` where instead of choosing the whole timeline by setting the first timestep and the duration of whole timeline, you choose multiple starting points with smaller durations. The example for the *5weeks* is below.
+*examples.sqlite* contains a sample `timeset` *5weeks* (set in the alternative *init*) that stands for five sample weeks of the year. It is done with the `timeset` parameter `timeset_duration` where instead of choosing the whole timeline by setting the first timestep and the duration of whole timeline, you choose multiple starting points with smaller durations (counted in time steps). To run in seconds, the example's five blocks are 4 time steps (4 hours) long and start at *t0001*, *t0009*, *t0013*, *t0025* and *t0037*; in a real model each block would be a week (168 hours). The example for the *5weeks* is below.
 
 ![New step duration](../img/concept/5weeks.png)
 
@@ -333,14 +339,14 @@ You can use the same lower level solve with each the investment solves as the lo
 ![2D_map](../img/concept/2d_map.png)
 
 
-Note that the results of a nested rolling solve run are not fully optimal, because the information in the model is decreased. This is the price you pay for the speed. Therefore, the results should not be taken as they are, instead it is important to know how to interpret the results: What phenomena are missing? How will they affect the results? Where should extra investments go to satisfy the demand (there is a possibility to use the `capacity_margin` method to force extra investments)?
+Note that the results of a nested rolling solve run are not fully optimal, because the information in the model is decreased. This is the price you pay for the speed. Therefore, the results should not be taken as they are, instead it is important to know how to interpret the results: What phenomena are missing? How will they affect the results? Where should extra investments go to satisfy the demand (the `group` parameter `capacity_margin_method`, with `capacity_margin_absolute` or `capacity_margin_relative`, can force extra investments)?
 
 In the examples.sqlite there are four example scenarios related to this:
 
-- *multi_fullYear_battery*: The four period full year single solve, with coal, wind, battery storage with unlimited investment possibilities. Running this is still possible but takes a few minutes. This is here as a reference for the nested solves.
+- *multi_fullYear_battery*: The four period single solve *invest_4Year_5weeks* (alternative *invest_allYears2_5weeks*), with coal, wind, battery storage with unlimited investment possibilities. It runs on the *5weeks* sample (`period_timeset`), not on the *fullYear* timeset, and realizes both the investments and the operations of the four periods. This is here as a reference for the nested solves.
 - *multi_fullYear_battery_nested_24h_invest_one_solve*: This has the nested structure and the investment solve is done with 24h timesteps and storage solve 6h timesteps.
 - *multi_fullYear_battery_nested_sample_invest_one_solve*: This has the investment solve as 5weeks sample but all the four periods are included in the same investment solve. Nested structure with 6h storage solve timesteps.
-- *multi_fullYear_battery_nested_multi_invest*: This has split the investment to four solves with each having two period 5weeks sample period horizon. Nested structure with 6h storage solve timesteps.
+- *multi_fullYear_battery_nested_multi_invest*: This has split the investment to four solves, each with a two-period horizon on the 5weeks sample, except the last, which has only *p2035*. Nested structure with 6h storage solve timesteps.
 
 The 24h timestep is clearly too long as it invests too little for storage and coal. A large upward penalty ensues.
 
@@ -411,7 +417,7 @@ The energy-margin lever lets you de-rate a node's energy balance in the investme
 
 For example, to build about 10% more into a demand node, set `energy_margin_method = inflow_multiplier` and `energy_margin_multiplier = 1.1` on that node.
 
-The energy margin enters only the node balance. The reserve requirement, the non-synchronous limit and the capacity margin of a group follow the real demand; use `capacity_margin` for a capacity surplus. Combined with a capacity margin, the energy margin does not lower or raise the capacity requirement: storage and imports count with the power they deliver at a step, also when it serves the energy margin's added demand, and firm output that serves it leaves the capacity margin unchanged.
+The energy margin enters only the node balance. The reserve requirement, the non-synchronous limit and the capacity margin of a group follow the real demand; use `capacity_margin_method` (with `capacity_margin_absolute` or `capacity_margin_relative`) for a capacity surplus. Combined with a capacity margin, the energy margin does not lower or raise the capacity requirement: storage and imports count with the power they deliver at a step, also when it serves the energy margin's added demand, and firm output that serves it leaves the capacity margin unchanged.
 
 Use `inflow_adder` as the additive alternative to the multiplier. Because the multiplier scales the node's *existing* demand, it is a no-op on a node whose native inflow is zero — a common shape for a bare adequacy / slack node that carries no demand series of its own. `inflow_adder` instead adds a fixed block of demand at the node: it deepens the node's demand where it already has inflow and, crucially, **creates** the demand where the node had none, adding the same MWh to every investment-stage time step (a constant adder; on a timeline of 24 h time steps a margin of 10 MW needs a value of 240), or placing per-period values if authored as a period map. Set `energy_margin_method = inflow_adder` and `energy_margin_adder = <MWh>` on the node to raise investment-stage adequacy headroom without touching dispatch demand.
 

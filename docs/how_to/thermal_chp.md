@@ -7,35 +7,35 @@
 
 First, a new *heat* `node` is added with the necessary parameters. The `nodes` can be used for energy form of energy or matter, so the heat demand node does not differ from the electricity demand node. 
 
-The *heat* `node` needs to be added to an alternative in the `Entity Alternative` sheet. 
+`node` entities are off by default, so the *heat* `node` needs to be turned on in an alternative: in the Spine database editor's *Entity alternative* dock, the example sets *heat* active in the alternative *heat*.
 
 The required parameters are:
 
 - `node_type`: balance
-- `inflow`: Map for the heat demand (negative) [MW]
-- `penalty_up`: a large number to prefer not creating energy from nowhere
-- `penalty_down`: a large number to prefer not creating energy from nowhere
+- `inflow`: the heat demand as a negative number [MW]: a constant −300 in the example (a time series also works)
+- `penalty_up`: the price of the upward slack, energy created from nowhere (energy not served) [CUR/MWh]: 100 in the example
+- `penalty_down`: the price of the downward slack, excess energy that is dumped [CUR/MWh]: 50 in the example
 
 The heating systems tend to have some level of storage capability, so one could also add a storage on the node (`storage__node`) as well, but here it is not used.
 
 Then the *coal_chp* `unit` is made with a high `efficiency` parameter, since CHP units convert fuel energy to power and heat at high overall rates. In FlexTool, `efficiency` is a property of the unit - it demarcates at what rate the sum of inputs is converted to the sum of outputs. However, without any additional constraints, the `unit` is free to choose in what proportion to use inputs and in what proportion to use outputs. In units with only one input and output, this freedom does not exist, but in here, the *coal_chp* needs to be constrained as otherwise the unit could produce only electricity and no heat at 90% efficiency, which is not feasible. 
 
-This CHP plant is an another example where the user defined `constraint` (see the last equation in the previous example) is used to achieve the desired behaviour. In a backpressure CHP, heat and power outputs are fixed - increase one of them, and you must also increase the other. In an extraction CHP plant the relation is more complicated - there is an allowed operating area between heat and power. Both can be represented in FlexTool, but here a backpressure example is given. An extraction plant would require two or more *greater_than* and/or *less_than* `constraints` to define an operating area: the extraction CHP of [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination) is built this way. The shipped *coal_chp_extraction* alternative takes another way: it turns *coal_chp_fix* off (`is_enabled` *no*) and shapes the operating area with `conversion_flow_coeff` and `capacity_max_coeff` on the outputs, as the next paragraph explains.
+This CHP plant is an another example where the user defined `constraint` (see [user constraints](../reference/user_constraints.md)) is used to achieve the desired behaviour. In a backpressure CHP, heat and power outputs are fixed - increase one of them, and you must also increase the other. In an extraction CHP plant the relation is more complicated - there is an allowed operating area between heat and power. Both can be represented in FlexTool, but here a backpressure example is given. An extraction plant would require two or more *greater_than* and/or *less_than* `constraints` to define an operating area: the extraction CHP of [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination) is built this way. The shipped *coal_chp_extraction* alternative takes another way: it turns *coal_chp_fix* off (`is_enabled` *no*) and shapes the operating area with `conversion_flow_coeff` and `capacity_max_coeff` on the outputs, as the next paragraph explains.
 
 For extraction CHP specifically, the `unit__inputNode` / `unit__outputNode` coefficients interact. `conversion_flow_coeff` multiplies into the edge's contribution in the conversion equation (`conversion_indirect`) — a higher coefficient means more input energy per unit of that edge's output, so a premium electricity output might use `conversion_flow_coeff = 2` while a byproduct heat output uses `0.2`. The unit capacity caps the sum of the outputs, and `capacity_max_coeff` on an output adds a per-output upper cap. With a minimum load (`min_load` plus a `startup_method`), the floor `electricity + heat >= min_load × online capacity` applies once, to the sum of the outputs, so both the pure-condensing mode (heat = 0) and the pure-heat mode (electricity = 0) remain available while online with the default coefficients. Only if an output must carry part of the minimum load on its own, set `capacity_min_coeff` on that output (e.g. 1 on electricity: `electricity >= min_load × online capacity`, which rules out the pure-heat mode). On the inputs, `input_share_max` limits the share of the full-load input a single input may supply (default 1: no effective limit) and `input_share_min` sets the smallest share of the current input an input must supply while the unit runs (default 0). Without the capacity-coefficient split, each output would be capped individually at `conversion_flow_coeff × capacity`, which prevents the model from using the full operating envelope.
 
 Electricity and heat outputs are fixed by adding a new `constraint` *coal_chp_fix* where the heat and power co-efficients are fixed. You need to create the two entities `unit__outputNode`, for *coal_chp--heat* and *coal_chp--west*. As can be seen in the bottom part of the figure below, the `constraint_flow_coeff` parameter for the *coal_chp--heat* and *coal_chp--west* is set as a map value where the `constraint` name matches with the *coal_chp_fix* `constraint` entity name. The values are set so that the constraint equation forces the heat output to be twice as large as the electricity output.
 
-Create constraint *coal_chp_fix*, add it to an alternative in the `Entity Alternative` sheet and add parameters:
+Create constraint *coal_chp_fix* and add parameters (`constraint` entities are active by default, so the constraint needs no entity alternative; the example has none):
 
 - `sense`: equal
 - `constant`: 0.0
 
-Create `unit_outputNode` (coal_chp|heat):
+Create `unit__outputNode` (coal_chp|heat):
 
 - `constraint_flow_coeff` : *coal_chp_fix*, -0.5
 
-Create `unit_outputNode` (coal_chp|west):
+Create `unit__outputNode` (coal_chp|west):
 
 - `constraint_flow_coeff` : *coal_chp_fix*, 1
 
@@ -69,7 +69,7 @@ Again, the negative value can be turned positive by arranging it to the right si
 | *desal_system* | `unit__outputNode` (*bp_chp*, *desal_heat*) | `constraint_flow_coeff` | (*bp_chp_ratio* \| −0.5) |
 | *desal_system* | `unit` *med_desal* | `conversion_method`, `efficiency`, `existing` | *constant_efficiency*, 12 [m³/MWh], 3000 [m³/h] |
 
-**Entities.** *desal_system* turns on the nodes *desal_heat* and *water* and the units *bp_chp* and *med_desal* (Entity Alternative). *bp_chp* has a `unit__inputNode` (*bp_chp*, *coal_market*) and two `unit__outputNode` entities, (*bp_chp*, *west*) and (*bp_chp*, *desal_heat*). *med_desal* has a `unit__inputNode` (*med_desal*, *desal_heat*) and a `unit__outputNode` (*med_desal*, *water*).
+**Entities.** *desal_system* turns on the nodes *desal_heat* and *water* and the units *bp_chp* and *med_desal* (in the *Entity alternative* dock). *bp_chp* has a `unit__inputNode` (*bp_chp*, *coal_market*) and two `unit__outputNode` entities, (*bp_chp*, *west*) and (*bp_chp*, *desal_heat*). *med_desal* has a `unit__inputNode` (*med_desal*, *desal_heat*) and a `unit__outputNode` (*med_desal*, *water*).
 
 **The results.** The results per hour are the same in all 48 hours. The objective is the cost per hour × 8760 / 10⁶ (the 48 hours scaled to a year).
 
@@ -87,13 +87,13 @@ Again, the negative value can be turned positive by arranging it to the right si
 
 **What it does.** *med_desal* makes 12 m³ of water per MWh of heat, so 3000 m³/h needs 250 MW of heat. *bp_chp_ratio* is power − 0.5 × heat = 0, so heat = 2 × power, as in the [CHP example](#how-to-create-combined-heat-and-power-chp). The water demand therefore fixes the CHP: heat 250 MW, power 125 MW and fuel (125 + 250) / 0.85 = 441.18 MW. *coal_plant* makes the other 175 MW. This is the demand-driven must-run of [option 5](#option-5-demand-driven-running): nothing forces *bp_chp* to run except the water demand.
 
-**The water slack price.** The `penalty_up` of *water* (50 CUR/m³) must be above the cost of the dearest real way to make a cubic metre, including the cost of the power the CHP is forced to make with it. Otherwise the model leaves water demand unserved instead. In a winter with low electricity demand, the power made with the water can exceed the demand; the model then weighs dumping that power at the `penalty_down` of *west* against unserved water. Check that `node_slack_up` of *water* is 0, and give the system flexibility through RO, water storage or heat storage rather than a low penalty.
+**The water slack price.** The `penalty_up` of *water* (50 CUR/m³) must be above the cost of the dearest real way to make a cubic metre, including the cost of the power the CHP is forced to make with it. Otherwise the model leaves water demand unserved instead. In a winter with low electricity demand, the power made with the water can exceed the demand; the model then weighs dumping that power at the `penalty_down` of *west* against unserved water. Check that the upward slack of *water* (`slack__upward__node_state__dt`, or `__d` for the period) is 0, and give the system flexibility through RO, water storage or heat storage rather than a low penalty.
 
 **Own electricity use.** A real MED or MSF plant also draws about 1.5–4 kWh of electricity per m³ for its pumps; the example leaves this out. To include it, give *med_desal* a second `unit__inputNode` (*med_desal*, *west*) with `conversion_flow_coeff` 0, so it stays out of the conversion. Then tie it to the water output with an *equal* user constraint: electricity input − 0.0025 × water output = 0 for 2.5 kWh/m³.
 
 **One equality.** A backpressure plant has one degree of freedom: the ratio fixes power and heat together. One *equal* user constraint is enough.
 
-**Efficiency above 1.** `efficiency` is output / input in the units of the nodes, here m³ per MWh. A value above 1 is fine. The unit's capacity is on its output side, so `existing` 3000 is in m³/h. At full load its input capacity factor (`unit_cf__inputNode`) is therefore 1/`efficiency`.
+**Efficiency above 1.** `efficiency` is output / input in the units of the nodes, here m³ per MWh. A value above 1 is fine. The unit's capacity is on its output side, so `existing` 3000 is in m³/h. At full load its input capacity factor (`unit_cf__inputNode__d`) is therefore 1/`efficiency`.
 
 **Very large ratios.** With a very large ratio the input coefficients can fall below the `model` parameter `small_number_threshold` and become 0, so the unit would make water for free; see `efficiency` in [units](../reference/units.md#main-data-items-for-units). Rescale the unit of measure (for example 1000 m³) if that happens.
 
@@ -102,7 +102,7 @@ Again, the negative value can be turned positive by arranging it to the right si
 **(examples.sqlite scenario: desal_extraction)**
 ***init - west - coal - desal_system - desal_extraction***
 
-**The data.** *desal_extraction* turns *bp_chp* off (its Entity Alternative is *false*) and turns on the unit *ext_chp*, with the same input and outputs as *bp_chp*:
+**The data.** *desal_extraction* turns *bp_chp* off (its entity alternative is *false*) and turns on the unit *ext_chp*, with the same input and outputs as *bp_chp*:
 
 | Entity | Parameter | Value |
 |---|---|---|
@@ -165,11 +165,11 @@ Again, the negative value can be turned positive by arranging it to the right si
 **(examples.sqlite: scenario network_coal_wind_reserve)**
 
 In FlexTool, reserves are defined for a group of nodes. If there is a need to have a reserve requirement for a single node, it needs its own group. Therefore, when creating a reserve, the first step is to add a new `group` (e.g. *electricity*) with all member nodes (e.g. *west*, *east* and *north*) using the `group__node` entity. Then, a new reserve categories can be added (e.g. *primary*) to the `reserve` entity. 
-Finally, make sure there are *up* and *down* entities in the `UpDown' entity. These are hard-coded names in FlexTool and need to be used when creating reserves.
+The direction comes from the `upDown` class: its entities *up* and *down* ship with the schema, and FlexTool uses these names when creating reserves.
 
 Next, the reserve requirement will be defined. An entity between the `reserve__upDown__group` class (e.g. *primary--up--electricity*) allows to define the reserve parameters `reserve_method`, `reservation` (i.e. the amount of reserve) and `penalty_reserve` (i.e. the penalty cost in case of lack of reserve). For example, a constant of 10 MW could be used. Even though the name of the `reserve_method` is *timeseries_only*, it can also accept a constant value - it's an exogenous reserve requirement whereas the other two reserve methods are endogenous. Dynamic reserve method calculates the reserve requirement from generation and loads according to user defined factors (`increase_reserve_ratio`). Largest failure method will force enough reserve to cope with a failure of the chosen unit and connection flows.
 
-Parameters from the `reserve__upDown__unit__node` class should be used to define how different units can contribute to different reserves. Note that the entities in this class need to be added to the `Entity Alternative` sheet. Parameter `max_share` says how large a share of the unit's capacity at that node (its built capacity: existing + invested − retired; at a node the unit consumes from, its full-load input there) can be held for this reserve category (e.g. *coal_plant* may be limited by ramp constraint to provide only 1% of its capacity to an upward primary reserve.) A link without `max_share` offers no reserve (warning W-0110): give 1 for the whole capacity. Meanwhile, parameter `reliability` affects what portion of the reserved capacity actually contributes to the reserve (e.g. *wind_plant* may contribute only 80% of its generation to reserve due to uncertainty).
+Parameters from the `reserve__upDown__unit__node` class should be used to define how different units can contribute to different reserves. The entities of this class are active by default; to switch a link off in an alternative, set its `is_enabled` to *no* (the example does this for *coal_plant* in the alternative *reserve*, so only *wind_plant* provides the reserve). Parameter `max_share` says how large a share of the unit's capacity at that node (its built capacity: existing + invested − retired; at a node the unit consumes from, its full-load input there) can be held for this reserve category (e.g. *coal_plant* may be limited by ramp constraint to provide only 1% of its capacity to an upward primary reserve.) A link without `max_share` offers no reserve (warning W-0110): give 1 for the whole capacity. Meanwhile, parameter `reliability` affects what portion of the reserved capacity actually contributes to the reserve (e.g. *wind_plant* contributes only 50% (`reliability` 0.5) of its reserved capacity to the reserve due to uncertainty).
 
 If the reserve is provided by a **battery** or other storage (a unit discharging from, or a connection/charger tied to, a *node_is_the_storage* storage node, or a built-in storage with its own `reserve__upDown__storage__node`), set `reserve_duration` (hours) on the `reserve__upDown__group` entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses `reserve_duration = 4`: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without `reserve_duration` the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.
 
@@ -205,7 +205,7 @@ The input is required at different ouput levels is shown in the figure below, wh
 
 ![Min load figure](../img/tutorial/minimum_load.png)
 
-Next we will add ramp limits. With the ramping limits, the user can force the change of a flow from a unit to be below a certain value each timestep. The ramping is an attribute of the flow. Therefore it does not require the minimum load behaviour and its parameters are added to the `unit_outputNode` entity:
+Next we will add ramp limits. With the ramping limits, the user can force the change of a flow from a unit to be below a certain value each timestep. The ramping is an attribute of the flow. Therefore it does not require the minimum load behaviour and its parameters are added to the `unit__outputNode` entity:
 
 - `ramp_method`: ramp_limit, ramp_cost or both. `ramp_limit` uses the speeds below, `ramp_cost` the cost below, `both` uses both.
 - `ramp_speed_up`: Limit on how fast the plant can ramp up. (fraction of unit / min) ie. Value 0.01 allows the change of 60% of capacity per hour; with 2-hour time steps, 120% (i.e. no limit). The change between two time steps of different length uses their average length.
