@@ -415,6 +415,14 @@
       null
     ],
     [
+      "group__reserve__upDown",
+      "price_t",
+      null,
+      null,
+      "[CUR/MW] The reserve price of the group in each timestep: the cost of one more MW of every requirement of the group held for one hour (the sum of the duals of its requirement constraints), in the same price base as the node price_t. Equals penalty_reserve when the requirement is not met.",
+      null
+    ],
+    [
       "model",
       "cost_annualized",
       null,

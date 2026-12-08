@@ -335,6 +335,9 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                       entity_dims=3, has_time=True, category="header"),
     "nodeGroup_reserve_d_eegp": dict(ec="group__reserve__upDown", param="requirement",
                                      entity_dims=3, has_time=False, category="header"),
+    # The reserve price (#28); columns (reserve, updown, node_group) are already in the class's dimension order.
+    "reserve_prices_dt_ppg": dict(ec="group__reserve__upDown", param="price_t",
+                                  entity_dims=3, has_time=True, category=None),
     # --- unit/connection/storage__reserve__upDown__node (the class from the process; reserve_split) ---
     "process_reserve_upDown_node_dt_eppe": dict(
         ec="unit__reserve__upDown__node", param="reservation_t",

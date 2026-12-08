@@ -128,7 +128,7 @@ def test_ensure_results_db_creates_schema(tmp_path):
     ensure_results_db(url)
     with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 82
+        assert len(db.get_parameter_definition_items()) == 83
         assert [a["name"] for a in db.get_alternative_items()] == ["Base"]
     # idempotent: second call is a no-op and does not raise
     ensure_results_db(url)
@@ -310,6 +310,20 @@ def test_reserve_requirement_tables_round_trip(tmp_path):
         assert per_step.get_value("shortfall").get_value("s1").get_value("p2020").get_value("t02") == 30.0
         per_period = _read_value(db, "group__reserve__upDown", ("r1", "up", "g1"), "requirement", "scenR")
         assert per_period.get_value("requirement_avg").get_value("s1").get_value("p2020") == 40.0
+
+
+def test_reserve_price_round_trip(tmp_path):
+    """#28: ``group__reserve__upDown.price_t`` is Map(solve -> period -> time) of ``reserve_prices_dt_ppg``, keyed
+    (reserve, upDown, group), one value column."""
+    url = "sqlite:///" + str(tmp_path / "results.sqlite")
+    cols = pd.MultiIndex.from_tuples([("r1", "up", "g1")], names=["reserve", "updown", "node_group"])
+    prices = pd.DataFrame([[12.5], [900.0]], index=_dt_index(), columns=cols)
+    assert write_spinedb({"reserve_prices_dt_ppg": prices}, StubS(), url, "scenP", "s1") > 0
+    with open_database_mapping(url) as db:
+        value = _read_value(db, "group__reserve__upDown", ("r1", "up", "g1"), "price_t", "scenP")
+        assert list(value.indexes) == ["s1"]
+        assert value.get_value("s1").get_value("p2020").get_value("t01") == 12.5
+        assert value.get_value("s1").get_value("p2020").get_value("t02") == 900.0
 
 
 def test_two_runs_two_alternatives(tmp_path):
@@ -501,7 +515,7 @@ def test_concurrent_cold_start_creates_one_valid_db(tmp_path):
     assert not leftovers, f"leftover temp DBs: {leftovers}"
     with open_database_mapping(url) as db:
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 82
+        assert len(db.get_parameter_definition_items()) == 83
 
     # The DB stays usable for an append after the concurrent create.
     write_spinedb({"unit_outputNode_dt_ee": _flow_df()}, StubS(), url,
@@ -651,7 +665,7 @@ def test_top_up_restores_missing_param_def(tmp_path):
         assert it["description"].startswith(expected_unit), (
             f"restored description missing derived unit {expected_unit!r}: "
             f"{it['description']!r}")
-        assert len(db.get_parameter_definition_items()) == 82
+        assert len(db.get_parameter_definition_items()) == 83
 
     # End-to-end: the previously-crashing write now round-trips.
     s = StubS()
@@ -708,7 +722,7 @@ def test_top_up_restores_missing_entity_class(tmp_path):
         assert any(p["entity_class_name"] == "group"
                    for p in db.get_parameter_definition_items())
         assert len(db.get_entity_class_items()) == 14
-        assert len(db.get_parameter_definition_items()) == 82
+        assert len(db.get_parameter_definition_items()) == 83
 
 
 def test_top_up_excludes_alternatives(tmp_path):
@@ -741,7 +755,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
     ensure_results_db(url)
     _remove_param_def(url, "node", "cost_annualized")
     with open_database_mapping(url) as db:
-        assert len(db.get_parameter_definition_items()) == 81
+        assert len(db.get_parameter_definition_items()) == 82
 
     ctx = mp.get_context("spawn")
     n = 6
@@ -753,7 +767,7 @@ def test_concurrent_top_up_on_stale_shared_db(tmp_path):
         defs = db.get_parameter_definition_items(
             entity_class_name="node", name="cost_annualized")
         assert len(defs) == 1, f"expected exactly one def, got {len(defs)}"
-        assert len(db.get_parameter_definition_items()) == 82
+        assert len(db.get_parameter_definition_items()) == 83
         assert len(db.get_entity_class_items()) == 14
 
     # No leftover temp DBs; the sidecar lock (if present) is not held.
