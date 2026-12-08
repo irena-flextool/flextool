@@ -274,3 +274,53 @@ def test_bad_fee_is_an_error(tmp_path_factory, value, words) -> None:
     with pytest.raises(FlexToolConfigError, match=words):
         _RUNS.get(tmp_path_factory, alt=f"fee_bad_{abs(hash(json.dumps(value))) % 10**6}",
                   values=[["constraint", "coal_plant_floor", "fee_below", value]], base_chain=FLOOR)
+
+
+# ---------------------------------------------------------------------------
+# Results
+
+
+def _outputs(tmp_path_factory, alt: str, values: list, chain: list[str] = FLOOR) -> Path:
+    from tests.engine._unit_db import write_run_outputs
+
+    steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain)
+    return write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
+
+
+def test_fee_results_and_cost_lines(tmp_path_factory) -> None:
+    """Case 1 in the results: deviation 150 MW below in each of the 48 one-hour steps (weight 1), its cost
+    20·150 = 3000 CUR per step, the cost line ``user constraint fee`` equal to the table's cost.  The run without a
+    fee has no fee table and no fee line."""
+    pq = _outputs(tmp_path_factory, "fee_20", [["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+    dt = pl.read_parquet(pq / "constraint_fee_dt_cstp.parquet")
+    dev = [c for c in dt.columns if "'deviation'" in c]
+    cost = [c for c in dt.columns if "'cost'" in c]
+    assert len(dev) == 1 and len(cost) == 1, dt.columns
+    assert dt[dev[0]].to_list() == pytest.approx([150.0] * 48, abs=1e-6)
+    assert dt[cost[0]].to_list() == pytest.approx([3000.0] * 48, rel=1e-7)
+    costs = pl.read_parquet(pq / "costs_dt_p.parquet")
+    (line,) = [c for c in costs.columns if "'user constraint fee'" in c]
+    assert costs[line].to_list() == pytest.approx([3000.0] * 48, rel=1e-7)
+    assert (pq / "constraint_fee_d_cstp.parquet").exists()
+
+    plain = _outputs(tmp_path_factory, "fee_hard_floor", [])
+    assert not (plain / "constraint_fee_dt_cstp.parquet").exists()
+    assert not [c for c in pl.read_parquet(plain / "costs_dt_p.parquet").columns if "user constraint fee" in c]
+
+
+def test_period_fee_results(tmp_path_factory) -> None:
+    """Case 5 in the results: the annual shortfall 150·8760 MWh at 20 CUR/MWh is a year's fee of 26.28 M CUR in
+    ``constraint_fee_d_cstp`` and the period line ``user constraint period fee`` of the annualised costs."""
+    pq = _outputs(tmp_path_factory, "fee_period_total",
+                  [["constraint", "coal_plant_floor", "constraint_period_method", b64("period_total", "str")],
+                   ["constraint", "coal_plant_floor", "constant", scalar(150.0 * 8760.0)],
+                   ["constraint", "coal_plant_floor", "fee_below", scalar(20.0)]])
+    assert not (pq / "constraint_fee_dt_cstp.parquet").exists()
+    d = pl.read_parquet(pq / "constraint_fee_d_cstp.parquet")
+    (dev,) = [c for c in d.columns if "'deviation'" in c]
+    (cost,) = [c for c in d.columns if "'cost'" in c]
+    assert d[dev].to_list() == pytest.approx([150.0 * 8760.0], rel=1e-9)
+    assert d[cost].to_list() == pytest.approx([20.0 * 150.0 * 8760.0], rel=1e-9)
+    annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
+    (line,) = [c for c in annual.columns if "'user constraint period fee'" in c]
+    assert annual[line].to_list() == pytest.approx([20.0 * 150.0 * 8760.0 / 1e6], rel=1e-9)

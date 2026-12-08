@@ -1,3 +1,20 @@
+## Release 4.9.0 (unreleased) — compliance fees on limits (data version 87)
+
+Data version 87 adds parameters only: a model without them solves the same LP as in 4.8.0.
+
+### New features
+
+- **Compliance fees on user constraints.** `fee_above` and `fee_below` on a `constraint` put a price [CUR per unit
+  of the constraint] on its left-hand side going above, or staying below, the `constant`. On a side the `sense`
+  makes hard, the limit becomes soft: for example an alternative compliance payment per MWh of shortfall of a
+  renewable portfolio standard. On the free side the fee prices the deviation from a target (the row becomes an
+  equality). The fee is per hour on a row per time step and per year on a period row (`period_total`, or capacity
+  terms only); it takes a constant, a period or time map, or a fee ladder of tiers (`tier` → `price`,
+  `quantity`) whose prices do not decrease. The new result tables `constraint_fee_dt_cstp` / `constraint_fee_d_cstp`
+  give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
+  `user constraint fee` / `user constraint period fee` in a run with a fee. Reference: User constraints,
+  "Compliance fees".
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
 Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated

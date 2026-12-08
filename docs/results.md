@@ -51,6 +51,7 @@ With `output_horizon = yes` (a debug option), `output_parquet/<scenario>/horizon
 - [Ramps](#ramps)
 - [DC power flow](#dc-power-flow)
 - [Slack and penalty values](#slack-and-penalty-values)
+- [Compliance fees](#compliance-fees)
 - [Results of a Benders solve](#results-of-a-benders-solve)
 - [Plotted data as CSV](#plotted-data-as-csv)
 
@@ -160,6 +161,9 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
     - *non-synchronous slack penalty* — M[CUR] cost of not meeting the non-synchronous constraint
     - *capacity margin penalty* — M[CUR] cost of not meeting the capacity margin constraint
     - *upward / downward reserve slack penalty* — M[CUR] cost of not meeting the reserve constraint
+    - *user constraint fee* / *user constraint period fee* — M[CUR] compliance fees of the user constraints with a
+      `fee_above` / `fee_below`, of their rows per time step / per period (see [Compliance fees](#compliance-fees));
+      only in a run with a fee. They are part of the total cost, not of the slack penalties.
 
     The investment-type categories (*investment* … *salvage pre-existing*) are events: each is reported in the
     period it happens, at the amount the objective charges for it, so the discounted costs add up to the
@@ -616,6 +620,22 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 
 - table `dc_angle_dt_e` (not in the results database) — [rad] voltage angle at each timestep
 - table `dc_angle_diff_dt_e` (not in the results database) — [rad] angle difference across the connection at each timestep
+
+## Compliance fees
+
+A user constraint with `fee_above` or `fee_below` may deviate from its constant at the fee (see the User
+constraints reference, "Compliance fees"). Only a run with a fee has these tables and cost lines.
+
+- `constraint_fee_dt_cstp` — each realized time step × (constraint, side, tier, quantity): `deviation`, in the
+  constraint's own unit, of the rows per time step, and `cost` [CUR] = deviation · fee · step duration · timestep
+  weight.
+- `constraint_fee_d_cstp` — each period × (constraint, side, tier, quantity), per year: `deviation` (a row per time
+  step: Σ deviation · step duration · weight / period share; a period row, `period_total` or capacity terms only, its
+  own deviation) and `cost` [CUR/a].
+- The cost tables: *user constraint fee* (rows per time step, in `costs__dt` and annualised / discounted like the
+  operating costs) and *user constraint period fee* (period rows, a year's fee discounted like operations).
+
+A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
 
 ## Slack and penalty values
 

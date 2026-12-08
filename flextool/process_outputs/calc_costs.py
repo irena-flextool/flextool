@@ -557,6 +557,20 @@ def compute_costs(par, s, v, r) -> None:
                                 .div(par.complete_period_share_of_year, axis=0)
     r.costPenalty_d = r.costPenalty_d.add(r.costPenalty_capacity_margin_d, fill_value=0)
     r.costOper_and_penalty_d = r.costOper_d.add(r.costPenalty_d, fill_value=0)
+    # The compliance fees (out_fees): per step annualised and discounted like the operating costs, per period a
+    # year's fee discounted like operations.  Not a slack penalty, but part of the total cost.
+    from flextool.process_outputs.out_fees import fee_cost_lines
+
+    fee_dt, fee_period = fee_cost_lines(v, s.dt_realize_dispatch)
+    r.costFee_d = pd.Series(dtype=float)
+    if fee_dt is not None:
+        r.costFee_d = (fee_dt.groupby(level='period').sum()
+                       .mul(par.inflation_factor_operations_yearly, axis=0)
+                       .div(par.complete_period_share_of_year, axis=0).dropna())
+    if fee_period is not None:
+        r.costFee_d = r.costFee_d.add(fee_period.mul(par.inflation_factor_operations_yearly).dropna(), fill_value=0)
+    if len(r.costFee_d):
+        r.costOper_and_penalty_d = r.costOper_and_penalty_d.add(r.costFee_d, fill_value=0)
 
     r.costFixedPreExisting_d = r.cost_entity_fixed_pre_existing.sum(axis=1)
     r.costFixedInvested_d = r.cost_entity_fixed_invested.sum(axis=1)

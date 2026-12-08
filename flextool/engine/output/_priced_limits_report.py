@@ -1,0 +1,156 @@
+"""The compliance fees of the priced limits: per-solve tables of the deviations and the fees they cost.
+
+At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_for_solve`), while the solution is
+live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
+``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
+
+    family     the limit family ("user constraint")
+    entity     the limit's entity (the constraint)
+    side       above / below
+    tier       the fee tier (params/_fees.ONE_TIER for a constant, period or time fee)
+    level      step (a row per time step) / period (a row per period, its deviation per year)
+    period, time   the row's period and time step (time empty on a period row)
+    deviation  in the limit's unit (per year on a period row)
+    fee        CUR per unit of deviation (per hour on a step row, per year on a period row)
+    cost       CUR: deviation · fee · step_duration · timestep_weight on a step row (the cost of the step, as the
+               other per-step costs), deviation · fee on a period row (a year's cost)
+
+Step rows are filtered to the steps the solve realizes, period rows to the periods whose dispatch it realizes (a
+row per period of capacity terms only: the periods whose investments it realizes).  A coarse row's deviation is a
+level over its coarse step, written on each of its fine steps.  :func:`read_priced_limits_parts` unions the solves
+(a row from the last solve that has it, as the other outputs).
+"""
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import polars as pl
+
+if TYPE_CHECKING:
+    from polar_high import Solution
+
+_logger = logging.getLogger(__name__)
+
+REPORT_PREFIX = "priced_limits"
+#: The columns of the report, in order.
+COLUMNS = ("family", "entity", "side", "tier", "level", "period", "time", "deviation", "fee", "cost")
+#: The row key of the report below the solve.
+KEYS = ("family", "entity", "side", "tier", "level", "period", "time")
+#: The family of the user constraints' fees.
+USER_CONSTRAINT = "user constraint"
+_REALIZED_INVEST_KEY = "solve_data/realized_invest_periods_of_current_solve"
+
+
+def _frame(param) -> "pl.DataFrame | None":
+    if param is None:
+        return None
+    frame = param.frame
+    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
+
+
+def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
+    """The report rows of the user constraints' deviation variables (``vq_constraint_<side>[_period[_total]]``)."""
+    from flextool.engine.output._coarse_flows import _expand
+    from flextool.engine.preprocess.flex_data import coarse_row_partition
+
+    names = getattr(sol, "_vars", {})
+    weight = None
+    out: list[pl.DataFrame] = []
+    for side in ("above", "below"):
+        fee = _frame(getattr(flex_data, f"p_constraint_fee_{side}", None))
+        if fee is None:
+            continue
+        for level, kind in (("", "step"), ("_period", "period"), ("_period_total", "period_total")):
+            name = f"vq_constraint_{side}{level}"
+            if name not in names:
+                continue
+            frame = sol.value(name)
+            if frame is None or frame.height == 0:
+                continue
+            frame = frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
+            if kind == "step":
+                steps = (coarse_row_partition(flex_data, "user_constraint")
+                         if getattr(flex_data, "process_coarse_step", None) is not None else None)
+                if steps is not None and steps.height > 0:
+                    steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in ("cn", "d", "b_first", "t")))
+                    frame = _expand(frame, steps, mode="copy", p="cn", d="d", t="t", value="value")
+                on = [c for c in ("cn", "d", "t", "tier") if c in fee.columns]
+                frame = frame.join(fee.rename({"value": "fee"}), on=on, how="left")
+                if weight is None:
+                    weight = (_frame(flex_data.p_step_duration).rename({"value": "__sd"})
+                              .join(_frame(flex_data.p_timestep_weight).rename({"value": "__tw"}), on=["d", "t"]))
+                frame = (frame.join(weight, on=["d", "t"], how="left")
+                         .with_columns(cost=pl.col("value") * pl.col("fee") * pl.col("__sd") * pl.col("__tw")))
+            else:
+                per = fee.group_by("cn", "d", "tier").agg(pl.col("value").first().alias("fee"))
+                frame = (frame.join(per, on=["cn", "d", "tier"], how="left")
+                         .with_columns(t=pl.lit(None, dtype=pl.Utf8), cost=pl.col("value") * pl.col("fee")))
+            out.append(frame.select(
+                pl.lit(USER_CONSTRAINT).alias("family"), pl.col("cn").alias("entity"), pl.lit(side).alias("side"),
+                "tier", pl.lit("step" if kind == "step" else "period").alias("level"),
+                pl.col("d").alias("period"), pl.col("t").alias("time"),
+                pl.col("value").cast(pl.Float64).alias("deviation"), pl.col("fee").cast(pl.Float64),
+                pl.col("cost").cast(pl.Float64),
+                pl.lit(kind).alias("__kind")))
+    return out
+
+
+def priced_limits_report(sol: "Solution", flex_data) -> "pl.DataFrame | None":
+    """The report rows of every priced-limit family of a solved solve (module docstring), with a ``__kind`` column
+    (step / period / period_total) for the realization filter; None without a fee."""
+    if flex_data is None or sol is None:
+        return None
+    parts = _user_constraint_rows(sol, flex_data)
+    if not parts:
+        return None
+    return pl.concat(parts, how="vertical_relaxed")
+
+
+def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str, provider=None
+                               ) -> "pl.DataFrame | None":
+    """Evaluate and persist the compliance fees of one solve (module docstring); returns the rows written (a
+    leading ``solve`` column), or None when the solve has no fee."""
+    from flextool.engine.output._reserve_report import _realized_steps
+
+    report = priced_limits_report(sol, flex_data)
+    if report is None:
+        return None
+    steps = _realized_steps(flex_data, provider)
+    if steps is not None:
+        dispatch = steps.select("period").unique()
+        invest = None
+        if provider is not None and provider.has(_REALIZED_INVEST_KEY):
+            rip = provider.get(_REALIZED_INVEST_KEY)
+            invest = rip.select(pl.col(rip.columns[0]).cast(pl.Utf8).alias("period")).unique()
+        kind = pl.col("__kind")
+        report = pl.concat([
+            report.filter(kind == "step").join(steps, on=["period", "time"], how="semi"),
+            report.filter(kind == "period_total").join(dispatch, on="period", how="semi"),
+            report.filter(kind == "period").join(invest if invest is not None else dispatch, on="period",
+                                                 how="semi"),
+        ], how="vertical_relaxed")
+    report = report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), *COLUMNS)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    report.write_parquet(output_dir / f"{REPORT_PREFIX}__{solve_name}.parquet")
+    return report
+
+
+def read_priced_limits_parts(output_dir: Path, solve_order: "dict[str, int] | None" = None
+                             ) -> "pl.DataFrame | None":
+    """The per-solve parquets ``priced_limits__<solve>.parquet`` of ``output_dir`` unioned over the solves: each
+    row key (:data:`KEYS`) from the last solve (in ``solve_order``, else file order) that has it.  None without any
+    row."""
+    parts = sorted(Path(output_dir).glob(f"{REPORT_PREFIX}__*.parquet"))
+    frames = [f for f in (pl.read_parquet(p) for p in parts) if f.height > 0]
+    if not frames:
+        return None
+    order = solve_order or {}
+    frames.sort(key=lambda f: order.get(str(f["solve"][0]), -1))
+    union = pl.concat([f.with_columns(__part=pl.lit(i, dtype=pl.Int32)) for i, f in enumerate(frames)],
+                      how="vertical_relaxed")
+    return (union.sort("__part").unique(subset=list(KEYS), keep="last", maintain_order=True)
+                 .drop("__part"))

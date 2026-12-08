@@ -149,6 +149,8 @@ class TimeSeriesResults:
     nodeGroup_slack_reserve_dt_eeg: pd.DataFrame | None = None
     nodeGroup_reserve_dt_eegp: pd.DataFrame | None = None
     nodeGroup_reserve_d_eegp: pd.DataFrame | None = None
+    constraint_fee_dt_cstp: pd.DataFrame | None = None
+    constraint_fee_d_cstp: pd.DataFrame | None = None
     nodeGroup_reserve_provider_dt_eegee: pd.DataFrame | None = None
 
     # --- Costs ---

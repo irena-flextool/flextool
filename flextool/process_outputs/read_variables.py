@@ -482,6 +482,11 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
 
     v.reserve_group = read_reserve_report_parts(parquet_dir, RESERVE_PREFIX, solve_order)
     v.reserve_group_provider = read_reserve_report_parts(parquet_dir, PROVIDER_PREFIX, solve_order)
+    # The compliance fees of the priced limits (engine.output._priced_limits_report): a long polars frame over the
+    # realized rows, a row from the last solve that has it; None without a fee.
+    from flextool.engine.output._priced_limits_report import read_priced_limits_parts
+
+    v.priced_limits = read_priced_limits_parts(parquet_dir, solve_order)
 
     # ``group_entity_invest`` is set by the caller (``read_variables``) from the
     # sub-solve's FlexDataProvider — item 163 addendum; no polars producer
