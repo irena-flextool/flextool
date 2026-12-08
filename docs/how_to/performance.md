@@ -2,18 +2,14 @@
 
 ## How to use CPLEX as the solver
 
-CPLEX remains wireable as an advanced option for licensed users. Using CPLEX requires that you have installed the software, have a licence for it and have added it to PATH or to the environment where you are using the FlexTool, so that the tool can find the solver.
+CPLEX is an option for users with a CPLEX licence. Using CPLEX requires that you have installed the software, have a licence for it and have added it to PATH or to the environment where you are using the FlexTool, so that the tool can find the solver (see [CPLEX](../solvers/cplex.md)).
 
-CPLEX is invoked via the **solve** parameter *solver*. FlexTool builds the LP in memory through polars + polar-high. The CPLEX path passes the problem to the [Interactive Optimizer](https://www.ibm.com/docs/en/icos/12.8.0.0?topic=cplex-interactive-optimizer) and produces two additional files in the work directory: a CPLEX log file and the solution file in CPLEX format.
+Set the **solve** parameter `solver` to *cplex*. FlexTool builds the LP in memory through polars + polar-high, writes it to an MPS file and runs the CPLEX [Interactive Optimizer](https://www.ibm.com/docs/en/icos/12.8.0.0?topic=cplex-interactive-optimizer) on it in a separate process. The files are in the `solve_data/subprocess/` folder of the work folder, named after the solve: the model (`.mps`), the commands given to CPLEX (`.script`), the CPLEX log (`.log`) and the solution (`.sol`).
 
 Additional parameters:
 
-- `solver_precommand` is not used. FlexTool 3 put it in front of the cplex call (for example to reserve a floating licence); FlexTool 4 never runs commands stored in a database, for safety, and warns when one is set (the parameter is kept only so that older databases still read). Use the solver's own licence server setup, or reserve the licence before starting FlexTool; see [Solver precommand](../solvers/index.md#solver-precommand-is-not-run).
-- `solver_arguments` is a map of CPLEX parameter names to values (for example `mip.tolerances.mipgap` → `0.001`), set on top of the option file; a file or folder parameter takes only a plain file name there (see [What the database may set](../solvers/index.md#what-the-database-may-set)). See [Authoring `solver_arguments`](../solvers/index.md#authoring-solver_arguments-in-spine).
-
-<!-- TODO: expand in dev/engine.md — document the exact CPLEX command line under the polars-based LP build. -->
-
-![Cplex parameters](../img/concept/cplex.png)
+- `solver_precommand` is not used. FlexTool 3 put it in front of the cplex call (for example to reserve a floating licence); FlexTool 4 never runs commands stored in a database, for safety, and warns when one is set (the parameter is kept only so that older databases still read). Use the solver's own licence server setup, or set a solver wrapper on your computer (never in a database) for a program that must run in front of CPLEX; see [Solver precommand](../solvers/index.md#solver-precommand-is-not-run) and [Running a solver through a wrapper](../solvers/index.md#running-a-solver-through-a-wrapper).
+- `solver_arguments` is a map of CPLEX parameter names to values (for example `mip tolerances mipgap` → `0.001`, the names of the interactive optimizer's `set` command), set on top of the option file; a file or folder parameter takes only a plain file name there (see [What the database may set](../solvers/index.md#what-the-database-may-set)). See [Authoring `solver_arguments`](../solvers/index.md#authoring-solver_arguments-in-spine).
 
 ## How to make the Flextool run faster
 
@@ -29,8 +25,8 @@ Model changes (results will remain the same):
 
 - Disable outputs that you don't need. This will speed up the result processing. See: [How to enable/disable outputs](outputs.md#how-to-enabledisable-outputs)
 - Switch off the scenario plots (png) when the result viewer is enough; it shows every plot from the results. To see where a run's time goes, phase by phase, use `flextool-time-runs`. See: [Check that exercises run fast enough](../terminal_workflow.md#check-that-exercises-run-fast-enough)
-- When using HiGHS solver: in your solve's `solver_arguments` map, you can set `presolve = on` and `parallel = on` to speed up the optimisation. However, it can be better to turn HiGHS parallel off when executing multiple scnearios in parallel.
-- Especially with MIP problems, considering using a commercial solver like CPLEX (license required). See: [How to use CPLEX as the solver](#how-to-use-cplex-as-the-solver)
+- When using HiGHS solver: presolve is on by default and parallel mode is off. To try parallel mode, set `parallel = on` in your solve's `solver_arguments` map or give HiGHS more threads (`--highs-threads` in the terminal; more than 1 turns parallel mode on). Keep HiGHS parallel off when executing multiple scenarios in parallel. See [HiGHS](../solvers/highs.md).
+- Especially with MIP problems, consider using a commercial solver like CPLEX (license required). See: [How to use CPLEX as the solver](#how-to-use-cplex-as-the-solver)
 
 Model changes (results will be affected):
 

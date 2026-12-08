@@ -2,18 +2,18 @@
 
 ## How to add CO2 emissions, costs and limits
 
-**(examples.sqlite scenario: coal_co2 )**
-***init - west - coal - co2_price - co2_limit***
+**(examples.sqlite scenarios: coal_co2_price, coal_co2_limit)**
+***init - west - coal - co2_price*** and ***init - west - coal - co2_limit***
 
 Carbon dioxide emissions are added to FlexTool by associating relevant `commodities` (e.g. *coal*) with a `co2_content` parameter (CO2 content (tons per MWh) of energy contained in the fuel). 
-The other CO2 parameters are handeled through a group of nodes (Here *coal_price* or *coal_limit* `groups`). Therefore one needs to create a group and add all the nodes that supply these commodities (eg. coal_market) to a group with a `group_node` entity. (Here the entity *co2_price--coal_market*)
-To set a price one needs to create set the co2_method parameter to *price* (constant) and create the `co2_price` parameter with the desired value. This price is added to the price of the commodity. 
+The other CO2 parameters are handled through a group of nodes (here the `groups` *co2_price* and *co2_limit*). Therefore one needs to create a group and add all the nodes that supply these commodities (e.g. *coal_market*) to the group with a `group__node` entity (here *co2_price* | *coal_market* and *co2_limit* | *coal_market*).
+To set a price, set the `co2_method` parameter to *price* and give the `co2_price` parameter the desired value (here 50 CUR/tCO2 in the alternative *co2_price*). This price is added to the price of the commodity. 
 
-Alternatively one can set a limit on the co2 used by setting the `co2_method` parameter to *period* or *total* and setting the `co2_max_period` (periodic map [tCO2/a], annual emissions in each period) parameter or `co2_max_total` (constant [tCO2], emissions over the whole solve: annual emissions times `years_represented`, summed over the periods) parameter. 
+Alternatively one can set a limit on the CO2 emitted by setting the `co2_method` parameter to *period* or *total* and setting the `co2_max_period` (constant or period map [tCO2/a], annual emissions in each period) parameter or the `co2_max_total` (constant [tCO2], emissions over the whole model horizon: annual emissions times `years_represented`, summed over the periods; in a rolling solve or a chain of solves the remaining budget is carried from one roll or solve to the next) parameter. The alternative *co2_limit* sets `co2_method` *period* and a `co2_max_period` map of 3.0, 2.4, 1.8 and 1.2 Mt/a for the periods p2020, p2025, p2030 and p2035. 
 
 A flow into a node of the same `group` (instead of out of it) is treated as CO2 removal: it earns `co2_content × co2_price` as a credit against the price, and it is subtracted from the group's `co2_max_period` / `co2_max_total` emissions. This is how a direct-air-capture or bio-energy-with-carbon-capture process should be modelled — as a process whose output flow delivers into the group's CO2-content commodity node.
 
-There methods can be combined by setting the `co2_method` to *price_period*, *price_total*, *period_total* or *price_period_total*.
+These methods can be combined by setting the `co2_method` to *price_period*, *price_total*, *period_total* or *price_period_total*.
 
 
 ![Add CO2](../img/tutorial/coal_co2.png)
@@ -55,7 +55,7 @@ The objectives below assume no `social_discount_rate` (0).
 | *co2_existing_measures* | 2.0, 1.8, 1.6, 1.4 | 35.29 | 3004.8 |
 | *co2_additional_measures* | 2.0, 1.5, 1.0, 0.5 | 35.29 | 3322.45 |
 
-**Compare them.** Run the three scenarios and open them together in the comparison view of the [Result viewer](../flextool_gui_interface.md#result-viewer) (key X), or make comparison plots with [`scenario_results.py`](../terminal_workflow.md#scenario_resultspy-cross-scenario-comparison) `--alternatives co2_without_measures co2_existing_measures co2_additional_measures`. The plots *Emissions CO2 per nodeGroup* and *CO2 period limited shadow price* show the emissions and the CO2 price per period.
+**Compare them.** Run the three scenarios and open them together in the [Results viewer](../flextool_gui_interface.md#result-viewer) with its **Comparison** button, or make comparison plots with [`scenario_results.py`](../terminal_workflow.md#scenario_resultspy-cross-scenario-comparison) `--alternatives co2_without_measures co2_existing_measures co2_additional_measures`. The plots *Emissions CO2 per nodeGroup* and *CO2 period limited shadow price* show the emissions and the CO2 price per period.
 
 **Things to know.**
 
@@ -70,30 +70,30 @@ The objectives below assume no `social_discount_rate` (0).
 
 Non-synchronous limit is a property of a `group` of nodes. It states that the non-synchronous flow to the group of nodes cannot exceed a set share of the input flows at any timestep. To demonstrate this, we have set a system with a coal plant, a wind plant and a single demand node. However, it can be done to a group of nodes with unlimited number of plants or connections connected. So, one can limit the non-synchronous share of individual nodes or of the whole system. The flows between the nodes of the group are excluded.
 
-The non-synchronous limit is set to a `group` of nodes with one or multiple members. Note: These are set to the group with `group_node` entity, not with `group_node_unit` entity!
+The non-synchronous limit is set to a `group` of nodes with one or multiple members. Note: the members are nodes, given with `group__node` entities, not units (`group__unit`).
 
-Create a group (here *nodeA_group*) and set a `group_node` entity (nodeA_group |nodeA). Then add parameters:
+Create a group (here *nodeA_group*) and set a `group__node` entity (*nodeA_group* | *nodeA*). Then add parameters:
 
 - `has_non_synchronous`: yes
 - `non_synchronous_limit`: 0.5
 - `penalty_non_synchronous`: 4000
 
 This forces the non-sync flow to be at max 50% of the incoming flow to the nodeA. 
-The penalty should be always set as in some cases there is no other way to keep the constraint feasible (and it will be difficult to find the reason why the model does not solve). The existence of the non-synchronous penalty in your results indicates that this constraint has been violated and you should investigate the reason for this in your system. If the `penalty_non_synchronous` is lower than the `upward_penalty` of the demand `node`, the system will prefer breaking the non-sync constraint instead of the `node` balance equation. In other words, it will not curtail the production of `profile` plants if the demand is not satisfied even though it will break the non-synchronous penalty. If it is higher, the curtailment will take place instead.
+The penalty should be always set as in some cases there is no other way to keep the constraint feasible (and it will be difficult to find the reason why the model does not solve). The existence of the non-synchronous penalty in your results indicates that this constraint has been violated and you should investigate the reason for this in your system. If the `penalty_non_synchronous` is lower than the `penalty_up` of the demand `node`, the system will prefer breaking the non-sync constraint instead of the `node` balance equation. In other words, it will not curtail the production of `profile` plants if the demand is not satisfied even though it will break the non-synchronous penalty. If it is higher, the curtailment will take place instead.
 
-When having a connection to a storage from a node with this constraint, the best practice is to add this storage node to the group as well. This excludes the flows to and from the storage in the calculation of the non-synchronous ratio. However, if you want to have these flows in the calculation, you have two options depending on if you want the flow to be synchronous or not. If it is non-synchronous, just set the connection parameter `is_DC`: yes. If it is synchronous (e.g., some flywheels), an issue arises with the *reqular* connection as it now can reduce the ratio with equal simultaneous flow in both directions. To prevent the simultaneous flow to both directions you need to set the `transfer_method`: *exclusive_mip*. This will increase the solving time significantly as it will use integer variables (so, better to add the storage node to the node group with a non-synchronous limit).
+When having a connection to a storage from a node with this constraint, the best practice is to add this storage node to the group as well. This excludes the flows to and from the storage in the calculation of the non-synchronous ratio. However, if you want to have these flows in the calculation, you have two options depending on if you want the flow to be synchronous or not. If it is non-synchronous, just set the connection parameter `is_DC`: yes. If it is synchronous (e.g., some flywheels), an issue arises with the *regular* connection as it now can reduce the ratio with equal simultaneous flow in both directions. To prevent the simultaneous flow to both directions you need to set the `transfer_method`: *exclusive_mip*. This will increase the solving time significantly as it will use integer variables (so, better to add the storage node to the node group with a non-synchronous limit).
 
 Then set which plants and connections are considered non-synchronous by adding parameters:
 
-`unit_outputNode`:
+`unit__outputNode`:
 
 - `is_non_synchronous`: yes 
 
-`Connection_node_node`:
+`connection`:
 
 - `is_DC`: yes 
 
-Here the (wind_plant|nodeA) relation has the `is_non_synchronous` parameter and battery connection `is_DC` parameter. Because the battery node is in *nodeA_group*, the battery connection runs inside the group and its `is_DC` has no effect; it would count if the battery node were left out of the group.
+Here the (*wind_plant* | *nodeA*) `unit__outputNode` has the `is_non_synchronous` parameter and the battery connection *con_battery* the `is_DC` parameter. Because the battery node is in *nodeA_group*, the battery connection runs inside the group and its `is_DC` has no effect; it would count if the battery node were left out of the group.
 
 A connection between a node of the group and a node outside it counts in both directions: its flow into the group is infeed (non-synchronous if the connection is `is_DC`), its flow out of the group is supply. A *regular* connection (at the cost of its losses) and a *no_losses_no_variable_cost* connection (at no cost) can flow both ways at the same time, which raises the supply side and so loosens the limit. Use `transfer_method`: *exclusive_mip* for a synchronous connection that crosses the boundary of a group with a non-synchronous limit. FlexTool warns about a *no_losses_no_variable_cost* connection across the boundary (not when it is `is_DC`: then flowing both ways only tightens the limit).
 
@@ -105,8 +105,8 @@ If you want summary metrics per flow in the results, create a separate `flowGrou
 
 This emits the flow-group's own outputs (per-period `cumulative_flow` MWh/a, scaled to a full year, and `average_flow` MW, plus a signed net-flow timewise series) for the members. It is summary output — for per-timestep decomposition of a node's flows, use `print_dispatch` on a `group__node` group instead (see "How to create aggregate outputs").
 
-Here we have *coal_flow* `flowGroup` with `flowGroup__unit__node` relation coal_flow|coal_plant|nodeA
-and *wind_flow* `flowGroup` with `flowGroup__unit__node` relation wind_flow|wind_plant|nodeA.
+Here we have the *coal_flow* `flowGroup` with the `flowGroup__unit__node` entity *coal_flow* | *coal_plant* | *nodeA*
+and the *wind_flow* `flowGroup` with *wind_flow* | *wind_plant* | *nodeA*, both with `flow_aggregator` *standalone_aggregator_only* (in the alternative *extra_results*).
 
 ![non-sync](../img/concept/non_sync.png)
 
@@ -116,7 +116,7 @@ and *wind_flow* `flowGroup` with `flowGroup__unit__node` relation wind_flow|wind
 
 **The idea.** Synchronous machines store energy in their rotating mass, and this inertia slows the fall of the frequency after a large plant trips. A minimum inertia keeps enough synchronous machines running when wind and solar cover most of the demand. In FlexTool it is a limit on a `group` of nodes.
 
-**The limit.** Give the group (with its nodes as `group__node` entities, here *electricity* with *west*, *east* and *north*):
+**The limit.** Give the group (with its nodes as `group__node` entities, here *electricity*) the parameters below. *electricity* has the members *west*, *east* and *north*, but *east* and *north* are turned on only by the alternative *network*, so in *coal_wind_inertia* the group is *west* alone:
 
 - `has_inertia`: *yes*
 - `inertia_limit` [MWs]: the minimum inertia, here 200. Constant, period, time or period+time.
@@ -126,7 +126,7 @@ and *wind_flow* `flowGroup` with `flowGroup__unit__node` relation wind_flow|wind
     missing one is an error); give 0 for an hour without a requirement. A period map must give a value for every
     period of the solve.
 
-**Which machines give inertia.** Give each synchronous machine an `inertia_constant` [MWs/MW] on the arc to the node it is connected to: on `unit__outputNode` for a generator (here *coal_plant* 5, *coal_chp* 4), on `unit__inputNode` for a synchronous motor load such as a pump (here *water_pump* 3). Wind, solar and batteries get none.
+**Which machines give inertia.** Give each synchronous machine an `inertia_constant` [MWs/MW] on the arc to the node it is connected to: on `unit__outputNode` for a generator (here *coal_plant* 5), on `unit__inputNode` for a synchronous motor load such as a pump. Wind, solar and batteries get none. The alternative *inertia* also gives *coal_chp* 4 and *water_pump* 3 (on its `unit__inputNode` from *west*), but these units are turned on only by the alternatives *coal_chp* and *water_pump*: in *coal_wind_inertia* the inertia comes from *coal_plant* alone.
 
 **How the inertia is counted.** It depends on whether the unit has online variables:
 

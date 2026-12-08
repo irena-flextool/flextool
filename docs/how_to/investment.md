@@ -2,9 +2,9 @@
 
 ##  How to make investments (storage/unit) 
 **(examples.sqlite scenario: wind_battery_invest)**
-***init - west - wind - battery - battery_invest***
+***init - west - wind - battery - battery_invest - 5weeks***
 
-Here we will use the previous battery scenario to represent the investment options in the tool.
+Here we will use the previous battery scenario to represent the investment options in the tool. The last alternative, *5weeks*, makes the model's solve *y2020_5week*: the periods p2020 and p2025 on the sample timeset *5weeks*, with `invest_periods` p2020 and p2025 and `realized_periods` p2020.
 
 The solve will invest only if it has an array of `invest_periods` set, telling the periods where it is allowed to make investment decisions. In a multi solve investment model (rolling investments) it can be useful to separately set `realized_invest_periods` so that the investment results get reported only from the chosen periods from each solve (in order to avoid overlapping reporting of investment decisions that are replaced by  investment decisions in later solves). Furthermore, `realized_periods` will define the solves and periods from which the dispatch results are output into results.
 
@@ -61,7 +61,7 @@ In many cases some of the investment decisions are tied to each other. Here the 
 
 To model this, a new constraint needs to be created that ties together the storage capacity of the *battery* and the charging/discharging capacity of the *battery_inverter*. 
 
-A new `constraint` entity *battery_tie_kW_kWh* is created and added to an alternative in the `Entity Alternative` sheet.
+A new `constraint` entity *battery_tie_kW_kWh* is created. A `constraint` is active by default, so it needs no row in the Spine editor's *Entity alternative* dock (add one with *false* to turn the constraint off in an alternative).
 
 It is given parameters `constant` and `sense`. Constant could be left out, since it is zero. The `sense` of the constraint must be *equal* to enforce the kw/kWh relation.
 
@@ -98,19 +98,21 @@ Finally, FlexTool can mix several types of constraint coefficients: `constraint_
            where pre_built = existing + Σ v_invest of earlier periods still in service − Σ v_divest of earlier periods
   + sum_i [constraint_capacity_coeff(i) * capacity_in_service]
            where capacity_in_service = existing + Σ v_invest still in service − Σ v_divest up to this period
-  + sum_j [constraint_flow_coeff(j) * capacity]
-           where j contains [unit--node, connection--node] belonging to the constraint
-  + sum_k [constraint_state_coeff(k) * capacity]
-           where k contains [storage] belonging to the constraint
+  + sum_j [constraint_flow_coeff(j) * v_flow]
+           where j contains [unit--node, connection--node] belonging to the constraint,
+           and v_flow is the flow in the time step
+  + sum_k [constraint_state_coeff(k) * v_state]
+           where k contains [storage] belonging to the constraint,
+           and v_state is the storage state in the time step
   + sum_m [constraint_online_coeff(m) * v_online]
            where m contains [unit, connection] with online variables belonging to the constraint,
            and v_online is the number of units online in the time step (of virtual_unitsize;
            without it, the largest existing capacity, else 1000 MW)
   =
   constant (a constant, or a period map giving each period its own value)
-
-  where 'capacity' is existing capacity plus invested capacity
 ```
+
+A built-in storage has further coefficients for its charge and discharge and for its flow, charging and discharging capacities; see [User constraints](../reference/user_constraints.md#the-coefficient-parameters).
 
 ![Add battery investments](../img/concept/battery_invest.png)
 
@@ -180,20 +182,20 @@ of the investor's payments changes the cost, which can also make a retirement pa
 
 ## How to create a multi-year model
 
-A multi-year model is constructed from multiple periods, each presenting one year. In the example case, each year is otherwise the same, but the demand is increasing in the *west* `node`. This means that all periods can use the same timeset *5weeks* from the same timeline *y2020*, but one can also make separate timelines for each year, if data is available for this. The `inflow` time series are scaled to match the value in `annual_flow` that is mapped for each period. The model is using the `inflow_method` *scale_to_annual* in order to achieve this (default is *use_original* that would not perform scaling). There should also be a `social_discount_rate` parameter set for the `model` entity *flexTool* if later costs should weigh less than now (the model default 0 is no time preference; with nominal inputs use the combined rate of inflation and time preference).
+A multi-year model is constructed from multiple periods. In the example case there are four periods, p2020, p2025, p2030 and p2035, each representing five years (`years_represented` 5) and each modelled with the sample timeset *5weeks* (five four-hour samples of the timeline *y2020*). The periods are otherwise the same, but the demand is increasing in the *west* `node`. This means that all periods can use the same timeset *5weeks* from the same timeline *y2020*, but one can also make separate timelines for each year, if data is available for this. The `inflow` time series are scaled to match the value in `annual_flow` that is mapped for each period (the alternative *invest_solveSequence_5weeks*). The model is using the `inflow_method` *scale_to_annual_flow* in order to achieve this (default is *use_original* that would not perform scaling). There should also be a `social_discount_rate` parameter set for the `model` entity *flexTool* if later costs should weigh less than now (the model default 0 is no time preference; with nominal inputs use the combined rate of inflation and time preference).
 
 **Discounting later years.** Only `social_discount_rate` discounts the costs of later periods; with the default 0, a cost in the last period weighs the same as in the first. Set `social_discount_rate` (in the same real or nominal terms as the cost inputs) to get present values. See [Discounting between milestone years](../advanced_concepts.md#discounting-between-milestone-years).
 
 ![Multi-year inflow](../img/concept/multi_year_inflow.png)
 
-A multi-year model could be solved at one go (multi_year_one_solve) or by rolling through several solves (multi-year) where each solve has a foresight horizon and a realisation horizon. Next we will go through both options.
+A multi-year model could be solved at one go (multi_year_one_solve) or by rolling through several solves (multi_year) where each solve has a foresight horizon and a realisation horizon. Next we will go through both options.
 
 ### Multi year with one solve
 **(examples.sqlite scenario: multi_year_one_solve)**
 
 In this example, one solve is used for all the four periods. All the four periods need to be added to the solve arrays `invest_periods` and `realized_periods`. Here the same timeset is used for all the four periods, so only difference between them is the increasing inflow set above. The parameters that need to be added to the `solve` entity:
 
-- `years_represented` parameter is used by the model to calculate the discounting factors for the periods in the model (often future years). It should state the number of years each period will be representing. For example, a period for 2025 could represent the years 2025-2029 if its `years_represented` is set to 5. Any investments would be taking place at the start of 2025 and discounted to the beginning of 2025, but the operational costs would accrue from each year in 2025-2029 each with a different discounting factor (decreasing based on the interest rate).
+- `years_represented` parameter is used by the model to calculate the discounting factors for the periods in the model (often future years). It should state the number of years each period will be representing. For example, a period for 2025 could represent the years 2025-2029 if its `years_represented` is set to 5. Any investments would be taking place at the start of 2025 and discounted to the beginning of 2025, but the operational costs would accrue from each year in 2025-2029 each with a different discounting factor (decreasing based on the model's `social_discount_rate`).
 - `invest_periods` the periods in which the model is allowed to make investments.
 - `realized_periods` the periods that will be realized in this solve (outputs dispatch results for these periods).
 - `period_timeset` defines the set of representative 'periods' (timesets in FlexTool) to be used in each FlexTool `period`.
@@ -205,15 +207,15 @@ In this example, one solve is used for all the four periods. All the four period
 
 If the solving time gets too big, there is an option to split the timeline into overlapping parts and solve them separately. This shortens the solving time as it increases exponentially as the model grows. Therefore, collection of smaller solves is faster. The drawback is that the accuracy will be affected if there are dependencies with a larger time interval than the split size. 
 
-When dealing with investments the splitting only works if the different periods are similar, in most cases complete years. If the first solve is really windy, it would invest too much on wind which wouldn't produce enough energy in later solves and then it would need to invest again to something else. It can also be challenging to consider lifetimes. If the option of retiring is allowed, it might retire something that is needed for later solves. In this example, the periods are complete years and the only difference between periods is increased demand.
+When dealing with investments the splitting only works if the different periods are similar, for example when each period is represented by the same kind of sample of a year. If the first solve is really windy, it would invest too much on wind which wouldn't produce enough energy in later solves and then it would need to invest again to something else. It can also be challenging to consider lifetimes. If the option of retiring is allowed, it might retire something that is needed for later solves. In this example, every period uses the same *5weeks* sample of the timeline *y2020* and the only difference between periods is increased demand.
 
-The model rolls through several solves and therefore, the `model` entity *flexTool* has four values in the `solves` array. Each value represents one solve and it's position in the sequence of solves. The next figure illustrates the realization (blue) and foresight horizons (grey). The first solve will solve both the year 2020 and year 2025, but it will only output the year 2020. The next will solve both 2025 and 2030 but only output 2025.
+The model rolls through several solves and therefore, the `model` entity *flexTool* has four values in the `solves` array. Each value represents one solve and it's position in the sequence of solves. The next figure illustrates the realization (blue) and foresight horizons (grey). The first solve (*y2020_5week*) will solve both the year 2020 and year 2025, but it will only output the year 2020. The next will solve both 2025 and 2030 but only output 2025. The last solve, *y2035_5week*, has only the period p2035.
 
 ![One vs multi solve](../img/concept/one_multi_solve.png)
 
 Next figure shows the values needed to define one solve (out of the four solves in the example). Each of these need to be repeated for each solve in the model.
 
-- `years_represented` parameter is used by the model to calculate the discounting factors for the periods in the model (often future years). It should state the number of years each period will be representing. For example, a period for 2025 could represent the years 2025-2029 if its `years_represented` is set to 5. Any investments would be taking place at the start of 2025 and discounted to the beginning of 2025, but the operational costs would accrue from each year in 2025-2029 each with a different discounting factor (decreasing based on the interest rate).
+- `years_represented` parameter is used by the model to calculate the discounting factors for the periods in the model (often future years). It should state the number of years each period will be representing. For example, a period for 2025 could represent the years 2025-2029 if its `years_represented` is set to 5. Any investments would be taking place at the start of 2025 and discounted to the beginning of 2025, but the operational costs would accrue from each year in 2025-2029 each with a different discounting factor (decreasing based on the model's `social_discount_rate`).
 - `invest_periods` the periods in which the model is allowed to make investments. To be given for each solve.
 - `realized_periods` the periods that will be realized in this solve (outputs dispatch results for these periods). To be given for each solve.
 - `realized_invest_periods` parameter states the periods that will realize the investment decisions. If not stated, it will use the `realized_periods` that are also `invest_periods`.
@@ -221,7 +223,7 @@ Next figure shows the values needed to define one solve (out of the four solves 
 
 Note the the `solve_mode`: *rolling_window* is not used! This is not for investment runs (without nesting) as it rolls freely, and investments should only be made at the start of the period. This example is called 'manual rolling' later when those are discussed.
 
-In the examples.sqlite, the solve entities can carry solver options in the `solver_arguments` map (e.g. `solver`, `parallel` and `presolve` for HiGHS). They only affect the speed and not the results, but usually the default values are good enough and the user should only change them if they understand how the solvers work.
+A solve can also carry solver options in its `solver_arguments` map (the solver's own option names, e.g. `presolve` or `parallel` for HiGHS); the examples do not set any. They usually affect only the speed, the default values are good enough in most cases, and the user should only change them if they understand how the solvers work.
 
 ![Solve data](../img/concept/data_for_one_solve.png)
 

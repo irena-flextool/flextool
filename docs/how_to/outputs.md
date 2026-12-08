@@ -17,13 +17,11 @@ To see the curtailment results you need a `group` with `group__node` members (no
 
 - `print_indicators`: yes
 
-This produces the node-group summary indicator metrics — loss-of-load share, VRE share, curtailment share, excess-load share and annualised inflow — written to the Results database as `group: indicator` and to Excel as the *group_summary* table. `print_indicators` is the "summary" output for node groups; pair it with `print_dispatch` if you also want the per-timestep decomposition of the same nodes.
+This produces the node-group summary indicator metrics — loss-of-load share, VRE share, curtailment share, excess-load share and annualised inflow — written to the Results database as `group: indicator` and to Excel as the *group_node__d* sheet. `print_indicators` is the "summary" output for node groups; pair it with `print_dispatch` if you also want the per-timestep decomposition of the same nodes.
 
-These changes were done to the previous non-sync example database. 
+In the example database, the *curtailment* alternative sets `print_indicators` on the group *nodeA_group*, which has the nodes *nodeA* and *battery* as members.
 
-Note: *Curtailed VRE of demand* is the curtailment in relation to the inflow (demand), so it can exceed 100% as seen in the figure. *Curtailed VRE of potential VRE* is the curtailment in relation to the potential VRE generation and stays within 0–100%.
-
-The figures show the layout of the results. Their values come from an earlier version, in which the battery connection inside *nodeA_group* still counted towards the non-synchronous limit (the battery cycled to loosen it); the current version gives less battery cycling, less wind and more coal in this example.
+Note: *Curtailed VRE of demand* is the curtailment in relation to the inflow (demand), so it can exceed 1 (100 %), as it does in the figure. *Curtailed VRE of potential VRE* is the curtailment in relation to the potential VRE generation and stays within 0–1. The shares are fractions (0.5 is 50 %); the sheet lists the unit of each column on its right.
 
 ![Curtailment](../img/output/curtailment.png)
 
@@ -37,7 +35,7 @@ FlexTool splits these two concerns across a node `group` and a separate `flowGro
 
 | Intent | Set this | Role | Members |
 |---|---|---|---|
-| Pick a set of nodes and get a per-timestep *decomposition* of every flow crossing them (one column per contributing process/connection) | `print_dispatch: yes` on `group` | the *decomposition* — produces `group_flow_t`, and the group's ramp envelope `ramp_envelope_t` | `group__node` |
+| Pick a set of nodes and get a per-timestep *decomposition* of every flow crossing them (one column per contributing process/connection) | `print_dispatch: yes` on `group` | the *decomposition* — produces `group: sum_flow_t` (Excel sheet *group_flows__dt*), and the group's ramp envelope `ramp_envelope_t` | `group__node` |
 | Re-bucket a set of flows so they appear as a single aggregated band inside that dispatch output | `flow_aggregator: dispatch_plots_only` on `flowGroup` | a dispatch-band re-bucketer — no output on its own | `flowGroup__unit__node` or `flowGroup__connection__node` |
 
 Together they work like this: `print_dispatch` builds the dispatch table for its node group; while doing so it inspects every flow touching those nodes, and if any of those flows are in a `flowGroup` whose `flow_aggregator` is `dispatch_plots_only` (or `both`), their columns are collapsed into a single band named after the flowGroup. A `dispatch_plots_only` flowGroup produces no output of its own — it only reshapes a dispatch table that a node group is producing.
@@ -58,13 +56,13 @@ Then, to collapse a collection of flows inside that dispatch view:
 
 (Contrast with `flow_aggregator: standalone_aggregator_only`, which produces the flowGroup's own outputs — per-period `cumulative_flow` (MWh/a, scaled to a full year) / `average_flow` (MW) plus a signed net-flow timewise series — and does not interact with the dispatch table.)
 
-"How to database" (**aggregate_output.sqlite**) aggregates results for the *nodeA* and *nodeB*. Both of the nodes have a wind power plant and nodeA has a coal power plant. The demand is divided to the electricity, heat and irrigation needs. This means that, besides an internal demand (**inflow**), both nodes output to the heat node while *nodeA* also outputs to the irrigation node. Additionally the nodes are connected to each other and the *node_country_y1*. The *nodeA* is connected to the *node_country_x1* and *nodeB* is connected to the *node_country_x2*. 
+"How to database" (**aggregate_output.sqlite**, scenario *simple_scenario*) aggregates results for *node_A* and *node_B*. Both of the nodes have a wind power plant and *node_A* has a coal power plant. The demand is divided to the electricity, heat and irrigation needs. This means that, besides an internal demand (**inflow**), both nodes output to the heat node *heat_out* while *node_A* also outputs to the irrigation node *irrigation_out*. Additionally the nodes are connected to each other and to *node_country_y1*. *node_A* is connected to *node_country_x1* and *node_B* is connected to *node_country_x2*.
 
-For the sake of the example, we are only interested in the *nodeA* and *nodeB*. Therefore, `group` *focus_nodes* is created and the nodes are added to it with `group__node` entities. To simplify the results, the flows from the two wind plants are aggregated as one. Same applies to the heat pumps. This is done by creating the `flowGroup`s *wind_aggregated* and *heat_aggregated*. The flows are added to each flowGroup with `flowGroup__unit__node`. 
+For the sake of the example, we are only interested in *node_A* and *node_B*. Therefore, `group` *focus_nodes* is created and the nodes are added to it with `group__node` entities. To simplify the results, the flows from the two wind plants are aggregated as one. Same applies to the heat pumps. This is done by creating the `flowGroup`s *wind_aggregated* and *heat_aggregated*. The flows are added to each flowGroup with `flowGroup__unit__node`. 
 
-Note that here the `node` has to be either *nodeA* or *nodeB*, not the heat node. The flowGroup only collapses columns whose node is inside the dispatch group's node set — e.g. *wind_aggregated__wind_plant_1__nodeA* is collapsed because *nodeA* is in *focus_nodes*. A `flowGroup__unit__node` row whose node is outside the dispatch group's nodes is simply ignored for that dispatch table.
+Note that here the `node` has to be either *node_A* or *node_B*, not the heat node. The flowGroup only collapses columns whose node is inside the dispatch group's node set — e.g. *wind_aggregated__wind_plant_1__node_A* is collapsed because *node_A* is in *focus_nodes*. A `flowGroup__unit__node` row whose node is outside the dispatch group's nodes is simply ignored for that dispatch table.
 
-Connections are simplified by creating flowGroups *connections_country_x* and *connections_country_y* and adding the relevant connections with `flowGroup__connection__node`. Again the `node` must be *nodeA* or *nodeB* to be collapsed in the dispatch output.
+Connections are simplified by creating flowGroups *connections_country_x* and *connections_country_y* and adding the relevant connections with `flowGroup__connection__node`. Again the `node` must be *node_A* or *node_B* to be collapsed in the dispatch output.
 
 ![Output aggregate flows graph](../img/output/output_flows_graph.png)
 
@@ -72,21 +70,19 @@ The *focus_nodes* group needs `print_dispatch: yes` and the unit and connection 
 
 ![Output aggregate flows](../img/output/output_flows_input.png)
 
-The resulting table has the flows to the *focus_nodes* group from units and connections. Additionally, the internal losses of the group are calculated. These are the flows between the nodes of the group and the storage losses. Here the losses come from the connection between *nodeA* and *nodeB*. Possible slacks to balance the nodes are included too.
+The resulting table (Excel sheet *group_flows__dt*, results database `group: sum_flow_t`) has the flows to and from the *focus_nodes* group, one column per *type* and *item*: the aggregated bands of the flowGroups (*from_unitGroup*, *from_connectionGroup*, *to_connectionGroup*, *to_unitGroup*), the flows of the units outside any flowGroup (*from_unit* *coal_plant*, *to_unit* *irrigation*) and the *inflow* of the group. Additionally, the internal losses of the group are calculated. These are the losses of the flows between the nodes of the group (connections and units) and the storage losses. Here the losses come from the connection between *node_A* and *node_B* (*internal_losses* *connections*). The slacks that balance the nodes are included too. A column that is zero at every time step is left out, which is why this example shows no slack and no storage losses.
 
 ![Output aggregate flows result](../img/output/output_flows_result.png)
 
 ## How to enable/disable outputs
 
-Some of the outputs are optional. Some of these optional outputs are output by default while some are not (see below). Removing outputs speeds up the post-processing of results. The user can enable/disable them by changing the following parameters of the `model` entity:
+The normal result tables are always written. What you can choose is which extra outputs are made and in which formats:
 
-- `output_node_balance_t`: Default: yes. Produces detailed inflows and outflows for all the nodes for all timesteps. Mainly useful to diagnose what is wrong with the model. 
-- `output_connection__node__node_flow_t`: Default: yes. The flows between the nodes for each timestep.
-- `output_unit__node_flow_t`: Default, yes. The flows from units to the nodes for each timestep.
-- `output_connection_flow_separate`: Default, no. Produces the connection flows separately for both directions.
-- `output_horizon`: Writes a raw dump of every LP variable and constraint over the whole horizon (forecast branches and rolling look-ahead included) to `output_parquet/<scenario>/horizon/`. The normal outputs are unchanged. Useful when constructing a stochastic or rolling model.
+- **Group outputs.** `print_indicators` and `print_dispatch` on a node `group` and `flow_aggregator` on a `flowGroup` add the group outputs described above. Leave them unset for groups whose results you do not need.
+- **Output formats.** In the FlexTool window, the **Auto-gen** checkboxes of the [Outputs table](../flextool_gui_interface.md#outputs-unified-table) choose which of the scenario pngs, Excels and csvs are made after each run; in the terminal, `--write-methods` chooses the formats (plot, parquet, excel, csv, spinedb). Leaving out the formats you do not need, the plots in particular, speeds up the post-processing of results.
+- **`output_horizon`** (on the `model` entity, default *no*). *yes* writes a raw dump of every LP variable and constraint over the whole horizon (forecast branches and rolling look-ahead included) to `output_parquet/<scenario>/horizon/`. The normal outputs are unchanged. Useful when constructing a stochastic or rolling model. See [Results](../results.md).
 
-![Optional outputs](../img/concept/optional_outputs.png)
+Earlier versions had more `model` parameters that switched individual outputs on or off (`output_node_balance_t`, `output_connection__node__node_flow_t`, `output_unit__node_flow_t`, `output_connection_flow_separate` and others). They no longer exist: migrating a database removes them.
 
 To get the numbers behind a plot, turn on **Write plotted data (CSV)** in the GUI's Png settings (or
 `--write-plot-data` in the terminal, or `write_plot_data: true` in `plot_settings.yaml`): each plot file then gets
@@ -101,8 +97,9 @@ Every solve runs the auto-scaling pipeline before handing the LP to the solver a
 A 1-line console verdict is also printed after each solve. The YAML covers (in order):
 
 - **Layer 1** — matrix / cost / bound / RHS log10 ranges and the cross-group max-ratio that gates whether Layers 2/3 fire
-- **Layer 2** — per-quantity-type power-of-2 column scalers (energy, capacity, monetary, …) with post-Layer-2 ranges
+- **Layer 2** — per-quantity-type power-of-2 column scalers (energy, capacity, monetary, …) with post-Layer-2 ranges (only when Layer 2 runs)
 - **Layer 3** — the `user_bound_scale` exponent HiGHS receives and any escape-valve folding
+- **guard** — the scaling guard's verdict on the scaled LP and the solver tolerances it was checked against
 
 Auto-scaling never changes the LP optimum: every variable and constraint is unscaled back to the user's units before the solution is written out. The audit is purely diagnostic. Read it when:
 
@@ -112,7 +109,7 @@ Auto-scaling never changes the LP optimum: every variable and constraint is unsc
 - you are tuning a freshly-converted model and want to spot unit-mix mistakes early
 - a rejected solve's hint flagged the *post-autoscale* LP as still wide-ranged (scaling *may* be implicated) — the YAML shows which layer (or which quantity type) could not compress the spread
 
-The autoscale package lives at `flextool/engine/autoscale/` (`_ranges.py` / `_layer2.py` / `_layer3.py` / `_report.py`). For the user-facing guide and tuning tips, see [dev/scaling.md](../dev/scaling.md).
+Layer 1 (range detection) and Layer 3 (the HiGHS scaling options) come from polar-high (`polar_high.autoscale`); FlexTool's package `flextool/engine/autoscale/` holds Layer 2 (`_layer2.py`), the scaling guard (`_guard.py`) and the YAML writer (`_report.py`). For the user-facing guide and tuning tips, see [dev/scaling.md](../dev/scaling.md).
 
 ## How to export a partial Excel template (parameter-group picker)
 
@@ -122,19 +119,19 @@ When you only need a subset of the parameter universe — say, a small dispatch 
 python -m flextool.cli.cmd_export_to_tabular \
     sqlite:///input_data.sqlite \
     partial_template.xlsx \
-    --groups "vre,storage,reserves"
+    --groups "timeline,model,solve_basics,basics,storage,reserve,network"
 ```
 
-The flag takes a comma-separated list of `parameter_group` names. Parameters outside the listed groups are dropped, and sheets with no surviving parameter columns are removed unless they are explicitly listed in `always_include_with_groups` in `flextool/export_to_tabular/export_settings.yaml`.
+The flag takes a comma-separated list of `parameter_group` names: `basics`, `constraint`, `emission`, `flow_limit`, `investment`, `model`, `network`, `output`, `reserve`, `retirement`, `solve_advanced`, `solve_basics`, `storage`, `tech_advanced` and `timeline`. A name that is not one of these is ignored without a message, so check the spelling. Parameters outside the listed groups are dropped, and sheets with no surviving parameter columns are removed unless they are explicitly listed in `always_include_with_groups` in `flextool/export_to_tabular/export_settings.yaml`.
 
-The following groups are **always kept** regardless of the `--groups` selection (declared as `required_groups` in `export_settings.yaml`):
+The following groups are the structural backbone of any FlexTool model (declared as `required_groups` in `export_settings.yaml`):
 
 - `timeline`
 - `model`
 - `solve_basics`
 - `basics`
 
-These provide the structural backbone of any FlexTool model. Implementation: `flextool/cli/cmd_export_to_tabular.py` and `flextool/export_to_tabular/sheet_config.py`. The FlexTool GUI exposes the same picker under the "Add empty FlexTool input Excel" action (3.32.0). See also [Excel interface](../excel_interface.md) for the Excel-as-input workflow.
+The command line does not add them by itself: list them in `--groups`, as in the example above, when the template must hold a whole model, and leave them out when it only holds the data you replace (as in the next recipe). Implementation: `flextool/cli/cmd_export_to_tabular.py` and `flextool/export_to_tabular/sheet_config.py`. The FlexTool GUI exposes the same picker under the "Add empty FlexTool input Excel" section of the **Add** dialog: the required groups are highlighted at the top of the list, and **Required only** ticks just them. See also [Excel interface](../excel_interface.md) for the Excel-as-input workflow.
 
 ## How to replace a dataset and keep the old one as an alternative
 
@@ -168,7 +165,7 @@ With `--no-purge`, the import adds the new alternatives, entities and values. A 
 
 **4. Make the scenario.** Add a scenario with the alternatives of the old scenario and *demand_2024* last, in the Spine database editor or in the `scenario` sheet of the workbook before the import (a new column: the scenario name in the top row, then `base_alternative` and the other alternatives in order). The old scenario stays as it was.
 
-**5. Run and compare.** Run both scenarios and open them in the comparison view of the [Result viewer](../flextool_gui_interface.md#result-viewer) (key X). The AI assistant's `compare_inputs` checks that the two scenarios differ only in the new data, and `compare_runs` shows how the results differ (see [The AI assistant](../ai_assistant.md#try-a-tool-from-the-terminal)). The same set-up runs one value change as a sensitivity: see [How to run a sensitivity](basics.md#how-to-run-a-sensitivity-one-alternative-on-top-of-a-scenario).
+**5. Run and compare.** Run both scenarios and open them in the comparison view of the [Result viewer](../flextool_gui_interface.md#result-viewer) (its **Comparison** button). The AI assistant's `compare_inputs` checks that the two scenarios differ only in the new data, and `compare_runs` shows how the results differ (see [The AI assistant](../ai_assistant.md#try-a-tool-from-the-terminal)). The same set-up runs one value change as a sensitivity: see [How to run a sensitivity](basics.md#how-to-run-a-sensitivity-one-alternative-on-top-of-a-scenario).
 
 ## How to make a data dictionary for your model
 

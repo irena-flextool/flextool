@@ -21,7 +21,8 @@ The demand (MW) is:
 
 So the price of *town* (`price_t` in the `node` results) is 40 €/MWh below 700 MW and 150 €/MWh between 700 and
 1000 MW. Above 1000 MW it is 3000 €/MWh. In *no_dr*, 80 MW is unserved at Friday 17–18 and 130 MW at 19–20
-(*Loss of load* in the node balance, and the `slack_up_t` of *town* per time step).
+(*Loss of load* in the `balance_t` of *town*, and per time step in the table `slack__upward__node_state__dt`; the plot
+*Loss of load (upward slack)*).
 
 The scenarios *dr_decrease_demand*, *dr_increase_demand* and *dr_shift_demand* of `examples.sqlite` are
 smaller versions of the same ideas on the node *west*.

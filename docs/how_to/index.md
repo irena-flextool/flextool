@@ -1,7 +1,7 @@
 # How-to recipes
 
 How-to section contains examples on how to include common energy system components in your model. The examples assume that you have sufficient understanding of FlexTool basics (e.g. by doing the tutorial).
-Each example will either include an example database file that is located in the 'how to examples databases' folder or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database by selecting the 'input' data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the 'Data store properties' widget. Navigate to the 'how to example databases' folder and choose the appropriate database.
+Each example will either include an example database file that is located in the `how to example databases` folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database in Spine Toolbox by selecting the *Input data* data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the *Data Store Properties* dock. Navigate to the `how to example databases` folder and choose the appropriate database.
 
 ## [Basics: time, VRE, network and demand](basics.md)
 
