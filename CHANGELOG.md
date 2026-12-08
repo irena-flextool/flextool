@@ -398,6 +398,12 @@ contains.
   of the one file chosen (the file's extension is kept), so a project can start from `time_settings_only.sqlite`
   copied as `tutorial.sqlite`. Empty, every chosen file keeps its name, as before. The section titles are a point
   smaller and bold, with a line (visible in the dark theme too) and the same space between the sections.
+- **The how-to pages and Reading results match FlexTool 4.8 and their example databases.** Scenario, group, class,
+  parameter and result table names are corrected (for example *coal_co2_price* / *coal_co2_limit*, `group__node`,
+  `penalty_up`, `peak_inflow`, `scale_to_annual_flow`, `group: sum_flow_t`, `unit_invest_marginal__d`), output
+  toggles removed in earlier versions are no longer described, descriptions of the example databases follow the data,
+  the Results viewer and run-log texts are those of today, and the screenshots from the old database editor are
+  retaken. The wind plants use `conversion_method` *none* (a unit without inputs).
 - **The tutorial matches the FlexTool window and the Spine database editor of today** (#388): the set-up steps
   follow the Add dialog, entities are put in the step's alternative in the Add entities dialog, *west* is added to
   the seed's existing *Test-scenario*, the `coal_market` node is a *commodity* node, runs start when scenarios are

@@ -4,17 +4,17 @@ A FlexTool run writes many result tables. This page says where to look first, in
 
 ## Where the results are
 
-- **Result viewer.** In the FlexTool window, the Result viewer shows the plots of one scenario (key V) or compares several (key X); see [Result viewer](flextool_gui_interface.md#result-viewer).
-- **Files.** Each run writes its tables to `output_parquet/<scenario>/` (in the FlexTool window `<scenario>_<source number>`), and on request as CSV (`output_csv/`), Excel (`output_excel/`) and plots (`output_plots/`).
+- **Results viewer.** In the FlexTool window, **Results viewer…** in the side menu opens the viewer for the scenarios checked in **Executed scenarios**. Its **Single** button shows the plots of one scenario and **Comparison** compares several; see [Result viewer](flextool_gui_interface.md#result-viewer).
+- **Files.** Each run writes its tables as parquet files to `output_parquet/<scenario>_<source number>/` (the FlexTool window adds the number of the input source to the folder name; a run from the terminal uses the scenario name alone), and on request as CSV (`output_csv/<scenario>_<source number>/`), Excel (`output_excel/`) and plots (`output_plots/`).
 - **Plot data.** With **Write plotted data (CSV)**, each plot comes with a CSV file of the data drawn in it, which is often the easiest table to take into a report; see [Plotted data as CSV](results.md#plotted-data-as-csv).
 
-**Table names.** The name says what a table holds: the entity classes first (`unit`, `node`, `connection`, `group`), then the resolution. `__dt` is per period and time step, `__d` per period. For example, `unit__outputNode__dt` is the output of each unit to each node in each time step, and `unit_capacity__d` the capacity of each unit in each period.
+**Table names.** This page uses the names of the CSV files, which are also the sheet names of the Excel workbook. The name says what a table holds: the entity classes first (`unit`, `node`, `connection`, `group`), then the resolution. `__dt` is per period and time step, `__d` per period. For example, `unit__outputNode__dt` is the output of each unit to each node in each time step, and `unit_capacity__d` the capacity of each unit in each period. The parquet files keep FlexTool's internal names (`unit__outputNode__dt.csv` is `unit_outputNode_dt_ee.parquet`, `unit_capacity__d.csv` is `unit_capacity_ed_p.parquet`); the [Results catalogue](results_catalogue.md) gives both names of every table.
 
 ## Check the results in this order
 
 ### 1. Did the run succeed?
 
-A run that did not finish has no usable results. The FlexTool window shows the run's state in the execution jobs; `output_parquet/<scenario>/_run_status.json` holds it, and `_run.log` the messages of the run. Read the warnings in the log: they name data that the model did not use as you may have meant.
+A run that did not finish has no usable results. The FlexTool window shows the run's state in the execution jobs; `_run_status.json` in the scenario's `output_parquet` folder holds it, and `_run.log` the messages of the run. Read the warnings in the log: they name data that the model did not use as you may have meant.
 
 `summary_solve.csv` (in the CSV output) gives an overview of each solve: the objective, the costs split into operations, investments, fixed costs and penalties, the discount factors of the periods, the CO2 total and every slack the model used.
 
@@ -23,10 +23,10 @@ A run that did not finish has no usable results. The FlexTool window shows the r
 A slack is a requirement the model could not meet, at a penalty cost: unserved demand, excess energy, a reserve, inertia or capacity margin shortfall. With a slack, the results show a system that does not work, so find the cause before reading on.
 
 - `summary_solve.csv` lists the slacks used and the *Penalty (slack) costs*. Its Created / Removed / Inertia / NonSync / Reserve lines are the period's slack summed over the time steps as Σ w·Δt·slack (time step duration Δt and timestep weight w, as the penalty in the objective): the amount over the time steps the model solves, not scaled to a year. With timeset weights or representative periods this is the represented sample (the weights have mean 1 by step count, so for equal step durations Σ w·Δt is the solved time). The CapMargin line is per period.
-- `slack__upward__node_state__dt` and `slack__downward__node_state__dt` [MW]: unserved demand (*loss of load*) and excess energy at each node; the `__d` tables give the period totals.
-- `slack__reserve__upDown__group__dt`, `slack__inertia_group__dt`, `slack__nonsync_group__dt` and `slack__capacity_margin__d`: the shortfalls of reserves, inertia, the non-synchronous limit and the capacity margin.
+- `slack__upward__node_state__dt` and `slack__downward__node_state__dt` [MW]: unserved demand (*loss of load*) and excess energy at each node. The `__d` tables give each period's slack summed over its time steps and scaled to a full year [MWh/a].
+- `slack__reserve__upDown__group__dt`, `slack__inertia_group__dt`, `slack__nonsync_group__dt` and `slack__capacity_margin__d`: the shortfalls of reserves, inertia, the non-synchronous limit and the capacity margin. The `__d` tables of reserves, inertia and the non-synchronous limit are, like those of the nodes, summed over the period and scaled to a full year; `slack__capacity_margin__d` is the shortfall in MW in each investment period, not scaled.
 - For a reserve shortfall, `reserve__upDown__group__dt` has, per reserve, direction, group and time step, the requirement of each method the group has (timeseries, dynamic, large failure), the reserve provided and counted, and the shortfall; `reserve__upDown__group__d` has their period averages and maxima, and `reserve__group__provider__dt` what each unit and connection counts. A large-failure requirement does not count the failing unit's own reserve, so compare the shortfall with *requirement* − *counted*, not with *requirement* − *provided*.
-- For an adequacy shortfall (the capacity margin of a group), the run log prints a line after each investment solve that leaves one (`capacity margin shortfall: solve ..., group ..., period ...: ... MW at ...`). `capacity_margin__d` has, per solve, group and investment period, the requirement at the binding time step, what each class of units and connections counts there and the shortfall; `capacity_margin_entity__d` has what each unit, connection and node counts. An investment solve keeps its rows under its own name, also when a dispatch solve realizes the period.
+- For an adequacy shortfall (the capacity margin of a group), the run log has the warning W-0530 (`capacity margin not met in solve '<solve>'; penalty paid`), once per solve, naming each `group, period` with a shortfall. The debug log gives the shortfall in MW, the time step that binds and the penalty. `capacity_margin__d` has, per solve, group and investment period, the requirement at the binding time step, what each class of units and connections counts there and the shortfall; `capacity_margin_entity__d` has what each unit, connection and node counts. An investment solve keeps its rows under its own name, also when a dispatch solve realizes the period.
 
 Penalties are large on purpose, so a small slack can dominate the costs. See [Slack and penalty values](results.md#slack-and-penalty-values).
 
@@ -34,21 +34,21 @@ Penalties are large on purpose, so a small slack can dominate the costs. See [Sl
 
 - `annualized_costs__d` [M CUR per year]: the costs of one year of each period by category (investment annuities, fixed costs, fuel, CO2, other operating costs, start-ups, penalties). Use it to compare periods.
 - `costs_discounted__d` and `costs_discounted` [M CUR]: the same costs discounted with `social_discount_rate` and multiplied by the years each period represents, per period and in total. This is what the model minimises.
-- `cost_unit_annualized__d` and the tables for connections and nodes: the costs of each entity.
+- `cost_unit_annualized__d`, `cost_connection_annualized__d`, `cost_node_annualized__d` and `cost_storage_annualized__d`: the costs of each entity.
 
 See [Costs](results.md#costs) and [Discounting between milestone years](advanced_concepts.md#discounting-between-milestone-years).
 
 ### 4. What capacity is there?
 
 - `unit_capacity__d` and `connection_capacity__d` [MW], `storage_capacity__d` [MWh, storage energy]: the *existing* capacity, the capacity *invested* (coming online in the period), *divested* and the *total* in service.
-- `invest_marginal`: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off.
+- `unit_invest_marginal__d`, `connection_invest_marginal__d` and `storage_invest_marginal__d`: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of `invest_cost`. Negative for a technology the model does not build: it does not pay off. In the results database the same value is the parameter `invest_marginal` of the unit, connection or storage.
 
 See [Capacity and investment results](results.md#capacity-and-investment-results).
 
 ### 5. How is it operated?
 
 - `unit__outputNode__dt` and `unit__inputNode__dt` [MW]: the output and input of each unit in each time step; `connection__dt` the flows on connections.
-- `node__dt` [MW] and `node__d` [MWh per year]: the energy balance of each node by category (units, connections, storage losses, inflow, loss of load).
+- `node__dt` [MW] and `node__d` [MWh per year]: the energy balance of each node by category (from and to units, from and to connections, from and to storages (in a run with storages), self discharge, inflow, loss of load and excess load).
 - `storage_state__dt` [MWh]: the content of each storage.
 - `storage_state_rp__dt` [MWh]: with representative periods, the content of each `*_blended_weights` storage on the
   time steps of the base periods its blocks stand for (`storage_state__dt` holds each block's own level, from a
@@ -62,7 +62,7 @@ See [Energy flows](results.md#energy-flows) and [Energy balance in nodes](result
 
 - `node_prices__dt` [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack.
 - `node_prices__d` [CUR/MWh] (only with `balance_within_period` nodes): the price of energy at each such node per solve and period, the cost of one more MWh of demand in the period.
-- `group_CO2__d` [t per year]: the CO2 of each CO2 group; `co2.csv` [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in the table `co2_price_period_d_g` [CUR/t].
+- `group_CO2__d` [t per year]: the CO2 of each CO2 group; `co2.csv` [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in `group_CO2_price_period__d` [CUR/t] for a cap of each period, and in `group_CO2_price_total__d` [CUR/t, discounted] for a cumulative cap over all periods.
 
 See [Prices](results.md#prices) and [CO2 emissions](results.md#co2-emissions).
 

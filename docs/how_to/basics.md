@@ -21,9 +21,9 @@ To define a temporal structure for a model instance, you need to create the foll
   - an array-type parameter `realized_periods` to define the periods that are realised from the `solve` named by the entity (the first column of an array is an index number starting with *0*, the second column contains the period to be realized in the results: *p2020* for all the solves here)
   - a parameter `solve_mode`, to be set to *single_solve* in these examples
 
-- Finally, a `model` entity will define the solves to be included in a one model instance. They are defined in the array parameter `solves`. For these examples, the model name is *flextool* and for each `solve` the name of the `solve` should be given in the `solves` array (distinguished by the alternative): *full-year-dispatch*, *2day-dispatch* or *5week-invest*.
+- Finally, a `model` entity will define the solves to be included in a one model instance. They are defined in the array parameter `solves`, in the order they are run. For these examples, the model name is *flextool* and each alternative gives its own `solves` array: *full-year-dispatch* in *init*, *2day-dispatch* in *init_2day-test*, and *5week-invest* followed by *full-year-dispatch* in *init_5week-invest* (the investment solve decides the capacity and the full-year dispatch solve then operates it; see [How to run solves in a sequence](solve_sequences.md#how-to-run-solves-in-a-sequence-investment-dispatch)).
 
-Be careful when choosing datatypes! Maps need to be maps not arrays. You will see a red exclamation mark if you are using the wrong datatype. (In the future, an update is coming to toolbox to ensure compliance.) 
+Be careful when choosing datatypes! Maps need to be maps not arrays. The Spine database editor checks each value against the types its parameter allows and marks a value of the wrong type with a red exclamation mark in the value cell.
 
 ![Time_parameters](../img/tutorial/first_model.png)
 
@@ -44,15 +44,15 @@ The tool includes some assumptions about the time structure, in case something i
 These three power plant types don't use any commodities (i.e. fuels), but are instead dependant on a timeseries profile.
 To create these plants one needs an output node, an unit and a profile.
 
-The unit needs to be added to an alternative in the `Entity Alternative` sheet. 
+The unit needs to be active in an alternative: in the Spine database editor, the **Entity alternative** table has a row for the unit and the alternative with the value *true* (in Excel, the **Entity Alternative** column of the `unit_c` sheet).
 
 The unit only needs parameters:
 
 - `existing`: [The maximum capacity of the plant] 
 
-Additionally these parameters should be at their default values:
+In the example database the unit also has:
 
-- `conversion_method`: *constant_efficiency*
+- `conversion_method`: *none*, since the unit has no inputs (its output is limited by its capacity and the profile)
 - `efficiency`: 1
 
 The `profile` entity only has one parameter: `profile`. It is a timeseries map which tells what fraction of the capacity the plant can produce at each timestep.
@@ -62,7 +62,7 @@ The other entities
 - `unit__outputnode`: (plant|output node) and 
 - `unit__node__profile`: (plant|output node|profile) need to be both created.
 
-The `unit__node__profile` entity needs a parameter `profile_method` that has three options: `upper_limit`, `lower_limit` and `fixed`. It states how the profile is considered. In most cases the `upper_limit` option should be used as it allows the plant to curtail the production if there is more supply than demand. Otherwise the output node might have to use `downward_penalty` to spill energy.
+The `unit__node__profile` entity has a parameter `profile_method` with the options *upper_limit* (the default), *lower_limit*, *fixed* and *none* (the profile is not applied). It states how the profile is considered. In most cases the *upper_limit* option should be used as it allows the plant to curtail the production if there is more supply than demand. With *fixed*, the output node might have to spill energy through its downward slack at the cost of `penalty_down`.
 
 The same profile can be used for multiple `unit__outputnode`s (and that is why the profile is not a unit parameter but its own entity).
 
@@ -77,7 +77,7 @@ Typically nodes are used to maintain an energy balance and therefore they are us
 - `connection`
 - `connection__node__node` to tie these three together.
 
-The `connection` and `nodes` need to be added to an alternative in the `Entity Alternative` sheet. 
+The `connection` and the `nodes` need to be active in an alternative (the **Entity alternative** table of the Spine database editor, or the **Entity Alternative** column of the Excel sheets `connection_c` and `node_c`).
 
 The connection needs parameters:
 
@@ -102,14 +102,14 @@ The *unidirectional* method restricts the flow to one direction only (from the f
 
 A `group` can also carry a `transfer_method` that overrides the per-connection choice for every connection between its member nodes. Set it to any of the connection options above, or to `dc_power_flow_with_angles` to activate B-theta DC power flow on the subnet (which additionally needs `reactance` on each connection). An `is_DC` connection between the group's nodes is not a DC power-flow line: it keeps its own `transfer_method`. See the Groups section of the reference for details.
 
-The results of connections can be seen from the node_balance table. However, these are the results from all the connections connected to the node. If you want summary metrics for an individual connection or a collection of them, create a `flowGroup`, add the relevant `flowGroup__connection__node` members, and set `flow_aggregator: standalone_aggregator_only` on the flowGroup. This produces a flow-group summary (per-period `cumulative_flow` MWh/a, scaled to a full year, and `average_flow` MW, plus a signed net-flow timewise series) for the group.
+The results of connections can be seen from the node balance tables (`node__dt`, `node__d`). However, these are the results from all the connections connected to the node. If you want summary metrics for an individual connection or a collection of them, create a `flowGroup`, add the relevant `flowGroup__connection__node` members, and set `flow_aggregator: standalone_aggregator_only` on the flowGroup. This produces a flow-group summary (per-period `cumulative_flow` MWh/a, scaled to a full year, and `average_flow` MW, plus a signed net-flow timewise series) for the group.
 
 The example database shows a connection between a two node system where the other node has a wind power plant and the other node has a coal power plant. 
 
 ![Connections](../img/concept/connections.png)
 
 ## How to set the demand in a node
-**(demand.sqlite)**
+**(Demand.sqlite)**
 
 The demand in a node is set with the inflow parameter. When the node is consuming energy or matter, the values should be negative and when the node is supplying energy (or matter) the values should be positive.
 The inflow parameter accepts two types of data:
@@ -120,8 +120,8 @@ The inflow parameter accepts two types of data:
 If the model is using multiple periods, then the same timeseries profile is used for every period. However, the inflow can be scaled for different periods with the `inflow_method` parameter:
 
 - `scale_to_annual_flow`: This will multiply the demand with a constant to make the summed inflow to match the `annual_flow`. This requires the node parameter `annual_flow` that is a map of periods containing the annual flow for each period. The sum of inflows is divided by the period's share of the year (hours in period /8760) before scaling (so that the annual energy demand/supply matches the `annual_flow` no matter what parts of the year are used to represent the full year). 
-- `scale_in_proportion`: calculates a scaling factor by dividing `annual_flow` with the sum of time series inflow (after it has been annualized using `timeline_duration_in_years`). This does not force the demand/supply to match annual flow in case the representative periods are not representing the full year, but the time series will still be scaled to capture the proportional change in the `annual_flow` parameter. 
-- `scale_to_annual_and_peak_flow`: The inflow scaled so that the peak is at the given `peak_flow` and the inflow sums to annual flow of the period. This is done by the following equation:
+- `scale_in_proportion`: calculates a scaling factor by dividing `annual_flow` with the sum of the period's time series inflow, annualized by the length of the whole timeline (its hours / 8760) instead of the period's own hours. This does not force the demand/supply to match annual flow in case the representative periods are not representing the full year, but the time series will still be scaled to capture the proportional change in the `annual_flow` parameter. 
+- `scale_to_annual_and_peak_flow`: The inflow scaled so that the peak is at the given `peak_inflow` and the inflow sums to annual flow of the period. This is done by the following equation:
 
 ```
 new_inflow = (peak/peak_old)*(1+c)*old_inflow-peak*c
@@ -133,7 +133,7 @@ where c =
 
 `peak_old` is the largest (by magnitude) inflow of the period's own time steps, so each period's peak reaches its `peak_inflow`. `steps_in_period` is the number of time steps in the period (= hours_in_period on 1 h steps). `peak_inflow` is, like `inflow`, energy per time step; with `timeset_weights` or representative periods the sums and the step count are weighted.
 
-Examples of all these options are shown in the demand.sqlite.
+Examples of all these options are shown in Demand.sqlite.
 
 ![Demand](../img/concept/demand.png)
 
@@ -148,7 +148,7 @@ Sometimes a flow between two nodes needs to be delayed, for example water flow i
 
 `timeset.timeset_weights` lets each timestep within a `timeset` carry a custom weight that is applied to the cost and slack terms in the objective. The typical use case is a coarse, OSeMOSYS-style timeslice structure where some timesteps cover more year-hours than others (wet vs. dry season, peak vs. off-peak day-types) — `timeset_duration` already controls how long each step is, but `timeset_weights` is what scales the *contribution to the annual cost* when those slices are uneven.
 
-The parameter is a flat Map on the `timeset` entity: index is the timestep name, value is a float. Weights are normalised per period to sum to 1 and then re-scaled by the number of active timesteps, so uniform input reproduces weight = 1 per step (the default behaviour) and the absolute magnitude of the weights does not matter — only the relative shape does. Decoder lives in `flextool/engine/input/_timeline.py` (`_decode_timeset_weights`) and the per-period normalisation is documented under `TimelineConfig.timeset_weights` in the same file. See also the `timeset_weights` entry in [Reference](../reference/index.md).
+The parameter is a flat Map on the `timeset` entity: index is the timestep name, value is a float. Weights are normalised per period to sum to 1 and then re-scaled by the number of active timesteps, so uniform input reproduces weight = 1 per step (the default behaviour) and the absolute magnitude of the weights does not matter — only the relative shape does. See also the `timeset_weights` entry in [Reference](../reference/index.md).
 
 !!! note "Mutually exclusive: timeset_weights and representative_period_weights"
     A single `timeset` may carry **either** `timeset_weights` (per-step weights for non-RP timeslice models) **or** `representative_period_weights` (per-period weights for RP-clustered models), not both. The runner errors out if both are set on the same timeset.
@@ -170,4 +170,4 @@ The parameter is a flat Map on the `timeset` entity: index is the timestep name,
 - An entity that exists only in the sensitivity (a new unit, for example) needs its entity alternative set to active in that alternative.
 - Check that the two scenarios differ only where you meant: the AI assistant's `compare_inputs` lists the input differences between two scenarios (see [The AI assistant](../ai_assistant.md#try-a-tool-from-the-terminal)).
 
-**Compare the results.** Run both scenarios and open them together in the comparison view of the [Result viewer](../flextool_gui_interface.md#result-viewer) (key X), or make comparison plots with [`scenario_results.py`](../terminal_workflow.md#scenario_resultspy-cross-scenario-comparison). To run many sensitivities from the terminal, see [Run several scenarios in a batch](../terminal_workflow.md#7-run-several-scenarios-in-a-batch).
+**Compare the results.** Run both scenarios and open them together with the **Comparison** button of the [Result viewer](../flextool_gui_interface.md#result-viewer), or make comparison plots with [`scenario_results.py`](../terminal_workflow.md#scenario_resultspy-cross-scenario-comparison). To run many sensitivities from the terminal, see [Run several scenarios in a batch](../terminal_workflow.md#7-run-several-scenarios-in-a-batch).

@@ -99,6 +99,8 @@ Back in the FlexTool GUI:
 3. In **Available scenarios**, check *Test-scenario* and click **Add checked scenarios to the execution list** (or press **F9**). While `tutorial.sqlite` is open in the database editor, FlexTool asks *Run with uncommitted changes?*: if you have committed, click **Run anyway**. The run starts by itself; **Execution jobs…** in the side menu shows its progress and log. When it finishes, *Test-scenario* appears in **Executed scenarios** and its results are in `output_parquet/Test-scenario_1/` (the scenario name and the input source number).
 4. Click **Results viewer…** in the side menu to inspect dispatch and slack. With no generators present, you should see the upward slack variable taking the full demand at penalty cost.
 
+    The viewer shows the scenarios that are checked in **Executed scenarios** when you press the button; a run that finishes is checked there automatically. While the viewer is open, the side-menu button reads **Update view scenarios**: press it after each new run to bring the new scenario into the viewer.
+
 !!! info "Alternative order matters"
     Lower alternatives override higher ones if they touch the same parameter. *Test-scenario* uses *init_2day-test* below *init*, so the 2-day solve wins over *init*'s full-year solve — only 48 hours are solved.
 
@@ -141,7 +143,7 @@ Commit with **Ctrl-Enter**.
 In the Spine database editor's **Scenario tree**, click *Type new scenario name here...*, type *coal* and give it the alternatives *init*, *init_2day-test*, *west*, *coal* (in that order). Commit. In the FlexTool GUI:
 
 1. Press **Refresh** in **Input sources**, check *coal* in **Available scenarios** and click **Add checked scenarios to the execution list**.
-2. Open the **Results viewer…**, choose **Comparison** and select *Test-scenario* and *coal* to compare them side by side. The coal scenario should show the coal plant doing most of the work and the upward slack falling sharply.
+2. When the run has finished, press **Update view scenarios** in the side menu (**Results viewer…** if you closed the viewer), choose **Comparison** and select *Test-scenario* and *coal* to compare them side by side. The coal scenario should show the coal plant doing most of the work and the upward slack falling sharply.
 
 ## Step 3 — Add a wind plant
 
@@ -162,7 +164,7 @@ The Add entities dialog puts *wind_plant* in *wind*. `profile` is active by defa
 
 On *wind_plant* (under *wind*):
 
-- `conversion_method` = *constant_efficiency*.
+- `conversion_method` = *none* — the unit has no inputs: its output is limited by its capacity and the profile.
 - `efficiency` = `1`.
 - `existing` = `1000` — 1000 MW of installed capacity.
 
@@ -180,7 +182,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. In the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
+Create a scenario *wind* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*. Commit, then in the FlexTool GUI press **Refresh**, check *wind* and add it to the execution list. With both coal and wind feeding *west*, the upward slack should be zero across all 48 hours — demand is fully met. Press **Update view scenarios** and, in the Results viewer, compare *coal* against *wind* to see the wind output displacing coal during high-wind hours.
 
 ## Step 4 — Connect a three-node network
 
@@ -220,7 +222,7 @@ Commit with **Ctrl-Enter**.
 
 ### Execute and inspect
 
-Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. In the Results viewer:
+Create a scenario *network* with alternatives *init*, *init_2day-test*, *west*, *coal*, *wind*, *network*. Commit, refresh and add it to the execution list. Press **Update view scenarios**, and in the Results viewer:
 
 - Choose **Comparison** and select all four executed scenarios — *Test-scenario*, *coal*, *wind*, *network*.
 - Watch the dispatch shift: with a wider network and the *north* node providing the cheapest slack, you should see the model trade off transmission limits against slack penalty at *north*.
@@ -269,12 +271,12 @@ See [Reading results](reading_results.md) for the order in which to check the re
 
 ## Inspecting and comparing results
 
-The **Results viewer** reads parquet directly, so it is always live: changing scenarios or plots does not re-run anything. The **Single**, **Comparison**, **Dispatch** and **Network** buttons choose the view.
+The **Results viewer** reads the parquet results directly: changing scenarios or plots does not re-run anything. It shows the scenarios that were checked in **Executed scenarios** when its side-menu button was last pressed; press **Update view scenarios** to bring in new runs or a changed selection. The **Single**, **Comparison**, **Dispatch** and **Network** buttons choose the view.
 
 - **Single** — one scenario at a time. Use **↑ / ↓** to move in the plot list; **PgUp / PgDn** page through the files of the current plot. **S** and **P** move the focus to the Scenarios and Plots lists.
 - **Comparison** — several scenarios side by side: Ctrl-A selects all rows, Alt-↑ / Alt-↓ reorder them. Useful for stacking *Test-scenario*, *coal*, *wind*, *network* and reading the story top to bottom.
 
-For files, use the **File outputs** panel of the main window: select executed scenarios and click the **Gen.** button of a row.
+For files, use the **File outputs** panel of the main window: check the scenarios in **Executed scenarios** and click the **Gen.** button of a row. It makes the files of the checked scenarios.
 
 - **Scenario pngs** writes PNGs into `output_plots/<scenario>_<source number>/`.
 - **Scenario Excels** writes the results to `output_excel/output_<scenario>_<source number>.xlsx`.
@@ -287,7 +289,7 @@ If you want PNGs trimmed to a specific window of the timeline, click **Png setti
 
 After many iterations the database accumulates committed alternatives and scenarios you no longer need. Two cleanup paths:
 
-- **Inside the Spine database editor**: **Purge** on the toolbar removes items by type. *Select scenario items* also ticks the alternatives, which would remove *init* and *init_2day-test* too, so untick what you want to keep. After purging, *Edit → Vacuum* shrinks the file.
+- **Inside the Spine database editor**: right-click an alternative in the **Alternative** dock, or a scenario in the **Scenario tree**, and choose **Remove**. Removing an alternative also removes the parameter values and entity alternatives it holds and takes it out of the scenarios (the entities themselves stay); removing a scenario leaves its alternatives. Commit afterwards. Do not use **Purge** for this: it deletes *every* item of each type you tick, and *Select scenario items* ticks all alternatives, scenarios and entity alternatives, which leaves every node, unit and connection inactive. Purge is only for emptying a database completely. *Edit → Vacuum* shrinks the file after large removals.
 - **From the FlexTool GUI**: select an executed scenario and click **Delete selected results irrevocably** to drop its parquet plus any derived plots / Excel / CSV from disk. Input data is untouched.
 
 ## More functionality
