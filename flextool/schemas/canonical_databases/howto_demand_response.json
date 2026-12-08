@@ -1052,6 +1052,22 @@
     ],
     [
       "constraint",
+      "fee_above",
+      null,
+      null,
+      "[CUR per unit of the constraint] Compliance fee for the left side of the user constraint going above its constant: the row may exceed the constant at this price per unit of excess, per hour on a row per time step and per year on a period row. On a less_than or equal constraint it makes the limit soft; on a greater_than constraint it prices going above the target. Constant, period, time or period + time (time only on a constraint with a row per time step), or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; each tier's quantity is in the constraint's own unit (per year on a period row); beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "constraint"
+    ],
+    [
+      "constraint",
+      "fee_below",
+      null,
+      null,
+      "[CUR per unit of the constraint] Compliance fee for the left side of the user constraint staying below its constant: the row may fall short of the constant at this price per unit of shortfall, per hour on a row per time step and per year on a period row (e.g. an alternative compliance payment of a renewable portfolio standard). On a greater_than or equal constraint it makes the limit soft; on a less_than constraint it prices staying below the target. Constant, period, time or period + time (time only on a constraint with a row per time step), or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; each tier's quantity is in the constraint's own unit (per year on a period row); beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "constraint"
+    ],
+    [
+      "constraint",
       "is_enabled",
       [
         "\"yes\"",
@@ -1544,7 +1560,7 @@
       "model",
       "version",
       [
-        "86.0",
+        "87.0",
         "float"
       ],
       null,
@@ -4054,6 +4070,54 @@
       "constraint_period_method",
       "str",
       0
+    ],
+    [
+      "constraint",
+      "fee_above",
+      "float",
+      0
+    ],
+    [
+      "constraint",
+      "fee_above",
+      "map",
+      1
+    ],
+    [
+      "constraint",
+      "fee_above",
+      "map",
+      2
+    ],
+    [
+      "constraint",
+      "fee_above",
+      "map",
+      3
+    ],
+    [
+      "constraint",
+      "fee_below",
+      "float",
+      0
+    ],
+    [
+      "constraint",
+      "fee_below",
+      "map",
+      1
+    ],
+    [
+      "constraint",
+      "fee_below",
+      "map",
+      2
+    ],
+    [
+      "constraint",
+      "fee_below",
+      "map",
+      3
     ],
     [
       "constraint",
