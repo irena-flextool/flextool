@@ -1297,6 +1297,22 @@
     ],
     [
       "group",
+      "fee_above_co2_max_period",
+      null,
+      null,
+      "[CUR/tCO2] Compliance fee for the group's CO2 emissions going above co2_max_period: each tonne above the cap costs this fee (e.g. the excess-emission penalty of an emission trading system), instead of the cap being hard. In a rolling solve or a chain of solves the fee is settled once from the realized emissions of the period. Constant, period or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in tCO2/a, and beyond a finite last tier the cap is hard. Not set or inf: no fee (the cap stays hard). 0: no cap (with a warning). A negative fee is an error. The CO2 price of the cap is then at most the fee. No time series.",
+      "emission"
+    ],
+    [
+      "group",
+      "fee_above_co2_max_total",
+      null,
+      null,
+      "[CUR/tCO2] Compliance fee for the group's CO2 emissions going above co2_max_total: each tonne above the cap over the model horizon costs this fee, instead of the cap being hard. In a rolling solve or a chain of solves the fee is settled once from the realized emissions. Constant or a fee ladder: a map over 'tier' of price and quantity; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in tCO2, and beyond a finite last tier the cap is hard. Not set or inf: no fee (the cap stays hard). 0: no cap (with a warning). A negative fee is an error. The CO2 price of the cap is then at most the fee.",
+      "emission"
+    ],
+    [
+      "group",
       "has_inertia",
       [
         "\"no\"",
@@ -4546,6 +4562,42 @@
       "decomposition_method",
       "str",
       0
+    ],
+    [
+      "group",
+      "fee_above_co2_max_period",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "fee_above_co2_max_period",
+      "map",
+      1
+    ],
+    [
+      "group",
+      "fee_above_co2_max_period",
+      "map",
+      2
+    ],
+    [
+      "group",
+      "fee_above_co2_max_period",
+      "map",
+      3
+    ],
+    [
+      "group",
+      "fee_above_co2_max_total",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "fee_above_co2_max_total",
+      "map",
+      2
     ],
     [
       "group",
