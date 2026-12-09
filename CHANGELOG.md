@@ -41,6 +41,22 @@ solves the same model, and a model without the new values solves the same LP as 
   `_c` / `_p` / `_t` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
   `_fee_below`, `connection_profile_fee_above` / `_fee_below` and `storage_profile_fee_above` / `_fee_below`.
   Reference: Units, "Compliance fees on profiles".
+- **Compliance fees on CO2 caps.** `fee_above_co2_max_period` and `fee_above_co2_max_total` on a `group`
+  [CUR/tCO2] let the group emit above `co2_max_period` / `co2_max_total` at a price per tonne, as under an emission
+  trading system with an excess-emission penalty: the model cuts emissions where that costs less than the fee and
+  pays the fee on the rest, so the reported CO2 price is at most the fee. The period fee takes a constant, a period
+  map or a fee ladder (tier quantities in tCO2/a), the total fee a constant or a ladder (tCO2); no time series. The
+  two caps are separate limits, each priced by its own fee. In a rolling solve or a chain of solves each roll prices
+  the excess so far against the carried realized emissions, and the fee in the results is settled once from the
+  realized emissions (pro rata in a run that ends partway); with `co2_max_nested_method` *cap_from_upper_level* the
+  fee prices the lower rolls' rows whatever their limit from the plan. New result table `group_fee_d_glstp` and the
+  cost line `CO2 fee` in a run with such a fee. In an Excel workbook a number fee is on the `group_c` / `group_p`
+  sheets and a ladder on `group_fee_above_co2_max_period` / `group_fee_above_co2_max_total`. Reference: Groups,
+  "Compliance fees on the CO2 caps".
+- **One page on compliance fees.** The new Concepts page "Compliance fees" explains what the fees of all limits share
+  (hard, free and priced sides, fee ladders, special values, duals capped at the fee, the settlement of carried limits
+  in rolling runs) and links to each family's reference. The AI assistant's slack summary lists the compliance fees of
+  a run (`compliance_fees`: the fee tables and the fee cost lines) apart from the slack penalties.
 - **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
   and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
   in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;

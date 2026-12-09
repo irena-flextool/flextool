@@ -37,6 +37,7 @@ USER_DOCS: tuple[str, ...] = (
     "how_to/outputs.md",
     "how_to/performance.md",
     "results.md",
+    "compliance_fees.md",
     "reading_results.md",
     "advanced_concepts.md",
     "limitations.md",
