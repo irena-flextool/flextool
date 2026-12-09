@@ -86,3 +86,39 @@ def test_horizontal_bars_keep_their_columns_and_narrow(n_subs, max_width_in, fit
 def test_vertical_bars_are_unchanged():
     # Their width comes from the number of bars.
     assert fit_to_width(_plan("bar", spr=2, orientation="vertical"), 0, 3.0) == (2, None)
+
+
+@pytest.mark.parametrize("builder_name", ["_build_lines_figure", "_build_stack_figure"])
+@pytest.mark.parametrize(("spr", "max_width_in"), [(2, 30.0), (2, 9.0), (2, 6.0), (1, 3.0)])
+def test_built_line_figure_is_as_wide_as_the_fit(builder_name, spr, max_width_in):
+    """The builders draw what fit_to_width measured: a figure built with the fitted columns and drawing width is
+    exactly _line_figure_widths wide, and no wider than the plot area unless the drawing width hit 3 in."""
+    from dataclasses import replace
+
+    import numpy as np
+    import pandas as pd
+
+    from flextool.plot_outputs import plot_lines
+    from flextool.plot_outputs.plot_lines import _compute_line_layout
+
+    times = [f"t{i}" for i in range(24)]
+    frames = [(f"node{k}", pd.DataFrame({"u1": np.arange(24.0) + k, "u2": np.arange(24.0)}, index=times))
+              for k in range(3)]
+    layout = _compute_line_layout(frames, [], "right", spr, 6.0, 3.0, "1,.0f")
+    plan = types.SimpleNamespace(
+        subplots_per_row=spr, chart_type="lines" if "lines" in builder_name else "stack", layout_type="line",
+        file_batches=[[0, 1, 2]], layout_params=vars(layout), batch_ylabels=None, ylabel="MW",
+        legend_position="right",
+    )
+    cols, drawing = fit_to_width(plan, 0, max_width_in)
+    if drawing is not None:
+        layout = replace(layout, base_width=drawing)
+    fig = getattr(plot_lines, builder_name)(
+        frames, "test", [], [], pd.Index(times),
+        subplots_per_row=cols, legend_position="right", xlabel=None, ylabel="MW",
+        axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True,
+        layout=layout, shared_color_map=None, period_labels=None, expected_x_length=None,
+    )
+    width = fig.get_size_inches()[0]
+    assert width == pytest.approx(_line_figure_widths(layout, min(cols, 3), "right", True)[2])
+    assert width <= max_width_in + 1e-9 or layout.base_width == pytest.approx(3.0)

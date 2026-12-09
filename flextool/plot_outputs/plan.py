@@ -619,8 +619,7 @@ def build_figure_from_plan(
     # The axis labels of this file (per-file labels when the units differ by file).
     xlabel = (plan.batch_xlabels[file_index] if plan.batch_xlabels and file_index < len(plan.batch_xlabels)
               else plan.xlabel)
-    ylabel = (plan.batch_ylabels[file_index] if plan.batch_ylabels and file_index < len(plan.batch_ylabels)
-              else plan.ylabel)
+    ylabel = _file_ylabel(plan, file_index)
 
     # Reconstruct time_index
     time_index = None
