@@ -150,8 +150,9 @@ class TestBuildSheetSpecs:
         # storage_s_charge_efficiency and storage_s_discharge_efficiency (79).  Database version 87: commodity.price
         # takes a stochastic-time map (float, 1d_map, 3d_map), so the commodity also gets commodity_t and commodity_s
         # (81); constraint.fee_above / fee_below (float, 1d_map, 2d_map, 3d_map) add the sheets fee_above and
-        # fee_below (83).
-        assert 55 <= count <= 83, f"Expected 55-83 sheets, got {count}"
+        # fee_below (83); the same fees on unit__node__profile, connection__profile and storage__profile add one
+        # fee_above and one fee_below sheet per class (89).
+        assert 55 <= count <= 89, f"Expected 55-89 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}

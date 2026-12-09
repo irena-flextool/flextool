@@ -2525,6 +2525,28 @@
     ],
     [
       "connection__profile",
+      "fee_above",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/MWh] Compliance fee for the flow going above the profile (profile \u00d7 availability \u00d7 capacity): the flow may exceed it at this price per MWh. On an upper_limit or fixed profile it makes the limit soft (reserve held above the profile counts too); on a lower_limit or none profile it prices going above the target. Tier quantities in MW. Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "basics"
+    ],
+    [
+      "connection__profile",
+      "fee_below",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/MWh] Compliance fee for the flow staying below the profile (profile \u00d7 availability \u00d7 capacity): the flow may fall short at this price per MWh. On an upper_limit profile it is a curtailment cost (it scales with the invested capacity, and reserve held in the headroom counts as curtailment); on a lower_limit or fixed profile it makes the limit soft; on a none profile it prices staying below the target. Tier quantities in MW. Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "basics"
+    ],
+    [
+      "connection__profile",
       "profile_method",
       [
         "Im5vbmUi",
@@ -4725,6 +4747,28 @@
     ],
     [
       "storage__profile",
+      "fee_above",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for going above the profile: per MWh of storage level above the profile held for an hour (profile_target state), or per MWh of charge or discharge above it. On an upper_limit or fixed profile it makes the limit soft; on a lower_limit or none profile it prices going above the target (e.g. a rule curve). Tier quantities in MWh (state) or MW. Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "basics"
+    ],
+    [
+      "storage__profile",
+      "fee_below",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for staying below the profile: per MWh of storage level below the profile held for an hour (profile_target state), or per MWh of charge or discharge below it. On a lower_limit or fixed profile it makes the limit soft; on an upper_limit or none profile it prices staying below the target (e.g. a rule curve). Tier quantities in MWh (state) or MW. Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "basics"
+    ],
+    [
+      "storage__profile",
       "profile_method",
       [
         "Im5vbmUi",
@@ -5440,6 +5484,28 @@
     ],
     [
       "unit__node__profile",
+      "fee_above",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/MWh] Compliance fee for the flow going above the profile (profile \u00d7 availability \u00d7 capacity): the flow may exceed it at this price per MWh. On an upper_limit or fixed profile it makes the limit soft (reserve held above the profile counts too); on a lower_limit or none profile it prices going above the target. Tier quantities in MW. Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "basics"
+    ],
+    [
+      "unit__node__profile",
+      "fee_below",
+      [
+        null,
+        null
+      ],
+      null,
+      "[CUR/MWh] Compliance fee for the flow staying below the profile (profile \u00d7 availability \u00d7 capacity): the flow may fall short at this price per MWh. On an upper_limit profile it is a curtailment cost (it scales with the invested capacity, and reserve held in the headroom counts as curtailment); on a lower_limit or fixed profile it makes the limit soft; on a none profile it prices staying below the target. Tier quantities in MW. Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.",
+      "basics"
+    ],
+    [
+      "unit__node__profile",
       "profile_method",
       [
         "InVwcGVyX2xpbWl0Ig==",
@@ -6027,6 +6093,54 @@
       "constraint_flow_coeff",
       "map",
       1
+    ],
+    [
+      "connection__profile",
+      "fee_above",
+      "float",
+      0
+    ],
+    [
+      "connection__profile",
+      "fee_above",
+      "map",
+      1
+    ],
+    [
+      "connection__profile",
+      "fee_above",
+      "map",
+      2
+    ],
+    [
+      "connection__profile",
+      "fee_above",
+      "map",
+      3
+    ],
+    [
+      "connection__profile",
+      "fee_below",
+      "float",
+      0
+    ],
+    [
+      "connection__profile",
+      "fee_below",
+      "map",
+      1
+    ],
+    [
+      "connection__profile",
+      "fee_below",
+      "map",
+      2
+    ],
+    [
+      "connection__profile",
+      "fee_below",
+      "map",
+      3
     ],
     [
       "connection__profile",
@@ -7854,6 +7968,54 @@
     ],
     [
       "storage__profile",
+      "fee_above",
+      "float",
+      0
+    ],
+    [
+      "storage__profile",
+      "fee_above",
+      "map",
+      1
+    ],
+    [
+      "storage__profile",
+      "fee_above",
+      "map",
+      2
+    ],
+    [
+      "storage__profile",
+      "fee_above",
+      "map",
+      3
+    ],
+    [
+      "storage__profile",
+      "fee_below",
+      "float",
+      0
+    ],
+    [
+      "storage__profile",
+      "fee_below",
+      "map",
+      1
+    ],
+    [
+      "storage__profile",
+      "fee_below",
+      "map",
+      2
+    ],
+    [
+      "storage__profile",
+      "fee_below",
+      "map",
+      3
+    ],
+    [
+      "storage__profile",
       "profile_method",
       "str",
       0
@@ -8445,6 +8607,54 @@
       "startup_input_method",
       "str",
       0
+    ],
+    [
+      "unit__node__profile",
+      "fee_above",
+      "float",
+      0
+    ],
+    [
+      "unit__node__profile",
+      "fee_above",
+      "map",
+      1
+    ],
+    [
+      "unit__node__profile",
+      "fee_above",
+      "map",
+      2
+    ],
+    [
+      "unit__node__profile",
+      "fee_above",
+      "map",
+      3
+    ],
+    [
+      "unit__node__profile",
+      "fee_below",
+      "float",
+      0
+    ],
+    [
+      "unit__node__profile",
+      "fee_below",
+      "map",
+      1
+    ],
+    [
+      "unit__node__profile",
+      "fee_below",
+      "map",
+      2
+    ],
+    [
+      "unit__node__profile",
+      "fee_below",
+      "map",
+      3
     ],
     [
       "unit__node__profile",

@@ -1,6 +1,7 @@
 """Data version 87 (FlexTool 4.9.0): one step, :func:`_migrate_v87_schema_batch`, made of one part per feature.  The
 parts so far: the compliance fees of the priced limits on user constraints (``constraint.fee_above`` /
-``fee_below``) and the stochastic commodity price (``commodity.price`` takes a stochastic-time map).  The step is run
+``fee_below``) and on profiles (``unit__node__profile``, ``connection__profile``, ``storage__profile``) and the
+stochastic commodity price (``commodity.price`` takes a stochastic-time map).  The step is run
 by ``db_migration``."""
 from __future__ import annotations
 
@@ -55,6 +56,55 @@ def _v87_priced_limits_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+# --- PL-B: compliance fees on profiles ----------------------------------------------------------------------------
+
+_PROFILE_FEE_SHAPES = (
+    "Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally "
+    "under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the "
+    "side is hard. Not set or inf: no fee. 0: free (on a hard side, with a warning). A negative fee is an error.")
+_FLOW_FEE_ABOVE_TEXT = (
+    "[CUR/MWh] Compliance fee for the flow going above the profile (profile × availability × capacity): the flow "
+    "may exceed it at this price per MWh. On an upper_limit or fixed profile it makes the limit soft (reserve held "
+    "above the profile counts too); on a lower_limit or none profile it prices going above the target. Tier "
+    "quantities in MW. " + _PROFILE_FEE_SHAPES)
+_FLOW_FEE_BELOW_TEXT = (
+    "[CUR/MWh] Compliance fee for the flow staying below the profile (profile × availability × capacity): the flow "
+    "may fall short at this price per MWh. On an upper_limit profile it is a curtailment cost (it scales with the "
+    "invested capacity, and reserve held in the headroom counts as curtailment); on a lower_limit or fixed profile "
+    "it makes the limit soft; on a none profile it prices staying below the target. Tier quantities in MW. "
+    + _PROFILE_FEE_SHAPES)
+_STORAGE_FEE_ABOVE_TEXT = (
+    "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for going above the profile: per MWh "
+    "of storage level above the profile held for an hour (profile_target state), or per MWh of charge or discharge "
+    "above it. On an upper_limit or fixed profile it makes the limit soft; on a lower_limit or none profile it "
+    "prices going above the target (e.g. a rule curve). Tier quantities in MWh (state) or MW. " + _PROFILE_FEE_SHAPES)
+_STORAGE_FEE_BELOW_TEXT = (
+    "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for staying below the profile: per "
+    "MWh of storage level below the profile held for an hour (profile_target state), or per MWh of charge or "
+    "discharge below it. On a lower_limit or fixed profile it makes the limit soft; on an upper_limit or none "
+    "profile it prices staying below the target (e.g. a rule curve). Tier quantities in MWh (state) or MW. "
+    + _PROFILE_FEE_SHAPES)
+
+#: ``(class, name, description)`` of each profile fee definition (in the group ``basics`` of ``profile_method``).
+V87_PROFILE_FEE_DEFINITIONS: tuple[tuple[str, str, str], ...] = tuple(
+    (cls, f"fee_{side}", text)
+    for cls, above, below in (("unit__node__profile", _FLOW_FEE_ABOVE_TEXT, _FLOW_FEE_BELOW_TEXT),
+                              ("connection__profile", _FLOW_FEE_ABOVE_TEXT, _FLOW_FEE_BELOW_TEXT),
+                              ("storage__profile", _STORAGE_FEE_ABOVE_TEXT, _STORAGE_FEE_BELOW_TEXT))
+    for side, text in (("above", above), ("below", below)))
+
+
+def _v87_plb_profile_fee_definitions(db) -> None:
+    """The compliance fee definitions of the profile links (no default, no value written; results unchanged
+    without a fee).  An existing definition keeps its fields.  Idempotent; no commit."""
+    for cls, name, text in V87_PROFILE_FEE_DEFINITIONS:
+        if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
+            continue
+        _ensure_parameter_group(db, "basics", "6fa8c7", 10)
+        db.add_parameter_definition(entity_class_name=cls, name=name, parameter_type_list=_FEE_TYPES,
+                                    parameter_group_name="basics", description=text)
+
+
 # --- SCP: stochastic commodity price -----------------------------------------------------------------------------
 
 #: The type list ``commodity.price`` is widened to (a union: a type the database already allows stays).
@@ -90,19 +140,22 @@ def _v87_scp_commodity_price(db) -> None:
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
     The commodity price part adds none (it widens a type list)."""
-    return {(cls, name) for cls, name, *_rest in V87_FEE_DEFINITIONS}, {}
+    return ({(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_PROFILE_FEE_DEFINITIONS)}, {})
 
 
 def _v87_definitions(db) -> None:
     """The v87 definitions a database at 87 lacks (``head._refresh_head_schema``); an existing definition keeps its
     fields, no value is written.  Idempotent."""
     _v87_priced_limits_definitions(db)
+    _v87_plb_profile_fee_definitions(db)
 
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
-    idempotent: PL (the compliance fees of the priced limits), SCP (``commodity.price`` takes a stochastic-time map)."""
+    idempotent: PL (the compliance fees of the priced limits), PL-B (their fees on profiles), SCP
+    (``commodity.price`` takes a stochastic-time map)."""
     _v87_priced_limits_definitions(db)
+    _v87_plb_profile_fee_definitions(db)
     _v87_scp_commodity_price(db)
-    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints; commodity.price takes a "
-                     "stochastic-time map")
+    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints and profiles; commodity.price "
+                     "takes a stochastic-time map")
