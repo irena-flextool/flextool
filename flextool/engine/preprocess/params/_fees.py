@@ -142,7 +142,7 @@ def _number_tiers(resolved, entity_axis: "str | dict[str, str]", keys: list[str]
     step = pl.col("t") if timed else pl.lit(None, dtype=pl.Utf8).alias("t")
     return frame.select(*keys, "d", step, pl.lit(ONE_TIER).alias(TIER),
                         pl.col("value").cast(pl.Float64).alias("fee"), pl.lit(math.inf).alias("quantity"),
-                        pl.lit(0, dtype=pl.Int64).alias("rank")), timed
+                        pl.lit(0, dtype=pl.Int64).alias("rank"), pl.lit(False).alias("__ladder")), timed
 
 
 def _ladder_tiers(resolved, entity_axis: "str | dict[str, str]", keys: list[str], periods: pl.DataFrame,
@@ -190,12 +190,13 @@ def _ladder_tiers(resolved, entity_axis: "str | dict[str, str]", keys: list[str]
     else:
         wide = inherit_active_branch_periods(wide, group_keys=(*keys, TIER), period_col="d")
         wide = wide.join(periods, on="d", how="semi")
-    return wide.select(*keys, "d", pl.lit(None, dtype=pl.Utf8).alias("t"), TIER, "fee", "quantity", "rank")
+    return wide.select(*keys, "d", pl.lit(None, dtype=pl.Utf8).alias("t"), TIER, "fee", "quantity", "rank",
+                       pl.lit(True).alias("__ladder"))
 
 
 def _checked(long: pl.DataFrame, keys: list[str], what: str) -> pl.DataFrame:
     """``long`` checked (module docstring) and cut at its first tier with fee ``inf`` (that tier and the ones after
-    it removed); the ``rank`` column dropped."""
+    it removed; a ladder whose first tier has fee inf keeps one tier of quantity 0); the ``rank`` column dropped."""
     bad_fee = long.filter(pl.col("fee").is_nan() | (pl.col("fee") < 0.0))
     if bad_fee.height > 0:
         names = _names(bad_fee, keys)
@@ -226,7 +227,13 @@ def _checked(long: pl.DataFrame, keys: list[str], what: str) -> pl.DataFrame:
     ended = (long.filter(pl.col("fee").is_infinite()).group_by(*keys, "d")
                  .agg(pl.col("rank").min().alias("__end")))
     if ended.height > 0:
+        # A ladder whose first tier has fee inf allows no deviation at all: one tier of quantity 0 (on a side the
+        # sense leaves free this makes it hard, as any finite ladder bounds it).  A constant or period inf has no
+        # tier: no fee.
+        closed = (long.filter(pl.col("__ladder") & (pl.col("rank") == 0) & pl.col("fee").is_infinite())
+                      .with_columns(fee=pl.lit(0.0), quantity=pl.lit(0.0)))
         long = (long.join(ended, on=[*keys, "d"], how="left")
                     .filter(pl.col("__end").is_null() | (pl.col("rank") < pl.col("__end")))
                     .drop("__end"))
-    return long.drop("rank")
+        long = pl.concat([long, closed.select(long.columns)])
+    return long.drop("rank", "__ladder")
