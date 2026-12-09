@@ -234,12 +234,8 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
                                            {"p": "west_east", "source": "west", "f": "wind_profile", "tier": "1"}, 20.0),
     ("connection__profile", "fee_below"): ("B", "p_process_profile_fee_below",
                                            {"p": "west_east", "source": "west", "f": "wind_profile", "tier": "1"}, 50.0),
-    # (1 + 3)/2, (4 + 6)/2 on battery's state (node_is_the_storage: no unit conversion); the storage view reads
-    # storage__profile as node__profile, so both registry keys reach this field
-    ("storage__profile", "fee_above"): ("B", "p_node_profile_fee_above",
-                                        {"n": "battery", "f": "wind_profile", "tier": "1"}, 2.0),
-    ("storage__profile", "fee_below"): ("B", "p_node_profile_fee_below",
-                                        {"n": "battery", "f": "wind_profile", "tier": "1"}, 5.0),
+    # (1 + 3)/2, (4 + 6)/2 on battery's state (node_is_the_storage: no unit conversion): the storage__profile fees of
+    # vehicle B reach the engine as node__profile fees (the storage view), the registry key
     ("node__profile", "fee_above"): ("B", "p_node_profile_fee_above",
                                      {"n": "battery", "f": "wind_profile", "tier": "1"}, 2.0),
     ("node__profile", "fee_below"): ("B", "p_node_profile_fee_below",

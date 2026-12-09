@@ -42,7 +42,12 @@ from flextool.engine.input._solve_step_aggregation import (
     combine,
     deactivate_solve_step_aggregation,
 )
-from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
+from flextool.engine.input._storage_view import (
+    BUILT_IN_ENGINE_PARAMETERS,
+    NODE_PARAMETERS,
+    PROFILE_CLASS,
+    PROFILE_FEES,
+)
 from flextool.engine.input._timeline import _CSV_SERIES, _aggregate_csv_series, csv_series_kind
 
 REPO = Path(__file__).resolve().parents[2]
@@ -54,12 +59,15 @@ def _engine_key(key: tuple[str, str]) -> tuple[str, str]:
     """The key the engine reads *key* under: a ``storage`` parameter reaches the engine as the node parameter the
     storage view writes (``_storage_view.NODE_PARAMETERS``), so the registries are keyed by that node parameter; a
     built-in storage's own parameter by the connection or node parameter it becomes
-    (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``)."""
+    (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``); a ``storage__profile`` compliance fee by the ``node__profile`` fee
+    the view writes for the storage's state (``_storage_view.PROFILE_CLASS``, ``PROFILE_FEES``)."""
     cls, par = key
     if cls == "storage" and par in NODE_PARAMETERS:
         return ("node", NODE_PARAMETERS[par])
     if cls == "storage" and par in BUILT_IN_ENGINE_PARAMETERS:
         return BUILT_IN_ENGINE_PARAMETERS[par]
+    if cls == PROFILE_CLASS[0] and par in PROFILE_FEES:
+        return (PROFILE_CLASS[1], par)
     return key
 
 
