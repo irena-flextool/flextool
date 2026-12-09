@@ -91,6 +91,18 @@ def clamp_sash(
     return max(min_px, min(saved_px, upper))
 
 
+#: The share of the result viewer's width the Scenarios / Plots column gets by default; the plots get the rest.
+VIEWER_LEFT_SHARE = 0.25
+
+
+def default_left_pane_px(pane_total: int, char_width: int) -> int:
+    """Default width of the result viewer's left column: :data:`VIEWER_LEFT_SHARE` of *pane_total*, but at least
+    32 characters (plot names stay readable on a small screen) and at most half of it."""
+    if pane_total <= 0:
+        return 0
+    return min(max(round(pane_total * VIEWER_LEFT_SHARE), char_width * 32), pane_total // 2)
+
+
 def rescale_pixels(saved_px: int, saved_cw: int, current_cw: int) -> int:
     """Rescale a pixel value saved under one font metric to the current one.
 
@@ -522,51 +534,102 @@ class FontMetrics:
     bold_font: tkfont.Font  # body font with weight=bold
 
 
+def is_x11(widget: tk.Misc) -> bool:
+    """Whether Tk draws on X11 (Linux and the BSDs), where it renders fonts with Xft."""
+    try:
+        return str(widget.tk.call("tk", "windowingsystem")) == "x11"
+    except tk.TclError:
+        return False
+
+
+def font_size(widget: tk.Misc, pt: float) -> int:
+    """The Tk font size for *pt* points.
+
+    Usually the points themselves: Tk turns them into pixels with ``tk scaling``.  But Tk's Xft (X11) draws a
+    size in points at the desktop's ``Xft.dpi``; when that is not FlexTool's DPI (``apply_dpi_scaling`` capped it
+    to fit the screen, or ``FLEXTOOL_DPI`` is set) the size is given in pixels at ``tk scaling`` (negative), so
+    the text follows the rest of the GUI.
+    """
+    if not is_x11(widget):
+        return round(pt)
+    from flextool.gui.platform_utils import xft_point_dpi
+
+    scaling = float(widget.tk.call("tk", "scaling"))
+    point_dpi = xft_point_dpi()
+    if point_dpi is None or abs(point_dpi - 72.0 * scaling) < 0.5:
+        return round(pt)
+    return -max(1, round(pt * scaling))
+
+
+def derived_font(widget: tk.Misc | None, base: str, **changes: object) -> tkfont.Font:
+    """A new font like the named font *base* with *changes* (``weight="bold"``, ``size=...``).
+
+    Built from *base*'s configured options, not from ``Font.copy()`` / ``actual()``: those report a size in pixels
+    as points, which Xft then draws at ``Xft.dpi``.  The caller keeps the returned object: a Font collected by
+    the garbage collector deletes its font under the widgets that use it.
+    """
+    options = tkfont.nametofont(base, root=widget).configure()
+    options.update(changes)
+    return tkfont.Font(root=widget, **options)
+
+
+#: Tk's standard named fonts that :func:`setup_fonts` does not size by role; on X11 they go through
+#: :func:`font_size` as well.
+_OTHER_TK_FONTS = ("TkCaptionFont", "TkSmallCaptionFont", "TkIconFont")
+
+
 def setup_fonts(root: tk.Misc, *, body_pt: int = 10, code_pt: int = 10) -> None:
     """Configure the six standard Tk named fonts with role-aware sizes.
 
     Sets:
       TkDefaultFont / TkTextFont / TkMenuFont = body_pt
-      TkHeadingFont                          = body_pt + 2, bold
+      TkHeadingFont                          = body_pt + 1, bold
       TkTooltipFont                          = body_pt - 1
       TkFixedFont                            = code_pt
 
-    All sizes are POINTS (positive numbers), so tk scaling DPI-scales them.
+    Sizes are points, given to Tk through :func:`font_size` (points, or on
+    X11 the pixels at ``tk scaling`` when Xft would draw points at another
+    DPI), so they follow FlexTool's DPI.  On X11 the
+    theme's SunValley* fonts also follow *body_pt* (scaled by body_pt / 10,
+    :func:`~flextool.gui.platform_utils.set_theme_text_scale`), so the font
+    size setting changes all text; elsewhere they keep their DPI-scaled size.
 
     Idempotent: safe to call again to restyle the whole UI at runtime.
     """
-    # body / text / menu — same size, regular weight
-    for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
+    roles = {
+        "TkDefaultFont": (body_pt, "normal"),
+        "TkTextFont": (body_pt, "normal"),
+        "TkMenuFont": (body_pt, "normal"),
+        # heading — one point larger, bold. Bold weight already reads as a
+        # heading next to the regular body; +2 looked oversized on Windows
+        # (esp. the "Input sources" / "File outputs" section labels), so +1 is
+        # enough lift without dominating the surrounding sv_ttk widgets.
+        "TkHeadingFont": (body_pt + 1, "bold"),
+        "TkTooltipFont": (max(body_pt - 1, 6), "normal"),
+        # monospace / code: keep the platform-default family; only the size
+        "TkFixedFont": (code_pt, None),
+    }
+    for name, (pt, weight) in roles.items():
         try:
-            font = tkfont.nametofont(name)
-            font.configure(size=body_pt, weight="normal")
+            font = tkfont.nametofont(name, root=root)
+            options: dict[str, object] = {"size": font_size(root, pt)}
+            if weight is not None:
+                options["weight"] = weight
+            font.configure(**options)
         except tk.TclError:
             pass
-
-    # heading — one point larger, bold. Bold weight already reads as a
-    # heading next to the regular body; +2 looked oversized on Windows
-    # (esp. the "Input sources" / "File outputs" section labels), so +1 is
-    # enough lift without dominating the surrounding sv_ttk widgets.
-    try:
-        heading = tkfont.nametofont("TkHeadingFont")
-        heading.configure(size=body_pt + 1, weight="bold")
-    except tk.TclError:
-        pass
-
-    # tooltip — one point smaller, regular
-    try:
-        tip = tkfont.nametofont("TkTooltipFont")
-        tip.configure(size=max(body_pt - 1, 6), weight="normal")
-    except tk.TclError:
-        pass
-
-    # monospace / code
-    try:
-        fixed = tkfont.nametofont("TkFixedFont")
-        # keep the platform-default family; only override size
-        fixed.configure(size=code_pt)
-    except tk.TclError:
-        pass
+    if not is_x11(root):
+        return
+    for name in _OTHER_TK_FONTS:
+        try:
+            font = tkfont.nametofont(name, root=root)
+            size = int(font.cget("size"))
+            if size > 0:
+                font.configure(size=font_size(root, size))
+        except tk.TclError:
+            pass
+    from flextool.gui.platform_utils import set_theme_text_scale
+    set_theme_text_scale(root, body_pt / 10.0)
 
 
 def monitor_dpi(widget: tk.Misc) -> float:
@@ -601,8 +664,7 @@ def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
     default = tkfont.nametofont("TkDefaultFont")
     cw = default.measure("0")
     lh = default.metrics("linespace")
-    bold = default.copy()
-    bold.configure(weight="bold")
+    bold = derived_font(None, "TkDefaultFont", weight="bold")    # *root* may be any object (callers pass self)
     # Treeview row height must track the font the tree ACTUALLY renders cell
     # text with — under sv_ttk that's SunValleyBodyFont, whose linespace runs
     # ~20% tighter than TkDefaultFont's at the same visual size. Deriving the

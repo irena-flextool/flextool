@@ -114,6 +114,36 @@ that splits a period between its solves (see Behaviour changes).
   `.git` is a file, not a directory, so FlexTool took such an editable install for a PyPI install: it showed the
   version of the last `pip install -e .` instead of the checkout's, and its update offered `pip install --upgrade`
   instead of `git pull`.
+- **On Linux all text of the GUI follows the desktop's text scaling.** The theme's fonts (buttons, lists, most
+  labels) stayed at their 100 % size while the other text ("Scenarios [S]", frame titles, tree headings) was drawn
+  at the desktop's `Xft.dpi` (GNOME, KDE and Xfce set it from their text scaling, 120 at 125 %), so at 125 % and
+  above the two kinds of text no longer matched. Sizes Tk takes from its own scaling (the plot toolbar's icons,
+  for one) followed the DPI the X server reports, which comes from the screen's physical size (208 on a 4K laptop
+  panel, say) rather than from the desktop, and came out up to 1.7 times too large; without `Xft.dpi` the other
+  text did too, about twice the theme text. Now, as on Windows, Tk's scaling is DPI / 72 and the theme fonts are
+  multiplied by DPI / 96, with the DPI from `Xft.dpi`, else `GDK_SCALE` × 96, else the monitor's DPI from
+  `xrandr`, else the X server's DPI (the last three never below 96), capped so that the 100 % layout (about
+  1280 × 800 pixels) still fits the primary monitor: at most 100 % on 1366 × 768, 135 % on 1920 × 1080 and 180 %
+  on 2560 × 1440. A 125 % desktop on a large enough screen gets a GUI 1.25 times its 100 % size and a 200 % one
+  twice. All Tk fonts follow the same DPI (they are set in pixels, as Tk draws a size in points at `Xft.dpi`),
+  also in the dialogs that had fixed sizes (solver settings, update, database upgrade), and the UI font size
+  setting now changes the theme's text too. `FLEXTOOL_DPI` still overrides without a cap (one below 96 now also
+  shrinks the theme fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens
+  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), its
+  "Project:" label is no longer covered by the project list at large text sizes, the text of the update and
+  database-upgrade dialogs wraps at a width that grows with the display scale (440 px at 100 %), and the solver
+  settings dialog's heading follows the UI font.
+- **The result viewer gives the plots more room.** Without a saved divider position the Scenarios / Plots column
+  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for; the position is
+  saved only when the divider was dragged. A position saved by an earlier version stays until **Reset window
+  layout** (UI settings). A plot's
+  `subplots_per_row` is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
+  they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
+  number that fits. Then, down to one column, the drawing area itself narrows to fit, to at least 3 inches (below
+  that the plot area scrolls); the labels and legend keep their size. Horizontal bar plots narrow their bars the
+  same way but keep their columns; vertical bar plots and the PNG files are unchanged.
+- **The execution window's settings take two rows:** their names on the first, the controls under them. The single
+  row needed about 1650 pixels and was cut off on 1366-pixel screens.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

@@ -188,9 +188,11 @@ def apply_dpi_scaling(root: tk.Tk) -> float:
        must already be DPI-aware via :func:`set_process_dpi_awareness`,
        called before the Tk root existed) and sets ``tk scaling`` to
        ``dpi / 72`` so fonts match the OS scale.
-    3. On Linux/X11, ``Xft.dpi`` (set by GNOME/KDE/Xfce) is the most
-       reliable hint, followed by ``GDK_SCALE`` and finally an
-       ``xrandr``-derived DPI.  The xrandr fallback uses the monitor
+    3. On Linux/X11, ``Xft.dpi`` (set by GNOME/KDE/Xfce from the text
+       scaling) is the most reliable hint, followed by ``GDK_SCALE`` and
+       an ``xrandr``-derived DPI and last the X server's DPI
+       (:func:`_linux_desktop_dpi`), capped so that the layout fits the
+       screen (:func:`screen_cap_dpi`).  The xrandr fallback uses the monitor
        under the cursor at startup (which is where the WM will open
        the window on every desktop I've tested), and falls back to
        the primary monitor when the cursor's monitor reports a clearly
@@ -207,14 +209,17 @@ def apply_dpi_scaling(root: tk.Tk) -> float:
     so text rescales on monitor changes; widget positions still need a
     restart to fully re-flow.
 
+    On Windows and Linux ``tk scaling`` is then set to ``dpi / 72``.
+
     Returns:
-        The ratio by which tk scaling was increased (1.0 means no change).
-        Use this to rescale theme fonts that use hardcoded pixel sizes.
+        ``dpi / 96``, the factor for the theme fonts sized in pixels for 96
+        DPI (:func:`scale_theme_fonts`); 1.0 on macOS or when no DPI is found.
     """
     if sys.platform == "darwin":
         return 1.0
 
     dpi: float | None = None
+    _XFT_POINT_DPI[0] = xft_dpi() if sys.platform not in ("win32", "darwin") else None
 
     # Explicit override always wins.
     flextool_dpi = os.environ.get("FLEXTOOL_DPI")
@@ -233,66 +238,108 @@ def apply_dpi_scaling(root: tk.Tk) -> float:
         except Exception:
             pass
     elif dpi is None:
-        # Linux / X11: try xrdb for Xft.dpi (set by GNOME, KDE, Xfce)
-        try:
-            out = subprocess.check_output(
-                ["xrdb", "-query"], text=True, timeout=2, stderr=subprocess.DEVNULL,
-            )
-            for line in out.splitlines():
-                if line.startswith("Xft.dpi:"):
-                    dpi = float(line.split(":", 1)[1].strip())
-                    break
-        except Exception:
-            pass
-        # Fallback: GDK_SCALE environment variable (integer scale factor)
-        if dpi is None:
-            gdk_scale = os.environ.get("GDK_SCALE")
-            if gdk_scale:
-                try:
-                    dpi = 96.0 * float(gdk_scale)
-                except ValueError:
-                    pass
-        # Last resort: ask xrandr which monitor the cursor is on and
-        # use that monitor's DPI.  Falls through to primary if the
-        # cursor's monitor is suspect (mirrored / virtual / headless).
-        if dpi is None:
-            try:
-                cursor_x, cursor_y = root.winfo_pointerxy()
-            except Exception:
-                cursor_x, cursor_y = (None, None)
-            dpi = _xrandr_dpi_for_window(cursor_x, cursor_y)
+        dpi = min(_linux_desktop_dpi(root, _XFT_POINT_DPI[0]), screen_cap_dpi(*_screen_size(root)))
 
-    if dpi is not None and dpi > 0:
-        current_scaling = float(root.tk.call("tk", "scaling"))
-        if sys.platform == "win32":
-            # Pin ``tk scaling`` to the documented pixels-per-point for the
-            # real DPI. When the process is DPI-aware Tk usually pre-sets
-            # this to the same value already (so the call is a harmless
-            # no-op); when it doesn't (or ``FLEXTOOL_DPI`` overrides), this
-            # is what makes point-sized fonts track the OS scale instead of
-            # rendering tiny. Either way the result is deterministic, not
-            # dependent on Tk's startup guess.
-            #
-            # The factor we RETURN is NOT ``new/current``: on a DPI-aware
-            # box ``current`` already equals ``new`` (Tk read the true DPI),
-            # so that ratio collapses to ~1.0 and ``scale_theme_fonts`` would
-            # never touch sv_ttk's pixel-sized fonts — they'd stay frozen at
-            # their 96-DPI baseline while every point font doubled (tiny body
-            # text + huge headings on hi-DPI). Return the *absolute* factor
-            # that lifts those 96-DPI-baseline pixel fonts to the current DPI
-            # (``dpi/96``), so the pixel and point worlds scale together.
-            new_scaling = dpi / 72.0
-            root.tk.call("tk", "scaling", new_scaling)
-            return new_scaling / (96.0 / 72.0)
-        # Linux/X11: desktop apps treat 96 DPI as "scale = 1.0", and a
-        # 0.85 fudge keeps sv_ttk's heavier metrics in line with
-        # surrounding Qt/GTK content. Only raise scaling, never shrink it
-        # below tk's default on systems that already got it right.
-        new_scaling = (dpi / 96.0) * 0.85
-        if new_scaling > current_scaling:
-            root.tk.call("tk", "scaling", new_scaling)
-            return new_scaling / current_scaling
-    return 1.0
+    if dpi is None or dpi <= 0:
+        return 1.0
+    # ``tk scaling`` is pixels per point: the documented ``dpi / 72`` makes
+    # point-sized fonts (TkDefaultFont & co.) track the desktop scale. It is
+    # set even when lower than Tk's startup value: on X11 Tk starts from the
+    # X server's DPI (its mm size, e.g. 208 on a 4K panel), which is not the
+    # desktop's text scaling (Xft.dpi 120 at GNOME 125 %). Tk's Xft fonts are
+    # drawn at Xft.dpi when it is set, but everything Tk sizes from ``tk
+    # scaling`` (lengths in points or mm, the plot toolbar's icons,
+    # ``ui_metrics.scaled_px``) followed the X server instead.
+    #
+    # The factor returned is the *absolute* ``dpi / 96`` that lifts sv_ttk's
+    # pixel fonts (sized for 96 DPI, immune to ``tk scaling``) to the same
+    # DPI, so the pixel and point fonts scale together. Not ``new / current``:
+    # on a DPI-aware Windows box Tk already reads the true DPI, so that ratio
+    # collapses to ~1.0 and the pixel fonts would stay at their 96-DPI size.
+    root.tk.call("tk", "scaling", dpi / 72.0)
+    return dpi / 96.0
+
+
+#: The screen, in pixels, that FlexTool's layout needs at 96 DPI: the main window's natural size (about
+#: 1260 x 720 px) plus room for the desktop's panel and the window's title bar.
+LAYOUT_PX_AT_96_DPI = (1280, 800)
+
+
+def screen_cap_dpi(width: int, height: int) -> float:
+    """The largest DPI at which the 96-DPI layout (:data:`LAYOUT_PX_AT_96_DPI`) still fits a *width* x *height*
+    screen, never below 96: 96 on 1366 x 768, 130 on 1920 x 1080, 173 on 2560 x 1440, 259 on 3840 x 2160.
+
+    Used on Linux, where the desktop's text scaling (Xft.dpi) is the same on every monitor and nothing stops a
+    200 % setting meant for a 4K panel from being applied to a 1080p one.
+    """
+    layout_w, layout_h = LAYOUT_PX_AT_96_DPI
+    return 96.0 * max(1.0, min(width / layout_w, height / layout_h))
+
+
+def _screen_size(root: tk.Tk) -> tuple[int, int]:
+    """Size of the primary monitor (the main window opens there), else of the whole X screen."""
+    from flextool.gui.ui_metrics import primary_monitor_bounds
+
+    bounds = primary_monitor_bounds()
+    if bounds is not None:
+        return bounds[2], bounds[3]
+    return root.winfo_screenwidth(), root.winfo_screenheight()
+
+
+#: The DPI at which Tk's Xft draws fonts sized in points: the desktop's Xft.dpi, read by
+#: :func:`apply_dpi_scaling` (``None``: not read, or not set, so Tk turns points into pixels with ``tk scaling``).
+_XFT_POINT_DPI: list[float | None] = [None]
+
+
+def xft_dpi() -> float | None:
+    """The desktop's ``Xft.dpi`` from ``xrdb -query`` (X11), or ``None`` when it is not set."""
+    try:
+        out = subprocess.check_output(
+            ["xrdb", "-query"], text=True, timeout=2, stderr=subprocess.DEVNULL,
+        )
+        for line in out.splitlines():
+            if line.startswith("Xft.dpi:"):
+                return float(line.split(":", 1)[1].strip())
+    except Exception:
+        pass
+    return None
+
+
+def xft_point_dpi() -> float | None:
+    """The DPI at which Tk's Xft draws a font sized in points, when it is not ``tk scaling`` x 72: the Xft.dpi
+    :func:`apply_dpi_scaling` found (``ui_metrics.font_size`` then gives sizes in pixels)."""
+    return _XFT_POINT_DPI[0]
+
+
+def _linux_desktop_dpi(root: tk.Tk, xft: float | None) -> float:
+    """The desktop's DPI on Linux / X11.
+
+    ``Xft.dpi`` (*xft*: GNOME, KDE and Xfce write it from their text-scaling
+    setting) is taken as it is, also below 96.  Without it, ``GDK_SCALE`` x 96
+    , the xrandr DPI of the monitor under the cursor and last the X server's
+    DPI are hints of the screen rather than a user choice, so they are never
+    taken below 96: a physical DPI of 82 (27" 1080p) keeps the 96-DPI layout.
+    """
+    if xft is not None:
+        return xft
+    dpi: float | None = None
+    gdk_scale = os.environ.get("GDK_SCALE")
+    if gdk_scale:
+        try:
+            dpi = 96.0 * float(gdk_scale)
+        except ValueError:
+            pass
+    if dpi is None:
+        try:
+            cursor_x, cursor_y = root.winfo_pointerxy()
+        except Exception:
+            cursor_x, cursor_y = (None, None)
+        dpi = _xrandr_dpi_for_window(cursor_x, cursor_y)
+    if dpi is None:
+        # No monitor size from xrandr (Xvfb, VNC and virtual displays report
+        # 0 mm): the X server's own DPI, from which Tk derived its scaling.
+        dpi = float(root.tk.call("tk", "scaling")) * 72.0
+    return max(dpi, 96.0)
 
 
 def log_dpi_diagnostics(root: tk.Tk) -> None:
@@ -435,23 +482,47 @@ def _xrandr_dpi_for_window(x: int | None, y: int | None) -> float | None:
     return None
 
 
+#: The sizes sv_ttk gave its SunValley* fonts (pixels at 96 DPI), by font name, and the DPI factor they were
+#: scaled by: read once after ``sv_ttk.set_theme`` (:func:`scale_theme_fonts`), so that the font size setting can
+#: rescale them later (:func:`set_theme_text_scale`).
+_THEME_FONT_BASE: dict[str, int] = {}
+_THEME_FACTOR = [1.0]
+
+
 def scale_theme_fonts(root: tk.Tk, factor: float) -> None:
     """Rescale hardcoded theme fonts (e.g. sv_ttk's SunValley* fonts).
 
     sv_ttk defines its own fonts with absolute pixel sizes that do not
     respond to ``tk scaling``.  This function finds all ``SunValley*``
-    fonts and multiplies their size by *factor*.
+    fonts and multiplies their size by *factor* (``dpi / 96`` from
+    :func:`apply_dpi_scaling`; below 1 when the desktop text scaling is).
 
     Must be called **after** ``sv_ttk.set_theme()`` (which creates the
     fonts).
     """
-    if factor <= 1.0:
-        return
     import tkinter.font as tkfont
 
+    _THEME_FONT_BASE.clear()
+    _THEME_FACTOR[0] = factor
     for name in tkfont.names(root):
         if name.startswith("SunValley"):
             font = tkfont.Font(root=root, name=name, exists=True)
-            current_size = font.cget("size")
-            # Negative size = pixels, positive = points; scale either way
-            font.configure(size=round(current_size * factor))
+            _THEME_FONT_BASE[name] = int(font.cget("size"))
+    set_theme_text_scale(root, 1.0)
+
+
+def set_theme_text_scale(root: tk.Misc, text_scale: float) -> None:
+    """Set the SunValley* fonts to their sv_ttk size x the DPI factor x *text_scale* (the font size setting over
+    its default 10 pt), so the theme's text follows the font size setting as the Tk fonts do."""
+    import tkinter
+    import tkinter.font as tkfont
+
+    for name, base in _THEME_FONT_BASE.items():
+        try:
+            font = tkfont.Font(root=root, name=name, exists=True)
+        except tkinter.TclError:
+            continue
+        # Negative size = pixels, positive = points; scale either way.
+        size = round(base * _THEME_FACTOR[0] * text_scale)
+        if size != int(font.cget("size")):
+            font.configure(size=size)

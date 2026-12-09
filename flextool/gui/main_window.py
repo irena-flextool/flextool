@@ -525,10 +525,13 @@ class MainWindow(tk.Tk):
 
         # ── Row 0: Project selector ──────────────────────────────────
         row = 0
-        ttk.Label(outer, text="Project:").grid(row=row, column=0, sticky="w", padx=(0, 5))
+        project_label = ttk.Label(outer, text="Project:")
+        project_label.grid(row=row, column=0, sticky="w", padx=(0, 5))
 
+        # The combo shares column 0 with the label, so it starts after the label's text at any DPI and font size.
         self.project_combo = ttk.Combobox(outer, state="readonly", width=30)
-        self.project_combo.grid(row=row, column=0, sticky="w", padx=(60, 5))
+        self.project_combo.grid(row=row, column=0, sticky="w",
+                                padx=(max(60, project_label.winfo_reqwidth() + 5), 5))
         self.project_combo.bind("<<ComboboxSelected>>", self._on_project_combo_selected)
         self.project_combo.bind("<F2>", self._on_combo_rename)
         self.project_combo.bind("<Double-Button-1>", self._on_combo_rename)
@@ -1257,9 +1260,11 @@ class MainWindow(tk.Tk):
         # small (e.g. laptop) display runs off-screen, and the weight=1 spacer
         # columns stretch the content apart instead of staying compact.
         # Height: fill the monitor minus taskbar space so the tree lists show
-        # as many rows as fit — extra height becomes more rows, not whitespace.
+        # as many rows as fit — extra height becomes more rows, not whitespace;
+        # never taller than the monitor (large text on a 768-px screen), where
+        # the tree lists give up rows and the buttons below them stay visible.
         win_width = min(nat_width, mon_w)
-        win_height = max(nat_height, mon_h - lh * 4)
+        win_height = min(max(nat_height, mon_h - lh * 4), mon_h)
         self.geometry(f"{win_width}x{win_height}+{mon_x}+{mon_y}")
         # minsize must also stay within the screen, or the window can't be
         # shrunk to fit and the WM may re-inflate it past the display edge.
@@ -1826,9 +1831,9 @@ class MainWindow(tk.Tk):
         self._char_width = _m.cw
         self._line_height = _m.lh
         # Section headers use _bold_font = SunValleyBodyStrongFont (an sv_ttk
-        # pixel font), which setup_fonts does NOT touch — it tracks the body
-        # via the one-time scale_theme_fonts pass, not this slider. So header
-        # size is intentionally decoupled from the live body-font slider here.
+        # pixel font). On X11 setup_fonts rescales the SunValley fonts with
+        # the body size too; elsewhere they keep the startup DPI scaling and
+        # the slider only grows/shrinks the Tk fonts.
 
     def _on_font_size_custom(self) -> None:
         """Prompt for a custom font size in points."""
@@ -5168,9 +5173,8 @@ class MainWindow(tk.Tk):
         ttk.Style().configure("Treeview", rowheight=_m.row_height)
         self._char_width = _m.cw
         self._line_height = _m.lh
-        # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font, not
-        # reconfigured by setup_fonts — headers track the body via the
-        # startup scale_theme_fonts pass, not this slider.
+        # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font:
+        # setup_fonts rescales it with the body size on X11 only.
 
     def _focus_tree(self, tree: ttk.Treeview) -> None:
         """Give keyboard focus to a treeview, ensuring arrow keys work."""

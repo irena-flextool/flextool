@@ -7,6 +7,7 @@ from collections.abc import Callable
 from tkinter import ttk
 
 from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.ui_metrics import scaled_px
 
 
 class UpdateDialog(tk.Toplevel):
@@ -68,7 +69,7 @@ class UpdateDialog(tk.Toplevel):
         ttk.Label(
             body,
             text="Update FlexTool to the latest version.",
-            font=("TkDefaultFont", 11, "bold"),
+            font="TkHeadingFont",
         ).pack(anchor="w")
 
         method = (
@@ -77,12 +78,12 @@ class UpdateDialog(tk.Toplevel):
         ttk.Label(
             body,
             text=f"Current install: {install_description}\nUpdate method: {method}.",
-            wraplength=440,
+            wraplength=scaled_px(self, 440),
             justify="left",
         ).pack(anchor="w", pady=(8, 8))
 
         ttk.Label(
-            body, textvariable=self._status_var, wraplength=440, justify="left",
+            body, textvariable=self._status_var, wraplength=scaled_px(self, 440), justify="left",
         ).pack(anchor="w", pady=(0, 8))
 
         if not toolbox_installed:
@@ -93,7 +94,7 @@ class UpdateDialog(tk.Toplevel):
                     "dependency required to open .sqlite input sources in the "
                     "Spine DB Editor."
                 ),
-                wraplength=440,
+                wraplength=scaled_px(self, 440),
                 justify="left",
                 foreground="#888888",
             ).pack(anchor="w", pady=(0, 4))
@@ -106,7 +107,7 @@ class UpdateDialog(tk.Toplevel):
             ttk.Label(
                 body,
                 text="Spine Toolbox is installed.",
-                wraplength=440,
+                wraplength=scaled_px(self, 440),
                 justify="left",
                 foreground="#888888",
             ).pack(anchor="w", pady=(0, 8))
@@ -117,7 +118,7 @@ class UpdateDialog(tk.Toplevel):
                 "FlexTool must be restarted after an update. Progress is shown "
                 "in the Execution window."
             ),
-            wraplength=440,
+            wraplength=scaled_px(self, 440),
             justify="left",
         ).pack(anchor="w", pady=(0, 8))
 

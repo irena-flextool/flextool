@@ -255,16 +255,16 @@ class AddDialog(tk.Toplevel):
     # ── Widget construction ─────────────────────────────────────────
 
     def _build_widgets(self) -> None:
-        from flextool.gui.ui_metrics import blend_rgb, get_metrics, rgb_hex
+        from flextool.gui.ui_metrics import blend_rgb, derived_font, get_metrics, rgb_hex
         lh = get_metrics(self).lh
 
         # Section titles in bold, one point smaller than the body text.  The dialog is modal, so the UI font size cannot
         # change while it is open and a font made here stays right.
-        body = tkfont.nametofont("TkDefaultFont", root=self)
-        size = body.actual("size")
-        self._title_font = tkfont.Font(
-            root=self, family=body.actual("family"), weight="bold",
-            size=max(size - 1, 6) if size > 0 else min(size + 1, -6),
+        size = int(tkfont.nametofont("TkDefaultFont", root=self).cget("size"))
+        point_px = max(1, round(float(self.tk.call("tk", "scaling"))))     # one point, in pixels
+        self._title_font = derived_font(
+            self, "TkDefaultFont", weight="bold",
+            size=max(size - 1, 6) if size > 0 else min(size + point_px, -6),
         )
         style = ttk.Style()
         style.configure("AddDialog.TLabelframe.Label", font=self._title_font)

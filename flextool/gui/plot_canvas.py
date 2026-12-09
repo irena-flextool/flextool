@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
@@ -75,6 +76,9 @@ class PlotCanvas(ttk.Frame):
         self._cache = PlotCache()
         self._last_widget_size: tuple[int, int] = (0, 0)
         self._resize_pending: str | None = None
+        #: Called (no arguments) after a resize changed the plot area's width; the result viewer uses it to
+        #: re-fit the subplot columns and drawing width (``plan.fit_to_width``).
+        self.on_width_changed: Callable[[], None] | None = None
         self._natural_size_inches: tuple[float, float] = (6.0, 4.0)
 
         # Render figures at a DPI that sizes the plot text to the plot
@@ -146,6 +150,16 @@ class PlotCanvas(ttk.Frame):
         toolbar_frame = ttk.Frame(self)
         toolbar_frame.grid(row=2, column=0, columnspan=2, sticky="ew")
         self._toolbar = NavigationToolbar2Tk(self._canvas, toolbar_frame)
+        # The toolbar's x/y readout font is a 10-pt Font of matplotlib's own, set back to 10 pt at every
+        # _rescale: give it the GUI's size for 10 pt (pixels where Xft would draw points at another DPI).
+        self._fit_toolbar_font()
+        rescale = self._toolbar._rescale
+
+        def _rescale_keep_font() -> None:
+            rescale()
+            self._fit_toolbar_font()
+
+        self._toolbar._rescale = _rescale_keep_font
         self._toolbar.update()
 
         # ── Hover tooltip for middle-truncated bar tick labels ──────
@@ -207,11 +221,10 @@ class PlotCanvas(ttk.Frame):
         pixel em of the plot tree's font: the figure layout is calibrated in inches at fixed point sizes, so
         only the DPI changes and the whole figure scales with the GUI text.
 
-        Neither ``winfo_fpixels('1i')`` nor the OS system DPI is a reliable reference: on Linux/X11 the X
-        server can report a DPI (e.g. 208 on a 4K panel) different from the desktop's ``Xft.dpi``, Tk takes the
-        X server's value while the themed fonts are given in pixels, and the plots came out about twice too big;
-        on Windows ``apply_dpi_scaling`` deliberately keeps ``tk scaling`` below the system DPI.  The font the
-        user actually reads is the reference that holds on every platform.
+        Neither ``winfo_fpixels('1i')`` nor the OS system DPI is a reliable reference: the X server can report
+        a DPI (e.g. 208 on a 4K panel) different from the desktop's ``Xft.dpi``, the user's font size setting
+        changes the point fonts but not the theme's pixel fonts, and on macOS Tk's logical 72 DPI is not the
+        screen's.  The font the user actually reads is the reference that holds on every platform.
         """
         default = float(matplotlib.rcParams.get("figure.dpi", 100))
         em_px = self._reference_font_em_px()
@@ -326,6 +339,32 @@ class PlotCanvas(ttk.Frame):
         if abs(w - old_w) > 4 or abs(h - old_h) > 4:
             self._cache.clear()
             self._last_widget_size = (w, h)
+            if abs(w - old_w) > 4 and self.on_width_changed is not None:
+                self.on_width_changed()
+
+    def _fit_toolbar_font(self) -> None:
+        from flextool.gui.ui_metrics import font_size
+
+        font = getattr(self._toolbar, "_label_font", None)
+        if font is not None:
+            try:
+                font.configure(size=font_size(self, 10))
+            except tk.TclError:
+                pass
+
+    def available_width_in(self) -> float | None:
+        """The width of the plot area in inches at the DPI the next figure is drawn at (what it may take without
+        a horizontal scroll bar), or ``None`` before the area is laid out.  Measured as if the vertical scroll bar
+        showed: a figure taller than the area gets one, which narrows the area without a resize event."""
+        w = self._scroll_canvas.winfo_width()
+        if w < 2:
+            return None
+        if not self._vscroll.winfo_ismapped():
+            w -= self._vscroll.winfo_reqwidth()
+        dpi = self._detect_system_dpi()
+        if dpi <= 0:
+            return None
+        return max(w, 1) / dpi
 
     def _size_and_draw(self) -> None:
         """Set the figure to its natural pixel size, update scroll region, draw."""
