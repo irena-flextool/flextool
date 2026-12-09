@@ -363,6 +363,28 @@ def _compute_bar_layout(
     )
 
 
+def _horizontal_bar_cell_width(layout: BarLayoutParams, n_cols: int, legend_position) -> float:
+    """Width in inches of one subplot cell of a horizontal-bar figure: category labels and bars, plus the legend
+    when every subplot has one."""
+    cell_width = layout.base_bar_length + layout.total_label_width
+    if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
+        cell_width += layout.legend_width + LEGEND_GAP
+    return cell_width
+
+
+def _horizontal_bar_figure_width(
+    layout: BarLayoutParams, n_cols: int, legend_position, has_ylabel: bool,
+) -> float:
+    """Width in inches of a horizontal-bar figure with *n_cols* subplot columns (one column: a single subplot)."""
+    left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if has_ylabel else 0)
+    total_width = (_horizontal_bar_cell_width(layout, n_cols, legend_position) * n_cols
+                   + INTER_COL_GAP * max(0, n_cols - 1) + left_edge_pad + RIGHT_PAD)
+    # For 'right' legend (or single column), add legend space once
+    if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
+        total_width += layout.legend_width + LEGEND_GAP
+    return total_width
+
+
 def _build_bar_figure(
     effective_plots, df, key_name, plot_dir,
     stack_levels, stack_level_names,
@@ -540,17 +562,12 @@ def _build_bar_figure(
         fig = None
         axes = [None]
         # Precompute consistent width for single-subplot figures
-        _single_width = layout.base_bar_length + layout.total_label_width + left_edge_pad + RIGHT_PAD
-        if layout.legend_width > 0:
-            _single_width += layout.legend_width + LEGEND_GAP
+        _single_width = _horizontal_bar_figure_width(layout, 1, legend_position, bool(ylabel))
     else:
         if bar_orientation == 'horizontal':
             # --- Horizontal bars: height varies per subplot, width uniform ---
             # Cell width excludes RIGHT_PAD; it is added once at the figure edge
-            cell_width = layout.base_bar_length + layout.total_label_width
-            # Per-cell legend space only for 'all' with multiple columns
-            if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
-                cell_width += layout.legend_width + LEGEND_GAP
+            cell_width = _horizontal_bar_cell_width(layout, n_cols, legend_position)
 
             # Organize subplots into rows for top-alignment
             row_data: list[list[tuple[int, float]]] = [[] for _ in range(n_rows)]
@@ -570,10 +587,7 @@ def _build_bar_figure(
                 min_axes_h = min(subplot_sizes)  # smallest subplot
                 legend_excess = max(0, layout.legend_height - min_axes_h + SUBPLOT_VPAD)
                 total_height += legend_excess
-            total_width = cell_width * n_cols + INTER_COL_GAP * max(0, n_cols - 1) + left_edge_pad + RIGHT_PAD
-            # For 'right' legend (or single column), add legend space once
-            if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
-                total_width += layout.legend_width + LEGEND_GAP
+            total_width = _horizontal_bar_figure_width(layout, n_cols, legend_position, bool(ylabel))
 
             fig = Figure(figsize=(total_width, total_height))
 

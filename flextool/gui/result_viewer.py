@@ -689,8 +689,8 @@ class ResultViewer(tk.Toplevel):
         # ── Plot canvas ──────────────────────────────────────────────
         self._plot_canvas = PlotCanvas(right)
         self._plot_canvas.on_width_changed = self._on_plot_width_changed
-        #: (plan, file index, subplot columns) of the plan figure on screen: a resize that changes the columns
-        #: that fit replots it (plan.fitted_subplots_per_row).
+        #: (plan, file index, (subplot columns, drawing width)) of the plan figure on screen: a resize that changes
+        #: what fits replots it (plan.fit_to_width).
         self._fit_state: tuple | None = None
         #: The left column's default width when no position was saved (_restore_sash_position), else None.
         self._default_left_px: int | None = None
@@ -3414,25 +3414,25 @@ class ResultViewer(tk.Toplevel):
             pass  # prefetch failure is not critical
 
     def _fit_plan_columns(self, plan) -> float | None:
-        """The plot area's width in inches for *plan*'s figure, remembering the subplot columns that fit it
-        (:attr:`_fit_state`)."""
-        from flextool.plot_outputs.plan import fitted_subplots_per_row
+        """The plot area's width in inches for *plan*'s figure, remembering the subplot columns and drawing width
+        that fit it (:attr:`_fit_state`)."""
+        from flextool.plot_outputs.plan import fit_to_width
 
         max_width_in = self._plot_canvas.available_width_in()
-        self._fit_state = (plan, self._file_index, fitted_subplots_per_row(plan, self._file_index, max_width_in))
+        self._fit_state = (plan, self._file_index, fit_to_width(plan, self._file_index, max_width_in))
         return max_width_in
 
     def _on_plot_width_changed(self) -> None:
-        """Replot when the plot area's new width fits a different number of subplot columns (the configured
-        ``subplots_per_row`` is the maximum)."""
-        from flextool.plot_outputs.plan import fitted_subplots_per_row
+        """Replot when the plot area's new width fits different subplot columns or a different drawing width (the
+        configured ``subplots_per_row`` and drawing width are maximums)."""
+        from flextool.plot_outputs.plan import fit_to_width
 
         if self._fit_state is None or self._mode.get() not in ("single", "comparison"):
             return
-        plan, file_index, cols = self._fit_state
+        plan, file_index, fit = self._fit_state
         if plan is not self._live_plan or file_index != self._file_index:
             return
-        if fitted_subplots_per_row(plan, file_index, self._plot_canvas.available_width_in()) != cols:
+        if fit_to_width(plan, file_index, self._plot_canvas.available_width_in()) != fit:
             self._trigger_replot()
 
     def _trigger_replot(self) -> None:

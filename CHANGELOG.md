@@ -27,7 +27,11 @@
   layout** (UI settings). A plot's
   `subplots_per_row` is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
   they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
-  number that fits. Bar plots and the PNG files keep the configured columns.
+  number that fits. Then, down to one column, the drawing area itself narrows to fit, to at least 3 inches (below
+  that the plot area scrolls); the labels and legend keep their size. Horizontal bar plots narrow their bars the
+  same way but keep their columns; vertical bar plots and the PNG files are unchanged.
+- **The execution window's settings take two rows:** their names on the first, the controls under them. The single
+  row needed about 1650 pixels and was cut off on 1366-pixel screens.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

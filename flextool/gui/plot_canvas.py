@@ -77,7 +77,7 @@ class PlotCanvas(ttk.Frame):
         self._last_widget_size: tuple[int, int] = (0, 0)
         self._resize_pending: str | None = None
         #: Called (no arguments) after a resize changed the plot area's width; the result viewer uses it to
-        #: re-fit the subplot columns (``plan.fitted_subplots_per_row``).
+        #: re-fit the subplot columns and drawing width (``plan.fit_to_width``).
         self.on_width_changed: Callable[[], None] | None = None
         self._natural_size_inches: tuple[float, float] = (6.0, 4.0)
 

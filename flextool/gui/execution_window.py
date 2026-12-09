@@ -203,11 +203,18 @@ class ExecutionWindow(tk.Toplevel):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
 
-        # ── Top row: max parallel executions ─────────────────────────
+        # ── Top: the settings, their names on one row and the controls under them ──
+        # Two rows rather than one long row: the single row needed about 1650 px at 100 % and was cut off on
+        # 1366-px screens.
         top_frame = ttk.Frame(self, padding=(10, 5))
-        top_frame.grid(row=0, column=0, sticky="e")
+        top_frame.grid(row=0, column=0, sticky="w")
 
-        ttk.Label(top_frame, text="Max. parallel executions:").pack(side="left", padx=(0, 5))
+        def _place(column: int, label: tk.Widget, control: tk.Widget) -> None:
+            pad = (0, 0) if column == 0 else (18, 0)
+            label.grid(row=0, column=column, sticky="w", padx=pad)
+            control.grid(row=1, column=column, sticky="w", padx=pad, pady=(2, 0))
+
+        workers_label = ttk.Label(top_frame, text="Max. parallel executions")
 
         cpu = os.cpu_count() or 2
         # ProjectSettings.max_workers is the source of truth.  The
@@ -223,7 +230,7 @@ class ExecutionWindow(tk.Toplevel):
             width=4,
             command=self._on_max_workers_changed,
         )
-        self._max_workers_spin.pack(side="left")
+        _place(0, workers_label, self._max_workers_spin)
         # Sync on Enter key and focus-out (command only fires on arrow clicks)
         self._max_workers_spin.bind("<Return>", lambda e: self._on_max_workers_changed())
         self._max_workers_spin.bind("<FocusOut>", lambda e: self._on_max_workers_changed())
@@ -231,8 +238,7 @@ class ExecutionWindow(tk.Toplevel):
         self._max_workers_var.set(self._mgr.max_workers)
 
         # Threads per run (stored as execution_limits.max_cores_per_job; sent as --threads)
-        threads_label = ttk.Label(top_frame, text="  Threads per run:")
-        threads_label.pack(side="left", padx=(15, 5))
+        threads_label = ttk.Label(top_frame, text="Threads per run")
 
         limits = self._mgr.execution_limits
         initial_cores = limits.max_cores_per_job if limits.max_cores_per_job > 0 else 1
@@ -245,15 +251,14 @@ class ExecutionWindow(tk.Toplevel):
             width=4,
             command=self._on_cores_per_job_changed,
         )
-        self._cores_per_job_spin.pack(side="left")
+        _place(1, threads_label, self._cores_per_job_spin)
         self._cores_per_job_spin.bind("<Return>", lambda e: self._on_cores_per_job_changed())
         self._cores_per_job_spin.bind("<FocusOut>", lambda e: self._on_cores_per_job_changed())
         attach_tooltip(threads_label, THREADS_PER_RUN_TIP)
         attach_tooltip(self._cores_per_job_spin, THREADS_PER_RUN_TIP)
 
         # Memory budget per job (soft target; used to pick a victim under global pressure)
-        mem_label = ttk.Label(top_frame, text="  Memory budget/job (GB, 0=auto):")
-        mem_label.pack(side="left", padx=(15, 5))
+        mem_label = ttk.Label(top_frame, text="Memory budget/job (GB, 0=auto)")
 
         initial_cap = limits.memory_cap_per_job_gb
         self._mem_cap_var = tk.DoubleVar(value=initial_cap)
@@ -266,7 +271,7 @@ class ExecutionWindow(tk.Toplevel):
             width=6,
             command=self._on_mem_cap_changed,
         )
-        self._mem_cap_spin.pack(side="left")
+        _place(2, mem_label, self._mem_cap_spin)
         self._mem_cap_spin.bind("<Return>", lambda e: self._on_mem_cap_changed())
         self._mem_cap_spin.bind("<FocusOut>", lambda e: self._on_mem_cap_changed())
 
@@ -288,13 +293,14 @@ class ExecutionWindow(tk.Toplevel):
 
         # Memory guard master switch (session-only; never persisted)
         self._memory_guard_var = tk.BooleanVar(value=self._mgr.memory_guard_enabled)
+        guard_label = ttk.Label(top_frame, text="Memory guard")
         self._memory_guard_chk = ttk.Checkbutton(
             top_frame,
-            text="  Memory guard",
+            text="On",
             variable=self._memory_guard_var,
             command=self._on_memory_guard_toggled,
         )
-        self._memory_guard_chk.pack(side="left", padx=(15, 5))
+        _place(3, guard_label, self._memory_guard_chk)
 
         _guard_tip = (
             "Lets the watchdog KILL a running scenario when the system\n"
@@ -317,11 +323,11 @@ class ExecutionWindow(tk.Toplevel):
             "swapping, but expect a considerable slow-down, and a true\n"
             "runaway can OOM-crash FlexTool or other applications."
         )
+        attach_tooltip(guard_label, _guard_tip)
         attach_tooltip(self._memory_guard_chk, _guard_tip)
 
         # Min free RAM
-        min_free_label = ttk.Label(top_frame, text="  Min free RAM (GB):")
-        min_free_label.pack(side="left", padx=(15, 5))
+        min_free_label = ttk.Label(top_frame, text="Min free RAM (GB)")
 
         initial_reserve = limits.system_reserve_gb
         self._min_free_var = tk.DoubleVar(value=initial_reserve)
@@ -334,7 +340,7 @@ class ExecutionWindow(tk.Toplevel):
             width=5,
             command=self._on_min_free_changed,
         )
-        self._min_free_spin.pack(side="left")
+        _place(4, min_free_label, self._min_free_spin)
         self._min_free_spin.bind("<Return>", lambda e: self._on_min_free_changed())
         self._min_free_spin.bind("<FocusOut>", lambda e: self._on_min_free_changed())
 
@@ -352,8 +358,7 @@ class ExecutionWindow(tk.Toplevel):
         attach_tooltip(self._min_free_spin, _min_free_tip)
 
         # Allow swap
-        swap_label = self._swap_label = ttk.Label(top_frame, text="  Allow swap (GB):")
-        swap_label.pack(side="left", padx=(15, 5))
+        swap_label = self._swap_label = ttk.Label(top_frame, text="Allow swap (GB)")
 
         initial_swap = limits.swap_allowance_gb
         self._swap_allow_var = tk.DoubleVar(value=initial_swap)
@@ -366,7 +371,7 @@ class ExecutionWindow(tk.Toplevel):
             width=5,
             command=self._on_swap_allow_changed,
         )
-        self._swap_allow_spin.pack(side="left")
+        _place(5, swap_label, self._swap_allow_spin)
         self._swap_allow_spin.bind("<Return>", lambda e: self._on_swap_allow_changed())
         self._swap_allow_spin.bind("<FocusOut>", lambda e: self._on_swap_allow_changed())
 
