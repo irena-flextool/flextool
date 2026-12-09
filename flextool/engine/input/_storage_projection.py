@@ -32,6 +32,7 @@ def apply_storage_view(reader) -> None:
         STORAGE_INTERNAL_ENTITY, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE, STORAGE_TIE,
         StorageView,
         build_storage_view,
+        fee_to_state_unit,
         to_state_unit,
     )
 
@@ -188,9 +189,12 @@ def apply_storage_view(reader) -> None:
             raise KeyError(f"a built-in storage's profile needs the class {cls}")
         target = add_entity(cid, elements)
         add_value(cid, "profile_method", target, method)
+        part = view.built_in.get(el[0])
+        # A round_trip storage's charge arc ends in its state node, which is in the node's unit.
+        conversion = part.state_conversion if part is not None and sink == part.state else 1.0
         for name, rows in fees.items():
             if eid in rows:
-                add_value(cid, name, target, rows[eid])
+                add_value(cid, name, target, fee_to_state_unit(rows[eid], conversion))
         if sink is not None:
             add_entity(sink_id, (elements[0], sink, elements[1]))
     if profile_id is not None:
@@ -200,8 +204,9 @@ def apply_storage_view(reader) -> None:
                 continue
             npdef_id = next_id("pdef")
             reader._pdef_by_class_name[(node_profile_id, name)] = {**spdef, "id": npdef_id}
-            rows = [(state_links[eid], v) for eid, v in reader._param_rows.get((profile_id, spdef["id"]), [])
-                    if eid in state_links]
+            rows = [(state_links[eid], v if name not in PROFILE_FEES or profile_rows[eid][0] not in view.built_in
+                     else fee_to_state_unit(v, view.built_in[profile_rows[eid][0]].state_conversion))
+                    for eid, v in reader._param_rows.get((profile_id, spdef["id"]), []) if eid in state_links]
             if rows:
                 reader._param_rows[(node_profile_id, npdef_id)] = rows
     # The reserve links, on the internal connection or units (the storage's explicit values; the classes' defaults are

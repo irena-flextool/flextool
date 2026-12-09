@@ -400,6 +400,26 @@ def to_state_unit(name: str, value, conversion: float):
     return _apply(value, (lambda x: x * conversion) if power > 0 else (lambda x: x / conversion))
 
 
+def fee_to_state_unit(value, conversion: float):
+    """A ``storage__profile`` compliance fee (:data:`PROFILE_FEES`) of a ``round_trip`` storage's state or charge, from
+    the storage's unit to its state node's (the node's) unit: a price ÷ *conversion*; in a fee ladder (a map level
+    named ``tier``) the tiers' ``quantity`` × *conversion* and their ``price`` ÷ *conversion*."""
+    from spinedb_api import Map
+
+    if conversion == 1.0 or value is None or isinstance(value, str):
+        return value
+
+    def convert(v, in_ladder: bool, key):
+        if isinstance(v, Map):
+            inner = in_ladder or v.index_name == "tier"
+            return Map(list(v.indexes), [convert(x, inner, k) for k, x in zip(v.indexes, v.values)],
+                       index_name=v.index_name)
+        x = float(v)
+        return x * conversion if in_ladder and key == "quantity" else x / conversion
+
+    return convert(value, False, None)
+
+
 def investment_tie(given: Mapping[str, Any], part: str = "flow", others: tuple[str, ...] = ()) -> tuple[bool, str]:
     """``(tied, why)``: whether the flow *part* (``flow``; ``charge`` / ``discharge``, whose sibling parts are
     *others*) of a built-in storage is invested and retired together with its energy, from the parameters *given*

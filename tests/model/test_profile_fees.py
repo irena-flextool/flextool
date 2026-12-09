@@ -217,6 +217,36 @@ def test_reserve_headroom_counts_as_curtailment(tmp_path_factory, weight) -> Non
     assert report["cost"].sum() == pytest.approx(5.0 * 15430.0, rel=1e-9)
 
 
+def test_one_tier_ladder_curtailment_is_reported_under_its_tier(tmp_path_factory) -> None:
+    """A one-tier ladder ("base", price 5) is the curtailment cost of case 1: the report shows its tier, its fee and
+    the cost 5·(A_t − 300) in every step."""
+    from flextool.engine.output._priced_limits_report import priced_limits_report
+
+    step = _last(_run(tmp_path_factory, "pf_base_tier",
+                      [_fee("unit__node__profile", WIND_LINK, "below", ladder([("base", 5.0, None)]))]))
+    report = priced_limits_report(step.solution, step.flex_data).sort("time")
+    assert report["tier"].unique().to_list() == ["base"]
+    assert report["fee"].to_list() == [5.0] * 48
+    assert report["cost"].to_list() == pytest.approx([5.0 * (1000.0 * p - 300.0) for p in WIND], rel=1e-9)
+
+
+def test_round_trip_fee_in_the_storage_unit() -> None:
+    """A round_trip storage in kg with unit_conversion c = 0.0333 MWh/kg: a fee per kg is 1/c per MWh of the state
+    node; a ladder tier of 1000 kg holds 33.3 MWh, its price per kg is 1/c per MWh."""
+    from spinedb_api import Map
+
+    from flextool.engine.input._storage_view import fee_to_state_unit
+
+    c = 0.0333
+    assert fee_to_state_unit(2.0, c) == pytest.approx(2.0 / c)
+    tier = Map(["price", "quantity"], [2.0, 1000.0])
+    ladder_value = Map(["p2020"], [Map(["t1"], [tier], index_name="tier")], index_name="period")
+    out = fee_to_state_unit(ladder_value, c)
+    leaf = out.values[0].values[0]
+    assert dict(zip(leaf.indexes, leaf.values)) == pytest.approx({"price": 2.0 / c, "quantity": 1000.0 * c})
+    assert fee_to_state_unit(5.0, 1.0) == 5.0
+
+
 # ---------------------------------------------------------------------------
 # A soft fixed profile, a soft target on a storage state, a charge target
 

@@ -105,7 +105,8 @@ def _display(frame: pl.DataFrame, flex_data, kind: str) -> pl.DataFrame:
     """``frame`` (Utf8 keys of a flow (``kind`` "flow": p, source, sink, f) or state ("state": n, f) profile row)
     with ``entity``: the row's entity, node and profile joined by :data:`ENTITY_SEPARATOR` — a built-in storage's
     internal unit, connection or state node shown as its storage; a flow's node is its sink, or its source on an
-    input arc (sink = the unit)."""
+    input arc (sink = the unit) or a charge arc into a storage's state node; a direct unit's one flow (input → output)
+    shows its output node."""
     owner = getattr(flex_data, "storage_internal_entity" if kind == "flow" else "storage_state_node", None)
     key = "p" if kind == "flow" else "n"
     if owner is not None and owner.height > 0:
@@ -115,7 +116,10 @@ def _display(frame: pl.DataFrame, flex_data, kind: str) -> pl.DataFrame:
     else:
         frame = frame.with_columns(pl.lit(None, dtype=pl.Utf8).alias("__owner"))
     if kind == "flow":
-        node = pl.when(pl.col("sink") == pl.col("p")).then(pl.col("source")).otherwise(pl.col("sink"))
+        state = getattr(flex_data, "storage_state_node", None)
+        inner = [] if state is None else state.get_column("n").cast(pl.Utf8).unique().to_list()
+        node = (pl.when((pl.col("sink") == pl.col("p")) | pl.col("sink").is_in(inner)).then(pl.col("source"))
+                .otherwise(pl.col("sink")))
     else:
         node = pl.col("n")
     entity = pl.concat_str([pl.coalesce("__owner", key), node, pl.col("f")], separator=ENTITY_SEPARATOR)
@@ -139,7 +143,7 @@ def _profile_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
         if weight is None:
             weight = (_frame(flex_data.p_step_duration).rename({"value": "__sd"})
                       .join(_frame(flex_data.p_timestep_weight).rename({"value": "__tw"}), on=["d", "t"]))
-        for side, (fee_param, _quantity) in fees.items():
+        for side, (fee_param, quantity) in fees.items():
             fee = _frame(fee_param).rename({"value": "fee"})
             parts = []
             values = var_values(sol, flex_data, f"vq_profile_{kind}_{side}")
@@ -149,7 +153,7 @@ def _profile_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
                              .select(*keys, "tier", "d", "t", (pl.col("value") * pl.col("__us")).alias("deviation")))
             determined = groups.get(("det", side))
             if determined is not None and determined.height > 0:
-                parts.append(_determined(sol, flex_data, determined, side, size))
+                parts.append(_determined(sol, flex_data, determined, side, size, quantity))
             if not parts:
                 continue
             frame = pl.concat(parts, how="vertical_relaxed")
@@ -165,17 +169,17 @@ def _profile_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
     return out
 
 
-def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFrame) -> pl.DataFrame:
+def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFrame, quantity) -> pl.DataFrame:
     """``[p, source, sink, f, tier, d, t, deviation]`` (MW) of the determined deviation of the flow rows ``cells``
     (``(p, source, sink, f, d)``): (PK − flow)·unitsize below, (flow − PK)·unitsize above, PK = profile·av·(exist +
-    inv − div); the tier is the fee's one tier."""
+    inv − div); the tier is the fee's one tier (its label from ``quantity``: a one-tier ladder keeps its own)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
     from flextool.engine.model._group_slack import with_units_in_service
     from flextool.engine.output._coarse_flows import var_values
-    from flextool.engine.preprocess.params._fees import ONE_TIER
-
     dt = _frame_utf8(flex_data.dt.select("d", "t"))
-    rows = _frame_utf8(cells.select("p", "source", "sink", "f", "d")).join(dt, on="d", how="inner")
+    tiers = _frame_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
+    rows = (_frame_utf8(cells.select("p", "source", "sink", "f", "d"))
+            .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
     flows = var_values(sol, flex_data, "v_flow")
     flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
     rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
@@ -191,7 +195,7 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     limit = pl.col("__profile").fill_null(0.0) * pl.col("__av").fill_null(1.0) * count
     gap = (limit - pl.col("__flow").fill_null(0.0)) if side == "below" else (pl.col("__flow").fill_null(0.0) - limit)
     return (rows.join(size, on="p", how="inner")
-            .select("p", "source", "sink", "f", pl.lit(ONE_TIER).alias("tier"), "d", "t",
+            .select("p", "source", "sink", "f", "tier", "d", "t",
                     (gap * pl.col("__us")).alias("deviation")))
 
 

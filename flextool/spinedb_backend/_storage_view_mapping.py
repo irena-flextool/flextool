@@ -27,6 +27,7 @@ from flextool.engine.input._storage_view import (
     STORAGE_STATE_NODE,
     StorageView,
     build_storage_view,
+    fee_to_state_unit,
     to_state_unit,
 )
 
@@ -200,10 +201,14 @@ class StorageViewMapping:
                                         entity_class_name=cls, entity_byname=byname, element_name_list=byname))
             self._values.append(self._new_value(defs, cls, byname, "profile_method", method,
                                                 ("storage_view", cls, byname)))
+            part = view.built_in.get(link[0])
+            # A round_trip storage's charge arc ends in its state node, which is in the node's unit.
+            conversion = part.state_conversion if part is not None and sink == part.state else 1.0
             for name in PROFILE_FEES:
                 for pv in values(PROFILE_CLASS[0], name):
                     if tuple(pv["entity_byname"]) == tuple(link):
-                        self._values.append(self._new_value(defs, cls, byname, name, pv["parsed_value"],
+                        self._values.append(self._new_value(defs, cls, byname, name,
+                                                            fee_to_state_unit(pv["parsed_value"], conversion),
                                                             ("storage_view", cls, byname)))
             if sink is not None:
                 sunk = (byname[0], sink, byname[1])
@@ -249,8 +254,16 @@ class StorageViewMapping:
                     name=name))
                 for pv in values(src, name):
                     byname = renamed.get(tuple(pv["entity_byname"]))
-                    if byname is not None:
-                        self._values.append(self._value(dst, byname, name, pv, ("storage_view", dst, byname)))
+                    if byname is None:
+                        continue
+                    item = self._value(dst, byname, name, pv, ("storage_view", dst, byname))
+                    part = view.built_in.get(pv["entity_byname"][0]) if name in PROFILE_FEES else None
+                    if part is not None and part.state_conversion != 1.0:
+                        # A round_trip storage's state is in the node's unit (fee_to_state_unit).
+                        parsed = fee_to_state_unit(pv["parsed_value"], part.state_conversion)
+                        raw, typ = to_database(parsed)
+                        item.update(value=raw, type=typ, parsed_value=parsed)
+                    self._values.append(item)
         return view
 
     def _new_value(self, defs: dict, cls: str, byname: tuple, name: str, parsed, entity_id) -> _Item:

@@ -642,9 +642,14 @@ reference, "Compliance fees on profiles"):
 
 - `profile_fee_dt_eefstp` — each realized time step × (entity, node, profile, side, tier, quantity): the unit,
   connection or storage (a built-in storage's internal parts are shown as the storage), the node of the profiled
-  flow (a storage state: its node) and the profile; `deviation` [MW; MWh of storage level on a state profile] —
-  for a curtailment cost the curtailment, profile × availability × capacity − flow, reserve headroom included — and
-  `cost` [CUR] = deviation · fee · step duration · timestep weight.
+  flow (the node the flow goes to, or comes from on an input or a charge; a direct unit's one flow shows its output
+  node) or of the storage state (a built-in storage's internal state node), and the profile; `deviation` [MW; MWh of
+  storage level on a state profile] — for a curtailment cost the curtailment, profile × availability × capacity −
+  flow, reserve headroom included — and `cost` [CUR] = deviation · fee · step duration · timestep weight. A
+  curtailment cost of a unit whose flow is decided once per coarse step (a coarser `new_stepduration` of its
+  nodes) is evaluated in each time step against that step's profile, so a single step can show a negative
+  curtailment where the profile is below the coarse step's flow; the sum over the coarse step is its
+  curtailment.
 - `profile_fee_d_eefstp` — the same per period and year: Σ deviation · step duration · weight / period share
   [MWh/a] and the cost [CUR/a].
 - The cost tables: *profile fee* (in `costs__dt`, annualised and discounted like the operating costs).
