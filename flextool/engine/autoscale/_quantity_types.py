@@ -487,6 +487,11 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('profile_method', 'node__profile'): QuantityType.DIMENSIONLESS,
     # Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.
     ('profile_method', 'unit__node__profile'): QuantityType.DIMENSIONLESS,
+    # Compliance fees of the profile links (priced limits): CUR per MWh of flow deviation (per MWh of storage-level
+    # deviation held an hour on a state profile, node__profile / storage__profile).
+    **{(f"fee_{side}", cls): QuantityType.PRICE_PER_ENERGY
+       for cls in ("unit__node__profile", "connection__profile", "node__profile", "storage__profile")
+       for side in ("above", "below")},
     # Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.
     ('ramp_cost', 'unit__inputNode'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it. Charged per change...
@@ -788,6 +793,9 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     # A compliance fee per unit of the user constraint's own unit.
     ("fee_above", "constraint"): "[CUR per unit of the constraint]",
     ("fee_below", "constraint"): "[CUR per unit of the constraint]",
+    # A storage profile fee: per MWh of level deviation held an hour on the state, per MWh on a charge or discharge.
+    **{(f"fee_{side}", "storage__profile"): "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)]"
+       for side in ("above", "below")},
     # A capacity, or a number of units with virtual_unitsize.
     ("existing", "unit"): "[MW or count]",
     ("existing", "connection"): "[MW or count]",

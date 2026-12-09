@@ -8,6 +8,7 @@ from flextool.engine.model import _self_discharge
 from flextool.engine.preprocess._step_relations import labels_with_steps, scope_end_pairs
 from flextool.engine.model._common import _availability_factor, _has_rows, _var_view
 from flextool.engine.input._param_shapes import promote_param_to_dt
+from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build, _LOG
 from flextool.engine.model.core._storage_links import (
     _fix_quantity_target,
@@ -77,31 +78,14 @@ def _eq_state_profiles(b: _Build) -> None:
     # restricted to the (n,f) pairs of the method's set.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
-    state_unitsize = d.p_state_unitsize.frame.rename({"value": "us"})
-    existing_count = Param(("n", "d"), b.cap.existing_state_n.frame.rename({"value": "cap"})
-                           .join(state_unitsize, on="n", how="inner")
-                           .with_columns(value=pl.col("cap") / pl.col("us"))
-                           .select("n", "d", "value"))
+    # A compliance fee on a hard side (fee_above of an upper_limit or fixed row, fee_below of a lower_limit or fixed
+    # row) adds − Σ_tier vq_profile_state_above / + Σ_tier vq_profile_state_below to the row (_profile_fees, its EQ
+    # header); without a fee the rows are as above.
+    relax = _profile_fees.state_plan(b).relax_terms
     for idx, name, sense in profiles:
         over = idx.join(d.dt, how="cross")
-        rhs = d.p_profile_value * existing_count
-        avail = (_availability_factor(d, idx, axis="n", avail=d.p_node_availability)
-                 if d.p_node_availability is not None else None)
-        if avail is not None:
-            rhs = rhs * avail
-        lhs: dict = {"state": b.v_state}
-        node_profile_pairs = idx.select("n", "f").unique()
-        invested, divested = _capacity.node_in_service(b, d.nodeState, "_node_profile")
-        if invested is not None:
-            term = invested * d.p_profile_value
-            if avail is not None:
-                term = term * avail
-            lhs["invest_neg"] = -Where(term, node_profile_pairs)
-        if divested is not None:
-            term = divested * d.p_profile_value
-            if avail is not None:
-                term = term * avail
-            lhs["divest"] = Where(term, node_profile_pairs)
+        cap_lhs, rhs = state_limit_terms(b, idx)
+        lhs: dict = {"state": b.v_state, **cap_lhs, **relax(name)}
         m.add_cstr(
             name,
             over      = over,
@@ -109,6 +93,37 @@ def _eq_state_profiles(b: _Build) -> None:
             lhs_terms = lhs,
             rhs_terms = {"limit": rhs},
         )
+
+
+def state_limit_terms(b: _Build, idx: pl.DataFrame) -> tuple[dict, object]:
+    """``(lhs, rhs)`` of the state profile rows over ``idx`` (``(n, f)``) × dt, without the state term: ``lhs``
+    −profile·av·invested (``invest_neg``) and profile·av·retired (``divest``), ``rhs`` profile·av·capacity /
+    state_unitsize (``profile_state_*`` EQ header; av only with availability data)."""
+    d = b.d
+    state_unitsize = d.p_state_unitsize.frame.rename({"value": "us"})
+    existing_count = Param(("n", "d"), b.cap.existing_state_n.frame.rename({"value": "cap"})
+                           .join(state_unitsize, on="n", how="inner")
+                           .with_columns(value=pl.col("cap") / pl.col("us"))
+                           .select("n", "d", "value"))
+    rhs = d.p_profile_value * existing_count
+    avail = (_availability_factor(d, idx, axis="n", avail=d.p_node_availability)
+             if d.p_node_availability is not None else None)
+    if avail is not None:
+        rhs = rhs * avail
+    lhs: dict = {}
+    node_profile_pairs = idx.select("n", "f").unique()
+    invested, divested = _capacity.node_in_service(b, d.nodeState, "_node_profile")
+    if invested is not None:
+        term = invested * d.p_profile_value
+        if avail is not None:
+            term = term * avail
+        lhs["invest_neg"] = -Where(term, node_profile_pairs)
+    if divested is not None:
+        term = divested * d.p_profile_value
+        if avail is not None:
+            term = term * avail
+        lhs["divest"] = Where(term, node_profile_pairs)
+    return lhs, rhs
 
 
 def _cyclic_pin_coefficient(b: _Build) -> "Param | None":

@@ -133,7 +133,11 @@ REVIEWED_STEP_LEVEL = frozenset({
     "process_constraint_greater_than_with_fee_above_coarse", "profile_flow_fixed", "profile_flow_fixed_coarse",
     "profile_flow_lower_limit", "profile_flow_lower_limit_coarse", "profile_flow_lower_limit_reserve",
     "profile_flow_lower_limit_reserve_coarse", "profile_flow_upper_limit", "profile_flow_upper_limit_coarse",
-    "profile_flow_upper_limit_reserve", "profile_flow_upper_limit_reserve_coarse", "profile_state_fixed", "profile_state_lower_limit",
+    "profile_flow_upper_limit_reserve", "profile_flow_upper_limit_reserve_coarse",
+    *(f"profile_flow_fee_{side}{soft}{coarse}" for side in ("above", "below") for soft in ("", "_soft")
+      for coarse in ("", "_coarse")),
+    *(f"profile_state_fee_{side}{soft}" for side in ("above", "below") for soft in ("", "_soft")),
+    "profile_state_fixed", "profile_state_lower_limit",
     "profile_state_upper_limit", "ramp_change_eq", "ramp_sink_down_constraint", "ramp_sink_down_reserve_coarse",
     "ramp_sink_up_constraint", "ramp_sink_up_reserve_coarse", "ramp_source_down_constraint",
     "ramp_source_down_reserve_coarse", "ramp_source_up_constraint", "ramp_source_up_reserve_coarse",

@@ -16,7 +16,8 @@ A storage with ``storage_method`` ``node_is_the_storage`` and node X (``storage_
 * each storage parameter on X under its node name (:data:`NODE_PARAMETERS`), with the same parsed value (Map index
   names kept, so the shape checks are unchanged): ``unit_size_energy`` is the node's ``virtual_unitsize`` and
   ``number_of_existing_storages`` its ``existing`` (a count, explicit values only);
-* ``storage__profile(S, p)`` (``profile_target`` state) → ``node__profile(X, p)``;
+* ``storage__profile(S, p)`` (``profile_target`` state) → ``node__profile(X, p)``, its ``profile_method`` and
+  compliance fees (:data:`PROFILE_FEES`) with it;
 * ``group__storage(g, S)`` → ``group__storage_node(g, X)``: X counted in g's investment, retirement and cumulative
   capacity limits (``group_entity``), once even when ``group__node(g, X)`` also exists.
 
@@ -40,8 +41,8 @@ A built-in storage S on node X becomes internal entities with reserved names (:f
 A built-in storage's charge and discharge (measured into the storage and at the node, D46) take profiles and user
 constraint coefficients on its internal parts: a ``storage__profile`` link with ``profile_target`` charge or
 discharge becomes ``unit__node__profile`` on the unit's output arc (``separate``), or ``connection__profile`` kept
-to the arc into ``S|state`` or X by :data:`CONNECTION_PROFILE_SINK` (``round_trip``; :attr:`StorageView.profile_links`);
-``constraint_charge_coeff`` / ``constraint_discharge_coeff`` become the ``constraint_flow_coeff`` of that output arc,
+to the arc into ``S|state`` or X by :data:`CONNECTION_PROFILE_SINK` (``round_trip``; :attr:`StorageView.profile_links`),
+with the link's ``profile_method`` and compliance fees; ``constraint_charge_coeff`` / ``constraint_discharge_coeff`` become the ``constraint_flow_coeff`` of that output arc,
 or of ``connection__node(S|flow, S|state)`` / ``(S|flow, X)`` with :data:`CONNECTION_COEFF_SINK`.  Either turns off
 the signed-flow shortcut (it has no arc of its own for each direction).  The flow capacities take user-constraint
 coefficients as the energy does (:data:`FLOW_CAPACITY_COEFFS`: in service, coming online, retired): they become the
@@ -116,6 +117,9 @@ PROFILE_CLASS = ("storage__profile", "node__profile")
 PROFILE_TARGET = "profile_target"
 #: What a ``storage__profile`` link may limit: the state (every method), the charge or the discharge (built-in).
 PROFILE_TARGETS: tuple[str, ...] = ("state", "charge", "discharge")
+#: The compliance fees of a ``storage__profile`` link (priced limits): they go with the link to ``node__profile``
+#: (state) or to the internal unit's or connection's profile (charge, discharge), as its explicit values.
+PROFILE_FEES: tuple[str, ...] = ("fee_above", "fee_below")
 #: The engine's class ``(connection, node, profile)``: the ``connection__profile(connection, profile)`` acts only on the
 #: arcs of the connection into *node* (a ``round_trip`` storage's charge or discharge profile); a connection profile
 #: without a row acts on every arc (``emit/_arc_unions``, ``params/_projection._profile_method_arc``).

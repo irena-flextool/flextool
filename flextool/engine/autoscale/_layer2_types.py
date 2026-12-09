@@ -202,6 +202,11 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # CstrFamily(None)): flextool/engine/model/core/_user_constraints.py _declare_fee_slacks
     **{f"vq_constraint_{side}{level}": VarFamily(QuantityType.DIMENSIONLESS)
        for side in ("above", "below") for level in ("", "_period", "_period_total")},
+    # The deviation of a flow (state) from its profile with a compliance fee, in the row's units: unitsize like
+    # v_flow, state units like v_state (flextool/engine/model/core/_profile_fees.py _declare)
+    **{f"vq_profile_flow_{side}": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize")
+       for side in ("above", "below")},
+    **{f"vq_profile_state_{side}": VarFamily(QuantityType.ENERGY) for side in ("above", "below")},
 
     # ── DC power flow.
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.
@@ -768,6 +773,11 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "profile_flow_lower_limit_reserve": CstrFamily(QuantityType.POWER),
     "profile_flow_upper_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_lower_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    # The deviation rows of the profile compliance fees — core/_profile_fees.py add_constraints.
+    **{f"profile_flow_fee_{side}{soft}{coarse}": CstrFamily(QuantityType.POWER)
+       for side in ("above", "below") for soft in ("", "_soft") for coarse in ("", "_coarse")},
+    **{f"profile_state_fee_{side}{soft}": CstrFamily(QuantityType.ENERGY)
+       for side in ("above", "below") for soft in ("", "_soft")},
 
     # ── Benders (Option C) hand-built master constraints.  The hand master
     # is built AUTOSCALE-OFF, so Layer 2 never scales these rows; registering

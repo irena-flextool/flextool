@@ -52,6 +52,7 @@ from flextool.engine.model.core._storage_state import (
     _eq_storage_within_solve_path_end,
 )
 from flextool.engine.model.core._profiles import _eq_profiles
+from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._objective import (
     _obj_balance_slack,
     _obj_co2_price,
@@ -157,6 +158,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_storage_end_match,
         _eq_storage_reference_value,
         _eq_profiles,
+        _profile_fees.add_constraints,
         # ── core objective terms ──
         _obj_balance_slack,
         _obj_commodity,
@@ -172,6 +174,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _obj_existing_salvage,
         _obj_existing_replacement,
         _obj_user_constraint_fees,
+        _profile_fees.objective_terms,
         # ── further constraint families and their objective terms ──
         _group_slack.add_constraints,
         _group_slack.objective_terms,

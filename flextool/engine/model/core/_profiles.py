@@ -12,6 +12,7 @@ from flextool.engine.model._common import (
     _has_rows,
     _var_view,
 )
+from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build
 
 
@@ -45,6 +46,51 @@ def _node_reserve(b: _Build, ud: str, side: str, names: list[str], keep: bool):
                over=("r", "ud"))
 
 
+def flow_in_service(b: _Build) -> tuple:
+    """``(invested, retired)`` of the profile rows: the cached sums of ``_capacity`` (``invested_p`` /
+    ``retired_p``), each None where no profiled process has such a term in service."""
+    d = b.d
+    invested = divested = None
+    if b.has_invest_p and _entity_rows(b.cap.alive, "e", d.process_source_sink, "p").height > 0:
+        invested = b.cap.invested_p
+    if b.has_divest_p or b.has_divest_built_p or b.has_extend_p:
+        # The retirements and process_source_sink carry different p vocabularies: cast to the former.
+        retired_p = b.cap.retired_frame("p")
+        procs = d.process_source_sink.select(pl.col("p").cast(retired_p.schema["p"], strict=False)).unique()
+        if (retired_p.join(procs, on="p", how="semi").height > 0 or b.has_divest_built_p
+                or b.has_extend_p):
+            divested = b.cap.retired_p
+    return invested, divested
+
+
+def flow_limit_terms(b: _Build, idx: pl.DataFrame, invested, divested) -> tuple[dict, object]:
+    """``(lhs, rhs)`` of the profile rows over the arcs ``idx`` (``(p, source, sink, f)``) × dt, without the flow
+    and the reserve terms: ``lhs`` −profile·av·invested (``invest_neg``) and profile·av·retired (``divest``), ``rhs``
+    profile·av·existing_count (``profile_flow_*`` EQ header; av only with availability data)."""
+    d = b.d
+    rhs = d.p_profile_value * b.cap.existing_count_p
+    avail = _availability_factor(d, idx) if d.p_process_availability is not None else None
+    if avail is not None:
+        rhs = rhs * avail
+    lhs: dict = {}
+    if invested is not None or divested is not None:
+        # Hand-built data may name the profile column "profile" instead of f.
+        process_profile_pairs = idx.select("p", "f" if "f" in idx.columns else "profile").unique()
+        if "profile" in process_profile_pairs.columns and "f" not in process_profile_pairs.columns:
+            process_profile_pairs = process_profile_pairs.pipe(rename_to_axis, {"profile": "f"})
+    if invested is not None:
+        term = invested * d.p_profile_value
+        if avail is not None:
+            term = term * avail
+        lhs["invest_neg"] = -Where(term, process_profile_pairs)
+    if divested is not None:
+        term = divested * d.p_profile_value
+        if avail is not None:
+            term = term * avail
+        lhs["divest"] = Where(term, process_profile_pairs)
+    return lhs, rhs
+
+
 def _eq_profiles(b: _Build) -> None:
     """Profile limits of process flows."""
     if not b.has_profile:
@@ -69,17 +115,12 @@ def _eq_profiles(b: _Build) -> None:
     # storage's connection holds no reserve term here: its net reserve is in profile_flow_*_limit_reserve.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
+    # A compliance fee on a hard side (fee_above of an upper_limit or fixed row, fee_below of a lower_limit or fixed
+    # row) adds − Σ_tier vq_profile_flow_above / + Σ_tier vq_profile_flow_below to the row (_profile_fees, its EQ
+    # header); without a fee the rows are as above.
     # The cached sums of _capacity, present only where a period is in service (no term over an empty domain).
-    invested = divested = None
-    if b.has_invest_p and _entity_rows(b.cap.alive, "e", d.process_source_sink, "p").height > 0:
-        invested = b.cap.invested_p
-    if b.has_divest_p or b.has_divest_built_p or b.has_extend_p:
-        # The retirements and process_source_sink carry different p vocabularies: cast to the former.
-        retired_p = b.cap.retired_frame("p")
-        procs = d.process_source_sink.select(pl.col("p").cast(retired_p.schema["p"], strict=False)).unique()
-        if (retired_p.join(procs, on="p", how="semi").height > 0 or b.has_divest_built_p
-                or b.has_extend_p):
-            divested = b.cap.retired_p
+    invested, divested = flow_in_service(b)
+    relax = _profile_fees.flow_plan(b).relax_terms
     storage_conns = _storage_connections(d)
     up_to_sink, down_to_sink = b.reserve_up_to_sink, b.reserve_down_to_sink
     if storage_conns and any(_has_rows(idx) and _of(idx, storage_conns, True).height > 0
@@ -100,29 +141,12 @@ def _eq_profiles(b: _Build) -> None:
         if not _has_rows(idx):
             continue
         over = idx.join(d.dt, how="cross")
-        rhs = d.p_profile_value * b.cap.existing_count_p
-        avail = _availability_factor(d, idx) if d.p_process_availability is not None else None
-        if avail is not None:
-            rhs = rhs * avail
-        lhs: dict = {"flow": b.v_flow}
-        if invested is not None or divested is not None:
-            # Hand-built data may name the profile column "profile" instead of f.
-            process_profile_pairs = idx.select("p", "f" if "f" in idx.columns else "profile").unique()
-            if "profile" in process_profile_pairs.columns and "f" not in process_profile_pairs.columns:
-                process_profile_pairs = process_profile_pairs.pipe(rename_to_axis, {"profile": "f"})
-        if invested is not None:
-            term = invested * d.p_profile_value
-            if avail is not None:
-                term = term * avail
-            lhs["invest_neg"] = -Where(term, process_profile_pairs)
-        if divested is not None:
-            term = divested * d.p_profile_value
-            if avail is not None:
-                term = term * avail
-            lhs["divest"] = Where(term, process_profile_pairs)
+        cap_lhs, rhs = flow_limit_terms(b, idx, invested, divested)
+        lhs: dict = {"flow": b.v_flow, **cap_lhs}
         if reserve is not None:
             lhs[reserve_label] = reserve
         lhs.update(source_terms.get(name, {}))
+        lhs.update(relax(name))
         _coarse_flows.add_cstr(
             b, name,
             over      = over,
@@ -155,6 +179,8 @@ def _eq_storage_profile_reserve(b: _Build, names: list[str], invested, divested)
     #   charge lower:     c − d/s − r_up/s               ≥ K·P − K/s
     #   ∀ (p,source,sink,f) ∈ process_profile_{upper,lower} with p a round_trip storage's connection that holds
     #   that reserve at X, (d,t) ∈ dt;  K = av·(existing_count + invested − retired)
+    #   a compliance fee on the hard side adds − Σ_tier vq_profile_flow_above (upper) / + Σ_tier vq_profile_flow_below
+    #   (lower) to the row, as to the profile row itself (_profile_fees)
     # After the reserve is used the profiled flow stays within its profile: an upward reserve is the charging the
     # storage can stop plus the discharge the profile leaves free, a downward reserve the discharge it can stop plus
     # the charging the profile leaves free (upper limits); a lower limit leaves the profiled flow only what is above
@@ -207,6 +233,7 @@ def _eq_storage_profile_reserve(b: _Build, names: list[str], invested, divested)
                     if avail is not None:
                         term = term * avail
                     lhs[f"divest_{key}"] = sign * Where(term, pairs)
+            lhs.update(_profile_fees.flow_plan(b).relax_terms(name))
             _coarse_flows.add_cstr(
                 b, name,
                 over      = part.join(d.dt, how="cross"),

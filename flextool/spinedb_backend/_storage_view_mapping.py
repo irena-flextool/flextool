@@ -21,6 +21,7 @@ from flextool.engine.input._storage_view import (
     GROUP_STORAGE_NODE,
     NODE_PARAMETERS,
     PROFILE_CLASS,
+    PROFILE_FEES,
     PROFILE_TARGET,
     STORAGE_RESERVE_CLASS,
     STORAGE_STATE_NODE,
@@ -199,6 +200,11 @@ class StorageViewMapping:
                                         entity_class_name=cls, entity_byname=byname, element_name_list=byname))
             self._values.append(self._new_value(defs, cls, byname, "profile_method", method,
                                                 ("storage_view", cls, byname)))
+            for name in PROFILE_FEES:
+                for pv in values(PROFILE_CLASS[0], name):
+                    if tuple(pv["entity_byname"]) == tuple(link):
+                        self._values.append(self._new_value(defs, cls, byname, name, pv["parsed_value"],
+                                                            ("storage_view", cls, byname)))
             if sink is not None:
                 sunk = (byname[0], sink, byname[1])
                 self._entities.append(_Item(id=("storage_view", CONNECTION_PROFILE_SINK, sunk), name="__".join(sunk),

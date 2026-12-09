@@ -1170,11 +1170,20 @@ def process_profile_fixed(source: "InputSource") -> pl.DataFrame:
 
 
 def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
-    """Internal: join unit/connection profile-method rows back to
-    process_source_sink to reconstruct the (p, source, sink, f) arc
-    tuples.  Column ``f`` here is flextool's name for the profile.
+    """Internal: the ``(p, source, sink, f)`` arcs of the profile links with ``profile_method`` *method*
+    (:func:`profile_arcs`).  Column ``f`` here is flextool's name for the profile."""
+    return (profile_arcs(source, method)
+              .select("p", "source", "sink", "f")
+              .unique()
+              .sort("p", "source", "sink", "f"))
 
-    For each ``(unit, node, profile)`` row with the requested method,
+
+def profile_arcs(source: "InputSource", method: "str | None" = None) -> pl.DataFrame:
+    """The arcs of the unit and connection profile links: ``[p, source, sink, f, method, n]``, ``method`` the link's
+    ``profile_method``, ``n`` the node of a ``unit__node__profile`` link (null for a connection link); only the links
+    with *method* when given.  Joins the profile-method rows back to process_source_sink.
+
+    For each ``(unit, node, profile)`` row,
     one row per arc of the unit (the collapsed arc table) that leaves the
     node (a unit__inputNode: source=node) or enters it (a
     unit__outputNode: sink=node).  A connection profile-method row maps to every arc of
@@ -1182,18 +1191,20 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
     ``connection__profile_sink`` row.
     """
     out_schema = {"p": pl.Utf8, "source": pl.Utf8,
-                   "sink": pl.Utf8, "f": pl.Utf8}
+                   "sink": pl.Utf8, "f": pl.Utf8, "method": pl.Utf8, "n": pl.Utf8}
+    keep = (pl.col("value") == method) if method is not None else pl.lit(True)
 
     parts: list[pl.LazyFrame] = []
 
-    # Unit profiles: unit__node__profile filtered by method, then map
+    # Unit profiles: unit__node__profile (by method), then map
     # node to the (unit, node) arc (input or output side).
     unp = _try_param(source, "unit__node__profile", "profile_method")
     if unp is not None:
         unp_lz = (unp.lazy()
-                    .filter(pl.col("value") == method)
+                    .filter(keep)
                     .select("unit", "node",
-                             alias_to_axis("profile", "f")))
+                             alias_to_axis("profile", "f"),
+                             pl.col("value").cast(pl.Utf8).alias("method")))
         # Input side (source=node): the unit's arcs out of the node in the collapsed arc table — (unit, node, unit)
         # for an indirect unit, the one direct arc (unit, node, output_node) for a direct unit, on which an input
         # profile acts on the output flow (reference/units.md, a unit with one input and one output; the CSV emit
@@ -1208,10 +1219,10 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
                      .join(uin.lazy(), on=["unit", "node"], how="inner")
                      .select(alias_to_axis("unit", "p"),
                              alias_to_axis("node", "source"),
-                             "f"))
+                             "f", "method", pl.col("node").cast(pl.Utf8).alias("n")))
             parts.append(
                 in_pf.join(collapsed.lazy(), on=["p", "source"], how="inner")
-                     .select("p", "source", "sink", "f"))
+                     .select("p", "source", "sink", "f", "method", "n"))
         # Output side (sink=node).  The ``source`` slot is the unit's REAL
         # input-node, NOT the unit name: a DIRECT (constant_efficiency)
         # unit with an input node carries its output flow on the arc
@@ -1233,18 +1244,19 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
                       .join(uout.lazy(), on=["unit", "node"], how="inner")
                       .select(alias_to_axis("unit", "p"),
                                alias_to_axis("node", "sink"),
-                               "f"))
+                               "f", "method", pl.col("node").cast(pl.Utf8).alias("n")))
             parts.append(
                 out_pf.join(collapsed.lazy(), on=["p", "sink"], how="inner")
-                      .select("p", "source", "sink", "f"))
+                      .select("p", "source", "sink", "f", "method", "n"))
 
     # Connection profiles: connection__profile (connection, profile) on every arc of the connection, or only on the
     # arcs into the node of its connection__profile_sink row (a round_trip storage's charge or discharge profile).
     cp = _try_param(source, "connection__profile", "profile_method")
     if cp is not None:
         arcs = (cp.lazy()
-                  .filter(pl.col("value") == method)
-                  .select(alias_to_axis("connection", "p"), alias_to_axis("profile", "f"))
+                  .filter(keep)
+                  .select(alias_to_axis("connection", "p"), alias_to_axis("profile", "f"),
+                          pl.col("value").cast(pl.Utf8).alias("method"), pl.lit(None, dtype=pl.Utf8).alias("n"))
                   .join(process_source_sink_collapsed(source).lazy(), on="p", how="inner"))
         sinks = _try_entities(source, "connection__profile_sink")
         if sinks is not None and sinks.height > 0:
@@ -1253,13 +1265,27 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
             arcs = (arcs.join(sinks, on=["p", "f"], how="left")
                         .filter(pl.col("__n").is_null() | (pl.col("__n") == pl.col("sink").cast(pl.Utf8)))
                         .drop("__n"))
-        parts.append(arcs.select("p", "source", "sink", "f"))
+        parts.append(arcs.select("p", "source", "sink", "f", "method", "n"))
 
     if not parts:
         return _empty(out_schema)
     return (pl.concat(parts)
               .unique()
-              .sort("p", "source", "sink", "f")
+              .sort("p", "source", "sink", "f", "method", "n", nulls_last=True)
+              .collect())
+
+
+def profile_nodes(source: "InputSource") -> pl.DataFrame:
+    """The storage state profile links (``node__profile``, the storage view's): ``[n, f, method]``, ``method`` the
+    link's ``profile_method``."""
+    df = _try_param(source, "node__profile", "profile_method")
+    if df is None:
+        return _empty({"n": pl.Utf8, "f": pl.Utf8, "method": pl.Utf8})
+    return (df.lazy()
+              .select(alias_to_axis("node", "n"), alias_to_axis("profile", "f"),
+                      pl.col("value").cast(pl.Utf8).alias("method"))
+              .unique()
+              .sort("n", "f")
               .collect())
 
 

@@ -55,15 +55,18 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_115_split_34_dual_1_time_only_79_period_only_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 115
-    # 34 dual-axis: 33 with the full 2-D shape (23 of the other classes, incl. node.energy_margin_adder, which has no
-    # time-only map, and the user-constraint fee_above / fee_below, which also take a fee ladder, + the 3 + 7 storage
-    # ones) + commodity.price (two 1-D).
+def test_count_is_123_split_42_dual_1_time_only_79_period_only_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 123
+    # 42 dual-axis: 41 with the full 2-D shape (31 of the other classes, incl. node.energy_margin_adder, which has no
+    # time-only map, the user-constraint fee_above / fee_below and the profile fees of unit__node__profile,
+    # connection__profile, storage__profile and the storage view's node__profile, which also take a fee ladder, + the
+    # 3 + 7 storage ones) + commodity.price (two 1-D).
     dual_2d = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                if Shape.MAP_PERIOD_TIME in v}
-    assert len(dual_2d) == 33
+    assert len(dual_2d) == 41
     assert {("constraint", "fee_above"), ("constraint", "fee_below")} <= dual_2d
+    assert {(c, f"fee_{s}") for c in ("unit__node__profile", "connection__profile", "storage__profile",
+                                     "node__profile") for s in ("above", "below")} <= dual_2d
     assert {k for k in dual_2d if k[0] == "storage"} == _STORAGE_DUAL_2D
     assert PARAM_ALLOWED_SHAPES[("node", "energy_margin_adder")] == {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_PERIOD_TIME}

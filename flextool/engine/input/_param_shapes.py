@@ -330,6 +330,14 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
         Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     },
+    # Compliance fees of the profile links (priced limits), the same shapes; read by params/_profile_fees.
+    # node__profile is the storage view's (a storage__profile with profile_target state); storage__profile itself is
+    # listed for the input checks.
+    **{(cls, f"fee_{side}"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    } for cls in ("unit__node__profile", "connection__profile", "node__profile", "storage__profile")
+      for side in ("above", "below")},
     ("unit", "startup_cost"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # Connection startup cost (connections with a startup_method): same shapes as the unit's.
     ("connection", "startup_cost"): {Shape.SCALAR, Shape.MAP_PERIOD},
