@@ -656,10 +656,23 @@ the same step, the rows hold exactly when every moved unit returns within its ti
   ends at it wherever its state chain ends or jumps: at the end of each cycle of its `storage_binding_method`
   (*bind_within_timeblock*: each timeblock; *bind_within_period*: each period; *bind_within_solve* and
   *bind_forward_only*: the end of the solve), at a gap in the timeline and at the end of each period. A shift
-  cannot cross these points. With *bind_forward_only* or *bind_within_solve* in a solve of several periods the state
-  runs from the end of one period (at its baseline) into the next, so the baseline energy must be the same in both
-  (the same `storage_state_reference_value` and existing capacity, and no investment or retirement of the storage in
-  the solve); otherwise use *bind_within_period*, which returns each period to its own baseline. A rolling solve ends at b only in the roll that reaches the end, and the next roll
+  cannot cross these points.
+- **The seam between periods.** With *bind_forward_only* or *bind_within_solve* in a model of several periods the
+  state runs from the end of one period (at its baseline) into the next, whose baseline may differ (a per-period
+  `storage_state_reference_value`, another existing capacity, storage invested or retired in between, also where
+  the solve decides that investment). At the first step of the next period the state moves with the baseline: it
+  starts from the end of the previous period plus (b of the next period − b of the previous one), the same change as
+  the baselines (a group: each of its storages by the change of its own baseline). Nothing is bought or sold for it,
+  since the baseline is the level at which nothing is shifted: a storage 40 MWh at its baseline in 2030 and with a
+  baseline of 60 MWh in 2035 starts 2035 at 60 MWh. The periods of a model are years apart, so this small change of
+  energy at the seam stands for how the consumers change in between; the holding times and the storage's capacity
+  still bound every shift. The same holds where the seam falls between two rolls or two solves of a chain (the
+  solve whose state is continued hands on its baseline; one without the holding time hands on none, and the carried
+  distance from the baseline then counts as just moved, warning W-0668) and where *bind_within_solve* wraps from the
+  last period to the first. A `storage_balance_window` that starts at the seam starts from the moved level. The
+  state results show the step; the start level and the self-discharge result count from the moved level. With
+  *bind_within_period* every period returns to its own baseline, so there is no seam.
+- **Rolling solves.** A rolling solve ends at b only in the roll that reaches the end, and the next roll
   continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours.
   As with the windows, each roll must see the shifts of its realised steps paid back: its horizon must reach the
   longest holding time of the storage (its own or a group's) beyond its last realised step, or a point where the
@@ -694,8 +707,7 @@ the same step, the rows hold exactly when every moved unit returns within its ti
   a time series), a holding time shorter than the storage's time step, `storage_start_end_method` *fix_start*,
   *fix_end* or *fix_start_end* (the holding time sets the start and the end), *bind_intraperiod_blocks* and the
   *_blended_weights* methods (representative blocks are weighted, not consecutive time), a storage node balanced per
-  coarse step (`new_stepduration` of a group), a storage that is the start-up input of a unit and a baseline energy
-  that changes where the state runs from one period into the next (above).
+  coarse step (`new_stepduration` of a group) and a storage that is the start-up input of a unit.
 - Size: two rows per step with about N_steps + 1 terms each (8760 hourly steps, N = 24: 17 520 rows and about
   440 000 nonzeros per storage).
 - `storage_balance_window` (above) is the simpler, conservative alternative: the storage returns to its level at

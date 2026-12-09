@@ -1652,7 +1652,7 @@ def write_v_self_discharge(
     rp_start = None
     if fd.nodeState_rp is not None and fd.nodeState_rp.height > 0:
         rp_start = _solution_frame(names, values, "v_state_rp_start", ("n", "d", "t"))
-    start = sd.fix_start_energy(fd, lambda var, dims: _solution_frame(names, values, var, dims))
+    start = sd.fix_start_energy(fd, chosen := lambda var, dims: _solution_frame(names, values, var, dims))
     carry = None
     roll = at(sd.roll_first(fd))
     open_start = sd.open_start_nodes(fd)
@@ -1661,7 +1661,7 @@ def write_v_self_discharge(
                  .join(fd.p_roll_continue_state.frame.select(pl.col("n").cast(pl.Utf8), "value"), on="n",
                        how="inner"))
     energy = sd.self_discharge_energy(fd, state=state, rp_start=rp_start, start=start, carry=carry,
-                                      open_first=at(sd.open_first(fd)))
+                                      open_first=at(sd.open_first(fd)), chosen=chosen)
 
     # Rows and their order: those of the v_state output of this solve.
     state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,

@@ -374,13 +374,14 @@ def test_h10_forecasts_hold_their_own_windows(tmp_path_factory) -> None:
     assert all(r.handoff.holding_history is not None for r in rolls[:-1])
 
 
-# ── H11: two periods ─────────────────────────────────────────────────────────────────────────────────────────────
+# ── H11: two periods, the seam ───────────────────────────────────────────────────────────────────────────────────
 #
-# The solve holds p2020 and p2025 (both the 12 steps of H7, years_represented 5 each); S as in H7 with N_a = 1,
-# N_d = 4, bind_forward_only.  The state runs from the end of p2020 into p2025: p2020 ends at its baseline and
-# p2025 starts from it.  With the same baseline in both periods each period shifts as H7 (rows at the end of each
-# period); with storage_state_reference_value {p2020: 0.5, p2025: 0.6} the baseline energy would jump from 50 to 60
-# between them: a configuration error (bind_within_period returns each period to its own baseline instead).
+# The solve holds p2020 and p2025 (both the 12 steps of H7, years_represented 5 each); S as in H7 (E 100, F 30, the
+# cost 11 each way) with N_a = 1, N_d = 4, bind_forward_only.  The state runs from the end of p2020 into p2025.  Each
+# period gains H7's 540 (the delay t0006 → t0009).  With storage_state_reference_value {p2020: 0.4, p2025: 0.6} the
+# baseline is 40 MWh in p2020 and 60 in p2025: p2020 ends at 40 and p2025 starts from 40 + (60 − 40) = 60 (the seam
+# moves the level with the baseline, at no cost: nothing is bought for it).  States: p2020 40 / 10 at t0006-t0008,
+# p2025 60 / 30 at t0006-t0008; the objective equals the case with 0.5 in both periods (50 / 20).
 
 TWO_PERIODS = [["solve", "y2020_2day_dispatch", "period_timeset",
                 b64({"index_type": "str", "index_name": "period", "data": [["p2020", "2day"], ["p2025", "2day"]]},
@@ -389,29 +390,128 @@ TWO_PERIODS = [["solve", "y2020_2day_dispatch", "period_timeset",
                 b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
                ["solve", "y2020_2day_dispatch", "years_represented",
                 b64({"index_type": "str", "index_name": "period", "data": [["p2020", 5.0], ["p2025", 5.0]]}, "map")]]
+PER_PERIOD = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.4], ["p2025", 0.6]]}, "map")
+SHIFT = [0.0] * 5 + [-30.0] * 3 + [0.0] * 4          # the delay of H7 around the baseline
 
 
-def _h11(tmp_path_factory, name: str, ref, binding: str = "bind_forward_only"):
+def _two(step, energy: float = 100.0, nodes=("S|state",)) -> dict:
+    """{period: the summed state of ``nodes`` (MWh) per step}."""
+    state = utf8(step.solution.value("v_state")).filter(pl.col("n").is_in(list(nodes)))
+    return {p: [v * energy for v in state.filter(pl.col("d") == p).group_by("t").agg(pl.col("value").sum())
+                .sort("t")["value"].to_list()] for p in ("p2020", "p2025")}
+
+
+def _h11(tmp_path_factory, name: str, ref, extra: list = (), **storage):
     return _solve(tmp_path_factory, f"twb_h11_{name}", _model(12, {"gen": (200, H7_PRICE)}),
-                  _storage(unit_size_energy=100.0, unit_size_flow=30.0, storage_state_reference_value=ref,
-                           storage_max_advance_time=1.0, storage_max_delay_time=4.0, storage_binding_method=binding,
-                           **COST), extra_values=TWO_PERIODS)
+                  _storage(**{"unit_size_energy": 100.0, "unit_size_flow": 30.0, "storage_state_reference_value": ref,
+                              "storage_max_advance_time": 1.0, "storage_max_delay_time": 4.0, **COST, **storage}),
+                  extra_values=TWO_PERIODS + list(extra))
 
 
-def test_h11_the_state_runs_into_the_next_period_at_the_baseline(tmp_path_factory) -> None:
-    step = list(_h11(tmp_path_factory, "same", 0.5).values())[-1]
-    rows = cstr_over(build(step.flex_data), "storage_holding_baseline")
-    assert sorted(rows.select("d", "t").rows()) == [("p2020", "t0012"), ("p2025", "t0012")]
-    state = utf8(step.solution.value("v_state")).filter(pl.col("n") == "S|state")
-    for period in ("p2020", "p2025"):
-        s = state.filter(pl.col("d") == period).sort("t")["value"].to_list()
-        assert [v * 100.0 for v in s] == pytest.approx([50.0] * 5 + [20.0] * 3 + [50.0] * 4, abs=1e-6)
-    per_period = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.5], ["p2025", 0.6]]}, "map")
-    with pytest.raises(FlexToolConfigError, match="the baseline .* must be the same in both"):
-        _h11(tmp_path_factory, "jump", per_period)
-    cyclic = list(_h11(tmp_path_factory, "cyclic", per_period, "bind_within_period").values())[-1]
-    s = utf8(cyclic.solution.value("v_state")).filter((pl.col("n") == "S|state") & (pl.col("d") == "p2025"))
-    assert float(s.sort("t")["value"][-1]) * 100.0 == pytest.approx(60.0, abs=1e-6)
+def test_h11_the_level_moves_with_the_baseline_at_the_seam(tmp_path_factory) -> None:
+    same = list(_h11(tmp_path_factory, "same", 0.5).values())[-1]
+    seam = list(_h11(tmp_path_factory, "seam", PER_PERIOD).values())[-1]
+    assert _obj(seam) == pytest.approx(_obj(same), rel=1e-12)
+    states = _two(seam)
+    assert states["p2020"] == pytest.approx([40.0 + x for x in SHIFT], abs=1e-6)
+    assert states["p2025"] == pytest.approx([60.0 + x for x in SHIFT], abs=1e-6)
+    assert sorted(cstr_over(build(seam.flex_data), "storage_holding_baseline").select("d", "t").rows()) == [
+        ("p2020", "t0012"), ("p2025", "t0012")]
+    # What the outputs add to the state p2025 starts from (the self-discharge writer): 60 − 40.
+    from flextool.engine.model.core._storage_holding import seam_energy
+    moved = seam_energy(seam.flex_data, lambda var, dims: None)
+    assert moved.select("n", "d", "t").rows() == [("S|state", "p2025", "t0001")]
+    assert moved["value"].to_list() == pytest.approx([20.0])
+
+
+# H12: capacity the solve invests in.  H11's storage with 0.5 in both periods, investment allowed in p2025
+# (invest_periods p2025, invest_method invest_no_limit, invest_cost_energy 0.01: next to nothing, lifetime 20; its flow tied by
+# unit size: 30 MW per 100 MWh).  Each MW of flow at the peak t0006 of p2025 gains 18 per MWh (the delay to t0009),
+# up to the 100 MW of load there (more discharge has no load to replace): x = 7/3 more units, 333.3 MWh and 100 MW.
+# The baseline is 50 MWh in p2020 and 0.5 · 333.3 = 166.7 in p2025, a variable term (invested × unit size × 0.5):
+# p2025 starts from 50 + 116.7.  States: p2020 50 / 20 at t0006-t0008; p2025 166.7 / 66.7.
+
+def test_h12_the_seam_with_invested_capacity(tmp_path_factory) -> None:
+    invest = [["solve", "y2020_2day_dispatch", "invest_periods",
+               b64({"value_type": "str", "index_name": "period", "data": ["p2025"]}, "array")]]
+    step = list(_h11(tmp_path_factory, "invest", 0.5, invest, invest_method="invest_no_limit",
+                     invest_cost_energy=0.01, lifetime_technical=20.0,
+                     tie_energy_power_ratio_method="tie_by_unit_size").values())[-1]
+    states = _two(step)
+    assert states["p2020"] == pytest.approx([50.0 + x for x in SHIFT], abs=1e-6)
+    b = 0.5 * 100.0 * (1.0 + 7.0 / 3.0)
+    assert states["p2025"] == pytest.approx([b + x * 100.0 / 30.0 for x in SHIFT], abs=1e-6)
+
+
+# H13: a group.  H9's storages S1, S2 (E 50, F 15 each, the cost of H7) with storage_state_reference_value
+# {p2020: 0.4, p2025: 0.6} each, group g with N_a 1 / N_d 4, two periods: the summed baseline is 40 in p2020 and
+# 60 in p2025; each storage moves with its own baseline at the seam (+10 each).  Summed states as H11; the objective
+# equals the group with 0.5 in both periods.
+
+def _h13(tmp_path_factory, name: str, ref):
+    parts = [_model(12, {"gen": (200, H7_PRICE)})]
+    for storage in ("S1", "S2"):
+        parts.append(_storage(storage, unit_size_energy=50.0, unit_size_flow=15.0, storage_state_reference_value=ref,
+                              **COST))
+    group = ([["group", "g", None], ["group__storage", ["g", "S1"], None], ["group__storage", ["g", "S2"], None]],
+             [["group", "g", "storage_max_advance_time", b64(1.0, "float")],
+              ["group", "g", "storage_max_delay_time", b64(4.0, "float")]])
+    return list(_solve(tmp_path_factory, f"twb_h13_{name}", *parts, group, extra_values=TWO_PERIODS).values())[-1]
+
+
+def test_h13_a_group_moves_with_its_summed_baseline(tmp_path_factory) -> None:
+    seam, same = _h13(tmp_path_factory, "seam", PER_PERIOD), _h13(tmp_path_factory, "same", 0.5)
+    assert _obj(seam) == pytest.approx(_obj(same), rel=1e-12)
+    states = _two(seam, 50.0, ("S1|state", "S2|state"))
+    assert states["p2020"] == pytest.approx([40.0 + x for x in SHIFT], abs=1e-6)
+    assert states["p2025"] == pytest.approx([60.0 + x for x in SHIFT], abs=1e-6)
+
+
+# H14: rolling.  H11's seam case rolled over the two periods: (a) jump 6 h, horizon 12 h: the roll t0007 (p2020) -
+# t0006 (p2025) holds the seam inside it; (b) jump 12 h, horizon 16 h: a roll ends its realised part at the end of
+# p2020 and the next starts at p2025's first step from the carried state, moved by the carried baseline (40 → 60).
+# Both realise the single solve's states.
+
+def test_h14_the_seam_in_rolling_solves(tmp_path_factory) -> None:
+    from flextool.engine.model import _windows
+
+    single = _two(list(_h11(tmp_path_factory, "seam", PER_PERIOD).values())[-1])
+    for jump, horizon in ((6.0, 12.0), (12.0, 16.0)):
+        roll = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+                ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(jump, "float")],
+                ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(horizon, "float")]]
+        realized: dict = {"p2020": {}, "p2025": {}}
+        for r in _h11(tmp_path_factory, f"roll_{jump:g}", PER_PERIOD, roll).values():
+            done = {tuple(x) for x in utf8(_windows.realized_steps(r.flex_data)).select("d", "t").rows()}
+            state = utf8(r.solution.value("v_state")).filter(pl.col("n") == "S|state")
+            for p, t, v in state.select("d", "t", "value").rows():
+                if (p, t) in done:
+                    realized[p][t] = v * 100.0
+        got = {p: [by[t] for t in sorted(by)] for p, by in realized.items()}
+        assert got["p2020"] == pytest.approx(single["p2020"], abs=1e-6), (jump, horizon)
+        assert got["p2025"] == pytest.approx(single["p2025"], abs=1e-6), (jump, horizon)
+
+
+# H15: the seam and the other readers of the state before a period's first step.
+# (a) H11's seam case with storage_balance_window 12 (one window per period): p2025's window starts from the moved
+#     level 60 and ends there; the shifts of H11 stay inside the windows: H11's states and objective.
+# (b) H11's seam case with bind_within_solve: p2020's first step wraps to p2025's last (60) and moves by 40 − 60:
+#     the start level the outputs and the handoff report (_self_discharge.start_levels) is 40.
+
+def test_h15_window_and_start_level_see_the_seam(tmp_path_factory) -> None:
+    from flextool.engine.model import _self_discharge
+    from flextool.engine.model.core._storage_windows_handoff import chosen
+
+    plain = list(_h11(tmp_path_factory, "seam", PER_PERIOD).values())[-1]
+    window = list(_h11(tmp_path_factory, "seam_window", PER_PERIOD, storage_balance_window=12.0).values())[-1]
+    assert _obj(window) == pytest.approx(_obj(plain), rel=1e-12)
+    assert _two(window) == {p: pytest.approx(v, abs=1e-6) for p, v in _two(plain).items()}
+    cyclic = list(_h11(tmp_path_factory, "seam_cyclic", PER_PERIOD,
+                       storage_binding_method="bind_within_solve").values())[-1]
+    assert _two(cyclic) == {p: pytest.approx(v, abs=1e-6) for p, v in _two(plain).items()}
+    state = utf8(cyclic.solution.value("v_state"))
+    start = _self_discharge.start_levels(cyclic.flex_data, state, chosen(cyclic.solution))
+    assert start.filter(pl.col("node") == "S|state")["value"].to_list() == pytest.approx([40.0])
 
 
 def test_time_varying_baseline_is_an_error(tmp_path_factory) -> None:

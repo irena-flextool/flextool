@@ -58,7 +58,7 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
     K.HANDOFF_CUMULATIVE_FLOWGROUP: ("group", "period", "flow", "hours", "weight"),
     K.HANDOFF_WINDOW_START_STATE: ("kind", "entity", "period", "start", "value"),
     K.HANDOFF_WINDOW_REALIZED:    ("kind", "entity", "period", "start", "value", "hours", "limit"),
-    K.HANDOFF_HOLDING_HISTORY: ("node", "period", "start", "duration", "q_in", "q_out"),
+    K.HANDOFF_HOLDING_HISTORY: ("node", "period", "start", "duration", "q_in", "q_out", "baseline"),
     K.HANDOFF_FIX_STORAGE_QUANTITY: ("node", "period", "step", "p_fix_storage_quantity"),
     K.HANDOFF_FIX_STORAGE_PRICE:    ("node", "period", "step", "p_fix_storage_price"),
     K.HANDOFF_FIX_STORAGE_USAGE:    ("node", "period", "step", "p_fix_storage_usage"),

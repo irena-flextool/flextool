@@ -14,7 +14,7 @@ WINDOW_START_COLUMNS: tuple[str, ...] = ("kind", "entity", "period", "start", "v
 #: The columns of the carried realised window parts (``SolveHandoff.window_realized``).
 WINDOW_REALIZED_COLUMNS: tuple[str, ...] = ("kind", "entity", "period", "start", "value", "hours", "limit")
 #: The columns of the carried holding-time history (``SolveHandoff.holding_history``).
-HOLDING_HISTORY_COLUMNS: tuple[str, ...] = ("node", "period", "start", "duration", "q_in", "q_out")
+HOLDING_HISTORY_COLUMNS: tuple[str, ...] = ("node", "period", "start", "duration", "q_in", "q_out", "baseline")
 
 
 def _load_step_clock(sd: Path, *, provider: "object | None" = None) -> pl.DataFrame | None:
