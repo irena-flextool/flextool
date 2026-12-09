@@ -248,6 +248,13 @@ Behaviour changes).
   W-0598), as in the rolls of a rolling solve that do not realize whole periods; when no solve writes them, the run
   stops with an error. Single and rolling solves, and chains whose solves each realize whole periods, do not
   change.
+- **The start energy of a `fix_start` storage counts retired and extended capacity in the results.** Where a
+  storage's capacity at a fixed start includes model-built capacity retired by then, or extended capacity, the model
+  already fixed the start at `storage_state_start` × that capacity, but the results took the start energy without
+  them. So the self-discharge loss reported at that step, and the start level handed on to the next solve (a nested
+  lower-level solve starting from the upper solve's level, a rolling solve's cyclic or scope start), were off by
+  `storage_state_start` × the retired or extended capacity. Both now use the capacity the model uses; models without
+  retired built or extended storage capacity do not change.
 
 ### New features
 
@@ -655,13 +662,6 @@ Behaviour changes).
   same way but keep their columns; vertical bar plots and the PNG files are unchanged.
 - **The execution window's settings take two rows:** their names on the first, the controls under them. The single
   row needed about 1650 pixels and was cut off on 1366-pixel screens.
-- **The start energy of a `fix_start` storage counts retired and extended capacity in the results.** Where a
-  storage's capacity at a fixed start includes model-built capacity retired by then, or extended capacity, the model
-  already fixed the start at `storage_state_start` × that capacity, but the results took the start energy without
-  them. So the self-discharge loss reported at that step, and the start level handed on to the next solve (a nested
-  lower-level solve starting from the upper solve's level, a rolling solve's cyclic or scope start), were off by
-  `storage_state_start` × the retired or extended capacity. Both now use the capacity the model uses; models without
-  retired built or extended storage capacity do not change.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 
