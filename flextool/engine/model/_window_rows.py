@@ -109,15 +109,17 @@ class WindowRows:
     members: pl.DataFrame
 
 
-def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str,
-                solve: "str | None") -> "WindowRows | None":
+def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str, solve: "str | None",
+                nodes: "pl.DataFrame | None" = None) -> "WindowRows | None":
     """The windows of ``lengths`` that end in the solve (:class:`WindowRows`); None without one.  Warns (W-0664) for
-    the entities with realised steps in a window that does not end in the solve."""
+    the entities with realised steps in a window that does not end in the solve.  ``nodes``: ``(key, n)``, the nodes
+    of each entity's flows, whose coarse steps (a group's ``new_stepduration``) a window must not cut."""
     check_rolling_horizon(d, lengths, key, what=what, entity=entity)
     fw = _windows.fixed_windows(d, lengths, [key], what=what, entity=entity)
     _warn_unseen(d, lengths, key, fw, what=what, entity=entity, solve=solve)
     if fw is None:
         return None
+    _check_coarse(d, fw.steps, key, nodes, what=what, entity=entity)
     members = (fw.members().join(fw.clk.select("d", "t", "duration"), on=["d", "t"], how="inner")
                .select(key, "d_end", "t_end", "d", "t", weight=pl.col("duration") * pl.col("share")))
     own = (members.sort(key, "d_end", "t_end", "d", "t")
@@ -127,6 +129,26 @@ def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str,
             .select(key, "d_end", "t_end", "period", "w_start", "d_first", "t_first", "reached", "hours")
             .sort(key, "d_end", "t_end"))
     return WindowRows(rows=rows, members=members)
+
+
+def _check_coarse(d, steps: pl.DataFrame, key: str, nodes: "pl.DataFrame | None", *, what: str,
+                  entity: str) -> None:
+    """A window boundary inside a coarse step of a node of the entity's flows (``node_coarse_step``: the
+    ``new_stepduration`` of a node group): error naming the entity, the node and the step."""
+    coarse = getattr(d, "node_coarse_step", None)
+    if not _has_rows(coarse) or not _has_rows(nodes):
+        return
+    coarse = _utf8(coarse.select("n", "d", "b_first", "t"), ("n", "d", "b_first", "t"))
+    split = (steps.join(_utf8(nodes.select(key, "n"), (key, "n")).unique(), on=key, how="inner")
+             .join(coarse, on=["n", "d", "t"], how="inner")
+             .group_by(key, "n", "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
+             .filter(pl.col("_k") > 1))
+    if split.height > 0:
+        row = split.sort(key, "n", "d", "b_first").row(0, named=True)
+        raise FlexToolConfigError(
+            f"{entity} '{row[key]}': {what} puts a window boundary inside the coarse step starting at "
+            f"'{row['b_first']}' of period '{row['d']}' of node '{row['n']}' (the new_stepduration of its group); a "
+            f"window must start and end on the time steps of the flows it sums.")
 
 
 def _warn_unseen(d, lengths: pl.DataFrame, key: str, fw: "_windows.FixedWindows | None", *, what: str,
@@ -237,7 +259,8 @@ def add_window_flow(b, flow) -> None:
     lengths = flow_lengths(d)
     if flow is None or lengths is None:
         return
-    windows = window_rows(d, lengths, "g", what=FLOW_WHAT, entity="flowGroup", solve=b.solve_name)
+    windows = window_rows(d, lengths, "g", what=FLOW_WHAT, entity="flowGroup", solve=b.solve_name,
+                          nodes=d.group_process_node.select("g", "n"))
     if windows is None:
         return
     dtypes = {"g": d.group_process_node.schema["g"], "d": b.v_flow.frame.schema["d"],
@@ -251,7 +274,8 @@ def add_window_flow(b, flow) -> None:
     #   at (g, d, t); no row where the limit of w is inf (max) / −inf (min) or not given
     #   F = net flow into the group (_cumulative_invest._group_flow, as {max,min}Cumulative_flow), MW
     #   Δ = step duration [h] (plain hours: no timestep weight, no annualisation); H[w] = Σ_{(d′,t′) ∈ w} Δ[d′,t′]
-    #   limit[g,w] = the limit at the first step of w on its path (a time series gives each window its own value)
+    #   limit[g,w] = the limit at the first step of w on its path (a time series gives each window its own value;
+    #   with new_stepduration the first solve step, the mean of its time steps)
     #   R_c / H_c / the limit = the realised net flow (MWh), hours and first-step value of w in earlier solves
     #   (window_realized; 0 / 0 / none when w starts in the solve)
     # The average net flow into the group over each window of flow_window hours stays within the limit (e.g. a weekly
@@ -326,7 +350,11 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
     lengths = constraint_lengths(d)
     if lengths is None:
         return
-    windows = window_rows(d, lengths, "cn", what=CONSTRAINT_WHAT, entity="constraint", solve=b.solve_name)
+    idx = getattr(d, "flow_constraint_idx", None)
+    nodes = (pl.concat([idx.select("cn", pl.col(end).cast(pl.Utf8).alias("n")) for end in ("source", "sink")])
+             if _has_rows(idx) else None)
+    windows = window_rows(d, lengths, "cn", what=CONSTRAINT_WHAT, entity="constraint", solve=b.solve_name,
+                          nodes=nodes)
     if windows is None:
         return
     senses = [(field, sense, name, getattr(d, field, None)) for field, sense, name in TOTAL_FAMILIES]

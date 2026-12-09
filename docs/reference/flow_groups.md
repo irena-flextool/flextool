@@ -31,8 +31,11 @@ steps, ended by a gap in the timeline, along each forecast's path in a stochasti
 
 **The value at the window's first step applies to the whole window.** A time series gives each window its own value:
 a daily cap on weekdays only is a `max_window_flow` time series with `inf` at the first hour of each Saturday and
-Sunday (the other hours of a window do not matter). A window limit without `flow_window`, or `flow_window` without
-a limit, stops the run with an error naming the group.
+Sunday (the other hours of a window do not matter). With a solve's `new_stepduration` the first step of a window
+is a solve step, whose value is the mean of its time steps: give the value for the whole first solve step of each
+window (or the whole window). A window boundary inside a solve step, or inside a coarse step of a member node (the
+`new_stepduration` of its group), stops the run with an error. A window limit without `flow_window`, or
+`flow_window` without a limit, stops the run with an error naming the group.
 
 **With the other limits.** The window limits come on top of `max_cumulative_flow` / `min_cumulative_flow` (the
 period or model limits) and the instant limits: a group may have all of them. Example: a hydro plant may release on

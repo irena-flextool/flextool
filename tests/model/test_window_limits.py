@@ -338,3 +338,37 @@ def test_c6_windows_follow_the_forecast_paths(tmp_path_factory) -> None:
         assert ("period1", "t0048") in set(zip(rows1["d"].cast(pl.Utf8).to_list(), rows1["t"].cast(pl.Utf8).to_list()))
     finally:
         runs.clear()
+
+
+# ── C7: a rolling window whose later rolls hold only inf ─────────────────────────────────────────────────────────
+#
+# C5's model and limit, as a time series: 160 / 24 MW at the first hour of each day (t0001, t0025) and inf at every
+# other hour, rolling 12/24.  The first step decides: each day is limited to 160 MWh, also in roll 2 (t0013-t0036),
+# whose own steps hold only inf for day 1, and roll 4.  The realised flows are the single solve's (16 full hours a
+# day); without the carried value roll 2 would leave day 1 unlimited (240 MWh).
+
+def test_c7_rolling_window_value_from_the_first_step(tmp_path) -> None:
+    series = [float("inf")] * 48
+    series[0] = series[24] = 160.0 / 24.0
+
+    def spec(rolling):
+        return _spec(hours=48, demand=10.0, units={"cheap": (10.0, 10.0), "peak": (10.0, PEAK_FALLING)},
+                     group=("cheap", {"max_window_flow": series, "flow_window": 24.0}), rolling=rolling)
+
+    single = _flows(_run(spec(None), tmp_path / "single")[-1], "cheap")
+    assert single == pytest.approx(([10.0] * 16 + [0.0] * 8) * 2, abs=1e-6)
+    rolls = _run(spec((12.0, 24.0)), tmp_path / "rolling")
+    assert [v for roll in rolls for v in _flows(roll, "cheap")[:12]] == pytest.approx(single, abs=1e-6)
+    assert _rows(rolls[1], "maxWindow_flow") == ["t0024"]
+
+
+@pytest.mark.parametrize("rolling", [None, (12.0, 24.0)], ids=["single", "rolling"])
+def test_window_total_constant_and_equal_time_series_give_one_lp(tmp_path, rolling) -> None:
+    """A window_total constant 160 and a time series of 160 at every step: the same LP in every solve."""
+    params = {"sense": "less_than", "constraint_period_method": "window_total", "constraint_window": 24.0}
+    built = []
+    for name, constant in (("constant", 160.0), ("series", [160.0] * 48)):
+        spec = _spec(hours=48, demand=10.0, units={"cheap": (10.0, 10.0), "peak": (10.0, PEAK_FALLING)},
+                     constraint=({**params, "constant": constant}, {"cheap": (1.0, None)}), rolling=rolling)
+        built.append(scm.run_spec(spec, tmp_path / name)[0])
+    assert scm.lp_differences(*built) == {}

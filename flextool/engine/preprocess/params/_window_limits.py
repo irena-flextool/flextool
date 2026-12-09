@@ -3,8 +3,9 @@ window (``model/_window_rows.py``).
 
 * ``flowGroup.flow_window`` [h] (constant or period) with ``max_window_flow`` / ``min_window_flow`` [MW] (constant,
   period, time or period + time): a limit without its window, or a window without a limit, is a configuration error
-  naming the group.  ``inf`` (max) / ``-inf`` (min) is no limit: the reader leaves those rows out, so a window whose
-  first step has no value gets no row.
+  naming the group.  ``inf`` (max) / ``-inf`` (min) is no limit for a window whose first step has it; the rows are
+  kept (the consumer and the carry read the value at each window's first step, also where every other value of the
+  solve is ``inf``).
 * ``constraint.constraint_period_method`` *window_total* with ``constraint.constraint_window`` [h]: the constant of
   such a constraint may also be a time series (the value at each window's first step); ``inf`` (less_than) /
   ``-inf`` (greater_than) is no row for that window, another infinity an error.  The other constraints read their
@@ -119,7 +120,7 @@ def apply_window_limits(source: "InputSource", flex_data, dt: "pl.DataFrame | No
     for name, side in WINDOW_FLOW_LIMITS.items():
         setattr(flex_data, f"pdt_{name}", require_period_coverage_time(
             resolve_param_shape(source, "flowGroup", name, period_filter=dt), "g", dt, entity_class="flowGroup",
-            parameter_name=name, need_periods=need, limit_side=side, drop_no_limit=True))
+            parameter_name=name, need_periods=need, limit_side=side))
     if window_cns:
         flex_data.constraint_window_total = pl.DataFrame({"cn": window_cns}, schema={"cn": pl.Utf8})
         flex_data.pc_constraint_window = window_length(source, "constraint", CONSTRAINT_WINDOW, "cn", dt)
