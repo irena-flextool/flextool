@@ -101,11 +101,23 @@ RESERVATION = Map(["t01", "t02"], [40.0, 45.0], index_name="time")
 _STOCHASTIC_COST = Map(["fc1", "real"], [
     Map(["t01"], [Map(["t01", "t02"], [v, v + 1.0], index_name="time")], index_name="analysis_time")
     for v in (2.0, 4.0)], index_name="branch")
+# A parameter that takes both a stochastic map (3 levels, the _s sheet) and a period + time map (2 levels, the _pt
+# sheet), both kinds on one class: unit.efficiency (one dimension), reserve__upDown__group.reservation (three) and
+# the merged unit__inputNode other_operational_cost (two, and the filter row).
 MULTIDIM_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
     ("reserve__upDown__group", RESERVATION_BYNAME, "reservation", RESERVATION),
+    ("reserve__upDown__group", ("primary", "down", "grid"), "reservation", Map(["fc1", "real"], [
+        Map(["t01"], [Map(["t01", "t02"], [v, v + 5.0], index_name="time")], index_name="analysis_time")
+        for v in (30.0, 35.0)], index_name="branch")),
+    ("reserve__upDown__group", ("secondary", "up", "grid"), "reservation", _period_time(50.0)),
     ("unit__outputNode", ("u_out", "n_out"), "other_operational_cost",
      Map(["t01", "t02"], [1.5, 2.5], index_name="time")),
     ("unit__inputNode", ("u_in", "n_in"), "other_operational_cost", _STOCHASTIC_COST),
+    ("unit__inputNode", ("u_in2", "n_in2"), "other_operational_cost", _period_time(60.0)),
+    ("unit", ("u_eff_s",), "efficiency", Map(["fc1", "real"], [
+        Map(["t01"], [Map(["t01", "t02"], [v, v + 0.05], index_name="time")], index_name="analysis_time")
+        for v in (0.4, 0.5)], index_name="branch")),
+    ("unit", ("u_eff_pt",), "efficiency", _period_time(0.3)),
 ]
 _FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL),
                *((cls, f"fee_{side}") for cls in ("unit__node__profile", "connection__profile", "storage__profile")
@@ -142,7 +154,7 @@ def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
             dims = {"unit__node__profile": ("unit", "node", "profile"),
                     "connection__profile": ("connection", "profile"), "storage__profile": ("storage", "profile"),
                     "reserve__upDown__group": ("reserve", "upDown", "group"),
-                    "unit__inputNode": ("unit", "node"), "unit__outputNode": ("unit", "node")}[cls]
+                    "unit__inputNode": ("unit", "node"), "unit__outputNode": ("unit", "node"), "unit": ("unit",)}[cls]
             for dim, name in zip(dims, byname):
                 if not db.get_item("entity", entity_class_name=dim, name=name):
                     db.add_entity(entity_class_name=dim, entity_byname=(name,))
@@ -203,6 +215,26 @@ def test_reservation_time_series_survives_workbook_round_trip(round_tripped) -> 
     assert _flatten(round_tripped[(RESERVATION_BYNAME, "reservation")]) == ("time", (("t01", 40.0), ("t02", 45.0)))
 
 
+@pytest.mark.parametrize("cls,byname,param,value", MULTIDIM_CASES,
+                         ids=[f"{c[0]}-{'_'.join(c[1])}-{c[2]}" for c in MULTIDIM_CASES])
+def test_multi_index_value_survives_workbook_round_trip(round_tripped, cls, byname, param, value) -> None:
+    """Every stochastic and period + time value, also when one class (and parameter) holds both kinds."""
+    assert _flatten(round_tripped[(_name(byname), param)]) == _flatten(value)
+
+
+def test_period_time_and_stochastic_maps_have_sheets_of_their_own(exported) -> None:
+    """unit: efficiency is one of several stochastic parameters (unit_s_efficiency) and the only one with a period +
+    time value (unit_pt); reserve__upDown__group and the merged unit__inputNode / unit__outputNode get _s and _pt."""
+    _out, xlsx = exported
+    wb = openpyxl.load_workbook(str(xlsx), read_only=True)
+    try:
+        names = set(wb.sheetnames)
+    finally:
+        wb.close()
+    assert {"unit_s_efficiency", "unit_pt", "reserve_group_s", "reserve_group_pt", "unit_node_s",
+            "unit_node_pt"} <= names
+
+
 def test_merged_class_values_survive_workbook_round_trip(exported, round_tripped) -> None:
     """u_out / n_out (unit__outputNode): t01 1.5, t02 2.5 on unit_node_t; u_in / n_in (unit__inputNode): branch fc1
     2, 3 and real 4, 5 over t01, t02 (analysis time t01) on unit_node_s; each under its own class."""
@@ -215,13 +247,14 @@ def test_merged_class_values_survive_workbook_round_trip(exported, round_tripped
     with open_database_mapping(f"sqlite:///{out / f'rt_{xlsx.stem}.sqlite'}") as db:
         classes = {tuple(p["entity_byname"]): p["entity_class_name"] for p in db.get_parameter_value_items()
                    if p["parameter_definition_name"] == "other_operational_cost"}
-    assert classes == {("u_out", "n_out"): "unit__outputNode", ("u_in", "n_in"): "unit__inputNode"}
+    assert classes == {("u_out", "n_out"): "unit__outputNode", ("u_in", "n_in"): "unit__inputNode",
+                       ("u_in2", "n_in2"): "unit__inputNode"}
 
 
 def test_no_extra_fee_values(round_tripped) -> None:
     assert set(round_tripped) == ({(name, param) for name, param, _ in (*CASES, *FG_CASES)}
                                   | {(byname, param) for _cls, byname, param, _ in PROFILE_CASES}
-                                  | {(byname, param) for _cls, byname, param, _ in MULTIDIM_CASES})
+                                  | {(_name(byname), param) for _cls, byname, param, _ in MULTIDIM_CASES})
 
 
 def test_ladder_sheets_are_named_after_their_class(exported) -> None:

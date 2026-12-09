@@ -70,9 +70,15 @@ solves the same model, and a model without the new values solves the same LP as 
   `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
   an `_s` sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
   The merged `unit__inputNode` / `unit__outputNode` sheets tell the two classes apart by a `filter` row on
-  `unit_node_t`, and get a `unit_node_s` sheet for a stochastic-time or period + time `other_operational_cost`,
-  which an export used to drop. Re-export a workbook of an earlier version to bring such values over: its `_s` sheets
-  of these classes are skipped with a warning, and its `unit_node_t` time series still do not import.
+  `unit_node_t`, and get `unit_node_s` / `unit_node_pt` sheets for a stochastic-time or period + time
+  `other_operational_cost`, which an export used to drop. Re-export a workbook of an earlier version to bring such
+  values over: its `_s` sheets of these classes are skipped with a warning, and its `unit_node_t` time series still
+  do not import.
+- **Excel: period + time maps no longer share a sheet with stochastic maps.** A parameter that takes both (for
+  example `unit.efficiency`, `other_operational_cost`, `reservation`) wrote its period + time values into the index
+  columns of the stochastic `_s` sheet when the database also held a stochastic value of it, and the import dropped
+  them. Such period + time values now have a sheet of their own, `<class>_pt` (`<class>_pt_<parameter>` when the
+  class has several). A 2-level map of a parameter that takes no stochastic map stays on its `_s` sheet.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

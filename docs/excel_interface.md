@@ -135,6 +135,11 @@ A few practical notes:
   given as a number, a period map or a time series is on the class's own sheets (`constraint_sense_c`, `_p`, `_t`),
   a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`), which an export makes when the
   database holds such a fee.
+- A map of several index levels is on a multi-index sheet with one `index:` column per level, `<class>_s` (with
+  `_<parameter>` added when the class has several such parameters). One sheet holds maps of one number of levels: the
+  period + time maps of a parameter that also takes stochastic maps (branch, analysis time, time) are on
+  `<class>_pt` (`_pt_<parameter>`). For a class with several dimensions (such as `reserve__upDown__group`), the
+  entity takes one header row per dimension.
 - The description row shows the first four lines of each parameter's description. The full text is in the note
   (comment) on the parameter name: hover over the name to read it.
 

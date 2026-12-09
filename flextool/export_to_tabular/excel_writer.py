@@ -53,7 +53,7 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, numeric_type_list
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth, numeric_type_list
 from flextool.process_inputs.read_self_describing_excel import LADDER_ROW
 from flextool.units_of_measure import parameter_unit_text
 
@@ -1468,14 +1468,9 @@ def write_stochastic_sheet_v2(
                 value = db_contents.parameter_values.get(key)
                 if value is None or not _is_map(value) or is_ladder_value(entity_class, pname, value):
                     continue  # a tier ladder of a fee: on its ladder sheet
-                # Determine nesting depth
-                depth = 1
-                current = value
-                while _is_map(current) and current.values and _is_map(current.values[0]):
-                    depth += 1
-                    current = current.values[0]
-                if depth < 2:
-                    continue  # not stochastic (< 3d)
+                depth = map_depth(value)
+                if depth < 2 or (spec.period_time is not None and (depth == 2) != spec.period_time):
+                    continue  # one sheet holds the maps of one depth: period + time (_pt) or stochastic (_s)
 
                 if not index_names:
                     index_names = _get_nested_index_names(
@@ -1488,6 +1483,8 @@ def write_stochastic_sheet_v2(
     columns.sort(key=lambda c: (c[0], c[1]))
 
     # Determine expected depth from parameter type_list even if no data
+    if not max_depth and spec.period_time:
+        max_depth = 2
     if not max_depth:
         for entity_class in spec.entity_classes:
             for pdef in db_contents.parameter_definitions.get(entity_class, []):
