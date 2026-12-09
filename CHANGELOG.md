@@ -10,11 +10,20 @@
   panel, say) rather than from the desktop, and came out up to 1.7 times too large; without `Xft.dpi` the other
   text did too, about twice the theme text. Now, as on Windows, Tk's scaling is DPI / 72 and the theme fonts are
   multiplied by DPI / 96, with the DPI from `Xft.dpi`, else `GDK_SCALE` × 96, else the monitor's DPI from
-  `xrandr`, else the X server's DPI (the last three never below 96). A 125 % desktop gets a GUI 1.25 times its
-  100 % size and a 200 % desktop twice. `FLEXTOOL_DPI` still overrides (one below 96 now also shrinks the theme
-  fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens no taller than
-  the monitor (its lists give up rows instead of pushing the buttons below the screen), and its "Project:" label
-  is no longer covered by the project list at large text sizes.
+  `xrandr`, else the X server's DPI (the last three never below 96), capped so that the 100 % layout (about
+  1280 × 800 pixels) still fits the primary monitor: at most 100 % on 1366 × 768, 135 % on 1920 × 1080 and 180 %
+  on 2560 × 1440. A 125 % desktop on a large enough screen gets a GUI 1.25 times its 100 % size and a 200 % one
+  twice. All Tk fonts follow the same DPI (they are set in pixels, as Tk draws a size in points at `Xft.dpi`),
+  also in the dialogs that had fixed sizes (solver settings, update, database upgrade), and the UI font size
+  setting now changes the theme's text too. `FLEXTOOL_DPI` still overrides without a cap (one below 96 now also
+  shrinks the theme fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens
+  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), and its
+  "Project:" label is no longer covered by the project list at large text sizes.
+- **The result viewer gives the plots more room.** Without a saved divider position the Scenarios / Plots column
+  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for. A plot's
+  `subplots_per_row` is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
+  they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
+  number that fits. Bar plots and the PNG files keep the configured columns.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

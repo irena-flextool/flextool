@@ -321,6 +321,24 @@ def _batch_as_drawn(batch: list, fig) -> list:
     return [(title, summed.get(i, frame)) for i, (title, frame) in enumerate(batch)]
 
 
+def _line_figure_widths(
+    layout: LineLayoutParams, n_cols: int, legend_position, has_ylabel: bool,
+) -> tuple[float, float, float]:
+    """``(cell_width, left_edge, total_width)`` in inches of a line or stack figure with *n_cols* subplot columns:
+    each cell is the value labels plus the drawing area (plus the legend when every subplot has one), the figure
+    adds the y-label, the gaps between columns, the right pad and a single legend column."""
+    cell_width = layout.value_label_width + layout.base_width
+    if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
+        cell_width += layout.legend_width + LEGEND_GAP
+
+    left_edge = LEFT_PAD + (YLABEL_WIDTH if has_ylabel else 0)
+    total_width = left_edge + cell_width * n_cols + INTER_COL_GAP * max(0, n_cols - 1) + RIGHT_PAD
+    # For 'right' legend (or single column), add legend space once
+    if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
+        total_width += layout.legend_width + LEGEND_GAP
+    return cell_width, left_edge, total_width
+
+
 def _build_lines_figure(
     effective_plots, plot_name, sub_levels, line_level_names, time_index,
     subplots_per_row, legend_position,
@@ -349,15 +367,7 @@ def _build_lines_figure(
     subplot_vpad = SUBPLOT_VPAD if has_titles else 0
 
     # ── Figure sizing ──
-    cell_width = layout.value_label_width + layout.base_width
-    if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
-        cell_width += layout.legend_width + LEGEND_GAP
-
-    left_edge = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
-    total_width = left_edge + cell_width * n_cols + INTER_COL_GAP * max(0, n_cols - 1) + RIGHT_PAD
-    # For 'right' legend (or single column), add legend space once
-    if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
-        total_width += layout.legend_width + LEGEND_GAP
+    cell_width, left_edge, total_width = _line_figure_widths(layout, n_cols, legend_position, bool(ylabel))
 
     cell_height = layout.subplot_height + subplot_vpad
     content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
@@ -719,15 +729,7 @@ def _build_stack_figure(
     subplot_vpad = SUBPLOT_VPAD if has_titles else 0
 
     # ── Figure sizing ──
-    cell_width = layout.value_label_width + layout.base_width
-    if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
-        cell_width += layout.legend_width + LEGEND_GAP
-
-    left_edge = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
-    total_width = left_edge + cell_width * n_cols + INTER_COL_GAP * max(0, n_cols - 1) + RIGHT_PAD
-    # For 'right' legend (or single column), add legend space once
-    if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
-        total_width += layout.legend_width + LEGEND_GAP
+    cell_width, left_edge, total_width = _line_figure_widths(layout, n_cols, legend_position, bool(ylabel))
 
     cell_height = layout.subplot_height + subplot_vpad
     content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)

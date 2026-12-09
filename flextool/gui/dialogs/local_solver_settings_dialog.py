@@ -33,6 +33,7 @@ from tkinter import filedialog, ttk
 from flextool import _local_solver_settings as local
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.ui_metrics import derived_font
 
 _DOCS_SOLVER = "flextool_gui_interface.md#solver-options-on-this-computer"
 
@@ -116,7 +117,8 @@ class LocalSolverSettingsDialog(tk.Toplevel):
         ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 8))
         row += 1
 
-        ttk.Label(body, text="Solver wrapper", font=("TkDefaultFont", 10, "bold")).grid(
+        self._section_font = derived_font(self, "TkDefaultFont", weight="bold")
+        ttk.Label(body, text="Solver wrapper", font=self._section_font).grid(
             row=row, column=0, columnspan=3, sticky="w")
         row += 1
         ttk.Label(

@@ -1215,11 +1215,9 @@ class PlotSettingsPicker(tk.Toplevel):
         """
         if self._divider_font is None:
             try:
-                import tkinter.font as tkfont
+                from flextool.gui.ui_metrics import derived_font
 
-                base = tkfont.nametofont("TkDefaultFont")
-                self._divider_font = tkfont.Font(**base.actual())
-                self._divider_font.configure(slant="italic")
+                self._divider_font = derived_font(tree, "TkDefaultFont", slant="italic")
             except tk.TclError:
                 self._divider_font = ""  # sentinel: font unavailable
         opts = {"background": "#c8d4e0", "foreground": "#1a1a1a"}

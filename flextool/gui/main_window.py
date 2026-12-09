@@ -1831,9 +1831,9 @@ class MainWindow(tk.Tk):
         self._char_width = _m.cw
         self._line_height = _m.lh
         # Section headers use _bold_font = SunValleyBodyStrongFont (an sv_ttk
-        # pixel font), which setup_fonts does NOT touch — it tracks the body
-        # via the one-time scale_theme_fonts pass, not this slider. So header
-        # size is intentionally decoupled from the live body-font slider here.
+        # pixel font). On X11 setup_fonts rescales the SunValley fonts with
+        # the body size too; elsewhere they keep the startup DPI scaling and
+        # the slider only grows/shrinks the Tk fonts.
 
     def _on_font_size_custom(self) -> None:
         """Prompt for a custom font size in points."""
@@ -5173,9 +5173,8 @@ class MainWindow(tk.Tk):
         ttk.Style().configure("Treeview", rowheight=_m.row_height)
         self._char_width = _m.cw
         self._line_height = _m.lh
-        # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font, not
-        # reconfigured by setup_fonts — headers track the body via the
-        # startup scale_theme_fonts pass, not this slider.
+        # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font:
+        # setup_fonts rescales it with the body size on X11 only.
 
     def _focus_tree(self, tree: ttk.Treeview) -> None:
         """Give keyboard focus to a treeview, ensuring arrow keys work."""

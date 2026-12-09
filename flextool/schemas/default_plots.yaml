@@ -24,7 +24,8 @@
 #     - 'm' sums the dimension
 #     - 'a' averages the dimension
 #     - 'x' no specific role
-# - subplots_per_row: Number of subplots per row (default 2)
+# - subplots_per_row: Number of subplots per row (default 2); in the result viewer the maximum: a line or area plot
+#   uses fewer columns when they would not fit the plot area
 # - legend: Legend placement ('right', 'all', or default)
 # - bar_orientation: Orientation for bar charts only (default 'horizontal', also 'vertical')
 # - base_length: "Length" of each subplot in the orientation of the bars or height for time plots (in inches, default 4)

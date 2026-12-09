@@ -436,7 +436,8 @@ class ResultViewer(tk.Toplevel):
     def _build_left_column(self) -> None:
         """Build the left column: scenario listbox + plot tree."""
         left = ttk.Frame(self._paned, padding=5)
-        # Request a wider default left pane (40 chars)
+        # The default width is set once the window is laid out
+        # (_restore_sash_position: a share of the window, not this request).
         left.configure(width=self._char_width * 40)
         self._paned.add(left, weight=0)
 
@@ -687,6 +688,10 @@ class ResultViewer(tk.Toplevel):
 
         # ── Plot canvas ──────────────────────────────────────────────
         self._plot_canvas = PlotCanvas(right)
+        self._plot_canvas.on_width_changed = self._on_plot_width_changed
+        #: (plan, file index, subplot columns) of the plan figure on screen: a resize that changes the columns
+        #: that fit replots it (plan.fitted_subplots_per_row).
+        self._fit_state: tuple | None = None
         self._plot_canvas._cache.max_gb = self._viewer_settings.cache_gb
         self._plot_canvas.grid(row=1, column=0, sticky="nsew")
         self._plot_canvas.show_message("Select a plot to display")
@@ -3193,9 +3198,10 @@ class ResultViewer(tk.Toplevel):
                 self._render_gen += 1
                 gen = self._render_gen
                 self._schedule_placeholder(gen, f"Rendering {variant.full_name}…")
+                max_width_in = self._fit_plan_columns(plan)
                 self._executor.submit(
                     self._build_figure_from_plan_async,
-                    gen, plan, self._file_index, plot_rows, variant,
+                    gen, plan, self._file_index, plot_rows, variant, max_width_in,
                 )
                 return
         except Exception:
@@ -3235,7 +3241,7 @@ class ResultViewer(tk.Toplevel):
         )
 
     def _build_figure_from_plan_async(
-        self, generation: int, plan, file_index, plot_rows, variant,
+        self, generation: int, plan, file_index, plot_rows, variant, max_width_in=None,
     ) -> None:
         """Run plan-based figure building on the background executor.
 
@@ -3248,7 +3254,7 @@ class ResultViewer(tk.Toplevel):
         from flextool.plot_outputs.plan import build_figure_from_plan
         t0 = time.perf_counter()
         try:
-            fig = build_figure_from_plan(plan, file_index, plot_rows)
+            fig = build_figure_from_plan(plan, file_index, plot_rows, max_width_in)
         except Exception as exc:
             self.after(0, self._on_figure_error, generation, str(exc), variant.result_key)
             return
@@ -3405,8 +3411,31 @@ class ResultViewer(tk.Toplevel):
         except Exception:
             pass  # prefetch failure is not critical
 
+    def _fit_plan_columns(self, plan) -> float | None:
+        """The plot area's width in inches for *plan*'s figure, remembering the subplot columns that fit it
+        (:attr:`_fit_state`)."""
+        from flextool.plot_outputs.plan import fitted_subplots_per_row
+
+        max_width_in = self._plot_canvas.available_width_in()
+        self._fit_state = (plan, self._file_index, fitted_subplots_per_row(plan, self._file_index, max_width_in))
+        return max_width_in
+
+    def _on_plot_width_changed(self) -> None:
+        """Replot when the plot area's new width fits a different number of subplot columns (the configured
+        ``subplots_per_row`` is the maximum)."""
+        from flextool.plot_outputs.plan import fitted_subplots_per_row
+
+        if self._fit_state is None or self._mode.get() not in ("single", "comparison"):
+            return
+        plan, file_index, cols = self._fit_state
+        if plan is not self._live_plan or file_index != self._file_index:
+            return
+        if fitted_subplots_per_row(plan, file_index, self._plot_canvas.available_width_in()) != cols:
+            self._trigger_replot()
+
     def _trigger_replot(self) -> None:
         """Called when scenario, entry, or variant changes."""
+        self._fit_state = None
         scenarios = self._get_selected_scenarios()
         if not scenarios:
             self._plot_canvas.show_message("No scenario selected")
@@ -3556,7 +3585,7 @@ class ResultViewer(tk.Toplevel):
         self._file_count = plan.total_file_count
         self._file_index = min(self._file_index, max(0, self._file_count - 1))
         self._update_file_nav()
-        fig = build_figure_from_plan(plan, self._file_index, plot_rows)
+        fig = build_figure_from_plan(plan, self._file_index, plot_rows, self._fit_plan_columns(plan))
         if fig is not None:
             self._plot_canvas.display_figure(fig)
             logger.info(
@@ -4580,11 +4609,13 @@ class ResultViewer(tk.Toplevel):
     def _restore_sash_position(self) -> None:
         """Restore saved sash positions after the window is laid out.
 
+        Without a saved position the left column gets
+        :func:`~flextool.gui.ui_metrics.default_left_pane_px` of the width.
         Clamps each saved pixel value to the current pane so a position
         captured at a different DPI / screen size cannot collapse one
         side to zero.
         """
-        from flextool.gui.ui_metrics import clamp_sash, rescale_pixels
+        from flextool.gui.ui_metrics import clamp_sash, default_left_pane_px, rescale_pixels
         try:
             self.update_idletasks()
             paned_total = self._paned.winfo_width()
@@ -4597,6 +4628,9 @@ class ResultViewer(tk.Toplevel):
                 paned_total,
                 min_px=self._char_width * 20,
             )
+            if target <= 0:
+                # Nothing saved: a share of the width, not what the trees ask for.
+                target = default_left_pane_px(paned_total, self._char_width)
             if target > 0:
                 self._paned.sashpos(0, target)
         except (tk.TclError, IndexError):

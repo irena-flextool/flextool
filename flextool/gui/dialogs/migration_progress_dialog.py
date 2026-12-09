@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.ui_metrics import derived_font, font_size, scaled_px
 
 # Mirrors flextool.gui.main_window._SPINNER_FRAMES; duplicated to keep this
 # dialog free of dependencies on main_window.
@@ -58,16 +59,17 @@ class MigrationProgressDialog(tk.Toplevel):
         status_lbl = ttk.Label(
             self,
             textvariable=self._status_var,
-            wraplength=440,
+            wraplength=scaled_px(self, 440),
             justify="left",
         )
         status_lbl.pack(padx=16, pady=(16, 8), anchor="w", fill="x")
 
         self._spinner_var = tk.StringVar(value=_SPINNER_FRAMES[0])
+        self._spinner_font = derived_font(self, "TkDefaultFont", size=font_size(self, 16))
         spinner_lbl = ttk.Label(
             self,
             textvariable=self._spinner_var,
-            font=("TkDefaultFont", 16),
+            font=self._spinner_font,
             justify="left",
         )
         spinner_lbl.pack(padx=16, pady=(0, 8), anchor="w")
@@ -80,7 +82,7 @@ class MigrationProgressDialog(tk.Toplevel):
                 "Click Cancel to stop after the current step — a cancelled "
                 "database is restored to its original state."
             ),
-            wraplength=440,
+            wraplength=scaled_px(self, 440),
             justify="left",
         )
         note_lbl.pack(padx=16, pady=(0, 8), anchor="w", fill="x")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
@@ -75,6 +76,9 @@ class PlotCanvas(ttk.Frame):
         self._cache = PlotCache()
         self._last_widget_size: tuple[int, int] = (0, 0)
         self._resize_pending: str | None = None
+        #: Called (no arguments) after a resize changed the plot area's width; the result viewer uses it to
+        #: re-fit the subplot columns (``plan.fitted_subplots_per_row``).
+        self.on_width_changed: Callable[[], None] | None = None
         self._natural_size_inches: tuple[float, float] = (6.0, 4.0)
 
         # Render figures at a DPI that sizes the plot text to the plot
@@ -325,6 +329,16 @@ class PlotCanvas(ttk.Frame):
         if abs(w - old_w) > 4 or abs(h - old_h) > 4:
             self._cache.clear()
             self._last_widget_size = (w, h)
+            if abs(w - old_w) > 4 and self.on_width_changed is not None:
+                self.on_width_changed()
+
+    def available_width_in(self) -> float | None:
+        """The width of the plot area in inches at the figure DPI (what a figure may take without a horizontal
+        scroll bar), or ``None`` before the area is laid out."""
+        w = self._scroll_canvas.winfo_width()
+        if w < 2 or self._system_dpi <= 0:
+            return None
+        return w / self._system_dpi
 
     def _size_and_draw(self) -> None:
         """Set the figure to its natural pixel size, update scroll region, draw."""

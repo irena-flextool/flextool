@@ -2,7 +2,8 @@
 the fonts derived from it.
 
 :data:`CHAT_FONT` is FlexTool's body text font (``TkTextFont``, ``ui_metrics.setup_fonts``) :data:`CHAT_STEP_PT`
-point larger: 11 pt at the default 10 pt, and the font size setting still scales it.  It is the font of the
+point larger: 11 pt at the default 10 pt (in pixels where the body font is), and the font size setting still
+scales it.  It is the font of the
 transcript, the input box ("Ask here") and the text of the welcome, the data notice, the rename dialog and the
 questions.  Bold and italic are its family at its size; inline code, code blocks, tables and the details of a tool
 call the fixed-width family at its point size (Tk tells no x-height, and the ascent misleads: Noto Sans reports a
@@ -50,18 +51,21 @@ def _named(widget: tk.Misc, name: str, **options: object) -> tkfont.Font:
 
 
 def _scaled(size: int, factor: float) -> int:
-    """*size* (points) times *factor*, at least 1."""
+    """*size* (a Tk font size: points, or pixels when negative) times *factor*, at least 1 point or pixel."""
+    if size < 0:
+        return min(-1, round(size * factor))
     return max(1, round(size * factor))
 
 
 def chat_size(widget: tk.Misc) -> int:
-    """The chat font's size in points: the body font's (in points also when it is set in pixels) plus
-    :data:`CHAT_STEP_PT`."""
+    """The chat font's Tk size: the body font's plus :data:`CHAT_STEP_PT` points.  In pixels (negative) when the
+    body font is (on X11, ``ui_metrics.font_size``): the step is then its pixels at ``tk scaling``."""
     body = tkfont.nametofont(BODY_FONT, root=widget)
     size = int(body.cget("size"))
-    if size <= 0:                       # a size in pixels (or 0): the size in points Tk shows it at
-        size = int(body.actual("size")) or 10
-    return size + CHAT_STEP_PT
+    if size < 0:
+        step_px = max(1, round(CHAT_STEP_PT * float(widget.tk.call("tk", "scaling"))))
+        return size - step_px
+    return (size or 10) + CHAT_STEP_PT
 
 
 def sync_fonts(widget: tk.Misc) -> dict[str, tkfont.Font]:

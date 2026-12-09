@@ -477,10 +477,35 @@ def _select_time_columns(df: pd.DataFrame, selector: list) -> pd.DataFrame:
     return df[valid] if valid else df
 
 
+def fitted_subplots_per_row(plan: PlotPlan, file_index: int, max_width_in: float | None) -> int:
+    """The subplot columns of file *file_index* of *plan*: ``plan.subplots_per_row`` as a maximum, lowered while
+    a line or stack figure would be wider than *max_width_in* inches (the plot area on screen), down to one.
+
+    Bar plans keep ``plan.subplots_per_row``: their files are batched for that column count at plan time (no grid
+    row split, the per-column item limit).  *max_width_in* ``None`` (a file written to disk) keeps it too.
+    """
+    spr = max(plan.subplots_per_row, 1)
+    if max_width_in is None or plan.chart_type not in ('lines', 'stack') or plan.layout_type != 'line':
+        return spr
+    if not 0 <= file_index < len(plan.file_batches):
+        return spr
+    from flextool.plot_outputs.plot_lines import _line_figure_widths
+    from flextool.plot_outputs.subplot_helpers import LineLayoutParams
+
+    layout = LineLayoutParams(**plan.layout_params)
+    ylabel = (plan.batch_ylabels[file_index] if plan.batch_ylabels and file_index < len(plan.batch_ylabels)
+              else plan.ylabel)
+    n_cols = min(spr, len(plan.file_batches[file_index]))
+    while n_cols > 1 and _line_figure_widths(layout, n_cols, plan.legend_position, bool(ylabel))[2] > max_width_in:
+        n_cols -= 1
+    return max(n_cols, 1)
+
+
 def build_figure_from_plan(
     plan: PlotPlan,
     file_index: int = 0,
     plot_rows: tuple[int, int] | None = None,
+    max_width_in: float | None = None,
 ) -> 'Figure | None':
     """Build a single Figure from a pre-computed PlotPlan.
 
@@ -489,11 +514,15 @@ def build_figure_from_plan(
 
     For time-series plans whose *processed_df* covers the full timeline,
     pass *plot_rows* ``(start, start + duration)`` to display a sub-range.
+    *max_width_in* (the width available on screen, in inches) lets a line or
+    stack figure use fewer subplot columns than configured
+    (:func:`fitted_subplots_per_row`).
     """
     from flextool.plot_outputs.subplot_helpers import LineLayoutParams, BarLayoutParams
 
     if file_index >= plan.total_file_count or file_index < 0:
         return None
+    subplots_per_row = fitted_subplots_per_row(plan, file_index, max_width_in)
 
     # For time-series plans, slice to the requested window.
     # When slicing, use pre-computed global y-ranges so the axis stays stable.
@@ -583,7 +612,7 @@ def build_figure_from_plan(
         return _build_lines_figure(
             effective_plots, plan.plot_name, plan.sub_levels,
             plan.item_level_names, time_index,
-            plan.subplots_per_row, plan.legend_position,
+            subplots_per_row, plan.legend_position,
             xlabel, ylabel,
             axis_bounds, plan.axis_tick_format,
             plan.always_include_zero_in_axis,
@@ -596,7 +625,7 @@ def build_figure_from_plan(
         return _build_stack_figure(
             effective_plots, plan.plot_name, plan.sub_levels,
             plan.item_level_names, time_index,
-            plan.subplots_per_row, plan.legend_position,
+            subplots_per_row, plan.legend_position,
             xlabel, ylabel,
             axis_bounds, plan.axis_tick_format,
             plan.always_include_zero_in_axis,
