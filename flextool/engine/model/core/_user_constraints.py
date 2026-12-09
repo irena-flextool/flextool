@@ -330,9 +330,11 @@ def _eq_user_constraints(b: _Build) -> None:
             if over.height == 0:
                 continue
         is_op = pl.col("cn").cast(pl.Utf8).is_in(sorted(op_cns))
-        for rows, terms, live, family in ((over.filter(is_op), step_terms, live_step, name),
-                                          (over.filter(~is_op).select("cn", "d").unique(maintain_order=True),
-                                           period_terms, live_period, name + "_period")):
+        # level: "" for the rows per time step (cn, d, t), "_period" for the rows per period (cn, d)
+        for rows, terms, live, family, level in (
+                (over.filter(is_op), step_terms, live_step, name, ""),
+                (over.filter(~is_op).select("cn", "d").unique(maintain_order=True), period_terms, live_period,
+                 name + "_period", "_period")):
             if rows.height == 0:
                 continue
             has_var = (pl.repeat(True, rows.height, eager=True) if "*" in live
@@ -341,21 +343,20 @@ def _eq_user_constraints(b: _Build) -> None:
             rows = rows.filter(has_var)
             if rows.height == 0:
                 continue
-            pending.append((family, sense, rows, terms,
+            pending.append((family, sense, rows, terms, level,
                             None if uc_members is None or "t" not in rows.columns
                             else _coarse_flows.row_partition(b, uc_members, rows)))
     slacks = {}
     if fees:
-        step = [(s, r, p) for _f, s, r, _t, p in pending if "t" in r.columns]
-        period = [(s, r, None) for _f, s, r, _t, _p in pending if "t" not in r.columns]
+        step = [(s, r, p) for _f, s, r, _t, lvl, p in pending if lvl == ""]
+        period = [(s, r, None) for _f, s, r, _t, lvl, _p in pending if lvl == "_period"]
         slacks = {**_declare_fee_slacks(b, fees, step, ""), **_declare_fee_slacks(b, fees, period, "_period")}
-    for family, sense, rows, terms, partition in pending:
+    for family, sense, rows, terms, level, partition in pending:
         contribution = _sum_terms(terms)
         # None: the rows of this solve have only constants and a fee's deviation variable (_fee_live_keys).
         lhs: dict = {} if contribution is None else {"contribution": contribution}
         for i, const in enumerate(const_terms):
             lhs[f"prebuilt_const_{i}"] = const
-        level = "" if "t" in rows.columns else "_period"
         lhs.update(_fee_slack_terms(slacks, level))
         for row_family, row_sense, part in _fee_row_split(family, sense, rows, fees):
             _coarse_flows.add_row_rule_cstr(

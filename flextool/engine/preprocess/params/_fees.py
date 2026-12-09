@@ -54,23 +54,27 @@ def fee_from_source(source: "InputSource", entity_class: str, parameter_name: st
     periods = dt.select(pl.col("d").cast(pl.Utf8)).unique(maintain_order=True)
     steps = dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique(maintain_order=True)
     parts: list[pl.DataFrame] = []
+    timed = False
     if numbers is not None and numbers.frame is not None and numbers.frame.height > 0:
-        parts.append(_number_tiers(numbers, entity_axis, dt, periods, steps, what, allow_time))
+        frame, timed = _number_tiers(numbers, entity_axis, dt, periods, steps, what, allow_time)
+        parts.append(frame)
     for resolved in ladders:
         parts.append(_ladder_tiers(resolved, entity_axis, periods, what))
     parts = [p for p in parts if p.height > 0]
     if not parts:
         return None
-    long = pl.concat(parts, how="diagonal_relaxed")
+    # Every part has the columns [key, d, t, tier, fee, quantity, rank]; t is null but in a time series.
+    long = pl.concat(parts, how="vertical_relaxed")
     long = _checked(long, entity_axis, what)
     if long.height == 0:
         return None
-    timed = "t" in long.columns and long.get_column("t").is_not_null().any()
+    timed = timed and long.get_column("t").is_not_null().any()
     if timed:
         untimed = long.filter(pl.col("t").is_null()).drop("t").join(steps, on="d", how="inner")
         long = pl.concat([long.filter(pl.col("t").is_not_null()), untimed.select(long.columns)])
         fee_dims = (entity_axis, "d", "t", TIER)
     else:
+        long = long.drop("t")
         fee_dims = (entity_axis, "d", TIER)
     fee = long.select(*fee_dims, pl.col("fee").alias("value")).sort(list(fee_dims))
     quantity = (long.select(entity_axis, "d", TIER, pl.col("quantity").alias("value"))
@@ -80,15 +84,17 @@ def fee_from_source(source: "InputSource", entity_class: str, parameter_name: st
 
 
 def _number_tiers(resolved, entity_axis: str, dt: pl.DataFrame, periods: pl.DataFrame, steps: pl.DataFrame,
-                  what: str, allow_time: bool) -> pl.DataFrame:
-    """``[key, d, (t), tier, fee, quantity, rank]`` of the entities whose fee is a constant or a period / time map:
-    one tier, unlimited, over the periods of ``dt`` (a time map: its steps, every step of the solve required)."""
+                  what: str, allow_time: bool) -> "tuple[pl.DataFrame, bool]":
+    """``([key, d, t, tier, fee, quantity, rank], timed)`` of the entities whose fee is a constant or a period /
+    time map: one tier, unlimited, over the periods of ``dt`` (a time map: its steps, every step of the solve
+    required; ``t`` null without one).  ``timed``: the resolved shape has a time level (the Param's dims)."""
     param = broadcast_to_period_time(resolved, entity_axis, dt)
     if param is None:
-        return pl.DataFrame()
+        return pl.DataFrame(), False
+    timed = "t" in param.dims
     frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
     frame = frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
-    if "t" in param.dims:
+    if timed:
         if not allow_time:
             names = sorted(frame.get_column(entity_axis).unique().to_list())
             raise FlexToolConfigError(
@@ -107,9 +113,10 @@ def _number_tiers(resolved, entity_axis: str, dt: pl.DataFrame, periods: pl.Data
                 "step (a period map or a constant applies to every step).")
     elif "d" not in param.dims:
         frame = frame.join(periods, how="cross")
-    cols = [entity_axis, "d"] + (["t"] if "t" in frame.columns else [])
-    return frame.select(*cols, pl.lit(ONE_TIER).alias(TIER), pl.col("value").cast(pl.Float64).alias("fee"),
-                        pl.lit(math.inf).alias("quantity"), pl.lit(0, dtype=pl.Int64).alias("rank"))
+    step = pl.col("t") if timed else pl.lit(None, dtype=pl.Utf8).alias("t")
+    return frame.select(entity_axis, "d", step, pl.lit(ONE_TIER).alias(TIER),
+                        pl.col("value").cast(pl.Float64).alias("fee"), pl.lit(math.inf).alias("quantity"),
+                        pl.lit(0, dtype=pl.Int64).alias("rank")), timed
 
 
 def _ladder_tiers(resolved, entity_axis: str, periods: pl.DataFrame, what: str) -> pl.DataFrame:
@@ -131,7 +138,8 @@ def _ladder_tiers(resolved, entity_axis: str, periods: pl.DataFrame, what: str) 
             f"{what} ({', '.join(names)}): a ladder gives each tier a 'price' and optionally a 'quantity'; the value "
             "has other keys or keys at different depths. Use tier -> price / quantity, or period -> tier -> price / "
             "quantity.")
-    keys = [entity_axis] + (["d"] if "d" in long.columns else [])
+    # The ladder's own periods (a period + tier ladder) are its d column; a tier-only ladder has none.
+    keys = [entity_axis] + (["d"] if resolved.shape is Shape.MAP_PERIOD_TIER_FACET else [])
     rank = (long.select(*keys, TIER).unique(maintain_order=True)
                 .with_columns(pl.int_range(pl.len()).over(keys).cast(pl.Int64).alias("rank")))
     wide = (long.with_columns(pl.col("value").cast(pl.Float64))
@@ -152,7 +160,7 @@ def _ladder_tiers(resolved, entity_axis: str, periods: pl.DataFrame, what: str) 
     else:
         wide = inherit_active_branch_periods(wide, group_keys=(entity_axis, TIER), period_col="d")
         wide = wide.join(periods, on="d", how="semi")
-    return wide.select(entity_axis, "d", TIER, "fee", "quantity", "rank")
+    return wide.select(entity_axis, "d", pl.lit(None, dtype=pl.Utf8).alias("t"), TIER, "fee", "quantity", "rank")
 
 
 def _checked(long: pl.DataFrame, entity_axis: str, what: str) -> pl.DataFrame:
@@ -179,13 +187,12 @@ def _checked(long: pl.DataFrame, entity_axis: str, what: str) -> pl.DataFrame:
         raise FlexToolConfigError(
             f"{what}: a ladder's prices must not decrease from one tier to the next ({', '.join(cases)}). Order the "
             "tiers from the cheapest to the dearest.")
-    if "t" in long.columns:
-        timed_inf = long.filter(pl.col("t").is_not_null() & pl.col("fee").is_infinite())
-        if timed_inf.height > 0:
-            names = sorted(timed_inf.get_column(entity_axis).unique().to_list())
-            raise FlexToolConfigError(
-                f"{what}: a time series of fees has inf in some time steps ({', '.join(names)}). Give a fee for "
-                "every time step, or leave the fee out (a constant or period inf: no fee).")
+    timed_inf = long.filter(pl.col("t").is_not_null() & pl.col("fee").is_infinite())
+    if timed_inf.height > 0:
+        names = sorted(timed_inf.get_column(entity_axis).unique().to_list())
+        raise FlexToolConfigError(
+            f"{what}: a time series of fees has inf in some time steps ({', '.join(names)}). Give a fee for "
+            "every time step, or leave the fee out (a constant or period inf: no fee).")
     ended = (long.filter(pl.col("fee").is_infinite()).group_by(entity_axis, "d")
                  .agg(pl.col("rank").min().alias("__end")))
     if ended.height > 0:
