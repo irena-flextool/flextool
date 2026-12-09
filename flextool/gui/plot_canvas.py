@@ -207,11 +207,10 @@ class PlotCanvas(ttk.Frame):
         pixel em of the plot tree's font: the figure layout is calibrated in inches at fixed point sizes, so
         only the DPI changes and the whole figure scales with the GUI text.
 
-        Neither ``winfo_fpixels('1i')`` nor the OS system DPI is a reliable reference: on Linux/X11 the X
-        server can report a DPI (e.g. 208 on a 4K panel) different from the desktop's ``Xft.dpi``, Tk takes the
-        X server's value while the themed fonts are given in pixels, and the plots came out about twice too big;
-        on Windows ``apply_dpi_scaling`` deliberately keeps ``tk scaling`` below the system DPI.  The font the
-        user actually reads is the reference that holds on every platform.
+        Neither ``winfo_fpixels('1i')`` nor the OS system DPI is a reliable reference: the X server can report
+        a DPI (e.g. 208 on a 4K panel) different from the desktop's ``Xft.dpi``, the user's font size setting
+        changes the point fonts but not the theme's pixel fonts, and on macOS Tk's logical 72 DPI is not the
+        screen's.  The font the user actually reads is the reference that holds on every platform.
         """
         default = float(matplotlib.rcParams.get("figure.dpi", 100))
         em_px = self._reference_font_em_px()

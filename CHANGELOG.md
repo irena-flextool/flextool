@@ -1,3 +1,20 @@
+## Release 4.9.0 (unreleased)
+
+### Fixes
+
+- **On Linux all text of the GUI follows the desktop's text scaling.** The theme's fonts (buttons, lists, most
+  labels) stayed at their 100 % size while the other text ("Scenarios [S]", frame titles, tree headings) was drawn
+  at the desktop's `Xft.dpi` (GNOME, KDE and Xfce set it from their text scaling, 120 at 125 %), so at 125 % and
+  above the two kinds of text no longer matched. Sizes Tk takes from its own scaling (the plot toolbar's icons,
+  for one) followed the DPI the X server reports, which comes from the screen's physical size (208 on a 4K laptop
+  panel, say) rather than from the desktop, and came out up to 1.7 times too large; without `Xft.dpi` the other
+  text did too, about twice the theme text. Now, as on Windows, Tk's scaling is DPI / 72 and the theme fonts are
+  multiplied by DPI / 96, with the DPI from `Xft.dpi`, else `GDK_SCALE` × 96, else the monitor's DPI from
+  `xrandr`, else the X server's DPI (the last three never below 96). A 125 % desktop gets a GUI 1.25 times its
+  100 % size and a 200 % desktop twice. `FLEXTOOL_DPI` still overrides (one below 96 now also shrinks the theme
+  fonts); Windows and macOS are otherwise unchanged. The "Project:" label of the main window is no longer covered
+  by the project list at large text sizes (on Windows too).
+
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
 Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated

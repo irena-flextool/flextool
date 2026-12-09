@@ -633,6 +633,7 @@
  "tests/gui/test_db_editor_launch.py": 1.0,
  "tests/gui/test_dialog_grabs.py": 1.0,
  "tests/gui/test_downsampling.py": 0.5,
+ "tests/gui/test_dpi_scaling.py": 0.5,
  "tests/gui/test_error_row_message.py": 0.0,
  "tests/gui/test_execution_manager_admission.py": 0.8,
  "tests/gui/test_execution_manager_color_seed.py": 1.6,

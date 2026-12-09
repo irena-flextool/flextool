@@ -525,10 +525,13 @@ class MainWindow(tk.Tk):
 
         # ── Row 0: Project selector ──────────────────────────────────
         row = 0
-        ttk.Label(outer, text="Project:").grid(row=row, column=0, sticky="w", padx=(0, 5))
+        project_label = ttk.Label(outer, text="Project:")
+        project_label.grid(row=row, column=0, sticky="w", padx=(0, 5))
 
+        # The combo shares column 0 with the label, so it starts after the label's text at any DPI and font size.
         self.project_combo = ttk.Combobox(outer, state="readonly", width=30)
-        self.project_combo.grid(row=row, column=0, sticky="w", padx=(60, 5))
+        self.project_combo.grid(row=row, column=0, sticky="w",
+                                padx=(max(60, project_label.winfo_reqwidth() + 5), 5))
         self.project_combo.bind("<<ComboboxSelected>>", self._on_project_combo_selected)
         self.project_combo.bind("<F2>", self._on_combo_rename)
         self.project_combo.bind("<Double-Button-1>", self._on_combo_rename)
