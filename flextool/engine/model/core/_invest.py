@@ -15,7 +15,7 @@ from flextool.engine.model._common import (
     leaf_rows,
     minus_prior,
 )
-from flextool.engine.input._param_shapes import drop_no_limit_rows, without_no_limit_rows
+from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.model.core._context import _Build
 
 

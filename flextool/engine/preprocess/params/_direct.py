@@ -41,19 +41,21 @@ from flextool.engine.input._param_shapes import (
     allowed_shapes_in_words,
     broadcast_to_period,
     broadcast_to_period_time,
+    facet_long_frame,
+    fill_default_over_grid,
+    promote_param_to_dt,
+    resolve_facet_groups,
+    resolve_param_shape,
+)
+from flextool.engine.input._limit_coverage import (
     check_limit_values,
     drop_no_limit_rows,
-    facet_long_frame,
     no_limit_keys,
     without_no_limit_rows,
-    fill_default_over_grid,
     PeriodNeed,
-    promote_param_to_dt,
     require_period_coverage,
     require_period_coverage_time,
     require_time_coverage,
-    resolve_facet_groups,
-    resolve_param_shape,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solve_step_aggregation import active_base_steps, base_steps_of

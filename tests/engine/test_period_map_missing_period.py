@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import pytest
 
-from flextool.engine.input._param_shapes import PeriodNeed
+from flextool.engine.input._limit_coverage import PeriodNeed
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, TIMESTEPS, b64, build, make_db, run, utf8

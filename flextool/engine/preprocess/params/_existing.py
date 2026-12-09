@@ -72,7 +72,7 @@ _enums: "dict | None" = None
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
-    from flextool.engine.input._param_shapes import PeriodNeed
+    from flextool.engine.input._limit_coverage import PeriodNeed
     from flextool.engine.preprocess._solve_context import SolveContext
 
 
@@ -276,9 +276,9 @@ def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | No
     A per-period ``existing`` is the existing capacity of each period (:func:`._cohorts.scheduled_existing`), so a
     period it does not give has no value.  A stochastic branch period inherits its anchor's value
     (:func:`_per_entity_param_lf`); a constant applies to every period and is never checked.  The message
-    (:func:`._param_shapes._raise_period_coverage`) names the class, the entity (a storage by its storage name), the
+    (:func:`._limit_coverage._raise_period_coverage`) names the class, the entity (a storage by its storage name), the
     parameter, the missing periods and the solve."""
-    from flextool.engine.input._param_shapes import _raise_period_coverage
+    from flextool.engine.input._limit_coverage import _raise_period_coverage
     if not need:
         return
     rows = (_per_entity_param_lf(source, "existing")

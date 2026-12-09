@@ -18,12 +18,8 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
-from flextool.engine.input._param_shapes import (
-    PeriodNeed,
-    _view_without,
-    require_period_coverage_time,
-    resolve_param_shape,
-)
+from flextool.engine.input._param_shapes import _view_without, resolve_param_shape
+from flextool.engine.input._limit_coverage import PeriodNeed, require_period_coverage_time
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess.params._windows import window_length
 

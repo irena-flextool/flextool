@@ -18,7 +18,7 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Expr, Var
 
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned, rename_to_axis
-from flextool.engine.input._param_shapes import drop_no_limit_rows, without_no_limit_rows
+from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.model import (
     _coarse_flows,
     _dc_power_flow,

@@ -24,11 +24,8 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Expr
 
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
-from flextool.engine.input._param_shapes import (
-    drop_no_limit_rows,
-    promote_param_to_dt,
-    without_no_limit_rows,
-)
+from flextool.engine.input._param_shapes import promote_param_to_dt
+from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.params._cohorts import in_service
 from flextool.engine.model import _balance_terms, _coarse_flows, _dc_power_flow, _extend, _retire_built
