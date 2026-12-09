@@ -12,9 +12,10 @@ solves the same model, and a model without the new values solves the same LP as 
   doubled or more. The period is now as long as the hours the run realizes of it: every solve weighs its hours as
   hours of that period (its objective is smaller by its part's share), the CO2 and flow-group limits share the
   period's budget by hours, and the results annualise the period over its real length. User constraints with
-  `constraint_period_method` *period_total* have no row in the solves that split the period (warning W-0598), as in
-  the rolls of a rolling solve that do not realize whole periods. Single and rolling solves, and chains whose
-  solves each realize whole periods, do not change.
+  `constraint_period_method` *period_total* have no row in a solve that holds only a part of the period (warning
+  W-0598), as in the rolls of a rolling solve that do not realize whole periods; when no solve writes them, the run
+  stops with an error. Single and rolling solves, and chains whose solves each realize whole periods, do not
+  change.
 
 ### New features
 

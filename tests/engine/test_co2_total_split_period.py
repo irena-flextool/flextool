@@ -192,18 +192,19 @@ def test_a_period_without_years_is_not_a_model_period(tmp_path):
 
 def test_two_solves_that_see_both_periods_carry_the_realized_one(tmp_path):
     """s1 and s2 both hold p1 (t01-t02) and p2 (t03-t04), share 2/8760 each, years 1; s1 realizes p1, s2 p2.
-    Each period is realized by one solve, so neither is split: s2's p1 weighs as s1's.  co2_max_total 4380 = 1 t in
-    a single solve (a tonne weighs 4380).  Gas 40 in p1 and 30 in p2, coal 10.  s1 (both periods reached):
-    (E_p1 + E_p2)·4380 <= 4380; coal saves more in p1: 1 t there.  Objective 4380 x (1 x 10 + 1 x 40 + 2 x 30) =
-    481 800.  s2: s1's 1 t counts 4380 as in s1's row: (E_p1 + E_p2)·4380 <= 4380 - 4380 = 0, gas only:
-    4380 x (2 x 40 + 2 x 30) = 613 200.  Realized in all: 1 t, the limit.  (With item 1042's hours known so far,
-    s2's p1 weighed 2190 and s2 burned 1 t again in p1, which it does not realize.)"""
+    co2_max_total 4380 = 1 t in a single solve (a tonne weighs 4380).  Gas 40 in p1 and 30 in p2, coal 10.
+    Each period is realized by one solve, so neither is split (item 1071 leaves this chain as it was).
+    s1 (both periods reached): (E_p1 + E_p2)·4380 <= 4380; coal saves more in p1: 1 t there.  Objective
+    4380 x (1 x 10 + 1 x 40 + 2 x 30) = 481 800.  s2 sees p1 without realizing it, and p1 has 2 h realized by s1,
+    so its share* is (2 + 2)/8760
+    (2190 per t) and s1's 1 t counts 2190: E_p1·2190 + E_p2·4380 <= 4380 - 2190 = 2190.  A tonne of budget
+    saves 30/2190 in p1 against 20/4380 in p2, so s2 burns its 1 t in p1 again and none in its realized p2:
+    481 800.  Realized in all: 1 t, the limit."""
     gas = {t: 40.0 if t in ("t01", "t02") else 30.0 for t in STEPS12}
     both = {"p1": "a", "p2": "b"}
     steps = fc._run(_chain12([("s1", both, None, ["p1"]), ("s2", both, None, ["p2"])],
                              {"a": ("t01", 2.0), "b": ("t03", 2.0)}, gas=gas, cap=4380.0), tmp_path)
     assert [(_coal_in(s, "p1"), _coal_in(s, "p2")) for s in steps] == [
-        (pytest.approx(1.0, abs=1e-9), pytest.approx(0.0, abs=1e-9)),
-        (pytest.approx(0.0, abs=1e-9), pytest.approx(0.0, abs=1e-9))]
-    assert _cap_rhs(steps[1]) == pytest.approx(0.0, abs=1e-9)
-    assert [s.solution.obj for s in steps] == pytest.approx([481_800.0, 613_200.0], rel=1e-9)
+        (pytest.approx(1.0, abs=1e-9), pytest.approx(0.0, abs=1e-9))] * 2
+    assert _cap_rhs(steps[1]) == pytest.approx(2190.0, rel=1e-9)
+    assert [s.solution.obj for s in steps] == pytest.approx([481_800.0] * 2, rel=1e-9)

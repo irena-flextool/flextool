@@ -558,3 +558,20 @@ def test_split_period_chain_total_cap(tmp_path):
     out.mkdir()
     pq = write_run_outputs(steps, tmp_path / "w", "base", out)
     assert _annual_line(pq, "CO2 fee") == pytest.approx([0.0438], rel=1e-9)
+
+
+def test_split_period_chain_has_no_period_total_rows(tmp_path):
+    """A ``period_total`` user constraint (coal output <= 1e6 a year) on the split chain: s1 and s2 each hold 2 of the
+    4 h of p1, so neither writes its row and no solve of the run enforces it: the run stops before solving."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    spec = _chain_split_period(_spec(caps=[PERIOD_CAP]))
+    spec["entities"].append(["constraint", "coal_cap", None])
+    coef = pack({"index_type": "str", "index_name": "constraint", "data": [["coal_cap", 1.0]]}, "map")
+    spec["parameter_values"] += [
+        ["constraint", "coal_cap", "sense", pack("less_than", "str"), "init"],
+        ["constraint", "coal_cap", "constant", scalar(1e6), "init"],
+        ["constraint", "coal_cap", "constraint_period_method", pack("period_total", "str"), "init"],
+        ["unit__outputNode", ["coal_u", "elec"], "constraint_flow_coeff", coef, "init"]]
+    with pytest.raises(FlexToolConfigError, match="solves 's1', 's2' each hold only a part of their periods"):
+        _run(spec, tmp_path)

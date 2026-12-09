@@ -1,10 +1,15 @@
-"""The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22): what a solve reads of the CO2 its
-chain already realized, and how much of the horizon it reaches (``load_co2_rolling_carry``, the consumers
-``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).
+"""The carry of the CO2 caps across rolls and the solves of a chain (#38, Q22, item 1042): what a solve reads of
+the CO2 its chain already realized, and how much of the horizon it reaches (``load_co2_rolling_carry``, the
+consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).
 
 A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
-hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share, so
-its f_d_k is the share reached of the whole period and every hour of it has one weight in co2_max_total.
+hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  A
+period that earlier solves realized and a later solve only sees (a co2_max_total solve sees every period; item
+1042) is known to that solve as the hours earlier solves realized of it plus its own complete hours of it:
+co2_max_total weighs every hour of such a period by share*[d] = period_share[d] + hours_before_solve[d] / 8760
+(:func:`split_share`), and its share reached is f*[d] = (realized hours + this roll's hours) / (share*[d] · 8760)
+(:func:`split_f_d_k`).  A solve whose periods no earlier solve realized (every single solve, every rolling solve that
+holds its periods alone) has no such period, so its rows are unchanged.
 """
 from __future__ import annotations
 
@@ -13,8 +18,43 @@ from pathlib import Path
 import polars as pl
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import rename_to_axis
+from flextool.engine.input._axis_enums import join_aligned, rename_to_axis
+from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.preprocess.params._branch import fan_period_labels, period_branch_pairs_lf
+
+
+def _hours_before_solve(provider) -> "Param | None":
+    """``(d,)`` hours earlier solves of the chain realized of the solve's periods, None without any."""
+    if not provider.has("solve_data/hours_realized_by_earlier_solves"):
+        return None
+    raw = provider.get("solve_data/hours_realized_by_earlier_solves")
+    if raw is None or raw.height == 0:
+        return None
+    return Param(("d",), raw.pipe(rename_to_axis, {"period": "d"})
+                 .select("d", pl.col("value").cast(pl.Float64, strict=False)))
+
+
+def split_share(period_share: pl.DataFrame, before: pl.DataFrame) -> pl.DataFrame:
+    """``[d, value]`` share* = period_share + hours_before_solve / 8760 for the periods of *before* (the split
+    periods)."""
+    return (join_aligned(period_share.select("d", share="value"), before.select("d", hours="value"),
+                         on="d", how="inner")
+            .select("d", value=pl.col("share") + pl.col("hours") / HOURS_PER_YEAR))
+
+
+def split_f_d_k(fdk: pl.DataFrame, before: pl.DataFrame, provider) -> pl.DataFrame:
+    """*fdk* ``[d, value]`` with each split period's value f_d_k · share / share*: the share reached of the hours
+    known so far (its f_d_k counts the realized hours of the earlier solves against this solve's own hours only)."""
+    if not provider.has("solve_data/complete_period_share_of_year_calc"):
+        return fdk
+    share = (provider.get("solve_data/complete_period_share_of_year_calc").pipe(rename_to_axis, {"period": "d"})
+             .select("d", pl.col("value").cast(pl.Float64, strict=False)))
+    star = split_share(share, before).rename({"value": "star"})
+    return (join_aligned(fdk, join_aligned(share.rename({"value": "share"}), star, on="d", how="inner"),
+                         on="d", how="left")
+            .with_columns(value=pl.when(pl.col("star").is_null()).then(pl.col("value"))
+                          .otherwise(pl.col("value") * pl.col("share") / pl.col("star")))
+            .select("d", "value"))
 
 
 def _fan_members(workdir: Path, provider) -> "tuple[set[str], dict[str, str]]":
@@ -38,8 +78,8 @@ def _fan_members(workdir: Path, provider) -> "tuple[set[str], dict[str, str]]":
 
 
 def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
-    """``(p_co2_f_d_k, p_co2_cum_realized_tonnes, p_co2_cum_realized_represented, horizon_fraction_reached)`` for
-    the CO2 cap rolling / chained carry (#38, Q22).
+    """``(p_co2_f_d_k, p_co2_cum_realized_tonnes, p_co2_cum_realized_represented, horizon_fraction_reached,
+    p_co2_hours_before_solve)`` for the CO2 cap rolling / chained carry (#38, Q22, item 1042).
 
     ``p_co2_f_d_k`` — the raw ``solve_data/f_d_k.csv`` Param ``(d,)``: the same per-period "share of
     d's hours reached by the end of this roll's horizon" the commodity ladder's annual tier cap uses
@@ -63,10 +103,15 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
     for its own carried weight, ``p_ladder_cum_weight``). The fraction of the chain's total represented
     years reached by the end of this roll — scales ``co2_max_total``'s fixed whole-horizon budget down
     to "allocated so far". ``1.0`` (the old, full-cap-every-roll behaviour) outside rolling / chained
-    solves, or when either CSV is unavailable (a fixture that skips the derived-param pass).
+    solves, or when either CSV is unavailable (a fixture that skips the derived-param pass).  A period that the
+    solves of a chain split counts its share reached of the hours known so far (:func:`split_f_d_k`).
+
+    ``p_co2_hours_before_solve`` — ``(d,)`` the hours of the solve's periods that earlier solves of the chain
+    realized (``solve_data/hours_realized_by_earlier_solves``, ``emit/_period_calc``); ``None`` without such a
+    period (every single solve and every rolling solve that holds its periods alone).
     """
     if provider is None:
-        return None, None, None, 1.0
+        return None, None, None, 1.0, None
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
 
@@ -80,6 +125,7 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
             if fdk_df.height == 0:
                 fdk_df = None
     p_fdk = Param(("d",), fdk_df) if fdk_df is not None else None
+    before = _hours_before_solve(provider)
 
     realized_raw = read_handoff_frame(provider, K.HANDOFF_CUMULATIVE_CO2)
     p_realized = None
@@ -112,9 +158,10 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
                      .group_by("d").agg(pl.col("p_years_represented").sum().alias("years")))
             total_years = float(years["years"].sum())
             if total_years > 0.0 and fdk_df is not None:
-                fdk_of = {str(a): float(v) for a, v in zip(fdk_df["d"].to_list(), fdk_df["value"].to_list())
+                fdk_frame = fdk_df if before is None else split_f_d_k(fdk_df, before.frame, provider)
+                fdk_of = {str(a): float(v) for a, v in zip(fdk_frame["d"].to_list(), fdk_frame["value"].to_list())
                           if v is not None}
-                eff = fdk_df.with_columns(pl.col("d").cast(pl.Utf8)).select("d", pl.col("value").alias("fdk"))
+                eff = fdk_frame.with_columns(pl.col("d").cast(pl.Utf8)).select("d", pl.col("value").alias("fdk"))
                 if first_member:
                     eff = eff.with_columns(pl.col("d").replace_strict(
                         {a: fdk_of.get(b, 0.0) for a, b in first_member.items()}, default=pl.col("fdk"),
@@ -123,7 +170,7 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
                            .with_columns(pl.col("fdk").fill_null(0.0)))
                 fraction_reached = min(
                     float((reached["years"] * reached["fdk"]).sum()) / total_years, 1.0)
-    return p_fdk, p_realized, p_realized_rep, fraction_reached
+    return p_fdk, p_realized, p_realized_rep, fraction_reached, before
 
 
 def load_co2_plan_quota(provider) -> "tuple[Param | None, Param | None]":

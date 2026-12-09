@@ -1143,7 +1143,11 @@ the hours the run realizes of it (`_realized_overlap.split_period_hours`, after 
 own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
 outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
 complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
-scaling sums its own complete steps).
+scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
+`co2_max_total` solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
+plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  A solve that holds only a part of a
+split period writes no `period_total` user-constraint row of it (W-0598); no such row anywhere is an error
+(`_realized_overlap.check_period_total_on_split_periods`).
 
 The other attributes are not carriers: `unit_detail` / `online_left_out`
 ([Solve-level detail reduction](#solve-level-detail-reduction)), and

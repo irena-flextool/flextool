@@ -13,13 +13,13 @@ import logging
 import pytest
 
 from flextool.engine.solve._realized_overlap import (
+    check_period_total_on_split_periods,
     DispatchOverlap,
     InvestOverlap,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
     split_period_hours,
-    warn_period_total_on_split_periods,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
 )
@@ -349,14 +349,35 @@ def test_split_period_hours_ignores_a_period_a_solve_does_not_realize():
     assert split_period_hours(lists, {"s1": "s1", "s2": "s2"}, {"s1": {"p1"}, "s2": set()}) == {}
 
 
-def test_period_total_constraints_on_a_split_period_warn_once_per_period(caplog):
-    """W-0598 names the period_total constraints, once for the split period p1; nothing without such constraints."""
-    split = {"s1": {"p1": 12.0}, "s2": {"p1": 12.0}}
-    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
-        warn_period_total_on_split_periods(None, split)
-        warn_period_total_on_split_periods(["gas_share"], {})
+def _period_total_cfg(enforcing: set[str]):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(period_total_constraints=["gas_share"], period_total_enforcing_solves=set(enforcing))
+
+
+def test_period_total_on_a_split_period_warns_for_the_solves_that_hold_a_part(caplog):
+    """s1 holds p1 whole (t1-t4, 4 h) and p0; s2 re-realizes t3-t4 of p1: p1 is split (4 h).  s1's own 4 h are the
+    whole period, so it writes the row; s2 holds a part: W-0598 for p1, the debug line names s2 only.  s1 enforces
+    the constraint, so the run goes on."""
+    split = {"s1": {"p1": 4.0}, "s2": {"p1": 4.0}}
+    own = {"s1": {"p0": _window(1, 1), "p1": _window(1, 4)}, "s2": {"p1": _window(3, 4)}}
+    with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
+        check_period_total_on_split_periods(_period_total_cfg({"s1", "s2"}), {}, {}, own)
         assert _warnings(caplog) == []
-        warn_period_total_on_split_periods(["gas_share"], split)
+        check_period_total_on_split_periods(_period_total_cfg({"s1", "s2"}), split, {}, own)
     (msg,) = _warnings(caplog)
-    assert msg == ("Warning: no period_total user constraint rows in the solves splitting period 'p1' ('gas_share') "
+    assert msg == ("Warning: no period_total rows in the solves holding a part of period 'p1' ('gas_share') "
                    "[W-0598]")
+    debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert any("'s2'" in line and "'s1'" not in line for line in debug)
+
+
+def test_period_total_held_only_in_parts_of_split_periods_is_an_error():
+    """s1 holds t1-t2 of p1 and s2 t3-t4 (the run's 4 h): each holds only a part of its only period, so no solve
+    writes the period_total rows and the run stops."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    split = {"s1": {"p1": 4.0}, "s2": {"p1": 4.0}}
+    own = {"s1": {"p1": _window(1, 2)}, "s2": {"p1": _window(3, 4)}}
+    with pytest.raises(FlexToolConfigError, match="no solve of the run enforces them"):
+        check_period_total_on_split_periods(_period_total_cfg({"s1", "s2"}), split, {}, own)
