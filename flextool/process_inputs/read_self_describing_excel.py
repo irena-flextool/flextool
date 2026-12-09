@@ -26,10 +26,8 @@ logger = logging.getLogger(__name__)
 # Keywords recognised in the definition column (row labels)
 # ---------------------------------------------------------------------------
 
-# The row of a ladder sheet (price / quantity columns) that names the parameter the ladder belongs to, e.g.
-# ``fee_above``: the sheet name is not used for it, as several classes have fee parameters of one name and a long
-# sheet name is cut to Excel's 31 characters.  A workbook from FlexTool 4.8 or earlier has no such row: its ladder
-# sheet is named after the parameter.
+# The row of a ladder sheet (price / quantity columns) naming its parameter (``fee_above``): fee names repeat across
+# classes and sheet names are cut at 31 characters.  Workbooks of 4.8 and earlier lack it (sheet name = parameter).
 LADDER_ROW = "ladder"
 
 ROW_KEYWORDS = frozenset({
@@ -1044,22 +1042,8 @@ def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
     max_row = _actual_max_row(ws)
 
-    # Find entity element columns (columns in definition row between entity def and first
-    # non-structural column).  These are the dimension name columns.
-    for c in sorted(meta.col_defs.keys()):
-        defn = meta.col_defs[c].lower()
-        if not (defn == "alternative" or defn.startswith("entity") or
-                defn.startswith("filter") or defn.startswith("index")):
-            continue
-        if defn == "alternative" or defn.startswith("filter") or defn.startswith("index"):
-            continue
-        # This is an entity-related column but not the entity def itself
-        # Actually, the entity def column has the "entity:" prefix.
-        # The dimension columns follow it and have plain dimension names.
-
-    # Simpler approach: entity def column + subsequent dimension columns
-    # are identified from the entity_classes definitions.
-    # The entity column index is the one with "entity:" in col_defs.
+    # The entity def column ("entity:" in col_defs) and the dimension columns after it (as many as the
+    # entity_classes definitions have dimensions) name the entity.
     entity_col: int | None = None
     for c, defn in meta.col_defs.items():
         if defn.lower().startswith("entity"):

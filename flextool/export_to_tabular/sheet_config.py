@@ -95,6 +95,19 @@ def _numeric_type_list(entity_class: str, param_name: str) -> tuple[str, ...]:
     return tuple(sorted(types))
 
 
+def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
+    """Whether *value* of a parameter that takes a number or a tier ladder (:data:`LADDER_PARAMS`, the compliance
+    fees) is a ladder: its tier level is named ``tier`` (:func:`is_ladder_path`), as the model reads it.  Such a
+    value goes to the parameter's ladder sheet, any other to the sheets of the number shapes."""
+    from flextool.engine.input._param_shapes import LADDER_PARAMS, is_ladder_path
+    from flextool.engine.input._spinedb_reader import SpineDbReader
+    from spinedb_api import Map
+
+    if (entity_class, param_name) not in LADDER_PARAMS or not isinstance(value, Map):
+        return False
+    return is_ladder_path(tuple(SpineDbReader._index_name_path(value)))
+
+
 def classify_param_types(
     param_type_list: tuple | None,
     entity_class: str = "",
@@ -109,7 +122,7 @@ def classify_param_types(
     level is the ``{price, quantity}`` facet, not a temporal axis, so it never shares a sheet with constants and
     never goes to a stochastic sheet.  A parameter that takes a number or a ladder (:data:`LADDER_PARAMS`, the
     compliance fees) gets the layouts of its number shapes (:func:`_numeric_type_list`) and ``'ladder'``; each
-    writer takes only its own kind of value (:func:`excel_writer.is_ladder_value`).
+    writer takes only its own kind of value (:func:`is_ladder_value`).
     """
     kind = _ladder_kind(entity_class, param_name)
     if kind == "only":
@@ -162,7 +175,7 @@ def _has_time_indexed_values(
     Uses the IndexClassifier from excel_writer if available, falling back to
     a simple index_name=='time' check.
     """
-    from flextool.export_to_tabular.excel_writer import _is_time_indexed_map, is_ladder_value
+    from flextool.export_to_tabular.excel_writer import _is_time_indexed_map
     from spinedb_api import Map
 
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():
@@ -183,7 +196,6 @@ def _has_nested_map_values(
     sheet; the multi-index stochastic writer holds them.  A tier ladder of a parameter that takes a number or a
     ladder is not one: the ladder sheet holds it.
     """
-    from flextool.export_to_tabular.excel_writer import is_ladder_value
     from spinedb_api import Map
 
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():

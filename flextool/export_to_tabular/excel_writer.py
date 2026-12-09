@@ -53,7 +53,7 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value
 from flextool.process_inputs.read_self_describing_excel import LADDER_ROW
 from flextool.units_of_measure import parameter_unit_text
 
@@ -1641,18 +1641,6 @@ def _xlsx_safe_float(value: Any) -> Any:
     return nat
 
 
-
-
-def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
-    """Whether *value* of a parameter that takes a number or a tier ladder (:data:`LADDER_PARAMS`, the compliance
-    fees) is a ladder: its tier level is named ``tier`` (:func:`is_ladder_path`), as the model reads it.  Such a
-    value goes to the parameter's ladder sheet, any other to the sheets of the number shapes."""
-    from flextool.engine.input._param_shapes import LADDER_PARAMS, is_ladder_path
-    from flextool.engine.input._spinedb_reader import SpineDbReader
-
-    if (entity_class, param_name) not in LADDER_PARAMS or not _is_map(value):
-        return False
-    return is_ladder_path(tuple(SpineDbReader._index_name_path(value)))
 
 
 def _walk_ladder_map(
