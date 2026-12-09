@@ -825,7 +825,7 @@
         "float"
       ],
       null,
-      "[the constraint's own unit] Right-hand side of the user constraint. A period map gives each period its own value; it must cover every period of the solve. Constant or period. inf (sense less_than) or -inf (greater_than) means no constraint in that period.",
+      "[the constraint's own unit] Right-hand side of the user constraint. A period map gives each period its own value; it must cover every period of the solve. Constant or period; with constraint_period_method window_total also time or period+time (the value at each window's first step). inf (sense less_than) or -inf (greater_than) means no constraint in that period (window).",
       "constraint"
     ],
     [
@@ -836,7 +836,15 @@
         "str"
       ],
       "constraint_period_methods",
-      "[choice] How the user constraint is applied in time. per_timestep (default): a row for every time step (a constraint with only capacity terms has one row per period). period_total: one row per period over the sum of the time steps, each step's terms times its duration and weight, annualised (divided by the period's share of a year): flows count in MWh per year and units online in unit-hours per year; capacity terms and their existing capacity are multiplied by the hours of the year, and constant is per year. A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the whole period; otherwise the solve leaves it out with a warning. Constant.",
+      "[choice] How the user constraint is applied in time. per_timestep (default): a row for every time step (a constraint with only capacity terms has one row per period). period_total: one row per period over the sum of the time steps, each step's terms times its duration and weight, annualised (divided by the period's share of a year): flows count in MWh per year and units online in unit-hours per year; capacity terms and their existing capacity are multiplied by the hours of the year, and constant is per year. A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the whole period; otherwise the solve leaves it out with a warning. window_total: one row per window of constraint_window hours over the window's total, each step's terms times its duration (plain hours, not annualised): flows in MWh and units online in unit-hours; capacity terms and their existing capacity are multiplied by the window's hours, and constant is per window (a time series gives each window the value at its first step). A state coefficient is not allowed. Constant.",
+      "constraint"
+    ],
+    [
+      "constraint",
+      "constraint_window",
+      null,
+      null,
+      "[hours] Window length of a user constraint with constraint_period_method window_total: one row per window over the window's total. Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary inside a time step is an error. Constant or period. Not set: no window.",
       "constraint"
     ],
     [
@@ -922,6 +930,14 @@
     ],
     [
       "flowGroup",
+      "flow_window",
+      null,
+      null,
+      "[hours] Window length of the group's max_window_flow and min_window_flow: the average net flow into the group over each window of this many hours is limited. Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary inside a time step is an error. Constant or period. Not set: no window. Needs max_window_flow or min_window_flow.",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
       "max_cumulative_flow",
       null,
       null,
@@ -938,6 +954,14 @@
     ],
     [
       "flowGroup",
+      "max_window_flow",
+      null,
+      null,
+      "[MW] Largest allowed average net flow into the group over each window of flow_window hours (the energy limit is this times the window's hours, plain hours without time-step weights). Works together with max_cumulative_flow and max_instant_flow. The value at a window's first time step applies to the whole window (a time series gives each window its own value, e.g. weekdays only). Constant, period, time or period+time. inf means no limit for that window. Needs flow_window.",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
       "min_cumulative_flow",
       null,
       null,
@@ -950,6 +974,14 @@
       null,
       null,
       "[MW] Minimum instantenous flow for the aggregated flow of all group members. Constant, period, time or period+time. -inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
+      "min_window_flow",
+      null,
+      null,
+      "[MW] Smallest allowed average net flow into the group over each window of flow_window hours (the energy limit is this times the window's hours, plain hours without time-step weights). Works together with min_cumulative_flow and min_instant_flow. The value at a window's first time step applies to the whole window (a time series gives each window its own value, e.g. weekdays only). Constant, period, time or period+time. -inf means no limit for that window. Needs flow_window.",
       "flow_limit"
     ],
     [
@@ -4006,9 +4038,27 @@
     ],
     [
       "constraint",
+      "constant",
+      "map",
+      2
+    ],
+    [
+      "constraint",
       "constraint_period_method",
       "str",
       0
+    ],
+    [
+      "constraint",
+      "constraint_window",
+      "float",
+      0
+    ],
+    [
+      "constraint",
+      "constraint_window",
+      "map",
+      1
     ],
     [
       "constraint",
@@ -4174,6 +4224,18 @@
     ],
     [
       "flowGroup",
+      "flow_window",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "flow_window",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
       "max_cumulative_flow",
       "float",
       0
@@ -4204,6 +4266,24 @@
     ],
     [
       "flowGroup",
+      "max_window_flow",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "max_window_flow",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
+      "max_window_flow",
+      "map",
+      2
+    ],
+    [
+      "flowGroup",
       "min_cumulative_flow",
       "float",
       0
@@ -4229,6 +4309,24 @@
     [
       "flowGroup",
       "min_instant_flow",
+      "map",
+      2
+    ],
+    [
+      "flowGroup",
+      "min_window_flow",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "min_window_flow",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
+      "min_window_flow",
       "map",
       2
     ],
@@ -6885,6 +6983,13 @@
       "constraint_period_methods",
       [
         "\"period_total\"",
+        "str"
+      ]
+    ],
+    [
+      "constraint_period_methods",
+      [
+        "\"window_total\"",
         "str"
       ]
     ],
