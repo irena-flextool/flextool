@@ -61,6 +61,14 @@ def _xrandr_line(width: int, height: int, dpi: float) -> str:
     return f"screen connected primary {width}x{height}+0+0 (normal) {mm_w}mm x {mm_h}mm\n"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_scaling_state(monkeypatch):
+    """The module state apply_dpi_scaling / scale_theme_fonts write, fresh per test and restored after it."""
+    monkeypatch.setattr(platform_utils, "_XFT_POINT_DPI", [None])
+    monkeypatch.setattr(platform_utils, "_THEME_FONT_BASE", {})
+    monkeypatch.setattr(platform_utils, "_THEME_FACTOR", [1.0])
+
+
 @pytest.fixture
 def linux(monkeypatch):
     """Linux with no Xft.dpi, no GDK_SCALE, no FLEXTOOL_DPI and no xrandr, unless a test sets them."""

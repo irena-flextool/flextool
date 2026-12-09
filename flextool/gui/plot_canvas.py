@@ -150,6 +150,16 @@ class PlotCanvas(ttk.Frame):
         toolbar_frame = ttk.Frame(self)
         toolbar_frame.grid(row=2, column=0, columnspan=2, sticky="ew")
         self._toolbar = NavigationToolbar2Tk(self._canvas, toolbar_frame)
+        # The toolbar's x/y readout font is a 10-pt Font of matplotlib's own, set back to 10 pt at every
+        # _rescale: give it the GUI's size for 10 pt (pixels where Xft would draw points at another DPI).
+        self._fit_toolbar_font()
+        rescale = self._toolbar._rescale
+
+        def _rescale_keep_font() -> None:
+            rescale()
+            self._fit_toolbar_font()
+
+        self._toolbar._rescale = _rescale_keep_font
         self._toolbar.update()
 
         # ── Hover tooltip for middle-truncated bar tick labels ──────
@@ -332,13 +342,29 @@ class PlotCanvas(ttk.Frame):
             if abs(w - old_w) > 4 and self.on_width_changed is not None:
                 self.on_width_changed()
 
+    def _fit_toolbar_font(self) -> None:
+        from flextool.gui.ui_metrics import font_size
+
+        font = getattr(self._toolbar, "_label_font", None)
+        if font is not None:
+            try:
+                font.configure(size=font_size(self, 10))
+            except tk.TclError:
+                pass
+
     def available_width_in(self) -> float | None:
-        """The width of the plot area in inches at the figure DPI (what a figure may take without a horizontal
-        scroll bar), or ``None`` before the area is laid out."""
+        """The width of the plot area in inches at the DPI the next figure is drawn at (what it may take without
+        a horizontal scroll bar), or ``None`` before the area is laid out.  Measured as if the vertical scroll bar
+        showed: a figure taller than the area gets one, which narrows the area without a resize event."""
         w = self._scroll_canvas.winfo_width()
-        if w < 2 or self._system_dpi <= 0:
+        if w < 2:
             return None
-        return w / self._system_dpi
+        if not self._vscroll.winfo_ismapped():
+            w -= self._vscroll.winfo_reqwidth()
+        dpi = self._detect_system_dpi()
+        if dpi <= 0:
+            return None
+        return max(w, 1) / dpi
 
     def _size_and_draw(self) -> None:
         """Set the figure to its natural pixel size, update scroll region, draw."""

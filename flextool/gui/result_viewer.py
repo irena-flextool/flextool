@@ -692,6 +692,8 @@ class ResultViewer(tk.Toplevel):
         #: (plan, file index, subplot columns) of the plan figure on screen: a resize that changes the columns
         #: that fit replots it (plan.fitted_subplots_per_row).
         self._fit_state: tuple | None = None
+        #: The left column's default width when no position was saved (_restore_sash_position), else None.
+        self._default_left_px: int | None = None
         self._plot_canvas._cache.max_gb = self._viewer_settings.cache_gb
         self._plot_canvas.grid(row=1, column=0, sticky="nsew")
         self._plot_canvas.show_message("Select a plot to display")
@@ -4631,6 +4633,7 @@ class ResultViewer(tk.Toplevel):
             if target <= 0:
                 # Nothing saved: a share of the width, not what the trees ask for.
                 target = default_left_pane_px(paned_total, self._char_width)
+                self._default_left_px = target
             if target > 0:
                 self._paned.sashpos(0, target)
         except (tk.TclError, IndexError):
@@ -4676,7 +4679,11 @@ class ResultViewer(tk.Toplevel):
         self._viewer_settings.layout_cw = self._char_width
         self._viewer_settings.window_geometry[monitor_signature(self)] = self.geometry()
         try:
-            self._viewer_settings.left_pane_width = self._paned.sashpos(0)
+            # Saved only when the divider was dragged off the default: an untouched default stays a share of
+            # the window (default_left_pane_px), whatever size the window opens at next time.
+            position = self._paned.sashpos(0)
+            if self._default_left_px is None or abs(position - self._default_left_px) > 2:
+                self._viewer_settings.left_pane_width = position
         except (tk.TclError, IndexError):
             pass
         try:

@@ -17,10 +17,14 @@
   also in the dialogs that had fixed sizes (solver settings, update, database upgrade), and the UI font size
   setting now changes the theme's text too. `FLEXTOOL_DPI` still overrides without a cap (one below 96 now also
   shrinks the theme fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens
-  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), and its
-  "Project:" label is no longer covered by the project list at large text sizes.
+  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), its
+  "Project:" label is no longer covered by the project list at large text sizes, the text of the update and
+  database-upgrade dialogs wraps at a width that grows with the display scale (440 px at 100 %), and the solver
+  settings dialog's heading follows the UI font.
 - **The result viewer gives the plots more room.** Without a saved divider position the Scenarios / Plots column
-  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for. A plot's
+  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for; the position is
+  saved only when the divider was dragged. A position saved by an earlier version stays until **Reset window
+  layout** (UI settings). A plot's
   `subplots_per_row` is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
   they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
   number that fits. Bar plots and the PNG files keep the configured columns.
