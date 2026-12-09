@@ -1122,28 +1122,6 @@ def cdt_filter(source: "InputSource", sense: str,
 # §1.7 — Profile filter Projections
 # ---------------------------------------------------------------------------
 
-def _profile_filter(source: "InputSource",
-                     profile_class: str,
-                     dim_renames: dict[str, str],
-                     out_cols: tuple[str, ...],
-                     method: str) -> pl.DataFrame:
-    """Filter a profile-method relationship by ``method`` value.
-
-    ``dim_renames`` maps Spine column names → polar_high column names;
-    ``out_cols`` is the projection.
-    """
-    df = _try_param(source, profile_class, "profile_method")
-    if df is None:
-        empty_schema = {c: pl.Utf8 for c in out_cols}
-        return _empty(empty_schema)
-    return (df.lazy()
-              .filter(pl.col("value") == method)
-              .pipe(rename_to_axis, dim_renames)
-              .select(*out_cols)
-              .sort(*out_cols)
-              .collect())
-
-
 def process_profile_upper(source: "InputSource") -> pl.DataFrame:
     """Unit / connection profile arcs with ``profile_method=upper_limit``.
 
