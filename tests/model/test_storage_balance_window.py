@@ -366,6 +366,23 @@ def test_a1_period_map_is_the_constant(tmp_path_factory) -> None:
             == cstr_over(build(constant.flex_data), "storage_balance_window").sort("t").rows())
 
 
+# ── A10: a period whose last window is one time step ─────────────────────────────────────────────────────────────
+#
+# 25 hourly steps, W = 24: windows t0001-t0024 and t0025 (one step, the period's end).  cheap only at t0025; A7's
+# storage_solve_horizon_method use_reference_price (50 CUR/MWh at the end of the solve).  The one-step window has no
+# row, so S may change its state at t0025: it charges its flow limit, 22.5 MWh (25 MWh of cheap at 10, worth
+# 22.5 x 50): the state at t0025 is 22.5.  A row there would hold it at the state at t0024 (0).  One row, at t0024.
+
+def test_a10_a_one_step_window_has_no_row(tmp_path_factory) -> None:
+    base = _base(steps=25, inflow=[0.0] * 25, cheap_avail=[0.0] * 24 + [1.0])
+    part = _round_trip(**SIZES, **REFERENCE_PRICE, storage_balance_window=24.0)
+    step = _last(tmp_path_factory, "twa_a10", base[0] + part[0], base[1] + part[1])
+    state = _state_mwh(step)
+    assert len(state) == 25
+    assert state[23] == pytest.approx(0.0, abs=1e-6) and state[24] == pytest.approx(22.5, abs=1e-6)
+    assert cstr_over(build(step.flex_data), "storage_balance_window")["t"].to_list() == ["t0024"]
+
+
 # ── A7: a chain of two solves whose first solve starts inside a window ───────────────────────────────────────────
 #
 # A1's storage (W = 24) with storage_solve_horizon_method use_reference_price, the stored energy valued at 50

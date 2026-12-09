@@ -591,7 +591,8 @@ How the windows are placed (the same rules hold for every window parameter):
   multiple of 168), or midnight would not fall where the names say: otherwise the run stops with an error that names
   the step. A period's first window starts at
   its first time step and its last window ends at its end, so they may be shorter than W. A window of one time step
-  keeps the state of that step equal to the state before it.
+  (for example a period's last step after its last full window) has no balance row: the state may change in that
+  step.
 - A window boundary must fall on a time-step boundary, also with the solve's `new_stepduration` and with the
   `new_stepduration` of a group of the storage's node. Otherwise the run stops with an error that names the
   storage, the window and the time step.
