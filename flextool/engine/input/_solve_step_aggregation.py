@@ -68,6 +68,9 @@ TIME_AGGREGATION: dict[tuple[str, str], Agg] = {
     # A compliance fee is a price per unit of deviation per hour (priced limits).
     ("constraint", "fee_above"): Agg.MEAN,
     ("constraint", "fee_below"): Agg.MEAN,
+    # A flow-group compliance fee on the instant-flow rows: a price per MWh of deviation in a step.
+    ("flowGroup", "fee_above_max_instant_flow"): Agg.MEAN,
+    ("flowGroup", "fee_below_min_instant_flow"): Agg.MEAN,
     ("flowGroup", "max_instant_flow"): Agg.MEAN,
     ("flowGroup", "min_instant_flow"): Agg.MEAN,
     ("group", "co2_price"): Agg.MEAN,
@@ -125,6 +128,8 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("connection", "startup_cost"),
     ("connection__node", "constraint_flow_coeff"),
     ("constraint", "constant"),
+    ("flowGroup", "fee_above_max_cumulative_flow"),
+    ("flowGroup", "fee_below_min_cumulative_flow"),
     ("flowGroup", "max_cumulative_flow"),
     ("flowGroup", "min_cumulative_flow"),
     ("group", "capacity_margin_absolute"),

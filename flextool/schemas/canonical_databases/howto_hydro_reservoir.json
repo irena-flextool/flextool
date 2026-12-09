@@ -1229,6 +1229,38 @@
     ],
     [
       "flowGroup",
+      "fee_above_max_cumulative_flow",
+      null,
+      null,
+      "[CUR/MWh] Compliance fee for the net flow into the group going above its max_cumulative_flow: the realized excess of each period costs this fee per MWh, instead of the limit being hard. In a rolling solve or a chain of solves the fee is settled once from the realized flow of the period. Constant, period or ladder (no time series). A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW of average flow over the period, and beyond a finite last tier the limit is hard. Not set or inf: no fee (the limit stays hard). 0: no limit (with a warning). A negative fee is an error.",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_instant_flow",
+      null,
+      null,
+      "[CUR/MWh] Compliance fee for the net flow into the group going above its max_instant_flow: the excess costs this fee per MWh in each time step (e.g. a soft import cap), instead of the limit being hard. Constant, period, time, period + time or ladder. A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW, and beyond a finite last tier the limit is hard. Not set or inf: no fee (the limit stays hard). 0: no limit (with a warning). A negative fee is an error.",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_cumulative_flow",
+      null,
+      null,
+      "[CUR/MWh] Compliance fee for the net flow into the group staying below its min_cumulative_flow: the realized shortfall of each period costs this fee per MWh (e.g. the payment of a take-or-pay contract), instead of the limit being hard. In a rolling solve or a chain of solves the fee is settled once from the realized flow of the period. Constant, period or ladder (no time series). A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW of average flow over the period, and beyond a finite last tier the limit is hard. Not set or inf: no fee (the limit stays hard). 0: no limit (with a warning). A negative fee is an error.",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_instant_flow",
+      null,
+      null,
+      "[CUR/MWh] Compliance fee for the net flow into the group staying below its min_instant_flow: the shortfall costs this fee per MWh in each time step, instead of the limit being hard. Constant, period, time, period + time or ladder. A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW, and beyond a finite last tier the limit is hard. Not set or inf: no fee (the limit stays hard). 0: no limit (with a warning). A negative fee is an error.",
+      "flow_limit"
+    ],
+    [
+      "flowGroup",
       "flow_aggregator",
       [
         "\"none\"",
@@ -4275,6 +4307,102 @@
       "sense",
       "str",
       0
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_cumulative_flow",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_cumulative_flow",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_cumulative_flow",
+      "map",
+      2
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_cumulative_flow",
+      "map",
+      3
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_instant_flow",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_instant_flow",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_instant_flow",
+      "map",
+      2
+    ],
+    [
+      "flowGroup",
+      "fee_above_max_instant_flow",
+      "map",
+      3
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_cumulative_flow",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_cumulative_flow",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_cumulative_flow",
+      "map",
+      2
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_cumulative_flow",
+      "map",
+      3
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_instant_flow",
+      "float",
+      0
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_instant_flow",
+      "map",
+      1
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_instant_flow",
+      "map",
+      2
+    ],
+    [
+      "flowGroup",
+      "fee_below_min_instant_flow",
+      "map",
+      3
     ],
     [
       "flowGroup",

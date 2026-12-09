@@ -390,6 +390,11 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Choice how the investments behave after unit runs out of lifetime. Automatic reinvestment causes the model to keep the capacity until the en...
     ('lifetime_method', 'unit'): QuantityType.DIMENSIONLESS,
     # Choice how the investments behave after unit runs out of lifetime. Automatic reinvestment causes the model to keep the capacity until the en...
+    # Compliance fees of the flow-group limits [CUR/MWh] (a ladder's tier quantities in MW).
+    ('fee_above_max_cumulative_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
+    ('fee_above_max_instant_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
+    ('fee_below_min_cumulative_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
+    ('fee_below_min_instant_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
     ('max_cumulative_flow', 'flowGroup'): QuantityType.POWER,
     # [MW] Largest allowed average flow into the group. A constant gives one limit per solve; a period map gives one limit per period. Average flo...
     ('max_flow_for_unconstrained_variables', 'model'): QuantityType.POWER,

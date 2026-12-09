@@ -155,6 +155,22 @@ def _split(b: "_Build", over: pl.DataFrame,
     return fine, coarse, int(with_b["__part"].sum())
 
 
+def covered_steps(over: pl.DataFrame, partition: pl.DataFrame) -> pl.DataFrame:
+    """The rows ``(key…, d, b_first, t)`` of ``partition`` (:func:`row_partition` / ``coarse_row_partition``) whose
+    coarse step ``over`` (``key…, d, t``) has a row at every fine step: the steps that :func:`add_row_rule_cstr`
+    makes coarse rows (the others stay per solve step, :func:`_split`).  Keys compared as Utf8; ``partition``'s
+    dtypes kept."""
+    keys = [c for c in partition.columns if c not in ("b_first", "t", "w")]
+    on = [f"__{c}" for c in (*keys, "t")]
+    have = (over.select(*(pl.col(c).cast(pl.Utf8).alias(f"__{c}") for c in (*keys, "t"))).unique()
+            .with_columns(__hit=pl.lit(True)))
+    probe = (partition.select(*keys, "b_first", "t")
+             .with_columns(*(pl.col(c).cast(pl.Utf8).alias(f"__{c}") for c in (*keys, "t"))))
+    full = (probe.join(have, on=on, how="left", maintain_order="left")
+            .with_columns(__all=pl.col("__hit").fill_null(False).all().over([*keys, "b_first"])))
+    return full.filter(pl.col("__all")).select(*keys, "b_first", "t")
+
+
 def _no_event(name: str) -> None:
     """Raise when ``name`` is an event variable (start-ups / shut-downs: the ``first`` mode of
     ``output._coarse_flows.COARSE_VARS``) on the fine grid: an event is registered at a coarse step's first fine step

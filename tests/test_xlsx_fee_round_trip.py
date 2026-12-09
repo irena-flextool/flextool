@@ -1,5 +1,6 @@
 """Workbook round-trip of the compliance fees ``constraint.fee_above`` / ``fee_below`` in every shape they take: a
-constant, a period map, a time map, a period + time map, a tier ladder and a period + tier ladder.
+constant, a period map, a time map, a period + time map, a tier ladder and a period + tier ladder; and of the four
+flow-group fees (``flowGroup.fee_above_max_cumulative_flow`` ...) in theirs (no time shapes on a cumulative fee).
 
 A fee parameter takes both numbers and ladders (``_param_shapes.LADDER_PARAMS``), so its values are split over two
 kinds of sheet: the numbers go to the class's own constant / periodic / time / multi-index sheets (as
@@ -54,6 +55,24 @@ VALUES: list[tuple[str, object, object]] = [
 CASES = [(name, param, value) for name, above, below in VALUES
          for param, value in (("fee_above", above), ("fee_below", below))]
 
+# (flow group, parameter, value): every shape each flow-group fee takes.
+_FG_CUMULATIVE = ("fee_above_max_cumulative_flow", "fee_below_min_cumulative_flow")
+_FG_INSTANT = ("fee_above_max_instant_flow", "fee_below_min_instant_flow")
+_FG_ALL = (*_FG_CUMULATIVE, *_FG_INSTANT)
+FG_CASES: list[tuple[str, str, object]] = [
+    *((f"fg_const_{i}", param, 30.0 + i) for i, param in enumerate(_FG_ALL)),
+    *((f"fg_period_{i}", param, Map(["p2030", "p2040"], [11.0 + i, 15.0 + i], index_name="period"))
+      for i, param in enumerate(_FG_ALL)),
+    *((f"fg_ladder_{i}", param, _ladder(12.0 + i)) for i, param in enumerate(_FG_ALL)),
+    *((f"fg_period_ladder_{i}", param,
+       Map(["p2030", "p2040"], [_ladder(13.0 + i), _ladder(43.0 + i)], index_name="period"))
+      for i, param in enumerate(_FG_ALL)),
+    *((f"fg_time_{i}", param, Map(["t01", "t02"], [21.0 + i, 23.0 + i], index_name="time"))
+      for i, param in enumerate(_FG_INSTANT)),
+    *((f"fg_period_time_{i}", param, _period_time(31.0 + i)) for i, param in enumerate(_FG_INSTANT)),
+]
+_FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL)}
+
 
 def _flatten(value: object) -> object:
     """The value with its index names: a ladder and a period + time map differ only there."""
@@ -76,6 +95,11 @@ def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
                 v, t = to_database(value)
                 db.add_parameter_value(entity_class_name="constraint", entity_byname=(name,),
                                        parameter_definition_name=param, alternative_name="base", value=v, type=t)
+        for name, param, value in FG_CASES:
+            db.add_entity(entity_class_name="flowGroup", entity_byname=(name,))
+            v, t = to_database(value)
+            db.add_parameter_value(entity_class_name="flowGroup", entity_byname=(name,),
+                                   parameter_definition_name=param, alternative_name="base", value=v, type=t)
         db.commit_session("compliance fees")
     xlsx = out / "rt.xlsx"
     export_to_excel(src_url, str(xlsx), include_advanced=True)
@@ -90,8 +114,8 @@ def _import(out, xlsx) -> dict:
     write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
     with open_database_mapping(rt_url) as db:
         return {(p["entity_byname"][0], p["parameter_definition_name"]): from_database(p["value"], p["type"])
-                for p in db.get_parameter_value_items() if p["entity_class_name"] == "constraint"
-                and p["parameter_definition_name"] in ("fee_above", "fee_below")}
+                for p in db.get_parameter_value_items()
+                if (p["entity_class_name"], p["parameter_definition_name"]) in _FEE_PARAMS}
 
 
 @pytest.fixture(scope="module")
@@ -105,8 +129,14 @@ def test_fee_survives_workbook_round_trip(round_tripped, name, param, value) -> 
     assert _flatten(round_tripped[(name, param)]) == _flatten(value)
 
 
+@pytest.mark.parametrize("name,param,value", FG_CASES, ids=[f"{c[0]}-{c[1]}" for c in FG_CASES])
+def test_flowgroup_fee_survives_workbook_round_trip(round_tripped, name, param, value) -> None:
+    assert (name, param) in round_tripped, f"{param} of {name} was lost on the workbook round-trip"
+    assert _flatten(round_tripped[(name, param)]) == _flatten(value)
+
+
 def test_no_extra_fee_values(round_tripped) -> None:
-    assert set(round_tripped) == {(name, param) for name, param, _ in CASES}
+    assert set(round_tripped) == {(name, param) for name, param, _ in (*CASES, *FG_CASES)}
 
 
 def test_ladder_sheets_are_named_after_their_class(exported) -> None:
@@ -123,6 +153,9 @@ def test_ladder_sheets_are_named_after_their_class(exported) -> None:
     assert {"price_ladder_annual", "price_ladder_cumulative"} <= names  # renamed: names of FlexTool 4.8 kept
     assert {"constraint_sense_c", "constraint_sense_p", "constraint_sense_t",
             "constraint_sense_s_fee_above", "constraint_sense_s_fee_below"} <= names
+    # The flow-group ladder sheets: <class>_<parameter> is over Excel's 31 characters, so they are renamed.
+    assert {"fg_fee_above_max_cumul", "fg_fee_below_min_cumul", "fg_fee_above_max_inst",
+            "fg_fee_below_min_inst", "flowGroup_t"} <= names
 
 
 def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
@@ -138,7 +171,7 @@ def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
     finally:
         wb.close()
     values = _import(tmp_path, renamed)
-    for name, param, value in CASES:
+    for name, param, value in (*CASES, *FG_CASES):
         assert _flatten(values[(name, param)]) == _flatten(value), (name, param)
 
 
@@ -191,6 +224,8 @@ def test_blank_template_has_the_time_fee_sheet(tmp_path) -> None:
     finally:
         wb.close()
     assert {"constraint_sense_t", "constraint_fee_above", "constraint_fee_below"} <= names
+    assert {"flowGroup_t", "fg_fee_above_max_cumul", "fg_fee_below_min_cumul", "fg_fee_above_max_inst",
+            "fg_fee_below_min_inst"} <= names
 
 
 def test_period_time_fee_sheet_says_two_levels(exported) -> None:

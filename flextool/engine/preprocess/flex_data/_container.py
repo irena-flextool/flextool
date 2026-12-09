@@ -765,6 +765,19 @@ class FlexData:
     pd_min_cumulative_flow: Param | None = None           # (g, d)
     pdt_max_instant_flow: Param | None = None             # (g, d, t)
     pdt_min_instant_flow: Param | None = None             # (g, d, t)
+    # Compliance fees of the flow-group limits (params/_direct.apply_flowgroup_fees, params/_fees.fee_from_source):
+    # the fee of each tier [CUR/MWh], (g, d, tier), or (g, d, t, tier) with a time series (instant flow only), and the
+    # tier's cap [MW; of average flow on a cumulative limit], (g, d, tier), inf = unlimited.  None without a fee.
+    p_flowgroup_fee_above_max_cumulative_flow: Param | None = None
+    p_flowgroup_fee_above_max_cumulative_flow_quantity: Param | None = None
+    p_flowgroup_fee_below_min_cumulative_flow: Param | None = None
+    p_flowgroup_fee_below_min_cumulative_flow_quantity: Param | None = None
+    p_flowgroup_fee_above_max_instant_flow: Param | None = None
+    p_flowgroup_fee_above_max_instant_flow_quantity: Param | None = None
+    p_flowgroup_fee_below_min_instant_flow: Param | None = None
+    p_flowgroup_fee_below_min_instant_flow_quantity: Param | None = None
+    # (g, side): the groups with a cumulative-flow fee on that side in any period (no whole-solve row there)
+    flowgroup_cumulative_fee_groups: pl.DataFrame | None = None
 
     # ─── Delayed processes (read by _delay) ───────────────────────────
     process_delayed: pl.DataFrame | None = None                  # (p,)

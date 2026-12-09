@@ -1,6 +1,6 @@
 """Data version 87 (FlexTool 4.9.0): one step, :func:`_migrate_v87_schema_batch`, made of one part per feature.  The
 parts so far: the compliance fees of the priced limits on user constraints (``constraint.fee_above`` /
-``fee_below``) and the stochastic commodity price (``commodity.price`` takes a stochastic-time map).  The step is run
+``fee_below``) and on flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …), and the stochastic commodity price (``commodity.price`` takes a stochastic-time map).  The step is run
 by ``db_migration``."""
 from __future__ import annotations
 
@@ -55,6 +55,52 @@ def _v87_priced_limits_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+# --- PL-C: compliance fees on flow-group limits ------------------------------------------------------------------
+
+_FLOWGROUP_FEE_SHAPES = (
+    "A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not "
+    "decrease from one tier to the next, each tier's quantity is in MW{quantity}, and beyond a finite last tier the "
+    "limit is hard. Not set or inf: no fee (the limit stays hard). 0: no limit (with a warning). A negative fee is an "
+    "error.")
+_FLOWGROUP_CUMULATIVE_TEXT = (
+    "[CUR/MWh] Compliance fee for the net flow into the group {going} its {limit}_cumulative_flow: the realized "
+    "{gap} of each period costs this fee per MWh{example}, instead of the limit being hard. In a rolling solve or a "
+    "chain of solves the fee is settled once from the realized flow of the period. Constant, period or ladder (no "
+    "time series). " + _FLOWGROUP_FEE_SHAPES.format(quantity=" of average flow over the period"))
+_FLOWGROUP_INSTANT_TEXT = (
+    "[CUR/MWh] Compliance fee for the net flow into the group {going} its {limit}_instant_flow: the {gap} costs "
+    "this fee per MWh in each time step{example}, instead of the limit being hard. Constant, period, time, "
+    "period + time or ladder. " + _FLOWGROUP_FEE_SHAPES.format(quantity=""))
+
+#: ``(class, name, description, parameter group, group colour, group priority)`` of each flow-group fee definition.
+V87_FLOWGROUP_FEE_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
+    ("flowGroup", "fee_above_max_cumulative_flow",
+     _FLOWGROUP_CUMULATIVE_TEXT.format(going="going above", limit="max", gap="excess", example=""),
+     "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_below_min_cumulative_flow",
+     _FLOWGROUP_CUMULATIVE_TEXT.format(going="staying below", limit="min", gap="shortfall",
+                                       example=" (e.g. the payment of a take-or-pay contract)"),
+     "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_above_max_instant_flow",
+     _FLOWGROUP_INSTANT_TEXT.format(going="going above", limit="max", gap="excess", example=" (e.g. a soft import cap)"),
+     "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_below_min_instant_flow",
+     _FLOWGROUP_INSTANT_TEXT.format(going="staying below", limit="min", gap="shortfall", example=""),
+     "flow_limit", "d9bf96", 55),
+)
+
+
+def _v87_flowgroup_fee_definitions(db) -> None:
+    """The flow-group fee definitions of the priced limits (no default, no value written; results unchanged without a
+    fee).  An existing definition keeps its fields.  Idempotent; no commit."""
+    for cls, name, text, group, colour, priority in V87_FLOWGROUP_FEE_DEFINITIONS:
+        if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
+            continue
+        _ensure_parameter_group(db, group, colour, priority)
+        db.add_parameter_definition(entity_class_name=cls, name=name, parameter_type_list=_FEE_TYPES,
+                                    parameter_group_name=group, description=text)
+
+
 # --- SCP: stochastic commodity price -----------------------------------------------------------------------------
 
 #: The type list ``commodity.price`` is widened to (a union: a type the database already allows stays).
@@ -90,19 +136,21 @@ def _v87_scp_commodity_price(db) -> None:
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
     The commodity price part adds none (it widens a type list)."""
-    return {(cls, name) for cls, name, *_rest in V87_FEE_DEFINITIONS}, {}
+    return {(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_FLOWGROUP_FEE_DEFINITIONS)}, {}
 
 
 def _v87_definitions(db) -> None:
     """The v87 definitions a database at 87 lacks (``head._refresh_head_schema``); an existing definition keeps its
     fields, no value is written.  Idempotent."""
     _v87_priced_limits_definitions(db)
+    _v87_flowgroup_fee_definitions(db)
 
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
-    idempotent: PL (the compliance fees of the priced limits), SCP (``commodity.price`` takes a stochastic-time map)."""
+    idempotent: PL (the compliance fees of the priced limits), PL-C (their flow-group fees), SCP (``commodity.price`` takes a stochastic-time map)."""
     _v87_priced_limits_definitions(db)
+    _v87_flowgroup_fee_definitions(db)
     _v87_scp_commodity_price(db)
-    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints; commodity.price takes a "
-                     "stochastic-time map")
+    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints and on flow-group limits; "
+                     "commodity.price takes a stochastic-time map")

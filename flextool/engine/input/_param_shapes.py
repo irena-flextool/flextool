@@ -284,6 +284,15 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("flowGroup", "min_instant_flow"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
+    # Compliance fees of the flow-group limits (priced limits, as ``constraint.fee_above``): a number or a fee ladder;
+    # time shapes only on the per-step instant-flow rows (a cumulative row is one per period).
+    **{("flowGroup", f"fee_{side}_instant_flow"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    } for side in ("above_max", "below_min")},
+    **{("flowGroup", f"fee_{side}_cumulative_flow"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    } for side in ("above_max", "below_min")},
     # ─── group: period-only Params (no time variant) ─────────────────────
     # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_period}.
     # Cascade: pd → p (entity_period_calc_params:write_pdGroup).

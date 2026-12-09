@@ -163,6 +163,15 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                                {"cn": "constraint", "d": "period", "t": "time", "tier": "tier"}),
     "p_constraint_fee_below_quantity": ("solve_data", "p_constraint_fee_below_quantity.csv",
                                         {"cn": "constraint", "d": "period", "tier": "tier"}),
+    # ─── Flow-group compliance fees ──────────────────────────────────
+    "flowgroup_cumulative_fee_groups": ("solve_data", "flowgroup_cumulative_fee_groups.csv",
+                                        {"g": "group", "side": "side"}),
+    **{f"p_flowgroup_{name}{part}": ("solve_data", f"p_flowgroup_{name}{part}.csv",
+                                     {"g": "group", "d": "period", **({"t": "time"} if not part else {}),
+                                      "tier": "tier"})
+       for name in ("fee_above_max_cumulative_flow", "fee_below_min_cumulative_flow",
+                    "fee_above_max_instant_flow", "fee_below_min_instant_flow")
+       for part in ("", "_quantity")},
     # ─── Profiles ────────────────────────────────────────────────────
     # ─── Invest / divest sets ────────────────────────────────────────
     "ed_invest_set": ("solve_data", "ed_invest.csv",

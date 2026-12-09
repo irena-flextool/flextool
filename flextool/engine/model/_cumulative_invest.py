@@ -4,8 +4,9 @@ Owns the rows that bound investment from below per entity (per period and over t
 cumulative capacity (existing + invested − divested) of an entity, bound what a group of entities invests
 or divests (per period, over the horizon, cumulatively), and bound the flow into a flow group (over the
 solve, per period, per step).  The per-entity investment maxima are core rows in model/core/.  The module
-declares no variables and adds no objective terms: it reads v_invest_*, v_divest_* and v_flow from the
-build context, and its rows are emitted only when some of its data is populated (has_feature).
+reads v_invest_*, v_divest_* and v_flow from the build context, and its rows are emitted only when some of its data
+is populated (has_feature).  Its own variables and objective terms are the compliance fees of the flow-group limits
+(priced limits, model/_priced_limits): the deviation of a limit row that has a fee, and the fee it costs.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from polar_high.engine import Expr, Var
 
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import drop_no_limit_rows, without_no_limit_rows
-from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _lead_time, _retire_built
+from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _lead_time, _priced_limits, _retire_built
 from flextool.engine.model._common import (
     _entities_of_kind,
     _entity_rows,
@@ -882,16 +883,89 @@ def _with_carry(rhs: pl.DataFrame, carry: pl.DataFrame | None, keys: list[str]) 
             .drop("carry"))
 
 
-def _period_carry(d, cap: Param) -> pl.DataFrame | None:
-    """``[g, d, value]`` = limit[g,d]·H[g,α(d)] − R[g,α(d)] for the (g,d) of *cap* with a realized history (the
-    {max,min}Cumulative_flow_period carry, D19; ``flowgroup_realized`` columns ``flow`` and ``hours``); None without
-    one."""
+def _period_history(d) -> pl.DataFrame | None:
+    """``[g, d, R, H]``: the realized flow and hours of each (group, period) in earlier rolls and solves
+    (``flowgroup_realized`` columns ``flow`` and ``hours``), copied to the forecast branch periods of their period
+    (α(d)); None without a history."""
     hist = getattr(d, "flowgroup_realized", None)
     if hist is None or hist.height == 0:
         return None
-    hist = branch_periods_inherit(d, hist.select("g", "d", R="flow", H="hours"), ("g",))
+    return branch_periods_inherit(d, hist.select("g", "d", R="flow", H="hours"), ("g",))
+
+
+def _period_carry(d, cap: Param) -> pl.DataFrame | None:
+    """``[g, d, value]`` = limit[g,d]·H[g,α(d)] − R[g,α(d)] for the (g,d) of *cap* with a realized history (the
+    {max,min}Cumulative_flow_period carry, D19, :func:`_period_history`); None without one."""
+    hist = _period_history(d)
+    if hist is None:
+        return None
     return (join_aligned(cap.frame.select("g", "d", "value"), hist, on=["g", "d"], how="inner")
             .select("g", "d", value=pl.col("value") * pl.col("H") - pl.col("R")))
+
+
+# ---------------------------------------------------------------------------
+# Compliance fees of the flow-group limits (priced limits)
+
+#: The fee of each flow-group limit row family: ``row family -> (fee parameter, the side it prices)`` (FlexData
+#: ``p_flowgroup_<parameter>[_quantity]``, params/_direct.apply_flowgroup_fees).  A fee prices the side the limit
+#: makes hard; the other side stays free (no use case, so not offered).
+_FEES: dict[str, tuple[str, str]] = {
+    "maxCumulative_flow_period": ("fee_above_max_cumulative_flow", "above"),
+    "minCumulative_flow_period": ("fee_below_min_cumulative_flow", "below"),
+    "maxInstant_flow": ("fee_above_max_instant_flow", "above"),
+    "minInstant_flow": ("fee_below_min_instant_flow", "below"),
+}
+#: The side priced by the fee of each cumulative-flow solve row's period rows (a priced side has no solve row).
+_SOLVE_ROW_SIDE = {"maxCumulative_flow_solve": "above", "minCumulative_flow_solve": "below"}
+
+
+def _fee_of(b: _Build, family: str) -> "tuple[Param, Param, pl.DataFrame] | None":
+    """``(fee, quantity, keys)`` of the fee on the rows of ``family`` (:data:`_FEES`): the fee per tier (g, d, [t],
+    tier), the tier caps (g, d, tier) and the priced (g, d) (Utf8); None without a fee."""
+    name = _FEES[family][0]
+    fee = getattr(b.d, f"p_flowgroup_{name}", None)
+    quantity = getattr(b.d, f"p_flowgroup_{name}_quantity", None)
+    if fee is None or quantity is None:
+        return None
+    return fee, quantity, _priced_limits.fee_keys(quantity, ("g", "d"))
+
+
+def _priced_rows(rows: pl.DataFrame, fee) -> pl.DataFrame:
+    """The rows of ``rows`` (with ``g``, ``d``) that have a fee in their period (none without a fee)."""
+    if fee is None:
+        return rows.clear()
+    return rows.filter(_priced_limits.priced(rows.select("g", "d"), fee[2]))
+
+
+def _fee_deviation(b: _Build, family: str, rows: pl.DataFrame, fee, *, steps: "pl.DataFrame | None" = None,
+                   weight: "Param | None" = None) -> "tuple[str, Expr] | None":
+    """The deviation variable of the priced rows ``rows`` of ``family`` (:func:`_priced_limits.add_deviation`) and
+    its left-side term ``(name, ∓ Σ_tier vq [· weight])`` (− above, + below); kept on ``b.flowgroup_fee_slacks``
+    for the objective and the outputs.  None without a priced row."""
+    if rows.height == 0:
+        return None
+    side = _FEES[family][1]
+    plan = _priced_limits.plan_sides((side,), (side,))
+    assert plan.variables == (side,) and plan.moved is None   # a priced hard side keeps the row's sense
+    kind = "cumulative_flow" if "Cumulative" in family else "instant_flow"
+    # ─── VAR. ─── vq_cumulative_flow_above, vq_cumulative_flow_below ─────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # vq_cumulative_flow_{above,below}[g,tier,d] ∈ [0, quantity[g,d,tier]]
+    #   ∀ (g,d) a row of {max,min}Cumulative_flow_period with fee_above_max / fee_below_min_cumulative_flow in d,
+    #   tier its fee's tiers (a constant or period fee: one unlimited tier "1"; quantity inf: no upper bound)
+    # The average flow into the group over the row's hours above its max (below its min), MW, split into the tiers
+    # of the fee ladder.
+    # ─── VAR. ─── vq_instant_flow_above, vq_instant_flow_below ───────────────
+    # vq_instant_flow_{above,below}[g,tier,d,t] ∈ [0, quantity[g,d,tier]]
+    #   ∀ (g,d,t) a row of {max,min}Instant_flow with fee_above_max / fee_below_min_instant_flow in d
+    # The net flow into the group above its max (below its min) in the step, MW.  Coarse rows
+    # ({max,min}Instant_flow_coarse): one column per coarse step, held over its fine steps (_coarse_flows.alias).
+    var = _priced_limits.add_deviation(b, f"vq_{kind}_{side}", rows, fee[1], steps=steps)
+    b.flowgroup_fee_slacks[family] = var
+    term = _priced_limits.deviation(var)
+    if weight is not None:
+        term = term * weight
+    return f"fee_{side}", term * (-1.0 if side == "above" else 1.0)
 
 
 def _solve_carry(d, cap: Param, ratio: pl.DataFrame, r_max: float) -> pl.DataFrame | None:
@@ -914,6 +988,19 @@ def _solve_carry(d, cap: Param, ratio: pl.DataFrame, r_max: float) -> pl.DataFra
     return hist.select("g", value=pl.col("carry") / r_max)
 
 
+def _without_priced_groups(b: _Build, name: str, cap: Param) -> Param:
+    """``cap`` without the groups that give a cumulative-flow fee on the row's side, in any period of the run
+    (``flowgroup_cumulative_fee_groups``): no solve row there in any solve, so a violation a period paid is not made
+    up in another, whichever periods a solve holds."""
+    groups = getattr(b.d, "flowgroup_cumulative_fee_groups", None)
+    if groups is None or groups.height == 0:
+        return cap
+    priced = groups.filter(pl.col("side") == _SOLVE_ROW_SIDE[name]).get_column("g").unique().to_list()
+    if not priced:
+        return cap
+    return Param(cap.dims, cap.frame.filter(~pl.col("g").cast(pl.Utf8).is_in(priced)))
+
+
 def _eq_cumulative_flow_solve(b: _Build) -> None:
     """{max,min}Cumulative_flow_solve[_path]: net flow into a flow group, weighted like an
     operational cost, summed over the solve (or, under recourse, over each scenario path)."""
@@ -921,10 +1008,11 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
     flow = _group_flow(b)
     if flow is None:
         return
-    caps = [(name, sense, cap) for name, sense, cap in
+    caps = [(name, sense, _without_priced_groups(b, name, cap)) for name, sense, cap in
             (("maxCumulative_flow_solve", "<=", d.p_group_max_cumulative_flow),
              ("minCumulative_flow_solve", ">=", d.p_group_min_cumulative_flow))
             if cap is not None and cap.frame.height > 0]
+    caps = [(name, sense, cap) for name, sense, cap in caps if cap.frame.height > 0]
     if not caps:
         return
     from flextool.engine.model.core._context import _check_covers_dt
@@ -955,7 +1043,9 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{d,t} F[g,d,t]·w_y[d,t]  ≤ max_cumulative_flow[g] · Σ_{d,t} w_y[d,t] + carry_max[g]   (max…)
     #                            ≥ min_cumulative_flow[g] · Σ_{d,t} w_y[d,t] + carry_min[g]   (min…)
-    #   ∀ g with a max / min_cumulative_flow (, per leaf under recourse) — an inf max / −inf min is no limit (no row)
+    #   ∀ g with a max / min_cumulative_flow (, per leaf under recourse) — an inf max / −inf min is no limit (no row);
+    #   no row on a side for which the group gives a compliance fee (fee_above_max / fee_below_min_cumulative_flow,
+    #   in any period)
     #   F = net flow into the group (_group_flow; a one-variable connection by v_flow − v_flow_back)
     #   w_y[d,t] = step_duration[d,t]·timestep_weight[d,t]·r[d]
     #   r[d] = (years_represented[d]/period_share[d]) / r_max,  r_max = max_d′(years_represented[d′]/period_share[d′])
@@ -974,6 +1064,8 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
     # The carry (D19) makes the limit one over the run: limit × (the hours realized so far + this solve's own) −
     # the flow realized so far, in the raw years_represented/period_share weight, so the realized flow stays within
     # the limit across rolls and solves.  Every path of a stochastic solve continues from the same realized history.
+    # A compliance fee prices each period's row; the solve row, the weighted sum of the period rows, is left out on
+    # that side for the group: priced as well it would charge one violation twice, kept hard it would undo the fee.
     for name, sense, cap in caps:
         terms = cap.frame.select("g").unique().join(dt_periods, how="cross").select("g", "d")
         is_path, over, mask = leaf_rows(terms, "g", b.v_flow, d_leaf)
@@ -1024,9 +1116,13 @@ def _eq_cumulative_flow_period(b: _Build) -> None:
 
     # ─── EQ. ─── {max,min}Cumulative_flow_period ─────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_t F[g,d,t]·sd[d,t]·tw[d,t]  ≤ max_cumulative_flow[g,d] · Σ_t sd[d,t]·tw[d,t] + carry_max[g,d]   (max…)
+    # Σ_t F[g,d,t]·sd[d,t]·tw[d,t] − H_row[g,d]·Σ_tier vq_cumulative_flow_above[g,tier,d]
+    #                               ≤ max_cumulative_flow[g,d] · Σ_t sd[d,t]·tw[d,t] + carry_max[g,d]   (max…)
+    # Σ_t F[g,d,t]·sd[d,t]·tw[d,t] + H_row[g,d]·Σ_tier vq_cumulative_flow_below[g,tier,d]
     #                               ≥ min_cumulative_flow[g,d] · Σ_t sd[d,t]·tw[d,t] + carry_min[g,d]   (min…)
     #   ∀ (g,d) with a max / min_cumulative_flow (the reader leaves out an inf max / −inf min: no limit in d)
+    #   the vq term only on the (g,d) with fee_above_max_cumulative_flow / fee_below_min_cumulative_flow in d;
+    #   H_row[g,d] = Σ_t sd·tw over the row's cells + H[g,α(d)]: the hours the row covers, realized ones included
     #   carry[g,d] = limit[g,d] · H[g,α(d)] − R[g,α(d)]   (no term without history)
     #   R[g,d] / H[g,d] = Σ F·sd·tw / Σ sd·tw over the realized steps of d in earlier rolls and solves of the run
     #   (flowgroup_realized: flow, hours); α(d) = the period label of a forecast branch period d, d otherwise
@@ -1047,6 +1143,9 @@ def _eq_cumulative_flow_period(b: _Build) -> None:
     # that split it; every forecast continues from its period's realized history.  It assumes that the realized
     # steps of one period come from solves with the same time weighting (a rolling solve, a sequence, or the
     # dispatch of a nested chain: an investment solve realizes no dispatch).
+    # A compliance fee makes the hard side priced (model/_priced_limits): the deviation is the average flow over the
+    # row's hours above the max / below the min [MW], so a ladder's tiers are average MW in every roll; with the
+    # carry it is the projected violation of the period so far, the realized part a sunk constant that sets the tier.
     for name, sense, cap in (("maxCumulative_flow_period", "<=", d.pd_max_cumulative_flow),
                              ("minCumulative_flow_period", ">=", d.pd_min_cumulative_flow)):
         if cap is None or cap.frame.height == 0:
@@ -1061,13 +1160,33 @@ def _eq_cumulative_flow_period(b: _Build) -> None:
                .with_columns(value=pl.col("value") * pl.col("hours_in_period"))
                .pipe(_with_carry, _period_carry(d, cap), ["g", "d"])
                .select("g", "d", "value"))
+        lhs = {"flow_int": flow_int}
+        fee = _fee_of(b, name)
+        priced = _priced_rows(over, fee)
+        if priced.height > 0:
+            h_row = _row_hours(d, priced, hours)
+            b.flowgroup_fee_hours[name] = h_row
+            lhs.update([_fee_deviation(b, name, priced, fee, weight=h_row)])
         b.m.add_cstr(
             name,
             over      = over,
             sense     = sense,
-            lhs_terms = {"flow_int": flow_int},
+            lhs_terms = lhs,
             rhs_terms = {"cap":      Param(("g", "d"), rhs)},
         )
+
+
+def _row_hours(d, rows: pl.DataFrame, hours: pl.DataFrame) -> Param:
+    """``H_row[g,d]`` of the cumulative period rows ``rows`` (g, d): the row's own weighted hours ``hours``
+    (d, hours_in_period; path-summed under a split realization roll) plus the realized hours H[g,α(d)] of the carry
+    (:func:`_period_history`)."""
+    frame = join_aligned(rows.select("g", "d"), hours.select("d", own="hours_in_period"), on="d", how="left")
+    hist = _period_history(d)
+    if hist is not None:
+        frame = join_aligned(frame, hist.select("g", "d", "H"), on=["g", "d"], how="left")
+    else:
+        frame = frame.with_columns(H=pl.lit(None, dtype=pl.Float64))
+    return Param(("g", "d"), frame.select("g", "d", value=pl.col("own") + pl.col("H").fill_null(0.0)))
 
 
 def _eq_instant_flow(b: _Build) -> None:
@@ -1080,16 +1199,18 @@ def _eq_instant_flow(b: _Build) -> None:
 
     # ─── EQ. ─── {max,min}Instant_flow ───────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # F[g,d,t]  ≤ max_instant_flow[g,d,t]   (maxInstant_flow)
-    #           ≥ min_instant_flow[g,d,t]   (minInstant_flow)
+    # F[g,d,t] − Σ_tier vq_instant_flow_above[g,tier,d,t]  ≤ max_instant_flow[g,d,t]   (maxInstant_flow)
+    # F[g,d,t] + Σ_tier vq_instant_flow_below[g,tier,d,t]  ≥ min_instant_flow[g,d,t]   (minInstant_flow)
     #   ∀ (g,d,t) ∈ _instant_flow_support(cap, dt); the reader leaves out an inf max / −inf min (no limit there)
     #   F = net flow into the group (_group_flow; a one-variable connection by v_flow − v_flow_back), MW
+    #   the vq term only on the (g,d) with fee_above_max_instant_flow / fee_below_min_instant_flow in d
     # Limits the net power flowing into a flow group in every step.  The cap may be authored as a
     # scalar, period map, time map or period-time map; the rows cover every active step of its shape.
     # Row rule (coarse steps): a flow group whose processes are all coarse gets one row per coarse step,
     # {max,min}Instant_flow_coarse = the row's Δt-weighted mean over the step (_coarse_flows.add_cstr): the step's
     # constant net flow against the step-mean cap (named in the coarse-flow behaviour notice when the cap varies
-    # within a step).  A group with a fine process keeps its rows per solve step.
+    # within a step).  A group with a fine process keeps its rows per solve step.  A compliance fee makes the hard
+    # side priced (model/_priced_limits): the deviation in MW per step (a coarse row's: one level per coarse step).
     members = None
     if b.has_coarse_proc:
         from flextool.engine.preprocess.flex_data import coarse_row_members
@@ -1102,11 +1223,71 @@ def _eq_instant_flow(b: _Build) -> None:
         over = _instant_flow_support(cap.frame, dt)
         if over.height == 0:
             continue
+        partition = None if members is None else _coarse_flows.row_partition(b, members, over)
+        lhs = {"flow": flow}
+        fee = _fee_of(b, name)
+        priced = _priced_rows(over, fee)
+        if priced.height > 0:
+            # One column per coarse step only where the row is a coarse row (its step fully covered); the rows of a
+            # partly covered step stay per solve step and get a column each.
+            steps = (_coarse_flows.covered_steps(over, partition) if partition is not None and b.has_coarse_proc
+                     else None)
+            lhs.update([_fee_deviation(b, name, priced.select("g", "d", "t"), fee, steps=steps)])
         _coarse_flows.add_row_rule_cstr(
             b, name,
             over      = over,
             sense     = sense,
-            lhs_terms = {"flow": flow},
+            lhs_terms = lhs,
             rhs_terms = {"cap":  cap},
-            partition = None if members is None else _coarse_flows.row_partition(b, members, over),
+            partition = partition,
         )
+
+
+def objective_terms(b: _Build) -> "Expr | None":
+    """The compliance fees of the flow-group limits."""
+    if not b.flowgroup_fee_slacks:
+        return None
+
+    # ─── OBJ. ─── flow_group_fee ─────────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # + Σ_{(g,tier,d)} vq_cumulative_flow_{above,below}[g,tier,d] · fee_{above_max,below_min}_cumulative_flow[g,d,tier]
+    #                                         · H_row[g,d] · inflation_op[d] / period_share[d] · bw[d]
+    # + Σ_{(g,tier,d,t)} vq_instant_flow_{above,below}[g,tier,d,t] · fee_{above_max,below_min}_instant_flow[g,d,(t),tier]
+    #                                         · w_op[d,t]
+    #   H_row = the hours of the cumulative row ({max,min}Cumulative_flow_period);  w_op = b.op_factor
+    #   bw = pd_branch_weight[d], 1 where it has no row
+    # The compliance fee [CUR/MWh] of each tier of the deviation.  A cumulative row's deviation [MW of average flow]
+    # times its hours is the violation in MWh, weighted as an operating cost of the period (a rolling solve's roll
+    # prices the violation projected for the period so far; the cost tables report the settled one).  An instant
+    # row's deviation [MW] is priced in each step like an operating cost; a coarse row's level on every fine step.
+    pieces = []
+    for family, var in b.flowgroup_fee_slacks.items():
+        fee = _fee_of(b, family)[0]
+        if family in b.flowgroup_fee_hours:
+            cells = _collected(var.frame).select("g", "d").unique(maintain_order=True)
+            pieces.append(_priced_limits.fee_cost(var, fee, _cumulative_fee_weight(b, cells,
+                                                                                   b.flowgroup_fee_hours[family])))
+        else:
+            pieces.append(_priced_limits.fee_cost(var, fee, b.op_factor))
+    total = pieces[0]
+    for piece in pieces[1:]:
+        total = total + piece
+    return total
+
+
+def _collected(frame) -> pl.DataFrame:
+    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
+
+
+def _cumulative_fee_weight(b: _Build, cells: pl.DataFrame, h_row: Param) -> Param:
+    """``(g, d)`` weight of a cumulative row's fee: H_row[g,d] · inflation_op[d] · bw[d] / period_share[d] over the
+    priced ``cells`` (:func:`_priced_limits.period_weight` gives inflation_op · bw)."""
+    from flextool.engine.model.core._context import _check_covers_dt
+
+    _check_covers_dt(b.d, "p_period_share", "flow-group compliance fees", positive=True)
+    per = _collected(_priced_limits.period_weight(b, cells.select("d")).frame)
+    share = _collected(b.d.p_period_share.frame)
+    frame = join_aligned(cells, _collected(h_row.frame).select("g", "d", H="value"), on=["g", "d"], how="left")
+    frame = join_aligned(frame, per.select("d", w="value"), on="d", how="left")
+    frame = join_aligned(frame, share.select("d", ps="value"), on="d", how="left")
+    return Param(("g", "d"), frame.select("g", "d", value=pl.col("H") * pl.col("w") / pl.col("ps")))

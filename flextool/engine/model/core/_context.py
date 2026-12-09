@@ -368,6 +368,10 @@ class _Build:
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
     # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
     user_cstr_fee_slacks: dict = field(default_factory=dict)
+    # row family -> the deviation variable of the flow-group limits' compliance fees, and the hours H_row of the
+    # cumulative rows (_cumulative_invest)
+    flowgroup_fee_slacks: dict = field(default_factory=dict)
+    flowgroup_fee_hours: dict = field(default_factory=dict)
     v_trade: Var | None = None
 
     # ── shared expressions ──

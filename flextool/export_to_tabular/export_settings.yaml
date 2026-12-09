@@ -147,6 +147,11 @@ rename_sheets:
   constraint: "constraint_sense"
   commodity_price_ladder_annual: "price_ladder_annual"
   commodity_price_ladder_cumulative: "price_ladder_cumulative"
+  # The flow-group fee ladders: <class>_<parameter> is over 31 characters.
+  flowGroup_fee_above_max_cumulative_flow: "fg_fee_above_max_cumul"
+  flowGroup_fee_below_min_cumulative_flow: "fg_fee_below_min_cumul"
+  flowGroup_fee_above_max_instant_flow: "fg_fee_above_max_inst"
+  flowGroup_fee_below_min_instant_flow: "fg_fee_below_min_inst"
 
 # Sheet ordering
 sheet_order:

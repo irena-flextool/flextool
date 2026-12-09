@@ -97,6 +97,8 @@ SERIES_A = [
     ("node", "west", "penalty_down", tm(800.0, 1000.0), 900.0),
     ("flowGroup", "to_west_node", "max_instant_flow", tm(5000.0, 7000.0), 6000.0),
     ("flowGroup", "to_west_node", "min_instant_flow", tm(10.0, 30.0), 20.0),
+    ("flowGroup", "to_west_node", "fee_above_max_instant_flow", tm(10.0, 30.0), 20.0),
+    ("flowGroup", "to_west_node", "fee_below_min_instant_flow", tm(40.0, 60.0), 50.0),
     ("profile", "wind_profile", "profile", ptm("p2020", 0.2, 0.4), 0.3),
 ]
 FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
@@ -173,6 +175,11 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
     ("flowGroup", "max_instant_flow"): ("A", "pdt_max_instant_flow", {"g": "to_west_node"}, 6000.0),
     # (10 + 30)/2
     ("flowGroup", "min_instant_flow"): ("A", "pdt_min_instant_flow", {"g": "to_west_node"}, 20.0),
+    # (10 + 30)/2, (40 + 60)/2 on the fee's one tier
+    ("flowGroup", "fee_above_max_instant_flow"): ("A", "p_flowgroup_fee_above_max_instant_flow",
+                                                  {"g": "to_west_node", "tier": "1"}, 20.0),
+    ("flowGroup", "fee_below_min_instant_flow"): ("A", "p_flowgroup_fee_below_min_instant_flow",
+                                                  {"g": "to_west_node", "tier": "1"}, 50.0),
     # period + time profile (0.2 + 0.4)/2
     ("profile", "profile"): ("A", "p_profile_value", {"f": "wind_profile"}, 0.3),
     # (0.9 + 0.7)/2

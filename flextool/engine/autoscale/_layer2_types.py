@@ -202,6 +202,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # CstrFamily(None)): flextool/engine/model/core/_user_constraints.py _declare_fee_slacks
     **{f"vq_constraint_{side}{level}": VarFamily(QuantityType.DIMENSIONLESS)
        for side in ("above", "below") for level in ("", "_period", "_period_total")},
+    # The deviation of a flow-group limit row with a compliance fee, MW (average flow over a cumulative row's hours):
+    # flextool/engine/model/_cumulative_invest.py _fee_deviation
+    **{f"vq_{kind}_flow_{side}": VarFamily(QuantityType.POWER)
+       for kind in ("cumulative", "instant") for side in ("above", "below")},
 
     # ── DC power flow.
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.

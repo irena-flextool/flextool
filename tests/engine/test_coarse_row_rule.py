@@ -470,6 +470,24 @@ def test_instant_flow_on_part_of_a_coarse_step_stays_per_step(tmp_path_factory, 
     _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_fg_partial_fine", _fg(_partial_cap()), _FG_ENTS))
 
 
+@pytest.mark.parametrize("partial", [False, True], ids=["whole_day", "part_of_the_day"])
+def test_instant_flow_fee_deviation_follows_the_rows(tmp_path_factory, partial) -> None:
+    """fee_above_max_instant_flow 5 on fg_pipe: the deviation has one column per row, so with the cap on the whole
+    day (one maxInstant_flow_coarse row per day) one column per day, and with the cap on the first 12 hours of each
+    day only (12 rows a day, as above) one column per hour row: 7 vs 84 columns; each row holds its own column."""
+    cap = _partial_cap() if partial else _tmap_lh2(lambda h: 10.0 if h % 24 < 12 else 30.0)
+    values = _fg(cap) + [["flowGroup", "fg_pipe", "fee_above_max_instant_flow", _f(5.0)]]
+    fd = last_stochastic(_case(tmp_path_factory, f"rr_fg_fee_{partial}", values, _FG_ENTS)).flex_data
+    pb = build(fd)
+    cols = _cols(pb, "vq_instant_flow_above[fg_pipe,")
+    family = "maxInstant_flow" if partial else "maxInstant_flow_coarse"
+    rows = row_terms(pb, family, "fg_pipe,")
+    assert len(cols) == len(rows) == (7 * 12 if partial else 7)
+    for row, terms in rows.items():
+        devs = [c for c in terms if c.startswith("vq_instant_flow_above[")]
+        assert len(devs) == 1 and _keys(devs[0])[-1] == _keys(row)[-1], (row, devs)
+
+
 def test_instant_flow_equals_tied_fine_model(tmp_path_factory, monkeypatch) -> None:
     """A constant max_instant_flow (15 MW, binding: the pipe would carry more): coarse == tied hourly model."""
     coarse = _case(tmp_path_factory, "rr_fg_tie", _fg(_f(15.0)), _FG_ENTS)

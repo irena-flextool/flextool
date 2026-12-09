@@ -151,8 +151,10 @@ class TestBuildSheetSpecs:
         # takes a stochastic-time map (float, 1d_map, 3d_map), so the commodity also gets commodity_t and commodity_s
         # (81); constraint.fee_above / fee_below add their ladder sheets constraint_fee_above and
         # constraint_fee_below and, as they take a time map, constraint_sense_t (84); their constants and period maps
-        # go to constraint_sense_c / constraint_sense_p.
-        assert 55 <= count <= 84, f"Expected 55-84 sheets, got {count}"
+        # go to constraint_sense_c / constraint_sense_p.  The four flowGroup fees add their ladder sheets
+        # fg_fee_above_max_cumul, fg_fee_below_min_cumul, fg_fee_above_max_inst and fg_fee_below_min_inst and, as the
+        # instant fees take a time map, flowGroup_t (89).
+        assert 55 <= count <= 89, f"Expected 55-89 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}
