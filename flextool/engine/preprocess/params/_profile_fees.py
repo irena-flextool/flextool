@@ -29,7 +29,7 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import align_join_dtypes
-from flextool.engine.preprocess.params._fees import TIER, fee_from_source
+from flextool.engine.preprocess.params._fees import TIER, fee_from_source, free_tier_keys
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -89,9 +89,7 @@ def _zero_on_hard(fee: Param, quantity: Param, rows: pl.DataFrame, keys: tuple[s
                   ) -> list[str]:
     """The rows (``keys`` joined by ', ') whose ``side`` the method makes hard and whose fee there is 0 on an
     unlimited tier (the limit becomes free)."""
-    price, cap = _collected(fee), _collected(quantity)
-    zero = (price.filter(pl.col("value") == 0.0).select(*keys, "d", TIER).unique()
-            .join(cap.filter(pl.col("value").is_infinite()), on=[*keys, "d", TIER], how="semi"))
+    zero = free_tier_keys((fee, quantity), keys)
     hard = rows.filter(pl.col("method").is_in([m for m, sides in HARD_SIDES.items() if side in sides]))
     left, right = align_join_dtypes(zero.select(*keys).unique(), hard.select(*keys).unique(), list(keys))
     hit = left.join(right, on=list(keys), how="semi")

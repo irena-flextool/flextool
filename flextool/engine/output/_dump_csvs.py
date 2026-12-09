@@ -172,6 +172,11 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
        for name in ("fee_above_max_cumulative_flow", "fee_below_min_cumulative_flow",
                     "fee_above_max_instant_flow", "fee_below_min_instant_flow")
        for part in ("", "_quantity")},
+    # ─── CO2-cap compliance fees ─────────────────────────────────────
+    **{f"p_co2_fee_above_max_{cap}{part}": ("solve_data", f"p_co2_fee_above_max_{cap}{part}.csv",
+                                            {"g": "group", **({"d": "period"} if cap == "period" else {}),
+                                             "tier": "tier"})
+       for cap in ("period", "total") for part in ("", "_quantity")},
     # ─── Profiles ────────────────────────────────────────────────────
     # Compliance fees of the profiles (params/_profile_fees).
     "process_profile_priced": ("solve_data", "process_profile_priced.csv",

@@ -87,6 +87,25 @@ Under spatial Benders decomposition (`decomposition_method` *benders_regional*),
 
 The emissions that the CO2 price and the limits apply to are the fuel drawn from the group's nodes times the commodity's `co2_content`, including the extra fuel that `min_load_efficiency` and `piecewise_linear` units burn at part load.
 
+### Compliance fees on the CO2 caps
+
+A CO2 cap is hard. A compliance fee makes it soft: the group may emit above the cap at a price per tonne, as under an emission trading system with an excess-emission penalty. See [Compliance fees](../compliance_fees.md) for what all fees share (the rule, ladders, settlement in rolling runs, duals).
+
+- `fee_above_co2_max_period` — [CUR/tCO2] Fee per tonne above `co2_max_period`. A constant, a period map or a fee ladder (a map over `tier` of `price` and `quantity`, optionally under `period`); a tier's `quantity` is in tCO2/a, as the cap. No time series.
+- `fee_above_co2_max_total` — [CUR/tCO2] Fee per tonne above `co2_max_total` over the model horizon. A constant or a fee ladder; a tier's `quantity` is in tCO2 over the horizon, as the cap.
+
+The model keeps to the cap where cutting a tonne costs less than the fee, and pays the fee where it costs more. Not set, or `inf` as a constant or a period value: the cap stays hard. 0: no cap (FlexTool warns, W-0656). A fee on a group without the matching cap does nothing. The two caps are separate limits: with fees on both, a tonne above both caps pays both fees; a fee on one leaves the other hard.
+
+**CO2 price.** The reported CO2 price is the shadow price of the cap, so with a fee it is at most the fee: an excess-emission penalty caps the allowance price. `co2_price_period_d_g` then shows the fee where the group emits above the cap. `co2_price_total_d_g` is in discounted currency per horizon tonne, so its ceiling is the fee times the average discount factor of the represented years (the fee itself without discounting).
+
+**Total cap and discounting.** The excess over `co2_max_total` is a number of tonnes over the horizon; its fee is spread over the periods by their `years_represented` and discounted like the operating costs of each period. In a stochastic solve each forecast path has its own row and excess, weighted by the path's probability.
+
+**Rolling solves, chains of solves, nested solves.** The caps are carried across the rolls and solves (see `co2_max_period` and `co2_max_total` above), and so are the fees. Each roll prices the excess of the period (or horizon) so far: the realized emissions plus its own, against the share of the cap reached. An overshoot that earlier rolls realized is not forgiven: it stays in the carry, and it sets which tier of a ladder the next tonne falls on. The fee in the results is settled once from the realized emissions: for `co2_max_period` per period, when the last roll or solve that realizes steps of the period has run; for `co2_max_total` over the run. A run that ends partway through a period (or the horizon) settles against the cap times the share it realized. With `co2_max_nested_method` *cap_from_upper_level* the fee prices the lower roll's row whatever its limit: where the containing solve paid the fee, its plan is above the cap, so the lower rolls may emit that plan and pay only for emissions beyond it in their own objective; the reported fee is still settled against the group's own cap. A lower roll cannot become infeasible because the containing solve used the fee.
+
+**Results.** `group_fee_d_glstp` gives, per period and year, each group's settled excess (t/a) and fee (CUR/a) per cap (*period* / *total*), side and tier; the cost tables have the line `CO2 fee`, only in a run with such a fee. See [Results](../results.md#compliance-fees).
+
+**Example: an emission trading system.** Group *ets* holds the fuel nodes of the covered plants: `co2_method` *period*, `co2_max_period` 2 000 000 (tCO2/a), `fee_above_co2_max_period` 100. The plants cut emissions where that costs less than 100 CUR/t and pay 100 CUR/t on the rest; the CO2 price of the group is at most 100.
+
 ## Stochastics
 
 - `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it. A node of a commodity in the group makes the commodity's stochastic-time `price` per forecast for every unit that uses the commodity's nodes, and a unit, node or connection in the group does the same for a stochastic-time profile it uses.

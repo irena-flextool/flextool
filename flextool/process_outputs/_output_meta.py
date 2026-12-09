@@ -549,6 +549,20 @@ FLOWGROUP_FEE_COST_ANNUAL = Transform(
 )
 _FLOWGROUP_FEE_DT = {'deviation': FLOWGROUP_FEE_DEVIATION, 'cost': MONEY_PERSTEP}
 _FLOWGROUP_FEE_D = {'deviation': FLOWGROUP_FEE_DEVIATION_ANNUAL, 'cost': FLOWGROUP_FEE_COST_ANNUAL}
+#: The compliance fees of the CO2 caps (out_fees): the settled excess emissions of the group.
+CO2_FEE_DEVIATION_ANNUAL = Transform(
+    "t/a", Semantics.ANNUALIZED,
+    "CO2 emissions of the group above its cap on the fee tier, per year, settled from the realized emissions: "
+    "co2_max_period the excess over the realized part of the period / period share; co2_max_total the excess over "
+    "the horizon spread over the realized periods by their represented years, / years_represented.",
+    algebra="period: settled t / period_share;  total: settled represented t / years_represented",
+)
+CO2_FEE_COST_ANNUAL = Transform(
+    "CUR/a", Semantics.ANNUALIZED,
+    "Compliance fee of the excess emissions, per year (not discounted).",
+    algebra="settled t · fee / period_share;  total: settled represented t · fee / years_represented",
+)
+_CO2_FEE_D = {'deviation': CO2_FEE_DEVIATION_ANNUAL, 'cost': CO2_FEE_COST_ANNUAL}
 #: The compliance fees of the profiles (out_fees): the flow's deviation from its profile in MW (a storage state's in
 #: MWh of level), and its fee.
 PROFILE_FEE_DEVIATION = Transform(
@@ -717,6 +731,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "constraint_fee_d_cstp": _FEE_D,
     "flowGroup_fee_dt_glstp": _FLOWGROUP_FEE_DT,
     "flowGroup_fee_d_glstp": _FLOWGROUP_FEE_D,
+    "group_fee_d_glstp": _CO2_FEE_D,
     "profile_fee_dt_eefstp": _PROFILE_FEE_DT,
     "profile_fee_d_eefstp": _PROFILE_FEE_D,
     "nodeGroup_reserve_provider_dt_eegee": RESERVE_PROVIDER_MW,
@@ -786,6 +801,7 @@ DOCS_ANCHOR: dict[str, str] = {
     "constraint_fee_d_cstp": "results.html#compliance-fees",
     "flowGroup_fee_dt_glstp": "results.html#compliance-fees",
     "flowGroup_fee_d_glstp": "results.html#compliance-fees",
+    "group_fee_d_glstp": "results.html#compliance-fees",
     "profile_fee_dt_eefstp": "results.html#compliance-fees",
     "profile_fee_d_eefstp": "results.html#compliance-fees",
     "cost_unit_annualized_d_ec": "results.html#cost-by-entity",
@@ -1031,6 +1047,9 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
                                          "flowGroup_fee_d_glstp", _FLOWGROUP_FEE_KINDS),
     "flowGroup_fee_d_glstp": OutputDims(_D, ("flowGroup", "limit", "side", "tier", "quantity"),
                                         "flowGroup_fee_dt_glstp", _FLOWGROUP_FEE_KINDS),
+    "group_fee_d_glstp": OutputDims(_D, ("group", "limit", "side", "tier", "quantity"), None,
+                                    (("group", "quantity"), ("limit", "quantity"), ("side", "quantity"),
+                                     ("tier", "part"), ("quantity", "quantity"))),
     "profile_fee_dt_eefstp": OutputDims(_DT, ("entity", "node", "profile", "side", "tier", "quantity"),
                                         "profile_fee_d_eefstp", _PROFILE_FEE_KINDS),
     "profile_fee_d_eefstp": OutputDims(_D, ("entity", "node", "profile", "side", "tier", "quantity"),

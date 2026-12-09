@@ -2536,6 +2536,7 @@ rename:
   constraint_fee_d_cstp: [constraint__fee__d, true]
   flowGroup_fee_dt_glstp: [flowGroup__fee__dt, true]
   flowGroup_fee_d_glstp: [flowGroup__fee__d, true]
+  group_fee_d_glstp: [group__fee__d, true]
   profile_fee_dt_eefstp: [profile__fee__dt, true]
   profile_fee_d_eefstp: [profile__fee__d, true]
   nodeGroup_reserve_provider_dt_eegee: [reserve__group__provider__dt, true]

@@ -38,6 +38,7 @@ from flextool.engine.model.core._invest import (
 )
 from flextool.engine.model.core._conversion import _eq_conversion, _eq_conversion_piecewise, _eq_min_input_share
 from flextool.engine.model.core._co2 import _eq_co2_max_period, _eq_co2_max_total
+from flextool.engine.model.core._co2 import objective_terms as _obj_co2_fees
 from flextool.engine.model.core._user_constraints import _eq_user_constraints, _obj_user_constraint_fees
 from flextool.engine.model.core._storage_state import (
     _eq_max_state,
@@ -175,6 +176,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _obj_existing_replacement,
         _obj_user_constraint_fees,
         _profile_fees.objective_terms,
+        _obj_co2_fees,
         # ── further constraint families and their objective terms ──
         _group_slack.add_constraints,
         _group_slack.objective_terms,

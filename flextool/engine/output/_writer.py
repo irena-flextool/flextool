@@ -524,7 +524,8 @@ def write_outputs_for_solve(
     try:
         from flextool.engine.output._priced_limits_report import write_priced_limits_report
 
-        write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+        write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+                                   work_folder=work_folder)
     except Exception as exc:  # noqa: BLE001
         _logger.error("priced limits report failed for solve '%s': %s", solve_name, exc)
 

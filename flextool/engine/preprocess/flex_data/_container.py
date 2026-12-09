@@ -791,6 +791,13 @@ class FlexData:
     p_flowgroup_fee_above_max_instant_flow_quantity: Param | None = None
     p_flowgroup_fee_below_min_instant_flow: Param | None = None
     p_flowgroup_fee_below_min_instant_flow_quantity: Param | None = None
+    # Compliance fees of the CO2 caps (params/_co2_fees.apply_co2_fees): the fee of each tier [CUR/tCO2], (g, d, tier)
+    # on co2_max_period and (g, tier) on co2_max_total, and the tier's cap [tCO2/a of the part of the period reached;
+    # tCO2 over the horizon], inf = unlimited.  None without a fee.
+    p_co2_fee_above_max_period: Param | None = None
+    p_co2_fee_above_max_period_quantity: Param | None = None
+    p_co2_fee_above_max_total: Param | None = None
+    p_co2_fee_above_max_total_quantity: Param | None = None
     # (g, side): the groups with a cumulative-flow fee on that side in any period (no whole-solve row there)
     flowgroup_cumulative_fee_groups: pl.DataFrame | None = None
 

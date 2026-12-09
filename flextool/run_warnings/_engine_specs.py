@@ -1273,6 +1273,19 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0656",
+        message="compliance fee 0 makes the group's CO2 cap free",
+        title="Compliance fee 0 on a CO2 cap",
+        topic=_INPUTS,
+        body=(
+            "The group has `fee_above_co2_max_period` or `fee_above_co2_max_total` 0 (as a constant, or as an "
+            "unlimited ladder tier). Emitting above the cap costs nothing, so the cap no longer limits anything there. "
+            "The warning is printed once per run; the debug log names the fee.\n\n"
+            "**How to fix:** give the fee the price of an excess tonne (e.g. the excess-emission penalty), or leave "
+            "the fee out to keep the cap hard. A free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
         code="W-0654",
         message="compliance fee 0 makes a hard side of the profile free",
         title="Compliance fee 0 on a hard side of a profile",
