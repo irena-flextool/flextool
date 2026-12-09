@@ -124,11 +124,11 @@ A few practical notes:
   parameters of one sheet have different index names, an `index name` row under the data types gives each
   column's own.
 - A parameter that takes a ladder of tiers, each with a `price` and a `quantity` (the commodity price ladders, the
-  compliance fees `fee_above` / `fee_below` of a user constraint and the four compliance fees of a flow group), has
-  a ladder sheet of its own: an `index: tier`
+  compliance fees `fee_above` / `fee_below` of a user constraint and of a profile, and the four compliance fees of
+  a flow group), has a ladder sheet of its own: an `index: tier`
   column (with an `index: period` column before it when the ladder changes by period), the columns `price` and
   `quantity`, and a `ladder` row above the column names that names the parameter. The sheet is named
-  `<class>_<parameter>` (`constraint_fee_above`), the commodity ladders after their parameter
+  `<class>_<parameter>` (`constraint_fee_above`, `unit_node_profile_fee_below`), the commodity ladders after their parameter
   (`price_ladder_annual`) and the flow-group fees, whose `<class>_<parameter>` is longer than Excel's 31
   characters, `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`, `fg_fee_above_max_inst` and
   `fg_fee_below_min_inst`. The import reads the parameter from the `ladder` row, so the sheet name may change. A fee

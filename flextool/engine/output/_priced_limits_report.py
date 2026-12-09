@@ -4,8 +4,9 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
 ``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
 
-    family     the limit family ("user constraint", "instant flow", "cumulative flow")
-    entity     the limit's entity (the constraint, the flow group)
+    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile")
+    entity     the limit's entity (the constraint, the flow group; a profile row's entity, node and profile joined
+               by ENTITY_SEPARATOR)
     side       above / below
     tier       the fee tier (params/_fees.ONE_TIER for a constant, period or time fee)
     level      step (a row per time step) / period (a row per period) / settled (a limit over several rolls or
@@ -55,6 +56,9 @@ INSTANT_FLOW = "instant flow"
 CUMULATIVE_FLOW = "cumulative flow"
 #: The ``level`` of a settled row (module docstring).
 SETTLED = "settled"
+#: The family of the profiles' fees; its entity is the row's entity, node and profile joined by ENTITY_SEPARATOR.
+PROFILE = "profile"
+ENTITY_SEPARATOR = "\x1f"
 _REALIZED_INVEST_KEY = "solve_data/realized_invest_periods_of_current_solve"
 
 
@@ -234,13 +238,115 @@ def _cumulative_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
     return out
 
 
+def _display(frame: pl.DataFrame, flex_data, kind: str) -> pl.DataFrame:
+    """``frame`` (Utf8 keys of a flow (``kind`` "flow": p, source, sink, f) or state ("state": n, f) profile row)
+    with ``entity``: the row's entity, node and profile joined by :data:`ENTITY_SEPARATOR` — a built-in storage's
+    internal unit, connection or state node shown as its storage; a flow's node is its sink, or its source on an
+    input arc (sink = the unit) or a charge arc into a storage's state node; a direct unit's one flow (input → output)
+    shows its output node."""
+    owner = getattr(flex_data, "storage_internal_entity" if kind == "flow" else "storage_state_node", None)
+    key = "p" if kind == "flow" else "n"
+    if owner is not None and owner.height > 0:
+        names = (owner.select(pl.col(owner.columns[1]).cast(pl.Utf8).alias(key),
+                              pl.col("storage").cast(pl.Utf8).alias("__owner")).unique(subset=[key], keep="first"))
+        frame = frame.join(names, on=key, how="left")
+    else:
+        frame = frame.with_columns(pl.lit(None, dtype=pl.Utf8).alias("__owner"))
+    if kind == "flow":
+        state = getattr(flex_data, "storage_state_node", None)
+        inner = [] if state is None else state.get_column("n").cast(pl.Utf8).unique().to_list()
+        node = (pl.when((pl.col("sink") == pl.col("p")) | pl.col("sink").is_in(inner)).then(pl.col("source"))
+                .otherwise(pl.col("sink")))
+    else:
+        node = pl.col("n")
+    entity = pl.concat_str([pl.coalesce("__owner", key), node, pl.col("f")], separator=ENTITY_SEPARATOR)
+    return frame.with_columns(entity.alias("entity")).drop("__owner")
+
+
+def _profile_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
+    """The report rows of the profiles' fees: the deviation variables ``vq_profile_{flow,state}_<side>`` and the
+    determined deviation of an upper_limit (lower_limit) flow row with one unlimited tier, sign·(flow − PK) with
+    PK = profile·av·capacity in service (``model/core/_profile_fees``), in MW (MWh of storage level on a state)."""
+    from flextool.engine.model.core._profile_fees import fee_groups
+    from flextool.engine.output._coarse_flows import var_values
+
+    out: list[pl.DataFrame] = []
+    weight = None
+    for kind, size_param, size_key in (("flow", "p_unitsize", "p"), ("state", "p_state_unitsize", "n")):
+        keys, fees, groups = fee_groups(flex_data, kind)
+        if not groups:
+            continue
+        size = _frame(getattr(flex_data, size_param)).select(size_key, pl.col("value").alias("__us"))
+        if weight is None:
+            weight = (_frame(flex_data.p_step_duration).rename({"value": "__sd"})
+                      .join(_frame(flex_data.p_timestep_weight).rename({"value": "__tw"}), on=["d", "t"]))
+        for side, (fee_param, quantity) in fees.items():
+            fee = _frame(fee_param).rename({"value": "fee"})
+            parts = []
+            values = var_values(sol, flex_data, f"vq_profile_{kind}_{side}")
+            if values is not None and values.height > 0:
+                values = values.with_columns(pl.col(c).cast(pl.Utf8) for c in values.columns if c != "value")
+                parts.append(values.join(size, on=size_key, how="inner")
+                             .select(*keys, "tier", "d", "t", (pl.col("value") * pl.col("__us")).alias("deviation")))
+            determined = groups.get(("det", side))
+            if determined is not None and determined.height > 0:
+                parts.append(_determined(sol, flex_data, determined, side, size, quantity))
+            if not parts:
+                continue
+            frame = pl.concat(parts, how="vertical_relaxed")
+            on = [c for c in (*keys, "d", "t", "tier") if c in fee.columns]
+            frame = (frame.join(fee, on=on, how="left").join(weight, on=["d", "t"], how="left")
+                     .with_columns(cost=pl.col("deviation") * pl.col("fee") * pl.col("__sd") * pl.col("__tw")))
+            frame = _display(frame, flex_data, kind)
+            out.append(frame.select(
+                pl.lit(PROFILE).alias("family"), "entity", pl.lit(side).alias("side"), "tier",
+                pl.lit("step").alias("level"), pl.col("d").alias("period"), pl.col("t").alias("time"),
+                pl.col("deviation").cast(pl.Float64), pl.col("fee").cast(pl.Float64), pl.col("cost").cast(pl.Float64),
+                pl.lit("step").alias("__kind")))
+    return out
+
+
+def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFrame, quantity) -> pl.DataFrame:
+    """``[p, source, sink, f, tier, d, t, deviation]`` (MW) of the determined deviation of the flow rows ``cells``
+    (``(p, source, sink, f, d)``): (PK − flow)·unitsize below, (flow − PK)·unitsize above, PK = profile·av·(exist +
+    inv − div); the tier is the fee's one tier (its label from ``quantity``: a one-tier ladder keeps its own)."""
+    from flextool.engine.input._param_shapes import promote_param_to_dt
+    from flextool.engine.model._group_slack import with_units_in_service
+    from flextool.engine.output._coarse_flows import var_values
+    dt = _frame_utf8(flex_data.dt.select("d", "t"))
+    tiers = _frame_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
+    rows = (_frame_utf8(cells.select("p", "source", "sink", "f", "d"))
+            .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
+    flows = var_values(sol, flex_data, "v_flow")
+    flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
+    rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
+    profile = _frame_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
+    rows = rows.join(profile.rename({"value": "__profile"}), on=["f", "d", "t"], how="left")
+    if flex_data.p_process_availability is not None:
+        avail = _frame_utf8(promote_param_to_dt(flex_data.p_process_availability, flex_data.dt).collect())
+        rows = rows.join(avail.rename({"value": "__av"}), on=["p", "d", "t"], how="left")
+    else:
+        rows = rows.with_columns(pl.lit(None, dtype=pl.Float64).alias("__av"))
+    rows = with_units_in_service(flex_data, sol, rows)
+    count = pl.col("exist").fill_null(0.0) + pl.col("inv").fill_null(0.0) - pl.col("div").fill_null(0.0)
+    limit = pl.col("__profile").fill_null(0.0) * pl.col("__av").fill_null(1.0) * count
+    gap = (limit - pl.col("__flow").fill_null(0.0)) if side == "below" else (pl.col("__flow").fill_null(0.0) - limit)
+    return (rows.join(size, on="p", how="inner")
+            .select("p", "source", "sink", "f", "tier", "d", "t",
+                    (gap * pl.col("__us")).alias("deviation")))
+
+
+def _frame_utf8(frame: pl.DataFrame) -> pl.DataFrame:
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
+
+
 def priced_limits_report(sol: "Solution", flex_data) -> "pl.DataFrame | None":
     """The report rows of every priced-limit family of a solved solve (module docstring), with a ``__kind`` column
     (step / period / period_total / settled) for the realization filter; None without a fee."""
     if flex_data is None or sol is None:
         return None
     parts = [*_user_constraint_rows(sol, flex_data), *_instant_flow_rows(sol, flex_data),
-             *_cumulative_flow_rows(sol, flex_data)]
+             *_cumulative_flow_rows(sol, flex_data), *_profile_rows(sol, flex_data)]
     if not parts:
         return None
     return pl.concat(parts, how="vertical_relaxed")

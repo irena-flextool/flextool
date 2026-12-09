@@ -12,12 +12,16 @@ deviation, the fee and its cost.  This module writes the fee tables and the cost
   ``deviation`` [MW] and ``cost`` (CUR in the step);
 * ``flowGroup_fee_d_glstp`` period × (flowGroup, limit, side, tier, quantity), per year: ``deviation`` [MWh/a] (the
   instant-flow rows Σ_t deviation · step_duration · timestep_weight / period share; the cumulative-flow rows the
-  settled violation of the period over its realized hours / period share) and ``cost`` [CUR/a], likewise.
+  settled violation of the period over its realized hours / period share) and ``cost`` [CUR/a], likewise;
+* ``profile_fee_dt_eefstp`` / ``profile_fee_d_eefstp``: the same for the profiles, with the columns (entity, node,
+  profile, side, tier, quantity): the unit, connection or storage, the node of the profiled flow (a storage state:
+  its node) and the profile; ``deviation`` in MW (MWh of storage level on a state profile), per year Σ_t deviation ·
+  step_duration · weight / period share (MWh/a; MWh·h/a on a state).
 
-Cost lines (:func:`fee_cost_lines`), each only in a run that has its fee: per step ``user constraint fee`` and
-``instant flow fee`` (``costs_dt_p``, then annualised and discounted like the other operating costs), per period
-``user constraint period fee`` (a year's cost) and ``cumulative flow fee`` (the settled fee of the period, annualised
-by the period share like an operating cost), both discounted with the operations factor.
+Cost lines (:func:`fee_cost_lines`), each only in a run that has its fee: per step ``user constraint fee``,
+``instant flow fee`` and ``profile fee`` (``costs_dt_p``, then annualised and discounted like the other operating
+costs), per period ``user constraint period fee`` (a year's cost) and ``cumulative flow fee`` (the settled fee of the
+period, annualised by the period share like an operating cost), both discounted with the operations factor.
 """
 from __future__ import annotations
 
@@ -30,16 +34,21 @@ PERIOD_LINE = "user constraint period fee"
 #: The cost lines of the flow groups' fees on the instant-flow rows (per step) and the settled cumulative flow.
 INSTANT_FLOW_LINE = "instant flow fee"
 CUMULATIVE_FLOW_LINE = "cumulative flow fee"
+#: The cost line of the fees of the profiles (rows per time step).
+PROFILE_LINE = "profile fee"
 #: ``line -> (family, level)`` of the per-step and the per-period cost lines (report rows ``family`` / ``level``).
 STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step"),
-                                          INSTANT_FLOW_LINE: ("instant flow", "step")}
+                                          INSTANT_FLOW_LINE: ("instant flow", "step"),
+                                          PROFILE_LINE: ("profile", "step")}
 PERIOD_LINES: dict[str, tuple[str, str]] = {PERIOD_LINE: ("user constraint", "period"),
                                             CUMULATIVE_FLOW_LINE: ("cumulative flow", "settled")}
 _FAMILY = "user constraint"
+_PROFILE_FAMILY = "profile"
 _COLUMNS = ["constraint", "side", "tier", "quantity"]
 #: The flow groups' families and their ``limit`` column level.
 _FLOWGROUP_LIMIT = {"instant flow": "instant", "cumulative flow": "cumulative"}
 _FLOWGROUP_COLUMNS = ["flowGroup", "limit", "side", "tier", "quantity"]
+_PROFILE_COLUMNS = ["entity", "node", "profile", "side", "tier", "quantity"]
 
 
 def _rows(v, level: str, family: str = _FAMILY) -> "pl.DataFrame | None":
@@ -99,6 +108,23 @@ def constraint_fees(par, s, v, r, debug):
     if parts_d:
         results.append((_per_period(parts_d), "constraint_fee_d_cstp"))
     return results
+
+
+def profile_fees(par, s, v, r, debug):
+    """``profile_fee_dt_eefstp`` and ``profile_fee_d_eefstp`` (module docstring); none without a fee."""
+    from flextool.engine.output._priced_limits_report import ENTITY_SEPARATOR
+
+    step = _rows(v, "step", _PROFILE_FAMILY)
+    if step is None:
+        return []
+    parts = pl.col("entity").str.split(ENTITY_SEPARATOR)
+    frame = (step.select(parts.list.get(0).alias("entity"), parts.list.get(1).alias("node"),
+                         parts.list.get(2).alias("profile"), "side", "tier", "period", "time", "deviation", "cost")
+             .to_pandas())
+    dt = _wide(frame, ["period", "time"], _PROFILE_COLUMNS).reindex(s.dt_realize_dispatch)
+    d = _annual_steps(dt, par)
+    d.index.name = "period"
+    return [(dt, "profile_fee_dt_eefstp"), (d, "profile_fee_d_eefstp")]
 
 
 def flowgroup_fees(par, s, v, r, debug):

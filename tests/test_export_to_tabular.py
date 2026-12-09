@@ -153,8 +153,11 @@ class TestBuildSheetSpecs:
         # constraint_fee_below and, as they take a time map, constraint_sense_t (84); their constants and period maps
         # go to constraint_sense_c / constraint_sense_p.  The four flowGroup fees add their ladder sheets
         # fg_fee_above_max_cumul, fg_fee_below_min_cumul, fg_fee_above_max_inst and fg_fee_below_min_inst and, as the
-        # instant fees take a time map, flowGroup_t (89).
-        assert 55 <= count <= 89, f"Expected 55-89 sheets, got {count}"
+        # instant fees take a time map, flowGroup_t (89).  The fee_above / fee_below of unit__node__profile,
+        # connection__profile and storage__profile add their ladder sheets unit_node_profile_fee_above / _below,
+        # connection_profile_fee_above / _below and storage_profile_fee_above / _below and, as they take period and
+        # time maps, unit_node_profile_p / _t, connection_profile_p / _t and storage_profile_p / _t (101).
+        assert 55 <= count <= 101, f"Expected 55-101 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}

@@ -173,6 +173,18 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                     "fee_above_max_instant_flow", "fee_below_min_instant_flow")
        for part in ("", "_quantity")},
     # ─── Profiles ────────────────────────────────────────────────────
+    # Compliance fees of the profiles (params/_profile_fees).
+    "process_profile_priced": ("solve_data", "process_profile_priced.csv",
+                               {"p": "process", "f": "profile", "method": "profile_method"}),
+    "node_profile_priced": ("solve_data", "node_profile_priced.csv",
+                            {"n": "node", "f": "profile", "method": "profile_method"}),
+    **{f"p_process_profile_fee_{side}{q}": ("solve_data", f"p_process_profile_fee_{side}{q}.csv",
+                                            {"p": "process", "f": "profile", "d": "period", "t": "time",
+                                             "tier": "tier"})
+       for side in ("above", "below") for q in ("", "_quantity")},
+    **{f"p_node_profile_fee_{side}{q}": ("solve_data", f"p_node_profile_fee_{side}{q}.csv",
+                                         {"n": "node", "f": "profile", "d": "period", "t": "time", "tier": "tier"})
+       for side in ("above", "below") for q in ("", "_quantity")},
     # ─── Invest / divest sets ────────────────────────────────────────
     "ed_invest_set": ("solve_data", "ed_invest.csv",
                        {"e": "entity", "d": "period"}),

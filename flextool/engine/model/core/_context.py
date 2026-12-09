@@ -372,6 +372,8 @@ class _Build:
     # cumulative rows (_cumulative_invest)
     flowgroup_fee_slacks: dict = field(default_factory=dict)
     flowgroup_fee_hours: dict = field(default_factory=dict)
+    # "flow" / "state" -> the compliance-fee plan of the profile rows (_profile_fees.flow_plan / state_plan)
+    profile_fee_plans: dict = field(default_factory=dict)
     v_trade: Var | None = None
 
     # ── shared expressions ──

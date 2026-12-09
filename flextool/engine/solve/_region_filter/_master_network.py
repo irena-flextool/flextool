@@ -56,6 +56,8 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "storage_use_reference_value", "p_storage_state_reference_value",
     "p_storage_state_reference_price",
     "node_profile_upper", "node_profile_lower", "node_profile_fixed",
+    "node_profile_priced", "p_node_profile_fee_above", "p_node_profile_fee_above_quantity",
+    "p_node_profile_fee_below", "p_node_profile_fee_below_quantity",
     "p_node_availability", "p_roll_continue_state",
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
@@ -127,6 +129,8 @@ _MASTER_N_KEYED_FIELDS: tuple[str, ...] = (
     "storage_use_reference_value", "p_storage_state_reference_value",
     "p_storage_state_reference_price",
     "node_profile_upper", "node_profile_lower", "node_profile_fixed",
+    "node_profile_priced", "p_node_profile_fee_above", "p_node_profile_fee_above_quantity",
+    "p_node_profile_fee_below", "p_node_profile_fee_below_quantity",
     "p_node_availability", "p_roll_continue_state",
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
@@ -484,6 +488,10 @@ def master_network_data(
     new.process_profile_upper = _keep_proc(data.process_profile_upper)
     new.process_profile_lower = _keep_proc(data.process_profile_lower)
     new.process_profile_fixed = _keep_proc(data.process_profile_fixed)
+    new.process_profile_priced = _keep_cross_triple(data.process_profile_priced)
+    for _f in ("p_process_profile_fee_above", "p_process_profile_fee_above_quantity",
+               "p_process_profile_fee_below", "p_process_profile_fee_below_quantity"):
+        setattr(new, _f, _keep_cross_triple_param(getattr(data, _f)))
 
     # ---- Per-arc / per-process variable-cost frames (flow cost) ----
     new.pssdt_varCost_eff_connection = _keep_cross_triple(

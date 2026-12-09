@@ -40,6 +40,8 @@ COARSE_VARS: dict[str, str] = {
     "v_shutdown_linear": "first", "v_shutdown_integer": "first",
     "v_ramp_up": "first", "v_ramp_down": "first",
     "v_angle": "copy", "vq_inertia": "copy", "vq_non_synchronous": "copy",
+    # a coarse process's profile deviation (compliance fees): a level per coarse step, as its flow
+    "vq_profile_flow_above": "copy", "vq_profile_flow_below": "copy",
 }
 
 #: The variables of :data:`COARSE_VARS` that are not keyed by a process -> whose coarse steps they take: the

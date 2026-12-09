@@ -1069,6 +1069,34 @@ def _invest_units(d, sol, var: str, edd: "pl.DataFrame | None", d_col: str) -> "
     return out if out.height > 0 else None
 
 
+def with_units_in_service(d, sol, frame: pl.DataFrame) -> pl.DataFrame:
+    """``frame`` (Utf8 ``p``, ``d`` columns) with the columns ``exist``, ``inv`` and ``div`` of each process at the
+    solution, in units of unitsize (null where none): existing_count, Σ v_invest_p of the investments in service, and
+    Σ v_divest_p of the retirements counting in d + v_divested_built_p (model-built capacity retired so far) −
+    v_extended_p (life extensions in service); the capacity in service is exist + inv − div."""
+    units = _param_utf8(d.p_process_existing_count, ("p", "d"), "exist")
+    units = units if units is not None else pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "exist": pl.Float64})
+    frames = in_service(d)
+    inv = _invest_units(d, sol, "v_invest_p", frames.alive, "d_invest")
+    div = _invest_units(d, sol, "v_divest_p", frames.retired_p, "d_divest")
+    if "v_divested_built_p" in getattr(sol, "_vars", {}):
+        # The model-built capacity retired so far (_retire_built): already per (p, d).
+        built = _as_utf8(sol.value("v_divested_built_p")).select("p", "d", pl.col("value").cast(pl.Float64))
+        div = built if div is None else (pl.concat([div, built]).group_by("p", "d", maintain_order=True)
+                                            .agg(pl.col("value").sum()))
+    if "v_extended_p" in getattr(sol, "_vars", {}):
+        # The life extensions in service (_extend): capacity of their own, already per (p, d).
+        kept = (_as_utf8(sol.value("v_extended_p"))
+                .select("p", "d", value=-pl.col("value").cast(pl.Float64)))
+        div = kept if div is None else (pl.concat([div, kept]).group_by("p", "d", maintain_order=True)
+                                           .agg(pl.col("value").sum()))
+    out = frame.join(units, on=["p", "d"], how="left")
+    for part, alias in ((inv, "inv"), (div, "div")):
+        part = part if part is not None else pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
+        out = out.join(part.rename({"value": alias}), on=["p", "d"], how="left")
+    return out
+
+
 def _row_duals(sol, family: str, step: str) -> "pl.DataFrame | None":
     """``(g, d, <step>, dual)`` (Utf8 keys) of the rows ``family[g,d,step]``; None without the family.  The key
     is split from the right, so a group name may hold a comma; quotes (a timestamp step) are stripped."""
@@ -1135,28 +1163,8 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     # F and V: the counted arcs at capacity.
     arcs, kappa = _counted_terms(d, gn, dt_inv)
     if arcs is not None:
-        units = _param_utf8(d.p_process_existing_count, ("p", "d"), "exist")
-        units = units if units is not None else pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8, "exist": pl.Float64})
-        frames = in_service(d)
-        inv = _invest_units(d, sol, "v_invest_p", frames.alive, "d_invest")
-        div = _invest_units(d, sol, "v_divest_p", frames.retired_p, "d_divest")
-        if "v_divested_built_p" in getattr(sol, "_vars", {}):
-            # The model-built capacity retired so far (_retire_built): already per (p, d).
-            built = _as_utf8(sol.value("v_divested_built_p")).select("p", "d", pl.col("value").cast(pl.Float64))
-            div = built if div is None else (pl.concat([div, built]).group_by("p", "d", maintain_order=True)
-                                                .agg(pl.col("value").sum()))
-        if "v_extended_p" in getattr(sol, "_vars", {}):
-            # The life extensions in service (_extend): capacity of their own, already per (p, d).
-            kept = (_as_utf8(sol.value("v_extended_p"))
-                    .select("p", "d", value=-pl.col("value").cast(pl.Float64)))
-            div = kept if div is None else (pl.concat([div, kept]).group_by("p", "d", maintain_order=True)
-                                               .agg(pl.col("value").sum()))
         kap = _as_utf8(kappa.frame).rename({"value": "kappa"})
-        cap = kap.join(units, on=["p", "d"], how="left")
-        for frame, alias in ((inv, "inv"), (div, "div")):
-            frame = frame if frame is not None else pl.DataFrame(schema={"p": pl.Utf8, "d": pl.Utf8,
-                                                                       "value": pl.Float64})
-            cap = cap.join(frame.rename({"value": alias}), on=["p", "d"], how="left")
+        cap = with_units_in_service(d, sol, kap)
         cls = (capacity_margin_unit_arcs(d).filter(pl.col("cls").is_in(["firm", "vre"]))
                .select("g", "p", "source", "sink", "cls").unique(["g", "p", "source", "sink"]))
         us = _param_utf8(d.p_unitsize, ("p",), "us")

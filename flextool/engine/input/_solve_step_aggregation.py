@@ -71,6 +71,9 @@ TIME_AGGREGATION: dict[tuple[str, str], Agg] = {
     # A flow-group compliance fee on the instant-flow rows: a price per MWh of deviation in a step.
     ("flowGroup", "fee_above_max_instant_flow"): Agg.MEAN,
     ("flowGroup", "fee_below_min_instant_flow"): Agg.MEAN,
+    **{(cls, f"fee_{side}"): Agg.MEAN
+       for cls in ("unit__node__profile", "connection__profile", "node__profile", "storage__profile")
+       for side in ("above", "below")},
     ("flowGroup", "max_instant_flow"): Agg.MEAN,
     ("flowGroup", "min_instant_flow"): Agg.MEAN,
     ("group", "co2_price"): Agg.MEAN,

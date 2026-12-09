@@ -3132,6 +3132,8 @@ def apply_direct_params_b(source: "InputSource",
     apply_constraint_no_limit(source, flex_data)
     apply_constraint_fees(source, flex_data, dt)
     apply_flowgroup_fees(source, flex_data, dt)
+    from flextool.engine.preprocess.params._profile_fees import apply_profile_fees
+    apply_profile_fees(source, flex_data, dt)
 
     # ─── Δ.4b — group scalar (no period) ─────────────────────────────────
     for fn, field in (

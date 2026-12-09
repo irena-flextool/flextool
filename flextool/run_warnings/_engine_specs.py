@@ -1273,6 +1273,21 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0654",
+        message="compliance fee 0 makes a hard side of the profile free",
+        title="Compliance fee 0 on a hard side of a profile",
+        topic=_INPUTS,
+        body=(
+            "A `unit__node__profile`, `connection__profile` or `storage__profile` link has `fee_above` or "
+            "`fee_below` 0 (as a constant, or as an unlimited ladder tier) on a side that its `profile_method` makes "
+            "hard: `fee_above` on an *upper_limit* or *fixed* profile, `fee_below` on a *lower_limit* or *fixed* "
+            "profile. Deviating on that side costs nothing, so the profile no longer limits anything there. The "
+            "warning is printed once per run (the profiled flow or storage state); the debug log names the side.\n\n"
+            "**How to fix:** give the fee the price of deviating, or leave the fee out to keep the profile hard. A "
+            "free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
         code="W-0643",
         message="life extension not used: existing capacity is given per period",
         title="Life extension of an existing schedule not used",

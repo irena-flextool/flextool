@@ -441,6 +441,8 @@ for _key, _producer, _note in (
     ("constraint_fee_d_cstp",               "out_fees.constraint_fees", "Per-period deviation and compliance fee per year of each user constraint, side and tier; only with fees."),
     ("flowGroup_fee_dt_glstp",              "out_fees.flowgroup_fees",  "Per-(period,time) instant-flow violation and compliance fee of each flow group, side and tier; only with fees."),
     ("flowGroup_fee_d_glstp",               "out_fees.flowgroup_fees",  "Per-period flow-limit violation and compliance fee per year of each flow group, limit, side and tier (cumulative limits settled from the realized flow); only with fees."),
+    ("profile_fee_dt_eefstp",               "out_fees.profile_fees",    "Per-(period,time) deviation and compliance fee of each profile, side and tier; only with fees."),
+    ("profile_fee_d_eefstp",                "out_fees.profile_fees",    "Per-period deviation and compliance fee per year of each profile, side and tier; only with fees."),
     ("nodeGroup_reserve_provider_dt_eegee", "out_ancillary.reserve_requirement", "Per-(period,time) counted reserve of each provider by group; only with reserves active."),
 ):
     REGISTRY[_key] = _proc(

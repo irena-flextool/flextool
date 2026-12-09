@@ -167,6 +167,8 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
     - *instant flow fee* / *cumulative flow fee* — M[CUR] compliance fees of the flow groups' instant and
       cumulative flow limits (the cumulative fee settled from the realized flow of each period); only in a run with
       such a fee.
+    - *profile fee* — M[CUR] compliance fees of the profiles with a `fee_above` / `fee_below` (e.g. a curtailment
+      cost); only in a run with such a fee, part of the total cost.
 
     The investment-type categories (*investment* … *salvage pre-existing*) are events: each is reported in the
     period it happens, at the amount the objective charges for it, so the discounted costs add up to the
@@ -627,8 +629,8 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 ## Compliance fees
 
 A user constraint with `fee_above` or `fee_below` may deviate from its constant at the fee (see the User
-constraints reference, "Compliance fees"); a flow group's flow limit with a fee may be violated at the fee. Only a
-run with a fee has these tables and cost lines.
+constraints reference, "Compliance fees"); a flow group's flow limit, or a profile, with a fee may be violated at
+the fee. Only a run with a fee has these tables and cost lines.
 
 - `constraint_fee_dt_cstp` — each realized time step × (constraint, side, tier, quantity): `deviation`, in the
   constraint's own unit, of the rows per time step, and `cost` [CUR] = deviation · fee · step duration · timestep
@@ -652,6 +654,23 @@ A flow group with a fee on a flow limit (see the Flow groups reference, "Complia
   the rolls' planned violations.
 - The cost tables: *instant flow fee* (per time step, in `costs__dt`, annualised / discounted like the operating
   costs) and *cumulative flow fee* (the settled fee per year, discounted like operations).
+
+A profile with `fee_above` or `fee_below` (a curtailment cost, a soft profile, a soft target; see the Units
+reference, "Compliance fees on profiles"):
+
+- `profile_fee_dt_eefstp` — each realized time step × (entity, node, profile, side, tier, quantity): the unit,
+  connection or storage (a built-in storage's internal parts are shown as the storage), the node of the profiled
+  flow (the node the flow goes to, or comes from on an input or a charge; a direct unit's one flow shows its output
+  node) or of the storage state (a built-in storage's internal state node), and the profile; `deviation` [MW; MWh of
+  storage level on a state profile] — for a curtailment cost the curtailment, profile × availability × capacity −
+  flow, reserve headroom included — and `cost` [CUR] = deviation · fee · step duration · timestep weight. A
+  curtailment cost of a unit whose flow is decided once per coarse step (a coarser `new_stepduration` of its
+  nodes) is evaluated in each time step against that step's profile, so a single step can show a negative
+  curtailment where the profile is below the coarse step's flow; the sum over the coarse step is its
+  curtailment.
+- `profile_fee_d_eefstp` — the same per period and year: Σ deviation · step duration · weight / period share
+  [MWh/a] and the cost [CUR/a].
+- The cost tables: *profile fee* (in `costs__dt`, annualised and discounted like the operating costs).
 
 A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
 

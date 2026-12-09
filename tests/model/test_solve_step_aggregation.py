@@ -102,6 +102,8 @@ SERIES_A = [
     ("flowGroup", "to_west_node", "fee_below_min_instant_flow", tm(40.0, 60.0), 50.0),
     ("constraint", "coal_plant_floor", "fee_above", tm(10.0, 30.0), 20.0),
     ("constraint", "coal_plant_floor", "fee_below", tm(40.0, 60.0), 50.0),
+    ("unit__node__profile", ["wind_plant", "west", "wind_profile"], "fee_above", tm(10.0, 30.0), 20.0),
+    ("unit__node__profile", ["wind_plant", "west", "wind_profile"], "fee_below", tm(40.0, 60.0), 50.0),
     ("profile", "wind_profile", "profile", ptm("p2020", 0.2, 0.4), 0.3),
 ]
 FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
@@ -114,7 +116,8 @@ FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
             b64({"index_type": "str", "index_name": "constraint", "data": [["coal_plant_floor", 1.0]]}, "map")]]
 
 # Vehicle B: init / west / coal / wind / network / coal_min_load / reserve / battery.  coal_plant has
-# min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3.
+# min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3; the connection west_east and the storage
+# battery get a profile link to wind_profile (ENTITIES_B) that carries the profile fees.
 CHAIN_B = ["init", "west", "coal", "wind", "network", "coal_min_load", "reserve", "battery"]
 SERIES_B = [
     ("storage", "battery", "availability", tm(0.9, 0.7), 0.8),
@@ -126,8 +129,14 @@ SERIES_B = [
     ("connection", "west_east", "efficiency", tm(0.95, 0.85), 1.0 / ((1 / 0.95 + 1 / 0.85) / 2)),
     ("connection", "west_east", "other_operational_cost", tm(1.0, 3.0), 2.0),
     ("unit__inputNode", ["coal_plant", "coal_market"], "other_operational_cost", tm(2.0, 4.0), 3.0),
+    ("connection__profile", ["west_east", "wind_profile"], "fee_above", tm(10.0, 30.0), 20.0),
+    ("connection__profile", ["west_east", "wind_profile"], "fee_below", tm(40.0, 60.0), 50.0),
+    ("storage__profile", ["battery", "wind_profile"], "fee_above", tm(1.0, 3.0), 2.0),
+    ("storage__profile", ["battery", "wind_profile"], "fee_below", tm(4.0, 6.0), 5.0),
 ]
 FLAGS_B = [["unit", "coal_plant", "min_load", S(0.3)]]
+ENTITIES_B = [["connection__profile", ["west_east", "wind_profile"], None],
+              ["storage__profile", ["battery", "wind_profile"], None]]
 
 
 def _values(series: list, *, constant: bool) -> list:
@@ -145,7 +154,8 @@ def _run(tmp_path_factory, alt: str, values: list, chain: list[str], fixture: Pa
 def _vehicle(tmp_path_factory, which: str, *, constant: bool = False, extra: list = ()) -> dict:
     series, flags, chain = (SERIES_A, FLAGS_A, CHAIN_A) if which == "A" else (SERIES_B, FLAGS_B, CHAIN_B)
     tag = f"c13_{which}_{'const' if constant else 'map'}_{len(extra)}"
-    return _run(tmp_path_factory, tag, STEP2 + list(extra) + flags + _values(series, constant=constant), chain)
+    return _run(tmp_path_factory, tag, STEP2 + list(extra) + flags + _values(series, constant=constant), chain,
+                entities=ENTITIES_B if which == "B" else None)
 
 
 def _cells(fd, field: str, keys: dict[str, str]) -> dict[str, float]:
@@ -190,6 +200,11 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
     # (10 + 30)/2, (40 + 60)/2 on the fee's one tier
     ("constraint", "fee_above"): ("A", "p_constraint_fee_above", {"cn": "coal_plant_floor", "tier": "1"}, 20.0),
     ("constraint", "fee_below"): ("A", "p_constraint_fee_below", {"cn": "coal_plant_floor", "tier": "1"}, 50.0),
+    # (10 + 30)/2, (40 + 60)/2 on the fee's one tier of wind_plant's profiled arc
+    ("unit__node__profile", "fee_above"): ("A", "p_process_profile_fee_above",
+                                           {"p": "wind_plant", "f": "wind_profile", "tier": "1"}, 20.0),
+    ("unit__node__profile", "fee_below"): ("A", "p_process_profile_fee_below",
+                                           {"p": "wind_plant", "f": "wind_profile", "tier": "1"}, 50.0),
     # period + time profile (0.2 + 0.4)/2
     ("profile", "profile"): ("A", "p_profile_value", {"f": "wind_profile"}, 0.3),
     # (0.9 + 0.7)/2
@@ -213,6 +228,22 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
     ("connection", "other_operational_cost"): ("B", "p_pdt_varCost_process", {"p": "west_east"}, 2.0),
     # (2 + 4)/2
     ("unit__inputNode", "other_operational_cost"): ("B", "p_pdt_varCost_source", {"p": "coal_plant"}, 3.0),
+    # (10 + 30)/2, (40 + 60)/2 on the fee's one tier of west_east's profiled arc west -> east (the arc east -> west
+    # has the same fee)
+    ("connection__profile", "fee_above"): ("B", "p_process_profile_fee_above",
+                                           {"p": "west_east", "source": "west", "f": "wind_profile", "tier": "1"}, 20.0),
+    ("connection__profile", "fee_below"): ("B", "p_process_profile_fee_below",
+                                           {"p": "west_east", "source": "west", "f": "wind_profile", "tier": "1"}, 50.0),
+    # (1 + 3)/2, (4 + 6)/2 on battery's state (node_is_the_storage: no unit conversion); the storage view reads
+    # storage__profile as node__profile, so both registry keys reach this field
+    ("storage__profile", "fee_above"): ("B", "p_node_profile_fee_above",
+                                        {"n": "battery", "f": "wind_profile", "tier": "1"}, 2.0),
+    ("storage__profile", "fee_below"): ("B", "p_node_profile_fee_below",
+                                        {"n": "battery", "f": "wind_profile", "tier": "1"}, 5.0),
+    ("node__profile", "fee_above"): ("B", "p_node_profile_fee_above",
+                                     {"n": "battery", "f": "wind_profile", "tier": "1"}, 2.0),
+    ("node__profile", "fee_below"): ("B", "p_node_profile_fee_below",
+                                     {"n": "battery", "f": "wind_profile", "tier": "1"}, 5.0),
 }
 # The keys checked by their own tests below: node.inflow (SUM), the time-map profile (CSV path), unit.min_load,
 # timeset.timeset_weights and node.energy_margin_adder.

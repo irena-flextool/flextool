@@ -58,7 +58,7 @@ from flextool.process_outputs.out_costs import (
     generic, cost_summaries, cost_breakdown_by_entity, CO2, realized_leaf_periods, shown_lines,
 )
 from flextool.process_outputs.out_flowgroup import flowGroup_indicators
-from flextool.process_outputs.out_fees import constraint_fees, flowgroup_fees
+from flextool.process_outputs.out_fees import constraint_fees, flowgroup_fees, profile_fees
 from flextool.process_outputs.out_flows import (
     unit_outputNode, unit_inputNode,
     unit_cf_outputNode, unit_cf_inputNode,
@@ -797,6 +797,7 @@ ALL_OUTPUTS = [
     reserve_requirement,
     constraint_fees,
     flowgroup_fees,
+    profile_fees,
     unit_capacity,
     connection_capacity,
     storage_capacity,

@@ -354,6 +354,11 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # _priced_limits.family_with_fee), and their coarse rows (add_row_rule_cstr).
     *(f"process_constraint_{s}{lvl}_with_fee_{side}{c}" for s, side in (("less_than", "below"), ("greater_than", "above"))
       for lvl, c in (("", ""), ("", "_coarse"), ("_period", ""), ("_period_total", ""))),
+    # The deviation rows of the profiles' compliance fees (core._profile_fees.add_constraints) and the coarse rows
+    # of the flow ones (_coarse_flows.add_cstr).
+    *(f"profile_flow_fee_{side}{soft}{c}" for side in ("above", "below") for soft in ("", "_soft")
+      for c in ("", "_coarse")),
+    *(f"profile_state_fee_{side}{soft}" for side in ("above", "below") for soft in ("", "_soft")),
     "profile_state_fixed", "profile_state_lower_limit", "profile_state_upper_limit",
     "storage_state_roll_anchor_share", "storage_state_roll_close_share",
 ]

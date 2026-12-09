@@ -271,6 +271,14 @@ class FlexData:
     process_profile_lower: pl.DataFrame | None = None
     process_profile_fixed: pl.DataFrame | None = None
     p_profile_value: Param | None = None         # (f, d, t)
+    # Compliance fees of the flow profiles (priced limits, params/_profile_fees): the arcs whose profile has a fee,
+    # with the link's profile_method; the fee of each tier [CUR/MWh], (p, source, sink, f, d, tier) or with t, and
+    # the tier's cap [MW], inf = unlimited.  None without a fee on that side.
+    process_profile_priced: pl.DataFrame | None = None  # (p, source, sink, f, method)
+    p_process_profile_fee_above: Param | None = None
+    p_process_profile_fee_above_quantity: Param | None = None
+    p_process_profile_fee_below: Param | None = None
+    p_process_profile_fee_below_quantity: Param | None = None
     p_process_existing_count: Param | None = None  # (p, d) = cap / unitsize
     p_process_availability: Param | None = None  # (p, d, t)
 
@@ -663,6 +671,13 @@ class FlexData:
     node_profile_upper: pl.DataFrame | None = None  # (n, f)
     node_profile_lower: pl.DataFrame | None = None  # (n, f)
     node_profile_fixed: pl.DataFrame | None = None  # (n, f)
+    # Compliance fees of the state profiles (params/_profile_fees): the (n, f) with a fee and their profile_method;
+    # the fee of each tier [CUR/MWh per hour], (n, f, d, tier) or with t, and the tier's cap [MWh], inf = unlimited.
+    node_profile_priced: pl.DataFrame | None = None  # (n, f, method)
+    p_node_profile_fee_above: Param | None = None
+    p_node_profile_fee_above_quantity: Param | None = None
+    p_node_profile_fee_below: Param | None = None
+    p_node_profile_fee_below_quantity: Param | None = None
     p_node_availability: Param | None = None     # (n, d, t) — slice of pdtNode availability
 
     # ─── Process variable cost (other_operational_cost) ──────────────────

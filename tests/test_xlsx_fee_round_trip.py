@@ -1,6 +1,8 @@
 """Workbook round-trip of the compliance fees ``constraint.fee_above`` / ``fee_below`` in every shape they take: a
 constant, a period map, a time map, a period + time map, a tier ladder and a period + tier ladder; and of the four
-flow-group fees (``flowGroup.fee_above_max_cumulative_flow`` ...) in theirs (no time shapes on a cumulative fee).
+flow-group fees (``flowGroup.fee_above_max_cumulative_flow`` ...) in theirs (no time shapes on a cumulative fee), and
+of the profile fees ``fee_above`` / ``fee_below`` of ``unit__node__profile``, ``connection__profile`` and
+``storage__profile`` as constants, period maps and ladders.
 
 A fee parameter takes both numbers and ladders (``_param_shapes.LADDER_PARAMS``), so its values are split over two
 kinds of sheet: the numbers go to the class's own constant / periodic / time / multi-index sheets (as
@@ -71,7 +73,25 @@ FG_CASES: list[tuple[str, str, object]] = [
       for i, param in enumerate(_FG_INSTANT)),
     *((f"fg_period_time_{i}", param, _period_time(31.0 + i)) for i, param in enumerate(_FG_INSTANT)),
 ]
-_FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL)}
+# (class, entity byname, parameter, value): the profile fees, the constant, period and ladder shapes on
+# unit__node__profile, a number and a ladder on the other two classes.
+_PROFILE_SHAPES: list[tuple[str, object]] = [
+    ("const", 9.0),
+    ("period", Map(["p2030", "p2040"], [3.0, 4.0], index_name="period")),
+    ("ladder", _ladder(16.0)),
+    ("period_ladder", Map(["p2030", "p2040"], [_ladder(17.0), _ladder(47.0)], index_name="period")),
+]
+PROFILE_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
+    *(("unit__node__profile", (f"u_{shape}", f"n_{shape}", f"f_{shape}"), f"fee_{side}", value)
+      for shape, value in _PROFILE_SHAPES for side in ("above", "below")),
+    ("connection__profile", ("conn_a", "f_conn"), "fee_above", 12.0),
+    ("connection__profile", ("conn_a", "f_conn"), "fee_below", _ladder(18.0)),
+    ("storage__profile", ("st_a", "f_st"), "fee_above", _ladder(19.0)),
+    ("storage__profile", ("st_a", "f_st"), "fee_below", 13.0),
+]
+_FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL),
+               *((cls, f"fee_{side}") for cls in ("unit__node__profile", "connection__profile", "storage__profile")
+                 for side in ("above", "below"))}
 
 
 def _flatten(value: object) -> object:
@@ -100,6 +120,17 @@ def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
             v, t = to_database(value)
             db.add_parameter_value(entity_class_name="flowGroup", entity_byname=(name,),
                                    parameter_definition_name=param, alternative_name="base", value=v, type=t)
+        for cls, byname, param, value in PROFILE_CASES:
+            dims = {"unit__node__profile": ("unit", "node", "profile"),
+                    "connection__profile": ("connection", "profile"), "storage__profile": ("storage", "profile")}[cls]
+            for dim, name in zip(dims, byname):
+                if not db.get_item("entity", entity_class_name=dim, name=name):
+                    db.add_entity(entity_class_name=dim, entity_byname=(name,))
+            if not db.get_item("entity", entity_class_name=cls, entity_byname=byname):
+                db.add_entity(entity_class_name=cls, entity_byname=byname)
+            v, t = to_database(value)
+            db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=param,
+                                   alternative_name="base", value=v, type=t)
         db.commit_session("compliance fees")
     xlsx = out / "rt.xlsx"
     export_to_excel(src_url, str(xlsx), include_advanced=True)
@@ -113,9 +144,14 @@ def _import(out, xlsx) -> dict:
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
     with open_database_mapping(rt_url) as db:
-        return {(p["entity_byname"][0], p["parameter_definition_name"]): from_database(p["value"], p["type"])
+        return {(_name(p["entity_byname"]), p["parameter_definition_name"]): from_database(p["value"], p["type"])
                 for p in db.get_parameter_value_items()
                 if (p["entity_class_name"], p["parameter_definition_name"]) in _FEE_PARAMS}
+
+
+def _name(byname: tuple[str, ...]) -> "str | tuple[str, ...]":
+    """A one-dimensional entity by its name, a multi-dimensional one by its byname."""
+    return byname[0] if len(byname) == 1 else tuple(byname)
 
 
 @pytest.fixture(scope="module")
@@ -135,8 +171,16 @@ def test_flowgroup_fee_survives_workbook_round_trip(round_tripped, name, param, 
     assert _flatten(round_tripped[(name, param)]) == _flatten(value)
 
 
+@pytest.mark.parametrize("cls,byname,param,value", PROFILE_CASES,
+                         ids=[f"{c[0]}-{'_'.join(c[1])}-{c[2]}" for c in PROFILE_CASES])
+def test_profile_fee_survives_workbook_round_trip(round_tripped, cls, byname, param, value) -> None:
+    assert (byname, param) in round_tripped, f"{param} of {cls} {byname} was lost on the workbook round-trip"
+    assert _flatten(round_tripped[(byname, param)]) == _flatten(value)
+
+
 def test_no_extra_fee_values(round_tripped) -> None:
-    assert set(round_tripped) == {(name, param) for name, param, _ in (*CASES, *FG_CASES)}
+    assert set(round_tripped) == ({(name, param) for name, param, _ in (*CASES, *FG_CASES)}
+                                  | {(byname, param) for _cls, byname, param, _ in PROFILE_CASES})
 
 
 def test_ladder_sheets_are_named_after_their_class(exported) -> None:
@@ -156,6 +200,9 @@ def test_ladder_sheets_are_named_after_their_class(exported) -> None:
     # The flow-group ladder sheets: <class>_<parameter> is over Excel's 31 characters, so they are renamed.
     assert {"fg_fee_above_max_cumul", "fg_fee_below_min_cumul", "fg_fee_above_max_inst",
             "fg_fee_below_min_inst", "flowGroup_t"} <= names
+    # The profile ladder sheets keep their <class>_<parameter> names (within Excel's 31 characters).
+    assert {f"{base}_fee_{side}" for base in ("unit_node_profile", "connection_profile", "storage_profile")
+            for side in ("above", "below")} <= names
 
 
 def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
@@ -173,6 +220,8 @@ def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:
     values = _import(tmp_path, renamed)
     for name, param, value in (*CASES, *FG_CASES):
         assert _flatten(values[(name, param)]) == _flatten(value), (name, param)
+    for _cls, byname, param, value in PROFILE_CASES:
+        assert _flatten(values[(byname, param)]) == _flatten(value), (byname, param)
 
 
 def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:
