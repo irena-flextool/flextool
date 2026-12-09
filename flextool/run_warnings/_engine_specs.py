@@ -1259,7 +1259,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
-        code="W-0598",
+        code="W-0654",
         message="compliance fee 0 makes a hard side of the profile free",
         title="Compliance fee 0 on a hard side of a profile",
         topic=_INPUTS,

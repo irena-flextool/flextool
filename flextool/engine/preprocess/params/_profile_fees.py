@@ -19,7 +19,7 @@ A unit link's fee goes to the arcs of the unit at its node (``params._projection
 link's to the connection's profiled arcs (all of them, or those into the node of its ``connection__profile_sink``).
 ``method`` is the link's ``profile_method``: it says which sides are hard (:data:`HARD_SIDES`); a fee makes a side
 priced (priced_limits §3.4, ``model/core/_profile_fees``).  A fee of 0 on an unlimited tier of a hard side makes the
-limit free there: warning W-0598.
+limit free there: warning W-0654.
 """
 from __future__ import annotations
 
@@ -150,5 +150,5 @@ def apply_profile_fees(source: "InputSource", flex_data: object, dt: "pl.DataFra
             flex_data.node_profile_priced = _priced(nodes, NODE_KEYS, quantities)
     if zero:
         from flextool import run_warnings
-        run_warnings.warn_grouped("W-0598", [row for row, _side in zero], per_run=True,
+        run_warnings.warn_grouped("W-0654", [row for row, _side in zero], per_run=True,
                                   details={row: f"fee_{side} 0" for row, side in zero})
