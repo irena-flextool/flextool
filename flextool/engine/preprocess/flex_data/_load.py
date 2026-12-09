@@ -77,6 +77,11 @@ from flextool.engine.preprocess.flex_data._load_features import (
 )
 from flextool.engine.preprocess.flex_data._load_ramp_online import _load_online, _load_ramp, _read_process_exact
 from flextool.engine.preprocess.flex_data._load_storage import _load_storage
+from flextool.engine.preprocess.flex_data._load_windows import (
+    _load_rolling_horizon,
+    _load_step_clock,
+    _load_window_start_state,
+)
 from flextool.engine.preprocess.flex_data._db_overrides import _apply_db_overrides
 from flextool.engine.preprocess.flex_data._handoff_inputs import _load_handoff_aux_pair
 
@@ -657,6 +662,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Every roll, with or without storage nodes (the capacity margin, the recourse guard and the realized
             # steps of a roll read it).
             solve_is_rolling=_load_roll_period_whole(sd, provider=provider) is not None,
+            # Where each step lies in time, the roll's horizon and the carried window starts (model/_windows.py).
+            step_clock=_load_step_clock(sd, provider=provider),
+            rolling_horizon_hours=_load_rolling_horizon(sd, provider=provider),
+            window_start_state=_load_window_start_state(provider),
             # The per-solve BlockLayout loaded above (node -> group, group steps); the coarse-step frames are
             # derived from it at the end of the load (``_apply_coarse_frames``).
             block_layout = block_layout,

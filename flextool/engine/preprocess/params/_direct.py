@@ -3210,6 +3210,9 @@ def apply_direct_params_b(source: "InputSource",
     # Self-discharge per (n, d, t) (scalar or period / time map); None when no node authors one.
     flex_data.p_state_self_discharge = _filter_param_by_periods(
         p_state_self_discharge_from_source(source, period_filter=dt), dt)
+    # The window lengths of storage_balance_window (n, d) / (g, d) and the storages of those groups.
+    from flextool.engine.preprocess.params._windows import apply_window_lengths
+    apply_window_lengths(source, flex_data, dt)
 
     # ─── Δ.4b — CO2 (price + cap) ────────────────────────────────────────
     v = _filter_param_by_periods(

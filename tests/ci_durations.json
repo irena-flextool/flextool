@@ -729,6 +729,7 @@
  "tests/model/test_solve_step_aggregation.py": 153.6,
  "tests/model/test_stochastic_commodity_price.py": 40.0,
  "tests/model/test_stochastic_time_params.py": 315.8,
+ "tests/model/test_storage_balance_window.py": 90.0,
  "tests/model/test_storage_capacity_coeffs_and_ties.py": 73.1,
  "tests/model/test_storage_divest_history.py": 18.6,
  "tests/model/test_storage_flow_links.py": 119.3,

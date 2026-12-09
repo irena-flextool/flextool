@@ -1443,4 +1443,19 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "level realised before it."
         ),
     ),
+    WarningSpec(
+        code="W-0660",
+        message="storage window continued without its start state in '{solve}'",
+        title="Storage balance window starts at the solve's first step",
+        topic=_STORAGE,
+        body=(
+            "These storages (or storage groups) have a `storage_balance_window`, and this solve starts inside a window "
+            "that an earlier solve began, but no earlier solve at this nesting level or below handed over the state at "
+            "the start of that window (for example the first solve of a nested level, or a solve that continues a "
+            "solve with another window length). The window is ended at the state this solve starts from instead: "
+            "the part of the window before the solve is not balanced.\n\n"
+            "**How to fix:** let the solves of a chain or a nested level start at window boundaries (for example at "
+            "midnight for a daily window), or give the solves the same `storage_balance_window`."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

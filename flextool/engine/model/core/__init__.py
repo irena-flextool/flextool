@@ -6,7 +6,7 @@ objective is the sum of the terms the ``_obj_*`` / ``objective_terms`` steps ret
 ``_Build`` context ``b`` (``_context``).  The core model that every run uses lives in this package as
 ``_eq_<family>`` / ``_obj_<family>``, one module per equation family: ``_prepare``, ``_variables``,
 ``_rp_storage``, ``_node_balance``, ``_flows``, ``_ramp``, ``_invest``, ``_conversion``, ``_co2``,
-``_user_constraints``, ``_storage_state``, ``_profiles``, ``_objective``; ``_storage_links`` holds the storage
+``_user_constraints``, ``_storage_state``, ``_storage_windows``, ``_profiles``, ``_objective``; ``_storage_links`` holds the storage
 helpers several of them read.  This module re-exports the public names only.  An optional feature that brings
 its own variables lives in its own module of ``model/`` with ``add_variables(b)`` / ``add_constraints(b)`` /
 ``objective_terms(b)``.  Shared helpers: ``model/_common``.

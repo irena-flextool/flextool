@@ -1135,6 +1135,7 @@ columns are those of the module docstring:
 | `cumulative_commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | Per-tier commodity consumption (ladder pricing). |
 | `cum_sim_hours` | `[period, p_ladder_cum_sim_hours]` | Running simulated-hour total per period (ladder and CO2 cap). |
 | `cumulative_flowgroup` | `[group, period, flow, hours, weight]` | Running realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit (`_flowgroup_accumulators`); `weight` the years represented / period share of the latest solve that realized steps of the period (one weight per period, for the solve row).  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
+| `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` hours after the period start (`model/_windows.py`).  Routed per (kind, entity) with the storage state (`CarryRouter.window_start_state`); a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
@@ -1356,6 +1357,17 @@ translate, so an override still wins).  In the model
 representative-period nodes) and no `fix_start` pin; the others get
 `fix_start` (or the open first step).  `p_nested_solve_first` is not
 read by storage (it gates the divest history).
+
+`window_start_state` is routed by the same rule per (kind, entity): the window a sub-solve continues began in the
+solve whose state it continues.
+
+**Time windows** (`model/_windows.py`): `solve/_run_model/_step_clock.py` writes the step clock of every sub-solve
+(`solve_data/step_clock`: each step's start and length in hours from its period's start on the base timeline, the
+calendar origin of a date-time timeline, and the gap-free piece of the complete solve that holds it).  The window
+API places windows of W hours on it (`step_windows`), walks back along each step's path in time (`time_path`: the
+`dtttdt` predecessor where it is adjacent in time, so a window follows a forecast across a realization roll's seam
+and never wraps) and returns the members of each window that closes in the solve (`fixed_windows`) or holds a given
+step (`window_through`).
 
 The carriers tied to the realised end step (`STEP_FIELDS`:
 `roll_end_online`, `roll_end_flow`, `roll_end_step`, `online_history`)

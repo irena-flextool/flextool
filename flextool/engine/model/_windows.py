@@ -1,0 +1,223 @@
+"""Time windows: spans of hours inside a period, the shared base of the window features (storage balance windows;
+max holding time, window flow limits and window user constraints build on the same API).
+
+The rules (user docs: reference/storages.md "Windows"):
+
+* A window length W [h] cuts each period into consecutive windows from the period start; on a timeline whose steps
+  are date-times a W that is a multiple of 168 starts on Monday 00:00 and another multiple of 24 at midnight (the
+  part before the first such boundary is a shorter first window).  Hours are counted on the period's base timeline
+  from the period's first step in the run (``solve._run_model._step_clock``).
+* A gap in the timeline (between timeblocks) and the start of a representative block end a window; a window
+  longer than a block is the block.  A window that continues in an earlier or later solve of the run (a period
+  split across the solves of a chain, a roll) is the same window there.
+* A window boundary inside a time step is a configuration error (:func:`step_windows`).
+* Stochastic forecasts: a window follows each forecast's path in time (``dtttdt``: the step a step continues from,
+  across the seam of a realization roll); the steps before the forecasts branch are shared.
+
+API (each frame has Utf8 keys ``d`` / ``t``, hours Float64):
+
+* :func:`clock` — ``(d, t, base, hour, duration, end, calendar, piece_start, piece_end)``, one row per step.
+* :func:`time_path` — ``(d, t, d_prev, t_prev)``: the step each step continues in time (none at a window-ending
+  gap, a block start or the start of the solve).
+* :func:`step_windows` — the window of length W (per entity and period) that holds each step:
+  ``(*keys, d, t, w_start, w_end, closes)``; ``closes``: the step ends its window.
+* :func:`walk_back` — from anchor steps back along each one's path to an hour ``from_hour``: the members with the
+  share of their hours after ``from_hour`` (a step partly after it counts with that share: the per-step sliding
+  windows of max holding time use this with ``from_hour`` = end − N), and per anchor its first member and whether
+  the walk reached ``from_hour`` (else the window began before the solve).
+* :func:`fixed_windows` — the windows of length W that close in the solve, their members and first steps:
+  :class:`FixedWindows`.  A row per window sits at its last step ``(d_end, t_end)``.
+
+Window sums are plain hours (no timestep weight, no annualisation): a member's term × its duration × its share.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import polars as pl
+
+from flextool.engine.input._solve_state import FlexToolConfigError
+
+EPS = 1e-6
+#: Hours of the calendar alignment: a week (Monday 00:00 of the clock's calendar origin) and a day (midnight).
+WEEK, DAY = 168.0, 24.0
+
+
+def _has_rows(frame) -> bool:
+    return frame is not None and frame.height > 0
+
+
+def _utf8(frame: pl.DataFrame, cols) -> pl.DataFrame:
+    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in cols if c in frame.columns])
+
+
+def clock(d) -> pl.DataFrame:
+    """``(d, t, base, hour, duration, end, calendar, piece_start, piece_end)`` of every step of the solve: the step
+    clock (``FlexData.step_clock``) with ``base`` the period a branch period branches from (``period_branch``) and
+    ``end`` = hour + duration.  Raises when a step of ``dt`` has no clock row (an internal error)."""
+    raw = getattr(d, "step_clock", None)
+    if not _has_rows(raw):
+        raise FlexToolConfigError("time windows: the solve has no step clock (solve_data/step_clock); windows need "
+                                  "a solve run by the cascade.")
+    out = _utf8(raw, ("d", "t"))
+    branch = getattr(d, "period_branch", None)
+    base = pl.col("d")
+    if _has_rows(branch):
+        pairs = (_utf8(branch.select("d_upper", "d"), ("d_upper", "d"))
+                 .filter(pl.col("d_upper") != pl.col("d"))
+                 .select(pl.col("d_upper").alias("d"), pl.col("d").alias("_base")).unique(subset=["d"]))
+        out = out.join(pairs, on="d", how="left")
+        base = pl.coalesce("_base", "d")
+    out = out.with_columns(base=base, end=pl.col("hour") + pl.col("duration"))
+    missing = _utf8(d.dt.select("d", "t"), ("d", "t")).join(out, on=["d", "t"], how="anti")
+    if missing.height > 0:
+        raise FlexToolConfigError(f"time windows: step {missing.row(0)} of the solve has no step clock row.")
+    return out.select("d", "t", "base", "hour", "duration", "end", "calendar", "piece_start", "piece_end")
+
+
+def time_path(d, clk: pl.DataFrame) -> pl.DataFrame:
+    """``(d, t, d_prev, t_prev)``: the step each step continues in time on its path — the ``dtttdt`` predecessor
+    (``d_previous``, ``t_previous_within_solve``) when it ends where the step starts, in the same base period and
+    the same gap-free piece, and the step is not the first of a representative block."""
+    lag = getattr(d, "dtttdt", None)
+    if not _has_rows(lag):
+        return pl.DataFrame(schema={c: pl.Utf8 for c in ("d", "t", "d_prev", "t_prev")})
+    lag = (_utf8(lag.select("d", "t", "d_previous", "t_previous_within_solve"),
+                 ("d", "t", "d_previous", "t_previous_within_solve"))
+           .rename({"d_previous": "d_prev", "t_previous_within_solve": "t_prev"})
+           .drop_nulls())
+    now = clk.select("d", "t", "base", "hour", "piece_start")
+    prev = clk.select(pl.col("d").alias("d_prev"), pl.col("t").alias("t_prev"), pl.col("base").alias("_pbase"),
+                      pl.col("end").alias("_pend"))
+    out = (lag.join(now, on=["d", "t"], how="inner").join(prev, on=["d_prev", "t_prev"], how="inner")
+           .filter((pl.col("base") == pl.col("_pbase")) & ((pl.col("_pend") - pl.col("hour")).abs() < EPS)
+                   & (pl.col("piece_start").is_null() | (pl.col("hour") > pl.col("piece_start") + EPS))))
+    rp_first = getattr(d, "rp_block_first", None)
+    if _has_rows(rp_first):
+        out = out.join(_utf8(rp_first.select("d", "t"), ("d", "t")), on=["d", "t"], how="anti")
+    return out.select("d", "t", "d_prev", "t_prev")
+
+
+def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, what: str, entity: str,
+                 names: "dict[str, str] | None" = None) -> pl.DataFrame:
+    """``(*keys, d, t, w_start, w_end, closes)``: for each entity (``keys``) and step of its periods, the window of
+    length ``lengths.value`` (``(*keys, d, value)``, hours) that holds the step; ``w_start`` / ``w_end`` in hours
+    after the period start, cut by the period start and the step's gap-free piece; ``closes``: the step ends at
+    ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
+    e.g. ``storage``; ``names`` maps a key value to the name to show), the parameter ``what``, the length and the
+    step."""
+    w = lengths.select(*keys, pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("W"))
+    steps = w.join(clk, on="d", how="inner")
+    cal = pl.col("calendar")
+    unit = (pl.when(cal.is_not_null() & ((pl.col("W") % WEEK).abs() < EPS)).then(pl.lit(WEEK))
+            .when(cal.is_not_null() & ((pl.col("W") % DAY).abs() < EPS)).then(pl.lit(DAY))
+            .otherwise(None))
+    # The first calendar boundary at or after the period start, hours after it (0: the period start).
+    anchor = pl.when(unit.is_null()).then(0.0).otherwise((unit - cal % unit) % unit)
+    steps = steps.with_columns(_a=anchor)
+    steps = steps.with_columns(_k=((pl.col("hour") - pl.col("_a")) / pl.col("W") + EPS).floor())
+    steps = steps.with_columns(_ns=pl.col("_a") + pl.col("_k") * pl.col("W"))
+    steps = steps.with_columns(_ne=pl.col("_ns") + pl.col("W"))
+    crossing = steps.filter(pl.col("end") > pl.col("_ne") + EPS)
+    if crossing.height > 0:
+        row = crossing.sort(*keys, "d", "hour").row(0, named=True)
+        name = "', '".join((names or {}).get(str(row[k]), str(row[k])) for k in keys)
+        raise FlexToolConfigError(
+            f"{entity} '{name}': {what} {row['W']:g} h puts a window boundary inside the time step '{row['t']}' of "
+            f"period '{row['d']}' ({row['duration']:g} h, from {row['hour']:g} to {row['end']:g} h after the period "
+            f"start); a window must start and end on time-step boundaries (on a date-time timeline a multiple of "
+            f"24 h starts at midnight, of 168 h on Monday 00:00).")
+    w_start = pl.max_horizontal(pl.col("_ns"), pl.lit(0.0), pl.col("piece_start").fill_null(float("-inf")))
+    w_end = pl.min_horizontal(pl.col("_ne"), pl.col("piece_end").fill_null(float("inf")))
+    return (steps.with_columns(w_start=w_start, w_end=w_end)
+            .with_columns(closes=(pl.col("end") - pl.col("w_end")).abs() < EPS)
+            .select(*keys, "d", "t", "w_start", "w_end", "closes"))
+
+
+@dataclass(frozen=True)
+class Walk:
+    """The result of :func:`walk_back`.
+
+    ``members``: ``(*keys, d_end, t_end, d, t, share)``, the anchor step itself included (share 1 when
+    ``from_hour`` is at or before its start).  ``first``: ``(*keys, d_end, t_end, d_first, t_first, reached)`` per
+    anchor, the earliest member and whether it starts at ``from_hour`` (False: the path ends before, at the start of
+    the solve: the window began in an earlier solve).
+    """
+    members: pl.DataFrame
+    first: pl.DataFrame
+
+
+def walk_back(clk: pl.DataFrame, path: pl.DataFrame, anchors: pl.DataFrame, keys: list[str]) -> Walk:
+    """Walk from each anchor ``(*keys, d, t, from_hour)`` back along :func:`time_path` while the steps end after
+    ``from_hour`` (:class:`Walk`)."""
+    hours = clk.select("d", "t", "hour", "duration", "end")
+    cur = (anchors.select(*keys, "d", "t", pl.col("from_hour").cast(pl.Float64))
+           .with_columns(d_end=pl.col("d"), t_end=pl.col("t"))
+           .join(hours, on=["d", "t"], how="inner"))
+    cols = [*keys, "d_end", "t_end", "d", "t", "from_hour", "hour", "duration", "end"]
+    parts = [cur.select(cols)]
+    for _ in range(clk.height):
+        nxt = (cur.filter(pl.col("hour") > pl.col("from_hour") + EPS)
+               .select(*keys, "d_end", "t_end", "from_hour", "d", "t")
+               .join(path, on=["d", "t"], how="inner")
+               .select(*keys, "d_end", "t_end", "from_hour", pl.col("d_prev").alias("d"), pl.col("t_prev").alias("t"))
+               .join(hours, on=["d", "t"], how="inner")
+               .filter(pl.col("end") > pl.col("from_hour") + EPS))
+        if nxt.height == 0:
+            break
+        parts.append(nxt.select(cols))
+        cur = nxt
+    allm = pl.concat(parts, how="vertical")
+    members = allm.select(*keys, "d_end", "t_end", "d", "t",
+                          share=((pl.col("end") - pl.max_horizontal("hour", "from_hour")) / pl.col("duration"))
+                          .clip(0.0, 1.0))
+    first = (allm.sort(*keys, "d_end", "t_end", "hour")
+             .group_by(*keys, "d_end", "t_end", maintain_order=True)
+             .agg(pl.col("d").first().alias("d_first"), pl.col("t").first().alias("t_first"),
+                  ((pl.col("hour").first() - pl.col("from_hour").first()).abs() < EPS).alias("reached")))
+    return Walk(members=members, first=first)
+
+
+@dataclass(frozen=True)
+class FixedWindows:
+    """The windows of length W of the entities (``keys``) that close in the solve.
+
+    ``steps``: :func:`step_windows`.  ``walk``: :func:`walk_back` from each closing step ``(d_end, t_end)`` to its
+    window's start (members of share 1).  ``starts``: ``(*keys, d_end, t_end, period, w_start)``, the window's base
+    period and start (hours after the period start), the key of a carried window start.
+    """
+    steps: pl.DataFrame
+    walk: Walk
+    starts: pl.DataFrame
+
+
+def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entity: str,
+                  names: "dict[str, str] | None" = None) -> "FixedWindows | None":
+    """The fixed windows of ``lengths`` (``(*keys, d, value)``, hours) that close in the solve; None without one
+    (``what``, ``entity``, ``names``: :func:`step_windows`)."""
+    clk = clock(d)
+    steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+    closing = steps.filter(pl.col("closes")).select(*keys, "d", "t", pl.col("w_start").alias("from_hour"))
+    if closing.height == 0:
+        return None
+    walk = walk_back(clk, time_path(d, clk), closing, keys)
+    starts = (closing.join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
+              .select(*keys, pl.col("d").alias("d_end"), pl.col("t").alias("t_end"), pl.col("base").alias("period"),
+                      pl.col("from_hour").alias("w_start")))
+    return FixedWindows(steps=steps, walk=walk, starts=starts)
+
+
+def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, *, what: str, entity: str,
+                   names: "dict[str, str] | None" = None) -> "tuple[pl.DataFrame, Walk] | None":
+    """The window of each entity that holds the step ``at`` (``(d, t)``, e.g. the last realized step): ``(windows,
+    walk)`` with ``windows`` = ``(*keys, d, t, period, w_start, w_end, closes)`` and ``walk`` from that step back
+    to the window's start; None when no entity has a window there."""
+    clk = clock(d)
+    steps = (step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+             .join(_utf8(at.select("d", "t"), ("d", "t")), on=["d", "t"], how="semi"))
+    if steps.height == 0:
+        return None
+    steps = steps.join(clk.select("d", "t", pl.col("base").alias("period")), on=["d", "t"], how="inner")
+    walk = walk_back(clk, time_path(d, clk),
+                     steps.select(*keys, "d", "t", pl.col("w_start").alias("from_hour")), keys)
+    return steps.select(*keys, "d", "t", "period", "w_start", "w_end", "closes"), walk

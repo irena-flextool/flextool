@@ -650,6 +650,18 @@ class FlexData:
     p_state_start: Param | None = None           # (n,)
     p_state_end: Param | None = None             # (n,): storage_state_end
     p_state_existing_capacity: Param | None = None  # (n, d)
+    # ─── Time windows (model/_windows.py) ─────────────────────────────────
+    # (d, t, hour, duration, calendar, piece_start, piece_end): where each step lies in time (solve_data/step_clock,
+    # solve._run_model._step_clock), and the rolling_solve_horizon [h] of a roll (None when the solve is not rolling).
+    step_clock: pl.DataFrame | None = None
+    rolling_horizon_hours: float | None = None
+    # storage_balance_window [h] of each storage node (n, d) and group (g, d); the storages of those groups (g, n).
+    p_storage_balance_window: Param | None = None
+    pg_storage_balance_window: Param | None = None
+    group_storage_member: pl.DataFrame | None = None
+    # The state (MWh) at the start of each window that an earlier solve began and this solve continues:
+    # (kind, entity, period, start, value), kind node / group (handoff/window_start_state, model/_storage_windows.py).
+    window_start_state: pl.DataFrame | None = None
     # ─── Storage end-state binding (use_reference_value) ─────────────────
     # mod:2802-2822 — pins v_state at the last timestep of period_last to
     # ``reference_value × existing capacity / unitsize`` for nodes with

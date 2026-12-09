@@ -106,6 +106,14 @@ The model keeps to the cap where cutting a tonne costs less than the fee, and pa
 
 **Example: an emission trading system.** Group *ets* holds the fuel nodes of the covered plants: `co2_method` *period*, `co2_max_period` 2 000 000 (tCO2/a), `fee_above_co2_max_period` 100. The plants cut emissions where that costs less than 100 CUR/t and pay 100 CUR/t on the rest; the CO2 price of the group is at most 100.
 
+## Storage balance window of a group
+
+- `storage_balance_window` - [hours] The summed state of the group's storages (`group__storage`) at the end of each
+  window of this many hours equals the sum at the start of the window. The storages may carry energy for each other
+  (a hydro cascade, a pool of demand-response storages): one may end a window lower and another higher. A storage of
+  the group may also have its own `storage_balance_window`. Constant or period. The windows are placed as in
+  [Storages, "Windows"](storages.md#windows); a storage of the group with *bind_intraperiod_blocks* is an error.
+
 ## Stochastics
 
 - `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it. A node of a commodity in the group makes the commodity's stochastic-time `price` per forecast for every unit that uses the commodity's nodes, and a unit, node or connection in the group does the same for a stochastic-time profile it uses.

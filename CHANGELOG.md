@@ -1,4 +1,4 @@
-## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price (data version 87)
+## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price, storage balance windows (data version 87)
 
 Data version 87 adds parameters and widens the allowed value types of `commodity.price`: a migrated database
 solves the same model, and a model without the new values solves the same LP as in 4.8.0.
@@ -78,6 +78,16 @@ solves the same model, and a model without the new values solves the same LP as 
   stochastic-time values apply (a forecasts-only fan needs a value for every forecast or none, and a realized branch
   for a commodity outside such a group; the forecasts must cover the horizon). Fuel-price uncertainty no longer has to be given as
   `other_operational_cost` on each unit that burns the fuel.
+- **Storage balance windows.** `storage_balance_window` [hours] on a `storage` makes its state at the end of each
+  window of that many hours equal its state at the start of the window: a heat store or a demand-response storage
+  that cycles every day, a storage that returns to its level every week, on top of `storage_binding_method`. On a
+  `group` it acts on the summed state of the group's storages (`group__storage`): one storage may end a window
+  lower and another higher. Windows run from the period start or, on a timeline of date-time steps, from midnight
+  (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
+  a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
+  that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
+  step, a `rolling_solve_horizon` shorter than the window and *bind_intraperiod_blocks* are errors. Reference:
+  Storages, "Windows".
 
 ### Improvements
 

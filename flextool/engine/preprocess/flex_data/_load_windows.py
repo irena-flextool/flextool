@@ -1,0 +1,50 @@
+"""Loaders of the time-window inputs of a sub-solve: the step clock, the roll's horizon and the carried window starts
+(``model/_windows.py``, ``model/core/_storage_windows.py``)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import polars as pl
+
+from flextool.engine.preprocess import _provider_keys as K
+from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
+
+#: The columns of the carried window starts (``SolveHandoff.window_start_state``).
+WINDOW_START_COLUMNS: tuple[str, ...] = ("kind", "entity", "period", "start", "value")
+
+
+def _load_step_clock(sd: Path, *, provider: "object | None" = None) -> pl.DataFrame | None:
+    """``solve_data/step_clock`` as ``(d, t, hour, duration, calendar, piece_start, piece_end)`` (Utf8 keys, Float64
+    values); None when the cascade wrote none (a FlexData built without the cascade)."""
+    if not _provider_has(provider, K.SOLVE_DATA_STEP_CLOCK, sd / "step_clock.csv"):
+        return None
+    raw = _provider_read(provider, K.SOLVE_DATA_STEP_CLOCK, sd / "step_clock.csv")
+    if raw.height == 0:
+        return None
+    return raw.select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"),
+                      *(pl.col(c).cast(pl.Float64, strict=False)
+                        for c in ("hour", "duration", "calendar", "piece_start", "piece_end")))
+
+
+def _load_rolling_horizon(sd: Path, *, provider: "object | None" = None) -> float | None:
+    """The ``rolling_solve_horizon`` [h] of a rolling sub-solve (``solve_data/rolling_horizon``); None otherwise."""
+    if not _provider_has(provider, K.SOLVE_DATA_ROLLING_HORIZON, sd / "rolling_horizon.csv"):
+        return None
+    raw = _provider_read(provider, K.SOLVE_DATA_ROLLING_HORIZON, sd / "rolling_horizon.csv")
+    if raw.height == 0 or raw["value"][0] is None:
+        return None
+    return float(raw["value"][0])
+
+
+def _load_window_start_state(provider: "object | None") -> pl.DataFrame | None:
+    """``handoff/window_start_state``: the carried state at the start of each window an earlier solve began
+    (``(kind, entity, period, start, value)``, Utf8 keys, Float64 ``start`` and ``value``); None without one."""
+    if provider is None:
+        return None
+    from flextool.engine.preprocess._provider_translators import read_handoff_frame
+
+    raw = read_handoff_frame(provider, K.HANDOFF_WINDOW_START_STATE)
+    if raw is None or raw.height == 0:
+        return None
+    return raw.select(*(pl.col(c).cast(pl.Utf8) for c in WINDOW_START_COLUMNS[:3]),
+                      *(pl.col(c).cast(pl.Float64, strict=False) for c in WINDOW_START_COLUMNS[3:]))

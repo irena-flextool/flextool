@@ -76,6 +76,7 @@ from flextool.engine.input._timeline import (
 )
 
 from flextool.engine.solve._run_model._storage_frames import _RollingStorage, _frame_nodes, _restore_methods
+from flextool.engine.solve._run_model._step_clock import StepClock
 from flextool.engine.solve._run_model._nested_co2 import (
     check_co2_plan_sources,
     co2_plan_exempt_instances,
@@ -708,6 +709,7 @@ def native_run_model(state, solver) -> int:
     )
     _siblings = getattr(state.solve, "realized_dispatch_parent", {}) or {}
     _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
+    _step_clock = StepClock(all_solves, active_time_lists, complete_solve, _time_index)
     carry_router = _carry_routing.CarryRouter(
         parent_roll,
         siblings=_siblings,
@@ -997,6 +999,13 @@ def native_run_model(state, solver) -> int:
             _roll_period_whole(active_time_lists[solve], complete_active_time_lists, period__branch_lists[solve])
             if state.solve.solve_modes.get(cs) == "rolling_window"
             else _roll_period_whole({}, {}, []))
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_STEP_CLOCK,
+                               _step_clock.frame(solve, active_time_lists[solve], complete_active_time_lists))
+        _horizon = ((state.solve.rolling_times.get(cs) or [0, 0])[1]
+                    if state.solve.solve_modes.get(cs) == "rolling_window" else None)
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_ROLLING_HORIZON,
+                               pl.DataFrame({"value": [] if _horizon is None else [float(_horizon)]},
+                                            schema={"value": pl.Float64}))
         _split = _split_hours.get(cs, {})
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_SPLIT_PERIOD_HOURS,
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},
@@ -1584,6 +1593,9 @@ def native_run_model(state, solver) -> int:
             sub_solve_provider.put(
                 _key, _routed_state if _routed_state is not None
                 else _provider_translators._empty_handoff_frame(_key))
+        _windows = carry_router.window_start_state(solve, _first_step, quiet=_upper_fixed)
+        sub_solve_provider.put(_provider_keys.HANDOFF_WINDOW_START_STATE, _windows if _windows is not None else
+                               _provider_translators._empty_handoff_frame(_provider_keys.HANDOFF_WINDOW_START_STATE))
         _step_carriers = carry_router.step_carriers(solve, _first_step)
         _provider_translators.translate_handoff_to_provider(
             _carry_routing.RoutedCarriers(_step_carriers), sub_solve_provider,

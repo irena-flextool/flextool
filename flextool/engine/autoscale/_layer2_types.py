@@ -320,6 +320,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/core/_storage_state.py _eq_storage_end_match (forward chains whose start the solve decides)
     "storage_state_end_match": CstrFamily(QuantityType.ENERGY),
     "storage_state_end_match_share": CstrFamily(QuantityType.ENERGY),
+    # flextool/engine/model/core/_storage_windows.py _eq_storage_balance_window (storage_balance_window)
+    "storage_balance_window": CstrFamily(QuantityType.ENERGY),
+    "storage_balance_window_group": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_storage_state.py _eq_storage_reference_value
     "storage_state_solve_horizon_reference_value": CstrFamily(QuantityType.ENERGY),
 

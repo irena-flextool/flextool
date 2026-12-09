@@ -70,6 +70,11 @@ SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
 # length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Header-only for a
 # sub-solve without such a period (written for every sub-solve, the level Provider is shared).
 SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
+# (period, step, hour, duration, calendar, piece_start, piece_end) where each step of the sub-solve lies in time, the
+# base of the time windows (solve._run_model._step_clock; read by model/_windows.py).  Written for every sub-solve.
+SOLVE_DATA_STEP_CLOCK = "solve_data/step_clock"
+# (value) one row: the rolling_solve_horizon of a rolling_window sub-solve, hours; header-only otherwise.
+SOLVE_DATA_ROLLING_HORIZON = "solve_data/rolling_horizon"
 # (value) one Boolean row: whether the sub-solve's horizon holds the last step of the entire model (_run_model);
 # fix_end / fix_start_end pin the end state there only.
 SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END = "solve_data/storage_solve_at_model_end"
@@ -193,6 +198,8 @@ HANDOFF_CUMULATIVE_COMMODITY = "handoff/cumulative_commodity"
 HANDOFF_CUM_SIM_HOURS = "handoff/cum_sim_hours"
 # The realized net flow and hours of each flow group with a cumulative flow limit (max/min_cumulative_flow carry).
 HANDOFF_CUMULATIVE_FLOWGROUP = "handoff/cumulative_flowgroup"
+# The state (MWh) at the start of each window that an earlier solve began (storage_balance_window carry).
+HANDOFF_WINDOW_START_STATE = "handoff/window_start_state"
 HANDOFF_FIX_STORAGE_QUANTITY = "handoff/fix_storage_quantity"
 HANDOFF_FIX_STORAGE_PRICE = "handoff/fix_storage_price"
 HANDOFF_FIX_STORAGE_USAGE = "handoff/fix_storage_usage"

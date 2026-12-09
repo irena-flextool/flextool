@@ -40,6 +40,7 @@ carriers, named metric columns for multi-value):
     cumulative_commodity   [commodity, tier, period, p_ladder_cum_realized_mwh]
     cum_sim_hours          [period, p_ladder_cum_sim_hours]
     cumulative_flowgroup   [group, period, flow, hours, weight]
+    window_start_state     [kind, entity, period, start, value]
 
 Phase 4.1a moved ``cumulative_commodity`` and ``cum_sim_hours`` to their
 canonical column names (matching the ``solve_data/`` Provider key
@@ -229,6 +230,14 @@ class SolveHandoff:
     # Producer: ``preprocess/emit/_flowgroup_accumulators.py``.
     cumulative_flowgroup: pl.DataFrame | None = None
 
+    # The state (MWh) at the start of the window that holds the last realized step, for every storage node (kind
+    # ``node``) and storage group (kind ``group``, the summed state of its storages) with a storage_balance_window:
+    # ``period`` the period (a branch period's: the period it branches from), ``start`` the window's start in hours
+    # after the period start.  A later solve that starts inside that window ends it at this state.  Routed per entity
+    # with the storage state (``solve._carry_routing.CarryRouter.window_start_state``).  Producer:
+    # ``model/core/_storage_windows.window_start_handoff``.
+    window_start_state: pl.DataFrame | None = None
+
     # The producing solve's ``reduce_unit_detail_method`` (``"none"`` when not reduced) and the processes it left
     # without online variables (every online process under ``online*``, those without a use under ``integers*``;
     # ``preprocess._reduce_detail.online_gone``).  Routed with the roll-forward carriers
@@ -306,7 +315,7 @@ class SolveHandoff:
         "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
         "roll_end_step", "online_history", "fix_online",
         "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
-        "cumulative_co2", "cumulative_commodity", "cum_sim_hours", "cumulative_flowgroup",
+        "cumulative_co2", "cumulative_commodity", "cum_sim_hours", "cumulative_flowgroup", "window_start_state",
     )
 
     def is_empty(self) -> bool:

@@ -75,6 +75,8 @@ STEP_RELATIONS: dict[str, StepRelation] = {
         EXEMPT, note="nodeState_last_dt x nodeState_last_dt: the last step of each branch period and of d*"),
     "storage_state_fan_start": StepRelation(
         EXEMPT, note="nodeState_first_dt x nodeState_first_dt: the first step of each root of a first-period fan"),
+    # Not a FlexData field: model._windows.time_path, the dtttdt predecessor kept where it is adjacent in time.
+    "window_time_path": StepRelation(DERIVED, note="dtttdt"),
 }
 
 # The storage_roll_end kinds whose nodes read the scope ends (model.core._storage_state._first_scope_ends).

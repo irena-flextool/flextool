@@ -288,23 +288,37 @@ def _fix_start_terms(b: _Build) -> dict:
     first = _self_discharge.fix_start_first(d)
     if first is None:
         return {}
-    nodes = first.select("n").unique()
-    start, su = d.p_state_start, d.p_state_unitsize
     loss = b.self_discharge
     state = Where(b.v_state, first)
-    terms: dict = {"fwd_fix_state": -(state * su) if loss is None else -(state * loss.keep_now * su)}
+    terms: dict = {"fwd_fix_state": -(state * d.p_state_unitsize) if loss is None
+                   else -(state * loss.keep_now * d.p_state_unitsize)}
+    terms.update(start_energy_terms(b, first, weighted=True))
+    return terms
+
+
+def start_energy_terms(b: _Build, cells: pl.DataFrame, *, weighted: bool) -> dict:
+    """The fix_start start energy (MWh) at ``cells`` (n, d, t): storage_state_start × the capacity in service in
+    period d (existing + invested − retired, a variable when invested), as the terms of :func:`_fix_start_terms`;
+    ``weighted``: each term × (1 − β) of its step (the self-discharge weight of a previous state).  The
+    storage_balance_window rows read it unweighted (model/core/_storage_windows.py)."""
+    d = b.d
+    nodes = cells.select("n").unique()
+    start, su = d.p_state_start, d.p_state_unitsize
+    loss = b.self_discharge if weighted else None
+    terms: dict = {}
     # A sparse Param term combines with the dense −inflow by outer join with
     # 0-fill, so rows outside ``first`` keep their balance.
     start_energy = ((start * b.cap.existing_state_n).frame
-                    .join(first, on=["n", "d"], how="inner")
+                    .join(cells, on=["n", "d"], how="inner")
                     .select("n", "d", "t", "value"))
     if start_energy.height > 0:
-        terms["fwd_fix_existing_pos"] = Param(("n", "d", "t"), _keep_prev_values(b, start_energy))
+        terms["fwd_fix_existing_pos"] = Param(("n", "d", "t"),
+                                              _keep_prev_values(b, start_energy) if weighted else start_energy)
     if b.has_invest_n:
         invested = _var_view(b.v_invest_n, "__at_fwd_fix", {"d": "d_invest"},
                              to_axis=True)
         alive = (_entity_rows(b.cap.alive, "e", nodes, "n")
-                 .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+                 .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
         if alive.height > 0:
             term = Sum(Where(invested * start * su, alive), over=("d_invest",))
             terms["fwd_fix_invest_pos"] = term if loss is None else term * loss.keep_prev
@@ -312,14 +326,14 @@ def _fix_start_terms(b: _Build) -> dict:
         divested = _var_view(b.v_divest_n, "__at_fwd_fix", {"d": "d_divest"},
                              to_axis=True)
         active = (_entity_rows(b.cap.retired_frame("n"), "n", nodes, "n")
-                  .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+                  .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
         if active.height > 0:
             term = Sum(Where(divested * start * su, active), over=("d_divest",))
             terms["fwd_fix_divest_neg"] = -(term if loss is None else term * loss.keep_prev)
     built = _retire_built.retired(b, "n")
     if built is not None:
         rows = (_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n")
-                .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+                .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
         if rows.height > 0:
             term = Where(built * start * su, rows)
             terms["fwd_fix_divest_built_neg"] = -(term if loss is None else term * loss.keep_prev)
@@ -327,7 +341,7 @@ def _fix_start_terms(b: _Build) -> dict:
     if ext is not None:
         # The extended storage capacity in service (_extend): a capacity term, as an investment's.
         rows = (_entity_rows(_extend.extended_frame(b, "n"), "n", nodes, "n")
-                .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+                .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
         if rows.height > 0:
             term = Where(ext * start * su, rows)
             terms["fwd_fix_extended_pos"] = term if loss is None else term * loss.keep_prev

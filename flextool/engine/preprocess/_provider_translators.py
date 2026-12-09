@@ -56,6 +56,7 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
                                       "p_ladder_cum_realized_mwh"),
     K.HANDOFF_CUM_SIM_HOURS:      ("period", "p_ladder_cum_sim_hours"),
     K.HANDOFF_CUMULATIVE_FLOWGROUP: ("group", "period", "flow", "hours", "weight"),
+    K.HANDOFF_WINDOW_START_STATE: ("kind", "entity", "period", "start", "value"),
     K.HANDOFF_FIX_STORAGE_QUANTITY: ("node", "period", "step", "p_fix_storage_quantity"),
     K.HANDOFF_FIX_STORAGE_PRICE:    ("node", "period", "step", "p_fix_storage_price"),
     K.HANDOFF_FIX_STORAGE_USAGE:    ("node", "period", "step", "p_fix_storage_usage"),
@@ -84,7 +85,7 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
 ROLL_FORWARD_FIELDS: frozenset = frozenset((
     "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
     "roll_end_step", "online_history", "cumulative_co2", "cumulative_commodity",
-    "cum_sim_hours", "cumulative_flowgroup",
+    "cum_sim_hours", "cumulative_flowgroup", "window_start_state",
 ))
 PIN_FIELDS: frozenset = frozenset((
     "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
@@ -109,6 +110,7 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
     ("cumulative_commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
     ("cum_sim_hours",       K.HANDOFF_CUM_SIM_HOURS),
     ("cumulative_flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
+    ("window_start_state",  K.HANDOFF_WINDOW_START_STATE),
     ("fix_storage_quantity", K.HANDOFF_FIX_STORAGE_QUANTITY),
     ("fix_storage_price",    K.HANDOFF_FIX_STORAGE_PRICE),
     ("fix_storage_usage",    K.HANDOFF_FIX_STORAGE_USAGE),
