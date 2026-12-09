@@ -235,6 +235,19 @@ sheet_order:
   - unit_constraint_c
   - connection_constraint_c
   - connection_node
+  # The fee ladders of the profiles, the flow groups and the CO2 caps.
+  - unit_node_profile_fee_above
+  - unit_node_profile_fee_below
+  - connection_profile_fee_above
+  - connection_profile_fee_below
+  - storage_profile_fee_above
+  - storage_profile_fee_below
+  - fg_fee_above_max_cumul
+  - fg_fee_below_min_cumul
+  - fg_fee_above_max_inst
+  - fg_fee_below_min_inst
+  - group_fee_above_co2_max_period
+  - group_fee_above_co2_max_total
 
 # Navigate sheet: groups of related sheets, each row lists sheet names
 # placed across columns A (Constants), B (Periodic), C (Timeseries), D (Stochastic).
@@ -278,10 +291,22 @@ navigate_groups:
       - [storage_profile_c]
       - [connection_profile_c]
       - [unit_node_profile_c]
+      - [unit_node_profile_fee_above]
+      - [unit_node_profile_fee_below]
+      - [connection_profile_fee_above]
+      - [connection_profile_fee_below]
+      - [storage_profile_fee_above]
+      - [storage_profile_fee_below]
   - name: "Groups"
     color: "BDD7EE"
     rows:
       - [group_c, group_p]
+      - [group_fee_above_co2_max_period]
+      - [group_fee_above_co2_max_total]
+      - [fg_fee_above_max_cumul]
+      - [fg_fee_below_min_cumul]
+      - [fg_fee_above_max_inst]
+      - [fg_fee_below_min_inst]
       - [group_connection]
       - [group_connection_node]
       - [group_node]

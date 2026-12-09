@@ -12,14 +12,17 @@ horizon cut at the realized end).  The excess over the pro-rata cap, e = max(0, 
 The last solve that realizes steps of a period wins its rows.
 
 *co2_max_total* (family ``CO2 total cap``, per group): ΣR_rep the realized represented tonnes of the run (each period
-weighted as its row weighs it), against the cap times F, the represented years realized so far over all the years
-of the chain (Σ_d y_d·f*_d / Σ_d y_d, f*_d the realized share of period d; the carry's ``horizon_fraction_reached``
-at the realized end).  The excess e = max(0, ΣR_rep / F − cap) in tCO2 of the horizon (the ladder's unit), scaled by
+weighted as its row weighs it), against the cap times F, the represented years reached so far over all the years
+of the chain (Σ_d y_d·f*_d / Σ_d y_d): the model's ``horizon_fraction_reached`` with the horizon cut at the end of
+the solve's last realized step.  f*_d = (H_before_solve + this solve's hours of d up to that step) / (complete hours
+of d in this solve + hours of d earlier solves realized), the split-period share the carry uses
+(``preprocess/_co2_carry.split_f_d_k``); a period the solve does not hold was finished by an earlier solve (1).  The excess e = max(0, ΣR_rep / F − cap) in tCO2 of the horizon (the ladder's unit), scaled by
 F, is spread over the realized periods in proportion to y_d·f*_d (as the objective spreads it by years), one row per
 period and tier in represented tonnes (``process_outputs`` annualises by years_represented).  Every solve that
 realizes steps writes the rows of every realized period; the last one wins them all.
 
-Under recourse the carrier holds the realized branch only, so the realized path settles (PL-C C4).
+Under recourse the carrier holds the realized branch only, so the realized path settles; the forecasts' rows
+priced in the roll objectives are guidance.
 """
 from __future__ import annotations
 
@@ -65,6 +68,30 @@ def _realized_hours(flex_data, provider) -> pl.DataFrame:
              .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())
     duration = _param(flex_data.p_step_duration)
     parts.append(steps.join(duration, on=["d", "t"], how="inner").group_by("d").agg(pl.col("value").sum().alias("H")))
+    return pl.concat(parts, how="vertical_relaxed").group_by("d").agg(pl.col("H").sum())
+
+
+def _reached_hours(flex_data, provider) -> pl.DataFrame:
+    """``[d, H]``: the hours of each period reached by the end of this solve's last realized step — the carried
+    ``cum_sim_hours`` (earlier solves) plus this solve's steps of d up to and including that step (its own hours in
+    f_d_k, cut at the realized end)."""
+    from flextool.engine.preprocess import _provider_keys as K
+    from flextool.engine.preprocess._provider_translators import read_handoff_frame
+
+    parts = []
+    prior = read_handoff_frame(provider, K.HANDOFF_CUM_SIM_HOURS) if provider is not None else None
+    if prior is not None and prior.height > 0:
+        parts.append(_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
+    order = _utf8(flex_data.dt.select("d", "t")).with_row_index("__i")
+    realized = flex_data.realized_dispatch
+    steps = (_utf8(realized.select(realized.columns[0], realized.columns[1]))
+             .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())
+    last = order.join(steps, on=["d", "t"], how="semi")["__i"].max()
+    if last is not None:
+        own = order.filter(pl.col("__i") <= last).join(_param(flex_data.p_step_duration), on=["d", "t"], how="inner")
+        parts.append(own.group_by("d").agg(pl.col("value").sum().alias("H")))
+    if not parts:
+        return pl.DataFrame(schema={"d": pl.Utf8, "H": pl.Float64})
     return pl.concat(parts, how="vertical_relaxed").group_by("d").agg(pl.col("H").sum())
 
 
@@ -183,6 +210,6 @@ def co2_cap_rows(sol, flex_data, *, provider, work_folder: "Path | None") -> lis
         return []
     complete = complete.select(d="period", complete=pl.col("value").cast(pl.Float64))
     carrier = _carrier(flex_data, sol, provider=provider, work_folder=Path(work_folder))
-    hours = _realized_hours(flex_data, provider)
-    return [*_period_rows(flex_data, carrier, hours, complete),
-            *_total_rows(flex_data, carrier, hours, complete, provider=provider, work_folder=Path(work_folder))]
+    return [*_period_rows(flex_data, carrier, _realized_hours(flex_data, provider), complete),
+            *_total_rows(flex_data, carrier, _reached_hours(flex_data, provider), complete, provider=provider,
+                         work_folder=Path(work_folder))]

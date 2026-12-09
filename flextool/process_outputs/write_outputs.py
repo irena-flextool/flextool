@@ -645,6 +645,11 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     if not investment_only:
         penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
         f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
+        # The compliance fees of every priced-limit family (part of the operational total above, not of the slack
+        # penalties); a line only in a run with a fee, so the summaries of the other runs keep their lines.
+        fee_d = getattr(r, "costFee_d", None)
+        if fee_d is not None and len(fee_d):
+            f.write(f'"Compliance fees for realized periods (M CUR)",{fee_d.sum(axis=0) / 1000000:.12g}\n')
 
     # Period information table
     f.write('\nPeriod')

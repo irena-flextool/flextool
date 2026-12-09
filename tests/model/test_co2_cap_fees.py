@@ -190,6 +190,39 @@ def test_ets_toy_results(tmp_path, fee, price):
     assert annual[line].to_list() == pytest.approx([excess * fee * FACTOR / 1e6], abs=1e-12)
 
 
+def test_summary_solve_lists_the_fees(tmp_path):
+    """Case 1 (fee 20) in ``summary_solve.csv``: the operating cost 4 MWh · 10 CUR · 2190 = 0.0876 M CUR, the
+    compliance fees 2 t · 20 CUR · 2190 = 0.0876 M CUR, the calculated total 0.1752 M CUR = their sum (no investment,
+    no fixed costs, no slack)."""
+    import os
+
+    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.process_outputs.write_outputs import write_outputs
+    from tests.engine._unit_db import FLEXTOOL_ROOT
+
+    steps = scm.run_spec(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", scalar(20.0))]), tmp_path)[1]
+    last = list(steps.values())[-1]
+    out = tmp_path / "out"
+    out.mkdir()
+    cwd = os.getcwd()
+    try:
+        os.chdir(out)
+        text = write_outputs(
+            scenario_name="base", output_location=str(out), subdir="base",
+            output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
+            write_methods=["parquet"], fallback_output_location=str(out),
+            raw_output_dir=str(tmp_path / "w" / "output_raw"), solution=last.solution, solve_name=last.solve_name,
+            flex_data_provider=last.flex_data_provider or FlexDataProvider(),
+            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()])
+    finally:
+        os.chdir(cwd)
+    rows = {line.split(",")[0].strip('"'): float(line.split(",")[1]) for line in text.splitlines()
+            if line.startswith('"') and "(M CUR)" in line.split(",")[0]}
+    assert rows["Compliance fees for realized periods (M CUR)"] == pytest.approx(0.0876, rel=1e-9)
+    assert rows["Operational costs for realized periods (M CUR)"] == pytest.approx(0.0876, rel=1e-9)
+    assert rows["Total cost (calculated) full horizon (M CUR)"] == pytest.approx(0.1752, rel=1e-9)
+
+
 # ---------------------------------------------------------------------------
 # 2. Rolling: a realized overshoot is paid once
 
@@ -318,6 +351,52 @@ def test_fee_zero_warns(tmp_path, coded_log):
     assert utf8(steps[0].flex_data.p_co2_fee_above_max_period.frame)["value"].to_list() == [0.0]
     log = coded_log()
     assert log.count("[W-0656]") == 1 and "co2g" in log
+
+
+def _chain_two_periods(spec: dict) -> dict:
+    """*spec* as a chain: periods p1 (t01-t02) and p2 (t03-t04), 1 year each; ``s1`` and ``s2`` both hold p1 and p2
+    (a co2_max_total solve sees every period), ``s1`` realizes p1, ``s2`` p2 (whole periods per solve)."""
+    spec["entities"] = [e for e in spec["entities"] if e[0] != "solve"] + [
+        ["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_a", None], ["timeset", "ts_b", None]]
+    values = [v for v in spec["parameter_values"] if v[0] != "solve" and not (v[0] == "model" and v[2] == "solves")]
+    for name, start in (("ts_a", "t01"), ("ts_b", "t03")):
+        values += [["timeset", name, "timeline", pack("tl", "str"), "init"],
+                   ["timeset", name, "timeset_duration", pack(pmap([(start, 2.0)], index_name="time"), "map"), "init"]]
+    for solve, period in (("s1", "p1"), ("s2", "p2")):
+        values += [["solve", solve, par, val, "init"] for par, val in (
+            ("solve_mode", pack("single_solve", "str")),
+            ("period_timeset", pack(pmap([("p1", "ts_a"), ("p2", "ts_b")], index_name="period"), "map")),
+            ("realized_periods", array([period])),
+            ("years_represented", pack(pmap([("p1", 1.0), ("p2", 1.0)], index_name="period"), "map")))]
+    values.append(["model", "flextool", "solves", array(["s1", "s2"]), "init"])
+    spec["parameter_values"] = values
+    return spec
+
+
+def test_total_cap_chain_is_settled_against_the_reached_horizon(tmp_path):
+    """Chain of two solves (:func:`_chain_two_periods`), ``co2_max_total`` 2190 t, fee 20, coal 10 in p1 and 100 in
+    p2 (clean 40 is cheaper than coal there with or without the fee).  p1 burns coal: 2 t over its 2 h, represented
+    2 · 8760 / 2 = 8760 t (years 1 / share 2/8760); p2 emits nothing.  After s2 the whole horizon is reached (F = 1,
+    as s2's own row has it): excess 8760 − 2190 = 6570 t, 131 400 CUR, spread by years 3285 t / 65 700 CUR on each
+    period; the cost line ``CO2 fee`` 0.0657 M CUR per period (years_represented 1)."""
+    from tests.engine._unit_db import write_run_outputs
+
+    spec = _chain_two_periods(_spec(caps=[("co2_max_total", scalar(2190.0)),
+                                          ("fee_above_co2_max_total", scalar(20.0))],
+                                    coal_price=[10.0, 10.0, 100.0, 100.0]))
+    steps = scm.run_spec(spec, tmp_path)[1]
+    assert list(steps) == ["s1", "s2"]
+    assert steps["s2"].flex_data.co2_horizon_fraction_reached == pytest.approx(1.0)
+    settled = _report(tmp_path).filter(pl.col("family") == "CO2 total cap").sort("period")
+    assert settled["solve"].to_list() == ["s2", "s2"]
+    assert dict(zip(settled["period"], settled["deviation"])) == pytest.approx({"p1": 3285.0, "p2": 3285.0})
+    assert dict(zip(settled["period"], settled["cost"])) == pytest.approx({"p1": 65700.0, "p2": 65700.0})
+    out = tmp_path / "out"
+    out.mkdir()
+    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
+    annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
+    (line,) = [c for c in annual.columns if "'CO2 fee'" in c]
+    assert annual[line].to_list() == pytest.approx([0.0657, 0.0657], rel=1e-9)
 
 
 def test_total_weight_counts_a_split_period_once():

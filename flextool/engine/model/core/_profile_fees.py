@@ -8,7 +8,8 @@ in service; its ``profile_method`` makes sides hard: upper_limit above, lower_li
 * **the free side of an upper_limit (lower_limit) flow row priced with one unlimited tier, the other side hard and
   unpriced** — the determined deviation (no variable, no row): the objective gets fee·(PK − v_flow)
   (fee·(v_flow − PK)), charged on the flow without its reserve terms, so up-reserve held in the headroom counts
-  as curtailment (priced_limits D3); the constant part fee·profile·av·existing goes to ``add_obj_constant``;
+  as curtailment (the producer forgoes production to provide it); the constant part fee·profile·av·existing goes
+  to ``add_obj_constant``;
 * **any other priced free side** — a deviation row on the bare flow (state): an equality when the other side is
   hard and unpriced (a ladder on the curtailment side: the tiers are exact), else an inequality (the other side free
   or priced; a ``none`` row is a soft target such as a storage rule curve).
@@ -210,7 +211,7 @@ def add_constraints(b: _Build) -> None:
     #     or none
     # The deviation of the flow alone from the profile on a side its profile_method leaves free: the profile_flow_*
     # row (with its reserve terms) stays as it is, so on an upper_limit row the up-reserve held in the headroom is
-    # part of the deviation below (priced_limits D3).  An equality where the other side is hard and unpriced (the
+    # part of the deviation below (forgone production).  An equality where the other side is hard and unpriced (the
     # tiers then are the exact deviation, a free first tier included); an inequality where it is free or priced
     # (the fees make it tight; a fee-0 tier may be reported anywhere in its free range).  An upper_limit
     # (lower_limit) row with one unlimited tier and the other side unpriced has no row: its deviation is determined
