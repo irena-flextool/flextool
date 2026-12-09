@@ -34,8 +34,8 @@ a daily cap on weekdays only is a `max_window_flow` time series with `inf` at th
 Sunday (the other hours of a window do not matter). With a solve's `new_stepduration` the first step of a window
 is a solve step, whose value is the mean of its time steps: give the value for the whole first solve step of each
 window (or the whole window). An `inf` (`-inf` for `min_window_flow`) in any time step of that solve step makes the
-mean infinite, so the window has no limit (warning W-0513 when the solve step also holds finite values); `inf` and
-`-inf` in one solve step stop the run. A window boundary inside a solve step, or inside a coarse step of a member node (the
+mean infinite, so the whole window has no limit; an `inf` in a later solve step of the window does not matter. A
+window boundary inside a solve step, or inside a coarse step of a member node (the
 `new_stepduration` of its group), stops the run with an error. A window limit without `flow_window`, or
 `flow_window` without a limit, stops the run with an error naming the group.
 

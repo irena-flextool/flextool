@@ -191,9 +191,9 @@ def test_c2_weekday_only_daily_cap(tmp_path) -> None:
 
 # C2's weekday-only cap on 3-h solve steps (new_stepduration 3): each window's value is its first solve step's, the
 # mean of its three hours.  The first solve step of day 6 (hours 120-123) holds inf, 2, 2: its mean is inf, so day 6
-# has no limit (as day 7); warning W-0513 names such mixed solve steps.  The days and the costs are C2's: 40 800.
+# has no limit (as day 7).  The days and the costs are C2's: 40 800.
 
-def test_c2_inf_inside_the_first_solve_step(tmp_path, coded_log) -> None:
+def test_c2_inf_inside_the_first_solve_step(tmp_path) -> None:
     series = [2.0] * 168
     series[120] = series[144] = float("inf")
     spec = _c2(series)
@@ -201,7 +201,6 @@ def test_c2_inf_inside_the_first_solve_step(tmp_path, coded_log) -> None:
     coarse = _run(spec, tmp_path / "coarse")[-1]
     assert _cost(coarse, 168) == pytest.approx(40800.0, rel=1e-9)
     assert len(_rows(coarse, "maxWindow_flow")) == 5
-    assert "[W-0513]" in coded_log()
 
 
 def test_c2_constant_and_equal_time_series_give_one_lp(tmp_path) -> None:

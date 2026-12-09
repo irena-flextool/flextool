@@ -345,12 +345,12 @@ def unseen_windows(d, lengths: pl.DataFrame, keys: list[str], fw: "FixedWindows 
         steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
     held = (steps.join(done, on=["d", "t"], how="semi")
             .join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
-            .group_by(*keys, pl.col("base").alias("period"), "w_key")
-            .agg(pl.col("w_start").min(), pl.col("w_end").max()))
+            .select(*keys, pl.col("base").alias("period"), "w_key", "w_start", "w_end").unique())
     if fw is not None:
-        held = held.join(fw.starts.select(*keys, "period", "w_key").unique(), on=[*keys, "period", "w_key"],
+        # Within the solve a window is its (period, w_start): the pieces of one W window cut by a gap share w_key.
+        held = held.join(fw.starts.select(*keys, "period", "w_start").unique(), on=[*keys, "period", "w_start"],
                          how="anti")
-    return held.select(list(schema)).sort(*keys, "period", "w_key")
+    return held.select(list(schema)).sort(*keys, "period", "w_start")
 
 
 def check_rolls_see_windows(d, unseen: pl.DataFrame, key: str, *, what: str, entity: str,

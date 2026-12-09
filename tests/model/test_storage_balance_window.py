@@ -271,30 +271,53 @@ def test_a5_roll_that_does_not_see_its_window_end_is_an_error(tmp_path_factory) 
         _a5(tmp_path_factory, True, 36.0)
 
 
-# ── A9: a window cut by the period's end in a rolling solve ──────────────────────────────────────────────────────
+# ── A9: windows cut by the periods in a rolling solve ────────────────────────────────────────────────────────────
 #
-# A1's data with storage_balance_window 168: the 48-h period cuts the window to t0001-t0048 (48 h).  Rolling with a
-# 24-h jump and a 48-h horizon: roll 1 (t0001-t0048) realises t0001-t0024 and sees the window's end, roll 2
-# (t0025-t0048) holds the end of the solve.  Accepted although W is longer than the horizon (the length that counts
-# is the window as cut), and the realised states are the single solve's: S charges 44.444 MWh at t0001-t0002 and
-# gives 22.222 at t0018 and t0036, back at its start (0) at t0048.
+# Three periods of 24 h on timeline y2020: p2020 = t0001-t0024, p2025 = t0025-t0048, p2030 = t0049-t0072 (timesets
+# d1, d2, d3); cheap only at t0001 and t0025, elec inflow -20 at t0018 and t0042.  storage_balance_window
+# 168 is cut by each period to that period (24 h).  Rolling with a 24-h jump and a 36-h horizon: roll 1 (t0001-t0036)
+# realises p2020 and sees its end, roll 2 (t0025-t0060) realises p2025 and sees its end at t0048 (and does not hold
+# the solve's last step, so the check applies to it); roll 3 holds the end.  Accepted although W (168) is longer
+# than the horizon: the length that counts is the window as cut.  The realised states are the single solve's: each
+# of the first two periods charges 22.222 MWh, gives it at its inflow and ends at its start (0); rows at t0024, t0048, t0072.
 
-def test_a9_rolling_measures_the_window_as_cut_by_the_period(tmp_path_factory) -> None:
+def test_a9_rolling_measures_the_windows_as_cut_by_the_periods(tmp_path_factory) -> None:
     def run(rolling: bool) -> list:
-        base = _base(**A1_BASE)
+        inflow = [0.0] * 72
+        inflow[17] = inflow[41] = -20.0
+        cheap = [0.0] * 72
+        cheap[0] = cheap[24] = 1.0
+        base = _base(steps=72, inflow=inflow, cheap_avail=cheap)
         part = _round_trip(**SIZES, storage_balance_window=168.0)
-        roll = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
-                ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0, "float")],
-                ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(48.0, "float")]] if rolling else []
-        return list(_steps(tmp_path_factory, f"twa_a9_{rolling}", base[0] + part[0],
-                           base[1] + part[1] + roll).values())
+        entities = [["timeset", f"d{k}", None] for k in (1, 2, 3)]
+        periods = [("p2020", "d1", "t0001"), ("p2025", "d2", "t0025"), ("p2030", "d3", "t0049")]
+        values = [v for _p, ts, first in periods for v in (
+            ["timeset", ts, "timeline", b64("y2020", "str")],
+            ["timeset", ts, "timeset_duration", b64({"index_type": "str", "data": [[first, 24.0]]}, "map")])]
+        values += [["solve", "y2020_2day_dispatch", "period_timeset",
+                    b64({"index_type": "str", "index_name": "period", "data": [[p, ts] for p, ts, _f in periods]},
+                        "map")],
+                   ["solve", "y2020_2day_dispatch", "realized_periods",
+                    b64({"value_type": "str", "data": [p for p, _ts, _f in periods]}, "array")]]
+        if rolling:
+            values += [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+                       ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0, "float")],
+                       ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(36.0, "float")]]
+        return list(_steps(tmp_path_factory, f"twa_a9_{rolling}", base[0] + part[0] + entities,
+                           base[1] + part[1] + values).values())
 
     single = _state_mwh(run(False)[-1])
-    assert single[1] == pytest.approx(44.444444444, abs=1e-6) and single[47] == pytest.approx(0.0, abs=1e-6)
+    assert len(single) == 72
+    assert [single[k] for k in (0, 23, 24, 47, 71)] == pytest.approx([22.222222222, 0.0, 22.222222222, 0.0, 0.0],
+                                                                     abs=1e-6)
     rolls = run(True)
-    assert len(rolls) == 2
+    assert len(rolls) == 3
     assert [v for roll in rolls for v in _state_mwh(roll)[:24]] == pytest.approx(single, abs=1e-6)
-    assert cstr_over(build(rolls[0].flex_data), "storage_balance_window")["t"].to_list() == ["t0048"]
+    rows = set()
+    for roll in rolls:
+        over = cstr_over(build(roll.flex_data), "storage_balance_window")
+        rows |= set() if over is None else set(over["t"].cast(pl.Utf8).to_list())
+    assert rows == {"t0024", "t0048", "t0072"}
 
 
 # ── A6: stochastic forecasts (realization rolls) ─────────────────────────────────────────────────────────────────

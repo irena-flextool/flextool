@@ -101,6 +101,32 @@ def test_sliding_share_of_a_partly_covered_step() -> None:
     assert sorted(walk.members.select("t", "share").rows()) == [("b", pytest.approx(1 / 3)), ("c", 1.0)]
 
 
+def test_a_roll_must_see_each_piece_of_a_window_cut_by_a_gap() -> None:
+    # Hourly steps 0-5 (piece 0-6) and 12-15 of a piece 12-18 that a later roll continues, W 24: the 0-24 window is
+    # cut into [0, 6) and [12, 18), both of key 0.  The roll realises t00-t13: it sees the end of [0, 6) but not of
+    # [12, 18), a part of which it realises: an error naming the second piece, in a roll that does not close its
+    # solve; none in the roll that closes it.
+    rows = ([("p", f"t{h:02d}", float(h), 1.0, None, 0.0, 6.0) for h in range(6)]
+            + [("p", f"t{h:02d}", float(h), 1.0, None, 12.0, 18.0) for h in range(12, 16)])
+    clock = pl.DataFrame(rows, schema={"d": pl.Utf8, "t": pl.Utf8, "hour": pl.Float64, "duration": pl.Float64,
+                                       "calendar": pl.Float64, "piece_start": pl.Float64, "piece_end": pl.Float64},
+                         orient="row")
+    prev = [("p", f"t{h:02d}", "p", f"t{h - 1:02d}") for h in (*range(1, 6), *range(13, 16))]
+    lag = pl.DataFrame(prev, schema={"d": pl.Utf8, "t": pl.Utf8, "d_previous": pl.Utf8,
+                                     "t_previous_within_solve": pl.Utf8}, orient="row")
+    done = pl.DataFrame({"period": ["p"] * 8, "step": [f"t{h:02d}" for h in (*range(6), 12, 13)]})
+    data = SimpleNamespace(step_clock=clock, dt=clock.select("d", "t"), dtttdt=lag, period_branch=None,
+                           rp_block_first=None, realized_dispatch=done, solve_is_rolling=True, roll_closes_solve=False)
+    fw = _windows.fixed_windows(data, _lengths(24.0), ["n"], what="w", entity="storage")
+    unseen = _windows.unseen_windows(data, _lengths(24.0), ["n"], fw, what="w", entity="storage")
+    assert unseen.select("w_key", "w_start", "w_end").rows() == [(0.0, 12.0, 18.0)]
+    with pytest.raises(FlexToolConfigError, match=r"storage 'S': roll 'r' of a rolling solve realises a part of its "
+                                                  r"w window from 12 to 18 h"):
+        _windows.check_rolls_see_windows(data, unseen, "n", what="w", entity="storage", solve="r")
+    data.roll_closes_solve = True
+    _windows.check_rolls_see_windows(data, unseen, "n", what="w", entity="storage", solve="r")
+
+
 def test_a_boundary_inside_a_step_is_an_error() -> None:
     steps = [("p", "a", 0.0, 3.0), ("p", "b", 3.0, 3.0)]
     with pytest.raises(FlexToolConfigError, match="storage 'S': w 4 h puts a window boundary inside the time step 'b'"):

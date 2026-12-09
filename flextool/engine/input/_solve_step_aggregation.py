@@ -251,9 +251,6 @@ _APPROXIMATE_WHEN_VARYING: dict[tuple[str, str], str] = {
 NO_LIMIT_SIDE: dict[tuple[str, str], str] = {
     ("flowGroup", "max_instant_flow"): "upper",
     ("flowGroup", "min_instant_flow"): "lower",
-    # A window takes the value of its first solve step: an inf there is no limit for the whole window.
-    ("flowGroup", "max_window_flow"): "upper",
-    ("flowGroup", "min_window_flow"): "lower",
     ("group", "inertia_limit"): "lower",
     ("group", "non_synchronous_limit"): "upper",
 }
