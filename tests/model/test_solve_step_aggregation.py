@@ -83,7 +83,8 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
            ["solve", SOLVE, "rolling_solve_jump", S(12.0)]]
 
 # Vehicle A: coal_wind_inertia (west, coal_plant from coal_market, wind_plant, group electricity, flowGroup
-# to_west_node).  (class, entity, parameter, map, the equivalent constant)
+# to_west_node, and the user constraint coal_plant_floor: coal_plant's output >= 150, which FLAGS_A switches on so
+# that it carries the compliance fees).  (class, entity, parameter, map, the equivalent constant)
 CHAIN_A = _chain(TESTS_JSON, "coal_wind_inertia")
 SERIES_A = [
     ("group", "electricity", "inertia_limit", tm(100.0, 300.0), 200.0),
@@ -99,12 +100,18 @@ SERIES_A = [
     ("flowGroup", "to_west_node", "min_instant_flow", tm(10.0, 30.0), 20.0),
     ("flowGroup", "to_west_node", "fee_above_max_instant_flow", tm(10.0, 30.0), 20.0),
     ("flowGroup", "to_west_node", "fee_below_min_instant_flow", tm(40.0, 60.0), 50.0),
+    ("constraint", "coal_plant_floor", "fee_above", tm(10.0, 30.0), 20.0),
+    ("constraint", "coal_plant_floor", "fee_below", tm(40.0, 60.0), 50.0),
     ("profile", "wind_profile", "profile", ptm("p2020", 0.2, 0.4), 0.3),
 ]
 FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
            ["group", "electricity", "penalty_non_synchronous", S(4000.0)],
            ["group", "electricity", "co2_method", b64("price", "str")],
-           ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", b64("yes", "str")]]
+           ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", b64("yes", "str")],
+           ["constraint", "coal_plant_floor", "sense", b64("greater_than", "str")],
+           ["constraint", "coal_plant_floor", "constant", S(150.0)],
+           ["unit__outputNode", ["coal_plant", "west"], "constraint_flow_coeff",
+            b64({"index_type": "str", "index_name": "constraint", "data": [["coal_plant_floor", 1.0]]}, "map")]]
 
 # Vehicle B: init / west / coal / wind / network / coal_min_load / reserve / battery.  coal_plant has
 # min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3.
@@ -180,6 +187,9 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
                                                   {"g": "to_west_node", "tier": "1"}, 20.0),
     ("flowGroup", "fee_below_min_instant_flow"): ("A", "p_flowgroup_fee_below_min_instant_flow",
                                                   {"g": "to_west_node", "tier": "1"}, 50.0),
+    # (10 + 30)/2, (40 + 60)/2 on the fee's one tier
+    ("constraint", "fee_above"): ("A", "p_constraint_fee_above", {"cn": "coal_plant_floor", "tier": "1"}, 20.0),
+    ("constraint", "fee_below"): ("A", "p_constraint_fee_below", {"cn": "coal_plant_floor", "tier": "1"}, 50.0),
     # period + time profile (0.2 + 0.4)/2
     ("profile", "profile"): ("A", "p_profile_value", {"f": "wind_profile"}, 0.3),
     # (0.9 + 0.7)/2

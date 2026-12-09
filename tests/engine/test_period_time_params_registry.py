@@ -55,15 +55,16 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_115_split_34_dual_1_time_only_79_period_only_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 115
-    # 34 dual-axis: 33 with the full 2-D shape (23 of the other classes, incl. node.energy_margin_adder, which has no
-    # time-only map, and the user-constraint fee_above / fee_below, which also take a fee ladder, + the 3 + 7 storage
-    # ones) + commodity.price (two 1-D).
+def test_count_is_119_split_36_dual_1_time_only_79_period_only_2_period_ladder_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 119
+    # 36 dual-axis: 35 with the full 2-D shape (25 of the other classes, incl. node.energy_margin_adder, which has no
+    # time-only map, the user-constraint fee_above / fee_below and the flow-group fee_above_max_instant_flow /
+    # fee_below_min_instant_flow, which also take a fee ladder, + the 3 + 7 storage ones) + commodity.price (two 1-D).
     dual_2d = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                if Shape.MAP_PERIOD_TIME in v}
-    assert len(dual_2d) == 33
-    assert {("constraint", "fee_above"), ("constraint", "fee_below")} <= dual_2d
+    assert len(dual_2d) == 35
+    assert {("constraint", "fee_above"), ("constraint", "fee_below"), ("flowGroup", "fee_above_max_instant_flow"),
+            ("flowGroup", "fee_below_min_instant_flow")} <= dual_2d
     assert {k for k in dual_2d if k[0] == "storage"} == _STORAGE_DUAL_2D
     assert PARAM_ALLOWED_SHAPES[("node", "energy_margin_adder")] == {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_PERIOD_TIME}
@@ -87,10 +88,16 @@ def test_count_is_115_split_34_dual_1_time_only_79_period_only_1_period_map_only
                 (cls, "life_extension_cost"), (cls, "life_extension_years")} <= period_only
     assert ("group", "capacity_margin_relative") in period_only
     assert ("unit__inputNode", "startup_energy") in period_only
+    # 2 period-only that also take a fee ladder: the flow-group cumulative-flow fees (no time shape).
+    period_ladder = {k for k, v in PARAM_ALLOWED_SHAPES.items()
+                     if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET}}
+    assert period_ladder == {("flowGroup", "fee_above_max_cumulative_flow"),
+                             ("flowGroup", "fee_below_min_cumulative_flow")}
     # 1 period map only (no constant): the years each period of a solve represents.
     period_map_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_PERIOD}}
     assert period_map_only == {("solve", "years_represented")}
-    assert set(PERIOD_TIME_PARAMS) == dual_2d | commodity_price | time_only | period_only | period_map_only
+    assert set(PERIOD_TIME_PARAMS) == (dual_2d | commodity_price | time_only | period_only | period_ladder
+                                       | period_map_only)
 
 
 def test_facet_and_scalar_str_shapes_excluded():
