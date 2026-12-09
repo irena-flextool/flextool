@@ -49,22 +49,34 @@ def _source_values(d, sol, src: pl.DataFrame) -> pl.DataFrame:
         parts.append(roll.join(_utf8(d.p_roll_continue_state.frame.select("n", "value")), on="n", how="inner"))
     fixed = src.filter(pl.col("src") == "fix_start")
     if fixed.height > 0:
-
-        def chosen(var: str, dims: tuple) -> "pl.DataFrame | None":
-            frame = _solved(sol, var)
-            if frame is None:
-                return None
-            keys = [c for c in frame.columns if c != "value"]
-            return frame.select([pl.col(k).alias(n) for k, n in zip(keys, dims)] + [pl.col("value")])
-
-        energy = _self_discharge.fix_start_energy(d, chosen)
+        energy = _self_discharge.fix_start_energy(d, chosen(sol))
         if energy is not None:
             parts.append(fixed.join(energy.select("n", pl.col("d").alias("d_f"), pl.col("t").alias("t_f"), "value"),
                                     on=["n", "d_f", "t_f"], how="inner"))
     cols = [*src.columns, "value"]
     if not parts:
         return pl.DataFrame(schema={**src.schema, "value": pl.Float64})
-    return pl.concat([p.select(cols) for p in parts], how="vertical")
+    out = pl.concat([p.select(cols) for p in parts], how="vertical")
+    # A window that starts at a max holding time's seam starts from the moved level (as the window row reads it).
+    from flextool.engine.model.core._storage_holding import seam_energy
+    seam = seam_energy(d, chosen(sol))
+    if seam is not None and out.height > 0:
+        out = (out.join(seam.select("n", pl.col("d").alias("d_f"), pl.col("t").alias("t_f"),
+                                    pl.col("value").alias("_seam")), on=["n", "d_f", "t_f"], how="left")
+               .with_columns(value=pl.col("value") + pl.col("_seam").fill_null(0.0)).drop("_seam"))
+    return out
+
+
+def chosen(sol):
+    """``chosen(var, dims)`` of a solved solve: the variable ``var`` with its dims renamed ``dims`` (Utf8 keys; None
+    without it), as ``_self_discharge.fix_start_energy`` / ``capacity_energy`` read the capacity variables."""
+    def pick(var: str, dims: tuple) -> "pl.DataFrame | None":
+        frame = _solved(sol, var)
+        if frame is None:
+            return None
+        keys = [c for c in frame.columns if c != "value"]
+        return frame.select([pl.col(k).alias(n) for k, n in zip(keys, dims)] + [pl.col("value")])
+    return pick
 
 
 def _open_window_starts(d, sol, at: pl.DataFrame, lengths: pl.DataFrame, key: str, kind: str,

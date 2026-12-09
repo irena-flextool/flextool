@@ -241,14 +241,53 @@ def _start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) ->
     else:
         const = pl.DataFrame(schema={**{k: pl.Utf8 for k in row_keys}, "value": pl.Float64})
     carried = rows.filter(pl.col("carried").is_not_null()).select(*row_keys, pl.col("carried").alias("value"))
-    const = (pl.concat([const, carried], how="vertical").group_by(*row_keys).agg(pl.col("value").sum())
-             .sort(*row_keys))
+    seam_terms, seam_const = _seam_start_terms(b, rows, row_keys, g_dtype)
+    terms.update(seam_terms)
+    const = (pl.concat([const, carried, seam_const], how="vertical").group_by(*row_keys)
+             .agg(pl.col("value").sum()).sort(*row_keys))
+    return terms, const
+
+
+def _seam_start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) -> "tuple[dict, pl.DataFrame]":
+    """The part of −S⁻ at a window that starts at a max holding time's seam (``_storage_holding.seam_steps``: the
+    first step of a period whose state continues from another period): S⁻ moves by B[d_f] − B_prev there, as in
+    nodeBalance_eq.  ``(lhs terms, constants)`` onto ``row_keys``; constants (RHS) −b_prev of a carried seam."""
+    from flextool.engine.model.core._storage_holding import holding, reference, seam_steps
+
+    empty = pl.DataFrame(schema={**{k: pl.Utf8 for k in row_keys}, "value": pl.Float64})
+    h = holding(b.d)
+    seams = seam_steps(b.d, h) if h is not None else None
+    if seams is None or seams.height == 0 or "d_f" not in rows.columns:
+        return {}, empty
+    hit = (rows.filter(pl.col("src").is_in(["state", "roll"]))
+           .join(seams.rename({"d": "d_f", "t": "t_f"}), on=["n", "d_f", "t_f"], how="inner"))
+    if hit.height == 0:
+        return {}, empty
+    group = "g" in row_keys
+    ref = Param(("n", "d"), reference(b.d, h))
+    terms: dict = {}
+
+    def add(frame: pl.DataFrame, period: str, prefix: str, sign: float) -> None:
+        cells = _typed(b, frame.select(*dict.fromkeys([*row_keys, "n", period])).unique(), {period: "d"}, g_dtype)
+        for name, term in start_energy_terms(b, cells.drop("g").unique() if group else cells, weighted=False, share=ref,
+                                             prefix=prefix, period=period).items():
+            if group:
+                term = group_sum(b, term, _typed(b, frame.select("g", "n", "d", "t"), g_dtype=g_dtype), g_dtype)
+            terms[f"start_{name}"] = -term if sign > 0 else term
+
+    add(hit.with_columns(d_upper=pl.col("d_f")), "d_upper", "seam", 1.0)
+    link = hit.filter(pl.col("kind") == "link")
+    if link.height > 0:
+        add(link.with_columns(d_previous=pl.col("d_prev")), "d_previous", "seam_prev", -1.0)
+    carry = hit.filter(pl.col("kind") == "carry")
+    const = (carry.select(*row_keys, value=-pl.col("b_prev")) if carry.height > 0 else empty)
     return terms, const
 
 
 def _window_rows(d, fw: "_windows.FixedWindows", key: str, kind: str, members: "pl.DataFrame | None",
                  solve: "str | None") -> pl.DataFrame:
-    """``(key, d, t, n, src, d_s, t_s, carried)``: per closing window (its last step (d, t)) and storage, where the
+    """``(key, d, t, n, src, d_s, t_s, carried, d_f, t_f)``: per closing window (its last step (d, t), its first
+    step (d_f, t_f)) and storage, where the
     state before the window lies; a window that began in an earlier solve with a carried state has one row per
     window with ``src`` ``carried`` (and n null for a group).  A window of one time step (it starts in the solve at
     the step it ends at) has no row: a cycle over one step is no cycle, the step's state change stays free."""
@@ -261,10 +300,10 @@ def _window_rows(d, fw: "_windows.FixedWindows", key: str, kind: str, members: "
         resolve = resolve.join(members, on="g", how="inner")
     src = start_sources(d, resolve.select(*dict.fromkeys([key, "d_end", "t_end", "n", "d_f", "t_f"])))
     src = src.with_columns(carried=pl.lit(None, pl.Float64))
-    cols = [key, "d_end", "t_end"] + (["n"] if key == "g" else []) + ["src", "d_s", "t_s", "carried"]
+    cols = [key, "d_end", "t_end"] + (["n"] if key == "g" else []) + ["src", "d_s", "t_s", "carried", "d_f", "t_f"]
     car = carried.select(key, "d_end", "t_end", *([pl.lit(None, pl.Utf8).alias("n")] if key == "g" else []),
                          src=pl.lit("carried"), d_s=pl.lit(None, pl.Utf8), t_s=pl.lit(None, pl.Utf8),
-                         carried=pl.col("carried"))
+                         carried=pl.col("carried"), d_f=pl.lit(None, pl.Utf8), t_f=pl.lit(None, pl.Utf8))
     out = pl.concat([src.select(cols), car.select(cols)], how="vertical")
     return out.rename({"d_end": "d", "t_end": "t"})
 
@@ -291,7 +330,9 @@ def _eq_storage_balance_window(b: _Build) -> None:
     #     v_state_rp_start[n,d,f] at a representative block's first step, v_state[n,d,f] at an open first step;
     #     the carried state roll_continue_state[n] / the fix_start energy storage_state_start[n]·(existing[n,d] +
     #     invested·su − retired·su) at the solve's first step (constants and capacity terms, MWh);
-    #     the carried window start (window_start_state, MWh) when w began in an earlier solve
+    #     the carried window start (window_start_state, MWh) when w began in an earlier solve;
+    #     + B[n,d_f] − B_prev[n] where f is a max holding time's seam (the first step of a period whose state continues
+    #     from another period, as in nodeBalance_eq: _storage_holding.seam_terms)
     # A cycle per window on top of the binding method (reference/storages.md "Windows"): windows of W hours from
     # the timeline's first step or, on a date-time timeline, from midnight (W a multiple of 24) / Monday 00:00 (of 168); a
     # gap in the timeline or a representative block's start ends a window; a window follows each forecast's path.

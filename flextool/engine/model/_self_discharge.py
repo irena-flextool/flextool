@@ -583,7 +583,8 @@ def fix_start_energy(d, chosen) -> "pl.DataFrame | None":
 def capacity_energy(d, cells: pl.DataFrame, share: pl.DataFrame, chosen, *, per_period: bool,
                     period: str = "d") -> pl.DataFrame:
     """``(n, d, t, value)``: ``share`` (``(n, d, value)`` with ``per_period``, else ``(n, value)``; Utf8 keys) × the
-    capacity in service (existing + invested − retired, MWh) of a solved solve at ``cells`` (n, d, t; Utf8), in the
+    capacity in service (existing + invested − retired + extended, MWh; the terms of
+    ``core._node_balance.start_energy_terms``) of a solved solve at ``cells`` (n, d, t; Utf8), in the
     period of the cell's column ``period`` (``chosen``: :func:`fix_start_energy`)."""
     cells = cells.with_columns(d_cap=pl.col(period))
     su = d.p_state_unitsize.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").alias("su"))
@@ -604,6 +605,11 @@ def capacity_energy(d, cells: pl.DataFrame, share: pl.DataFrame, chosen, *, per_
         part = (alive.join(picked, on=["n", d_col], how="inner").group_by("n", "d_cap")
                 .agg((pl.col("value").sum() * sign).alias("built")))
         built = pl.concat([built, part], how="vertical")
+    # Model-built capacity retired so far and extended capacity in service (units in d, as start_energy_terms).
+    for var, sign in (("v_divested_built_n", -1.0), ("v_extended_n", 1.0)):
+        picked = chosen(var, ("n", "d_cap"))
+        if picked is not None and picked.height > 0:
+            built = pl.concat([built, picked.select("n", "d_cap", built=pl.col("value") * sign)], how="vertical")
     built = built.group_by("n", "d_cap").agg(pl.col("built").sum())
     keys = ["n", "d_cap"] if per_period else ["n"]
     share = share.rename({"d": "d_cap"}) if per_period else share
@@ -622,8 +628,10 @@ def start_levels(d, state: pl.DataFrame, chosen) -> "pl.DataFrame | None":
     node's wrap target (the step its first step continues from, :func:`state_links`) or, for an open chain with
     neither, the state of its first step (the step has no state change).  ``state``: the solve's v_state
     ``(n, d, t, value)`` in state units.  Representative-period nodes are left out (their first step starts from
-    the free v_state_rp_start of a block).  With several first steps (a stochastic fan in the first period) the
-    first in sorted order is taken: they start from the same level.  None without storage.
+    the free v_state_rp_start of a block), plus the change of a max holding time's baseline where the first step is
+    a seam (:func:`~flextool.engine.model.core._storage_holding.seam_energy`).  With several first steps (a
+    stochastic fan in the first period) the first in sorted order is taken: they start from the same level.  None
+    without storage.
     """
     if not _has_rows(getattr(d, "nodeState_first_dt", None)) or d.p_state_unitsize is None:
         return None
@@ -664,7 +672,16 @@ def start_levels(d, state: pl.DataFrame, chosen) -> "pl.DataFrame | None":
     parts = [p.select("n", "d", "t", pl.col("value").cast(pl.Float64)) for p in parts if p.height > 0]
     if not parts:
         return None
-    out = (pl.concat(parts, how="vertical")
+    levels = pl.concat(parts, how="vertical")
+    # A max holding time's seam (a wrap into another period, a carry from another period) moves the level the step
+    # starts from by the change of the baseline, as nodeBalance_eq does (core._storage_holding.seam_terms).
+    from flextool.engine.model.core._storage_holding import seam_energy
+    seam = seam_energy(d, chosen)
+    if seam is not None:
+        levels = (levels.join(seam.select("n", "d", "t", pl.col("value").alias("_seam")), on=["n", "d", "t"],
+                              how="left")
+                  .with_columns(value=pl.col("value") + pl.col("_seam").fill_null(0.0)).drop("_seam"))
+    out = (levels
            .join(first, on=["n", "d", "t"], how="semi")
            .sort("n", "d", "t")
            .unique(subset=["n"], keep="first", maintain_order=True)

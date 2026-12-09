@@ -26,7 +26,7 @@ from flextool.engine.model.core._storage_holding import (
     window_coefficients,
 )
 from flextool.engine.model.core._storage_windows import _utf8
-from flextool.engine.model.core._storage_windows_handoff import _solved
+from flextool.engine.model.core._storage_windows_handoff import chosen
 
 
 def _state_flows(d, sol, nodes: list[str]) -> pl.DataFrame:
@@ -100,15 +100,7 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
     # the state by the change of the baseline (_storage_holding.seam_terms).
     ref = _utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
     baseline = capacity_energy(d, held.select("n", d=pl.lit(last_d), t=pl.lit(str(last_step[1]))), ref,
-                               lambda var, dims: _chosen(sol, var, dims), per_period=True)
+                               chosen(sol), per_period=True)
     out = out.join(baseline.select("n", pl.col("value").alias("baseline")), on="n", how="left")
     return out.select(list(HISTORY_SCHEMA)).rename({"n": "node"}).sort("node", "period", "start")
 
-
-def _chosen(sol, var: str, dims: tuple) -> "pl.DataFrame | None":
-    """A solved variable with its dims renamed ``dims`` (``_self_discharge.capacity_energy``)."""
-    frame = _solved(sol, var)
-    if frame is None:
-        return None
-    keys = [c for c in frame.columns if c != "value"]
-    return frame.select([pl.col(k).alias(n) for k, n in zip(keys, dims)] + [pl.col("value")])

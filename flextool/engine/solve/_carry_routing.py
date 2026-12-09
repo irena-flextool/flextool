@@ -188,12 +188,27 @@ class CarryRouter:
 
     def holding_history(self, solve: str, first_step: "tuple[str, str] | None",
                         quiet: "set | frozenset" = frozenset()) -> "pl.DataFrame | None":
-        """``SolveHandoff.holding_history`` rows, per node the rows of the latest entry holding some (the rule of
-        :meth:`roll_end_state`); None when no entry holds one."""
-        return self._latest_rows("holding_history", 1, {"node": pl.Utf8, "period": pl.Utf8, "start": pl.Float64,
-                                                        "duration": pl.Float64, "q_in": pl.Float64,
-                                                        "q_out": pl.Float64, "baseline": pl.Float64}, solve,
-                                 first_step, quiet)
+        """``SolveHandoff.holding_history`` rows, per node the rows of the entry whose state the node continues from
+        (the latest entry holding a state for it, :meth:`roll_end_state`): the history and its baseline belong to
+        the carried state; none when that entry has none for the node.  None when no node has any."""
+        schema = {"node": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "duration": pl.Float64,
+                  "q_in": pl.Float64, "q_out": pl.Float64, "baseline": pl.Float64}
+        latest: dict[str, list] = {}
+        for entry in self.sources(solve, first_step, quiet):
+            state = entry.roll_end_state
+            if state is None:
+                continue
+            frame = getattr(entry.handoff, "holding_history", None)
+            own: dict[str, list] = {}
+            if frame is not None and frame.height > 0:
+                for row in frame.select(list(schema)).iter_rows():
+                    own.setdefault(str(row[0]), []).append(row)
+            for node in state["node"].cast(pl.Utf8).to_list():
+                latest[node] = own.get(node, [])
+        rows = [row for node in sorted(latest) for row in latest[node]]
+        if not rows:
+            return None
+        return pl.DataFrame(rows, schema=schema, orient="row")
 
     def _latest_rows(self, field: str, keys: int, schema: dict, solve: str, first_step: "tuple[str, str] | None",
                      quiet: "set | frozenset") -> "pl.DataFrame | None":

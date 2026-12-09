@@ -667,8 +667,10 @@ the same step, the rows hold exactly when every moved unit returns within its ti
   baseline of 60 MWh in 2035 starts 2035 at 60 MWh. The periods of a model are years apart, so this small change of
   energy at the seam stands for how the consumers change in between; the holding times and the storage's capacity
   still bound every shift. The same holds where the seam falls between two rolls or two solves of a chain (the
-  earlier solve hands on its baseline) and where *bind_within_solve* wraps from the last period to the first. The
-  state results show the step; the self-discharge result counts the loss from the moved level. With
+  solve whose state is continued hands on its baseline; one without the holding time hands on none, and the carried
+  distance from the baseline then counts as just moved, warning W-0668) and where *bind_within_solve* wraps from the
+  last period to the first. A `storage_balance_window` that starts at the seam starts from the moved level. The
+  state results show the step; the start level and the self-discharge result count from the moved level. With
   *bind_within_period* every period returns to its own baseline, so there is no seam.
 - **Rolling solves.** A rolling solve ends at b only in the roll that reaches the end, and the next roll
   continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours.

@@ -492,6 +492,28 @@ def test_h14_the_seam_in_rolling_solves(tmp_path_factory) -> None:
         assert got["p2025"] == pytest.approx(single["p2025"], abs=1e-6), (jump, horizon)
 
 
+# H15: the seam and the other readers of the state before a period's first step.
+# (a) H11's seam case with storage_balance_window 12 (one window per period): p2025's window starts from the moved
+#     level 60 and ends there; the shifts of H11 stay inside the windows: H11's states and objective.
+# (b) H11's seam case with bind_within_solve: p2020's first step wraps to p2025's last (60) and moves by 40 − 60:
+#     the start level the outputs and the handoff report (_self_discharge.start_levels) is 40.
+
+def test_h15_window_and_start_level_see_the_seam(tmp_path_factory) -> None:
+    from flextool.engine.model import _self_discharge
+    from flextool.engine.model.core._storage_windows_handoff import chosen
+
+    plain = list(_h11(tmp_path_factory, "seam", PER_PERIOD).values())[-1]
+    window = list(_h11(tmp_path_factory, "seam_window", PER_PERIOD, storage_balance_window=12.0).values())[-1]
+    assert _obj(window) == pytest.approx(_obj(plain), rel=1e-12)
+    assert _two(window) == {p: pytest.approx(v, abs=1e-6) for p, v in _two(plain).items()}
+    cyclic = list(_h11(tmp_path_factory, "seam_cyclic", PER_PERIOD,
+                       storage_binding_method="bind_within_solve").values())[-1]
+    assert _two(cyclic) == {p: pytest.approx(v, abs=1e-6) for p, v in _two(plain).items()}
+    state = utf8(cyclic.solution.value("v_state"))
+    start = _self_discharge.start_levels(cyclic.flex_data, state, chosen(cyclic.solution))
+    assert start.filter(pl.col("node") == "S|state")["value"].to_list() == pytest.approx([40.0])
+
+
 def test_time_varying_baseline_is_an_error(tmp_path_factory) -> None:
     params = dict(unit_size_energy=100.0, unit_size_flow=30.0, storage_max_delay_time=2.0,
                   storage_state_reference_value=_tmap([0.5] * 6 + [0.6] * 6))
