@@ -66,9 +66,13 @@ EMPTY_COLLECTION_SENTINEL = "(empty)"
 
 
 def _to_native(value: Any) -> Any:
-    """Convert numpy scalar types to native Python types for openpyxl."""
-    if isinstance(value, np.floating):
-        return float(value)
+    """Convert numpy scalar types to native Python types for openpyxl, and a non-finite float to the text ``inf`` /
+    ``-inf`` / ``nan``: openpyxl writes it as an empty cell, which would drop the value (an ``inf`` in a time series
+    leaves a limit out in that step, the last tier of a ladder has quantity ``inf``).  The reader converts the text
+    back in a float column (:func:`read_self_describing_excel._convert_value`)."""
+    if isinstance(value, (float, np.floating)):
+        value = float(value)
+        return value if math.isfinite(value) else ("nan" if math.isnan(value) else ("inf" if value > 0 else "-inf"))
     if isinstance(value, np.integer):
         return int(value)
     if isinstance(value, (np.str_, np.bytes_)):
@@ -1609,32 +1613,6 @@ def write_stochastic_sheet_v2(
 # ---------------------------------------------------------------------------
 
 
-def _xlsx_safe_float(value: Any) -> Any:
-    """Convert ``±inf`` / ``nan`` to string sentinels for openpyxl.
-
-    openpyxl silently writes a blank cell for IEEE non-finite floats, which
-    breaks round-trip for ``price_ladder_*`` whose top-tier ``quantity``
-    is canonically ``inf``.  The reader recognises the string sentinels
-    and converts them back to ``float`` via :func:`_convert_value`.
-    """
-    if isinstance(value, float):
-        if value != value:  # NaN
-            return "nan"
-        if value == float("inf"):
-            return "inf"
-        if value == float("-inf"):
-            return "-inf"
-        return value
-    if isinstance(value, (int, str)):
-        return value
-    nat = _to_native(value)
-    if isinstance(nat, float):
-        return _xlsx_safe_float(nat)
-    return nat
-
-
-
-
 def _walk_ladder_map(
     value: Any,
     depth: int,
@@ -1861,7 +1839,7 @@ def write_ladder_sheet_v2(
             col = facet_col_map.get(facet)
             if col is None:
                 continue
-            ws.cell(row=r, column=col, value=_xlsx_safe_float(fval))
+            ws.cell(row=r, column=col, value=_to_native(fval))
 
     # ── Reference section + formatting ─────────────────────────────
     last_data_col = def_col + len(facet_columns)

@@ -915,6 +915,7 @@
  "tests/test_xlsx_alternative_round_trip.py": 8.0,
  "tests/test_xlsx_commodity_price_round_trip.py": 4.0,
  "tests/test_xlsx_fee_round_trip.py": 6.0,
+ "tests/test_xlsx_inf_round_trip.py": 5.0,
  "tests/test_xlsx_startup_input_round_trip.py": 4.6,
  "tests/test_xlsx_v77_round_trip.py": 7.2,
  "tests/test_xlsx_window_limits_round_trip.py": 11.0,
