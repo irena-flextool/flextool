@@ -26,10 +26,15 @@ logger = logging.getLogger(__name__)
 # Keywords recognised in the definition column (row labels)
 # ---------------------------------------------------------------------------
 
+# The row of a ladder sheet (price / quantity columns) naming its parameter (``fee_above``): fee names repeat across
+# classes and sheet names are cut at 31 characters.  Workbooks of 4.8 and earlier lack it (sheet name = parameter).
+LADDER_ROW = "ladder"
+
 ROW_KEYWORDS = frozenset({
     "description",
     "unit",  # the units row of an export with --units-row (content ignored, like the description)
     "index name",  # per-column index names on a sheet whose parameters' indexes differ
+    LADDER_ROW,
     "data type",
     "parameter",
     "alternative",
@@ -110,6 +115,9 @@ class SheetMetadata:
 
     # Index names per data column (an ``index name`` row); a column without one uses ``index_name``
     index_names: dict[int, str] = field(default_factory=dict)
+
+    # The parameter a ladder sheet's price / quantity columns belong to (its ``ladder`` row), or None
+    ladder_parameter: str | None = None
 
     # Parsed entity class definitions
     entity_classes: list[EntityClassDef] = field(default_factory=list)
@@ -508,6 +516,13 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
                 name = _cell_value(ws, r, c)
                 if name:
                     meta.index_names[c] = name
+
+        elif kw_lower == LADDER_ROW:
+            names = {_cell_value(ws, r, c) for c in meta.param_cols} - {""}
+            if len(names) > 1:
+                raise ValueError(f"Sheet '{ws.title}': the {LADDER_ROW} row names more than one parameter: "
+                                 f"{', '.join(sorted(names))}.")
+            meta.ladder_parameter = names.pop() if names else None
 
         elif kw_lower == "data type":
             if default_val:
@@ -1027,22 +1042,8 @@ def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
     max_row = _actual_max_row(ws)
 
-    # Find entity element columns (columns in definition row between entity def and first
-    # non-structural column).  These are the dimension name columns.
-    for c in sorted(meta.col_defs.keys()):
-        defn = meta.col_defs[c].lower()
-        if not (defn == "alternative" or defn.startswith("entity") or
-                defn.startswith("filter") or defn.startswith("index")):
-            continue
-        if defn == "alternative" or defn.startswith("filter") or defn.startswith("index"):
-            continue
-        # This is an entity-related column but not the entity def itself
-        # Actually, the entity def column has the "entity:" prefix.
-        # The dimension columns follow it and have plain dimension names.
-
-    # Simpler approach: entity def column + subsequent dimension columns
-    # are identified from the entity_classes definitions.
-    # The entity column index is the one with "entity:" in col_defs.
+    # The entity def column ("entity:" in col_defs) and the dimension columns after it (as many as the
+    # entity_classes definitions have dimensions) name the entity.
     entity_col: int | None = None
     for c, defn in meta.col_defs.items():
         if defn.lower().startswith("entity"):

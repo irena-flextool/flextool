@@ -53,30 +53,59 @@ def load_settings() -> dict:
         return yaml.safe_load(f)
 
 
-def _has_facet_leaf_shape(entity_class: str, param_name: str) -> bool:
-    """Return True when ``(entity_class, param_name)`` is registered with a
-    facet-leaf shape (``LeafKind.FACET_PRICE_QUANTITY``).
+def _ladder_kind(entity_class: str, param_name: str) -> str | None:
+    """How ``(entity_class, param_name)`` takes tier ladders (``LeafKind.FACET_PRICE_QUANTITY`` shapes in
+    :data:`PARAM_ALLOWED_SHAPES`): ``"only"`` (``commodity.price_ladder_*``), ``"mixed"`` (a number or a ladder,
+    :data:`LADDER_PARAMS`: the compliance fees) or None.
 
-    Consults :data:`PARAM_ALLOWED_SHAPES` lazily to avoid pulling polars on
-    the export hot path.
+    Consults the registry lazily to avoid pulling polars on the export hot path.
     """
     if not entity_class or not param_name:
-        return False
-    try:
-        from flextool.engine.input._param_shapes import (
-            LeafKind,
-            PARAM_ALLOWED_SHAPES,
-            shape_to_axes,
-        )
-    except Exception:  # pragma: no cover — registry must be importable
-        return False
+        return None
+    from flextool.engine.input._param_shapes import LADDER_PARAMS, PARAM_ALLOWED_SHAPES, LeafKind, shape_to_axes
+
     allowed = PARAM_ALLOWED_SHAPES.get((entity_class, param_name))
-    if not allowed:
-        return False
-    for shape in allowed:
+    if not allowed or not any(shape_to_axes(s).leaf is LeafKind.FACET_PRICE_QUANTITY for s in allowed):
+        return None
+    return "mixed" if (entity_class, param_name) in LADDER_PARAMS else "only"
+
+
+def numeric_type_list(entity_class: str, param_name: str) -> tuple[str, ...]:
+    """The schema type list of the number shapes of a :data:`LADDER_PARAMS` parameter: its registered non-ladder
+    shapes, plus a rank-3 map when it also takes a stochastic-time map (:data:`STOCHASTIC_TIME_PARAMS`).  The
+    schema's own type list cannot tell: a ladder's map ranks (2, 3) are also those of a period + time map and a
+    stochastic-time map."""
+    from flextool.engine.input._param_shapes import (
+        PARAM_ALLOWED_SHAPES,
+        STOCHASTIC_TIME_PARAMS,
+        LeafKind,
+        Shape,
+        shape_rank,
+        shape_to_axes,
+    )
+
+    types: set[str] = set()
+    for shape in PARAM_ALLOWED_SHAPES[(entity_class, param_name)]:
         if shape_to_axes(shape).leaf is LeafKind.FACET_PRICE_QUANTITY:
-            return True
-    return False
+            continue
+        rank = shape_rank(shape)
+        types.add(f"{rank}d_map" if rank else ("str" if shape is Shape.SCALAR_STR else "float"))
+    if (entity_class, param_name) in STOCHASTIC_TIME_PARAMS:
+        types.add("3d_map")
+    return tuple(sorted(types))
+
+
+def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
+    """Whether *value* of a parameter that takes a number or a tier ladder (:data:`LADDER_PARAMS`, the compliance
+    fees) is a ladder: its tier level is named ``tier`` (:func:`is_ladder_path`), as the model reads it.  Such a
+    value goes to the parameter's ladder sheet, any other to the sheets of the number shapes."""
+    from flextool.engine.input._param_shapes import LADDER_PARAMS, is_ladder_path
+    from flextool.engine.input._spinedb_reader import SpineDbReader
+    from spinedb_api import Map
+
+    if (entity_class, param_name) not in LADDER_PARAMS or not isinstance(value, Map):
+        return False
+    return is_ladder_path(tuple(SpineDbReader._index_name_path(value)))
 
 
 def classify_param_types(
@@ -89,19 +118,23 @@ def classify_param_types(
     Returns a set that may contain ``'constant'``, ``'periodic'``,
     ``'timeseries'``, ``'stochastic'``, or ``'ladder'``.
 
-    When the registry tags ``(entity_class, param_name)`` with a
-    ``FACET_PRICE_QUANTITY`` leaf shape, the result becomes ``{'ladder'}``
-    — the param is NOT a generic stochastic / nested-periodic param and
-    must NOT share a sheet with constants.  ``stochastic`` is suppressed
-    even when the type-list contains ``3d_map`` (the depth-3 variant of
-    ``commodity.price_ladder_annual``); the third Map level carries the
-    ``{price, quantity}`` facet, NOT a temporal axis.
+    A parameter that takes only tier ladders (``commodity.price_ladder_*``) gets ``{'ladder'}``: its third map
+    level is the ``{price, quantity}`` facet, not a temporal axis, so it never shares a sheet with constants and
+    never goes to a stochastic sheet.  A parameter that takes a number or a ladder (:data:`LADDER_PARAMS`, the
+    compliance fees) gets the layouts of its number shapes (:func:`numeric_type_list`; ``'timeseries'`` when it
+    takes a time map, so that a blank template has the sheet) and ``'ladder'``; each writer takes only its own kind
+    of value (:func:`is_ladder_value`).
     """
-    # Registry override for facet-leaf params (commodity.price_ladder_*):
-    # route exclusively to the dedicated ``ladder`` layout regardless of
-    # the schema-declared type-list.
-    if _has_facet_leaf_shape(entity_class, param_name):
+    kind = _ladder_kind(entity_class, param_name)
+    if kind == "only":
         return {"ladder"}
+    if kind == "mixed":
+        from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
+
+        layouts = classify_param_types(numeric_type_list(entity_class, param_name)) | {"ladder"}
+        if Shape.MAP_TIME in PARAM_ALLOWED_SHAPES[(entity_class, param_name)]:
+            layouts.add("timeseries")
+        return layouts
 
     if param_type_list is None:
         return {"constant"}
@@ -153,7 +186,7 @@ def _has_time_indexed_values(
 
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():
         if cls == entity_class and pname == param_name and isinstance(value, Map):
-            if _is_time_indexed_map(value):
+            if _is_time_indexed_map(value) and not is_ladder_value(cls, pname, value):
                 return True
     return False
 
@@ -166,13 +199,14 @@ def _has_nested_map_values(
     """Whether any value of this parameter is a Map of Maps (e.g. period → time).
 
     Such values have no place on a constant, periodic or (1-D) timeseries
-    sheet; the multi-index stochastic writer holds them.
+    sheet; the multi-index stochastic writer holds them.  A tier ladder of a parameter that takes a number or a
+    ladder is not one: the ladder sheet holds it.
     """
     from spinedb_api import Map
 
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():
         if cls == entity_class and pname == param_name and isinstance(value, Map):
-            if any(isinstance(v, Map) for v in value.values):
+            if any(isinstance(v, Map) for v in value.values) and not is_ladder_value(cls, pname, value):
                 return True
     return False
 
@@ -607,11 +641,11 @@ def build_sheet_specs(
                 param_name=pname,
             )
             if "ladder" in types:
-                # Facet-leaf params (price_ladder_*) get their own
-                # dedicated sheet per param; never co-occur with
-                # constant/periodic/timeseries/stochastic.
+                # Ladder values get a dedicated sheet per parameter; the number values of a parameter that takes
+                # both (the compliance fees) go to the sheets of the other layouts as well.
                 layout_params["ladder"].append(pname)
-                continue
+                if types == {"ladder"}:
+                    continue
             if "constant" in types:
                 layout_params["constant"].append(pname)
             if "periodic" in types:
@@ -706,14 +740,15 @@ def build_sheet_specs(
             stoch_spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
             specs.append(stoch_spec)
 
-        # Ladder sheets: one per facet-leaf param.  Sheet name is the
-        # DB param name verbatim (e.g. ``price_ladder_cumulative``) — the
-        # ``ladder`` writer renders the price/quantity facet as two real
-        # Excel parameter columns sharing the entity/tier/[period] index
-        # columns.
+        # Ladder sheets: one per parameter that takes tier ladders, named ``<class>_<parameter>`` (e.g.
+        # ``constraint_fee_above``), as several classes have fee parameters of one name; ``rename_sheets`` may
+        # give it a name of its own.  The ``ladder`` writer renders the price / quantity facet as two Excel
+        # parameter columns sharing the entity / [period] / tier index columns and names the parameter in a
+        # ``ladder`` row, so the importer does not depend on the sheet name (cut to 31 characters when longer).
         for ladder_pname in layout_params["ladder"]:
+            ladder_sheet = f"{base_name}_{ladder_pname}"
             ladder_spec = SheetSpec(
-                sheet_name=ladder_pname,
+                sheet_name=rename_sheets.get(ladder_sheet, ladder_sheet),
                 layout="ladder",
                 entity_classes=[cls_name],
                 entity_columns=entity_cols,

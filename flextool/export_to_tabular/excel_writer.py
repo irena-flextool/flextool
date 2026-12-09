@@ -53,7 +53,8 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, numeric_type_list
+from flextool.process_inputs.read_self_describing_excel import LADDER_ROW
 from flextool.units_of_measure import parameter_unit_text
 
 # Index-cell marker written for a zero-length Array/Map parameter value so
@@ -1466,8 +1467,8 @@ def write_stochastic_sheet_v2(
             for alt in db_contents.alternatives:
                 key = (entity_class, entity_byname, pname, alt)
                 value = db_contents.parameter_values.get(key)
-                if value is None or not _is_map(value):
-                    continue
+                if value is None or not _is_map(value) or is_ladder_value(entity_class, pname, value):
+                    continue  # a tier ladder of a fee: on its ladder sheet
                 # Determine nesting depth
                 depth = 1
                 current = value
@@ -1691,20 +1692,23 @@ def write_ladder_sheet_v2(
 ) -> None:
     """Write a ladder-layout sheet for facet-leaf params.
 
-    Layout (e.g. ``price_ladder_cumulative``, depth-2):
-        Row 1: navigate |   |   |   |   | description       | description
-        Row 2:                          | data type: float  | data type: float
-        Row 3: alternative | entity: commodity | index: tier | parameter: price | parameter: quantity
-        Row 4+: base | coal | 1 | 20.0 | 1.0
+    Layout (e.g. ``commodity_price_ladder_cumulative``, depth-2):
+        Row 1: navigate |   |   | description | (description)     | (description)
+        Row 2:                  | data type   | float             | float
+        Row 3:                  | ladder      | price_ladder_cumulative | price_ladder_cumulative
+        Row 4: alternative | entity: commodity | index: tier | parameter | price | quantity
+        Row 5+: base | coal | 1 |  | 20.0 | 1.0
 
-    For ``price_ladder_annual`` with mixed depth-2/depth-3 data, the
-    period column is added when ANY value has the depth-3 shape; depth-2
-    rows simply leave the period cell empty.
+    The ``ladder`` row names the parameter (the importer reads it from there, not from the sheet name).  For
+    ``price_ladder_annual`` with mixed depth-2/depth-3 data, the period column is added when ANY value has the
+    depth-3 shape; depth-2 rows simply leave the period cell empty.  Of a parameter that takes a number or a
+    ladder (the compliance fees) only the ladder values are written here (:func:`is_ladder_value`).
     """
     # Lazy registry import — kept off the hot path.
     from flextool.engine.input._param_shapes import (
-        LeafKind,
+        LADDER_PARAMS,
         PARAM_ALLOWED_SHAPES,
+        LeafKind,
         facet_keys,
         shape_to_axes,
     )
@@ -1756,6 +1760,8 @@ def write_ladder_sheet_v2(
                 val = db_contents.parameter_values.get(key)
                 if val is None or not _is_map(val):
                     continue
+                if (ent_cls, pname) in LADDER_PARAMS and not is_ladder_value(ent_cls, pname, val):
+                    continue  # a number shape of a fee: on the class's own sheets
                 # Detect depth by inspecting nesting.  Outer Map levels
                 # exclude the final facet level: depth 1 == tier only,
                 # depth 2 == period + tier.
@@ -1822,6 +1828,10 @@ def write_ladder_sheet_v2(
     desc = _get_param_description(pname, spec.entity_classes, db_contents)
     ws.cell(row=1, column=1, value="navigate")
     def_row = _write_metadata_rows(ws, def_col, [(desc, "float", None) for _facet in facet_columns])
+    ws.cell(row=def_row, column=def_col, value=LADDER_ROW)
+    for i in range(len(facet_columns)):
+        ws.cell(row=def_row, column=def_col + 1 + i, value=pname)
+    def_row += 1
     data_start_row = def_row + 1
 
     # ── Definition row ─────────────────────────────────────────────
@@ -2186,6 +2196,7 @@ def _get_param_data_type(
     overrides = _data_type_overrides.get(layout, {})
     if param_name in overrides:
         return overrides[param_name]
+    from flextool.engine.input._param_shapes import LADDER_PARAMS
 
     for entity_class in entity_classes:
         for pdef in db_contents.parameter_definitions.get(entity_class, []):
@@ -2193,7 +2204,9 @@ def _get_param_data_type(
                 type_list = pdef.get("parameter_type_list")
                 if not type_list:
                     return "float"
-                types = set(type_list)
+                # A number-or-ladder parameter: its ladders are on the ladder sheet, the others hold numbers
+                types = set(numeric_type_list(entity_class, param_name)
+                            if (entity_class, param_name) in LADDER_PARAMS else type_list)
 
                 # Pure array parameters hold names (solves, periods): one name per cell.  Workbooks from
                 # FlexTool 4.7.0 and earlier say "boolean (array)"; the reader takes both.
@@ -3364,7 +3377,7 @@ def write_timeseries_sheet_v2(
                     key = (entity_class, entity_byname, pname, alt)
                     value = db_contents.parameter_values.get(key)
                     if value is not None and _is_map(value):
-                        if not _is_time_indexed_map(value):
+                        if not _is_time_indexed_map(value) or is_ladder_value(entity_class, pname, value):
                             continue
                         columns.append(
                             (entity_class, entity_byname, pname, alt, value)
