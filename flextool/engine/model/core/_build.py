@@ -53,6 +53,7 @@ from flextool.engine.model.core._storage_state import (
     _eq_storage_within_solve_path_end,
 )
 from flextool.engine.model.core._profiles import _eq_profiles
+from flextool.engine.model.core._storage_windows import _eq_storage_balance_window
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._objective import (
     _obj_balance_slack,
@@ -158,6 +159,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_storage_roll_end,
         _eq_storage_end_match,
         _eq_storage_reference_value,
+        _eq_storage_balance_window,
         _eq_profiles,
         _profile_fees.add_constraints,
         # ── core objective terms ──

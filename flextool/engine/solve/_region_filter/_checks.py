@@ -216,6 +216,17 @@ def _validate_feature_groups_in_one_region(
             regions = sorted({region_of[n] for n in members.get(g, ()) if n in region_of})
             if len(regions) > 1:
                 errors.append(f"{what} group {g!r} has nodes in regions {', '.join(regions)}")
+    # A storage_balance_window group sums the states of its storages: split between regions, each region would
+    # return its own part of the sum.
+    window_members = getattr(data, "group_storage_member", None)
+    if getattr(data, "pg_storage_balance_window", None) is not None and window_members is not None:
+        stores: dict[str, set[str]] = {}
+        for g, n in window_members.select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)).iter_rows():
+            stores.setdefault(g, set()).add(n)
+        for g in sorted(stores):
+            regions = sorted({region_of[n] for n in stores[g] if n in region_of})
+            if len(regions) > 1:
+                errors.append(f"storage balance window group {g!r} has storages in regions {', '.join(regions)}")
     limit_groups = _limit_groups(data)
     max_errors: list[str] = []
     ge = data.group_entity

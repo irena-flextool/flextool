@@ -420,6 +420,7 @@ period_only_params:
     - net_salvage_value
     - life_extension_cost
     - life_extension_years
+    - storage_balance_window
     - storage_state_reference_price
     - storage_state_reference_value
   unit:
@@ -477,6 +478,7 @@ period_only_params:
     - penalty_non_synchronous
     - retire_max_period
     - retire_min_period
+    - storage_balance_window
   flowGroup:
     - max_cumulative_flow
     - min_cumulative_flow

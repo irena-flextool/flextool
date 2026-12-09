@@ -119,7 +119,8 @@ class CarryRouter:
         if state is not None and state.height == 0:
             state = None
         end_step = _end_step(handoff)
-        if state is None and end_step is None:
+        windows = getattr(handoff, "window_start_state", None)
+        if state is None and end_step is None and (windows is None or windows.height == 0):
             return
         end = self._position(*end_step) if end_step is not None else None
         self._entries.append(RealisedEntry(len(self._entries), solve, self.nesting_level(solve), end_step, end,
@@ -174,6 +175,23 @@ class CarryRouter:
         nodes = sorted(latest)
         return pl.DataFrame({"node": nodes, "value": [latest[n] for n in nodes]},
                             schema={"node": pl.Utf8, "value": pl.Float64})
+
+    def window_start_state(self, solve: str, first_step: "tuple[str, str] | None",
+                           quiet: "set | frozenset" = frozenset()) -> "pl.DataFrame | None":
+        """``SolveHandoff.window_start_state`` rows, per (kind, entity) the row of the latest entry holding one (the
+        rule of :meth:`roll_end_state`); None when no entry holds one."""
+        latest: dict[tuple[str, str], tuple] = {}
+        for entry in self.sources(solve, first_step, quiet):
+            frame = getattr(entry.handoff, "window_start_state", None)
+            if frame is None or frame.height == 0:
+                continue
+            for row in frame.select("kind", "entity", "period", "start", "value").iter_rows():
+                latest[(str(row[0]), str(row[1]))] = row
+        if not latest:
+            return None
+        rows = [latest[k] for k in sorted(latest)]
+        return pl.DataFrame(rows, schema={"kind": pl.Utf8, "entity": pl.Utf8, "period": pl.Utf8,
+                                          "start": pl.Float64, "value": pl.Float64}, orient="row")
 
     def step_carriers(self, solve: str, first_step: "tuple[str, str] | None") -> dict:
         """``{field: frame | None}`` of :data:`STEP_FIELDS` from the latest entry with a realised end step (all None
@@ -268,6 +286,7 @@ class _TimeIndex:
         # (two solves putting the same period on different base timelines) has no end position (end_of).
         self._placed: dict[tuple[str, str], "tuple[str, int] | None"] = {}
         self._hours: dict[str, list[float]] = {}
+        self._cumulative: dict[str, list[float]] = {}   # base timeline → hours from its start to each index
         # base period → its base timeline; base timeline → {step name: index}.
         self._root_of: dict[str, str] = {}
         self._names: dict[str, dict[str, int]] = {}
@@ -374,6 +393,30 @@ class _TimeIndex:
         if end is None or pos is None:
             return None
         return end[0], end[1], pos[1], end[2]
+
+    def base_of(self, period: str) -> str:
+        """The period a stochastic branch period branches from; the period itself otherwise."""
+        return self._anchor.get(str(period), str(period))
+
+    def start_hours(self, period: str, step: str) -> "tuple[str, float] | None":
+        """``(base timeline, hours from the timeline's start to the start of the step)``; None when the step cannot be
+        placed (:meth:`end_of`)."""
+        placed = self._placed.get((self.base_of(period), str(step)))
+        if placed is None:
+            return None
+        root, pos = placed
+        cum = self._cumulative.get(root)
+        if cum is None:
+            cum = [0.0]
+            for h in self._hours.get(root) or []:
+                cum.append(cum[-1] + h)
+            self._cumulative[root] = cum
+        return root, cum[pos]
+
+    def step_names(self, root: str) -> list[str]:
+        """The step names of the base timeline ``root``, in timeline order."""
+        names = self._names.get(root) or {}
+        return sorted(names, key=names.__getitem__)
 
     def hours(self, root: str, start: int, stop: int) -> float:
         """The hours of the base timeline ``root`` from base index ``start`` up to (not including) ``stop``."""

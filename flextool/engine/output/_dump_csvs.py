@@ -258,6 +258,12 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                           {"d": "period", "value": "value"}),
     "period_in_use_set": ("solve_data", "period_in_use_set.csv",
                            {"d": "period"}),
+    # The storage_balance_window lengths [h] (params/_windows.py) and the storages of the windowed groups.
+    "p_storage_balance_window": ("solve_data", "storage_balance_window.csv",
+                                 {"n": "node", "d": "period", "value": "value"}),
+    "pg_storage_balance_window": ("solve_data", "group_storage_balance_window.csv",
+                                  {"g": "group", "d": "period", "value": "value"}),
+    "group_storage_member": ("solve_data", "group_storage_member.csv", {"g": "group", "n": "node"}),
     # Written even when empty (header only): empty = the solve has no investment periods, absent = not loaded.
     "period_invest": ("solve_data", "invest_periods_of_current_solve.csv",
                       {"d": "period"}),

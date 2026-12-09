@@ -569,3 +569,48 @@ There are three methods associated with storage start and end values: `storage_b
   From a solve with representative periods, *fix_quantity* uses the solve's level plan instead of its states, which are relative to each representative period: for a storage with a `*_blended_weights` `storage_binding_method`, the level its chain of base periods starts each period of `plans_to_lower_solve_periods` from, and the rebuilt level at every timeline step of the base periods (the base period's chain level `v_state_inter` plus the weighted deviation of its representative periods from their own ends, as in `storage_state_rp__dt`). The lower solve's horizon end is fixed at the plan's level of that moment, found by position on the timeline (a step that no representative period covers lies on the line between the known levels around it), clipped to the storage capacity of the lower solve in that period (warning W-0645); a roll that begins a period of a *bind_within_period* storage (also the *_blended_weights* form) starts from the plan's start of the period. A stochastic upper solve hands the plan of its `realized: yes` branch; without one, a configuration error. Before the solve on representative periods runs, the hand-off stops with a configuration error for a storage the plan cannot carry: *fix_usage* or *fix_price* (put a full-year storage solve with `new_stepduration` and `plans_to_lower_solve_periods` between the solves for these), *fix_quantity* or *follow_quantity* without a `*_blended_weights` `storage_binding_method`; and for a contained solve on another timeline in a handed period.
   The upper solve holds its flows constant within each of its steps, so its level changes linearly within a step: a lower horizon that ends inside an upper step is fixed (*fix_quantity*) at the upper level interpolated at that moment, and *fix_price* uses the price of the upper step that contains it.
   A lower solve whose end is fixed this way and that has no storage state realised before it starts from the level the upper solve planned for its first step (interpolated when it starts inside an upper step) (a forward chain, or *bind_within_solve* — and *bind_within_period* / *bind_within_timeblock* whose first period or timeblock the first roll cuts — in a rolling solve under *fix_quantity* / *fix_usage*), unless `fix_start` applies at the start of the model: the start then comes from the same `storage_state_start` as the upper solve's, and a warning names a storage whose two starts differ (for example a different capacity).
+
+## Windows
+
+A *window* is a span of hours inside a period. `storage_balance_window` [hours] makes the storage's state at the end
+of each window equal its state at the start of the window: one cycle per window, for a heat store or a
+demand-response storage that must return every day, or a storage that returns to its level every week. It comes on
+top of `storage_binding_method`, which keeps closing the timeblock, period or solve. Constant or period; not set: no
+window. A `group` with `storage_balance_window` does the same for the summed state of its storages
+(`group__storage`), see [Groups](groups.md#storage-balance-window-of-a-group).
+
+How the windows are placed (the same rules hold for every window parameter):
+
+- Windows of W hours run from the first time step of the timeline, every W hours (hours counted with the
+  `timestep_duration` of the timeline), so every solve and every roll places them at the same hours. When every
+  step of the timeline is a date-time (for example `2030-01-01T06:00:00` or `2030-01-01 06:00`), a W that is a
+  multiple of 168 runs from Monday 00:00 and another multiple of 24 from midnight; the part before the first such
+  start is a shorter first window (a timeline that starts at 06:00 with W 24: the first window is 06:00-24:00, 18
+  hours). Any other W on a date-time timeline runs from the timeline's first step. A period's first window starts at
+  its first time step and its last window ends at its end, so they may be shorter than W. A window of one time step
+  keeps the state of that step equal to the state before it.
+- A window boundary must fall on a time-step boundary, also with the solve's `new_stepduration` and with the
+  `new_stepduration` of a group of the storage's node. Otherwise the run stops with an error that names the
+  storage, the window and the time step.
+- A gap in the timeline (between timeblocks) ends a window. With representative periods each representative block
+  holds its own windows; a window longer than a block is the block.
+- In a stochastic solve each forecast has its own windows along its path; a window that starts before the forecasts
+  branch holds the steps before the branching and the forecast's steps after it.
+- A rolling solve ends each window in the rolls whose horizon reaches its end, and a roll that starts inside a
+  window ends it at the state the earlier rolls realised at the window's start. A `rolling_solve_horizon` shorter
+  than the window is an error: every roll must see a whole window. A solve of a chain that starts inside a window
+  continues it in the same way, from the state that the solve realised before it (at its nesting level or below)
+  handed over. Without such a state (a solve that continues a solve with another window length, or the first solve
+  of a nested level) the window is ended at the state the solve starts from (warning W-0660).
+
+What the storage balance window compares:
+
+- The state at the end of the window and the state before its first step, as the storage balance sees it: the
+  start state with `fix_start`, the state an earlier roll or solve handed over, and for a cyclic
+  `storage_binding_method` the state the cycle wraps to (the first window of a *bind_within_period* period starts
+  from the state at the end of the period).
+- The state as it is: `self_discharge_loss` within a window is made up within the window.
+- *bind_intraperiod_blocks* (the state is constant within a block) with a window is an error. With a
+  `*_blended_weights` method the windows lie inside the representative blocks, and the first window of a block
+  starts from the block's start level.
+
