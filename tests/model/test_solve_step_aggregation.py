@@ -84,7 +84,9 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
 
 # Vehicle A: coal_wind_inertia (west, coal_plant from coal_market, wind_plant, group electricity, flowGroup
 # to_west_node, and the user constraint coal_plant_floor: coal_plant's output >= 150, which FLAGS_A switches on so
-# that it carries the compliance fees).  (class, entity, parameter, map, the equivalent constant)
+# that it carries the compliance fees).  FLAGS_A also gives to_west_node 2-h windows (flow_window: one solve step)
+# for its window flow limits, and adds the window_total constraint coal_window (ENTITIES_A: coal_plant's output over
+# each 2-h window >= its constant).  (class, entity, parameter, map, the equivalent constant)
 CHAIN_A = _chain(TESTS_JSON, "coal_wind_inertia")
 SERIES_A = [
     ("group", "electricity", "inertia_limit", tm(100.0, 300.0), 200.0),
@@ -104,8 +106,12 @@ SERIES_A = [
     ("constraint", "coal_plant_floor", "fee_below", tm(40.0, 60.0), 50.0),
     ("unit__node__profile", ["wind_plant", "west", "wind_profile"], "fee_above", tm(10.0, 30.0), 20.0),
     ("unit__node__profile", ["wind_plant", "west", "wind_profile"], "fee_below", tm(40.0, 60.0), 50.0),
+    ("flowGroup", "to_west_node", "max_window_flow", tm(5000.0, 7000.0), 6000.0),
+    ("flowGroup", "to_west_node", "min_window_flow", tm(10.0, 30.0), 20.0),
+    ("constraint", "coal_window", "constant", tm(100.0, 200.0), 150.0),
     ("profile", "wind_profile", "profile", ptm("p2020", 0.2, 0.4), 0.3),
 ]
+ENTITIES_A = [["constraint", "coal_window", None]]
 FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
            ["group", "electricity", "penalty_non_synchronous", S(4000.0)],
            ["group", "electricity", "co2_method", b64("price", "str")],
@@ -113,7 +119,12 @@ FLAGS_A = [["group", "electricity", "has_non_synchronous", b64("yes", "str")],
            ["constraint", "coal_plant_floor", "sense", b64("greater_than", "str")],
            ["constraint", "coal_plant_floor", "constant", S(150.0)],
            ["unit__outputNode", ["coal_plant", "west"], "constraint_flow_coeff",
-            b64({"index_type": "str", "index_name": "constraint", "data": [["coal_plant_floor", 1.0]]}, "map")]]
+            b64({"index_type": "str", "index_name": "constraint",
+                 "data": [["coal_plant_floor", 1.0], ["coal_window", 1.0]]}, "map")],
+           ["flowGroup", "to_west_node", "flow_window", S(2.0)],
+           ["constraint", "coal_window", "sense", b64("greater_than", "str")],
+           ["constraint", "coal_window", "constraint_period_method", b64("window_total", "str")],
+           ["constraint", "coal_window", "constraint_window", S(2.0)]]
 
 # Vehicle B: init / west / coal / wind / network / coal_min_load / reserve / battery.  coal_plant has
 # min_load_efficiency with efficiency 0.4 and (here) a constant min_load 0.3; the connection west_east and the storage
@@ -155,7 +166,7 @@ def _vehicle(tmp_path_factory, which: str, *, constant: bool = False, extra: lis
     series, flags, chain = (SERIES_A, FLAGS_A, CHAIN_A) if which == "A" else (SERIES_B, FLAGS_B, CHAIN_B)
     tag = f"c13_{which}_{'const' if constant else 'map'}_{len(extra)}"
     return _run(tmp_path_factory, tag, STEP2 + list(extra) + flags + _values(series, constant=constant), chain,
-                entities=ENTITIES_B if which == "B" else None)
+                entities=ENTITIES_B if which == "B" else ENTITIES_A)
 
 
 def _cells(fd, field: str, keys: dict[str, str]) -> dict[str, float]:
@@ -205,6 +216,11 @@ FIELDS: dict[tuple[str, str], tuple[str, str, dict, float]] = {
                                            {"p": "wind_plant", "f": "wind_profile", "tier": "1"}, 20.0),
     ("unit__node__profile", "fee_below"): ("A", "p_process_profile_fee_below",
                                            {"p": "wind_plant", "f": "wind_profile", "tier": "1"}, 50.0),
+    # (5000 + 7000)/2, (10 + 30)/2: the window limits of to_west_node
+    ("flowGroup", "max_window_flow"): ("A", "pdt_max_window_flow", {"g": "to_west_node"}, 6000.0),
+    ("flowGroup", "min_window_flow"): ("A", "pdt_min_window_flow", {"g": "to_west_node"}, 20.0),
+    # (100 + 200)/2: the window_total constant of coal_window
+    ("constraint", "constant"): ("A", "pdt_constraint_window_constant", {"cn": "coal_window"}, 150.0),
     # period + time profile (0.2 + 0.4)/2
     ("profile", "profile"): ("A", "p_profile_value", {"f": "wind_profile"}, 0.3),
     # (0.9 + 0.7)/2
