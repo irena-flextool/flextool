@@ -149,8 +149,8 @@ class TestBuildSheetSpecs:
         # storage's charge_efficiency and discharge_efficiency take stochastic maps as the unit efficiency does:
         # storage_s_charge_efficiency and storage_s_discharge_efficiency (79).  Database version 87: commodity.price
         # takes a stochastic-time map (float, 1d_map, 3d_map), so the commodity also gets commodity_t and commodity_s
-        # (81); constraint.fee_above / fee_below (float, 1d_map, 2d_map, 3d_map) add the sheets fee_above and
-        # fee_below (83).
+        # (81); constraint.fee_above / fee_below add their ladder sheets constraint_fee_above and
+        # constraint_fee_below (83); their constants and period maps go to constraint_sense_c / constraint_sense_p.
         assert 55 <= count <= 83, f"Expected 55-83 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
@@ -729,17 +729,21 @@ class TestLadderRouting:
         self, exported_workbook: openpyxl.Workbook,
     ) -> None:
         """Depth-2 sheet: alternative | entity: commodity | index: tier
-        | parameter | price | quantity."""
+        | parameter | price | quantity, under a ``ladder`` row that names the parameter."""
         ws = exported_workbook["price_ladder_cumulative"]
-        assert ws.cell(row=3, column=1).value == "alternative"
-        assert ws.cell(row=3, column=2).value == "entity: commodity"
-        assert ws.cell(row=3, column=3).value == "index: tier"
-        assert ws.cell(row=3, column=4).value == "parameter"
-        assert ws.cell(row=3, column=5).value == "price"
-        assert ws.cell(row=3, column=6).value == "quantity"
+        assert ws.cell(row=4, column=1).value == "alternative"
+        assert ws.cell(row=4, column=2).value == "entity: commodity"
+        assert ws.cell(row=4, column=3).value == "index: tier"
+        assert ws.cell(row=4, column=4).value == "parameter"
+        assert ws.cell(row=4, column=5).value == "price"
+        assert ws.cell(row=4, column=6).value == "quantity"
         # Data type row sets per-facet types.
         assert ws.cell(row=2, column=5).value == "float"
         assert ws.cell(row=2, column=6).value == "float"
+        # The ladder row names the parameter of both facet columns.
+        assert ws.cell(row=3, column=4).value == "ladder"
+        assert ws.cell(row=3, column=5).value == "price_ladder_cumulative"
+        assert ws.cell(row=3, column=6).value == "price_ladder_cumulative"
 
     def test_price_ladder_annual_sheet_has_period_col(
         self, exported_workbook: openpyxl.Workbook,
@@ -747,11 +751,12 @@ class TestLadderRouting:
         """Depth-3 sheet adds an ``index: period`` column between entity
         and tier."""
         ws = exported_workbook["price_ladder_annual"]
-        assert ws.cell(row=3, column=3).value == "index: period"
-        assert ws.cell(row=3, column=4).value == "index: tier"
-        assert ws.cell(row=3, column=5).value == "parameter"
-        assert ws.cell(row=3, column=6).value == "price"
-        assert ws.cell(row=3, column=7).value == "quantity"
+        assert ws.cell(row=4, column=3).value == "index: period"
+        assert ws.cell(row=4, column=4).value == "index: tier"
+        assert ws.cell(row=4, column=5).value == "parameter"
+        assert ws.cell(row=4, column=6).value == "price"
+        assert ws.cell(row=4, column=7).value == "quantity"
+        assert ws.cell(row=3, column=6).value == "price_ladder_annual"
 
     def test_price_ladder_inf_is_string_sentinel(
         self, exported_workbook: openpyxl.Workbook,

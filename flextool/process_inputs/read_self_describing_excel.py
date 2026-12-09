@@ -26,10 +26,17 @@ logger = logging.getLogger(__name__)
 # Keywords recognised in the definition column (row labels)
 # ---------------------------------------------------------------------------
 
+# The row of a ladder sheet (price / quantity columns) that names the parameter the ladder belongs to, e.g.
+# ``fee_above``: the sheet name is not used for it, as several classes have fee parameters of one name and a long
+# sheet name is cut to Excel's 31 characters.  A workbook from FlexTool 4.8 or earlier has no such row: its ladder
+# sheet is named after the parameter.
+LADDER_ROW = "ladder"
+
 ROW_KEYWORDS = frozenset({
     "description",
     "unit",  # the units row of an export with --units-row (content ignored, like the description)
     "index name",  # per-column index names on a sheet whose parameters' indexes differ
+    LADDER_ROW,
     "data type",
     "parameter",
     "alternative",
@@ -110,6 +117,9 @@ class SheetMetadata:
 
     # Index names per data column (an ``index name`` row); a column without one uses ``index_name``
     index_names: dict[int, str] = field(default_factory=dict)
+
+    # The parameter a ladder sheet's price / quantity columns belong to (its ``ladder`` row), or None
+    ladder_parameter: str | None = None
 
     # Parsed entity class definitions
     entity_classes: list[EntityClassDef] = field(default_factory=list)
@@ -508,6 +518,13 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
                 name = _cell_value(ws, r, c)
                 if name:
                     meta.index_names[c] = name
+
+        elif kw_lower == LADDER_ROW:
+            names = {_cell_value(ws, r, c) for c in meta.param_cols} - {""}
+            if len(names) > 1:
+                raise ValueError(f"Sheet '{ws.title}': the {LADDER_ROW} row names more than one parameter: "
+                                 f"{', '.join(sorted(names))}.")
+            meta.ladder_parameter = names.pop() if names else None
 
         elif kw_lower == "data type":
             if default_val:

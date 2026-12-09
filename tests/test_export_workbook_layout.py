@@ -77,10 +77,12 @@ def _cf_colours(ws, row: int, col: int) -> set[str]:
 
 
 # Header rows and key columns stay visible.  Standard sheets: rows 1..definition row and the columns left of the
-# definition column (unit_c: description, data type, default rows + definition row 4; alternative, unit -> C5).
+# definition column (unit_c: description, data type, default rows + definition row 4; alternative, unit -> C5;
+# price_ladder_annual: description, data type, ladder rows + definition row 4; alternative, commodity, period, tier
+# -> E5).
 # Transposed and stochastic sheets also keep the label column frozen (node_t: 5 header rows, A index, B labels).
 @pytest.mark.parametrize(("sheet", "freeze"), [
-    ("unit_c", "C5"), ("unit_node_c", "F5"), ("node_p", "D5"), ("price_ladder_annual", "E4"),
+    ("unit_c", "C5"), ("unit_node_c", "F5"), ("node_p", "D5"), ("price_ladder_annual", "E5"),
     ("node_t", "C6"), ("model_solve_sequence", "C5"), ("unit_s_availability", "E4"),
     ("connection_node", "A3"), ("scenario", "B3"), ("navigate", None),
 ])

@@ -140,9 +140,13 @@ split_params:
 # Dimensions to drop from generated sheet names (always-present relationship dims).
 drop_dimensions: ["upDown"]
 
-# Rename generated base sheet names to match template conventions.
+# Rename generated base sheet names to match template conventions.  A ladder sheet's generated name is
+# <class>_<parameter>; the commodity price ladders keep the names of their own parameters (the
+# <class>_<parameter> name of price_ladder_cumulative is longer than Excel's 31 characters).
 rename_sheets:
   constraint: "constraint_sense"
+  commodity_price_ladder_annual: "price_ladder_annual"
+  commodity_price_ladder_cumulative: "price_ladder_cumulative"
 
 # Sheet ordering
 sheet_order:
@@ -174,6 +178,8 @@ sheet_order:
   - commodity_p
   - commodity_t
   - commodity_s
+  - price_ladder_annual
+  - price_ladder_cumulative
   - commodity_node
   - connection_c
   - connection_p
@@ -213,6 +219,11 @@ sheet_order:
   - solve_s_stochastic_branches
   - constraint_sense_c
   - constraint_sense_p
+  - constraint_sense_t
+  - constraint_sense_s_fee_above
+  - constraint_sense_s_fee_below
+  - constraint_fee_above
+  - constraint_fee_below
   - unit_node_constraint_c
   - connection_node_constraint_c
   - storage_constraint_c
@@ -246,6 +257,8 @@ navigate_groups:
       - ["", "", "", storage_s_inflow]
       - [storage_node]
       - [commodity_c, commodity_p, commodity_t, commodity_s]
+      - [price_ladder_annual]
+      - [price_ladder_cumulative]
       - [commodity_node]
       - [connection_c, connection_p, connection_t]
       - [connection_node]
@@ -280,7 +293,10 @@ navigate_groups:
   - name: "Constraints"
     color: "FFE699"
     rows:
-      - [constraint_sense_c, constraint_sense_p]
+      - [constraint_sense_c, constraint_sense_p, constraint_sense_t, constraint_sense_s_fee_above]
+      - ["", "", "", constraint_sense_s_fee_below]
+      - [constraint_fee_above]
+      - [constraint_fee_below]
       - [unit_node_constraint_c]
       - [connection_node_constraint_c]
       - [storage_constraint_c]

@@ -123,6 +123,14 @@ A few practical notes:
 - The `index:` column holds the index of the sheet's maps (period, time step, solver argument, ...). When the
   parameters of one sheet have different index names, an `index name` row under the data types gives each
   column's own.
+- A parameter that takes a ladder of tiers, each with a `price` and a `quantity` (the commodity price ladders, the
+  compliance fees `fee_above` / `fee_below` of a user constraint), has a ladder sheet of its own: an `index: tier`
+  column (with an `index: period` column before it when the ladder changes by period), the columns `price` and
+  `quantity`, and a `ladder` row above the column names that names the parameter. The sheet is named
+  `<class>_<parameter>` (`constraint_fee_above`), the commodity ladders after their parameter
+  (`price_ladder_annual`). The import reads the parameter from the `ladder` row, so the sheet name may change. A fee
+  given as a number, a period map or a time series is on the class's own sheets (`constraint_sense_c`, `_p`, `_t`),
+  a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`).
 - The description row shows the first four lines of each parameter's description. The full text is in the note
   (comment) on the parameter name: hover over the name to read it.
 
