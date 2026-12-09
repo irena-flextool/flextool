@@ -73,25 +73,55 @@ FG_CASES: list[tuple[str, str, object]] = [
       for i, param in enumerate(_FG_INSTANT)),
     *((f"fg_period_time_{i}", param, _period_time(31.0 + i)) for i, param in enumerate(_FG_INSTANT)),
 ]
-# (class, entity byname, parameter, value): the profile fees, the constant, period and ladder shapes on
-# unit__node__profile, a number and a ladder on the other two classes.
+# (class, entity byname, parameter, value): the profile fees, every shape on each of the three (multi-dimensional)
+# classes: the time and period + time values are on the transposed _t and multi-index _s sheets, whose entity rows
+# carry one cell per dimension.
 _PROFILE_SHAPES: list[tuple[str, object]] = [
     ("const", 9.0),
     ("period", Map(["p2030", "p2040"], [3.0, 4.0], index_name="period")),
+    ("time", Map(["t01", "t02"], [5.0, 6.0], index_name="time")),
+    ("period_time", _period_time(7.0)),
     ("ladder", _ladder(16.0)),
     ("period_ladder", Map(["p2030", "p2040"], [_ladder(17.0), _ladder(47.0)], index_name="period")),
 ]
+_PROFILE_BYNAME = {
+    "unit__node__profile": lambda shape: (f"u_{shape}", f"n_{shape}", f"f_{shape}"),
+    "connection__profile": lambda shape: (f"conn_{shape}", f"fc_{shape}"),
+    "storage__profile": lambda shape: (f"st_{shape}", f"fs_{shape}"),
+}
 PROFILE_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
-    *(("unit__node__profile", (f"u_{shape}", f"n_{shape}", f"f_{shape}"), f"fee_{side}", value)
-      for shape, value in _PROFILE_SHAPES for side in ("above", "below")),
-    ("connection__profile", ("conn_a", "f_conn"), "fee_above", 12.0),
-    ("connection__profile", ("conn_a", "f_conn"), "fee_below", _ladder(18.0)),
-    ("storage__profile", ("st_a", "f_st"), "fee_above", _ladder(19.0)),
-    ("storage__profile", ("st_a", "f_st"), "fee_below", 13.0),
+    (cls, byname(shape), f"fee_{side}", value)
+    for cls, byname in _PROFILE_BYNAME.items() for shape, value in _PROFILE_SHAPES for side in ("above", "below")
+]
+# Not fees, the same transposed-sheet paths: a reservation time series of reserve__upDown__group (three
+# dimensions) and other_operational_cost of the merged unit__inputNode / unit__outputNode sheets (two dimensions and
+# a filter row telling the class): a time series on unit_node_t and a stochastic-time map on unit_node_s.
+RESERVATION_BYNAME = ("primary", "up", "grid")
+RESERVATION = Map(["t01", "t02"], [40.0, 45.0], index_name="time")
+_STOCHASTIC_COST = Map(["fc1", "real"], [
+    Map(["t01"], [Map(["t01", "t02"], [v, v + 1.0], index_name="time")], index_name="analysis_time")
+    for v in (2.0, 4.0)], index_name="branch")
+# A parameter that takes both a stochastic map (3 levels, the _s sheet) and a period + time map (2 levels, the _pt
+# sheet), both kinds on one class: unit.efficiency (one dimension), reserve__upDown__group.reservation (three) and
+# the merged unit__inputNode other_operational_cost (two, and the filter row).
+MULTIDIM_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
+    ("reserve__upDown__group", RESERVATION_BYNAME, "reservation", RESERVATION),
+    ("reserve__upDown__group", ("primary", "down", "grid"), "reservation", Map(["fc1", "real"], [
+        Map(["t01"], [Map(["t01", "t02"], [v, v + 5.0], index_name="time")], index_name="analysis_time")
+        for v in (30.0, 35.0)], index_name="branch")),
+    ("reserve__upDown__group", ("secondary", "up", "grid"), "reservation", _period_time(50.0)),
+    ("unit__outputNode", ("u_out", "n_out"), "other_operational_cost",
+     Map(["t01", "t02"], [1.5, 2.5], index_name="time")),
+    ("unit__inputNode", ("u_in", "n_in"), "other_operational_cost", _STOCHASTIC_COST),
+    ("unit__inputNode", ("u_in2", "n_in2"), "other_operational_cost", _period_time(60.0)),
+    ("unit", ("u_eff_s",), "efficiency", Map(["fc1", "real"], [
+        Map(["t01"], [Map(["t01", "t02"], [v, v + 0.05], index_name="time")], index_name="analysis_time")
+        for v in (0.4, 0.5)], index_name="branch")),
+    ("unit", ("u_eff_pt",), "efficiency", _period_time(0.3)),
 ]
 _FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL),
                *((cls, f"fee_{side}") for cls in ("unit__node__profile", "connection__profile", "storage__profile")
-                 for side in ("above", "below"))}
+                 for side in ("above", "below")), *((cls, param) for cls, _b, param, _v in MULTIDIM_CASES)}
 
 
 def _flatten(value: object) -> object:
@@ -120,9 +150,11 @@ def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
             v, t = to_database(value)
             db.add_parameter_value(entity_class_name="flowGroup", entity_byname=(name,),
                                    parameter_definition_name=param, alternative_name="base", value=v, type=t)
-        for cls, byname, param, value in PROFILE_CASES:
+        for cls, byname, param, value in [*PROFILE_CASES, *MULTIDIM_CASES]:
             dims = {"unit__node__profile": ("unit", "node", "profile"),
-                    "connection__profile": ("connection", "profile"), "storage__profile": ("storage", "profile")}[cls]
+                    "connection__profile": ("connection", "profile"), "storage__profile": ("storage", "profile"),
+                    "reserve__upDown__group": ("reserve", "upDown", "group"),
+                    "unit__inputNode": ("unit", "node"), "unit__outputNode": ("unit", "node"), "unit": ("unit",)}[cls]
             for dim, name in zip(dims, byname):
                 if not db.get_item("entity", entity_class_name=dim, name=name):
                     db.add_entity(entity_class_name=dim, entity_byname=(name,))
@@ -178,9 +210,56 @@ def test_profile_fee_survives_workbook_round_trip(round_tripped, cls, byname, pa
     assert _flatten(round_tripped[(byname, param)]) == _flatten(value)
 
 
+def test_reservation_time_series_survives_workbook_round_trip(round_tripped) -> None:
+    """primary / up / grid: t01 40, t02 45 (a 1-level time map on the reserve__upDown__group _t sheet)."""
+    assert _flatten(round_tripped[(RESERVATION_BYNAME, "reservation")]) == ("time", (("t01", 40.0), ("t02", 45.0)))
+
+
+@pytest.mark.parametrize("cls,byname,param,value", MULTIDIM_CASES,
+                         ids=[f"{c[0]}-{'_'.join(c[1])}-{c[2]}" for c in MULTIDIM_CASES])
+def test_multi_index_value_survives_workbook_round_trip(round_tripped, cls, byname, param, value) -> None:
+    """Every stochastic and period + time value, also when one class (and parameter) holds both kinds."""
+    assert _flatten(round_tripped[(_name(byname), param)]) == _flatten(value)
+
+
+def test_period_time_and_stochastic_maps_have_sheets_of_their_own(exported) -> None:
+    """unit: efficiency is one of several stochastic parameters (unit_s_efficiency) and the only one with a period +
+    time value (unit_pt); reserve__upDown__group and the merged unit__inputNode / unit__outputNode get _s and _pt."""
+    _out, xlsx = exported
+    wb = openpyxl.load_workbook(str(xlsx), read_only=True)
+    try:
+        order = list(wb.sheetnames)
+    finally:
+        wb.close()
+    assert {"unit_s_efficiency", "unit_pt", "reserve_group_s", "reserve_group_pt", "unit_node_s",
+            "unit_node_pt"} <= set(order)
+    # A class's sheets stay together: ..._t, its _s sheets, then the unlisted _pt sheet.
+    for base, s_sheet in (("unit", "unit_s_min_load"), ("reserve_group", "reserve_group_s"),
+                          ("unit_node", "unit_node_s")):
+        assert order.index(f"{base}_t") < order.index(s_sheet) < order.index(f"{base}_pt") == \
+            order.index(s_sheet) + 1, (base, order)
+
+
+def test_merged_class_values_survive_workbook_round_trip(exported, round_tripped) -> None:
+    """u_out / n_out (unit__outputNode): t01 1.5, t02 2.5 on unit_node_t; u_in / n_in (unit__inputNode): branch fc1
+    2, 3 and real 4, 5 over t01, t02 (analysis time t01) on unit_node_s; each under its own class."""
+    assert _flatten(round_tripped[(("u_out", "n_out"), "other_operational_cost")]) == (
+        "time", (("t01", 1.5), ("t02", 2.5)))
+    assert _flatten(round_tripped[(("u_in", "n_in"), "other_operational_cost")]) == ("branch", tuple(
+        (b, ("analysis_time", (("t01", ("time", (("t01", v), ("t02", v + 1.0)))),))) for b, v in (("fc1", 2.0),
+                                                                                                    ("real", 4.0))))
+    out, xlsx = exported
+    with open_database_mapping(f"sqlite:///{out / f'rt_{xlsx.stem}.sqlite'}") as db:
+        classes = {tuple(p["entity_byname"]): p["entity_class_name"] for p in db.get_parameter_value_items()
+                   if p["parameter_definition_name"] == "other_operational_cost"}
+    assert classes == {("u_out", "n_out"): "unit__outputNode", ("u_in", "n_in"): "unit__inputNode",
+                       ("u_in2", "n_in2"): "unit__inputNode"}
+
+
 def test_no_extra_fee_values(round_tripped) -> None:
     assert set(round_tripped) == ({(name, param) for name, param, _ in (*CASES, *FG_CASES)}
-                                  | {(byname, param) for _cls, byname, param, _ in PROFILE_CASES})
+                                  | {(byname, param) for _cls, byname, param, _ in PROFILE_CASES}
+                                  | {(_name(byname), param) for _cls, byname, param, _ in MULTIDIM_CASES})
 
 
 def test_ladder_sheets_are_named_after_their_class(exported) -> None:
@@ -288,3 +367,36 @@ def test_period_time_fee_sheet_says_two_levels(exported) -> None:
     finally:
         wb.close()
     assert not [c for c in cells if "3d-map" in c]
+
+
+def test_earlier_multi_index_sheet_of_a_multi_dimensional_class_is_skipped(tmp_path) -> None:
+    """An _s sheet of FlexTool 4.8 or earlier carried one entity row (the first element of the name) above the
+    alternative row: its columns are skipped, never read as an entity named after the alternative and a value."""
+    wb = openpyxl.Workbook()
+    try:
+        ws = wb.active
+        ws.title = "reserve_group_s"
+        ws.cell(row=1, column=4, value="parameter: reservation | data type: float (3d-map)")
+        ws.cell(row=2, column=4, value="entity: reserve, upDown, group")
+        ws.cell(row=2, column=5, value="primary")
+        for col, label in enumerate(("index: branch", "index: analysis_time", "index: time", "alternative"), start=1):
+            ws.cell(row=3, column=col, value=label)
+        ws.cell(row=3, column=5, value="base")
+        for row, (t, v) in enumerate((("t01", 2.0), ("t02", 3.0)), start=4):
+            for col, cell in enumerate(("real", "t01", t), start=1):
+                ws.cell(row=row, column=col, value=cell)
+            ws.cell(row=row, column=5, value=v)
+        old = tmp_path / "old_s.xlsx"
+        wb.save(str(old))
+    finally:
+        wb.close()
+    sheets = read_self_describing_excel(str(old))
+    assert [r for sheet in sheets for r in sheet.records] == []
+
+
+def test_merged_sheets_read_without_filter_warnings(exported, caplog) -> None:
+    """The blank and reference-block columns of unit_node_t / unit_node_s are not entity columns: no warning."""
+    _out, xlsx = exported
+    with caplog.at_level("WARNING"):
+        read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
+    assert not [r.message for r in caplog.records if "didn't match any entity class" in r.message]

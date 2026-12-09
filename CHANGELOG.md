@@ -38,7 +38,7 @@ solves the same model, and a model without the new values solves the same LP as 
   make a soft target, such as a reservoir rule curve (CUR/MWh per hour on a storage state). Constants, period and
   time maps and fee ladders are accepted, as for the user constraints. New result tables `profile_fee_dt_eefstp` /
   `profile_fee_d_eefstp` and the cost line `profile fee`. In an Excel workbook a number fee is on the class's
-  `_c` / `_p` / `_t` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
+  `_c` / `_p` / `_t` / `_s` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
   `_fee_below`, `connection_profile_fee_above` / `_fee_below` and `storage_profile_fee_above` / `_fee_below`.
   Reference: Units, "Compliance fees on profiles".
 - **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
@@ -62,6 +62,23 @@ solves the same model, and a model without the new values solves the same LP as 
 - **Reserve price unit label is CUR/MWh.** The reserve price was labelled CUR/MW in the unit row of the CSV and
   Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
   one hour, CUR/MWh (the unit of `penalty_reserve`, CUR per MW per hour).  The values do not change.
+
+### Fixes
+
+- **Excel time series and multi-index maps of multi-dimensional classes import.** On a `_t` or `_s` sheet the
+  importer read only the first part of the entity name of a class with several dimensions (for example
+  `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
+  an `_s` sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
+  The merged `unit__inputNode` / `unit__outputNode` sheets tell the two classes apart by a `filter` row on
+  `unit_node_t`, and get `unit_node_s` / `unit_node_pt` sheets for a stochastic-time or period + time
+  `other_operational_cost`, which an export used to drop. Re-export a workbook of an earlier version to bring such
+  values over: its `_s` sheets of these classes are skipped with a warning, and its `unit_node_t` time series still
+  do not import.
+- **Excel: period + time maps no longer share a sheet with stochastic maps.** A parameter that takes both (for
+  example `unit.efficiency`, `other_operational_cost`, `reservation`) wrote its period + time values into the index
+  columns of the stochastic `_s` sheet when the database also held a stochastic value of it, and the import dropped
+  them. Such period + time values now have a sheet of their own, `<class>_pt` (`<class>_pt_<parameter>` when the
+  class has several). A 2-level map of a parameter that takes no stochastic map stays on its `_s` sheet.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
