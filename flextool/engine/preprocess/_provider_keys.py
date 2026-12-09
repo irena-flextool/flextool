@@ -73,8 +73,10 @@ SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
 # (period, step, hour, duration, calendar, piece_start, piece_end) where each step of the sub-solve lies in time, the
 # base of the time windows (solve._run_model._step_clock; read by model/_windows.py).  Written for every sub-solve.
 SOLVE_DATA_STEP_CLOCK = "solve_data/step_clock"
-# (value) one row: the rolling_solve_horizon of a rolling_window sub-solve, hours; header-only otherwise.
-SOLVE_DATA_ROLLING_HORIZON = "solve_data/rolling_horizon"
+# (value) one Boolean row for a roll of a rolling_window solve: whether its horizon holds the last step of its solve
+# instance (_carry_routing.reaches_solve_end; the time windows need every other roll to see the end of each window
+# it realises a part of); header-only for a sub-solve that does not roll.
+SOLVE_DATA_ROLL_CLOSES = "solve_data/roll_closes"
 # (value) one Boolean row: whether the sub-solve's horizon holds the last step of the entire model (_run_model);
 # fix_end / fix_start_end pin the end state there only.
 SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END = "solve_data/storage_solve_at_model_end"

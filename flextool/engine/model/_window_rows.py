@@ -10,8 +10,10 @@ of a time-varying limit (or of a window_total constant) is the one at the window
 A window that an earlier solve (a roll, a solve of a chain) began continues here: its realised part enters as a
 carried constant (``FlexData.window_realized``: the realised flow or terms, the realised hours and the value at the
 window's first step; producer :mod:`flextool.engine.model._window_rows_handoff`).  Such a window without a carry starts
-at the solve's first step (W-0663).  A window the solve does not see to its end gets no row; when the solve realises
-steps of it, W-0664 says that part is limited only by the solve that ends the window.
+at the solve's first step (W-0663).  A window the solve does not see to its end gets no row; a roll that realises
+steps of it is an error (each roll must see the end of the windows it realises a part of,
+:func:`_windows.check_rolls_see_windows`), and a solve of a chain warns (W-0664: that part is limited only by the
+solve that ends the window).
 """
 from __future__ import annotations
 
@@ -79,19 +81,6 @@ def first_step_values(d, param: "Param | None", key: str) -> pl.DataFrame:
     return _utf8(frame, (key, "d", "t")).with_columns(pl.col("value").cast(pl.Float64))
 
 
-def check_rolling_horizon(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str) -> None:
-    """A window longer than the rolling_solve_horizon of a rolling solve: error (each roll must see a whole window)."""
-    horizon = getattr(d, "rolling_horizon_hours", None)
-    if not getattr(d, "solve_is_rolling", False) or horizon is None:
-        return
-    longer = lengths.filter(pl.col("value") > horizon + _windows.EPS)
-    if longer.height > 0:
-        row = longer.sort("value", descending=True).row(0, named=True)
-        raise FlexToolConfigError(
-            f"{entity} '{row[key]}': {what} {row['value']:g} h is longer than the rolling_solve_horizon {horizon:g} h "
-            f"of the rolling solve; each roll must see a whole window.")
-
-
 # ---------------------------------------------------------------------------
 # The windows of a solve and their carried parts
 # ---------------------------------------------------------------------------
@@ -111,12 +100,17 @@ class WindowRows:
 
 def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str, solve: "str | None",
                 nodes: "pl.DataFrame | None" = None) -> "WindowRows | None":
-    """The windows of ``lengths`` that end in the solve (:class:`WindowRows`); None without one.  Warns (W-0664) for
-    the entities with realised steps in a window that does not end in the solve.  ``nodes``: ``(key, n)``, the nodes
-    of each entity's flows, whose coarse steps (a group's ``new_stepduration``) a window must not cut."""
-    check_rolling_horizon(d, lengths, key, what=what, entity=entity)
+    """The windows of ``lengths`` that end in the solve (:class:`WindowRows`); None without one.  A window that holds
+    realised steps of the solve but does not end in it: an error in a roll that does not close its rolling solve
+    (:func:`_windows.check_rolls_see_windows`), else warning W-0664 (a later solve of a chain ends it).  ``nodes``:
+    ``(key, n)``, the nodes of each entity's flows, whose coarse steps (a group's ``new_stepduration``) a window must
+    not cut."""
     fw = _windows.fixed_windows(d, lengths, [key], what=what, entity=entity)
-    _warn_unseen(d, lengths, key, fw, what=what, entity=entity, solve=solve)
+    unseen = _windows.unseen_windows(d, lengths, [key], fw, what=what, entity=entity)
+    _windows.check_rolls_see_windows(d, unseen, key, what=what, entity=entity, solve=solve)
+    if unseen.height > 0:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0664", sorted(set(unseen.get_column(key).to_list())), solve=solve, what=what)
     if fw is None:
         return None
     _check_coarse(d, fw.steps, key, nodes, what=what, entity=entity)
@@ -149,32 +143,6 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, nodes: "pl.DataFrame | None"
             f"{entity} '{row[key]}': {what} puts a window boundary inside the coarse step starting at "
             f"'{row['b_first']}' of period '{row['d']}' of node '{row['n']}' (the new_stepduration of its group); a "
             f"window must start and end on the time steps of the flows it sums.")
-
-
-def _warn_unseen(d, lengths: pl.DataFrame, key: str, fw: "_windows.FixedWindows | None", *, what: str,
-                 entity: str, solve: "str | None") -> None:
-    """W-0664 for the entities whose windows hold realised steps of the solve but end after it."""
-    realized = getattr(d, "realized_dispatch", None)
-    if not _has_rows(realized):
-        return
-    cols = realized.columns
-    steps_done = realized.select(pl.col("period" if "period" in cols else "d").cast(pl.Utf8).alias("d"),
-                                 pl.col("step" if "step" in cols else "t").cast(pl.Utf8).alias("t")).unique()
-    if fw is not None:
-        clk, steps = fw.clk, fw.steps
-    else:
-        clk = _windows.clock(d)
-        steps = _windows.step_windows(clk, lengths, [key], what=what, entity=entity)
-    held = (steps.join(steps_done, on=["d", "t"], how="semi")
-            .join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
-            .select(key, pl.col("base").alias("period"), "w_start").unique())
-    if fw is not None:
-        held = held.join(fw.starts.select(key, "period", "w_start").unique(), on=[key, "period", "w_start"],
-                         how="anti")
-    if held.height > 0:
-        from flextool import run_warnings
-        run_warnings.warn_grouped("W-0664", sorted(set(held.get_column(key).to_list())),
-                                  solve=solve, what=what)
 
 
 def carried(d, rows: pl.DataFrame, key: str, kind: str, solve: "str | None") -> pl.DataFrame:

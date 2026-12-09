@@ -222,9 +222,39 @@ def test_a5_rolling_continues_the_window(tmp_path_factory) -> None:
     assert cstr_over(build(rolls[1].flex_data), "storage_balance_window")["t"].to_list() == ["t0024"]
 
 
-def test_a5_rolling_horizon_shorter_than_the_window_is_an_error(tmp_path_factory) -> None:
-    with pytest.raises(FlexToolConfigError, match="longer than the rolling_solve_horizon 24 h"):
+# W = 36 with the 12/24 rolls: roll 1 realizes t0001-t0012, a part of the window 0-36 h, but sees only to 24 h: it
+# could leave the state where roll 2 cannot bring it back by 36 h.  Error naming the storage, the window and the roll.
+
+def test_a5_roll_that_does_not_see_its_window_end_is_an_error(tmp_path_factory) -> None:
+    with pytest.raises(FlexToolConfigError, match=r"storage 'S': roll '[^']*' of a rolling solve realises a part of "
+                                                  r"its storage_balance_window window from 0 to 36 h .*\(36 h here\)"):
         _a5(tmp_path_factory, True, 36.0)
+
+
+# ── A9: a window cut by the period's end in a rolling solve ──────────────────────────────────────────────────────
+#
+# A1's data with storage_balance_window 168: the 48-h period cuts the window to t0001-t0048 (48 h).  Rolling with a
+# 24-h jump and a 48-h horizon: roll 1 (t0001-t0048) realises t0001-t0024 and sees the window's end, roll 2
+# (t0025-t0048) holds the end of the solve.  Accepted although W is longer than the horizon (the length that counts
+# is the window as cut), and the realised states are the single solve's: S charges 44.444 MWh at t0001-t0002 and
+# gives 22.222 at t0018 and t0036, back at its start (0) at t0048.
+
+def test_a9_rolling_measures_the_window_as_cut_by_the_period(tmp_path_factory) -> None:
+    def run(rolling: bool) -> list:
+        base = _base(**A1_BASE)
+        part = _round_trip(**SIZES, storage_balance_window=168.0)
+        roll = [["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
+                ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(24.0, "float")],
+                ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(48.0, "float")]] if rolling else []
+        return list(_steps(tmp_path_factory, f"twa_a9_{rolling}", base[0] + part[0],
+                           base[1] + part[1] + roll).values())
+
+    single = _state_mwh(run(False)[-1])
+    assert single[1] == pytest.approx(44.444444444, abs=1e-6) and single[47] == pytest.approx(0.0, abs=1e-6)
+    rolls = run(True)
+    assert len(rolls) == 2
+    assert [v for roll in rolls for v in _state_mwh(roll)[:24]] == pytest.approx(single, abs=1e-6)
+    assert cstr_over(build(rolls[0].flex_data), "storage_balance_window")["t"].to_list() == ["t0048"]
 
 
 # ── A6: stochastic forecasts (realization rolls) ─────────────────────────────────────────────────────────────────

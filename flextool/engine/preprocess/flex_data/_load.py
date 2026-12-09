@@ -78,7 +78,7 @@ from flextool.engine.preprocess.flex_data._load_features import (
 from flextool.engine.preprocess.flex_data._load_ramp_online import _load_online, _load_ramp, _read_process_exact
 from flextool.engine.preprocess.flex_data._load_storage import _load_storage
 from flextool.engine.preprocess.flex_data._load_windows import (
-    _load_rolling_horizon,
+    _load_roll_closes,
     _load_step_clock,
     _load_window_realized,
     _load_holding_history,
@@ -667,7 +667,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Where each step lies in time, the roll's horizon, the carried window starts and holding-time history
             # (model/_windows.py).
             step_clock=_load_step_clock(sd, provider=provider),
-            rolling_horizon_hours=_load_rolling_horizon(sd, provider=provider),
+            roll_closes_solve=_load_roll_closes(sd, provider=provider),
             window_start_state=_load_window_start_state(provider),
             window_realized=_load_window_realized(provider),
             holding_history=_load_holding_history(provider),

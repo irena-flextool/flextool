@@ -88,7 +88,8 @@ changes).
   (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
   a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
   that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
-  step, a `rolling_solve_horizon` shorter than the window and *bind_intraperiod_blocks* are errors. Reference:
+  step, a roll that does not see the end of a window it realises a part of and *bind_intraperiod_blocks* are
+  errors. Reference:
   Storages, "Windows".
 - **Window flow limits.** `max_window_flow` / `min_window_flow` [MW] with `flow_window` [hours] on a `flowGroup`
   limit the average net flow into the group over each window (a weekly minimum release under an annual budget, a
@@ -114,8 +115,9 @@ changes).
   that can charge and discharge in the same step is warned about (W-0667): *combined_limit* (the default) or
   *exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
   end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step, a
-  storage balanced per coarse step or used as a start-up input, and a baseline energy that changes where the state
-  runs from one period into the next (*bind_forward_only*, *bind_within_solve*). The
+  storage balanced per coarse step or used as a start-up input, a baseline energy that changes where the state runs
+  from one period into the next (*bind_forward_only*, *bind_within_solve*), and a roll whose horizon ends less than
+  the holding time after its last realised step (with no return to the baseline in between). The
   demand response how-to has a new scenario *dr_shift_holding*. Reference: Storages, "Max holding time".
 
 ### Improvements

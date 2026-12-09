@@ -252,6 +252,52 @@ def _check(d, h: Holding, cells: pl.DataFrame, clk: pl.DataFrame) -> None:
                 f"period '{row['d']}'; a max holding time is at least one time step.")
 
 
+def longest(d, h: Holding) -> pl.DataFrame:
+    """``(n, d, value, who)``: per held storage node and period its longest max holding time [h] (its own or a
+    group's) and the name of the entity that gives it (``storage 'S'`` / ``group 'g'``)."""
+    of = storage_of(d)
+    own = h.nodes.select("n", "d", "value", who=pl.format("storage '{}'", pl.col("n").replace(of)))
+    groups = h.members.join(h.groups, on="g", how="inner").select("n", "d", "value",
+                                                                  who=pl.format("group '{}'", pl.col("g")))
+    return (pl.concat([own, groups], how="vertical").sort("value", descending=True, maintain_order=True)
+            .group_by("n", "d", maintain_order=True).first().sort("n", "d"))
+
+
+def _check_rolls(d, h: Holding, clk: pl.DataFrame, base: pl.DataFrame, solve: "str | None") -> None:
+    """A roll of a rolling solve (not one that holds the last step of its solve instance) whose horizon ends less
+    than a held storage's longest max holding time after its last realised step, with no baseline step of the storage
+    in between: error naming the storage (or group), the holding time and the solve.  The roll checks the shifts of
+    its realised steps only up to its horizon's end, so it could leave a later roll a shift it cannot pay back in
+    time (the realised history enters the later roll as carried constants)."""
+    if not getattr(d, "solve_is_rolling", False) or getattr(d, "roll_closes_solve", False):
+        return
+    done = _windows.realized_steps(d)
+    if done is None:
+        return
+    last = (clk.join(done, on=["d", "t"], how="semi").group_by("base").agg(pl.col("end").max().alias("_er")))
+    horizon = clk.group_by("base").agg(pl.col("end").max().alias("_eh"))
+    need = (longest(d, h).join(last, left_on="d", right_on="base", how="inner")
+            .join(horizon, left_on="d", right_on="base", how="inner")
+            .filter(pl.col("_eh") < pl.col("_er") + pl.col("value") - EPS))
+    if need.height == 0:
+        return
+    # A baseline step of the storage between the last realised step and its holding time after: the shifts end there.
+    ends = base.join(clk.select("d", "t", "base", "end"), on=["d", "t"], how="inner").select("n", "base", "end")
+    paid = (need.join(ends, left_on=["n", "d"], right_on=["n", "base"], how="inner")
+            .filter((pl.col("end") >= pl.col("_er") - EPS) & (pl.col("end") < pl.col("_er") + pl.col("value")))
+            .select("n", "d").unique())
+    bad = need.join(paid, on=["n", "d"], how="anti")
+    if bad.height == 0:
+        return
+    row = bad.sort("n", "d").row(0, named=True)
+    raise FlexToolConfigError(
+        f"{row['who']}: roll '{solve or ''}' of a rolling solve realises its time steps up to {row['_er']:g} h (hours "
+        f"after the timeline's first step, period '{row['d']}') but its horizon ends at {row['_eh']:g} h, less than "
+        f"the max holding time of {row['value']:g} h later, so a later roll could not pay back in time what the "
+        f"realised hours shifted.  Each roll must see a max holding time beyond its last realised step: make "
+        f"rolling_solve_horizon at least rolling_solve_jump plus {row['value']:g} h.")
+
+
 def _decided(b: _Build, nodes: list[str]) -> set[str]:
     """The storage nodes of ``nodes`` whose energy capacity the solve decides (invested, retired, built and retired,
     extended): the terms of ``start_energy_terms``."""
@@ -636,6 +682,7 @@ def _eq_storage_holding(b: _Build) -> None:
     _check_period_jumps(b, h, links, clk, ref_frame)
     hpath = holding_path(links, path)
     base = baseline_steps(clk, path, links, hpath, cells)
+    _check_rolls(d, h, clk, base, b.solve_name)
     if h.members.height > 0:
         _check_group_paths(d, h, hpath, base)
     _warn_simultaneous(b, h)

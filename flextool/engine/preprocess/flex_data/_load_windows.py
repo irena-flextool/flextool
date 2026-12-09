@@ -30,14 +30,16 @@ def _load_step_clock(sd: Path, *, provider: "object | None" = None) -> pl.DataFr
                         for c in ("hour", "duration", "calendar", "piece_start", "piece_end")))
 
 
-def _load_rolling_horizon(sd: Path, *, provider: "object | None" = None) -> float | None:
-    """The ``rolling_solve_horizon`` [h] of a rolling sub-solve (``solve_data/rolling_horizon``); None otherwise."""
-    if not _provider_has(provider, K.SOLVE_DATA_ROLLING_HORIZON, sd / "rolling_horizon.csv"):
-        return None
-    raw = _provider_read(provider, K.SOLVE_DATA_ROLLING_HORIZON, sd / "rolling_horizon.csv")
+def _load_roll_closes(sd: Path, *, provider: "object | None" = None) -> bool:
+    """Whether the sub-solve is a roll whose horizon holds the last step of its rolling solve instance
+    (``solve_data/roll_closes``); False for every other sub-solve."""
+    if not _provider_has(provider, K.SOLVE_DATA_ROLL_CLOSES, sd / "roll_closes.csv"):
+        return False
+    raw = _provider_read(provider, K.SOLVE_DATA_ROLL_CLOSES, sd / "roll_closes.csv")
     if raw.height == 0 or raw["value"][0] is None:
-        return None
-    return float(raw["value"][0])
+        return False
+    value = raw["value"][0]
+    return value if isinstance(value, bool) else str(value).strip().lower() in ("true", "1")
 
 
 def _load_window_start_state(provider: "object | None") -> pl.DataFrame | None:

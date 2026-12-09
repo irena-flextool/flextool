@@ -377,6 +377,29 @@ def test_c7_rolling_window_value_from_the_first_step(tmp_path) -> None:
     assert _rows(rolls[1], "maxWindow_flow") == ["t0024"]
 
 
+# ── C8: a roll that does not see the end of a window it realises a part of ───────────────────────────────────────
+#
+# 72 h, max_window_flow 100 / 24 MW over flow_window 24 on cheap, rolling jump 18 / horizon 24 (rolls at 0, 18, 36,
+# 54 h).  Roll 1 (0-24 h) sees day 1 whole.  Roll 2 (18-42 h) realises 18-36 h, a part of day 2 (24-48 h), but sees
+# only to 42 h: it would run cheap through 24-36 h with no row for day 2 and leave roll 3 a day already over its
+# limit.  Error naming the group, the window and the roll.  With horizon 36 every roll sees the end of the days it
+# realises (roll 2: 18-54 h holds 48 h): accepted, and the realised flows are the single solve's.
+
+def test_c8_roll_must_see_the_end_of_its_windows(tmp_path) -> None:
+    def spec(rolling):
+        return _spec(hours=72, demand=10.0, units={"cheap": (10.0, 10.0), "peak": (10.0, 100.0)},
+                     group=("cheap", {"max_window_flow": 100.0 / 24.0, "flow_window": 24.0}), rolling=rolling)
+
+    with pytest.raises(FlexToolConfigError, match=r"flowGroup 'fg': roll '[^']*' of a rolling solve realises a part "
+                                                  r"of its flow_window window from 24 to 48 h"):
+        _run(spec((18.0, 24.0)), tmp_path / "short")
+    single = _flows(_run(spec(None), tmp_path / "single")[-1], "cheap")
+    assert sum(single[:24]) == pytest.approx(100.0, abs=1e-6)
+    rolls = _run(spec((18.0, 36.0)), tmp_path / "long")
+    realized = [v for roll in rolls for v in _flows(roll, "cheap")[:18]][:72]
+    assert [sum(realized[24 * k:24 * (k + 1)]) for k in range(3)] == pytest.approx([100.0] * 3, abs=1e-6)
+
+
 @pytest.mark.parametrize("rolling", [None, (12.0, 24.0)], ids=["single", "rolling"])
 def test_window_total_constant_and_equal_time_series_give_one_lp(tmp_path, rolling) -> None:
     """A window_total constant 160 and a time series of 160 at every step: the same LP in every solve."""

@@ -44,10 +44,11 @@ average at most 2 MW over the year (`max_cumulative_flow` 2) but at least 1.5 MW
 
 **Rolling solves and chains of solves.** A window is limited in the solve whose horizon reaches its end; a roll or
 a solve of a chain that starts inside a window counts what the earlier rolls or solves realised of it (the flow, the
-hours and the window's value), so the realised flow of each window stays within its limit. A `rolling_solve_horizon`
-shorter than the window is an error. A solve that realises time steps of a window it does not see to the end has no
-row for it, and a warning says so (W-0664): let a roll's horizon reach `rolling_solve_jump` plus the window length,
-and let the solves of a chain end at window boundaries. A solve that starts inside a window without such a carry
+hours and the window's value), so the realised flow of each window stays within its limit. Every roll must see the
+end of each window it realises a part of, else the run stops with an error naming the group, the window and the roll
+(the rule and how to meet it: [Storages, "Windows"](storages.md#windows)). A solve of a chain that realises time steps
+of a window it does not see to the end has no row for it, and a warning says so (W-0664): let the solves of a chain
+end at window boundaries. A solve that starts inside a window without such a carry
 (another window length before it, the first solve of a nested level) limits the window from its own first step
 (W-0663).
 

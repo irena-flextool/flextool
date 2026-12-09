@@ -123,8 +123,9 @@ A window boundary inside a solve step, or inside a coarse step of a node of the 
 
 **Rolling solves and chains of solves.** A window is written in the solve whose horizon reaches its end; a roll or a
 solve of a chain that starts inside a window counts what the earlier ones realised of it: the flow and online terms,
-and the realised hours for the capacity terms. A `rolling_solve_horizon` shorter than the window is an error. A solve
-that realises time steps of a window it does not see to the end has no row for it (warning W-0664), and a solve that
+and the realised hours for the capacity terms. Every roll must see the end of each window it realises a part of
+(error otherwise, see [Storages, "Windows"](storages.md#windows)). A solve of a chain that realises time steps of a
+window it does not see to the end has no row for it (warning W-0664), and a solve that
 starts inside a window without such a carry writes the window from its own first step (W-0663); see
 [Flow groups](flow_groups.md#window-flow-limits) for how to avoid both.
 

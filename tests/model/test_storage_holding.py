@@ -160,11 +160,11 @@ def test_h2_trough_twelve_hours_later(tmp_path_factory, caplog) -> None:
 H3_PRICE = [30.0, 50.0, 10.0, 10.0, 30.0, 50.0] + [30.0] * 18
 
 
-def _h3(tmp_path_factory, n: float, rolling: bool = False):
+def _h3(tmp_path_factory, n: float, rolling: bool = False, horizon: float = 8.0):
     roll = ([["solve", "y2020_2day_dispatch", "solve_mode", b64("rolling_window", "str")],
              ["solve", "y2020_2day_dispatch", "rolling_solve_jump", b64(4.0, "float")],
-             ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(8.0, "float")]] if rolling else [])
-    return _solve(tmp_path_factory, f"twb_h3_{n:g}_{rolling}", _model(24, {"gen": (200, H3_PRICE)}),
+             ["solve", "y2020_2day_dispatch", "rolling_solve_horizon", b64(horizon, "float")]] if rolling else [])
+    return _solve(tmp_path_factory, f"twb_h3_{n:g}_{rolling}_{horizon:g}", _model(24, {"gen": (200, H3_PRICE)}),
                   _storage(unit_size_energy=200.0, unit_size_flow=30.0, storage_state_reference_value=0.5,
                            storage_max_advance_time=n, storage_max_delay_time=n,
                            charge_discharge_method="exclusive_mip", **COST), extra_values=roll)
@@ -193,6 +193,17 @@ def test_h4_rolling_carries_the_history(tmp_path_factory) -> None:
     assert hist.select("node", "period").rows() == [("S|state", "p2020")] * 2
     assert hist.select("start", "duration", "q_in", "q_out").to_numpy().ravel().tolist() == pytest.approx(
         [2.0, 1.0, 30.0, 0.0, 3.0, 1.0, 30.0, 0.0], abs=1e-6)
+
+
+# H4 with a horizon of 5 h: roll 1 realizes t0001-t0004 (to 4 h) and sees only to 5 h, less than N = 2 h after its last
+# realised step, and the storage has no baseline step in between (its state ends at b only at 24 h): it could charge
+# at t0004 a surplus that roll 2 cannot give back by 6 h.  Error naming the storage, N and the roll.
+
+def test_h4_horizon_shorter_than_jump_plus_n_is_an_error(tmp_path_factory) -> None:
+    with pytest.raises(FlexToolConfigError, match=r"storage 'S': roll '[^']*' of a rolling solve realises its time "
+                                                  r"steps up to 4 h .* horizon ends at 5 h, less than the max holding "
+                                                  r"time of 2 h later"):
+        _h3(tmp_path_factory, 2.0, rolling=True, horizon=5.0)
 
 
 # ── H5: 3-h steps, N = 4 (α = 1/3) ───────────────────────────────────────────────────────────────────────────────

@@ -292,6 +292,60 @@ def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entit
                         starts=starts)
 
 
+def realized_steps(d) -> "pl.DataFrame | None":
+    """``(d, t)`` (Utf8): the steps the solve realises (``realized_dispatch``); None when it has none."""
+    realized = getattr(d, "realized_dispatch", None)
+    if not _has_rows(realized):
+        return None
+    cols = realized.columns
+    return realized.select(pl.col("period" if "period" in cols else "d").cast(pl.Utf8).alias("d"),
+                           pl.col("step" if "step" in cols else "t").cast(pl.Utf8).alias("t")).unique()
+
+
+def unseen_windows(d, lengths: pl.DataFrame, keys: list[str], fw: "FixedWindows | None", *, what: str,
+                   entity: str, names: "dict[str, str] | None" = None) -> pl.DataFrame:
+    """``(*keys, period, w_key, w_start, w_end)``: the windows of ``lengths`` that hold a step the solve realises but
+    do not end in the solve (``fw``: :func:`fixed_windows` of the same lengths, None when none ends in it); empty
+    when there is none."""
+    schema = {**{k: pl.Utf8 for k in keys}, "period": pl.Utf8, **{c: pl.Float64 for c in ("w_key", "w_start",
+                                                                                          "w_end")}}
+    done = realized_steps(d)
+    if done is None:
+        return pl.DataFrame(schema=schema)
+    if fw is not None:
+        clk, steps = fw.clk, fw.steps
+    else:
+        clk = clock(d)
+        steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+    held = (steps.join(done, on=["d", "t"], how="semi")
+            .join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
+            .group_by(*keys, pl.col("base").alias("period"), "w_key")
+            .agg(pl.col("w_start").min(), pl.col("w_end").max()))
+    if fw is not None:
+        held = held.join(fw.starts.select(*keys, "period", "w_key").unique(), on=[*keys, "period", "w_key"],
+                         how="anti")
+    return held.select(list(schema)).sort(*keys, "period", "w_key")
+
+
+def check_rolls_see_windows(d, unseen: pl.DataFrame, key: str, *, what: str, entity: str,
+                            names: "dict[str, str] | None" = None, solve: "str | None" = None) -> None:
+    """A roll of a rolling solve that realises a part of a window whose end it does not see (``unseen``:
+    :func:`unseen_windows`): configuration error naming the entity, the window and the solve.  The roll writes no
+    row for such a window, so it may use up the window (charge a balance window's storage it cannot refill, run a
+    window limit's flow to its limit early) and leave a later roll infeasible.  The rolls that hold the last step of
+    their solve instance (``roll_closes_solve``) may: the next solve of the run continues the window."""
+    if unseen.height == 0 or not getattr(d, "solve_is_rolling", False) or getattr(d, "roll_closes_solve", False):
+        return
+    row = unseen.row(0, named=True)
+    name = (names or {}).get(str(row[key]), str(row[key]))
+    raise FlexToolConfigError(
+        f"{entity} '{name}': roll '{solve or ''}' of a rolling solve realises a part of its {what} window from "
+        f"{row['w_start']:g} to {row['w_end']:g} h (hours after the timeline's first step, period '{row['period']}') "
+        f"but does not see the window's end, so a later roll could not keep the window.  Each roll must see the end "
+        f"of every window it realises a part of: make rolling_solve_horizon at least rolling_solve_jump plus the "
+        f"window's length ({row['w_end'] - row['w_start']:g} h here), or line the windows up with the rolls.")
+
+
 def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, *, what: str, entity: str,
                    names: "dict[str, str] | None" = None) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
     """The window of each entity that holds the step ``at`` (``(d, t)``, e.g. the last realized step): ``(windows,
