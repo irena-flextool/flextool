@@ -13,6 +13,29 @@ The limits apply to the net flow into the group's member nodes. A connection cou
 
 When authoring `min_instant_flow` / `max_instant_flow` as a Map, set the Map's `index_name` to `period` or `time` so the period-vs-time axis is unambiguous — see [the note on naming the Map index](entities_and_time.md#timesteps-and-periods) above. A map without that name whose keys are none of the solve's periods is read as giving no value for the solve, so a missing period is not caught there.
 
+## Compliance fees
+
+A flow limit is hard: the model must keep the net flow within it. A compliance fee makes it soft: the net flow may go beyond the limit at a price per MWh of violation. Use it for a take-or-pay fuel contract (pay for the shortfall below the contracted minimum), a soft import or export cap, or a water allocation with a penalty.
+
+- `fee_above_max_cumulative_flow` — [CUR/MWh] Fee per MWh of net flow above `max_cumulative_flow` over a period.
+- `fee_below_min_cumulative_flow` — [CUR/MWh] Fee per MWh of net flow short of `min_cumulative_flow` over a period (the take-or-pay payment).
+- `fee_above_max_instant_flow` — [CUR/MWh] Fee per MWh of net flow above `max_instant_flow` in a time step.
+- `fee_below_min_instant_flow` — [CUR/MWh] Fee per MWh of net flow below `min_instant_flow` in a time step.
+
+The model keeps to the limit where that costs less than the fee, and pays the fee where it costs more. A fee is a cost the modelled actor would pay, not a slack penalty (`penalty_up` …, which keep a solve feasible): the fees have their own cost lines. A fee on a group without the matching limit does nothing. The dual of a limit with a fee is at most the fee.
+
+**Shapes.** The cumulative fees take a constant, a period map or a **fee ladder** (no time series: the limit is one row per period). The instant fees take a constant, a period, time or period + time map, or a fee ladder. A fee ladder is a map over `tier` of `price` and `quantity`, optionally under `period`: the first `quantity` costs the first `price`, the next tier's quantity the next price, and so on. Prices must not decrease from one tier to the next; the last tier may leave its `quantity` out (or give `inf`): unlimited. If the last tier has a quantity, the limit is hard beyond the ladder; a tier with price `inf` ends the ladder in the same way. A first tier with price 0 is a dead band. A tier's `quantity` is in MW: of net flow in the time step on an instant limit, of average net flow over the period on a cumulative limit (as the limit itself). Name the tier level of the map `tier`.
+
+**Special values.** Not set, or `inf` as a constant or a period value: no fee (the limit stays hard). 0: no limit on that side (FlexTool warns). A negative fee, a tier quantity of 0 or less, a decreasing ladder and a time series on a cumulative fee are errors.
+
+**Cumulative limits: the whole model and each period.** A constant `max_cumulative_flow` limits every period and the whole model. With a fee on that side each period pays for its own violation, and the whole-model limit is not added for that side: the whole model is the sum of its periods, so a violation that is paid in one period need not be made up in another.
+
+**Rolling solves and chains of solves.** A cumulative limit is carried across the rolls and solves (see above), and so is its fee. Each roll prices the violation of the period so far (the realized flow plus its own plan, against the limit times the hours realized so far plus its own), so a roll that falls behind a minimum already pays for it in its objective. A violation that earlier rolls realized stays in the carried flow: it is not forgiven, and it sets which ladder tier the next MWh falls on. The fee cost in the results is not the sum of the rolls' fees: it is settled once from the realized flow of the period, when the last roll or solve that realizes steps of the period has run, so a violation is paid once. A run that ends partway through a period settles against the limit times the hours it realized. In a stochastic solve every forecast branch period has its own limit and fee, weighted by its probability; the settlement reads the realized flow.
+
+**Results.** `flowGroup_fee_dt_glstp` gives the instant-flow violation [MW] and its fee per time step, and `flowGroup_fee_d_glstp` per period and year (MWh/a and CUR/a), for each flow group, limit (instant / cumulative), side and tier; a cumulative limit's row is the settled violation. In the cost tables the fees are the lines `instant flow fee` (per time step) and `cumulative flow fee` (per period); they appear only in a run with such a fee. See [Results](../results.md#compliance-fees).
+
+**Example: a take-or-pay gas contract.** A contract obliges the buyer to take at least 50 MW on average over the year, or pay 12 CUR/MWh for the shortfall. Flow group *gas_contract* holds the arc (*gas_terminal* | *gas_node*): `min_cumulative_flow` 50, `fee_below_min_cumulative_flow` 12. When cheaper fuel is available, the model takes less gas where the saving is above 12 CUR/MWh and pays the fee on the shortfall.
+
 ## Flow aggregation method
 
 - `flow_aggregator` — choice of flow-aggregation method for this flowGroup (default `none`). Values:

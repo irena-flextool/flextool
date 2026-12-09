@@ -135,7 +135,7 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/plot_outputs/plot_bars.py": 1543,
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,
     "flextool/process_inputs/write_old_flextool_to_db.py": 4055,
-    "flextool/process_outputs/_output_meta.py": 2004,
+    "flextool/process_outputs/_output_meta.py": 2045,
     "flextool/process_outputs/read_highs_solution.py": 2162,
     "flextool/process_outputs/read_parameters.py": 2018,
     "flextool/process_outputs/write_outputs.py": 1566,

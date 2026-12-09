@@ -164,6 +164,9 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
     - *user constraint fee* / *user constraint period fee* — M[CUR] compliance fees of the user constraints with a
       `fee_above` / `fee_below`, of their rows per time step / per period (see [Compliance fees](#compliance-fees));
       only in a run with a fee. They are part of the total cost, not of the slack penalties.
+    - *instant flow fee* / *cumulative flow fee* — M[CUR] compliance fees of the flow groups' instant and
+      cumulative flow limits (the cumulative fee settled from the realized flow of each period); only in a run with
+      such a fee.
 
     The investment-type categories (*investment* … *salvage pre-existing*) are events: each is reported in the
     period it happens, at the amount the objective charges for it, so the discounted costs add up to the
@@ -624,7 +627,8 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 ## Compliance fees
 
 A user constraint with `fee_above` or `fee_below` may deviate from its constant at the fee (see the User
-constraints reference, "Compliance fees"). Only a run with a fee has these tables and cost lines.
+constraints reference, "Compliance fees"); a flow group's flow limit with a fee may be violated at the fee. Only a
+run with a fee has these tables and cost lines.
 
 - `constraint_fee_dt_cstp` — each realized time step × (constraint, side, tier, quantity): `deviation`, in the
   constraint's own unit, of the rows per time step, and `cost` [CUR] = deviation · fee · step duration · timestep
@@ -634,6 +638,20 @@ constraints reference, "Compliance fees"). Only a run with a fee has these table
   `period_total` row, in the constraint's unit for a row of capacity terms only) and `cost` [CUR/a].
 - The cost tables: *user constraint fee* (rows per time step, in `costs__dt` and annualised / discounted like the
   operating costs) and *user constraint period fee* (period rows, a year's fee discounted like operations).
+
+A flow group with a fee on a flow limit (see the Flow groups reference, "Compliance fees"):
+
+- `flowGroup_fee_dt_glstp` — each realized time step × (flowGroup, limit, side, tier, quantity): the instant-flow
+  limits, `deviation` [MW] of the net flow above the max / below the min, and `cost` [CUR] = deviation · fee · step
+  duration · timestep weight.
+- `flowGroup_fee_d_glstp` — each period × (flowGroup, limit, side, tier, quantity), per year: `deviation` [MWh/a]
+  (an instant limit: Σ deviation · step duration · weight / period share; a cumulative limit: the settled violation)
+  and `cost` [CUR/a]. A cumulative limit is settled once from the realized flow of the period, by the last roll or
+  solve that realizes steps of it: the violation is the realized flow beyond the limit times the realized hours,
+  priced through the fee ladder, and annualised by the period share like the operating costs. It is not the sum of
+  the rolls' planned violations.
+- The cost tables: *instant flow fee* (per time step, in `costs__dt`, annualised / discounted like the operating
+  costs) and *cumulative flow fee* (the settled fee per year, discounted like operations).
 
 A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
 

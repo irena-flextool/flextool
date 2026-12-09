@@ -1259,6 +1259,20 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0652",
+        message="compliance fee 0 makes the flow group's flow limit free",
+        title="Compliance fee 0 on a flow-group limit",
+        topic=_INPUTS,
+        body=(
+            "The flow group has `fee_above_max_cumulative_flow`, `fee_below_min_cumulative_flow`, "
+            "`fee_above_max_instant_flow` or `fee_below_min_instant_flow` 0 (as a constant, or as an unlimited ladder "
+            "tier). Going above the max (or below the min) costs nothing, so the limit no longer limits anything "
+            "there. The warning is printed once per run; the debug log names the fee.\n\n"
+            "**How to fix:** give the fee the price of the violation, or leave the fee out to keep the limit hard. A "
+            "free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
         code="W-0643",
         message="life extension not used: existing capacity is given per period",
         title="Life extension of an existing schedule not used",

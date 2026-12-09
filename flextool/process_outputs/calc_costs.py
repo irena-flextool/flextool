@@ -561,14 +561,14 @@ def compute_costs(par, s, v, r) -> None:
     # year's fee discounted like operations.  Not a slack penalty, but part of the total cost.
     from flextool.process_outputs.out_fees import fee_cost_lines
 
-    fee_dt, fee_period = fee_cost_lines(v, s.dt_realize_dispatch)
+    fee_dt, fee_period = fee_cost_lines(v, par, s.dt_realize_dispatch)
     r.costFee_d = pd.Series(dtype=float)
-    if fee_dt is not None:
-        r.costFee_d = (fee_dt.groupby(level='period').sum()
-                       .mul(par.inflation_factor_operations_yearly, axis=0)
-                       .div(par.complete_period_share_of_year, axis=0).dropna())
-    if fee_period is not None:
-        r.costFee_d = r.costFee_d.add(fee_period.mul(par.inflation_factor_operations_yearly).dropna(), fill_value=0)
+    for line in fee_dt.values():
+        r.costFee_d = r.costFee_d.add(line.groupby(level='period').sum()
+                                      .mul(par.inflation_factor_operations_yearly, axis=0)
+                                      .div(par.complete_period_share_of_year, axis=0).dropna(), fill_value=0)
+    for line in fee_period.values():
+        r.costFee_d = r.costFee_d.add(line.mul(par.inflation_factor_operations_yearly).dropna(), fill_value=0)
     if len(r.costFee_d):
         r.costOper_and_penalty_d = r.costOper_and_penalty_d.add(r.costFee_d, fill_value=0)
 

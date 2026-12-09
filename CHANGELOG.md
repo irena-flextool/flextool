@@ -15,6 +15,16 @@ solves the same model, and a model without the new values solves the same LP as 
   give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
   `user constraint fee` / `user constraint period fee` in a run with a fee. Reference: User constraints,
   "Compliance fees".
+- **Compliance fees on flow-group limits.** `fee_above_max_cumulative_flow`, `fee_below_min_cumulative_flow`,
+  `fee_above_max_instant_flow` and `fee_below_min_instant_flow` on a `flowGroup` [CUR/MWh] let the net flow go
+  beyond the limit at a price per MWh of violation: a take-or-pay contract, a soft import or export cap. They take a
+  constant, a period map or a fee ladder (the instant fees also a time map); a ladder tier's `quantity` is in MW (of
+  average flow on a cumulative limit). With a fee on a cumulative limit each period pays for its own violation and
+  the whole-model limit of a constant is not added on that side. In a rolling solve or a chain of solves each roll
+  prices the violation of the period so far, against the carried realized flow, and the fee in the results is settled
+  once from the realized flow of the period (a run that ends partway through a period settles pro rata). New result
+  tables `flowGroup_fee_dt_glstp` / `flowGroup_fee_d_glstp` and the cost lines `instant flow fee` /
+  `cumulative flow fee` in a run with such a fee. Reference: Flow groups, "Compliance fees".
 - **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
   and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
   in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;

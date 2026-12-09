@@ -1,18 +1,23 @@
 """The compliance fees of the priced limits (``engine.output._priced_limits_report``): result tables and cost lines.
 
 The report rows (``v.priced_limits``, realized rows of every solve) give, per limit row, side and tier, the
-deviation, the fee and its cost.  This module writes the tables of the user constraints' fees and the costs the cost
-tables add:
+deviation, the fee and its cost.  This module writes the fee tables and the costs the cost tables add:
 
 * ``constraint_fee_dt_cstp`` (period, time) × (constraint, side, tier, quantity): ``deviation`` (the constraint's
   unit) and ``cost`` (CUR in the step: deviation · fee · step_duration · timestep_weight) of the rows per time step;
 * ``constraint_fee_d_cstp`` period × (constraint, side, tier, quantity): ``deviation`` (a row per time step: per
   year, Σ_t deviation · step_duration · timestep_weight / period share; a period row its own deviation) and ``cost``
-  (CUR per year, likewise).
+  (CUR per year, likewise);
+* ``flowGroup_fee_dt_glstp`` (period, time) × (flowGroup, limit, side, tier, quantity): the instant-flow rows,
+  ``deviation`` [MW] and ``cost`` (CUR in the step);
+* ``flowGroup_fee_d_glstp`` period × (flowGroup, limit, side, tier, quantity), per year: ``deviation`` [MWh/a] (the
+  instant-flow rows Σ_t deviation · step_duration · timestep_weight / period share; the cumulative-flow rows the
+  settled violation of the period over its realized hours / period share) and ``cost`` [CUR/a], likewise.
 
-Cost lines (:func:`fee_cost_lines`): ``user constraint fee`` per step (``costs_dt_p``, then annualised and
-discounted like the other operating costs) and ``user constraint period fee`` per period (a year's cost, discounted
-with the operations factor), only in a run that has a fee.
+Cost lines (:func:`fee_cost_lines`), each only in a run that has its fee: per step ``user constraint fee`` and
+``instant flow fee`` (``costs_dt_p``, then annualised and discounted like the other operating costs), per period
+``user constraint period fee`` (a year's cost) and ``cumulative flow fee`` (the settled fee of the period, annualised
+by the period share like an operating cost), both discounted with the operations factor.
 """
 from __future__ import annotations
 
@@ -22,27 +27,57 @@ import polars as pl
 #: The cost line of the fees of the user constraints' rows per time step / per period.
 STEP_LINE = "user constraint fee"
 PERIOD_LINE = "user constraint period fee"
+#: The cost lines of the flow groups' fees on the instant-flow rows (per step) and the settled cumulative flow.
+INSTANT_FLOW_LINE = "instant flow fee"
+CUMULATIVE_FLOW_LINE = "cumulative flow fee"
+#: ``line -> (family, level)`` of the per-step and the per-period cost lines (report rows ``family`` / ``level``).
+STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step"),
+                                          INSTANT_FLOW_LINE: ("instant flow", "step")}
+PERIOD_LINES: dict[str, tuple[str, str]] = {PERIOD_LINE: ("user constraint", "period"),
+                                            CUMULATIVE_FLOW_LINE: ("cumulative flow", "settled")}
 _FAMILY = "user constraint"
 _COLUMNS = ["constraint", "side", "tier", "quantity"]
+#: The flow groups' families and their ``limit`` column level.
+_FLOWGROUP_LIMIT = {"instant flow": "instant", "cumulative flow": "cumulative"}
+_FLOWGROUP_COLUMNS = ["flowGroup", "limit", "side", "tier", "quantity"]
 
 
-def _rows(v, level: str) -> "pl.DataFrame | None":
+def _rows(v, level: str, family: str = _FAMILY) -> "pl.DataFrame | None":
     report = getattr(v, "priced_limits", None)
     if report is None or report.height == 0:
         return None
-    rows = report.filter((pl.col("family") == _FAMILY) & (pl.col("level") == level))
+    rows = report.filter((pl.col("family") == family) & (pl.col("level") == level))
     return rows if rows.height > 0 else None
 
 
-def _wide(frame: pd.DataFrame, index: list[str]) -> pd.DataFrame:
-    """``frame`` (index columns, constraint, side, tier, deviation, cost) as index × (constraint, side, tier,
-    quantity), the column entities in first-appearance order."""
-    long = frame.melt(id_vars=[*index, "constraint", "side", "tier"], value_vars=["deviation", "cost"],
+def _wide(frame: pd.DataFrame, index: list[str], columns: "list[str]" = _COLUMNS) -> pd.DataFrame:
+    """``frame`` (index columns, the entity columns of ``columns``, deviation, cost) as index × ``columns`` (the
+    last one ``quantity``), the column entities in first-appearance order."""
+    keys = columns[:-1]
+    long = frame.melt(id_vars=[*index, *keys], value_vars=["deviation", "cost"],
                       var_name="quantity", value_name="value")
-    wide = long.pivot_table(index=index, columns=_COLUMNS, values="value", aggfunc="sum", sort=False)
-    order = (frame[["constraint", "side", "tier"]].drop_duplicates()
+    wide = long.pivot_table(index=index, columns=columns, values="value", aggfunc="sum", sort=False)
+    order = (frame[keys].drop_duplicates()
              .merge(pd.DataFrame({"quantity": ["deviation", "cost"]}), how="cross"))
-    return wide.reindex(columns=pd.MultiIndex.from_frame(order[_COLUMNS]))
+    return wide.reindex(columns=pd.MultiIndex.from_frame(order[columns]))
+
+
+def _annual_steps(dt: pd.DataFrame, par) -> pd.DataFrame:
+    """A step table ``dt`` (deviation per step, cost in the step) per period and year: deviation · step_duration ·
+    timestep_weight and the cost summed over the period's steps, over the period share."""
+    weights = (par.step_duration.reindex(dt.index) * par.timestep_weight.reindex(dt.index))
+    quantity = dt.columns.get_level_values("quantity")
+    annual = dt.copy()
+    annual.loc[:, quantity == "deviation"] = dt.loc[:, quantity == "deviation"].mul(weights, axis=0)
+    annual = annual.groupby(level="period", sort=False).sum(min_count=1)
+    return annual.div(par.complete_period_share_of_year.reindex(annual.index), axis=0)
+
+
+def _per_period(parts: list[pd.DataFrame]) -> pd.DataFrame:
+    d = pd.concat(parts, axis=1)
+    d = d.T.groupby(level=list(range(d.columns.nlevels)), sort=False).sum(min_count=1).T
+    d.index.name = "period"
+    return d
 
 
 def constraint_fees(par, s, v, r, debug):
@@ -50,45 +85,63 @@ def constraint_fees(par, s, v, r, debug):
     results = []
     step = _rows(v, "step")
     period = _rows(v, "period")
-    period_share = par.complete_period_share_of_year
     parts_d = []
     if step is not None:
         frame = (step.select(pl.col("entity").alias("constraint"), "side", "tier", "period", "time", "deviation",
                              "cost").to_pandas())
         dt = _wide(frame, ["period", "time"]).reindex(s.dt_realize_dispatch)
         results.append((dt, "constraint_fee_dt_cstp"))
-        weights = (par.step_duration.reindex(dt.index) * par.timestep_weight.reindex(dt.index))
-        quantity = dt.columns.get_level_values("quantity")
-        annual = dt.copy()
-        annual.loc[:, quantity == "deviation"] = dt.loc[:, quantity == "deviation"].mul(weights, axis=0)
-        annual = annual.groupby(level="period", sort=False).sum(min_count=1)
-        parts_d.append(annual.div(period_share.reindex(annual.index), axis=0))
+        parts_d.append(_annual_steps(dt, par))
     if period is not None:
         frame = (period.select(pl.col("entity").alias("constraint"), "side", "tier", "period", "deviation",
                                "cost").to_pandas())
         parts_d.append(_wide(frame, ["period"]))
     if parts_d:
-        d = pd.concat(parts_d, axis=1)
-        d = d.T.groupby(level=list(range(d.columns.nlevels)), sort=False).sum(min_count=1).T
-        d.index.name = "period"
-        results.append((d, "constraint_fee_d_cstp"))
+        results.append((_per_period(parts_d), "constraint_fee_d_cstp"))
     return results
 
 
-def fee_cost_lines(v, dt_index: pd.MultiIndex, period_index: "pd.Index | None" = None
-                   ) -> "tuple[pd.Series | None, pd.Series | None]":
-    """``(per step, per period)`` fee costs of the run: the step rows' cost summed per (period, time) on
-    ``dt_index`` (CUR in the step), the period rows' cost summed per period on ``period_index`` (CUR per year;
-    all the periods with a row when None); None for a kind the run has no row of."""
-    step = _rows(v, "step")
-    period = _rows(v, "period")
-    per_step = per_period = None
+def flowgroup_fees(par, s, v, r, debug):
+    """``flowGroup_fee_dt_glstp`` and ``flowGroup_fee_d_glstp`` (module docstring); none without a fee."""
+    results = []
+    parts_d = []
+    step = _rows(v, "step", "instant flow")
     if step is not None:
-        frame = step.group_by("period", "time").agg(pl.col("cost").sum()).to_pandas()
-        per_step = frame.set_index(["period", "time"])["cost"].reindex(dt_index).fillna(0.0)
-    if period is not None:
-        frame = period.group_by("period").agg(pl.col("cost").sum()).to_pandas()
-        per_period = frame.set_index("period")["cost"]
-        if period_index is not None:
-            per_period = per_period.reindex(period_index).fillna(0.0)
+        frame = (step.select(pl.col("entity").alias("flowGroup"), pl.lit("instant").alias("limit"), "side", "tier",
+                             "period", "time", "deviation", "cost").to_pandas())
+        dt = _wide(frame, ["period", "time"], _FLOWGROUP_COLUMNS).reindex(s.dt_realize_dispatch)
+        results.append((dt, "flowGroup_fee_dt_glstp"))
+        parts_d.append(_annual_steps(dt, par))
+    settled = _rows(v, "settled", "cumulative flow")
+    if settled is not None:
+        frame = (settled.select(pl.col("entity").alias("flowGroup"), pl.lit("cumulative").alias("limit"), "side",
+                                "tier", "period", "deviation", "cost").to_pandas())
+        wide = _wide(frame, ["period"], _FLOWGROUP_COLUMNS)
+        parts_d.append(wide.div(par.complete_period_share_of_year.reindex(wide.index), axis=0))
+    if parts_d:
+        results.append((_per_period(parts_d), "flowGroup_fee_d_glstp"))
+    return results
+
+
+def fee_cost_lines(v, par, dt_index: pd.MultiIndex, period_index: "pd.Index | None" = None
+                   ) -> "tuple[dict[str, pd.Series], dict[str, pd.Series]]":
+    """``(per step, per period)`` fee cost lines of the run, ``{line: Series}`` with only the lines the run has
+    (:data:`STEP_LINES`, :data:`PERIOD_LINES`): a step line's cost summed per (period, time) on ``dt_index`` (CUR in
+    the step), a period line's cost per period on ``period_index`` (CUR per year: a period row's own, a settled
+    row's over its realized hours / the period share; all the periods with a row when None)."""
+    per_step: dict[str, pd.Series] = {}
+    per_period: dict[str, pd.Series] = {}
+    for line, (family, level) in STEP_LINES.items():
+        rows = _rows(v, level, family)
+        if rows is not None:
+            frame = rows.group_by("period", "time").agg(pl.col("cost").sum()).to_pandas()
+            per_step[line] = frame.set_index(["period", "time"])["cost"].reindex(dt_index).fillna(0.0)
+    for line, (family, level) in PERIOD_LINES.items():
+        rows = _rows(v, level, family)
+        if rows is None:
+            continue
+        cost = rows.group_by("period").agg(pl.col("cost").sum()).to_pandas().set_index("period")["cost"]
+        if level == "settled":
+            cost = cost.div(par.complete_period_share_of_year.reindex(cost.index))
+        per_period[line] = cost.reindex(period_index).fillna(0.0) if period_index is not None else cost
     return per_step, per_period

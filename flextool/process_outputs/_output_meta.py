@@ -528,6 +528,26 @@ FEE_COST_ANNUAL = Transform(
 )
 _FEE_DT = {'deviation': FEE_DEVIATION, 'cost': MONEY_PERSTEP}
 _FEE_D = {'deviation': FEE_DEVIATION_ANNUAL, 'cost': FEE_COST_ANNUAL}
+#: The compliance fees of the flow-group limits (out_fees): the deviation of the net flow into the group.
+FLOWGROUP_FEE_DEVIATION = Transform(
+    "MW", Semantics.LEVEL,
+    "Net flow into the flow group above its max_instant_flow / below its min_instant_flow on the fee tier.",
+    algebra="vq_instant_flow_<side>",
+)
+FLOWGROUP_FEE_DEVIATION_ANNUAL = Transform(
+    "MWh/a", Semantics.ANNUALIZED,
+    "Violation of the flow-group limit on the fee tier over the period, per year: an instant-flow row Σ deviation · "
+    "step_duration · weight / period share; a cumulative-flow row the settled violation of the realized flow over "
+    "the realized hours / period share.",
+    algebra="Σₜ vq · Δt · w / period_share;  cumulative: settled MWh / period_share",
+)
+FLOWGROUP_FEE_COST_ANNUAL = Transform(
+    "CUR/a", Semantics.ANNUALIZED,
+    "Compliance fee of the violation, per year (not discounted).",
+    algebra="Σₜ deviation · fee · Δt · w / period_share;  cumulative: settled MWh · fee / period_share",
+)
+_FLOWGROUP_FEE_DT = {'deviation': FLOWGROUP_FEE_DEVIATION, 'cost': MONEY_PERSTEP}
+_FLOWGROUP_FEE_D = {'deviation': FLOWGROUP_FEE_DEVIATION_ANNUAL, 'cost': FLOWGROUP_FEE_COST_ANNUAL}
 _RESERVE_REQUIREMENT_D = {
     'requirement_avg': RESERVE_REQUIREMENT_AVG,
     'provided_avg': RESERVE_REQUIREMENT_AVG,
@@ -680,6 +700,8 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "nodeGroup_reserve_d_eegp": _RESERVE_REQUIREMENT_D,
     "constraint_fee_dt_cstp": _FEE_DT,
     "constraint_fee_d_cstp": _FEE_D,
+    "flowGroup_fee_dt_glstp": _FLOWGROUP_FEE_DT,
+    "flowGroup_fee_d_glstp": _FLOWGROUP_FEE_D,
     "nodeGroup_reserve_provider_dt_eegee": RESERVE_PROVIDER_MW,
     "nodeGroup_slack_capacity_margin_d_g": SLACK_CAP_MARGIN,
     "nodeGroup_capacity_margin_d_g": _CAPACITY_MARGIN_D_G,
@@ -745,6 +767,8 @@ DOCS_ANCHOR: dict[str, str] = {
     "costs_dt_p": "results.html#costs",
     "constraint_fee_dt_cstp": "results.html#compliance-fees",
     "constraint_fee_d_cstp": "results.html#compliance-fees",
+    "flowGroup_fee_dt_glstp": "results.html#compliance-fees",
+    "flowGroup_fee_d_glstp": "results.html#compliance-fees",
     "cost_unit_annualized_d_ec": "results.html#cost-by-entity",
     "cost_connection_annualized_d_ec": "results.html#cost-by-entity",
     "cost_node_annualized_d_ec": "results.html#cost-by-entity",
@@ -837,6 +861,9 @@ _PARAM_QUANTITY = (("param", "quantity"),)
 _RESERVE_QUANTITY = (("reserve", "quantity"), ("updown", "quantity"))
 #: A fee table: constraints are entities (their units differ, so a sum is per constraint), side and tier quantities.
 _FEE_KINDS = (("constraint", "quantity"), ("side", "quantity"), ("tier", "part"), ("quantity", "quantity"))
+#: A flow-group fee table: the flow groups are entities (a sum is per group), the limit, side and tier quantities.
+_FLOWGROUP_FEE_KINDS = (("flowGroup", "entity"), ("limit", "quantity"), ("side", "quantity"), ("tier", "part"),
+                        ("quantity", "quantity"))
 _NODE_CATEGORY = (("category", "quantity"),)              # signed balance terms: their sum is the net (about 0)
 _GROUP_FLOW_KINDS = (("type", "quantity"), ("item", "entity"))
 _BAND_QUANTITY = (("band", "quantity"),)                 # the ramp lines and the up / down room of each band
@@ -1073,6 +1100,11 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                               "step: the deviation above or below the constant per fee tier and its cost.",
     "constraint_fee_d_cstp": "Compliance fee of each user constraint with a fee_above / fee_below in each period, "
                              "per year: the deviation per fee tier and its cost.",
+    "flowGroup_fee_dt_glstp": "Compliance fee of each flow group with a fee on its instant flow limit in each time "
+                              "step: the net flow above the max / below the min per fee tier and its cost.",
+    "flowGroup_fee_d_glstp": "Compliance fee of each flow group with a fee on a flow limit in each period, per year: "
+                             "the violation per fee tier and its cost (a cumulative limit settled from the "
+                             "realized flow).",
     "nodeGroup_reserve_provider_dt_eegee": "Counted reserve (× reliability) of each unit, connection or storage at each "
                                            "node for each reserve, direction and group in each time step, summing "
                                            "to the group's provided reserve.",
@@ -1261,6 +1293,10 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
                                          _FEE_KINDS),
     "constraint_fee_d_cstp": OutputDims(_D, ("constraint", "side", "tier", "quantity"), "constraint_fee_dt_cstp",
                                         _FEE_KINDS),
+    "flowGroup_fee_dt_glstp": OutputDims(_DT, ("flowGroup", "limit", "side", "tier", "quantity"),
+                                         "flowGroup_fee_d_glstp", _FLOWGROUP_FEE_KINDS),
+    "flowGroup_fee_d_glstp": OutputDims(_D, ("flowGroup", "limit", "side", "tier", "quantity"),
+                                        "flowGroup_fee_dt_glstp", _FLOWGROUP_FEE_KINDS),
     "nodeGroup_reserve_provider_dt_eegee": OutputDims(_DT, ("reserve", "updown", "node_group", "process", "node"),
                                                       None,
                                                       (*_RESERVE_QUANTITY, ("process", "part"), ("node", "part"))),
@@ -1790,6 +1826,9 @@ UNIT_SOURCE: dict[str, UnitSource] = {
 #: member node that is not MWh).  The resolver must consult this set before it fills a template from a node or
 #: group level (critique M1: several of them use templated transforms such as RATE).
 DEFAULT_UNITS_ONLY: frozenset[str] = frozenset({
+    # The flow groups' compliance fees: a flow group mixes the arcs of several nodes; its limits are in MW.
+    "flowGroup_fee_dt_glstp",
+    "flowGroup_fee_d_glstp",
     "reserve_prices_dt_ppg",
     "process_reserve_upDown_node_dt_eppe",
     "process_reserve_average_d_eppe",

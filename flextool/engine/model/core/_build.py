@@ -178,6 +178,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _reserve.add_constraints,
         _reserve.objective_terms,
         _cumulative_invest.add_constraints,
+        _cumulative_invest.objective_terms,
         _commodity_ladder.add_constraints,
         _commodity_ladder.objective_terms,
         # ── stochastic ties ──

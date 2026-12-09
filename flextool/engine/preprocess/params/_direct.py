@@ -258,6 +258,39 @@ def apply_constraint_fees(source: "InputSource", flex_data: object, dt: "pl.Data
                                   details={cn: f"fee_{side} 0" for cn, side in free})
 
 
+#: The compliance fees of the flow-group limits: ``parameter -> whether a time series is allowed`` (the instant-flow
+#: rows are per time step, the cumulative ones per period).  Each is read into ``p_flowgroup_<parameter>`` and
+#: ``p_flowgroup_<parameter>_quantity`` (:func:`apply_flowgroup_fees`).
+FLOWGROUP_FEE_PARAMS: dict[str, bool] = {
+    "fee_above_max_cumulative_flow": False, "fee_below_min_cumulative_flow": False,
+    "fee_above_max_instant_flow": True, "fee_below_min_instant_flow": True,
+}
+
+
+def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataFrame | None") -> None:
+    """``flowGroup.fee_*_flow`` (:data:`FLOWGROUP_FEE_PARAMS`) → ``p_flowgroup_<parameter>`` and ``..._quantity``
+    (:func:`params._fees.fee_from_source`, keyed ``g``; None without a fee); a time series on a cumulative-flow fee
+    is an error.  Both fee'd sides are hard by default, so a fee of 0 on an unlimited tier makes the limit free there:
+    warning W-0652."""
+    from flextool.engine.preprocess.params._fees import TIER, fee_from_source
+
+    free: list[tuple[str, str]] = []
+    for name, allow_time in FLOWGROUP_FEE_PARAMS.items():
+        fee = fee_from_source(source, "flowGroup", name, "g", dt, allow_time=allow_time)
+        setattr(flex_data, f"p_flowgroup_{name}", None if fee is None else fee[0])
+        setattr(flex_data, f"p_flowgroup_{name}_quantity", None if fee is None else fee[1])
+        if fee is None:
+            continue
+        price, cap = (p.frame.collect() if isinstance(p.frame, pl.LazyFrame) else p.frame for p in fee)
+        zero = (price.filter(pl.col("value") == 0.0).select("g", "d", TIER).unique()
+                .join(cap.filter(pl.col("value").is_infinite()), on=["g", "d", TIER], how="semi"))
+        free += [(g, name) for g in sorted(zero.get_column("g").cast(pl.Utf8).unique().to_list())]
+    if free:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0652", sorted({g for g, _name in free}), per_run=True,
+                                  details={g: f"{name} 0" for g, name in free})
+
+
 def constraint_period_total_from_source(source: "InputSource") -> pl.DataFrame | None:
     """``constraint.constraint_period_method`` → the ``(cn,)`` set of the constraints with ``period_total`` (one
     annualised row per period, ``_eq_user_constraints``); None when no constraint has it (the default
@@ -3085,6 +3118,7 @@ def apply_direct_params_b(source: "InputSource",
                                                                         active_solve=active_solve)
     apply_constraint_no_limit(source, flex_data)
     apply_constraint_fees(source, flex_data, dt)
+    apply_flowgroup_fees(source, flex_data, dt)
 
     # ─── Δ.4b — group scalar (no period) ─────────────────────────────────
     for fn, field in (

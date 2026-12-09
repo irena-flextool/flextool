@@ -114,6 +114,8 @@ def add_deviation(b: "_Build", name: str, rows: pl.DataFrame, quantity: Param, *
     fine steps (:func:`_coarse_flows.alias`).  Returns the variable indexed on every row (the alias)."""
     from flextool.engine.model import _coarse_flows
 
+    if steps is None:
+        steps = pl.DataFrame()  # no coarse row: the deviation rows are keyed by their row keys, never by a process
     qty = quantity.frame.collect() if isinstance(quantity.frame, pl.LazyFrame) else quantity.frame
     keys = [c for c in quantity.dims if c != TIER]
     step_cols = [c for c in ("d", "t") if c in rows.columns]

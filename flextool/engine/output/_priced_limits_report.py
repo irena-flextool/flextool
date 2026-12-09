@@ -4,21 +4,31 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
 ``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
 
-    family     the limit family ("user constraint")
-    entity     the limit's entity (the constraint)
+    family     the limit family ("user constraint", "instant flow", "cumulative flow")
+    entity     the limit's entity (the constraint, the flow group)
     side       above / below
     tier       the fee tier (params/_fees.ONE_TIER for a constant, period or time fee)
-    level      step (a row per time step) / period (a row per period)
-    period, time   the row's period and time step (time empty on a period row)
-    deviation  in the limit's unit (per year on an annualised period_total row)
+    level      step (a row per time step) / period (a row per period) / settled (a limit over several rolls or
+               solves, settled from the realized amounts)
+    period, time   the row's period and time step (time empty on a period or settled row)
+    deviation  in the limit's unit (per year on an annualised period_total row; on a settled row the amount over
+               the realized part of the period, e.g. MWh)
     fee        CUR per unit of deviation (per hour on a step row, per year on a period row)
     cost       CUR: deviation · fee · step_duration · timestep_weight on a step row (the cost of the step, as the
-               other per-step costs), deviation · fee on a period row (a year's cost)
+               other per-step costs), deviation · fee on a period row (a year's cost) and on a settled row (the cost
+               over the realized part of the period, as a sum of step costs)
 
 Step rows are filtered to the steps the solve realizes, period rows to the periods whose dispatch it realizes (a
-row per period of capacity terms only: the periods whose investments it realizes).  A coarse row's deviation is a
-level over its coarse step, written on each of its fine steps.  :func:`read_priced_limits_parts` unions the solves
-(a row from the last solve that has it, as the other outputs).
+row per period of capacity terms only: the periods whose investments it realizes), settled rows to the periods whose
+dispatch it realizes.  A coarse row's deviation is a level over its coarse step, written on each of its fine steps.
+:func:`read_priced_limits_parts` unions the solves (a row from the last solve that has it, as the other outputs), so
+the last solve that realizes steps of a period settles it.
+
+*Settlement* (priced_limits §2b).  A limit carried over the rolls and solves of a run (the flow groups' cumulative
+flow; the CO2 caps follow the same pattern) is priced in each roll's objective for the violation projected so far,
+but its cost is computed after the fact: :func:`settle_ladder` splits the realized excess over the period's limit,
+pro rata to the hours realized so far, over the fee ladder, and :func:`settled_rows` makes the report rows.  A
+violation is thus paid once, and a run that ends partway through a period pays against ``limit·H_realized``.
 """
 from __future__ import annotations
 
@@ -40,6 +50,11 @@ COLUMNS = ("family", "entity", "side", "tier", "level", "period", "time", "devia
 KEYS = ("family", "entity", "side", "tier", "level", "period", "time")
 #: The family of the user constraints' fees.
 USER_CONSTRAINT = "user constraint"
+#: The families of the flow groups' fees on the instant-flow rows and the cumulative-flow (period) rows.
+INSTANT_FLOW = "instant flow"
+CUMULATIVE_FLOW = "cumulative flow"
+#: The ``level`` of a settled row (module docstring).
+SETTLED = "settled"
 _REALIZED_INVEST_KEY = "solve_data/realized_invest_periods_of_current_solve"
 
 
@@ -51,13 +66,35 @@ def _frame(param) -> "pl.DataFrame | None":
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
 
 
-def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
-    """The report rows of the user constraints' deviation variables (``vq_constraint_<side>[_period[_total]]``)."""
+def _with_step_cost(frame: pl.DataFrame, fee: pl.DataFrame, key: str, flex_data) -> pl.DataFrame:
+    """``frame`` (``key, tier, d, t, value``: the deviation of a row per time step) with its ``fee`` (``key, d, [t],
+    tier``) and ``cost`` = value · fee · step_duration · timestep_weight (the cost of the step)."""
+    on = [c for c in (key, "d", "t", "tier") if c in fee.columns]
+    weight = (_frame(flex_data.p_step_duration).rename({"value": "__sd"})
+              .join(_frame(flex_data.p_timestep_weight).rename({"value": "__tw"}), on=["d", "t"]))
+    return (frame.join(fee.rename({"value": "fee"}), on=on, how="left")
+                 .join(weight, on=["d", "t"], how="left")
+                 .with_columns(cost=pl.col("value") * pl.col("fee") * pl.col("__sd") * pl.col("__tw")))
+
+
+def _expanded_coarse(frame: pl.DataFrame, flex_data, family: str, key: str) -> pl.DataFrame:
+    """``frame`` (a deviation per row and step, Utf8) with a coarse row's level written on each of its fine steps
+    (the coarse steps of ``family``'s rows, :func:`coarse_row_partition`)."""
     from flextool.engine.output._coarse_flows import _expand
     from flextool.engine.preprocess.flex_data import coarse_row_partition
 
+    if getattr(flex_data, "process_coarse_step", None) is None:
+        return frame
+    steps = coarse_row_partition(flex_data, family)
+    if steps is None or steps.height == 0:
+        return frame
+    steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in (key, "d", "b_first", "t")))
+    return _expand(frame, steps, mode="copy", p=key, d="d", t="t", value="value")
+
+
+def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
+    """The report rows of the user constraints' deviation variables (``vq_constraint_<side>[_period[_total]]``)."""
     names = getattr(sol, "_vars", {})
-    weight = None
     out: list[pl.DataFrame] = []
     for side in ("above", "below"):
         fee = _frame(getattr(flex_data, f"p_constraint_fee_{side}", None))
@@ -72,18 +109,8 @@ def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
                 continue
             frame = frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
             if kind == "step":
-                steps = (coarse_row_partition(flex_data, "user_constraint")
-                         if getattr(flex_data, "process_coarse_step", None) is not None else None)
-                if steps is not None and steps.height > 0:
-                    steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in ("cn", "d", "b_first", "t")))
-                    frame = _expand(frame, steps, mode="copy", p="cn", d="d", t="t", value="value")
-                on = [c for c in ("cn", "d", "t", "tier") if c in fee.columns]
-                frame = frame.join(fee.rename({"value": "fee"}), on=on, how="left")
-                if weight is None:
-                    weight = (_frame(flex_data.p_step_duration).rename({"value": "__sd"})
-                              .join(_frame(flex_data.p_timestep_weight).rename({"value": "__tw"}), on=["d", "t"]))
-                frame = (frame.join(weight, on=["d", "t"], how="left")
-                         .with_columns(cost=pl.col("value") * pl.col("fee") * pl.col("__sd") * pl.col("__tw")))
+                frame = _with_step_cost(_expanded_coarse(frame, flex_data, "user_constraint", "cn"), fee, "cn",
+                                        flex_data)
             else:
                 per = fee.group_by("cn", "d", "tier").agg(pl.col("value").first().alias("fee"))
                 frame = (frame.join(per, on=["cn", "d", "tier"], how="left")
@@ -98,12 +125,112 @@ def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
     return out
 
 
+def _instant_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
+    """The report rows of the flow groups' instant-flow deviation variables (``vq_instant_flow_<side>``)."""
+    names = getattr(sol, "_vars", {})
+    out: list[pl.DataFrame] = []
+    for side, limit in (("above", "max"), ("below", "min")):
+        fee = _frame(getattr(flex_data, f"p_flowgroup_fee_{side}_{limit}_instant_flow", None))
+        name = f"vq_instant_flow_{side}"
+        if fee is None or name not in names:
+            continue
+        frame = sol.value(name)
+        if frame is None or frame.height == 0:
+            continue
+        frame = frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
+        frame = _with_step_cost(_expanded_coarse(frame, flex_data, "instant_flow", "g"), fee, "g", flex_data)
+        out.append(frame.select(
+            pl.lit(INSTANT_FLOW).alias("family"), pl.col("g").alias("entity"), pl.lit(side).alias("side"), "tier",
+            pl.lit("step").alias("level"), pl.col("d").alias("period"), pl.col("t").alias("time"),
+            pl.col("value").cast(pl.Float64).alias("deviation"), pl.col("fee").cast(pl.Float64),
+            pl.col("cost").cast(pl.Float64), pl.lit("step").alias("__kind")))
+    return out
+
+
+def settle_ladder(excess: pl.DataFrame, keys: "list[str]", fee: pl.DataFrame, quantity: pl.DataFrame
+                  ) -> pl.DataFrame:
+    """The realized excess of a limit priced through its fee ladder (module docstring, *Settlement*).
+
+    ``excess`` ``[*keys, excess, scale]``: the excess over the limit (≥ 0) in the unit of the ladder's tier
+    quantities, and the factor from that unit to the reported amount (e.g. the realized hours, from an average MW to
+    MWh; 1 when the ladder is in the reported unit).  ``fee`` ``[*keys, tier, value]`` and ``quantity`` ``[*keys,
+    tier, value]`` (Utf8 keys): the ladder (``params/_fees.fee_from_source``; a constant or period fee is one
+    unlimited tier).  The excess fills the tiers in the order of their fees (non-decreasing, as the LP fills them);
+    any excess beyond a finite last tier (where the limit is hard: a solver tolerance) goes to the last tier.
+    Returns ``[*keys, tier, deviation, fee, cost]``: deviation = the tier's part · scale, cost = deviation · fee;
+    a key without a ladder has no row.  Family-neutral: the flow groups' cumulative flow and the CO2 caps."""
+    tiers = (fee.select(*keys, "tier", pl.col("value").alias("fee"))
+             .join(quantity.select(*keys, "tier", pl.col("value").alias("__q")), on=[*keys, "tier"], how="left")
+             .join(excess.select(*keys, "excess", "scale"), on=keys, how="inner")
+             .sort(*keys, "fee", "tier"))
+    before = pl.col("__q").shift(1, fill_value=0.0).cum_sum().over(keys)   # the quantity of the cheaper tiers
+    last = pl.int_range(pl.len()).over(keys) == pl.len().over(keys) - 1
+    part = pl.when(last).then(pl.col("excess") - before).otherwise(
+        pl.min_horizontal(pl.col("excess") - before, pl.col("__q")))
+    return (tiers.with_columns(__part=pl.max_horizontal(part, pl.lit(0.0)).fill_nan(0.0))
+                 .with_columns(deviation=pl.col("__part") * pl.col("scale"))
+                 .select(*keys, "tier", "deviation", "fee", cost=pl.col("deviation") * pl.col("fee")))
+
+
+def settled_rows(family: str, entity: str, side: str, settled: pl.DataFrame) -> pl.DataFrame:
+    """Report rows (with ``__kind`` = settled) of a :func:`settle_ladder` result ``settled`` keyed ``[entity, d]``
+    (the period of the limit, Utf8): ``family``, the entity column ``entity`` and the side priced."""
+    return settled.select(
+        pl.lit(family).alias("family"), pl.col(entity).alias("entity"), pl.lit(side).alias("side"), "tier",
+        pl.lit(SETTLED).alias("level"), pl.col("d").alias("period"), pl.lit(None, dtype=pl.Utf8).alias("time"),
+        pl.col("deviation").cast(pl.Float64), pl.col("fee").cast(pl.Float64), pl.col("cost").cast(pl.Float64),
+        pl.lit(SETTLED).alias("__kind"))
+
+
+def _cumulative_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
+    """The settled report rows of the flow groups' cumulative-flow fees: per (group, period) realized so far, the
+    excess of the realized average flow R/H over the max (the shortfall below the min) in MW, priced through the fee
+    ladder (tier quantities in MW of average flow) and reported in MWh over the realized hours H.  R and H are the
+    carried history plus this solve's realized flow (the carrier the next solve gets,
+    ``emit/_flowgroup_accumulators``)."""
+    from flextool.engine.preprocess.emit._flowgroup_accumulators import compute_flowgroup_rolling_accumulator
+
+    fees = []
+    for side, limit, sign in (("above", "max", 1.0), ("below", "min", -1.0)):
+        fee = _frame(getattr(flex_data, f"p_flowgroup_fee_{side}_{limit}_cumulative_flow", None))
+        quantity = _frame(getattr(flex_data, f"p_flowgroup_fee_{side}_{limit}_cumulative_flow_quantity", None))
+        cap = _frame(getattr(flex_data, f"pd_{limit}_cumulative_flow", None))
+        if fee is not None and quantity is not None and cap is not None and cap.height > 0:
+            fees.append((side, sign, fee, quantity, cap))
+    if not fees:
+        return []
+    prior = getattr(flex_data, "flowgroup_realized", None)
+    if prior is not None:
+        prior = prior.rename({"g": "group", "d": "period"})
+    carrier = compute_flowgroup_rolling_accumulator(flex_data, sol, prior=prior)
+    if carrier.height == 0:
+        return []
+    realized = getattr(flex_data, "realized_dispatch", None)
+    if realized is None or realized.height == 0:
+        return []
+    periods = realized.select(pl.col("period").cast(pl.Utf8).alias("d")).unique()
+    hist = (carrier.select(pl.col("group").cast(pl.Utf8).alias("g"), pl.col("period").cast(pl.Utf8).alias("d"),
+                           pl.col("flow").alias("R"), pl.col("hours").alias("H"))
+            .join(periods, on="d", how="semi").filter(pl.col("H") > 0.0))
+    out = []
+    for side, sign, fee, quantity, cap in fees:
+        excess = (hist.join(cap.select("g", "d", pl.col("value").alias("__cap")), on=["g", "d"], how="inner")
+                  .select("g", "d", excess=pl.max_horizontal(sign * (pl.col("R") / pl.col("H") - pl.col("__cap")),
+                                                             pl.lit(0.0)),
+                          scale="H"))
+        settled = settle_ladder(excess, ["g", "d"], fee, quantity)
+        if settled.height > 0:
+            out.append(settled_rows(CUMULATIVE_FLOW, "g", side, settled))
+    return out
+
+
 def priced_limits_report(sol: "Solution", flex_data) -> "pl.DataFrame | None":
     """The report rows of every priced-limit family of a solved solve (module docstring), with a ``__kind`` column
-    (step / period / period_total) for the realization filter; None without a fee."""
+    (step / period / period_total / settled) for the realization filter; None without a fee."""
     if flex_data is None or sol is None:
         return None
-    parts = _user_constraint_rows(sol, flex_data)
+    parts = [*_user_constraint_rows(sol, flex_data), *_instant_flow_rows(sol, flex_data),
+             *_cumulative_flow_rows(sol, flex_data)]
     if not parts:
         return None
     return pl.concat(parts, how="vertical_relaxed")
@@ -131,6 +258,8 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
             report.filter(kind == "period_total").join(dispatch, on="period", how="semi"),
             report.filter(kind == "period").join(invest if invest is not None else dispatch, on="period",
                                                  how="semi"),
+            # A solve that realizes no step (a forecast fan with a realized-dispatch sibling) settles nothing.
+            report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
         ], how="vertical_relaxed")
     report = report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), *COLUMNS)
     output_dir = Path(output_dir)
