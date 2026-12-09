@@ -96,6 +96,10 @@ that splits a period between its solves (see Behaviour changes).
 
 ### Fixes
 
+- **Excel keeps infinite values.** An export wrote an `inf` or `-inf` value as an empty cell (except in the ladder
+  sheets), so it was lost on import: a constant, a step of a time series (where `inf` leaves a limit out, e.g. a
+  `max_instant_flow` on weekdays only), a period or a multi-index value. The export now writes the text `inf` /
+  `-inf`, which the import reads back as a number, as it already did for a typed `inf`.
 - **Excel time series and multi-index maps of multi-dimensional classes import.** On a `_t` or `_s` sheet the
   importer read only the first part of the entity name of a class with several dimensions (for example
   `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
