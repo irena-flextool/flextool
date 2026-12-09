@@ -62,6 +62,26 @@ def test_no_version_at_all(monkeypatch, metadata_says) -> None:
     assert install_info.flextool_version_label() == "unknown"
 
 
+@pytest.mark.parametrize(("git", "expected"), [
+    ("dir", True),                                   # a clone
+    ("gitdir: /repo/.git/worktrees/wt\n", True),     # a worktree: .git is a file pointing to its git directory
+    ("not a pointer", False),                        # some other file named .git
+    (None, False),                                   # no .git: a source tree that is not a checkout
+])
+def test_a_checkout_root_has_git_as_a_directory_or_a_worktree_file(tmp_path, git, expected) -> None:
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "flextool"\n', encoding="utf-8")
+    if git == "dir":
+        (tmp_path / ".git").mkdir()
+    elif git is not None:
+        (tmp_path / ".git").write_text(git, encoding="utf-8")
+    assert install_info.is_checkout_root(tmp_path) is expected
+
+
+def test_a_checkout_root_needs_its_pyproject(tmp_path) -> None:
+    (tmp_path / ".git").mkdir()
+    assert install_info.is_checkout_root(tmp_path) is False
+
+
 def test_this_checkout_reports_its_pyproject_version() -> None:
     import tomllib
 

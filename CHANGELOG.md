@@ -95,6 +95,10 @@ solves the same model, and a model without the new values solves the same LP as 
   columns of the stochastic `_s` sheet when the database also held a stochastic value of it, and the import dropped
   them. Such period + time values now have a sheet of their own, `<class>_pt` (`<class>_pt_<parameter>` when the
   class has several). A 2-level map of a parameter that takes no stochastic map stays on its `_s` sheet.
+- **A FlexTool installed from a git worktree is recognised as a git checkout.** In a worktree (`git worktree add`)
+  `.git` is a file, not a directory, so FlexTool took such an editable install for a PyPI install: it showed the
+  version of the last `pip install -e .` instead of the checkout's, and its update offered `pip install --upgrade`
+  instead of `git pull`.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

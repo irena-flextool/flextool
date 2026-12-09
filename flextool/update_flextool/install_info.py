@@ -34,16 +34,32 @@ def git_checkout_root() -> Path | None:
 
     Relies on the imported package's own location: an editable install imports
     ``flextool`` straight from the source tree, so its parent directory holds
-    both ``.git`` and ``pyproject.toml``.  A wheel install imports from
-    ``site-packages`` and fails this test (returns ``None``).
+    both ``.git`` and ``pyproject.toml`` (:func:`is_checkout_root`).  A wheel
+    install imports from ``site-packages`` and fails this test (returns ``None``).
     """
     import flextool
 
     pkg_dir = Path(flextool.__file__).resolve().parent  # …/flextool
     repo_root = pkg_dir.parent
-    if (repo_root / ".git").is_dir() and (repo_root / "pyproject.toml").is_file():
-        return repo_root
-    return None
+    return repo_root if is_checkout_root(repo_root) else None
+
+
+def is_checkout_root(root: Path) -> bool:
+    """Whether *root* is the top of a git checkout of FlexTool: it has ``pyproject.toml`` and ``.git``, a directory
+    in a clone or, in a worktree (``git worktree add``), a file that points to the worktree's git directory
+    (``gitdir: …``).  The callers only run git with the checkout as the working directory, which git resolves either
+    way."""
+    git = root / ".git"
+    if not (root / "pyproject.toml").is_file():
+        return False
+    if git.is_dir():
+        return True
+    if git.is_file():
+        try:
+            return git.read_text(encoding="utf-8").startswith("gitdir:")
+        except OSError:
+            return False
+    return False
 
 
 def is_git_install() -> bool:
