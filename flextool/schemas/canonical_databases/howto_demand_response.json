@@ -17,6 +17,10 @@
       ""
     ],
     [
+      "dr_shift_holding",
+      ""
+    ],
+    [
       "dr_window",
       ""
     ],
@@ -8652,6 +8656,16 @@
       "dr_shift"
     ],
     [
+      "connection",
+      "shift_link",
+      "transfer_method",
+      [
+        "\"exclusive_mip\"",
+        "str"
+      ],
+      "dr_shift_holding"
+    ],
+    [
       "model",
       "dr_model",
       "solves",
@@ -8864,12 +8878,42 @@
     [
       "storage",
       "town_shift",
+      "storage_max_advance_time",
+      [
+        "4.0",
+        "float"
+      ],
+      "dr_shift_holding"
+    ],
+    [
+      "storage",
+      "town_shift",
+      "storage_max_delay_time",
+      [
+        "4.0",
+        "float"
+      ],
+      "dr_shift_holding"
+    ],
+    [
+      "storage",
+      "town_shift",
       "storage_method",
       [
         "\"node_is_the_storage\"",
         "str"
       ],
       "dr_shift"
+    ],
+    [
+      "storage",
+      "town_shift",
+      "storage_state_reference_value",
+      [
+        "0.5",
+        "float"
+      ],
+      "dr_shift_holding"
     ],
     [
       "storage",
@@ -9114,6 +9158,21 @@
       null
     ],
     [
+      "dr_shift_holding",
+      "base",
+      "dr_shift"
+    ],
+    [
+      "dr_shift_holding",
+      "dr_shift",
+      "dr_shift_holding"
+    ],
+    [
+      "dr_shift_holding",
+      "dr_shift_holding",
+      null
+    ],
+    [
       "dr_window",
       "base",
       "dr_price"
@@ -9157,6 +9216,11 @@
     ],
     [
       "dr_shift",
+      false,
+      ""
+    ],
+    [
+      "dr_shift_holding",
       false,
       ""
     ],
