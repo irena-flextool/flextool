@@ -147,7 +147,7 @@ def test_two_tier_ladder(tmp_path_factory, free_and_hard, tiers) -> None:
 
 @pytest.mark.parametrize("fee, coal, ratio", [(5.0, 0.0, 5.0 / 49.0), (60.0, 150.0, 1.0)])
 def test_fee_on_the_free_side(tmp_path_factory, free_and_hard, fee, coal, ratio) -> None:
-    """less_than 150 with fee_below: below the constant costs the fee (D5); the row is an equality."""
+    """less_than 150 with fee_below: being below the constant (the side the sense leaves free) costs the fee; the row is an equality."""
     free, _hard, delta = free_and_hard
     steps = _run(tmp_path_factory, f"fee_free_side_{int(fee)}",
                  [["constraint", "coal_plant_floor", "sense", b64("less_than", "str")],
@@ -282,10 +282,10 @@ def test_bad_fee_is_an_error(tmp_path_factory, value, words) -> None:
 # Results
 
 
-def _outputs(tmp_path_factory, alt: str, values: list, chain: list[str] = FLOOR) -> Path:
+def _outputs(tmp_path_factory, alt: str, values: list, chain: list[str] = FLOOR, **kw) -> Path:
     from tests.engine._unit_db import write_run_outputs
 
-    steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain)
+    steps, wf, scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=chain, **kw)
     return write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
 
 
@@ -344,15 +344,69 @@ def _cap_floor(fee: "list | None") -> list:
     return values + ([["constraint", "cap_floor", "fee_below", fee]] if fee is not None else [])
 
 
-def test_row_of_constants_with_a_fee_pays_the_shortfall(tmp_path_factory) -> None:
-    """500 >= 600 cannot hold: without a fee the run stops; with fee_below the row is built and the shortfall is
-    600 - 500 = 100 MW."""
+def _fee_d(pq: Path) -> tuple[list[float], list[float]]:
+    d = pl.read_parquet(pq / "constraint_fee_d_cstp.parquet")
+    (dev,) = [c for c in d.columns if "'deviation'" in c]
+    (cost,) = [c for c in d.columns if "'cost'" in c]
+    return d[dev].to_list(), d[cost].to_list()
+
+
+def test_row_of_constants_with_a_fee_pays_the_shortfall(tmp_path_factory, free_and_hard) -> None:
+    """500 >= 600 cannot hold: without a fee the run stops; with fee_below 20 the row is built and the shortfall is
+    600 - 500 = 100 MW, a year's fee of 20·100 = 2000 CUR.  The objective rises by 2000·inflation_op over the run
+    without the constraint; case 1 rose by 20·150 MW in each step, 20·150·8760·inflation_op (the 48 h are scaled to a
+    year), so the ratio of the two rises is 100 / (150·8760).  The report and the cost line hold the 2000 CUR."""
+    free, _hard, delta = free_and_hard
     with pytest.raises(FlexToolConfigError, match="cannot hold"):
         _RUNS.get(tmp_path_factory, alt="fee_capfloor_hard", values=_cap_floor(None), base_chain=BASE,
                   entities=_CAP_FLOOR)
     steps = _run(tmp_path_factory, "fee_capfloor", _cap_floor(scalar(20.0)), chain=BASE, entities=_CAP_FLOOR)
     dev = utf8(_last(steps).solution.value("vq_constraint_below_period"))
     assert dev["value"].to_list() == pytest.approx([100.0], abs=1e-6)
+    no_floor = _obj(_run(tmp_path_factory, "fee_no_floor", [], chain=BASE))
+    delta_case1 = delta * 20.0 / 49.0
+    assert (_obj(steps) - no_floor) / delta_case1 == pytest.approx(100.0 / (150.0 * 8760.0), rel=1e-7)
+    pq = _outputs(tmp_path_factory, "fee_capfloor", _cap_floor(scalar(20.0)), chain=BASE, entities=_CAP_FLOOR)
+    assert _fee_d(pq) == (pytest.approx([100.0], abs=1e-6), pytest.approx([2000.0], rel=1e-7))
+    annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
+    (line,) = [c for c in annual.columns if "'user constraint period fee'" in c]
+    assert annual[line].to_list() == pytest.approx([2000.0 / 1e6], rel=1e-7)
+
+
+def test_row_of_constants_in_rolls_pays_one_year(tmp_path_factory) -> None:
+    """The same row in the rolling solve (24 h horizon, 12 h jump, 48 h): each roll realizes 12 h, a quarter of
+    the period, and reports a quarter of the year's fee; the four add up to one year, 100 MW and 2000 CUR (before,
+    each roll charged the whole year).  Each roll's objective charges its window's share: 24 h of 48 (12 h for the
+    last, which ends at 48 h), so the rolls' fee terms are (3·0.5 + 0.25)·2000·inflation_op, with the look-ahead."""
+    pq = _outputs(tmp_path_factory, "fee_capfloor_roll", _ROLLING + _cap_floor(scalar(20.0)), chain=BASE,
+                  entities=_CAP_FLOOR)
+    assert _fee_d(pq) == (pytest.approx([100.0], abs=1e-6), pytest.approx([2000.0], rel=1e-7))
+
+
+def test_constants_breaking_the_hard_side_with_a_fee_on_the_free_side_cannot_hold(tmp_path_factory) -> None:
+    """cap_floor as less_than 400: the constant 500 breaks the hard side (above); a fee_below prices only the free
+    side, so the row still cannot hold: the readable error, not an infeasible solve."""
+    values = [v for v in _cap_floor(scalar(20.0)) if v[2] not in ("sense", "constant")]
+    values += [["constraint", "cap_floor", "sense", b64("less_than", "str")],
+               ["constraint", "cap_floor", "constant", scalar(400.0)]]
+    with pytest.raises(FlexToolConfigError, match="cannot hold"):
+        _RUNS.get(tmp_path_factory, alt="fee_capfloor_free_side", values=values, base_chain=BASE,
+                  entities=_CAP_FLOOR)
+
+
+def test_free_side_ladder_closed_from_the_first_tier(tmp_path_factory, free_and_hard) -> None:
+    """less_than 150 with a fee_below ladder whose first tier has price inf: no deviation below is allowed, so the
+    row is an equality (coal_plant 150 MW, the objective of the hard floor), as a finite ladder bounds the free side.
+    A constant inf is no fee: the side stays free (coal_plant 0 MW)."""
+    _free, hard, _delta = free_and_hard
+    less = [["constraint", "coal_plant_floor", "sense", b64("less_than", "str")]]
+    closed = _run(tmp_path_factory, "fee_closed_ladder",
+                  less + [["constraint", "coal_plant_floor", "fee_below", ladder([("t1", float("inf"), None)])]])
+    assert _coal(_last(closed)) == [150.0] * 48
+    assert _obj(closed) == pytest.approx(hard, rel=1e-9)
+    open_ = _run(tmp_path_factory, "fee_inf_constant",
+                 less + [["constraint", "coal_plant_floor", "fee_below", scalar(float("inf"))]])
+    assert _coal(_last(open_)) == [0.0] * 48
 
 
 def test_time_fee_on_one_constraint_and_period_rows_on_another(tmp_path_factory) -> None:

@@ -155,6 +155,21 @@ def fee_cost(var: "Var", fee: Param, weight: "Param | Expr") -> Expr:
     return Sum(var * fee * weight)
 
 
+def window_share(b: "_Build", periods: pl.DataFrame) -> Param:
+    """``(d,)`` the share of each period of ``periods`` that this solve covers (``p_window_fraction``: 1 for a solve
+    that holds the period whole, a roll's window over the complete solve's period; 1 where it has no row).  A
+    per-period fee on a row that every roll builds (a row of capacity terms only) is charged by it, so the rolls of a
+    period pay one year's fee between them over their realized parts, as the operating costs (each roll's
+    objective also pays its look-ahead, as for the operating costs)."""
+    per = periods.select("d").unique(maintain_order=True)
+    wf = getattr(b.d, "p_window_fraction", None)
+    if wf is None:
+        return Param(("d",), per.with_columns(value=pl.lit(1.0)))
+    frame = wf.frame.collect() if isinstance(wf.frame, pl.LazyFrame) else wf.frame
+    left, right = align_join_dtypes(per, frame.select("d", pl.col("value").cast(pl.Float64)), ("d",))
+    return Param(("d",), left.join(right, on="d", how="left").with_columns(pl.col("value").fill_null(1.0)))
+
+
 def period_weight(b: "_Build", periods: pl.DataFrame) -> Param:
     """``(d,)`` weight of a per-period fee: inflation_op[d]·bw[d] over ``periods`` (``d``), bw = pd_branch_weight
     (1 where it has no row).  The fee of a per-period row is per year: inflation_op sums the discounted years the

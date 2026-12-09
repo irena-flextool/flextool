@@ -20,9 +20,10 @@ live, :func:`write_priced_limits_report` reads the deviation variables of every 
                other per-step costs), deviation · fee on a period row (a year's cost) and on a settled row (the cost
                over the realized part of the period, as a sum of step costs)
 
-Step rows are filtered to the steps the solve realizes, period rows to the periods whose dispatch it realizes (a
-row per period of capacity terms only: the periods whose investments it realizes), settled rows to the periods whose
-dispatch it realizes.  A coarse row's deviation is a level over its coarse step, written on each of its fine steps.
+Step rows are filtered to the steps the solve realizes, period rows and settled rows to the periods whose dispatch it
+realizes.  A row of capacity terms only (built in every roll) reports the share of the period the solve realizes:
+deviation and cost × Σ_{realized t of d} step_duration / 8760 / period_share[d], keyed by the solve's first
+realized step of the period, so the rolls of a period add up to its year (as the objective, ``window_share``).  A coarse row's deviation is a level over its coarse step, written on each of its fine steps.
 :func:`read_priced_limits_parts` unions the solves (a row from the last solve that has it, as the other outputs), so
 the last solve that realizes steps of a period settles it.
 
@@ -62,7 +63,6 @@ SETTLED_RUN = "settled_run"
 #: The family of the profiles' fees; its entity is the row's entity, node and profile joined by ENTITY_SEPARATOR.
 PROFILE = "profile"
 ENTITY_SEPARATOR = "\x1f"
-_REALIZED_INVEST_KEY = "solve_data/realized_invest_periods_of_current_solve"
 
 
 def _frame(param) -> "pl.DataFrame | None":
@@ -359,6 +359,26 @@ def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_fold
     return pl.concat(parts, how="vertical_relaxed")
 
 
+def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data) -> pl.DataFrame:
+    """The rows of capacity terms only (``kind == "period"``) on the periods of the realized ``steps`` (period,
+    time), deviation and cost × the share of the period the solve realizes (module docstring), ``time`` = the
+    solve's first realized step of the period."""
+    if rows.height == 0 or steps.height == 0:
+        return rows.clear()
+    from flextool.engine.input._constants import HOURS_PER_YEAR
+
+    sd = _frame(flex_data.p_step_duration).rename({"d": "period", "t": "time", "value": "__sd"})
+    share = _frame(flex_data.p_period_share).rename({"d": "period", "value": "__ps"})
+    realized = (steps.join(sd, on=["period", "time"], how="inner")
+                .group_by("period").agg(pl.col("__sd").sum(), pl.col("time").min().alias("__first"))
+                .join(share, on="period", how="inner")
+                .with_columns((pl.col("__sd") / HOURS_PER_YEAR / pl.col("__ps")).alias("__r")))
+    return (rows.join(realized.select("period", "__first", "__r"), on="period", how="inner")
+            .with_columns(time=pl.col("__first"), deviation=pl.col("deviation") * pl.col("__r"),
+                          cost=pl.col("cost") * pl.col("__r"))
+            .drop("__first", "__r"))
+
+
 def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str, provider=None,
                                work_folder: "Path | None" = None) -> "pl.DataFrame | None":
     """Evaluate and persist the compliance fees of one solve (module docstring); returns the rows written (a
@@ -371,16 +391,11 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
     steps = _realized_steps(flex_data, provider)
     if steps is not None:
         dispatch = steps.select("period").unique()
-        invest = None
-        if provider is not None and provider.has(_REALIZED_INVEST_KEY):
-            rip = provider.get(_REALIZED_INVEST_KEY)
-            invest = rip.select(pl.col(rip.columns[0]).cast(pl.Utf8).alias("period")).unique()
         kind = pl.col("__kind")
         report = pl.concat([
             report.filter(kind == "step").join(steps, on=["period", "time"], how="semi"),
             report.filter(kind == "period_total").join(dispatch, on="period", how="semi"),
-            report.filter(kind == "period").join(invest if invest is not None else dispatch, on="period",
-                                                 how="semi"),
+            _realized_share(report.filter(kind == "period"), steps, flex_data),
             # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
             # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
