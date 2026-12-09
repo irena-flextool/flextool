@@ -1,7 +1,8 @@
 ## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price (data version 87)
 
 Data version 87 adds parameters and widens the allowed value types of `commodity.price`: a migrated database
-solves the same model, and a model without the new values solves the same LP as in 4.8.0.
+solves the same model, and a model without the new values solves the same LP as in 4.8.0, except a chain of solves
+that splits a period between its solves (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
