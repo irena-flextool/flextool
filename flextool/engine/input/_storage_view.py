@@ -31,7 +31,8 @@ A built-in storage S on node X becomes internal entities with reserved names (:f
   discharges it: efficiency √``round_trip_efficiency``, unit size the flow size, the ``*_flow`` costs,
   ``other_operational_cost``, the lifecycle values of S and an ``invest_method`` without limits (the limits are the
   energy side's).  A ``simultaneous_allowed`` storage with ``round_trip_efficiency`` 1 and no variable cost gets one
-  signed flow instead (``no_losses_no_variable_cost``, :func:`_signed_flow`);
+  signed flow instead (``no_losses_no_variable_cost``, :func:`_signed_flow`), unless a max holding time acts on it
+  (:data:`HOLDING_PARAMETERS`, its own or a group's: its rows count the charge and the discharge apart);
 * ``separate``: unit ``S|charge`` (input X, output ``S|state``; ``charge_efficiency``, ``unit_size_charge``, the
   ``*_charge`` costs) and unit ``S|discharge`` (input ``S|state``, output X; ``discharge_efficiency``,
   ``unit_size_discharge``, the ``*_discharge`` costs), each with the lifecycle of S and an ``invest_method`` without
@@ -103,7 +104,7 @@ NODE_PARAMETERS: dict[str, str] = {name: name for name in (
     "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
     "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
     "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_balance_window", "storage_binding_method",
-    "storage_nested_method", "storage_nested_shortfall_penalty", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
+    "storage_max_advance_time", "storage_max_delay_time", "storage_nested_method", "storage_nested_shortfall_penalty", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
     "storage_state_reference_price", "storage_state_reference_value", "storage_state_start")}
 NODE_PARAMETERS.update({"invest_cost_energy": "invest_cost", "fixed_cost_energy": "fixed_cost",
                         "unit_size_energy": "virtual_unitsize", "number_of_existing_storages": "existing"})
@@ -227,10 +228,21 @@ CONNECTION_LIFECYCLE: tuple[str, ...] = (
 #: The connection's ``transfer_method`` of a loss-free storage without variable cost: one signed flow
 #: (:func:`_signed_flow`).
 SIGNED_FLOW = "no_losses_no_variable_cost"
+#: The max holding time parameters (on the storage, or on a group of its ``group__storage``): a storage they act on
+#: keeps two flows (no :data:`SIGNED_FLOW`) and uses its ``storage_state_reference_value`` as their baseline (no note
+#: W-0319).
+HOLDING_PARAMETERS: tuple[str, ...] = ("storage_max_advance_time", "storage_max_delay_time")
 #: ``charge_discharge_method`` → the connection's ``transfer_method``.
 TRANSFER_METHOD: dict[str, str] = {
     "combined_limit": "regular", "simultaneous_allowed": "regular", "exclusive_mip": "exclusive_mip",
     "charge_only": "unidirectional", "discharge_only": "unidirectional"}
+
+
+def held_storages(group_storage: Iterable[tuple[str, str]], holding_groups: Iterable[str]) -> set[str]:
+    """The storages of the ``group__storage`` links ``(group, storage)`` whose group is one of *holding_groups* (the
+    groups with a :data:`HOLDING_PARAMETERS` value): the *held* storages of :func:`build_storage_view`."""
+    groups = set(holding_groups)
+    return {storage for group, storage in group_storage if group in groups}
 
 
 def state_node_name(storage: str) -> str:
@@ -549,11 +561,12 @@ def _shared(storage: str, given: Mapping[str, Any], value, errors: list[str]) ->
 
 
 def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors: list[str],
-                conversion: float = 1.0, flow_profiles: bool = False) -> BuiltInStorage | None:
+                conversion: float = 1.0, flow_profiles: bool = False, holding: bool = False) -> BuiltInStorage | None:
     """The internal parts of the ``round_trip`` storage *storage* on *node*; *given*: its explicit values, *value*:
     ``name -> resolved value`` (explicit, else the storage default), both in the storage's unit; *conversion*: its
     ``unit_conversion`` (the parts are in the node's unit, :func:`to_state_unit`); *flow_profiles*: a profile limits
-    its charge or discharge.  Appends to *errors* and returns ``None`` on an input error."""
+    its charge or discharge; *holding*: a max holding time acts on it (two flows, never the signed flow).  Appends to
+    *errors* and returns ``None`` on an input error."""
     raw_value = value
     given = {name: to_state_unit(name, v, conversion) for name, v in given.items()}
 
@@ -587,8 +600,8 @@ def _round_trip(storage: str, node: str, given: Mapping[str, Any], value, errors
     elements = (flow, state, node) if method == "discharge_only" else (flow, node, state)
     coeffs = {p: given.get(f"constraint_{p}_coeff") for p in ("charge", "discharge")
               if given.get(f"constraint_{p}_coeff") is not None}
-    # A profile or a coefficient on one direction needs that direction's own arc.
-    signed = (not flow_profiles and not coeffs
+    # A profile, a coefficient on one direction or a max holding time needs each direction's own arc.
+    signed = (not flow_profiles and not coeffs and not holding
               and _signed_flow(method, leaves, given.get("other_operational_cost"), shared["cost_method"]))
     conn: dict[str, Any] = {"efficiency": _apply(rte, math.sqrt), "virtual_unitsize": float(sizes["unit_size_flow"]),
                             "availability": shared["availability"],
@@ -738,7 +751,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                        node_units: Mapping[str, Any] | None = None,
                        profile_links: Mapping[tuple[str, str], tuple[str, str]] | None = None,
                        reserve_links: Iterable[tuple[str, str, str, str]] = (),
-                       warn: bool) -> StorageView:
+                       held: Iterable[str] = (), warn: bool) -> StorageView:
     """The :class:`StorageView` of the active *storages*, their active ``storage__node`` *links* ``(storage,
     node)``, their resolved ``storage_method`` (*methods*), the resolved ``node_type`` of every node
     (*node_types*), their explicit ``unit_size_energy`` (*unit_sizes*), the raw ``index_name`` path of each
@@ -747,7 +760,9 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     (*defaults*), the names of the user's nodes, units and connections (*entity_names*, for the reserved names),
     the explicit ``unit_of_measure`` of the nodes (*node_units*; none: MWh) and the active ``storage__profile``
     links with their resolved ``profile_target`` and ``profile_method`` (*profile_links*: ``{(storage, profile):
-    (target, method)}``) and the active ``reserve__upDown__storage__node`` links (*reserve_links*).
+    (target, method)}``), the active ``reserve__upDown__storage__node`` links (*reserve_links*) and the storages a
+    group's max holding time acts on (*held*: in a ``group__storage`` of a group with a :data:`HOLDING_PARAMETERS`
+    value).
 
     Raises :class:`FlexToolConfigError` (all errors in one message) for a storage linked to more than one node, a
     storage on a node that is not a ``balance`` node, more than one ``node_is_the_storage`` storage on a node, a
@@ -766,7 +781,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     combined_limit left out), warning W-0317 (a built-in storage in another unit than its node's without a
     ``unit_conversion``, or with a ``unit_conversion`` other than 1 but no ``unit_of_measure``) and note W-0319 (a
     ``storage_state_reference_value`` the engine does not use: another ``storage_solve_horizon_method``, or an end fixed
-    by ``storage_start_end_method`` or tied to the start by ``storage_binding_method``)."""
+    by ``storage_start_end_method`` or tied to the start by ``storage_binding_method``; not for a storage a max holding
+    time acts on, whose baseline it is)."""
     from flextool import units_of_measure as uom
     from flextool.engine.input._solve_state import FlexToolConfigError
 
@@ -779,6 +795,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     defaults = defaults or {}
     profile_links = profile_links or {}
     flow_profiles = {storage for (storage, _f), (target, _m) in profile_links.items() if target != "state"}
+    held = set(held)
     taken = set(entity_names)
     errors: list[str] = []
     misshaped: set[tuple[str, str]] = set()
@@ -821,7 +838,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                                                           "unit_size_discharge")):
             continue
         given = {name: by[storage] for name, by in values.items() if storage in by}
-        if given.get("storage_state_reference_value") is not None:
+        holding = storage in held or any(given.get(name) is not None for name in HOLDING_PARAMETERS)
+        if given.get("storage_state_reference_value") is not None and not holding:
             why = _reference_unused_why(lambda n: given.get(n, defaults.get(n)))
             if why is not None:
                 reference_unused[storage] = why
@@ -852,7 +870,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                               f"storage_method {SEPARATE if method == ROUND_TRIP else ROUND_TRIP}).")
                 continue
             build = _round_trip if method == ROUND_TRIP else _separate
-            extra = {"flow_profiles": storage in flow_profiles} if method == ROUND_TRIP else {}
+            extra = {"flow_profiles": storage in flow_profiles, "holding": holding} if method == ROUND_TRIP else {}
             part = build(storage, node, {**given, "unit_size_energy": unit_sizes.get(storage)}, lambda n: (
                 given[n] if n in given else defaults.get(n)), errors, 1.0 if conversion is None else float(conversion),
                 **extra)

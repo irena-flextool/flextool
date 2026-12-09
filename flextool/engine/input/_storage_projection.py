@@ -27,12 +27,13 @@ def apply_storage_view(reader) -> None:
     """
     from flextool.engine.input._storage_view import (
         CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_PROFILE_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE,
-        GROUP_STORAGE_NODE, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES, PROFILE_TARGET, STORAGE_COMBINED_LIMIT,
+        GROUP_STORAGE_NODE, HOLDING_PARAMETERS, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES, PROFILE_TARGET, STORAGE_COMBINED_LIMIT,
         STORAGE_EXCLUSIVE,
         STORAGE_INTERNAL_ENTITY, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE, STORAGE_TIE,
         StorageView,
         build_storage_view,
         fee_to_state_unit,
+        held_storages,
         to_state_unit,
     )
 
@@ -111,6 +112,10 @@ def apply_storage_view(reader) -> None:
         return {eid: str(given.get(eid, own_default) or fallback) for eid in profile_rows}
 
     targets, profile_methods = resolved(PROFILE_TARGET, "state"), resolved("profile_method", "none")
+    gid = reader._class_name_to_id.get("group")
+    holding_groups = set() if gid is None else {
+        reader._entity_by_id[eid][1] for name in HOLDING_PARAMETERS for eid, v in explicit(gid, name).items()
+        if v is not None and eid in reader._entity_by_id}
     view = build_storage_view(
         storages=storage_name.values(),
         links=[tuple(el) for _, _, el in rows_of("storage__node") if el],
@@ -124,6 +129,7 @@ def apply_storage_view(reader) -> None:
                     if eid in reader._entity_by_id},
         profile_links={el: (targets[eid], profile_methods[eid]) for eid, el in profile_rows.items()},
         reserve_links=[tuple(el) for _e, _n, el in rows_of(STORAGE_RESERVE_CLASS) if el],
+        held=held_storages([tuple(el) for _e, _n, el in rows_of("group__storage") if el], holding_groups),
         warn=False)
     reader.storage_view = view
     # The internal entities of the built-in storages (connection or units, with their arcs), with their own values.

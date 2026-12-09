@@ -1599,6 +1599,9 @@ def native_run_model(state, solver) -> int:
         _realized = carry_router.window_realized(solve, _first_step, quiet=_upper_fixed)
         sub_solve_provider.put(_provider_keys.HANDOFF_WINDOW_REALIZED, _realized if _realized is not None else
                                _provider_translators._empty_handoff_frame(_provider_keys.HANDOFF_WINDOW_REALIZED))
+        _history = carry_router.holding_history(solve, _first_step, quiet=_upper_fixed)
+        sub_solve_provider.put(_provider_keys.HANDOFF_HOLDING_HISTORY, _history if _history is not None else
+                               _provider_translators._empty_handoff_frame(_provider_keys.HANDOFF_HOLDING_HISTORY))
         _step_carriers = carry_router.step_carriers(solve, _first_step)
         _provider_translators.translate_handoff_to_provider(
             _carry_routing.RoutedCarriers(_step_carriers), sub_solve_provider,

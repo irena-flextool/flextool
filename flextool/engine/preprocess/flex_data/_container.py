@@ -659,6 +659,16 @@ class FlexData:
     p_storage_balance_window: Param | None = None
     pg_storage_balance_window: Param | None = None
     group_storage_member: pl.DataFrame | None = None
+    # storage_max_advance_time / storage_max_delay_time [h] of each storage node (n, d) and group (g, d)
+    # (model/core/_storage_holding.py).
+    p_storage_max_advance_time: Param | None = None
+    p_storage_max_delay_time: Param | None = None
+    pg_storage_max_advance_time: Param | None = None
+    pg_storage_max_delay_time: Param | None = None
+    # What entered and left each holding-time storage node in the realised steps of earlier solves (MWh, as at the
+    # start of this solve): (node, period, start, duration, q_in, q_out), the max holding time's history
+    # (model/core/_storage_holding.py).
+    holding_history: pl.DataFrame | None = None
     # The state (MWh) at the start of each window that an earlier solve began and this solve continues:
     # (kind, entity, period, start, value), kind node / group (handoff/window_start_state, model/_storage_windows.py).
     window_start_state: pl.DataFrame | None = None

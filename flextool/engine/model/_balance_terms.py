@@ -40,7 +40,7 @@ def _arcs_for(frame: "pl.DataFrame | None", group_nodes: "pl.DataFrame | None",
 
 def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataFrame | None" = None,
                        group_nodes: "pl.DataFrame | None" = None, exclude_arcs: "pl.DataFrame | None" = None,
-                       per_step: bool = False) -> dict:
+                       per_step: bool = False, step_as: "tuple[str, str] | None" = None) -> dict:
     """Flow terms of nodeBalance_eq in MWh, open dims (n, d, t); (n, b, t) with ``at_branch``.
 
     sink_flow[n,d,t]          =   Σ_{(p,s,n) ∈ flow_to_n} v_flow[p,s,n,d,t] · unitsize[p] · Δt[d,t]
@@ -68,6 +68,10 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
     * ``per_step``: the terms are power (MW), without the Δt factor.
 
     The start-up draw is energy per event, not capacity: it is left out with ``per_step`` or ``group_nodes``.
+
+    ``step_as`` ``(d name, t name)``: every variable and every (d,t) parameter indexed by those dims instead of
+    (d, t), open dims (n, <d name>, <t name>) (the steps of the max holding time's windows,
+    ``core._storage_holding``); the start-up draw is left out (a holding-time storage is no start-up input node).
     """
     d = b.d
     terms: dict = {}
@@ -75,13 +79,18 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
         return terms
     names = None if nodes is None else sorted({str(x) for x in nodes.get_column("n").to_list()})
 
+    rename = {"d": "b"} if at_branch else {"d": step_as[0], "t": step_as[1]} if step_as is not None else None
+
     def var(v):
-        return _var_view(v, "__nab", {"d": "b"}) if at_branch else v
+        if at_branch:
+            return _var_view(v, "__nab", {"d": "b"})
+        return _var_view(v, "__at_step", rename, to_axis=True) if rename is not None else v
 
     def at_dt(param: Param, dims: tuple) -> Param:
-        if not at_branch:
+        if rename is None:
             return param
-        return Param(tuple("b" if x == "d" else x for x in dims), param.frame.rename({"d": "b"}))
+        return Param(tuple(rename.get(x, x) for x in dims), param.frame.rename({k: v for k, v in rename.items()
+                                                                               if k in param.frame.columns}))
 
     def arcs(frame):
         return _arcs_for(_at_nodes(frame, names), group_nodes, exclude_arcs)
@@ -121,7 +130,7 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
         terms["source_noEff"] = -Sum(
             energy(Where(v_flow * d.p_unitsize, from_noEff)),
             over=("p", "source", "sink"))
-    if b.has_startup_draw and not per_step and group_nodes is None:
+    if b.has_startup_draw and not per_step and group_nodes is None and step_as is None:
         from flextool.engine.model.core._conversion import _startup_draw
         startup_pn = _at_nodes(getattr(d, "startup_to_balance", None), names)
         for key, term in _startup_draw(b, startup_pn, at_branch=at_branch):

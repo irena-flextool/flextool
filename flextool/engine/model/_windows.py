@@ -22,10 +22,10 @@ API (each frame has Utf8 keys ``d`` / ``t``, hours Float64):
   gap, a block start or the start of the solve).
 * :func:`step_windows` — the window of length W (per entity and period) that holds each step:
   ``(*keys, d, t, w_start, w_end, closes)``; ``closes``: the step ends its window.
-* :func:`walk_back` — from anchor steps back along each one's path to an hour ``from_hour``: the members with the
-  share of their hours after ``from_hour`` (a step partly after it counts with that share: the per-step sliding
-  windows of max holding time use this with ``from_hour`` = end − N), and per anchor its first member and whether
-  the walk reached ``from_hour`` (else the window began before the solve).
+* :func:`walk_back` — from anchor steps back along each one's path (or its entity's own path) to an hour
+  ``from_hour``: the members with the share of their hours after ``from_hour`` (a step partly after it counts with
+  that share: the per-step sliding windows of max holding time use this with ``from_hour`` = end − N), and per anchor
+  its first member and whether the walk reached ``from_hour`` (else the window began before the solve).
 * :func:`window_firsts` — the first step of each step's fixed window on its path (pointer doubling).
 * :func:`fixed_windows` — the windows of length W that close in the solve and their first steps
   (:class:`FixedWindows`, whose ``members()`` walks them).  A row per window sits at its last step ``(d_end,
@@ -154,8 +154,8 @@ class Walk:
 
     ``members``: ``(*keys, d_end, t_end, d, t, share)``, the anchor step itself included (share 1 when
     ``from_hour`` is at or before its start).  ``first``: ``(*keys, d_end, t_end, d_first, t_first, reached)`` per
-    anchor, the earliest member and whether it starts at ``from_hour`` (False: the path ends before, at the start of
-    the solve: the window began in an earlier solve).
+    anchor, the earliest member and whether it starts at or before ``from_hour`` (False: the path ends before, at the
+    start of the solve: the window began in an earlier solve).
     """
     members: pl.DataFrame
     first: pl.DataFrame
@@ -163,8 +163,10 @@ class Walk:
 
 def walk_back(clk: pl.DataFrame, path: pl.DataFrame, anchors: pl.DataFrame, keys: list[str]) -> Walk:
     """Walk from each anchor ``(*keys, d, t, from_hour)`` back along :func:`time_path` while the steps end after
-    ``from_hour`` (:class:`Walk`).  One join per step of the longest walk: for the first step of a fixed window
-    alone, :func:`window_firsts` is faster."""
+    ``from_hour`` (:class:`Walk`).  A ``path`` that has key columns (of ``keys``) is per entity: each anchor follows
+    the path of its own entity (the max holding time walks each storage's own state chain).  One join per step of the
+    longest walk: for the first step of a fixed window alone, :func:`window_firsts` is faster."""
+    on = [*(k for k in keys if k in path.columns), "d", "t"]
     hours = clk.select("d", "t", "hour", "duration", "end")
     cur = (anchors.select(*keys, "d", "t", pl.col("from_hour").cast(pl.Float64))
            .with_columns(d_end=pl.col("d"), t_end=pl.col("t"))
@@ -174,7 +176,7 @@ def walk_back(clk: pl.DataFrame, path: pl.DataFrame, anchors: pl.DataFrame, keys
     for _ in range(clk.height):
         nxt = (cur.filter(pl.col("hour") > pl.col("from_hour") + EPS)
                .select(*keys, "d_end", "t_end", "from_hour", "d", "t")
-               .join(path, on=["d", "t"], how="inner")
+               .join(path, on=on, how="inner")
                .select(*keys, "d_end", "t_end", "from_hour", pl.col("d_prev").alias("d"), pl.col("t_prev").alias("t"))
                .join(hours, on=["d", "t"], how="inner")
                .filter(pl.col("end") > pl.col("from_hour") + EPS))
@@ -189,7 +191,7 @@ def walk_back(clk: pl.DataFrame, path: pl.DataFrame, anchors: pl.DataFrame, keys
     first = (allm.sort(*keys, "d_end", "t_end", "hour")
              .group_by(*keys, "d_end", "t_end", maintain_order=True)
              .agg(pl.col("d").first().alias("d_first"), pl.col("t").first().alias("t_first"),
-                  ((pl.col("hour").first() - pl.col("from_hour").first()).abs() < EPS).alias("reached")))
+                  (pl.col("hour").first() <= pl.col("from_hour").first() + EPS).alias("reached")))
     return Walk(members=members, first=first)
 
 

@@ -1137,6 +1137,7 @@ columns are those of the module docstring:
 | `cumulative_flowgroup` | `[group, period, flow, hours, weight]` | Running realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit (`_flowgroup_accumulators`); `weight` the years represented / period share of the latest solve that realized steps of the period (one weight per period, for the solve row).  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` hours from the first step of the base timeline (`model/_windows.py`).  Routed per (kind, entity) with the storage state (`CarryRouter.window_start_state`); a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
 | `window_realized` | `[kind, entity, period, start, value, hours, limit]` | The realised part of the window that holds the last realized step, per flow group with a window flow limit (`kind` max_window_flow / min_window_flow: the net flow, MWh) and per window_total user constraint (`kind` window_total: its flow and online terms), when the window does not end there: the realised hours and the limit at the window's first step (`model/_window_rows_handoff.py`).  Routed per (kind, entity) like `window_start_state`; the solve that ends the window counts it (`model/_window_rows.py`). |
+| `holding_history` | `[node, period, start, duration, q_in, q_out]` | What entered (`q_in`) and left (`q_out`) the state of each storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's), MWh as still in the state at the end of the last realized step, in the steps of its state chain that end less than its longest holding time before that end (and the carried rows of earlier solves still inside it); `start` / `duration` on the step clock.  Routed per node (`CarryRouter.holding_history`); a later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`). |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
@@ -1360,7 +1361,7 @@ representative-period nodes) and no `fix_start` pin; the others get
 read by storage (it gates the divest history).
 
 `window_start_state` is routed by the same rule per (kind, entity): the window a sub-solve continues began in the
-solve whose state it continues.
+solve whose state it continues; `holding_history` per node.
 
 **Time windows** (`model/_windows.py`): `solve/_run_model/_step_clock.py` writes the step clock of every sub-solve
 (`solve_data/step_clock`: each step's start and length in hours from the first step of its base timeline, the
@@ -1370,6 +1371,12 @@ API places windows of W hours on it (`step_windows`), walks back along each step
 and never wraps) and returns the members of each window that closes in the solve (`fixed_windows`) or holds a given
 step (`window_through`).  `model/_window_rows.py` maps a term of each step onto its window's last step
 (`on_window_rows`: weights = step durations) for the window flow limits and the window_total user constraints.
+The max holding time (`model/core/_storage_holding.py`) walks back from every step of a storage along its own state
+chain (`walk_back` with a path per storage: the state links of its binding method that are also adjacent in time),
+so a wrap, a gap or a period start ends its windows; the storage is at its baseline there (`storage_holding_baseline`)
+and starts at it (it joins `storage_fix_start` with its `storage_state_reference_value`, `flex_data._load`).  The
+flow terms are `_balance_terms.balance_flow_terms(step_as=("d_back", "t_back"))`: the node balance's own terms
+indexed by the window member's step and weighted per (anchor, member) by the share and the self-discharge decay.
 
 The carriers tied to the realised end step (`STEP_FIELDS`:
 `roll_end_online`, `roll_end_flow`, `roll_end_step`, `online_history`)

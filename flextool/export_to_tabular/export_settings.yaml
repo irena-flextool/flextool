@@ -421,6 +421,8 @@ period_only_params:
     - life_extension_cost
     - life_extension_years
     - storage_balance_window
+    - storage_max_advance_time
+    - storage_max_delay_time
     - storage_state_reference_price
     - storage_state_reference_value
   unit:
@@ -479,6 +481,8 @@ period_only_params:
     - retire_max_period
     - retire_min_period
     - storage_balance_window
+    - storage_max_advance_time
+    - storage_max_delay_time
   flowGroup:
     - flow_window
     - max_cumulative_flow

@@ -19,6 +19,7 @@ from flextool.engine.input._storage_view import (
     EXPLICIT_ONLY,
     GROUP_FOLLOW_NODE,
     GROUP_STORAGE_NODE,
+    HOLDING_PARAMETERS,
     NODE_PARAMETERS,
     PROFILE_CLASS,
     PROFILE_FEES,
@@ -28,6 +29,7 @@ from flextool.engine.input._storage_view import (
     StorageView,
     build_storage_view,
     fee_to_state_unit,
+    held_storages,
     to_state_unit,
 )
 
@@ -125,6 +127,11 @@ class StorageViewMapping:
             profile_links={link: (targets[link], profile_methods[link]) for link in profiles},
             reserve_links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=STORAGE_RESERVE_CLASS)]
             if db.find_entity_classes(name=STORAGE_RESERVE_CLASS) else [],
+            held=held_storages(
+                [tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="group__storage")]
+                if db.find_entity_classes(name="group__storage") else [],
+                {pv["entity_byname"][0] for name in HOLDING_PARAMETERS for pv in values("group", name)
+                 if pv["parsed_value"] is not None}),
             warn=True)
         # The internal entities of the built-in storages, with their own values.
         node_ids = {name: item["id"] for name, item in node_items.items()}

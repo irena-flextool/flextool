@@ -1977,6 +1977,22 @@
     ],
     [
       "group",
+      "storage_max_advance_time",
+      null,
+      null,
+      "[hours] Max holding time of load moved earlier, for the group's storages together (group__storage): their summed state above their summed baselines is at most what entered them in the last this many hours. The storages need the same storage_binding_method. The baseline is storage_state_reference_value x the energy capacity (constant or period, whatever the storage_solve_horizon_method); the storage starts at the baseline and ends at it at the end of each cycle of its storage_binding_method. Not with bind_intraperiod_blocks or the *_blended_weights methods, nor with a storage_start_end_method that fixes the start or the end. At least one time step long. Constant or period. Not set: no limit in that direction.",
+      "storage"
+    ],
+    [
+      "group",
+      "storage_max_delay_time",
+      null,
+      null,
+      "[hours] Max holding time of load moved later, for the group's storages together (group__storage): their summed state below their summed baselines is at most what left them in the last this many hours. The storages need the same storage_binding_method. The baseline is storage_state_reference_value x the energy capacity (constant or period, whatever the storage_solve_horizon_method); the storage starts at the baseline and ends at it at the end of each cycle of its storage_binding_method. Not with bind_intraperiod_blocks or the *_blended_weights methods, nor with a storage_start_end_method that fixes the start or the end. At least one time step long. Constant or period. Not set: no limit in that direction.",
+      "storage"
+    ],
+    [
+      "group",
       "transfer_method",
       [
         "\"use_connection_transfer_methods\"",
@@ -3234,6 +3250,22 @@
     ],
     [
       "storage",
+      "storage_max_advance_time",
+      null,
+      null,
+      "[hours] Max holding time of load moved earlier: the storage state above its baseline is at most what entered the storage in the last this many hours (each unit of energy stored above the baseline is taken out within this time). The baseline is storage_state_reference_value x the energy capacity (constant or period, whatever the storage_solve_horizon_method); the storage starts at the baseline and ends at it at the end of each cycle of its storage_binding_method. Not with bind_intraperiod_blocks or the *_blended_weights methods, nor with a storage_start_end_method that fixes the start or the end. At least one time step long. Constant or period. Not set: no limit in that direction.",
+      "storage"
+    ],
+    [
+      "storage",
+      "storage_max_delay_time",
+      null,
+      null,
+      "[hours] Max holding time of load moved later: the storage state below its baseline is at most what left the storage in the last this many hours (each unit of energy taken out below the baseline is put back within this time). The baseline is storage_state_reference_value x the energy capacity (constant or period, whatever the storage_solve_horizon_method); the storage starts at the baseline and ends at it at the end of each cycle of its storage_binding_method. Not with bind_intraperiod_blocks or the *_blended_weights methods, nor with a storage_start_end_method that fixes the start or the end. At least one time step long. Constant or period. Not set: no limit in that direction.",
+      "storage"
+    ],
+    [
+      "storage",
       "storage_method",
       [
         "\"round_trip\"",
@@ -3305,7 +3337,7 @@
       "storage_state_reference_value",
       null,
       null,
-      "[-] 0-1, share of the storage capacity. Relative state of storage at then end of each solve (can be overwritten in the next solve).  Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note W-0319). Constant, period, time or period+time.",
+      "[-] 0-1, share of the storage capacity. Relative state of storage at then end of each solve (can be overwritten in the next solve).  Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note W-0319), except that it is also the baseline of storage_max_advance_time and storage_max_delay_time (constant or period there). Constant, period, time or period+time.",
       "storage"
     ],
     [
@@ -5349,6 +5381,30 @@
     ],
     [
       "group",
+      "storage_max_advance_time",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "storage_max_advance_time",
+      "map",
+      1
+    ],
+    [
+      "group",
+      "storage_max_delay_time",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "storage_max_delay_time",
+      "map",
+      1
+    ],
+    [
+      "group",
       "transfer_method",
       "str",
       0
@@ -6594,6 +6650,30 @@
       "storage_binding_method",
       "str",
       0
+    ],
+    [
+      "storage",
+      "storage_max_advance_time",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "storage_max_advance_time",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "storage_max_delay_time",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "storage_max_delay_time",
+      "map",
+      1
     ],
     [
       "storage",

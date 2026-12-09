@@ -81,6 +81,7 @@ from flextool.engine.preprocess.flex_data._load_windows import (
     _load_rolling_horizon,
     _load_step_clock,
     _load_window_realized,
+    _load_holding_history,
     _load_window_start_state,
 )
 from flextool.engine.preprocess.flex_data._db_overrides import _apply_db_overrides
@@ -663,11 +664,13 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Every roll, with or without storage nodes (the capacity margin, the recourse guard and the realized
             # steps of a roll read it).
             solve_is_rolling=_load_roll_period_whole(sd, provider=provider) is not None,
-            # Where each step lies in time, the roll's horizon and the carried window starts (model/_windows.py).
+            # Where each step lies in time, the roll's horizon, the carried window starts and holding-time history
+            # (model/_windows.py).
             step_clock=_load_step_clock(sd, provider=provider),
             rolling_horizon_hours=_load_rolling_horizon(sd, provider=provider),
             window_start_state=_load_window_start_state(provider),
             window_realized=_load_window_realized(provider),
+            holding_history=_load_holding_history(provider),
             # The per-solve BlockLayout loaded above (node -> group, group steps); the coarse-step frames are
             # derived from it at the end of the load (``_apply_coarse_frames``).
             block_layout = block_layout,
@@ -943,7 +946,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
 def reference_start_shares(flex_data: "FlexData") -> dict:
     """``{node: share}``: the storage_state_reference_value at the first step each use_reference_value storage node
-    starts from in this solve (not carried from an earlier solve; the model's first step in the first solve).  With
+    (and each storage node a max holding time acts on) starts from in this solve (not carried from an earlier solve; the model's first step in the first solve).  With
     several first steps (a stochastic fan) the first in sorted order.  Empty when there are none.
 
     The reference value of a step is the level at its end, so the start level (before the first step) would be the
@@ -951,11 +954,13 @@ def reference_start_shares(flex_data: "FlexData") -> dict:
     steps), so the first step's value stands for it (review L2, a decision: the difference is one step's change of the
     reference series, negligible for a smooth one)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
+    from flextool.engine.model.core._storage_holding import holding_nodes
     ref, rv, first = (flex_data.storage_use_reference_value, flex_data.p_storage_state_reference_value,
                       flex_data.nodeState_first_dt)
-    if ref is None or ref.height == 0 or rv is None or first is None or first.height == 0 or flex_data.dt is None:
+    if rv is None or first is None or first.height == 0 or flex_data.dt is None:
         return {}
-    names = set(str(n) for n in ref["n"].to_list())
+    # The use_reference_value nodes, and the storages a max holding time acts on (they start at their baseline).
+    names = (set(str(n) for n in ref["n"].to_list()) if ref is not None else set()) | holding_nodes(flex_data)
     carry = flex_data.p_roll_continue_state
     if carry is not None and carry.frame.height > 0:
         names -= set(str(n) for n in carry.frame["n"].to_list())
@@ -981,6 +986,7 @@ def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
         return
     fix_start = flex_data.storage_fix_start
     fixed = set() if fix_start is None else set(str(n) for n in fix_start["n"].to_list())
+    _check_holding_start(flex_data, fixed)
     new = {n: v for n, v in shares.items() if n not in fixed}
     if not new:
         return
@@ -1003,6 +1009,21 @@ def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
     flex_data.p_state_start = Param(("n",), frame)
     from flextool.engine import _behaviour_changes
     _behaviour_changes.notice("storage_reference_start", "nodes", names, solve="")
+
+
+def _check_holding_start(flex_data: "FlexData", fixed: set) -> None:
+    """A storage with a max holding time starts at its baseline: its own fix_start (``fixed``, the storage_fix_start
+    nodes before the reference starts join) is a configuration error."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    from flextool.engine.model.core._storage_windows import storage_of
+    bad = sorted(holding_nodes(flex_data) & fixed)
+    if bad:
+        of = storage_of(flex_data)
+        raise FlexToolConfigError(
+            f"storage {', '.join(repr(of.get(n, n)) for n in bad)}: storage_max_advance_time / storage_max_delay_time "
+            "cannot be used with a storage_start_end_method that fixes the start (the storage starts at its "
+            "baseline, storage_state_reference_value).")
 
 
 # Units already reported by :func:`_warn_fractional_integer_unit_counts`, per run: a rolling run loads one FlexData

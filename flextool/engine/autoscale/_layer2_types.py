@@ -323,6 +323,13 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/core/_storage_windows.py _eq_storage_balance_window (storage_balance_window)
     "storage_balance_window": CstrFamily(QuantityType.ENERGY),
     "storage_balance_window_group": CstrFamily(QuantityType.ENERGY),
+    # flextool/engine/model/core/_storage_holding.py _eq_storage_holding (storage_max_advance_time / _delay_time)
+    "storage_holding_advance": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_advance_group": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_delay": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_delay_group": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_baseline": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_baseline_group": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_storage_state.py _eq_storage_reference_value
     "storage_state_solve_horizon_reference_value": CstrFamily(QuantityType.ENERGY),
 

@@ -322,6 +322,10 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("group", "retire_min_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "storage_balance_window"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("node", "storage_balance_window"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "storage_max_advance_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "storage_max_delay_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("node", "storage_max_advance_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("node", "storage_max_delay_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # group.cumulative_{max,min}_capacity — schema "Constant or period", same shapes as
     # the entity-level cumulative_max_capacity / cumulative_min_capacity.
     ("group", "cumulative_max_capacity"): {Shape.SCALAR, Shape.MAP_PERIOD},
