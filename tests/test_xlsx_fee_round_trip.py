@@ -228,11 +228,16 @@ def test_period_time_and_stochastic_maps_have_sheets_of_their_own(exported) -> N
     _out, xlsx = exported
     wb = openpyxl.load_workbook(str(xlsx), read_only=True)
     try:
-        names = set(wb.sheetnames)
+        order = list(wb.sheetnames)
     finally:
         wb.close()
     assert {"unit_s_efficiency", "unit_pt", "reserve_group_s", "reserve_group_pt", "unit_node_s",
-            "unit_node_pt"} <= names
+            "unit_node_pt"} <= set(order)
+    # A class's sheets stay together: ..._t, its _s sheets, then the unlisted _pt sheet.
+    for base, s_sheet in (("unit", "unit_s_min_load"), ("reserve_group", "reserve_group_s"),
+                          ("unit_node", "unit_node_s")):
+        assert order.index(f"{base}_t") < order.index(s_sheet) < order.index(f"{base}_pt") == \
+            order.index(s_sheet) + 1, (base, order)
 
 
 def test_merged_class_values_survive_workbook_round_trip(exported, round_tripped) -> None:

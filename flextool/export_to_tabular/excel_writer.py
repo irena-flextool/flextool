@@ -1926,6 +1926,7 @@ def write_navigate_sheet(
         "- period series (sheets ends with '_p') - These parameters have a period index (e.g. year).",
         "- time series (sheets ends with '_t') - These parameters can have values for each timestep.",
         "- stochastic (sheets ends with '_s') - These parameters have forecast branches with time series.",
+        "  Period + time maps of such a parameter are on its '_pt' sheet.",
         "",
         "Some sheets establish only relationships between entities without additional parameters.",
         "",

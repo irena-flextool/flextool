@@ -879,17 +879,20 @@ def build_sheet_specs(
     order_map = {name: i for i, name in enumerate(sheet_order)}
     max_order = len(sheet_order)
 
-    def sort_key(spec: SheetSpec) -> tuple[int, str]:
+    def sort_key(spec: SheetSpec) -> tuple[int, int, str]:
         if spec.sheet_name in order_map:
-            return (order_map[spec.sheet_name], spec.sheet_name)
+            return (order_map[spec.sheet_name], 0, spec.sheet_name)
         # An unlisted multi-index sheet (<base>_s_<parameter>, <base>_pt[_<parameter>]) follows its class's
-        # listed sheets.
-        if spec.layout == "stochastic":
-            base = re.sub(r"_(s|pt)(_.*)?$", "", spec.sheet_name)
-            listed = [order_map[n] for n in (f"{base}_{k}" for k in ("s", "t", "p", "c")) if n in order_map]
+        # listed sheets: its _s sheets first, then its _pt sheets.
+        match = re.match(r"(.+?)_(s|pt)(_.*)?$", spec.sheet_name) if spec.layout == "stochastic" else None
+        if match:
+            base = match.group(1)
+            listed = [i for n, i in order_map.items()
+                      if n in (f"{base}_c", f"{base}_p", f"{base}_t", f"{base}_s", f"{base}_pt")
+                      or n.startswith((f"{base}_s_", f"{base}_pt_"))]
             if listed:
-                return (max(listed), spec.sheet_name)
-        return (max_order, spec.sheet_name)
+                return (max(listed), 1 if match.group(2) == "s" else 2, spec.sheet_name)
+        return (max_order, 0, spec.sheet_name)
 
     specs.sort(key=sort_key)
 

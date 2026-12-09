@@ -136,7 +136,8 @@ A few practical notes:
   a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`), which an export makes when the
   database holds such a fee.
 - A map of several index levels is on a multi-index sheet with one `index:` column per level, `<class>_s` (with
-  `_<parameter>` added when the class has several such parameters). One sheet holds maps of one number of levels: the
+  `_<parameter>` added when the class has several such parameters, or for some parameters always, such as
+  `node_s_inflow`). One sheet holds maps of one number of levels: the
   period + time maps of a parameter that also takes stochastic maps (branch, analysis time, time) are on
   `<class>_pt` (`_pt_<parameter>`). For a class with several dimensions (such as `reserve__upDown__group`), the
   entity takes one header row per dimension.
