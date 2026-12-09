@@ -11,7 +11,9 @@ resolver, so ``3d_map`` belongs to a parameter iff it is in
 The engine lists are in the engine's vocabulary: a ``storage`` parameter is read as the node parameter the storage
 view writes (``_storage_view.NODE_PARAMETERS``).  So a registry ``node`` key without a node definition is checked
 against the schema types of the ``storage`` parameter the view turns into it (a node key that is neither stays an
-error), and a ``storage`` key is stochastic-time iff its node key is.
+error), and a ``storage`` key is stochastic-time iff its node key is.  Likewise a ``node__profile`` compliance fee
+is the ``storage__profile`` fee the view moves to the storage's state (``_storage_view.PROFILE_CLASS``,
+``PROFILE_FEES``).
 
 Every definition must also carry a type list.
 """
@@ -29,7 +31,13 @@ from flextool.engine.input._param_shapes import (
     Shape,
     shape_rank,
 )
-from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS, takes_stochastic_time
+from flextool.engine.input._storage_view import (
+    BUILT_IN_ENGINE_PARAMETERS,
+    NODE_PARAMETERS,
+    PROFILE_CLASS,
+    PROFILE_FEES,
+    takes_stochastic_time,
+)
 
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
@@ -60,9 +68,12 @@ _STORAGE_OF_NODE = {n_name: s_name for s_name, n_name in NODE_PARAMETERS.items()
 
 def _schema_key(key: tuple[str, str]) -> tuple[str, str]:
     """The schema definition behind the engine's *key*: a ``node`` key with no node definition that the storage view
-    writes is defined on ``storage``; any other key is its own."""
+    writes is defined on ``storage``, a ``node__profile`` compliance fee on ``storage__profile``; any other key is its
+    own."""
     if key[0] == "node" and key not in DEFINITIONS and key[1] in _STORAGE_OF_NODE:
         return ("storage", _STORAGE_OF_NODE[key[1]])
+    if key[0] == PROFILE_CLASS[1] and key[1] in PROFILE_FEES:
+        return (PROFILE_CLASS[0], key[1])
     return key
 
 
