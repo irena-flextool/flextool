@@ -169,6 +169,8 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
       such a fee.
     - *profile fee* — M[CUR] compliance fees of the profiles with a `fee_above` / `fee_below` (e.g. a curtailment
       cost); only in a run with such a fee, part of the total cost.
+    - *CO2 fee* — M[CUR] compliance fees of the CO2 caps with `fee_above_co2_max_period` /
+      `fee_above_co2_max_total`, settled from the realized emissions; only in a run with such a fee.
 
     The investment-type categories (*investment* … *salvage pre-existing*) are events: each is reported in the
     period it happens, at the amount the objective charges for it, so the discounted costs add up to the
@@ -285,8 +287,8 @@ These are period-level tables only — there are no per-timestep per-entity cost
 - `node` entity `price_t` parameter — [CUR/MWh] the cost of one more MWh of demand at that node and time step (the dual of the node's energy balance; positive when more demand would cost more), for every node that maintains an energy balance in each time step (a `balance_within_period` node has its price in `price_period`). It is in the price base of the cost inputs: the discount factor of the period and the years it represents are removed, and it is not weighted by the timestep weight (`timeset_weights`, representative-period weights) or by the branch probability — in a stochastic solve each forecast branch reports its own price, not its probability-weighted contribution (the cost outputs per step are probability-weighted, so price × flow is not the branch's cost row). A step that the objective does not weigh (e.g. a step that `timeset_weights` leaves out) has no price (empty). A node of a group with a coarser `new_stepduration` (and a `bind_intraperiod_blocks` storage node) has one balance per coarse step (per timeset block); its price is that balance's dual, the same at every time step of the coarse step when the steps have the same weight. Within a coarse step the energy may be moved freely between time steps, so for such a node the hour at which a slack (or any flow that only the coarse balance limits) is reported is one of several equally good choices; with a time-varying penalty the solver picks the cheapest hour. For a storage node the price is the value of stored energy.
 - `node` entity `price_period` parameter (table `node_prices_d_e`) — [CUR/MWh] for each `balance_within_period` node, the cost of one more MWh of demand in the period (the dual of the node's period balance), per solve and period; the table and the parameter are written only when the model has such nodes. It is in the same price base as `price_t` (the discount factor of the period and the years it represents removed, not weighted by the branch probability). Like `price_t` it is not weighted by the timestep weight (the period balance adds up the steps' energy weighted by `timeset_weights`). In a rolling solve each roll balances the node over its own window, so each roll reports its own price for the periods it realizes. There is no per-step price for these nodes: the energy may be moved freely between the steps of the period.
 - `group__reserve__upDown` entity `price_t` parameter (table `reserve_prices_dt_ppg`) — [CUR/MWh] the cost of one more MW of reserve requirement held for one hour (in the same price base and with the same weights removed as the node `price_t`): the sum of the duals of the group's requirement constraints at the step (the timeseries requirement, the dynamic requirement and the large-failure requirement of every failing unit or connection), i.e. the cost of one more MW of every requirement of the group at once. Reported for every group with a requirement. When the requirement is not met it equals `penalty_reserve`.
-- table `co2_price_period_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the per-period CO2 cap (nominal currency, sign-flipped so a binding cap shows positive). In a rolling solve where a period's hours are split across more than one roll, the reported price is the hour-weighted average of the rolls that realize it (weighted by the hours each roll keeps of the period). In a stochastic solve each scenario path reports its own price, not its price times the path's branch probability.
-- table `co2_price_total_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the cumulative CO2 cap, per tonne over the represented years (NPV currency, broadcast across periods). In a stochastic solve each scenario path has its own cumulative cap (the same budget, the path's own emissions); the price is the sum of the paths' shadow prices (each already weighted by its path's branch probability): the value of one more tonne of the budget in every path. With identical paths it equals the deterministic price.
+- table `co2_price_period_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the per-period CO2 cap (nominal currency, sign-flipped so a binding cap shows positive; with `fee_above_co2_max_period` at most the fee). In a rolling solve where a period's hours are split across more than one roll, the reported price is the hour-weighted average of the rolls that realize it (weighted by the hours each roll keeps of the period). In a stochastic solve each scenario path reports its own price, not its price times the path's branch probability.
+- table `co2_price_total_d_g` (`group`, not in the results database) — [CUR/tCO2] shadow price of the cumulative CO2 cap, per tonne over the represented years (NPV currency, broadcast across periods; with `fee_above_co2_max_total` at most the fee times the average discount factor of the represented years). In a stochastic solve each scenario path has its own cumulative cap (the same budget, the path's own emissions); the price is the sum of the paths' shadow prices (each already weighted by its path's branch probability): the value of one more tonne of the budget in every path. With identical paths it equals the deterministic price.
 
 ## Energy flows
 
@@ -629,8 +631,9 @@ When the network contains DC-power-flow connections / nodes (`is_dc_power_flow =
 ## Compliance fees
 
 A user constraint with `fee_above` or `fee_below` may deviate from its constant at the fee (see the User
-constraints reference, "Compliance fees"); a flow group's flow limit, or a profile, with a fee may be violated at
-the fee. Only a run with a fee has these tables and cost lines.
+constraints reference, "Compliance fees"); a flow group's flow limit, a profile or a CO2 cap with a fee may be
+violated at the fee ([Compliance fees](compliance_fees.md) describes what all fees share). Only a run with a fee has
+these tables and cost lines.
 
 - `constraint_fee_dt_cstp` — each realized time step × (constraint, side, tier, quantity): `deviation`, in the
   constraint's own unit, of the rows per time step, and `cost` [CUR] = deviation · fee · step duration · timestep
@@ -671,6 +674,19 @@ reference, "Compliance fees on profiles"):
 - `profile_fee_d_eefstp` — the same per period and year: Σ deviation · step duration · weight / period share
   [MWh/a] and the cost [CUR/a].
 - The cost tables: *profile fee* (in `costs__dt`, annualised and discounted like the operating costs).
+
+A group with a fee on a CO2 cap (see the Groups reference, "Compliance fees on the CO2 caps"):
+
+- `group_fee_d_glstp` — each period × (group, limit, side, tier, quantity), per year: `deviation` [t/a] and `cost`
+  [CUR/a] of the emissions above the cap, settled from the realized emissions. *period* (`co2_max_period`): the
+  excess of the realized emissions of the period over the cap times the share of the period realized, by the last
+  roll or solve that realizes steps of the period, annualised by the period share. *total* (`co2_max_total`): the
+  excess of the run's realized emissions (each period's annual emissions times its `years_represented`) over the cap
+  times the share of the horizon realized, spread over the realized periods by their represented years and divided by
+  `years_represented`. Neither is the sum of the rolls' planned excess.
+- The cost tables: *CO2 fee* (the settled fees of both caps per year, discounted like operations).
+- The CO2 prices `co2_price_period_d_g` / `co2_price_total_d_g` are then at most the fee (the total's in discounted
+  currency per horizon tonne).
 
 A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
 

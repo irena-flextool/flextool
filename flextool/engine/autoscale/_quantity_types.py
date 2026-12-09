@@ -130,6 +130,9 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Choice of the CO2 method: none, price, period, total, price_period, price_total, period_total, price_period_total
     ('co2_price', 'group'): QuantityType.PRICE_PER_MASS,
     # [CUR/ton] CO2 price for a group of nodes. Constant, period or time.
+    # Compliance fees of the CO2 caps [CUR/tCO2] (a ladder's tier quantities in tCO2/a or tCO2).
+    ('fee_above_co2_max_period', 'group'): QuantityType.PRICE_PER_MASS,
+    ('fee_above_co2_max_total', 'group'): QuantityType.PRICE_PER_MASS,
     ('construction_lead_time', 'connection'): QuantityType.DURATION,
     # [years] Construction lead time: capacity ordered in a period becomes available this many years later (snapped to a period boundary). Constant or period.
     ('construction_lead_time', 'node'): QuantityType.DURATION,

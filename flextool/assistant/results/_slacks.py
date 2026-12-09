@@ -6,6 +6,10 @@ Each slack has its period table (written in absolute units, the row scaling undo
 ``vq_state_up`` / ``vq_state_down`` (``node_slack_up_d_e`` / ``node_slack_down_d_e``), the group slacks of the
 non-synchronous limit, the inertia limit, the reserve requirement and the capacity margin.  Their costs are the
 penalty categories of ``annualized_costs_d_p``.
+
+Compliance fees (the priced limits: user constraints, flow groups, profiles, CO2 caps) are kept apart: a fee is a
+cost the modelled actor would pay, not an artificial slack.  ``compliance_fees`` lists the fee each family's period
+table (:data:`FEE_TABLES`) reports, by entity, and the fee lines of ``annualized_costs_d_p``.
 """
 from __future__ import annotations
 
@@ -19,6 +23,16 @@ from flextool.lean_parquet import to_long
 
 COSTS_TABLE = "annualized_costs_d_p"
 DOCS = [{"doc": "results.md", "section": "Slack and penalty values"}, {"doc": "dev/slack_convention.md"}]
+FEE_DOCS = [{"doc": "results.md", "section": "Compliance fees"}, {"doc": "compliance_fees.md"}]
+#: The per-period fee table of each priced-limit family (``process_outputs.out_fees``) and what it holds.
+FEE_TABLES: tuple[tuple[str, str], ...] = (
+    ("constraint_fee_d_cstp", "user constraints with fee_above / fee_below"),
+    ("flowGroup_fee_d_glstp", "flow-group flow limits with a fee"),
+    ("profile_fee_d_eefstp", "profiles with fee_above / fee_below"),
+    ("group_fee_d_glstp", "CO2 caps with fee_above_co2_max_period / fee_above_co2_max_total"),
+)
+#: The cost lines of the compliance fees in ``annualized_costs_d_p`` (``out_fees.fee_cost_lines``).
+FEE_LINE_MARK = " fee"
 _FEEDING_CLASSES = ("unit", "connection")
 
 
@@ -224,11 +238,59 @@ def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows
                 "entries": [{"category": row[category], "period": row.get("period"),
                              "value": _query._number(row["value"])} for row in long.iter_rows(named=True)],
             }
+    fees = _compliance_fees(rr, min_value, max_rows)
     none_found = not slacks and not (penalty_costs and penalty_costs["entries"])
     notes.append(f"Values below {min_value:g} are left out. A slack is used when meeting the constraint costs "
                  "more than its penalty, or is impossible with the capacities the model has.")
-    out = {"run": rr.folder.name, "slacks": slacks, "penalty_costs": penalty_costs, "none_found": none_found,
-           "notes": notes, "run_notes": rr.run_notes}
+    out = {"run": rr.folder.name, "slacks": slacks, "penalty_costs": penalty_costs, "compliance_fees": fees,
+           "none_found": none_found, "notes": notes, "run_notes": rr.run_notes}
     if not rr.verified:
         out["verified"] = False
     return out
+
+
+def _compliance_fees(rr: _runs.ResolvedRun, min_value: float, max_rows: int) -> "dict | None":
+    """The compliance fees of the run, apart from the slack penalties (module docstring): per fee table the largest
+    yearly fees (``cost``) by entity, side and tier, and the fee lines of ``annualized_costs_d_p``; None when the run
+    has no fee."""
+    import polars as pl
+
+    tables: list[dict] = []
+    for stem, meaning in FEE_TABLES:
+        if not (rr.folder / f"{stem}.parquet").is_file():
+            continue
+        table = _query.open_table(rr.folder, stem, where=rr.folder.name)
+        long = _long(table)
+        if "quantity" not in long.columns:
+            continue
+        long = (long.filter((pl.col("quantity") == "cost") & (pl.col("value").abs() >= min_value)).drop("quantity")
+                .sort("value", descending=True, maintain_order=True))
+        if long.height == 0:
+            continue
+        levels = [c for c in long.columns if c not in ("period", "value")]
+        tables.append({
+            "table": stem, "meaning": f"Compliance fee per year of the {meaning}.",
+            "unit": "CUR/a", "levels": levels,
+            "entries": [{"entity": [row[c] for c in levels], "period": row.get("period"),
+                         "value": _query._number(row["value"])} for row in long.head(max_rows).iter_rows(named=True)],
+            "entries_shown": f"{min(max_rows, long.height)} of {long.height}",
+        })
+    costs = None
+    if (rr.folder / f"{COSTS_TABLE}.parquet").is_file():
+        table = _query.open_table(rr.folder, COSTS_TABLE, where=rr.folder.name)
+        long = _long(table)
+        category = next((c for c in long.columns if c not in ("period", "value")), None)
+        if category is not None:
+            long = long.filter(pl.col(category).str.ends_with(FEE_LINE_MARK) & (pl.col("value").abs() >= min_value))
+            if long.height > 0:
+                costs = {"table": COSTS_TABLE,
+                         "unit": shown_unit(table.measures[0].unit) if table.measures else None,
+                         "entries": [{"category": row[category], "period": row.get("period"),
+                                      "value": _query._number(row["value"])} for row in long.iter_rows(named=True)]}
+    if not tables and costs is None:
+        return None
+    return {"tables": tables, "costs": costs, "docs": FEE_DOCS,
+            "note": ("A compliance fee is a cost the modelled actor pays for going beyond a limit (an alternative "
+                     "compliance payment, a take-or-pay shortfall, an excess-emission penalty, a curtailment "
+                     "compensation): part of the total cost, not a slack penalty. A limit carried over the rolls of "
+                     "a run (cumulative flow, CO2 caps) is settled once from the realized amounts.")}

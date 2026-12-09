@@ -236,7 +236,7 @@ def apply_constraint_fees(source: "InputSource", flex_data: object, dt: "pl.Data
     """``constraint.fee_above`` / ``fee_below`` → ``p_constraint_fee_<side>`` and ``..._quantity``
     (:func:`params._fees.fee_from_source`; None without a fee on that side).  A fee of 0 on an unlimited tier of a
     side the constraint's sense makes hard (``CONSTRAINT_HARD_SIDES``) makes the limit free there: warning W-0597."""
-    from flextool.engine.preprocess.params._fees import TIER, fee_from_source
+    from flextool.engine.preprocess.params._fees import fee_from_source, free_tier_keys
 
     senses = dict(constraint_sense_from_source(source).select(pl.col("cn").cast(pl.Utf8),
                                                               pl.col("sense").cast(pl.Utf8)).iter_rows())
@@ -247,10 +247,7 @@ def apply_constraint_fees(source: "InputSource", flex_data: object, dt: "pl.Data
         setattr(flex_data, f"p_constraint_fee_{side}_quantity", None if fee is None else fee[1])
         if fee is None:
             continue
-        price, cap = (p.frame.collect() if isinstance(p.frame, pl.LazyFrame) else p.frame for p in fee)
-        zero = (price.filter(pl.col("value") == 0.0).select("cn", "d", TIER).unique()
-                .join(cap.filter(pl.col("value").is_infinite()), on=["cn", "d", TIER], how="semi"))
-        free += [(cn, side) for cn in sorted(zero.get_column("cn").cast(pl.Utf8).unique().to_list())
+        free += [(cn, side) for cn in free_tier_keys(fee, ["cn"]).get_column("cn").to_list()
                  if side in CONSTRAINT_HARD_SIDES.get(senses.get(cn, "equal"), ())]
     if free:
         from flextool import run_warnings
@@ -273,7 +270,7 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
     is an error.  Both fee'd sides are hard by default, so a fee of 0 on an unlimited tier makes the limit free there:
     warning W-0653.  ``flowgroup_cumulative_fee_groups`` ``(g, side)``: the groups that give a cumulative-flow fee on
     that side at all (any period, ``inf`` included), whose whole-solve row is left out on that side in every solve."""
-    from flextool.engine.preprocess.params._fees import TIER, fee_from_source
+    from flextool.engine.preprocess.params._fees import fee_from_source, free_tier_keys
 
     free: list[tuple[str, str]] = []
     authored: list[tuple[str, str]] = []
@@ -292,10 +289,7 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
         setattr(flex_data, f"p_flowgroup_{name}_quantity", None if fee is None else fee[1])
         if fee is None:
             continue
-        price, cap = (p.frame.collect() if isinstance(p.frame, pl.LazyFrame) else p.frame for p in fee)
-        zero = (price.filter(pl.col("value") == 0.0).select("g", "d", TIER).unique()
-                .join(cap.filter(pl.col("value").is_infinite()), on=["g", "d", TIER], how="semi"))
-        free += [(g, name) for g in sorted(zero.get_column("g").cast(pl.Utf8).unique().to_list())]
+        free += [(g, name) for g in free_tier_keys(fee, ["g"]).get_column("g").to_list()]
     flex_data.flowgroup_cumulative_fee_groups = (
         pl.DataFrame(authored, schema={"g": pl.Utf8, "side": pl.Utf8}, orient="row") if authored else None)
     if free:
@@ -3134,6 +3128,8 @@ def apply_direct_params_b(source: "InputSource",
     apply_flowgroup_fees(source, flex_data, dt)
     from flextool.engine.preprocess.params._profile_fees import apply_profile_fees
     apply_profile_fees(source, flex_data, dt)
+    from flextool.engine.preprocess.params._co2_fees import apply_co2_fees
+    apply_co2_fees(source, flex_data, dt)
 
     # ─── Δ.4b — group scalar (no period) ─────────────────────────────────
     for fn, field in (

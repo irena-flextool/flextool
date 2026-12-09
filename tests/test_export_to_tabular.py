@@ -158,8 +158,10 @@ class TestBuildSheetSpecs:
         # connection_profile_fee_above / _below and storage_profile_fee_above / _below and, as they take period and
         # time maps, unit_node_profile_p / _t, connection_profile_p / _t and storage_profile_p / _t (101).  The
         # merged unit__inputNode / unit__outputNode get their multi-index sheet unit_node_s, as other_operational_cost
-        # takes a stochastic-time map (102).
-        assert 55 <= count <= 102, f"Expected 55-102 sheets, got {count}"
+        # takes a stochastic-time map (102).  The CO2-cap fees of group add their ladder sheets
+        # group_fee_above_co2_max_period and group_fee_above_co2_max_total; their constants and period maps go to
+        # group_c / group_p (104).
+        assert 55 <= count <= 104, f"Expected 55-104 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}

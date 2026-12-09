@@ -2,7 +2,8 @@
 constant, a period map, a time map, a period + time map, a tier ladder and a period + tier ladder; and of the four
 flow-group fees (``flowGroup.fee_above_max_cumulative_flow`` ...) in theirs (no time shapes on a cumulative fee), and
 of the profile fees ``fee_above`` / ``fee_below`` of ``unit__node__profile``, ``connection__profile`` and
-``storage__profile`` as constants, period maps and ladders.
+``storage__profile`` as constants, period maps and ladders; and of the CO2-cap fees ``group.fee_above_co2_max_period``
+(constant, period map, ladder, period + tier ladder) and ``fee_above_co2_max_total`` (constant, ladder).
 
 A fee parameter takes both numbers and ladders (``_param_shapes.LADDER_PARAMS``), so its values are split over two
 kinds of sheet: the numbers go to the class's own constant / periodic / time / multi-index sheets (as
@@ -119,9 +120,20 @@ MULTIDIM_CASES: list[tuple[str, tuple[str, ...], str, object]] = [
         for v in (0.4, 0.5)], index_name="branch")),
     ("unit", ("u_eff_pt",), "efficiency", _period_time(0.3)),
 ]
+# (group, parameter, value): every shape each CO2-cap fee takes.
+CO2_CASES: list[tuple[str, str, object]] = [
+    ("g_const", "fee_above_co2_max_period", 100.0),
+    ("g_period", "fee_above_co2_max_period", Map(["p2030", "p2040"], [80.0, 120.0], index_name="period")),
+    ("g_ladder", "fee_above_co2_max_period", _ladder(60.0)),
+    ("g_period_ladder", "fee_above_co2_max_period",
+     Map(["p2030", "p2040"], [_ladder(61.0), _ladder(91.0)], index_name="period")),
+    ("g_const", "fee_above_co2_max_total", 70.0),
+    ("g_ladder", "fee_above_co2_max_total", _ladder(65.0)),
+]
 _FEE_PARAMS = {("constraint", "fee_above"), ("constraint", "fee_below"), *(("flowGroup", p) for p in _FG_ALL),
                *((cls, f"fee_{side}") for cls in ("unit__node__profile", "connection__profile", "storage__profile")
-                 for side in ("above", "below")), *((cls, param) for cls, _b, param, _v in MULTIDIM_CASES)}
+                 for side in ("above", "below")), *((cls, param) for cls, _b, param, _v in MULTIDIM_CASES),
+               ("group", "fee_above_co2_max_period"), ("group", "fee_above_co2_max_total")}
 
 
 def _flatten(value: object) -> object:
@@ -149,6 +161,12 @@ def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple:
             db.add_entity(entity_class_name="flowGroup", entity_byname=(name,))
             v, t = to_database(value)
             db.add_parameter_value(entity_class_name="flowGroup", entity_byname=(name,),
+                                   parameter_definition_name=param, alternative_name="base", value=v, type=t)
+        for name, param, value in CO2_CASES:
+            if not db.get_item("entity", entity_class_name="group", name=name):
+                db.add_entity(entity_class_name="group", entity_byname=(name,))
+            v, t = to_database(value)
+            db.add_parameter_value(entity_class_name="group", entity_byname=(name,),
                                    parameter_definition_name=param, alternative_name="base", value=v, type=t)
         for cls, byname, param, value in [*PROFILE_CASES, *MULTIDIM_CASES]:
             dims = {"unit__node__profile": ("unit", "node", "profile"),
@@ -210,6 +228,12 @@ def test_profile_fee_survives_workbook_round_trip(round_tripped, cls, byname, pa
     assert _flatten(round_tripped[(byname, param)]) == _flatten(value)
 
 
+@pytest.mark.parametrize("name,param,value", CO2_CASES, ids=[f"{c[0]}-{c[1]}" for c in CO2_CASES])
+def test_co2_fee_survives_workbook_round_trip(round_tripped, name, param, value) -> None:
+    assert (name, param) in round_tripped, f"{param} of {name} was lost on the workbook round-trip"
+    assert _flatten(round_tripped[(name, param)]) == _flatten(value)
+
+
 def test_reservation_time_series_survives_workbook_round_trip(round_tripped) -> None:
     """primary / up / grid: t01 40, t02 45 (a 1-level time map on the reserve__upDown__group _t sheet)."""
     assert _flatten(round_tripped[(RESERVATION_BYNAME, "reservation")]) == ("time", (("t01", 40.0), ("t02", 45.0)))
@@ -257,7 +281,7 @@ def test_merged_class_values_survive_workbook_round_trip(exported, round_tripped
 
 
 def test_no_extra_fee_values(round_tripped) -> None:
-    assert set(round_tripped) == ({(name, param) for name, param, _ in (*CASES, *FG_CASES)}
+    assert set(round_tripped) == ({(name, param) for name, param, _ in (*CASES, *FG_CASES, *CO2_CASES)}
                                   | {(byname, param) for _cls, byname, param, _ in PROFILE_CASES}
                                   | {(_name(byname), param) for _cls, byname, param, _ in MULTIDIM_CASES})
 
@@ -282,6 +306,8 @@ def test_ladder_sheets_are_named_after_their_class(exported) -> None:
     # The profile ladder sheets keep their <class>_<parameter> names (within Excel's 31 characters).
     assert {f"{base}_fee_{side}" for base in ("unit_node_profile", "connection_profile", "storage_profile")
             for side in ("above", "below")} <= names
+    # The CO2-cap ladder sheets keep their <class>_<parameter> names (30 and 29 characters).
+    assert {"group_fee_above_co2_max_period", "group_fee_above_co2_max_total"} <= names
 
 
 def test_ladder_sheet_is_read_by_its_ladder_row(exported, tmp_path) -> None:

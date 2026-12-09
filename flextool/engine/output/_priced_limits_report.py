@@ -4,9 +4,10 @@ At the per-roll write hook (:func:`flextool.engine.output._writer.write_outputs_
 live, :func:`write_priced_limits_report` reads the deviation variables of every priced-limit family and writes
 ``output_raw/priced_limits__<solve>.parquet``, one row per limit row, side and tier with a deviation:
 
-    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile")
-    entity     the limit's entity (the constraint, the flow group; a profile row's entity, node and profile joined
-               by ENTITY_SEPARATOR)
+    family     the limit family ("user constraint", "instant flow", "cumulative flow", "profile", "CO2 period cap",
+               "CO2 total cap")
+    entity     the limit's entity (the constraint, the flow group, the CO2 group; a profile row's entity, node and
+               profile joined by ENTITY_SEPARATOR)
     side       above / below
     tier       the fee tier (params/_fees.ONE_TIER for a constant, period or time fee)
     level      step (a row per time step) / period (a row per period) / settled (a limit over several rolls or
@@ -26,7 +27,7 @@ dispatch it realizes.  A coarse row's deviation is a level over its coarse step,
 the last solve that realizes steps of a period settles it.
 
 *Settlement* (priced_limits §2b).  A limit carried over the rolls and solves of a run (the flow groups' cumulative
-flow; the CO2 caps follow the same pattern) is priced in each roll's objective for the violation projected so far,
+flow; the CO2 caps, ``_co2_fee_settlement``) is priced in each roll's objective for the violation projected so far,
 but its cost is computed after the fact: :func:`settle_ladder` splits the realized excess over the period's limit,
 pro rata to the hours realized so far, over the fee ladder, and :func:`settled_rows` makes the report rows.  A
 violation is thus paid once, and a run that ends partway through a period pays against ``limit·H_realized``.
@@ -56,6 +57,8 @@ INSTANT_FLOW = "instant flow"
 CUMULATIVE_FLOW = "cumulative flow"
 #: The ``level`` of a settled row (module docstring).
 SETTLED = "settled"
+#: The ``__kind`` of the settled rows of a limit over the whole run (``_co2_fee_settlement``).
+SETTLED_RUN = "settled_run"
 #: The family of the profiles' fees; its entity is the row's entity, node and profile joined by ENTITY_SEPARATOR.
 PROFILE = "profile"
 ENTITY_SEPARATOR = "\x1f"
@@ -340,25 +343,29 @@ def _frame_utf8(frame: pl.DataFrame) -> pl.DataFrame:
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
 
 
-def priced_limits_report(sol: "Solution", flex_data) -> "pl.DataFrame | None":
+def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_folder: "Path | None" = None
+                         ) -> "pl.DataFrame | None":
     """The report rows of every priced-limit family of a solved solve (module docstring), with a ``__kind`` column
-    (step / period / period_total / settled) for the realization filter; None without a fee."""
+    (step / period / period_total / settled / settled_run) for the realization filter; None without a fee."""
+    from flextool.engine.output._co2_fee_settlement import co2_cap_rows
+
     if flex_data is None or sol is None:
         return None
     parts = [*_user_constraint_rows(sol, flex_data), *_instant_flow_rows(sol, flex_data),
-             *_cumulative_flow_rows(sol, flex_data), *_profile_rows(sol, flex_data)]
+             *_cumulative_flow_rows(sol, flex_data), *_profile_rows(sol, flex_data),
+             *co2_cap_rows(sol, flex_data, provider=provider, work_folder=work_folder)]
     if not parts:
         return None
     return pl.concat(parts, how="vertical_relaxed")
 
 
-def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str, provider=None
-                               ) -> "pl.DataFrame | None":
+def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, solve_name: str, provider=None,
+                               work_folder: "Path | None" = None) -> "pl.DataFrame | None":
     """Evaluate and persist the compliance fees of one solve (module docstring); returns the rows written (a
     leading ``solve`` column), or None when the solve has no fee."""
     from flextool.engine.output._reserve_report import _realized_steps
 
-    report = priced_limits_report(sol, flex_data)
+    report = priced_limits_report(sol, flex_data, provider=provider, work_folder=work_folder)
     if report is None:
         return None
     steps = _realized_steps(flex_data, provider)
@@ -377,6 +384,9 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
             # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
             # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
+            # A limit over the whole run (the CO2 total cap): every realized period's rows, from a solve that
+            # realizes steps (the last one wins them all).
+            report.filter(kind == SETTLED_RUN) if dispatch.height > 0 else report.clear(),
         ], how="vertical_relaxed")
     report = report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), *COLUMNS)
     output_dir = Path(output_dir)

@@ -16,12 +16,18 @@ deviation, the fee and its cost.  This module writes the fee tables and the cost
 * ``profile_fee_dt_eefstp`` / ``profile_fee_d_eefstp``: the same for the profiles, with the columns (entity, node,
   profile, side, tier, quantity): the unit, connection or storage, the node of the profiled flow (a storage state:
   its node) and the profile; ``deviation`` in MW (MWh of storage level on a state profile), per year Σ_t deviation ·
-  step_duration · weight / period share (MWh/a; MWh·h/a on a state).
+  step_duration · weight / period share (MWh/a; MWh·h/a on a state);
+* ``group_fee_d_glstp`` period × (group, limit, side, tier, quantity), per year: the CO2 caps' settled excess
+  ``deviation`` [t/a] (``period``: the excess over the realized part of the period / period share; ``total``: the
+  excess over the horizon spread over the realized periods by their represented years, / years_represented) and
+  ``cost`` [CUR/a], likewise.
 
 Cost lines (:func:`fee_cost_lines`), each only in a run that has its fee: per step ``user constraint fee``,
 ``instant flow fee`` and ``profile fee`` (``costs_dt_p``, then annualised and discounted like the other operating
-costs), per period ``user constraint period fee`` (a year's cost) and ``cumulative flow fee`` (the settled fee of the
-period, annualised by the period share like an operating cost), both discounted with the operations factor.
+costs), per period ``user constraint period fee`` (a year's cost), ``cumulative flow fee`` (the settled fee of the
+period, annualised by the period share like an operating cost) and ``CO2 fee`` (the settled fees of the CO2 caps:
+a period cap's annualised by the period share, a total cap's by years_represented), discounted with the operations
+factor.
 """
 from __future__ import annotations
 
@@ -36,12 +42,21 @@ INSTANT_FLOW_LINE = "instant flow fee"
 CUMULATIVE_FLOW_LINE = "cumulative flow fee"
 #: The cost line of the fees of the profiles (rows per time step).
 PROFILE_LINE = "profile fee"
-#: ``line -> (family, level)`` of the per-step and the per-period cost lines (report rows ``family`` / ``level``).
+#: The cost line of the settled fees of the CO2 caps (both families) and their report families
+#: (``engine.output._co2_fee_settlement``; this module does not import the engine).
+CO2_LINE = "CO2 fee"
+CO2_PERIOD_CAP = "CO2 period cap"
+CO2_TOTAL_CAP = "CO2 total cap"
+#: ``line -> (family, level)`` of the per-step cost lines and ``line -> ((family, level), ...)`` of the per-period
+#: ones (report rows ``family`` / ``level``).
 STEP_LINES: dict[str, tuple[str, str]] = {STEP_LINE: ("user constraint", "step"),
                                           INSTANT_FLOW_LINE: ("instant flow", "step"),
                                           PROFILE_LINE: ("profile", "step")}
-PERIOD_LINES: dict[str, tuple[str, str]] = {PERIOD_LINE: ("user constraint", "period"),
-                                            CUMULATIVE_FLOW_LINE: ("cumulative flow", "settled")}
+PERIOD_LINES: dict[str, tuple[tuple[str, str], ...]] = {
+    PERIOD_LINE: (("user constraint", "period"),),
+    CUMULATIVE_FLOW_LINE: (("cumulative flow", "settled"),),
+    CO2_LINE: ((CO2_PERIOD_CAP, "settled"), (CO2_TOTAL_CAP, "settled")),
+}
 _FAMILY = "user constraint"
 _PROFILE_FAMILY = "profile"
 _COLUMNS = ["constraint", "side", "tier", "quantity"]
@@ -49,6 +64,7 @@ _COLUMNS = ["constraint", "side", "tier", "quantity"]
 _FLOWGROUP_LIMIT = {"instant flow": "instant", "cumulative flow": "cumulative"}
 _FLOWGROUP_COLUMNS = ["flowGroup", "limit", "side", "tier", "quantity"]
 _PROFILE_COLUMNS = ["entity", "node", "profile", "side", "tier", "quantity"]
+_GROUP_COLUMNS = ["group", "limit", "side", "tier", "quantity"]
 
 
 def _rows(v, level: str, family: str = _FAMILY) -> "pl.DataFrame | None":
@@ -149,6 +165,28 @@ def flowgroup_fees(par, s, v, r, debug):
     return results
 
 
+def _annual_settled(frame: pd.DataFrame, family: str, par) -> pd.DataFrame:
+    """A settled table (index period) per year: a CO2 total cap's rows (represented tonnes over the period's
+    years) over years_represented, the other families' (the amount over the realized part of the period) over the
+    period share."""
+    if family == CO2_TOTAL_CAP:
+        return frame.div(par.years_represented_d.reindex(frame.index), axis=0)
+    return frame.div(par.complete_period_share_of_year.reindex(frame.index), axis=0)
+
+
+def co2_fees(par, s, v, r, debug):
+    """``group_fee_d_glstp`` (module docstring); none without a fee."""
+    parts = []
+    for family, limit in ((CO2_PERIOD_CAP, "period"), (CO2_TOTAL_CAP, "total")):
+        settled = _rows(v, "settled", family)
+        if settled is None:
+            continue
+        frame = (settled.select(pl.col("entity").alias("group"), pl.lit(limit).alias("limit"), "side", "tier",
+                                "period", "deviation", "cost").to_pandas())
+        parts.append(_annual_settled(_wide(frame, ["period"], _GROUP_COLUMNS), family, par))
+    return [(_per_period(parts), "group_fee_d_glstp")] if parts else []
+
+
 def fee_cost_lines(v, par, dt_index: pd.MultiIndex, period_index: "pd.Index | None" = None
                    ) -> "tuple[dict[str, pd.Series], dict[str, pd.Series]]":
     """``(per step, per period)`` fee cost lines of the run, ``{line: Series}`` with only the lines the run has
@@ -162,12 +200,16 @@ def fee_cost_lines(v, par, dt_index: pd.MultiIndex, period_index: "pd.Index | No
         if rows is not None:
             frame = rows.group_by("period", "time").agg(pl.col("cost").sum()).to_pandas()
             per_step[line] = frame.set_index(["period", "time"])["cost"].reindex(dt_index).fillna(0.0)
-    for line, (family, level) in PERIOD_LINES.items():
-        rows = _rows(v, level, family)
-        if rows is None:
+    for line, sources in PERIOD_LINES.items():
+        costs = []
+        for family, level in sources:
+            rows = _rows(v, level, family)
+            if rows is None:
+                continue
+            cost = rows.group_by("period").agg(pl.col("cost").sum()).to_pandas().set_index("period")[["cost"]]
+            costs.append((_annual_settled(cost, family, par) if level == "settled" else cost)["cost"])
+        if not costs:
             continue
-        cost = rows.group_by("period").agg(pl.col("cost").sum()).to_pandas().set_index("period")["cost"]
-        if level == "settled":
-            cost = cost.div(par.complete_period_share_of_year.reindex(cost.index))
+        cost = costs[0] if len(costs) == 1 else pd.concat(costs, axis=1).sum(axis=1, min_count=1)
         per_period[line] = cost.reindex(period_index).fillna(0.0) if period_index is not None else cost
     return per_step, per_period

@@ -87,6 +87,16 @@ def fee_from_source(source: "InputSource", entity_class: str, parameter_name: st
     return Param(fee_dims, fee), Param((*keys, "d", TIER), quantity)
 
 
+def free_tier_keys(fee: "tuple[Param, Param]", keys: "list[str] | tuple[str, ...]") -> pl.DataFrame:
+    """The distinct ``keys`` (Utf8) whose fee (:func:`fee_from_source` ``(fee, quantity)``) is 0 on an unlimited tier
+    in some period: the side is free there (a hard side no longer limits anything; the fee-0 warnings)."""
+    price, cap = (p.frame.collect() if isinstance(p.frame, pl.LazyFrame) else p.frame for p in fee)
+    on = [*keys, "d", TIER]
+    zero = (price.filter(pl.col("value") == 0.0).select(on).unique()
+            .join(cap.filter(pl.col("value").is_infinite()).select(on), on=on, how="semi"))
+    return zero.select(pl.col(k).cast(pl.Utf8) for k in keys).unique().sort(list(keys))
+
+
 def _name(row: tuple) -> str:
     """An entity for a message: its name, or ``(a, b, c)`` for a class of several dimensions."""
     return str(row[0]) if len(row) == 1 else f"({', '.join(str(v) for v in row)})"

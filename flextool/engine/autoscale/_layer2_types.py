@@ -206,6 +206,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_cumulative_invest.py _fee_deviation
     **{f"vq_{kind}_flow_{side}": VarFamily(QuantityType.POWER)
        for kind in ("cumulative", "instant") for side in ("above", "below")},
+    # The excess of a CO2 cap with a compliance fee, tCO2/a (period) or tCO2 (total):
+    # flextool/engine/model/core/_co2.py _co2_fee_term
+    **{f"vq_{family}": VarFamily(QuantityType.EMISSION_MASS)
+       for family in ("co2_max_period", "co2_max_total", "co2_max_total_path")},
     # The deviation of a flow (state) from its profile with a compliance fee, in the row's units: unitsize like
     # v_flow, state units like v_state (flextool/engine/model/core/_profile_fees.py _declare)
     **{f"vq_profile_flow_{side}": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize")

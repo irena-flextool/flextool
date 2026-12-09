@@ -239,6 +239,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     "flowGroup_fee_d_glstp": "Compliance fee of each flow group with a fee on a flow limit in each period, per year: "
                              "the violation per fee tier and its cost (a cumulative limit settled from the realized "
                              "flow).",
+    "group_fee_d_glstp": "Compliance fee of each group with a fee on its co2_max_period or co2_max_total in each period, per year: the excess emissions per fee tier and its cost, settled from the realized emissions.",
     "profile_fee_dt_eefstp": "Compliance fee of each profile with a fee_above / fee_below (unit, connection or "
                              "storage, node, profile) in each time step: the deviation above or below the profile "
                              "per fee tier and its cost (a curtailment cost: the curtailment).",

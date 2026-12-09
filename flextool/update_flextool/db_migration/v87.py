@@ -1,7 +1,8 @@
 """Data version 87 (FlexTool 4.9.0): one step, :func:`_migrate_v87_schema_batch`, made of one part per feature.  The
 parts so far: the compliance fees of the priced limits on user constraints (``constraint.fee_above`` /
 ``fee_below``), on profiles (``unit__node__profile``, ``connection__profile``, ``storage__profile``) and on
-flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …), and the stochastic commodity price
+flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …) and on the CO2 caps
+(``group.fee_above_co2_max_period`` / ``fee_above_co2_max_total``), and the stochastic commodity price
 (``commodity.price`` takes a stochastic-time map).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
@@ -151,6 +152,41 @@ def _v87_flowgroup_fee_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+# --- PL-D: compliance fees on the CO2 caps -----------------------------------------------------------------------
+
+_CO2_FEE_LADDER = (
+    "a fee ladder: a map over 'tier' of price and quantity{period}; a ladder's prices must not decrease from one tier "
+    "to the next, each tier's quantity is in {unit}, and beyond a finite last tier the cap is hard. Not set or inf: no "
+    "fee (the cap stays hard). 0: no cap (with a warning). A negative fee is an error. The CO2 price of the cap is then "
+    "at most the fee.")
+_CO2_FEE_PERIOD_TEXT = (
+    "[CUR/tCO2] Compliance fee for the group's CO2 emissions going above co2_max_period: each tonne above the cap costs "
+    "this fee (e.g. the excess-emission penalty of an emission trading system), instead of the cap being hard. In a "
+    "rolling solve or a chain of solves the fee is settled once from the realized emissions of the period. Constant, "
+    "period or " + _CO2_FEE_LADDER.format(period=", optionally under 'period'", unit="tCO2/a") + " No time series.")
+_CO2_FEE_TOTAL_TEXT = (
+    "[CUR/tCO2] Compliance fee for the group's CO2 emissions going above co2_max_total: each tonne above the cap over the "
+    "model horizon costs this fee, instead of the cap being hard. In a rolling solve or a chain of solves the fee is "
+    "settled once from the realized emissions. Constant or " + _CO2_FEE_LADDER.format(period="", unit="tCO2"))
+
+#: ``(class, name, description, type list)`` of each CO2-cap fee definition (in the group ``emission``).
+V87_CO2_FEE_DEFINITIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("group", "fee_above_co2_max_period", _CO2_FEE_PERIOD_TEXT, _FEE_TYPES),
+    ("group", "fee_above_co2_max_total", _CO2_FEE_TOTAL_TEXT, ("float", "2d_map")),
+)
+
+
+def _v87_pld_co2_fee_definitions(db) -> None:
+    """The compliance fee definitions of the CO2 caps (no default, no value written; results unchanged without a
+    fee).  An existing definition keeps its fields.  Idempotent; no commit."""
+    for cls, name, text, types in V87_CO2_FEE_DEFINITIONS:
+        if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
+            continue
+        _ensure_parameter_group(db, "emission", "8cbb8a", 45)
+        db.add_parameter_definition(entity_class_name=cls, name=name, parameter_type_list=types,
+                                    parameter_group_name="emission", description=text)
+
+
 # --- SCP: stochastic commodity price -----------------------------------------------------------------------------
 
 #: The type list ``commodity.price`` is widened to (a union: a type the database already allows stays).
@@ -187,7 +223,7 @@ def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...
     """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
     The commodity price part adds none (it widens a type list)."""
     return ({(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_PROFILE_FEE_DEFINITIONS,
-                                                   *V87_FLOWGROUP_FEE_DEFINITIONS)}, {})
+                                                   *V87_FLOWGROUP_FEE_DEFINITIONS, *V87_CO2_FEE_DEFINITIONS)}, {})
 
 
 def _v87_definitions(db) -> None:
@@ -196,15 +232,17 @@ def _v87_definitions(db) -> None:
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
+    _v87_pld_co2_fee_definitions(db)
 
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
     idempotent: PL (the compliance fees of the priced limits), PL-B (their fees on profiles), PL-C (their fees on
-    flow-group limits), SCP (``commodity.price`` takes a stochastic-time map)."""
+    flow-group limits), PL-D (their fees on the CO2 caps), SCP (``commodity.price`` takes a stochastic-time map)."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
+    _v87_pld_co2_fee_definitions(db)
     _v87_scp_commodity_price(db)
-    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles and flow-group "
-                     "limits; commodity.price takes a stochastic-time map")
+    _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
+                     "and CO2 caps; commodity.price takes a stochastic-time map")

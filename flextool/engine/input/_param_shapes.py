@@ -297,6 +297,10 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_period}.
     # Cascade: pd → p (entity_period_calc_params:write_pdGroup).
     ("group", "co2_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # Compliance fees of the CO2 caps (priced limits): a number or a fee ladder, no time shape (rows per period / one).
+    ("group", "fee_above_co2_max_period"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET},
+    ("group", "fee_above_co2_max_total"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
     # Tier-1 silent-default migration (pdGroup_* / p_group_* 1d_map[period]).
     # Each parameter was previously routed through
     # ``_entity_period_scalar`` and so cross-joined silent-default Maps
