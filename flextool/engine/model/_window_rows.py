@@ -99,12 +99,13 @@ class WindowRows:
 
 
 def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str, solve: "str | None",
-                nodes: "pl.DataFrame | None" = None) -> "WindowRows | None":
+                nodes: "pl.DataFrame | None" = None,
+                processes: "pl.DataFrame | None" = None) -> "WindowRows | None":
     """The windows of ``lengths`` that end in the solve (:class:`WindowRows`); None without one.  A window that holds
     realised steps of the solve but does not end in it: an error in a roll that does not close its rolling solve
     (:func:`_windows.check_rolls_see_windows`), else warning W-0664 (a later solve of a chain ends it).  ``nodes``:
-    ``(key, n)``, the nodes of each entity's flows, whose coarse steps (a group's ``new_stepduration``) a window must
-    not cut."""
+    ``(key, n)``, the nodes of each entity's flows, and ``processes``: ``(key, p)``, the processes of its online
+    terms, whose coarse steps (a group's ``new_stepduration``) a window must not cut."""
     fw = _windows.fixed_windows(d, lengths, [key], what=what, entity=entity)
     unseen = _windows.unseen_windows(d, lengths, [key], fw, what=what, entity=entity)
     _windows.check_rolls_see_windows(d, unseen, key, what=what, entity=entity, solve=solve)
@@ -113,7 +114,8 @@ def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str, s
         run_warnings.warn_grouped("W-0664", sorted(set(unseen.get_column(key).to_list())), solve=solve, what=what)
     if fw is None:
         return None
-    _check_coarse(d, fw.steps, key, nodes, what=what, entity=entity)
+    _check_coarse(d, fw.steps, key, nodes, "n", "node", what=what, entity=entity)
+    _check_coarse(d, fw.steps, key, processes, "p", "process", what=what, entity=entity)
     members = (fw.members().join(fw.clk.select("d", "t", "duration"), on=["d", "t"], how="inner")
                .select(key, "d_end", "t_end", "d", "t", weight=pl.col("duration") * pl.col("share")))
     own = (members.sort(key, "d_end", "t_end", "d", "t")
@@ -125,24 +127,25 @@ def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str, s
     return WindowRows(rows=rows, members=members)
 
 
-def _check_coarse(d, steps: pl.DataFrame, key: str, nodes: "pl.DataFrame | None", *, what: str,
-                  entity: str) -> None:
-    """A window boundary inside a coarse step of a node of the entity's flows (``node_coarse_step``: the
-    ``new_stepduration`` of a node group): error naming the entity, the node and the step."""
-    coarse = getattr(d, "node_coarse_step", None)
-    if not _has_rows(coarse) or not _has_rows(nodes):
+def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | None", col: str, kind: str, *,
+                  what: str, entity: str) -> None:
+    """A window boundary inside a coarse step of a member of the entity (``members``: ``(key, col)``): a node of its
+    flows (``col`` n, ``node_coarse_step``) or a process of its online terms (``col`` p, ``process_coarse_step``),
+    coarse by the ``new_stepduration`` of a group: error naming the entity, the member and the step."""
+    coarse = getattr(d, f"{kind}_coarse_step", None)
+    if not _has_rows(coarse) or not _has_rows(members):
         return
-    coarse = _utf8(coarse.select("n", "d", "b_first", "t"), ("n", "d", "b_first", "t"))
-    split = (steps.join(_utf8(nodes.select(key, "n"), (key, "n")).unique(), on=key, how="inner")
-             .join(coarse, on=["n", "d", "t"], how="inner")
-             .group_by(key, "n", "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
+    coarse = _utf8(coarse.select(col, "d", "b_first", "t"), (col, "d", "b_first", "t"))
+    split = (steps.join(_utf8(members.select(key, col), (key, col)).unique(), on=key, how="inner")
+             .join(coarse, on=[col, "d", "t"], how="inner")
+             .group_by(key, col, "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
              .filter(pl.col("_k") > 1))
     if split.height > 0:
-        row = split.sort(key, "n", "d", "b_first").row(0, named=True)
+        row = split.sort(key, col, "d", "b_first").row(0, named=True)
         raise FlexToolConfigError(
             f"{entity} '{row[key]}': {what} puts a window boundary inside the coarse step starting at "
-            f"'{row['b_first']}' of period '{row['d']}' of node '{row['n']}' (the new_stepduration of its group); a "
-            f"window must start and end on the time steps of the flows it sums.")
+            f"'{row['b_first']}' of period '{row['d']}' of {kind} '{row[col]}' (the new_stepduration of its group); "
+            f"a window must start and end on the time steps of the terms it sums.")
 
 
 def carried(d, rows: pl.DataFrame, key: str, kind: str, solve: "str | None") -> pl.DataFrame:
@@ -313,8 +316,11 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
     idx = getattr(d, "flow_constraint_idx", None)
     nodes = (pl.concat([idx.select("cn", pl.col(end).cast(pl.Utf8).alias("n")) for end in ("source", "sink")])
              if _has_rows(idx) else None)
+    online = getattr(d, "p_process_constraint_online_coeff", None)
+    processes = (_utf8(_collected(online.frame).select(pl.col("cn"), pl.col("p")), ("cn", "p"))
+                 if online is not None else None)
     windows = window_rows(d, lengths, "cn", what=CONSTRAINT_WHAT, entity="constraint", solve=b.solve_name,
-                          nodes=nodes)
+                          nodes=nodes, processes=processes)
     if windows is None:
         return
     senses = [(field, sense, name, getattr(d, field, None)) for field, sense, name in TOTAL_FAMILIES]

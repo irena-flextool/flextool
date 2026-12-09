@@ -88,9 +88,9 @@ changes).
   (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
   a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
   that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
-  step, a roll that does not see the end of a window it realises a part of and *bind_intraperiod_blocks* are
-  errors. Reference:
-  Storages, "Windows".
+  step, a roll that does not see the end of a window it realises a part of, date-time step names that jump by other
+  than whole days (whole weeks) under a day- (week-) aligned window and *bind_intraperiod_blocks* are errors.
+  Reference: Storages, "Windows".
 - **Window flow limits.** `max_window_flow` / `min_window_flow` [MW] with `flow_window` [hours] on a `flowGroup`
   limit the average net flow into the group over each window (a weekly minimum release under an annual budget, a
   daily nomination under a yearly contract), on top of the cumulative and instant limits. The value at a window's

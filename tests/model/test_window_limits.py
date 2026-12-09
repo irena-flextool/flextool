@@ -189,6 +189,21 @@ def test_c2_weekday_only_daily_cap(tmp_path) -> None:
     assert [sum(cheap[24 * k:24 * k + 24]) for k in range(7)] == pytest.approx([48.0] * 5 + [120.0] * 2, abs=1e-6)
 
 
+# C2's weekday-only cap on 3-h solve steps (new_stepduration 3): each window's value is its first solve step's, the
+# mean of its three hours.  The first solve step of day 6 (hours 120-123) holds inf, 2, 2: its mean is inf, so day 6
+# has no limit (as day 7); warning W-0513 names such mixed solve steps.  The days and the costs are C2's: 40 800.
+
+def test_c2_inf_inside_the_first_solve_step(tmp_path, coded_log) -> None:
+    series = [2.0] * 168
+    series[120] = series[144] = float("inf")
+    spec = _c2(series)
+    spec["parameter_values"].append(["solve", "s", "new_stepduration", pack(3.0, "float"), "init"])
+    coarse = _run(spec, tmp_path / "coarse")[-1]
+    assert _cost(coarse, 168) == pytest.approx(40800.0, rel=1e-9)
+    assert len(_rows(coarse, "maxWindow_flow")) == 5
+    assert "[W-0513]" in coded_log()
+
+
 def test_c2_constant_and_equal_time_series_give_one_lp(tmp_path) -> None:
     built_c, _ = scm.run_spec(_c2(2.0), tmp_path / "constant")
     built_s, _ = scm.run_spec(_c2([2.0] * 168), tmp_path / "series")
@@ -375,6 +390,31 @@ def test_c7_rolling_window_value_from_the_first_step(tmp_path) -> None:
     rolls = _run(spec((12.0, 24.0)), tmp_path / "rolling")
     assert [v for roll in rolls for v in _flows(roll, "cheap")[:12]] == pytest.approx(single, abs=1e-6)
     assert _rows(rolls[1], "maxWindow_flow") == ["t0024"]
+
+
+# ── C9: a window boundary inside the coarse step of a unit's online term ──────────────────────────────────────────
+#
+# The hand-built coarse unit commitment of tests/engine/test_coarse_online_reserves.py: gen_d between coal_market and
+# node hd of the group daily (new_stepduration 24 h) is online once per day.  A window_total constraint c on gen_d's
+# units online (constraint_online_coeff 1, no flow term) with constraint_window 12 would cut each day in two: error
+# naming the constraint, the process and the coarse step.
+
+def test_c9_window_inside_a_coarse_online_step_is_an_error(tmp_path_factory) -> None:
+    from tests.engine._unit_db import b64, make_db, run
+    from tests.engine.test_coarse_online_reserves import _HAND_CHAIN, _HAND_ENTITIES, _hand_uc_values
+
+    values = _hand_uc_values(24.0) + [
+        ["constraint", "c", "sense", b64("less_than", "str")],
+        ["constraint", "c", "constraint_period_method", b64("window_total", "str")],
+        ["constraint", "c", "constraint_window", b64(12.0, "float")],
+        ["constraint", "c", "constant", b64(10.0, "float")],
+        ["unit", "gen_d", "constraint_online_coeff", b64({"index_type": "str", "data": [["c", 1.0]]}, "map")]]
+    url, scen = make_db(tmp_path_factory, alt="twc_c9", values=values, base_chain=_HAND_CHAIN,
+                        entities=_HAND_ENTITIES + [["constraint", "c", None]])
+    with pytest.raises(FlexToolConfigError, match=r"constraint 'c': constraint_window puts a window boundary inside "
+                                                  r"the coarse step starting at 't0001' of period 'p2020' of process "
+                                                  r"'gen_d'"):
+        run(tmp_path_factory, url, scen)
 
 
 # ── C8: a roll that does not see the end of a window it realises a part of ───────────────────────────────────────

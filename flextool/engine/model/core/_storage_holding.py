@@ -453,7 +453,11 @@ def carried_history(d, starts: pl.DataFrame, ref: pl.DataFrame, solve: "str | No
     hist = hist.rename({"node": "n"}).select(list(HISTORY_SCHEMA)) if _has_rows(hist) \
         else pl.DataFrame(schema=HISTORY_SCHEMA)
     nodes = starts.select("n", "period", "first_hour").unique()
-    known = hist.join(nodes.select("n").unique(), on="n", how="semi")
+    # Only history before the solve's first step: a carried row there or later (an entry the router could not place
+    # in time) would count the solve's own hours twice.
+    known = (hist.join(nodes.group_by("n", "period").agg(pl.col("first_hour").min().alias("_first")),
+                       on=["n", "period"], how="inner")
+             .filter(pl.col("start") + pl.col("duration") <= pl.col("_first") + EPS).drop("_first"))
     pseudo = nodes.join(hist.select("n").unique(), on="n", how="anti")
     if pseudo.height == 0:
         return known

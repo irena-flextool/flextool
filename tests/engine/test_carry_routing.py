@@ -66,6 +66,36 @@ def test_rolling_under_rolling():
     assert got == {"S0": None, "D0": None, "D1": 1.0, "S1": 2.0, "D2": 2.0, "D3": 3.0}
 
 
+def test_window_realized_follows_the_realised_dispatch_of_nested_rolls():
+    """The realised part of a window (window_realized) routes as the storage state does.  Upper rolls U0, U1 (level 0)
+    ⊃ dispatch rolls D0, D1 (level 1) in U0.  U0 realises t01-t12 with its own plan of the window (12 h, 120 MWh);
+    D0 and D1 then dispatch t01-t06 and t07-t12 (D1 continuing D0's part: 12 h, 90 MWh in all).  U1 (t13...) continues
+    the window from what was dispatched, D1's 90 MWh, not U0's plan: the same rule as its storage state; D0 has no
+    carry (the first of its level), D1 continues D0."""
+    parent = {"U0": None, "U1": None, "D0": "U0", "D1": "U0"}
+    router = CarryRouter(parent, position=_pos)
+    cols = {"kind": pl.Utf8, "entity": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "value": pl.Float64,
+            "hours": pl.Float64, "limit": pl.Float64}
+
+    def handoff(value: float, hours: float, step: tuple[str, str]):
+        out = _handoff(0.0, step)
+        out.window_realized = pl.DataFrame([("max_window_flow", "fg", "p1", 0.0, value, hours, 10.0)], schema=cols,
+                                           orient="row")
+        return out
+
+    got = {}
+    for solve, first, realised in (("U0", ("p1", "t01"), handoff(120.0, 12.0, ("p1", "t12"))),
+                                   ("D0", ("p1", "t01"), handoff(40.0, 6.0, ("p1", "t06"))),
+                                   ("D1", ("p1", "t07"), handoff(90.0, 12.0, ("p1", "t12"))),
+                                   ("U1", ("p1", "t13"), None)):
+        router.start(solve)
+        carry = router.window_realized(solve, first)
+        got[solve] = None if carry is None else carry.select("value", "hours").row(0)
+        if realised is not None:
+            router.record(solve, realised)
+    assert got == {"U0": None, "D0": None, "D1": (40.0, 6.0), "U1": (90.0, 12.0)}
+
+
 def test_parent_realising_its_window_is_not_a_child_start():
     """A parent that realises its own window (level 0) does not start its child (level 1): the child's level appears
     for the first time; and the parent's realised end lies after the child's start anyway."""

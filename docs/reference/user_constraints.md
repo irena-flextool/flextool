@@ -115,7 +115,10 @@ window's hours, so a coefficient keeps its per-step meaning. The `constant` is p
 year. It may be a time series: the value at a window's first step applies to the whole window (`inf` for a
 *less_than*, `-inf` for a *greater_than* constraint: no row for that window). With a solve's `new_stepduration` that
 first step is a solve step, whose value is the mean of its time steps: give the value for the whole first solve step.
-A window boundary inside a solve step, or inside a coarse step of a node of the constraint's flows, is an error.
+An `inf` (`-inf`) in any time step of that solve step makes the mean infinite: no row for that window; `inf` and
+`-inf` in one solve step stop the run. A window boundary inside a solve step, or inside a coarse step of a node of the
+constraint's flows or of a unit or connection of its online terms (the `new_stepduration` of a group), is an
+error.
 
 **Not allowed.** A `constraint_state_coeff` (a state summed over steps is not an energy) and `fee_above` /
 `fee_below` stop the run with an error naming the constraint; so do `constraint_window` without *window_total* and
