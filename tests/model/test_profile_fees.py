@@ -25,7 +25,7 @@ below are derived by hand from these numbers:
    fee wind is built up to 1500 MW; with fee_below 10 the band 500..1500 costs 0.3·10 per MW and hour more than it
    saves less the invest cost, so wind stops at 500 MW (no curtailment).
 4. Curtailment with an upward reserve (``reserve``): the reserve wind holds in its headroom is charged as
-   curtailment (priced_limits D3): ΔOBJ equals case 1 and the reported deviation is A_t − flow.
+   curtailment (forgone production): ΔOBJ equals case 1 and the reported deviation is A_t − flow.
 5. ``fixed`` with asymmetric fees (``must_run_profile``: baseload_plant 500 MW, profile 0.4 → 200 MW, 50 CUR/MWh):
    fee_above 60, fee_below 10 → baseload 0 MW (below costs 10 < 49), ΔOBJ = 10·200·W over the run without
    baseload; with wind at 100 CUR/MWh and no coal_plant → 200 MW (above costs 60 > 50 saved); fee_above 40 →

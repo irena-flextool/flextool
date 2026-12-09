@@ -15,7 +15,7 @@ from flextool.update_flextool.db_migration.common import (
 from flextool.update_flextool.db_migration.v77 import _v77_union_types
 
 
-# --- PL: priced limits (compliance fees) --------------------------------------------------------------------------
+# --- compliance fees on user constraints -----------------------------------------------------------------------------
 
 #: The fee value types: a constant, a period or time map, a period + time map or a tier ladder (a map over ``tier``
 #: of price and quantity), a period + tier ladder.
@@ -57,7 +57,7 @@ def _v87_priced_limits_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
-# --- PL-B: compliance fees on profiles ----------------------------------------------------------------------------
+# --- compliance fees on profiles -------------------------------------------------------------------------------------
 
 _PROFILE_FEE_SHAPES = (
     "Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally "
@@ -106,7 +106,7 @@ def _v87_plb_profile_fee_definitions(db) -> None:
                                     parameter_group_name="basics", description=text)
 
 
-# --- PL-C: compliance fees on flow-group limits ------------------------------------------------------------------
+# --- compliance fees on flow-group limits ----------------------------------------------------------------------------
 
 _FLOWGROUP_FEE_SHAPES = (
     "A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not "
@@ -152,7 +152,7 @@ def _v87_flowgroup_fee_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
-# --- PL-D: compliance fees on the CO2 caps -----------------------------------------------------------------------
+# --- compliance fees on the CO2 caps ---------------------------------------------------------------------------------
 
 _CO2_FEE_LADDER = (
     "a fee ladder: a map over 'tier' of price and quantity{period}; a ladder's prices must not decrease from one tier "
@@ -187,7 +187,7 @@ def _v87_pld_co2_fee_definitions(db) -> None:
                                     parameter_group_name="emission", description=text)
 
 
-# --- SCP: stochastic commodity price -----------------------------------------------------------------------------
+# --- stochastic commodity price --------------------------------------------------------------------------------------
 
 #: The type list ``commodity.price`` is widened to (a union: a type the database already allows stays).
 V87_COMMODITY_PRICE_TYPES: tuple[str, ...] = ("float", "1d_map", "3d_map")
@@ -237,8 +237,8 @@ def _v87_definitions(db) -> None:
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
-    idempotent: PL (the compliance fees of the priced limits), PL-B (their fees on profiles), PL-C (their fees on
-    flow-group limits), PL-D (their fees on the CO2 caps), SCP (``commodity.price`` takes a stochastic-time map)."""
+    idempotent: the compliance fees of the priced limits on user constraints, on profiles, on flow-group limits and on
+    the CO2 caps, and the stochastic commodity price (``commodity.price`` takes a stochastic-time map)."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
