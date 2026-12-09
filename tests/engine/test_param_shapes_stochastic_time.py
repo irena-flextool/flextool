@@ -21,6 +21,7 @@ import pytest
 
 from flextool.engine.input._inmemory_reader import InMemoryReader
 from flextool.engine.input._param_shapes import (
+    LADDER_PARAMS,
     PERIOD_TIME_PARAMS,
     STOCHASTIC_TIME_PARAMS,
     activate_stochastic_time_source,
@@ -312,7 +313,7 @@ def test_spinedb_default_does_not_reach_stochastic_entity(tmp_path_factory) -> N
 
 def test_registry_matches_schema_rank_three() -> None:
     """The registry is exactly the schema's rank-3 parameters among PERIOD_TIME_PARAMS (the price ladder's rank 3
-    is a tier facet, not stochastic time), a storage parameter under the node name the storage view gives it (the
+    is a tier facet, not stochastic time, and so is that of a LADDER_PARAMS parameter: a fee ladder per period), a storage parameter under the node name the storage view gives it (the
     engine reads it there; a built-in storage's own parameter under the node parameter it becomes)."""
     from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
 
@@ -320,7 +321,7 @@ def test_registry_matches_schema_rank_three() -> None:
     rank3 = {(("node", NODE_PARAMETERS[p]) if p in NODE_PARAMETERS else BUILT_IN_ENGINE_PARAMETERS[p])
              if c == "storage" else (c, p)
              for c, p, kind, rank in schema["parameter_types"] if kind == "map" and rank == 3}
-    assert set(STOCHASTIC_TIME_PARAMS) == rank3 & PERIOD_TIME_PARAMS
+    assert set(STOCHASTIC_TIME_PARAMS) == (rank3 & PERIOD_TIME_PARAMS) - LADDER_PARAMS
 
 
 def test_registry_keys_have_a_pbt_spec() -> None:

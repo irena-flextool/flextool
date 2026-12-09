@@ -55,13 +55,15 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_113_split_32_dual_1_time_only_79_period_only_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 113
-    # 32 dual-axis: 31 with the full 2-D shape (21 of the other classes, incl. node.energy_margin_adder, which has no
-    # time-only map, + the 3 + 7 storage ones) + commodity.price (two 1-D).
+def test_count_is_115_split_34_dual_1_time_only_79_period_only_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 115
+    # 34 dual-axis: 33 with the full 2-D shape (23 of the other classes, incl. node.energy_margin_adder, which has no
+    # time-only map, and the user-constraint fee_above / fee_below, which also take a fee ladder, + the 3 + 7 storage
+    # ones) + commodity.price (two 1-D).
     dual_2d = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                if Shape.MAP_PERIOD_TIME in v}
-    assert len(dual_2d) == 31
+    assert len(dual_2d) == 33
+    assert {("constraint", "fee_above"), ("constraint", "fee_below")} <= dual_2d
     assert {k for k in dual_2d if k[0] == "storage"} == _STORAGE_DUAL_2D
     assert PARAM_ALLOWED_SHAPES[("node", "energy_margin_adder")] == {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_PERIOD_TIME}
