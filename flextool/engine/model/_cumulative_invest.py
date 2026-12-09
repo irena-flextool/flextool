@@ -895,7 +895,7 @@ def _period_history(d) -> pl.DataFrame | None:
 
 def _period_carry(d, cap: Param) -> pl.DataFrame | None:
     """``[g, d, value]`` = limit[g,d]·H[g,α(d)] − R[g,α(d)] for the (g,d) of *cap* with a realized history (the
-    {max,min}Cumulative_flow_period carry, D19, :func:`_period_history`); None without one."""
+    {max,min}Cumulative_flow_period carry over the rolls and solves, :func:`_period_history`); None without one."""
     hist = _period_history(d)
     if hist is None:
         return None

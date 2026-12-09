@@ -18,7 +18,7 @@ limits:
 A unit link's fee goes to the arcs of the unit at its node (``params._projection.profile_arcs``), a connection
 link's to the connection's profiled arcs (all of them, or those into the node of its ``connection__profile_sink``).
 ``method`` is the link's ``profile_method``: it says which sides are hard (:data:`HARD_SIDES`); a fee makes a side
-priced (priced_limits §3.4, ``model/core/_profile_fees``).  A fee of 0 on an unlimited tier of a hard side makes the
+priced (``model/core/_profile_fees``).  A fee of 0 on an unlimited tier of a hard side makes the
 limit free there: warning W-0654.
 """
 from __future__ import annotations

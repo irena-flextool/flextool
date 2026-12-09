@@ -27,7 +27,7 @@ realized step of the period, so the rolls of a period add up to its year (as the
 :func:`read_priced_limits_parts` unions the solves (a row from the last solve that has it, as the other outputs), so
 the last solve that realizes steps of a period settles it.
 
-*Settlement* (priced_limits §2b).  A limit carried over the rolls and solves of a run (the flow groups' cumulative
+*Settlement*.  A limit carried over the rolls and solves of a run (the flow groups' cumulative
 flow; the CO2 caps, ``_co2_fee_settlement``) is priced in each roll's objective for the violation projected so far,
 but its cost is computed after the fact: :func:`settle_ladder` splits the realized excess over the period's limit,
 pro rata to the hours realized so far, over the fee ladder, and :func:`settled_rows` makes the report rows.  A

@@ -1,4 +1,4 @@
-"""The settled compliance fees of the CO2 caps (priced_limits §2b, ``_priced_limits_report`` *Settlement*).
+"""The settled compliance fees of the CO2 caps (``_priced_limits_report``, *Settlement*).
 
 A CO2 cap is carried over the rolls and solves of a run (``model/core/_co2``, the realized carrier of
 ``emit/_co2_accumulators``); each roll's objective prices the excess projected so far, the reported fee is settled

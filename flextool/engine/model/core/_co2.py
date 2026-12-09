@@ -57,7 +57,7 @@ def _co2_period_cap_with_carry(d) -> Param:
     hard cap: an earlier roll could only realize part of its own, smaller, earlier allocation.  With a compliance fee
     (``fee_above_co2_max_period``) an earlier roll may have realized more than its allocation, so the remainder can be
     negative; the row's priced deviation keeps it feasible, and the realized excess stays in the carry (no
-    forgiveness, priced_limits §2b).
+    forgiveness: the excess is paid once, at settlement, ``output/_co2_fee_settlement``).
     """
     keys = d.group_d_co2_capped.select("g", "d").unique()
     cap = _with_share_reached(d, keys.join(d.p_co2_max_period.frame.rename({"value": "cap"}), on=["g", "d"],
