@@ -14,9 +14,9 @@ solves the same model, and a model without the new values solves the same LP as 
   `quantity`) whose prices do not decrease. The new result tables `constraint_fee_dt_cstp` / `constraint_fee_d_cstp`
   give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
   `user constraint fee` / `user constraint period fee` in a run with a fee. In an Excel workbook a constant, period
-  or time fee is on the `constraint_sense_c` / `_p` / `_t` sheets, a period + time fee on `constraint_sense_s_fee_above`
-  / `_fee_below` and a fee ladder on `constraint_fee_above` / `constraint_fee_below`. Reference: User constraints,
-  "Compliance fees".
+  or time fee is on the `constraint_sense_c` / `_p` / `_t` sheets, a period + time fee (when the database has one)
+  on `constraint_sense_s_fee_above` / `_fee_below` and a fee ladder on `constraint_fee_above` /
+  `constraint_fee_below`. Reference: User constraints, "Compliance fees".
 - **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
   and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
   in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;

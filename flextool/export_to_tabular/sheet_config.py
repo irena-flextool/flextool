@@ -70,7 +70,7 @@ def _ladder_kind(entity_class: str, param_name: str) -> str | None:
     return "mixed" if (entity_class, param_name) in LADDER_PARAMS else "only"
 
 
-def _numeric_type_list(entity_class: str, param_name: str) -> tuple[str, ...]:
+def numeric_type_list(entity_class: str, param_name: str) -> tuple[str, ...]:
     """The schema type list of the number shapes of a :data:`LADDER_PARAMS` parameter: its registered non-ladder
     shapes, plus a rank-3 map when it also takes a stochastic-time map (:data:`STOCHASTIC_TIME_PARAMS`).  The
     schema's own type list cannot tell: a ladder's map ranks (2, 3) are also those of a period + time map and a
@@ -121,14 +121,20 @@ def classify_param_types(
     A parameter that takes only tier ladders (``commodity.price_ladder_*``) gets ``{'ladder'}``: its third map
     level is the ``{price, quantity}`` facet, not a temporal axis, so it never shares a sheet with constants and
     never goes to a stochastic sheet.  A parameter that takes a number or a ladder (:data:`LADDER_PARAMS`, the
-    compliance fees) gets the layouts of its number shapes (:func:`_numeric_type_list`) and ``'ladder'``; each
-    writer takes only its own kind of value (:func:`is_ladder_value`).
+    compliance fees) gets the layouts of its number shapes (:func:`numeric_type_list`; ``'timeseries'`` when it
+    takes a time map, so that a blank template has the sheet) and ``'ladder'``; each writer takes only its own kind
+    of value (:func:`is_ladder_value`).
     """
     kind = _ladder_kind(entity_class, param_name)
     if kind == "only":
         return {"ladder"}
     if kind == "mixed":
-        return classify_param_types(_numeric_type_list(entity_class, param_name)) | {"ladder"}
+        from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
+
+        layouts = classify_param_types(numeric_type_list(entity_class, param_name)) | {"ladder"}
+        if Shape.MAP_TIME in PARAM_ALLOWED_SHAPES[(entity_class, param_name)]:
+            layouts.add("timeseries")
+        return layouts
 
     if param_type_list is None:
         return {"constant"}

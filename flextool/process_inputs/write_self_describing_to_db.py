@@ -154,7 +154,8 @@ def _index_tuple(rec: dict[str, Any]) -> tuple[tuple[str, str], ...]:
 
 def _combine_facet_records(
     records: list[dict[str, Any]],
-    ladder_parameter: str = "",
+    ladder_parameter: str | None = None,
+    sheet_name: str = "",
 ) -> list[dict[str, Any]]:
     """Combine facet-leaf records emitted by the ladder reader into single
     nested-Map records per canonical parameter.
@@ -165,8 +166,9 @@ def _combine_facet_records(
     ``commodity.price_ladder_cumulative``) — the registry tells us which.
 
     Each ladder parameter lives on its own dedicated sheet that names it: *ladder_parameter* is the sheet's
-    ``ladder`` row (:data:`LADDER_ROW`), or, in a workbook from FlexTool 4.8 or earlier, the sheet name (then the
-    parameter name).  It is the authoritative disambiguator: when two canonical params share the same outer-axes
+    ``ladder`` row (:data:`LADDER_ROW`), which must name one of the candidates; a workbook from FlexTool 4.8 or
+    earlier has no such row and its *sheet_name* is the parameter name.  The name is the authoritative
+    disambiguator: when two canonical params share the same outer-axes
     shape (``price_ladder_annual`` and ``price_ladder_cumulative`` both allow a 2d ``(tier,)`` Map, so do
     ``fee_above`` and ``fee_below``), matching on ``outer_axes`` alone would silently pick whichever the
     registry happens to list first, relabelling the parameter.
@@ -205,22 +207,27 @@ def _combine_facet_records(
         # Pick the registered (canonical_name, outer_axes, fkeys) entry
         # whose outer_axes matches our observed axes.  The facet axes
         # never appear in the index tuple (they're separate columns), so
-        # equality is exact.  The sheet's ladder parameter picks among them; without one (or with a name that
-        # is none of them) only a single candidate parameter is unambiguous.
+        # equality is exact.  The sheet's ladder row names the parameter; without one the sheet name picks
+        # among them, and failing that only a single candidate parameter is unambiguous.
         candidates = [cand for cand in targets if cand[1] == outer_axes]
         if not candidates:
             # No registered shape matches; treat as a normal record.
             continue
-        named = [cand for cand in candidates if cand[0] == ladder_parameter]
+        named = [cand for cand in candidates if cand[0] == (ladder_parameter or sheet_name)]
         if named:
             match = named[0]
+        elif ladder_parameter:
+            raise ValueError(
+                f"The '{LADDER_ROW}' row names '{ladder_parameter}', but a ladder of entity class '{ec}' with the "
+                f"index {', '.join(outer_axes) or '(none)'} can only be "
+                f"{' or '.join(sorted({cand[0] for cand in candidates}))}.")
         elif len({cand[0] for cand in candidates}) == 1:
             match = candidates[0]
         else:
             raise ValueError(
                 f"A ladder of entity class '{ec}' (index {', '.join(outer_axes)}) can belong to "
                 f"{' or '.join(sorted({cand[0] for cand in candidates}))}: name the parameter in the sheet's "
-                f"'{LADDER_ROW}' row (now: '{ladder_parameter}').")
+                f"'{LADDER_ROW}' row (sheet '{sheet_name}').")
 
         canonical_name, _axes, fkeys = match
         alt = rec.get("alternative") or ""
@@ -659,7 +666,7 @@ def _write_sheet(
     # (e.g. ``commodity.price_ladder_cumulative``).  Combination must
     # happen BEFORE the generic Map grouper so the resulting top-level
     # Map flows through the scalar branch as a single rec with type=map.
-    records = _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter or sheet.sheet_name)
+    records = _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name)
 
     # -- Split records into scalars and maps --------------------------------
     scalars, maps = _group_map_records(records)

@@ -158,3 +158,49 @@ def test_ladder_without_its_parameter_name_is_refused(tmp_path) -> None:
                               "data_type": "float"})
     with pytest.raises(ValueError, match="fee_above or fee_below"):
         write_sheet_data_to_db([sheet], f"sqlite:///{db_path}", purge_first=False, keep_entities=True)
+
+
+def test_ladder_row_naming_another_parameter_is_refused(tmp_path) -> None:
+    """A ``ladder`` row is taken at its word: a period + tier ladder can only be price_ladder_annual, so a ladder
+    row naming price_ladder_cumulative is an error, not a silent relabel."""
+    from flextool.process_inputs.read_self_describing_excel import EntityClassDef, SheetData, SheetMetadata
+
+    db_path = tmp_path / "misnamed.sqlite"
+    initialize_database(str(MASTER_TEMPLATE), str(db_path))
+    meta = SheetMetadata(sheet_name="price_ladder_annual", ladder_parameter="price_ladder_cumulative")
+    meta.entity_classes = [EntityClassDef("commodity", ["commodity"])]
+    sheet = SheetData(sheet_name=meta.sheet_name, metadata=meta)
+    for facet, val in (("price", 10.0), ("quantity", 100.0)):
+        sheet.records.append({"alternative": "base", "entity_class": "commodity", "entity_byname": ("coal",),
+                              "param_name": facet, "value": val, "index_value": "1", "index_name": "tier",
+                              "extra_index_values": [("period", "p2030")], "data_type": "float"})
+    with pytest.raises(ValueError, match="names 'price_ladder_cumulative'"):
+        write_sheet_data_to_db([sheet], f"sqlite:///{db_path}", purge_first=False, keep_entities=True)
+
+
+def test_blank_template_has_the_time_fee_sheet(tmp_path) -> None:
+    """A fee takes a time map, so a template exported from an empty database has constraint_sense_t (as it has
+    commodity_t); the multi-index sheet of a period + time fee appears when the database holds one."""
+    src = tmp_path / "blank.sqlite"
+    initialize_database(str(MASTER_TEMPLATE), str(src))
+    xlsx = tmp_path / "blank.xlsx"
+    export_to_excel(f"sqlite:///{src}", str(xlsx), include_advanced=True)
+    wb = openpyxl.load_workbook(str(xlsx), read_only=True)
+    try:
+        names = set(wb.sheetnames)
+    finally:
+        wb.close()
+    assert {"constraint_sense_t", "constraint_fee_above", "constraint_fee_below"} <= names
+
+
+def test_period_time_fee_sheet_says_two_levels(exported) -> None:
+    """The multi-index sheet of a period + time fee holds 2-level maps: no data type label of it says 3d-map (the
+    schema's rank 3 is the period + tier ladder's)."""
+    _out, xlsx = exported
+    wb = openpyxl.load_workbook(str(xlsx), read_only=True)
+    try:
+        cells = [str(c) for row in wb["constraint_sense_s_fee_above"].iter_rows(values_only=True) for c in row
+                 if c is not None]
+    finally:
+        wb.close()
+    assert not [c for c in cells if "3d-map" in c]

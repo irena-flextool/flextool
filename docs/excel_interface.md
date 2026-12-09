@@ -130,7 +130,8 @@ A few practical notes:
   `<class>_<parameter>` (`constraint_fee_above`), the commodity ladders after their parameter
   (`price_ladder_annual`). The import reads the parameter from the `ladder` row, so the sheet name may change. A fee
   given as a number, a period map or a time series is on the class's own sheets (`constraint_sense_c`, `_p`, `_t`),
-  a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`).
+  a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`), which an export makes when the
+  database holds such a fee.
 - The description row shows the first four lines of each parameter's description. The full text is in the note
   (comment) on the parameter name: hover over the name to read it.
 

@@ -53,7 +53,7 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, numeric_type_list
 from flextool.process_inputs.read_self_describing_excel import LADDER_ROW
 from flextool.units_of_measure import parameter_unit_text
 
@@ -2196,6 +2196,7 @@ def _get_param_data_type(
     overrides = _data_type_overrides.get(layout, {})
     if param_name in overrides:
         return overrides[param_name]
+    from flextool.engine.input._param_shapes import LADDER_PARAMS
 
     for entity_class in entity_classes:
         for pdef in db_contents.parameter_definitions.get(entity_class, []):
@@ -2203,7 +2204,9 @@ def _get_param_data_type(
                 type_list = pdef.get("parameter_type_list")
                 if not type_list:
                     return "float"
-                types = set(type_list)
+                # A number-or-ladder parameter: its ladders are on the ladder sheet, the others hold numbers
+                types = set(numeric_type_list(entity_class, param_name)
+                            if (entity_class, param_name) in LADDER_PARAMS else type_list)
 
                 # Pure array parameters hold names (solves, periods): one name per cell.  Workbooks from
                 # FlexTool 4.7.0 and earlier say "boolean (array)"; the reader takes both.
