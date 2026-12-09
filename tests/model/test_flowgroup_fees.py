@@ -4,8 +4,8 @@
 Model (``test_flowgroup_cumulative_carry._spec``): 1 h steps t01-t04, ``years_represented`` 1, no discounting.
 Node ``elec`` has demand 1 MW; ``coal_u`` and ``gas`` are 10 MW each with the costs a case gives (CUR/MWh); flow
 group ``fg`` = (coal_u, elec), so its net flow is coal_u's output.  A solve over the 4 h period weighs each MWh of
-operating cost by 8760 / 4 = 2190 (the objective / 2190 is the cost of the hours in CUR); a chain's solve over 2 h
-by 4380.  A fee is charged on the violation in MWh like an operating cost.  Expected values by hand:
+operating cost by 8760 / 4 = 2190 (the objective / 2190 is the cost of the hours in CUR), also a solve of a chain
+that realizes 2 h of the period (the period is the 4 h the run realizes).  A fee is charged on the violation in MWh like an operating cost.  Expected values by hand:
 
 1. Take-or-pay, single solve: ``min_cumulative_flow`` 0.5 MW (2 MWh over 4 h), gas 10, coal 40 (30 dearer).
    fee 20 < 30: coal 0, shortfall 2 MWh (0.5 MW on average), cost 4·10 + 2·20 = 80; settled 2 MWh / 40 CUR, a
@@ -205,7 +205,7 @@ def test_chain_settles_pro_rata_then_at_the_last_solve(tmp_path):
                        limits=[("min_cumulative_flow", scalar(0.5)),
                                ("fee_below_min_cumulative_flow", scalar(50.0))]), tmp_path)
     assert [s.solve_name for s in steps] == ["s1", "s2"]
-    assert _costs(steps, 4380.0) == pytest.approx([20.0 + 50.0, 40.0], rel=1e-9)
+    assert _costs(steps, 2190.0) == pytest.approx([20.0 + 50.0, 40.0], rel=1e-9)
     first = _report(tmp_path, "s1").filter(pl.col("level") == "settled")
     assert first["deviation"].to_list() == pytest.approx([1.0], abs=1e-9)
     assert first["cost"].to_list() == pytest.approx([50.0], abs=1e-7)

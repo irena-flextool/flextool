@@ -470,3 +470,108 @@ def test_stochastic_total_rows_are_priced_by_path_probability(stoch_runs):
     path_cols = {c: v[0] for c, v in _lp(stoch.flex_data)["cols"].items() if c.startswith("vq_co2_max_total")}
     assert path_cols == pytest.approx({"vq_co2_max_total_path[co2g,high,1]": 0.25 * per_year,
                                        "vq_co2_max_total_path[co2g,low,1]": 0.75 * per_year}, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# 8. A chain whose solves split one period (item 1071)
+
+
+def _chain_split_period(spec: dict) -> dict:
+    """*spec* as a chain whose solves each realize a part of p1: ``s1`` on t01-t02 and ``s2`` on t03-t04, 1 year.
+    The run realizes the 4 h of p1, so every hour of p1 weighs 8760 / 4 = 2190 in both solves (FACTOR), and the
+    results annualise p1 over its 4 h."""
+    spec["entities"] = [e for e in spec["entities"] if e[0] != "solve"] + [
+        ["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_a", None], ["timeset", "ts_b", None]]
+    values = [v for v in spec["parameter_values"] if v[0] != "solve" and not (v[0] == "model" and v[2] == "solves")]
+    for name, start in (("ts_a", "t01"), ("ts_b", "t03")):
+        values += [["timeset", name, "timeline", pack("tl", "str"), "init"],
+                   ["timeset", name, "timeset_duration", pack(pmap([(start, 2.0)], index_name="time"), "map"), "init"]]
+    for solve, timeset in (("s1", "ts_a"), ("s2", "ts_b")):
+        values += [["solve", solve, par, val, "init"] for par, val in (
+            ("solve_mode", pack("single_solve", "str")),
+            ("period_timeset", pack(pmap([("p1", timeset)], index_name="period"), "map")),
+            ("realized_periods", array(["p1"])),
+            ("years_represented", pack(pmap([("p1", 1.0)], index_name="period"), "map")))]
+    values.append(["model", "flextool", "solves", array(["s1", "s2"]), "init"])
+    spec["parameter_values"] = values
+    return spec
+
+
+def _annual_line(pq, name: str) -> list[float]:
+    annual = pl.read_parquet(pq / "annualized_costs_d_p.parquet")
+    (line,) = [c for c in annual.columns if f"'{name}'" in c]
+    return annual[line].to_list()
+
+
+def test_split_period_chain_period_cap(tmp_path):
+    """``co2_max_period`` 2190 t/a (1 t over the 4 h of p1), fee 20, coal {10, 10, 100, 100}.  s1 (t01-t02): share
+    reached 2/4, 0.5 t allowed; coal in both hours (10 + 20 < 40): 2 t, 1.5 t over: 20 + 30 = 50.  s2 (t03-t04):
+    allowed 1 − 2 = −1 t, coal 100 > clean 40: clean 80, the realized 1 t over is sunk: 80 + 20 = 100.  Settled 1 t,
+    20 CUR.  Results over the 4 h: other operational 80 · 2190 = 0.1752 M, commodity 20 · 2190 = 0.0438 M, CO2 fee
+    20 · 2190 = 0.0438 M; the fee table 1 t · 2190 = 2190 t/a and 43 800 CUR/a.  (Before: each solve weighed its
+    2 h as the period, 4380: objectives 219 000 / 438 000, other operational 0.3504, the fee table 4380 t/a.)"""
+    from tests.engine._unit_db import write_run_outputs
+
+    spec = _chain_split_period(_spec(caps=[("co2_max_period", scalar(2190.0)),
+                                           ("fee_above_co2_max_period", scalar(20.0))],
+                                     coal_price=[10.0, 10.0, 100.0, 100.0]))
+    steps = scm.run_spec(spec, tmp_path)[1]
+    assert list(steps) == ["s1", "s2"]
+    assert _costs(steps.values()) == pytest.approx([50.0, 100.0], rel=1e-9)
+    assert [c for s in steps.values() for c in _coal(s)] == pytest.approx([1.0, 1.0, 0.0, 0.0], abs=1e-9)
+    settled = _report(tmp_path).filter(pl.col("family") == "CO2 period cap")
+    assert settled["solve"].to_list() == ["s2"]
+    assert settled["deviation"].to_list() == pytest.approx([1.0], abs=1e-9)
+    assert settled["cost"].to_list() == pytest.approx([20.0], abs=1e-7)
+    out = tmp_path / "out"
+    out.mkdir()
+    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
+    assert _annual_line(pq, "other operational") == pytest.approx([0.1752], rel=1e-9)
+    assert _annual_line(pq, "commodity_cost") == pytest.approx([0.0438], rel=1e-9)
+    assert _annual_line(pq, "CO2 fee") == pytest.approx([0.0438], rel=1e-9)
+    d = pl.read_parquet(pq / "group_fee_d_glstp.parquet")
+    (dev,) = [c for c in d.columns if "'deviation'" in c]
+    (cost,) = [c for c in d.columns if "'cost'" in c]
+    assert d[dev].to_list() == pytest.approx([2190.0], rel=1e-9)
+    assert d[cost].to_list() == pytest.approx([43800.0], rel=1e-9)
+
+
+def test_split_period_chain_total_cap(tmp_path):
+    """``co2_max_total`` 2190 t (represented: 1 t over the 4 h of p1, years 1), fee 20, coal {10, 10, 100, 100}.
+    s1: horizon reached 2/4, budget 1095; coal in both hours, 2 t represented 2 · 2190 = 4380: 50 as in the period
+    case.  s2: budget 2190 − 4380 = −2190, clean: 80 + 20 = 100.  Settled excess 4380 − 2190 = 2190 represented t,
+    43 800 CUR, on p1; the cost line ``CO2 fee`` 0.0438 M.  (Before: s1's 2 t weighed 4380 each, the excess 6570.)"""
+    from tests.engine._unit_db import write_run_outputs
+
+    spec = _chain_split_period(_spec(caps=[("co2_max_total", scalar(2190.0)),
+                                           ("fee_above_co2_max_total", scalar(20.0))],
+                                     coal_price=[10.0, 10.0, 100.0, 100.0]))
+    steps = scm.run_spec(spec, tmp_path)[1]
+    assert _costs(steps.values()) == pytest.approx([50.0, 100.0], rel=1e-9)
+    carried = steps["s1"].handoff.cumulative_co2.select(pl.col("period").cast(pl.Utf8), "value", "represented").rows()
+    assert carried == [("p1", pytest.approx(2.0, abs=1e-9), pytest.approx(4380.0, rel=1e-9))]
+    settled = _report(tmp_path).filter(pl.col("family") == "CO2 total cap")
+    assert settled.select("solve", "period").rows() == [("s2", "p1")]
+    assert settled["deviation"].to_list() == pytest.approx([2190.0], rel=1e-9)
+    assert settled["cost"].to_list() == pytest.approx([43800.0], rel=1e-9)
+    out = tmp_path / "out"
+    out.mkdir()
+    pq = write_run_outputs(steps, tmp_path / "w", "base", out)
+    assert _annual_line(pq, "CO2 fee") == pytest.approx([0.0438], rel=1e-9)
+
+
+def test_split_period_chain_has_no_period_total_rows(tmp_path):
+    """A ``period_total`` user constraint (coal output <= 1e6 a year) on the split chain: s1 and s2 each hold 2 of the
+    4 h of p1, so neither writes its row and no solve of the run enforces it: the run stops before solving."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    spec = _chain_split_period(_spec(caps=[PERIOD_CAP]))
+    spec["entities"].append(["constraint", "coal_cap", None])
+    coef = pack({"index_type": "str", "index_name": "constraint", "data": [["coal_cap", 1.0]]}, "map")
+    spec["parameter_values"] += [
+        ["constraint", "coal_cap", "sense", pack("less_than", "str"), "init"],
+        ["constraint", "coal_cap", "constant", scalar(1e6), "init"],
+        ["constraint", "coal_cap", "constraint_period_method", pack("period_total", "str"), "init"],
+        ["unit__outputNode", ["coal_u", "elec"], "constraint_flow_coeff", coef, "init"]]
+    with pytest.raises(FlexToolConfigError, match="solves 's1', 's2' each hold only a part of their periods"):
+        _run(spec, tmp_path)

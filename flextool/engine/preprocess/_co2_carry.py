@@ -2,12 +2,14 @@
 the CO2 its chain already realized, and how much of the horizon it reaches (``load_co2_rolling_carry``, the
 consumers ``model/core/_co2.py`` ``_co2_period_cap_with_carry`` / ``_co2_total_cap_with_carry``).
 
-A period that the solves of a chain split (each solve declares a part of it, item 1042) is known to a solve as the
-hours earlier solves realized of it plus this solve's own complete hours of it.  co2_max_total weighs every hour of
-such a period by that: share*[d] = period_share[d] + hours_before_solve[d] / 8760 (:func:`split_share`), and its
-share reached is f*[d] = (realized hours + this roll's hours) / (share*[d] · 8760) (:func:`split_f_d_k`).  A solve
-whose periods no earlier solve realized (every single solve, every rolling solve that holds its periods alone) has
-no such period, so its rows are unchanged.
+A period that the solves of a chain split (each solve realizes a part of it) has one length in all of them, the
+hours the run realizes of it (item 1071, ``_realized_overlap.split_period_hours``): its complete period share.  A
+period that earlier solves realized and a later solve only sees (a co2_max_total solve sees every period; item
+1042) is known to that solve as the hours earlier solves realized of it plus its own complete hours of it:
+co2_max_total weighs every hour of such a period by share*[d] = period_share[d] + hours_before_solve[d] / 8760
+(:func:`split_share`), and its share reached is f*[d] = (realized hours + this roll's hours) / (share*[d] · 8760)
+(:func:`split_f_d_k`).  A solve whose periods no earlier solve realized (every single solve, every rolling solve that
+holds its periods alone) has no such period, so its rows are unchanged.
 """
 from __future__ import annotations
 

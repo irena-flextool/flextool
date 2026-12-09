@@ -446,9 +446,10 @@ def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
 
 
 def _reweigh_split_periods(carrier: pl.DataFrame, flex_data) -> pl.DataFrame:
-    """*carrier* with the represented tonnes of each period that the solves of a chain split (item 1042) set to the
-    period's realized tonnes × years_represented / share* of this solve (``core._co2._co2_total_share``): one weight
-    for every hour of the period, the earlier solves' part included, as co2_max_total weighs them."""
+    """*carrier* with the represented tonnes of each period that earlier solves realized and this solve only sees
+    (item 1042) set to the period's realized tonnes × years_represented / share* of this solve
+    (``core._co2._co2_total_share``): one weight for every hour of the period, the earlier solves' part included, as
+    co2_max_total weighs them."""
     from flextool.engine.model.core._co2 import _co2_split_represented, _co2_total_share
 
     split = _co2_total_share(flex_data)

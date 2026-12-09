@@ -65,6 +65,11 @@ SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"
 # period (_run_model); header-only for a sub-solve that is not a roll.  The bind_intraperiod_blocks blocks of a
 # period loop when the roll holds the whole period and chain forward otherwise.
 SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
+# (period, value) the periods that the solves of the run split (two or more complete solves realize parts of them)
+# and that this sub-solve's complete solve realizes a part of, with the hours the run realizes of each: the period's
+# length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Header-only for a
+# sub-solve without such a period (written for every sub-solve, the level Provider is shared).
+SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
 # (value) one Boolean row: whether the sub-solve's horizon holds the last step of the entire model (_run_model);
 # fix_end / fix_start_end pin the end state there only.
 SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END = "solve_data/storage_solve_at_model_end"

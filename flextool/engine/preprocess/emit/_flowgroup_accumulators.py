@@ -17,9 +17,9 @@ The net flow F[g,d,t] is the one of ``_cumulative_invest._group_flow``, evaluate
 each at the (g, p, n) of ``group_process_node``.  The carrier columns are ``flow`` = Σ_t F·sd·tw and ``hours`` =
 Σ_t sd·tw over the realized steps of each period (the period rows' measure), and ``weight`` =
 years_represented[d] / period_share[d] of the latest solve that realized steps of d (the solve row's raw weight,
-before its normalisation r_max).  One weight per period: the solve row weighs every hour of a period alike, also when
-the solves of a chain hold unequal parts of it (each solve's period_share is its own part), so it stays the
-weighted sum of the period rows.  Every period the solve realizes gets a row for every group, also with
+before its normalisation r_max).  One weight per period: the solve row weighs every hour of a period alike, so it
+stays the weighted sum of the period rows (a period that the solves of a chain split has one period_share in all of
+them, the run's hours of it, item 1071).  Every period the solve realizes gets a row for every group, also with
 no flow, so the hours count.
 
 ``realized_dispatch`` holds no cell of a stochastic fan: only the jump is carried, and the jump of a split

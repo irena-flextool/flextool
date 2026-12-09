@@ -186,16 +186,17 @@ def _eq_co2_max_period(b: _Build) -> None:
 
 
 def _co2_total_share(d) -> "pl.DataFrame | None":
-    """``[d, share]`` for the periods that the solves of a chain split (item 1042), None when there is none.
+    """``[d, share]`` for the periods with hours that earlier solves of the chain realized and that this solve sees
+    without realizing a part of them (item 1042), None when there is none.
 
-    Each solve's ``period_share`` is its own complete part of a period, so a chain whose solves each hold part of
-    one period (s1 on 3 h, s2 on the next 9 h, single or rolling) annualised each part as if it were the whole
-    period, and co2_max_total weighed the parts' tonnes differently.  For a period with hours that earlier solves
-    realized (``p_co2_hours_before_solve``) the row uses share* = period_share + those hours / 8760: the period as
-    known to the solve, the earlier parts and its own.  Every hour of the period has one weight in the row, the
-    realized tonnes included (:func:`_co2_total_cap_with_carry`), and its share reached is counted against share*
-    (``_co2_carry.split_f_d_k``), so the budget is split by hour weight.  A single solve, and a rolling solve that
-    holds its periods alone, have no such period: nothing changes there."""
+    A period that this solve realizes a part of while other solves realize the rest is split (item 1071): its
+    ``period_share`` is already the run's hours of it in every solve that splits it, and it has no such hours.  A
+    period that earlier solves realized and this solve only sees (a co2_max_total solve sees every period) is known
+    to the solve as those hours plus its own: the row uses share* = period_share + those hours / 8760
+    (``p_co2_hours_before_solve``).  Every hour of the period has one weight in the row, the realized tonnes included
+    (:func:`_co2_total_cap_with_carry`), and its share reached is counted against share*
+    (``_co2_carry.split_f_d_k``).  A single solve, and a rolling solve that holds its periods alone, have no such
+    period: nothing changes there."""
     from flextool.engine.preprocess._co2_carry import split_share
 
     before = getattr(d, "p_co2_hours_before_solve", None)
@@ -324,10 +325,12 @@ def _eq_co2_max_total(b: _Build) -> None:
     #   ∀ g ∈ group_co2_max_total (, leaf);   w_y = step_duration · timestep_weight / share_eff · years_represented[d]
     #   R_rep[g,d] = realized tonnes of d from earlier rolls / solves · years_represented[d] / period_share[d],
     #   with the share and years of the solve that realized them (the w_y its own row gave them)
-    #   share_eff[d] = period_share[d], except for a period with hours that earlier solves of the chain realized
-    #   (H_before[d] > 0, item 1042): share*[d] = period_share[d] + H_before[d] / 8760, its R_rep the period's realized
-    #   tonnes · years_represented[d] / share*[d] and its share reached (realized h + this roll's h) / (share*·8760)
-    #   in horizon_fraction_reached
+    #   share_eff[d] = period_share[d], except for a period with hours that earlier solves of the chain realized and
+    #   that this solve sees without realizing a part of it (H_before[d] > 0, item 1042): share*[d] = period_share[d]
+    #   + H_before[d] / 8760, its R_rep the period's realized tonnes · years_represented[d] / share*[d] and its share
+    #   reached (realized h + this roll's h) / (share*·8760) in horizon_fraction_reached
+    #   period_share[d] of a period that the solves of the run split (item 1071) = the run's hours of it / 8760 in
+    #   every solve that realizes a part of it (no H_before there)
     # Caps the CO2 emissions of a group over the horizon the solve represents (tonnes): each period's
     # annualised emissions (as in co2_max_period, section fuel included) times the years the period
     # represents, summed over the periods — the measure of the model CO2 output.  years_represented is not

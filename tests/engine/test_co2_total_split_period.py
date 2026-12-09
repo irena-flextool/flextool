@@ -1,15 +1,15 @@
-"""``co2_max_total`` in a chain whose solves each hold part of one period (item 1042, D49): the budget is split by the
-hour weight of each solve's window, so the chain's realized emissions equal a single solve's limit.
+"""``co2_max_total`` in a chain whose solves each realize part of one period (items 1042, 1071): the period is as
+long as the run realizes of it, so every hour of it has one weight in every solve and the budget is split by hours;
+the chain's realized emissions equal a single solve's limit.
 
-Model: ``test_flowgroup_cumulative_carry._spec`` with ``chain`` and ``split`` 3: solve ``s1`` holds p1 on t01-t03
-(period share 3 / 8760, objective factor 2920), ``s2`` p1 on t04 (share 1 / 8760, factor 8760).  ``coal_u`` draws
-coal (1 t CO2 per MWh, price 0) from ``coal_n`` in group ``co2g``; demand 1 MW; coal 10 EUR/MWh.
-``co2_max_total`` 2190 t: a single solve of p1 on t01-t04 caps E·8760 / 4 ≤ 2190, i.e. 1 t over the 4 h.
+Model: ``test_flowgroup_cumulative_carry._spec`` with ``chain`` and ``split`` 3: solve ``s1`` holds p1 on t01-t03,
+``s2`` p1 on t04.  The run realizes the 4 h of p1, so both solves have period share 4 / 8760 (objective factor
+2190).  ``coal_u`` draws coal (1 t CO2 per MWh, price 0) from ``coal_n`` in group ``co2g``; demand 1 MW; coal 10
+EUR/MWh.  ``co2_max_total`` 2190 t: a single solve of p1 on t01-t04 caps E·8760 / 4 ≤ 2190, i.e. 1 t over the 4 h.
 
-s1 holds its 3 h as the whole period: E_1·2920 ≤ 2190, so E_1 ≤ 0.75 t.  s2 knows the period as the 3 h s1
-realized plus its own 1 h: share* = 4 / 8760, so its hour weighs 8760 / 4 = 2190 and its share reached is 4 / 4 = 1.
-s1's realized tonnes are weighed the same: (E_1 + E_2)·2190 ≤ 2190, E_2 ≤ 1 − E_1.  Before, s2 weighed its hour
-8760 and s1's tonnes 2920: E_2·8760 ≤ 2190 − E_1·2920.
+s1 reaches 3/4 of p1: E_1·2190 ≤ 2190·3/4, E_1 ≤ 0.75 t.  s2 reaches the whole period and s1's realized tonnes weigh
+as its own: (E_1 + E_2)·2190 ≤ 2190, E_2 ≤ 1 − E_1.  (Before item 1071 each solve weighed its hours by its own part,
+s1 2920 and s2, with item 1042's hours known so far, 2190.)
 
 The 12-step chains (``_chain12``) run the same unit and cap on p1 over t01-t12 (12 h: 3 t in a single solve, 0.25 t
 per hour reached), gas 40, so coal always runs up to the cap.
@@ -48,24 +48,21 @@ def _coal(step) -> float:
 
 def test_split_period_budget_is_shared_by_hour_weight(tmp_path):
     """Gas 40 everywhere: coal is cheaper, so s1 burns its 0.75 t and s2 the remaining 0.25 t (1 t in total).
-    s1: 0.75 x 10 + 2.25 x 40 = 97.5 -> x 2920 = 284 700.  s2: 0.25 x 10 + 0.75 x 40 = 32.5 -> x 8760 = 284 700
-    (before: s2's RHS 2190 - 0.75 x 2920 = 0, gas only, 40 -> 350 400; 0.75 t in total).  The carrier s2 hands on
-    weighs the period's 1 t by s2's share: represented 1 x 1 / (4 / 8760) = 2190 (before: 0.75 x 2920 + 0 = 2190
-    from s1 alone, which a later solve would add to 0.25 x 8760 of a burning s2)."""
+    s1: 0.75 x 10 + 2.25 x 40 = 97.5 -> x 2190 = 213 525.  s2: 0.25 x 10 + 0.75 x 40 = 32.5 -> x 2190 = 71 175.
+    The carrier s2 hands on weighs the period's 1 t by the period's share: represented 1 x 1 / (4 / 8760) = 2190."""
     steps = fc._run(_co2_chain(40.0), tmp_path)
     assert len(steps) == 2
     assert [_coal(s) for s in steps] == pytest.approx([0.75, 0.25], abs=1e-9)
-    assert [s.solution.obj for s in steps] == pytest.approx([97.5 * 2920.0, 32.5 * 8760.0], rel=1e-9)
+    assert [s.solution.obj for s in steps] == pytest.approx([97.5 * 2190.0, 32.5 * 2190.0], rel=1e-9)
     carried = steps[1].handoff.cumulative_co2.select(pl.col("period").cast(pl.Utf8), "value", "represented").rows()
     assert carried == [("p1", pytest.approx(1.0, abs=1e-9), pytest.approx(2190.0, rel=1e-9))]
 
 
 def test_split_period_unused_budget_carries_to_the_later_part(tmp_path):
-    """Gas 5 in s1: s1 burns no coal, 3 x 5 = 15 -> 43 800.  s2 may burn 1 - 0 = 1 t: coal 1, 10 -> 87 600 (before:
-    E_2 x 8760 <= 2190, 0.25 t: 2.5 + 30 = 32.5 -> 284 700)."""
+    """Gas 5 in s1: s1 burns no coal, 3 x 5 = 15 -> x 2190 = 32 850.  s2 may burn 1 - 0 = 1 t: coal 1, 10 -> 21 900."""
     steps = fc._run(_co2_chain(5.0), tmp_path)
     assert [_coal(s) for s in steps] == pytest.approx([0.0, 1.0], abs=1e-9)
-    assert [s.solution.obj for s in steps] == pytest.approx([15.0 * 2920.0, 10.0 * 8760.0], rel=1e-9)
+    assert [s.solution.obj for s in steps] == pytest.approx([15.0 * 2190.0, 10.0 * 2190.0], rel=1e-9)
 
 
 STEPS12 = tuple(f"t{i:02d}" for i in range(1, 13))
@@ -122,12 +119,10 @@ def _cap_rhs(step) -> float:
 
 
 def test_split_period_then_rolling_shares_the_budget_by_hour_weight(tmp_path):
-    """s1 single on t01-t03, then s2 rolling on t04-t12 (jump 3, horizon 3).  s1: share 3 / 8760, E_1·2920 <= 2190,
-    0.75 t.  s2 knows p1 as s1's 3 h plus its own 9 h: share* = 12 / 8760, every hour 730 per t, share reached
-    (realized h + the roll's 3 h) / 12.  Roll 0: 2190·6/12 - 0.75·730 = 547.5; roll 1: 2190·9/12 - 1.5·730 = 547.5;
-    roll 2: 2190 - 2.25·730 = 547.5: each roll 547.5 / 730 = 0.75 t, 3 t in all, a single solve's limit.  (Before: the
-    rolls weighed s1's 0.75 t at 2920 against their 973.3 per t and roll 0's RHS was 2190·6/9 - 2190 < 0:
-    infeasible.)"""
+    """s1 single on t01-t03, then s2 rolling on t04-t12 (jump 3, horizon 3).  The run realizes 12 h of p1: share
+    12 / 8760 in both solves, every hour 730 per t, share reached (realized h + the solve's or roll's h) / 12.  s1:
+    2190·3/12 = 547.5, 0.75 t.  Roll 0: 2190·6/12 - 0.75·730 = 547.5; roll 1: 2190·9/12 - 1.5·730 = 547.5; roll 2:
+    2190 - 2.25·730 = 547.5: each roll 547.5 / 730 = 0.75 t, 3 t in all, a single solve's limit."""
     steps = fc._run(_chain12([("s1", "a", None), ("s2", "b", (3, 3))], {"a": ("t01", 3.0), "b": ("t04", 9.0)}),
                     tmp_path)
     assert len(steps) == 4
@@ -136,8 +131,9 @@ def test_split_period_then_rolling_shares_the_budget_by_hour_weight(tmp_path):
 
 
 def test_rolling_then_single_part_of_the_period(tmp_path):
-    """s1 rolling on t01-t09 (jump 3, horizon 3, share 9 / 8760, 973.3 per t: each roll 2190·k/3 - realized, 0.75 t),
-    then s2 single on t10-t12: share* = (9 + 3) / 8760, 730 per t, 2190 - 2.25·730 = 547.5, 0.75 t; 3 t in all."""
+    """s1 rolling on t01-t09 (jump 3, horizon 3), then s2 single on t10-t12: the run realizes 12 h of p1, share
+    12 / 8760 in both, 730 per t.  Each roll of s1: 2190·3k/12 - realized·730, 0.75 t; s2: 2190 - 2.25·730 = 547.5,
+    0.75 t; 3 t in all."""
     steps = fc._run(_chain12([("s1", "a", (3, 3)), ("s2", "b", None)], {"a": ("t01", 9.0), "b": ("t10", 3.0)}),
                     tmp_path)
     assert [_coal(s) for s in steps] == pytest.approx([0.75] * 4, abs=1e-9)
@@ -145,12 +141,12 @@ def test_rolling_then_single_part_of_the_period(tmp_path):
 
 
 def test_three_single_solves_each_hold_a_third(tmp_path):
-    """s1, s2, s3 single on 4 h each.  s1: share 4 / 8760, 2190 per t, 1 t.  s2: share* 8 / 8760, 1095 per t,
-    2190 - 1·1095 = 1095, 1 t.  s3: share* 12 / 8760, 730 per t, 2190 - 2·730 = 730, 1 t; 3 t in all."""
+    """s1, s2, s3 single on 4 h each.  The run realizes 12 h of p1: share 12 / 8760 in all three, 730 per t.  s1:
+    2190·4/12 = 730, 1 t.  s2: 2190·8/12 - 1·730 = 730, 1 t.  s3: 2190 - 2·730 = 730, 1 t; 3 t in all."""
     steps = fc._run(_chain12([("s1", "a", None), ("s2", "b", None), ("s3", "c", None)],
                              {"a": ("t01", 4.0), "b": ("t05", 4.0), "c": ("t09", 4.0)}), tmp_path)
     assert [_coal(s) for s in steps] == pytest.approx([1.0, 1.0, 1.0], abs=1e-9)
-    assert [_cap_rhs(s) for s in steps] == pytest.approx([2190.0, 1095.0, 730.0], rel=1e-9)
+    assert [_cap_rhs(s) for s in steps] == pytest.approx([730.0, 730.0, 730.0], rel=1e-9)
 
 
 def _coal_in(step, period: str) -> float:
@@ -184,8 +180,9 @@ def test_a_total_cap_without_an_emitter_has_no_row_and_no_check(tmp_path):
 def test_a_period_without_years_is_not_a_model_period(tmp_path):
     """s1 holds p0 (t01, years_represented 0) and p1 (t02-t04), s2 p1 on t05-t12.  p0 represents no years, so s2
     sees every period that counts (p1) and the run goes on.  p0 carries no weight in the row: its 1 MWh of coal is
-    free.  s1: p1 share 3/8760, E·2920 <= 2190, 0.75 t.  s2: share* (3 + 8)/8760, 796.36 per t, 2190 - 0.75·796.36
-    = 1592.7, so 2 t over its 8 h; p1 in all 2.75 t = 11 h x 0.25."""
+    free.  The run realizes 11 h of p1: share 11/8760 in both solves, 796.36 per t.  s1 reaches 3/11 of p1:
+    E·796.36 <= 2190·3/11, 0.75 t.  s2: 2190 - 0.75·796.36 = 1592.7, so 2 t over its 8 h; p1 in all 2.75 t =
+    11 h x 0.25."""
     steps = fc._run(_chain12([("s1", {"p0": "z", "p1": "a"}, None), ("s2", "b", None)],
                              {"z": ("t01", 1.0), "a": ("t02", 3.0), "b": ("t05", 8.0)}, years={"p0": 0.0}),
                     tmp_path)
@@ -196,8 +193,10 @@ def test_a_period_without_years_is_not_a_model_period(tmp_path):
 def test_two_solves_that_see_both_periods_carry_the_realized_one(tmp_path):
     """s1 and s2 both hold p1 (t01-t02) and p2 (t03-t04), share 2/8760 each, years 1; s1 realizes p1, s2 p2.
     co2_max_total 4380 = 1 t in a single solve (a tonne weighs 4380).  Gas 40 in p1 and 30 in p2, coal 10.
+    Each period is realized by one solve, so neither is split (item 1071 leaves this chain as it was).
     s1 (both periods reached): (E_p1 + E_p2)·4380 <= 4380; coal saves more in p1: 1 t there.  Objective
-    4380 x (1 x 10 + 1 x 40 + 2 x 30) = 481 800.  s2: p1 has 2 h realized by s1, so its share* is (2 + 2)/8760
+    4380 x (1 x 10 + 1 x 40 + 2 x 30) = 481 800.  s2 sees p1 without realizing it, and p1 has 2 h realized by s1,
+    so its share* is (2 + 2)/8760
     (2190 per t) and s1's 1 t counts 2190: E_p1·2190 + E_p2·4380 <= 4380 - 2190 = 2190.  A tonne of budget
     saves 30/2190 in p1 against 20/4380 in p2, so s2 burns its 1 t in p1 again and none in its realized p2:
     481 800.  Realized in all: 1 t, the limit."""

@@ -12,7 +12,8 @@ Output CSVs:
   - ``period_share_of_year.csv``                — hours / 8760
   - ``p_years_d.csv``                           — period_with_history scan
   - ``complete_hours_in_period.csv``            — branch-summed complete hours
-  - ``complete_period_share_of_year_calc.csv``  — complete hours / 8760
+  - ``complete_period_share_of_year_calc.csv``  — complete hours / 8760 (a period that the solves of
+                                                   the run split: the run's hours of it / 8760)
   - ``p_years_until_invest.csv``                — cumulative years + invest offset
   - ``p_years_until_dispatch.csv``              — cumulative years + ops offset
   - ``p_inflation_factor_investment_yearly.csv``— inflation discount factor
@@ -49,6 +50,7 @@ from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.preprocess._provider_io import _emit
 from flextool.engine.preprocess.params._branch import branch_periods_inherit_carry
 from flextool.engine.preprocess.params._discount import _INFL_OFFSET_INV_DEFAULT, _INFL_OFFSET_OPS_DEFAULT
+from flextool.engine.preprocess.params._derived._time import split_period_hours_of
 
 
 # ---------------------------------------------------------------------------
@@ -173,12 +175,14 @@ _OWN_HOURS_TOL = 1e-6
 
 
 def _hours_realized_by_earlier_solves(period_in_use, realized_hours: dict[str, float],
-                                      step_duration: dict, complete_step_duration: dict) -> list[tuple[str, float]]:
-    """``(period, hours)`` of the periods of the solve that earlier solves of the chain realized hours of (item 1042):
-    the realized hours of the period (``cum_sim_hours``) less those this solve's own earlier rolls realized, which are
-    its complete steps of the period before the roll's first step (the rolls of a solve realize its steps in order).
-    Only periods with such hours (a chain whose solves each hold part of the period); none in a single solve or the
-    rolls of a rolling solve that holds the period alone."""
+                                      step_duration: dict, complete_step_duration: dict,
+                                      split: dict[str, float]) -> list[tuple[str, float]]:
+    """``(period, hours)`` of the periods of the solve that earlier solves of the chain realized hours of, and that
+    this solve sees without realizing a part of them (item 1042): the realized hours of the period (``cum_sim_hours``)
+    less those this solve's own earlier rolls realized, which are its complete steps of the period before the roll's
+    first step (the rolls of a solve realize its steps in order).  A period that this solve realizes a part of while
+    other solves realize the rest (*split*, item 1071) has the run's hours as its share already and is left out.  None
+    in a single solve or the rolls of a rolling solve that holds the period alone."""
     order = {key: i for i, key in enumerate(complete_step_duration)}
     starts = [order[key] for key in step_duration if key in order]
     first = min(starts) if starts else len(order)
@@ -188,6 +192,8 @@ def _hours_realized_by_earlier_solves(period_in_use, realized_hours: dict[str, f
             own[d] = own.get(d, 0.0) + v
     rows = []
     for d in period_in_use:
+        if d in split:
+            continue
         other = realized_hours.get(d, 0.0) - own.get(d, 0.0)
         if other > _OWN_HOURS_TOL:
             rows.append((d, other))
@@ -319,7 +325,11 @@ def emit_period_calculated_params(
     _emit_keyed(provider, "solve_data/complete_hours_in_period.csv",
                 ("period", "value"), complete_hours)
 
-    complete_share = [(d, h / HOURS_PER_YEAR) for d, h in complete_hours]
+    # A period that the solves of the run split (item 1071) is as long as the run's hours of it: every solve that
+    # realizes a part of it weighs its hours as hours of the whole period.  complete_hours_in_period stays the
+    # solve's own (the inflow scaling sums its own complete steps).
+    split = split_period_hours_of(provider)
+    complete_share = [(d, split.get(d, h) / HOURS_PER_YEAR) for d, h in complete_hours]
     _emit_keyed(provider, "solve_data/complete_period_share_of_year_calc.csv",
                 ("period", "value"), complete_share)
 
@@ -499,7 +509,7 @@ def emit_period_calculated_params(
                 ("period", "value"), f_d_k_rows)
     _emit_keyed(provider, "solve_data/hours_realized_by_earlier_solves.csv", ("period", "value"),
                 _hours_realized_by_earlier_solves(period_in_use, p_ladder_cum, step_duration,
-                                                  complete_step_duration))
+                                                  complete_step_duration, split))
 
 
 # ---------------------------------------------------------------------------

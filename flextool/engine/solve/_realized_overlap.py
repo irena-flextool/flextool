@@ -216,6 +216,88 @@ def _complete(solve: str) -> str:
     return complete_solve(solve) or ""
 
 
+#: Hours below which a solve's own complete hours of a split period count as the whole period.
+_SPLIT_HOURS_TOL = 1e-6
+
+
+def split_period_hours(
+    realized_time_lists: Mapping[str, Mapping[str, Sequence[Any]]],
+    complete_solve: Mapping[str, str],
+    realized_periods_by_solve: Mapping[str, Collection[str]],
+) -> dict[str, dict[str, float]]:
+    """``{complete solve: {period: hours}}``: the periods that the solves of the run split, for each complete solve
+    that realizes a part of one.
+
+    Call it on the resolved lists (:func:`resolve_realized_dispatch_overlap`): each realized ``(period, timestep)``
+    then belongs to one sub-solve.  A period is split when sub-solves of two or more complete solves realize steps
+    of it (the solves of a chain that each declare a part of the period); its hours are the step durations
+    (``entry.duration``) the whole run realizes of it.  That is the length of the period: every solve that
+    realizes a part of it weighs its hours as hours of that length (``emit/_period_calc``, ``_derived/_time``).
+    A period realized by one complete solve (a single or rolling solve, a nested dispatch, a realized-dispatch
+    sibling that took its parent's steps) is not split; nor is a period in a solve that sees it but realizes none of
+    it (an investment sample before the dispatch solve): its own hours stand for the period.
+    """
+    hours: dict[str, float] = {}
+    solves_of: dict[str, set[str]] = {}
+    for solve, time_list in realized_time_lists.items():
+        realized = realized_periods_by_solve.get(solve, ())
+        for period, entries in time_list.items():
+            if period not in realized or not entries:
+                continue
+            hours[period] = hours.get(period, 0.0) + sum(float(entry.duration) for entry in entries)
+            solves_of.setdefault(period, set()).add(complete_solve.get(solve, solve))
+    out: dict[str, dict[str, float]] = {}
+    for period, solves in solves_of.items():
+        if len(solves) < 2:
+            continue
+        for cs in solves:
+            out.setdefault(cs, {})[period] = hours[period]
+    return out
+
+
+def check_period_total_on_split_periods(solve_cfg: Any, split: Mapping[str, Mapping[str, float]],
+                                        complete_solve: Mapping[str, str],
+                                        own_steps: Mapping[str, Mapping[str, Sequence[Any]]]) -> None:
+    """The ``period_total`` user constraints of a run whose solves split periods (:func:`split_period_hours`).
+
+    A solve whose own complete steps of a split period (*own_steps*: ``{complete solve: {period: entries}}``) are
+    fewer hours than the run realizes of it holds a part of the period (window fraction < 1), so it builds no
+    period_total row of it (``core._user_constraints``), as the rolls of a rolling solve that do not realize whole
+    periods.  W-0598 once per such period, its debug line naming those solves.  Raises when every solve that writes
+    period_total rows (``period_total_enforcing_solves``) holds only such parts: no solve of the run enforces them.
+    """
+    names = getattr(solve_cfg, "period_total_constraints", None)
+    if not names or not split:
+        return
+    from flextool import run_warnings
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    partial: dict[str, set[str]] = {}
+    for cs, periods in split.items():
+        for period, hours in periods.items():
+            own = sum(float(entry.duration) for entry in own_steps.get(cs, {}).get(period, ()))
+            if own < hours - _SPLIT_HOURS_TOL:
+                partial.setdefault(cs, set()).add(period)
+    solves_of: dict[str, list[str]] = {}
+    for cs, periods in partial.items():
+        for period in periods:
+            solves_of.setdefault(period, []).append(cs)
+    for period, solves in solves_of.items():
+        run_warnings.warn_grouped("W-0598", sorted(names), period=period, per_run=True,
+                                  details=f"solves {', '.join(repr(s) for s in sorted(solves))}")
+    enforcing = {complete_solve.get(s, s) for s in solve_cfg.period_total_enforcing_solves}
+    if not enforcing or any(cs not in partial or any(d not in partial[cs] for d in own_steps.get(cs, {}))
+                            for cs in enforcing):
+        return
+    message = (
+        f"User constraints {', '.join(repr(n) for n in sorted(names))} have constraint_period_method period_total, "
+        f"but no solve of the run enforces them: solves {', '.join(repr(s) for s in sorted(enforcing))} each hold "
+        "only a part of their periods, which other solves of the chain realize the rest of. Let one solve hold each "
+        "whole period, or use constraint_period_method per_timestep.")
+    _MODULE_LOGGER.error(message)
+    raise FlexToolConfigError(message)
+
+
 # ---------------------------------------------------------------------------
 # Investment overlap
 # ---------------------------------------------------------------------------

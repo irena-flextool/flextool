@@ -202,6 +202,18 @@ def _read_keyed3_float(path: Path,
     return out
 
 
+def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], provider) -> dict[str, float]:
+    """*cpsoy* with the share of each period that the solves of the run split (item 1071) taken from the solve's own
+    complete hours: the complete period share of such a period is the run's hours of it, but the scaling sums this
+    solve's own complete steps, so it scales them by their own share of the year."""
+    from flextool.engine.preprocess.params._derived._time import split_period_hours_of
+
+    split = split_period_hours_of(provider)
+    if not split:
+        return cpsoy
+    return {d: (hours_d[d] / HOURS_PER_YEAR if d in split and d in hours_d else v) for d, v in cpsoy.items()}
+
+
 def _read_keyed_float(path: Path,
                       *, provider: "object | None" = None,
                       ) -> dict[str, float]:
@@ -338,6 +350,7 @@ def _compute_inflow_scaling_frames(
     hours_d = _read_keyed_float(
         solve_data_dir / "complete_hours_in_period.csv", provider=provider,
     )
+    cpsoy = _own_complete_share(cpsoy, hours_d, provider)
     # Original time steps per solve step (``new_stepduration``); empty → 1.
     # ``absorbed``: original steps combined into another solve step.
     n_of, absorbed = read_new_step_base_steps(solve_data_dir, provider=provider)
@@ -789,6 +802,7 @@ def _compute_inflow_scaling_frames_vectorized(
     hours_d = _read_keyed_float(
         solve_data_dir / "complete_hours_in_period.csv", provider=provider,
     )
+    cpsoy = _own_complete_share(cpsoy, hours_d, provider)
     n_of, absorbed = read_new_step_base_steps(solve_data_dir, provider=provider)
 
     # ── Shared order frames (node list order, period order, time order) ─

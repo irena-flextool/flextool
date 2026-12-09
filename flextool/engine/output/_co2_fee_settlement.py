@@ -15,8 +15,10 @@ The last solve that realizes steps of a period wins its rows.
 weighted as its row weighs it), against the cap times F, the represented years reached so far over all the years
 of the chain (Σ_d y_d·f*_d / Σ_d y_d): the model's ``horizon_fraction_reached`` with the horizon cut at the end of
 the solve's last realized step.  f*_d = (H_before_solve + this solve's hours of d up to that step) / (complete hours
-of d in this solve + hours of d earlier solves realized), the split-period share the carry uses
-(``preprocess/_co2_carry.split_f_d_k``); a period the solve does not hold was finished by an earlier solve (1).  The excess e = max(0, ΣR_rep / F − cap) in tCO2 of the horizon (the ladder's unit), scaled by
+of d in this solve + hours of d earlier solves realized, for a period this solve sees without realizing a part of
+it), the share the carry uses (``preprocess/_co2_carry.split_f_d_k``); the complete hours of a period that the
+solves of the run split are the run's hours of it (item 1071); a period the solve does not hold was finished by an
+earlier solve (1).  The excess e = max(0, ΣR_rep / F − cap) in tCO2 of the horizon (the ladder's unit), scaled by
 F, is spread over the realized periods in proportion to y_d·f*_d (as the objective spreads it by years), one row per
 period and tier in represented tonnes (``process_outputs`` annualises by years_represented).  Every solve that
 realizes steps writes the rows of every realized period; the last one wins them all.

@@ -1259,6 +1259,22 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0598",
+        message="no period_total rows in the solves holding a part of period '{period}'",
+        title="No period_total user constraint rows in a part of a split period",
+        topic=_SOLVES,
+        body=(
+            "Two or more solves of the chain each realize a part of the period (each solve's `period_timeset` holds "
+            "a part of it), and the named user constraints have `constraint_period_method` *period_total*. A "
+            "period_total row sums the whole period, so a solve that holds only a part of it leaves the rows of this "
+            "period out, as the rolls of a rolling solve that do not realize whole periods do. The line names the "
+            "constraints; the debug log names the solves. When no solve of the run writes the rows, the run stops "
+            "with an error.\n\n"
+            "**How to fix:** let one solve hold the whole period (a rolling solve whose `rolling_solve_jump` is a "
+            "multiple of the period's length), or use `constraint_period_method` *per_timestep*."
+        ),
+    ),
+    WarningSpec(
         code="W-0653",
         message="compliance fee 0 makes the flow group's flow limit free",
         title="Compliance fee 0 on a flow-group limit",

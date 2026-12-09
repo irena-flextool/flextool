@@ -1136,6 +1136,19 @@ columns are those of the module docstring:
 | `cum_sim_hours` | `[period, p_ladder_cum_sim_hours]` | Running simulated-hour total per period (ladder and CO2 cap). |
 | `cumulative_flowgroup` | `[group, period, flow, hours, weight]` | Running realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit (`_flowgroup_accumulators`); `weight` the years represented / period share of the latest solve that realized steps of the period (one weight per period, for the solve row).  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 
+**A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
+the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
+`solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
+`complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's
+own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
+outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
+complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
+scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
+`co2_max_total` solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
+plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  A solve that holds only a part of a
+split period writes no `period_total` user-constraint row of it (W-0598); no such row anywhere is an error
+(`_realized_overlap.check_period_total_on_split_periods`).
+
 The other attributes are not carriers: `unit_detail` / `online_left_out`
 ([Solve-level detail reduction](#solve-level-detail-reduction)), and
 `cycle_start_state`, `storage_level`, `scope_start_state`,
