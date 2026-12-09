@@ -1260,9 +1260,11 @@ class MainWindow(tk.Tk):
         # small (e.g. laptop) display runs off-screen, and the weight=1 spacer
         # columns stretch the content apart instead of staying compact.
         # Height: fill the monitor minus taskbar space so the tree lists show
-        # as many rows as fit — extra height becomes more rows, not whitespace.
+        # as many rows as fit — extra height becomes more rows, not whitespace;
+        # never taller than the monitor (large text on a 768-px screen), where
+        # the tree lists give up rows and the buttons below them stay visible.
         win_width = min(nat_width, mon_w)
-        win_height = max(nat_height, mon_h - lh * 4)
+        win_height = min(max(nat_height, mon_h - lh * 4), mon_h)
         self.geometry(f"{win_width}x{win_height}+{mon_x}+{mon_y}")
         # minsize must also stay within the screen, or the window can't be
         # shrunk to fit and the WM may re-inflate it past the display edge.

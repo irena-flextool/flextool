@@ -12,8 +12,9 @@
   multiplied by DPI / 96, with the DPI from `Xft.dpi`, else `GDK_SCALE` × 96, else the monitor's DPI from
   `xrandr`, else the X server's DPI (the last three never below 96). A 125 % desktop gets a GUI 1.25 times its
   100 % size and a 200 % desktop twice. `FLEXTOOL_DPI` still overrides (one below 96 now also shrinks the theme
-  fonts); Windows and macOS are otherwise unchanged. The "Project:" label of the main window is no longer covered
-  by the project list at large text sizes (on Windows too).
+  fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens no taller than
+  the monitor (its lists give up rows instead of pushing the buttons below the screen), and its "Project:" label
+  is no longer covered by the project list at large text sizes.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
