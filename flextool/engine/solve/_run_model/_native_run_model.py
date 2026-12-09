@@ -1001,11 +1001,10 @@ def native_run_model(state, solver) -> int:
             else _roll_period_whole({}, {}, []))
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STEP_CLOCK,
                                _step_clock.frame(solve, active_time_lists[solve], complete_active_time_lists))
-        _horizon = ((state.solve.rolling_times.get(cs) or [0, 0])[1]
-                    if state.solve.solve_modes.get(cs) == "rolling_window" else None)
-        sub_solve_provider.put(_provider_keys.SOLVE_DATA_ROLLING_HORIZON,
-                               pl.DataFrame({"value": [] if _horizon is None else [float(_horizon)]},
-                                            schema={"value": pl.Float64}))
+        sub_solve_provider.put(_provider_keys.SOLVE_DATA_ROLL_CLOSES,
+                               pl.DataFrame({"value": [bool(storage_solve_at_solve_end[i])]
+                                             if state.solve.solve_modes.get(cs) == "rolling_window" else []},
+                                            schema={"value": pl.Boolean}))
         _split = _split_hours.get(cs, {})
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_SPLIT_PERIOD_HOURS,
                                pl.DataFrame({"period": list(_split), "value": list(_split.values())},

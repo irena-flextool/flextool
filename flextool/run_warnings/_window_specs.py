@@ -44,13 +44,12 @@ WINDOW_SPECS: tuple[WarningSpec, ...] = (
         title="Window limit: a solve realises part of a window it does not see to the end",
         topic=_SOLVES,
         body=(
-            "This solve realises time steps of a window of these flow groups or user constraints, but the window ends "
-            "after the solve's last time step, so the solve has no row for it: the realised part is limited only by "
-            "the solve that ends the window, which counts it (and can be infeasible when this part already breaks "
-            "the limit).\n\n"
-            "**How to fix:** let a rolling solve's `rolling_solve_horizon` reach the end of every window that a roll "
-            "realises (a horizon of at least `rolling_solve_jump` plus the window length does), and let the solves "
-            "of a chain end at window boundaries."
+            "This solve of a chain (or the last roll of a rolling solve that a later solve continues) realises time "
+            "steps of a window of these flow groups or user constraints, but the window ends after the solve's last "
+            "time step, so the solve has no row for it: the realised part is limited only by the solve that ends the "
+            "window, which counts it (and can be infeasible when this part already breaks the limit).  Inside a "
+            "rolling solve such a roll is an error instead.\n\n"
+            "**How to fix:** let the solves of a chain end at window boundaries."
         ),
     ),
     WarningSpec(

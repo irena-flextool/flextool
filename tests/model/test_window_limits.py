@@ -35,11 +35,11 @@ def _value(v) -> list:
 
 def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | None" = None,
           constraint: "tuple[dict, dict] | None" = None, rolling: "tuple[float, float] | None" = None,
-          chain: "int | None" = None) -> dict:
+          chain: "int | None" = None, first: int = 0) -> dict:
     """The model above.  *units*: ``{name: (capacity, cost)}`` (a cost list is a time series).  *group*: ``(member
     unit, {parameter: value})`` of ``fg``.  *constraint*: ``({parameter: value} of c, {unit: (flow coefficient,
     capacity coefficient or None)})``.  *rolling*: ``(jump, horizon)`` of a rolling solve ``s``.  *chain*: two single
-    solves ``s1`` (the first *chain* hours) and ``s2`` (the rest) instead of the one solve ``s``."""
+    solves ``s1`` (the first *chain* hours, from hour *first*) and ``s2`` (the rest) instead of the one solve ``s``."""
     from flextool.update_flextool.fixture_schema import schema_sections
 
     spec = schema_sections("packed")
@@ -84,7 +84,7 @@ def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | 
     timesets = {"s": ("ts",)}
     if chain:
         ents += [["timeset", "ts_a", None], ["timeset", "ts_b", None]]
-        for name, start, n in (("ts_a", steps[0], chain), ("ts_b", steps[chain], hours - chain)):
+        for name, start, n in (("ts_a", steps[first], chain - first), ("ts_b", steps[chain], hours - chain)):
             values += [["timeset", name, "timeline", pack("tl", "str")],
                        ["timeset", name, "timeset_duration", pack(pmap([(start, float(n))], index_name="time"),
                                                                     "map")]]
@@ -187,6 +187,20 @@ def test_c2_weekday_only_daily_cap(tmp_path) -> None:
     assert _rows(weekdays, "maxWindow_flow") == [f"t{24 * k:04d}" for k in range(1, 6)]
     cheap = _flows(weekdays, "cheap")
     assert [sum(cheap[24 * k:24 * k + 24]) for k in range(7)] == pytest.approx([48.0] * 5 + [120.0] * 2, abs=1e-6)
+
+
+# C2's weekday-only cap on 3-h solve steps (new_stepduration 3): each window's value is its first solve step's, the
+# mean of its three hours.  The first solve step of day 6 (hours 120-123) holds inf, 2, 2: its mean is inf, so day 6
+# has no limit (as day 7).  The days and the costs are C2's: 40 800.
+
+def test_c2_inf_inside_the_first_solve_step(tmp_path) -> None:
+    series = [2.0] * 168
+    series[120] = series[144] = float("inf")
+    spec = _c2(series)
+    spec["parameter_values"].append(["solve", "s", "new_stepduration", pack(3.0, "float"), "init"])
+    coarse = _run(spec, tmp_path / "coarse")[-1]
+    assert _cost(coarse, 168) == pytest.approx(40800.0, rel=1e-9)
+    assert len(_rows(coarse, "maxWindow_flow")) == 5
 
 
 def test_c2_constant_and_equal_time_series_give_one_lp(tmp_path) -> None:
@@ -294,6 +308,21 @@ def test_c5_chain_carries_the_realised_part(tmp_path) -> None:
     assert _rows(s2, "maxWindow_flow") == ["t0024", "t0048"]
 
 
+# C5 with s1 holding only t0007-t0012: the period's first window is t0007-t0024 (18 h of the 0-24 h window), limited
+# to 160 / 24 x 18 = 120 MWh.  s1 runs cheap in its 6 hours (60 MWh) and hands the window over; s2 continues the same
+# window (not one that starts at its own first step): day 1 ends at 160 / 24 x (12 + 6) - 60 = 60 MWh more
+# (t0013-t0018, where peak is dearest), so cheap gives 120 MWh on day 1.  Day 2 as in the single solve.
+
+def test_c5_chain_continues_a_shortened_first_window(tmp_path) -> None:
+    spec = _spec(hours=48, demand=10.0, units={"cheap": (10.0, 10.0), "peak": (10.0, PEAK_FALLING)},
+                 group=("cheap", {"max_window_flow": 160.0 / 24.0, "flow_window": 24.0}), chain=12, first=6)
+    s1, s2 = _run(spec, tmp_path / "chain")
+    assert _flows(s1, "cheap") == pytest.approx([10.0] * 6, abs=1e-6)
+    assert _flows(s2, "cheap") == pytest.approx([10.0] * 6 + [0.0] * 6 + [10.0] * 16 + [0.0] * 8, abs=1e-6)
+    assert s1.handoff.window_realized.select("kind", "entity", "period", "value", "hours").rows() == [
+        ("max_window_flow", "fg", "p1", pytest.approx(60.0), pytest.approx(6.0))]
+
+
 # ── C6: stochastic forecasts (realization rolls) ─────────────────────────────────────────────────────────────────
 #
 # tests/fixtures/stochastics.json scenario 1_week_rolling_wind: rolls of a 24-h jump and a 96-h horizon; each roll
@@ -360,6 +389,54 @@ def test_c7_rolling_window_value_from_the_first_step(tmp_path) -> None:
     rolls = _run(spec((12.0, 24.0)), tmp_path / "rolling")
     assert [v for roll in rolls for v in _flows(roll, "cheap")[:12]] == pytest.approx(single, abs=1e-6)
     assert _rows(rolls[1], "maxWindow_flow") == ["t0024"]
+
+
+# ── C9: a window boundary inside the coarse step of a unit's online term ──────────────────────────────────────────
+#
+# The hand-built coarse unit commitment of tests/engine/test_coarse_online_reserves.py: gen_d between coal_market and
+# node hd of the group daily (new_stepduration 24 h) is online once per day.  A window_total constraint c on gen_d's
+# units online (constraint_online_coeff 1, no flow term) with constraint_window 12 would cut each day in two: error
+# naming the constraint, the process and the coarse step.
+
+def test_c9_window_inside_a_coarse_online_step_is_an_error(tmp_path_factory) -> None:
+    from tests.engine._unit_db import b64, make_db, run
+    from tests.engine.test_coarse_online_reserves import _HAND_CHAIN, _HAND_ENTITIES, _hand_uc_values
+
+    values = _hand_uc_values(24.0) + [
+        ["constraint", "c", "sense", b64("less_than", "str")],
+        ["constraint", "c", "constraint_period_method", b64("window_total", "str")],
+        ["constraint", "c", "constraint_window", b64(12.0, "float")],
+        ["constraint", "c", "constant", b64(10.0, "float")],
+        ["unit", "gen_d", "constraint_online_coeff", b64({"index_type": "str", "data": [["c", 1.0]]}, "map")]]
+    url, scen = make_db(tmp_path_factory, alt="twc_c9", values=values, base_chain=_HAND_CHAIN,
+                        entities=_HAND_ENTITIES + [["constraint", "c", None]])
+    with pytest.raises(FlexToolConfigError, match=r"constraint 'c': constraint_window puts a window boundary inside "
+                                                  r"the coarse step starting at 't0001' of period 'p2020' of process "
+                                                  r"'gen_d'"):
+        run(tmp_path_factory, url, scen)
+
+
+# ── C8: a roll that does not see the end of a window it realises a part of ───────────────────────────────────────
+#
+# 72 h, max_window_flow 100 / 24 MW over flow_window 24 on cheap, rolling jump 18 / horizon 24 (rolls at 0, 18, 36,
+# 54 h).  Roll 1 (0-24 h) sees day 1 whole.  Roll 2 (18-42 h) realises 18-36 h, a part of day 2 (24-48 h), but sees
+# only to 42 h: it would run cheap through 24-36 h with no row for day 2 and leave roll 3 a day already over its
+# limit.  Error naming the group, the window and the roll.  With horizon 36 every roll sees the end of the days it
+# realises (roll 2: 18-54 h holds 48 h): accepted, and the realised flows are the single solve's.
+
+def test_c8_roll_must_see_the_end_of_its_windows(tmp_path) -> None:
+    def spec(rolling):
+        return _spec(hours=72, demand=10.0, units={"cheap": (10.0, 10.0), "peak": (10.0, 100.0)},
+                     group=("cheap", {"max_window_flow": 100.0 / 24.0, "flow_window": 24.0}), rolling=rolling)
+
+    with pytest.raises(FlexToolConfigError, match=r"flowGroup 'fg': roll '[^']*' of a rolling solve realises a part "
+                                                  r"of its flow_window window from 24 to 48 h"):
+        _run(spec((18.0, 24.0)), tmp_path / "short")
+    single = _flows(_run(spec(None), tmp_path / "single")[-1], "cheap")
+    assert sum(single[:24]) == pytest.approx(100.0, abs=1e-6)
+    rolls = _run(spec((18.0, 36.0)), tmp_path / "long")
+    realized = [v for roll in rolls for v in _flows(roll, "cheap")[:18]][:72]
+    assert [sum(realized[24 * k:24 * (k + 1)]) for k in range(3)] == pytest.approx([100.0] * 3, abs=1e-6)
 
 
 @pytest.mark.parametrize("rolling", [None, (12.0, 24.0)], ids=["single", "rolling"])

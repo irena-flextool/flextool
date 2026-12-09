@@ -83,17 +83,17 @@ def _open_window_starts(d, sol, at: pl.DataFrame, lengths: pl.DataFrame, key: st
     if open_.height == 0:
         return None
     earlier = _carried(d, kind, open_.filter(~pl.col("reached")), key)
-    known = earlier.filter(pl.col("value").is_not_null()).select(key, "period", "w_start", "value")
+    known = earlier.filter(pl.col("value").is_not_null()).select(key, "period", "w_key", "value")
     resolve = pl.concat([open_.filter(pl.col("reached")),
                          earlier.filter(pl.col("value").is_null()).select(open_.columns)], how="vertical")
     if key == "g":
         resolve = resolve.join(members, on="g", how="inner")
     if resolve.height > 0:
-        src = start_sources(d, resolve.select(*dict.fromkeys([key, "period", "w_start", "n", "d_f", "t_f"])))
-        values = (_source_values(d, sol, src).group_by(key, "period", "w_start")
-                  .agg(pl.col("value").sum()).select(key, "period", "w_start", "value"))
+        src = start_sources(d, resolve.select(*dict.fromkeys([key, "period", "w_key", "n", "d_f", "t_f"])))
+        values = (_source_values(d, sol, src).group_by(key, "period", "w_key")
+                  .agg(pl.col("value").sum()).select(key, "period", "w_key", "value"))
         known = pl.concat([known, values], how="vertical")
-    out = known.select(kind=pl.lit(kind), entity=pl.col(key), period="period", start="w_start", value="value")
+    out = known.select(kind=pl.lit(kind), entity=pl.col(key), period="period", start="w_key", value="value")
     return out if out.height > 0 else None
 
 

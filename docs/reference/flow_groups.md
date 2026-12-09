@@ -33,7 +33,9 @@ steps, ended by a gap in the timeline, along each forecast's path in a stochasti
 a daily cap on weekdays only is a `max_window_flow` time series with `inf` at the first hour of each Saturday and
 Sunday (the other hours of a window do not matter). With a solve's `new_stepduration` the first step of a window
 is a solve step, whose value is the mean of its time steps: give the value for the whole first solve step of each
-window (or the whole window). A window boundary inside a solve step, or inside a coarse step of a member node (the
+window (or the whole window). An `inf` (`-inf` for `min_window_flow`) in any time step of that solve step makes the
+mean infinite, so the whole window has no limit; an `inf` in a later solve step of the window does not matter. A
+window boundary inside a solve step, or inside a coarse step of a member node (the
 `new_stepduration` of its group), stops the run with an error. A window limit without `flow_window`, or
 `flow_window` without a limit, stops the run with an error naming the group.
 
@@ -44,10 +46,11 @@ average at most 2 MW over the year (`max_cumulative_flow` 2) but at least 1.5 MW
 
 **Rolling solves and chains of solves.** A window is limited in the solve whose horizon reaches its end; a roll or
 a solve of a chain that starts inside a window counts what the earlier rolls or solves realised of it (the flow, the
-hours and the window's value), so the realised flow of each window stays within its limit. A `rolling_solve_horizon`
-shorter than the window is an error. A solve that realises time steps of a window it does not see to the end has no
-row for it, and a warning says so (W-0664): let a roll's horizon reach `rolling_solve_jump` plus the window length,
-and let the solves of a chain end at window boundaries. A solve that starts inside a window without such a carry
+hours and the window's value), so the realised flow of each window stays within its limit. Every roll must see the
+end of each window it realises a part of, else the run stops with an error naming the group, the window and the roll
+(the rule and how to meet it: [Storages, "Windows"](storages.md#windows)). A solve of a chain that realises time steps
+of a window it does not see to the end has no row for it, and a warning says so (W-0664): let the solves of a chain
+end at window boundaries. A solve that starts inside a window without such a carry
 (another window length before it, the first solve of a nested level) limits the window from its own first step
 (W-0663).
 

@@ -298,6 +298,14 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "maxCumulative_flow_solve_path", "minCumulative_flow_solve_path",
     "maxCumulative_flow_period", "minCumulative_flow_period",
     "maxInstant_flow", "minInstant_flow",
+    # Time windows — model/_window_rows.py passes the window flow limits and the window_total user constraints from
+    # its FLOW_FAMILIES / TOTAL_FAMILIES tables; core/_storage_holding.py builds the max holding time rows as
+    # f"storage_holding_{advance,delay,baseline}[_group]".
+    "maxWindow_flow", "minWindow_flow",
+    "process_constraint_equal_window_total", "process_constraint_less_than_window_total",
+    "process_constraint_greater_than_window_total",
+    "storage_holding_advance", "storage_holding_advance_group", "storage_holding_delay",
+    "storage_holding_delay_group", "storage_holding_baseline", "storage_holding_baseline_group",
     # Q16 (#52, #58) per-path stochastic caps — model/core/_co2.py ``_eq_co2_max_total`` and
     # _commodity_ladder.py ``_eq_tier_cap_cumulative`` pass the constraint name as a variable
     # (legacy vs "_path"), so the literal grep above cannot see the "_path" shape.

@@ -92,6 +92,12 @@ def _window_constant(source: "InputSource", window_cns: list[str], dt: pl.DataFr
     senses = dict(constraint_sense_from_source(source).select(pl.col("cn").cast(pl.Utf8),
                                                               pl.col("sense").cast(pl.Utf8)).iter_rows())
     value = pl.col("value").cast(pl.Float64)
+    mixed = sorted(set(frame.filter(value.is_nan()).get_column("cn").cast(pl.Utf8).to_list()))
+    if mixed:
+        raise FlexToolConfigError(
+            "; ".join(f"constraint '{cn}', parameter 'constant'" for cn in mixed)
+            + ": the constant has no value (NaN) in a time step, e.g. a solve step of new_stepduration that "
+              "combines inf and -inf, which have no mean.")
     bad = sorted({str(cn) for cn, v in frame.filter(value.is_infinite()).select(pl.col("cn").cast(pl.Utf8), value)
                   .iter_rows()
                   if not ((v > 0 and senses.get(str(cn)) == "less_than")

@@ -652,9 +652,10 @@ class FlexData:
     p_state_existing_capacity: Param | None = None  # (n, d)
     # ─── Time windows (model/_windows.py) ─────────────────────────────────
     # (d, t, hour, duration, calendar, piece_start, piece_end): where each step lies in time (solve_data/step_clock,
-    # solve._run_model._step_clock), and the rolling_solve_horizon [h] of a roll (None when the solve is not rolling).
+    # solve._run_model._step_clock), and whether a roll's horizon holds the last step of its rolling solve instance
+    # (solve_data/roll_closes; False when the solve is not rolling).
     step_clock: pl.DataFrame | None = None
-    rolling_horizon_hours: float | None = None
+    roll_closes_solve: bool = False
     # storage_balance_window [h] of each storage node (n, d) and group (g, d); the storages of those groups (g, n).
     p_storage_balance_window: Param | None = None
     pg_storage_balance_window: Param | None = None

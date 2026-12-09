@@ -586,7 +586,10 @@ How the windows are placed (the same rules hold for every window parameter):
   step of the timeline is a date-time (for example `2030-01-01T06:00:00` or `2030-01-01 06:00`), a W that is a
   multiple of 168 runs from Monday 00:00 and another multiple of 24 from midnight; the part before the first such
   start is a shorter first window (a timeline that starts at 06:00 with W 24: the first window is 06:00-24:00, 18
-  hours). Any other W on a date-time timeline runs from the timeline's first step. A period's first window starts at
+  hours). Any other W on a date-time timeline runs from the timeline's first step. The steps are placed by their
+  durations; names that jump (selected weeks named by their real dates) must jump by whole days (whole weeks for a
+  multiple of 168), or midnight would not fall where the names say: otherwise the run stops with an error that names
+  the step. A period's first window starts at
   its first time step and its last window ends at its end, so they may be shorter than W. A window of one time step
   keeps the state of that step equal to the state before it.
 - A window boundary must fall on a time-step boundary, also with the solve's `new_stepduration` and with the
@@ -597,8 +600,15 @@ How the windows are placed (the same rules hold for every window parameter):
 - In a stochastic solve each forecast has its own windows along its path; a window that starts before the forecasts
   branch holds the steps before the branching and the forecast's steps after it.
 - A rolling solve ends each window in the rolls whose horizon reaches its end, and a roll that starts inside a
-  window ends it at the state the earlier rolls realised at the window's start. A `rolling_solve_horizon` shorter
-  than the window is an error: every roll must see a whole window. A solve of a chain that starts inside a window
+  window ends it at the state the earlier rolls realised at the window's start. **Every roll must see the end of each
+  window it realises a part of**: a roll has no row for a window that ends beyond its horizon, so it could use the
+  window up (leave a storage where it cannot return in time, run a window limit to its limit early) and make a later
+  roll infeasible. Such a roll stops the run with an error that names the entity, the window and the roll. A
+  `rolling_solve_horizon` of at least `rolling_solve_jump` plus the longest window always does; windows that line up
+  with the rolls need less (daily windows and a 24-h jump from midnight: any horizon of at least 24 h). The length
+  that counts is the window as cut by the period's start and end (a `storage_balance_window` of 168 in a period of
+  48 hours is 48 hours long). The rolls that hold the end of the rolling solve are exempt: the next solve of a chain
+  continues their windows. A solve of a chain that starts inside a window
   continues it in the same way, from the state that the solve realised before it (at its nesting level or below)
   handed over. Without such a state (a solve that continues a solve with another window length, or the first solve
   of a nested level) the window is ended at the state the solve starts from (warning W-0660).
@@ -649,9 +659,14 @@ the same step, the rows hold exactly when every moved unit returns within its ti
   runs from the end of one period (at its baseline) into the next, so the baseline energy must be the same in both
   (the same `storage_state_reference_value` and existing capacity, and no investment or retirement of the storage in
   the solve); otherwise use *bind_within_period*, which returns each period to its own baseline. A rolling solve ends at b only in the roll that reaches the end, and the next roll
-  continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours
-  (a solve that continues a storage without such a history, for example after a solve without the holding time,
-  treats the carried distance from the baseline as just moved: warning W-0668). Each forecast of a stochastic solve
+  continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours.
+  As with the windows, each roll must see the shifts of its realised steps paid back: its horizon must reach the
+  longest holding time of the storage (its own or a group's) beyond its last realised step, or a point where the
+  storage is back at b (the end of a timeblock or period); otherwise the run stops with an error naming the storage,
+  the holding time and the roll, since a later roll could not pay back in time what the realised steps shifted.
+  A `rolling_solve_horizon` of at least `rolling_solve_jump` plus the holding time does. A solve that continues a
+  storage without such a history (for example after a solve without the holding time) treats the carried distance
+  from the baseline as just moved (warning W-0668). Each forecast of a stochastic solve
   holds its own windows along its path.
 - **Charging and discharging in the same step** renews the window: shifted energy can then stay longer than N. With
   a built-in storage's `charge_discharge_method` *combined_limit* (the default: charge + discharge ≤ the flow
@@ -665,8 +680,11 @@ the same step, the rows hold exactly when every moved unit returns within its ti
 - **A group** (`group__storage`) with `storage_max_advance_time` / `storage_max_delay_time` limits the summed state of
   its storages against their summed baselines by what entered or left any of them (one pool of shifted load, for
   example a sector split into several storages). Its storages need the same `storage_binding_method` and timeline.
-  Each starts at its own baseline; where the chain ends or jumps the summed state returns to the summed baselines
-  (one storage may end higher and another lower), unless a storage has a holding time of its own. Energy moved
+  Each starts at its own baseline. Where the chain ends or jumps the summed state returns to the summed baselines.
+  A cyclic `storage_binding_method` (*bind_within_timeblock*, *bind_within_period*, *bind_within_solve*) also returns
+  each storage to the level it started its cycle from, which is its own baseline in the first cycle: one storage may
+  end higher and another lower only with *bind_forward_only* (or in a later cycle of *bind_within_timeblock* /
+  *bind_within_period*, which a storage may start away from its own baseline). Energy moved
   from one storage of the group to another counts as leaving one and entering the other, which renews the windows
   as charging and discharging in one step does (warning W-0667): connect the storages to other nodes, not to each
   other.

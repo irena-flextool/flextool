@@ -40,7 +40,7 @@ _ARC = ["p", "source", "sink"]
 
 def _open_windows(d, lengths: pl.DataFrame, key: str, at: pl.DataFrame, *, what: str, entity: str):
     """``(windows, members)`` of the windows of ``lengths`` that hold the step ``at`` and do not end there:
-    ``windows`` = ``(key, period, w_start, d_first, t_first, reached)``, ``members`` = ``(key, d, t, weight)`` their
+    ``windows`` = ``(key, period, w_start, w_key, d_first, t_first, reached)``, ``members`` = ``(key, d, t, weight)`` their
     steps up to ``at`` on its path with the duration [h]; None without one."""
     through = _windows.window_through(d, lengths, [key], at, what=what, entity=entity)
     if through is None:
@@ -50,7 +50,7 @@ def _open_windows(d, lengths: pl.DataFrame, key: str, at: pl.DataFrame, *, what:
     if held.height == 0:
         return None
     windows = (held.join(first.rename({"d_end": "d", "t_end": "t"}), on=[key, "d", "t"], how="inner")
-               .select(key, "period", "w_start", "d_first", "t_first", "reached"))
+               .select(key, "period", "w_start", "w_key", "d_first", "t_first", "reached"))
     clk = _windows.clock(d)
     walk = _windows.walk_back(clk, _windows.time_path(d, clk),
                               held.select(key, "d", "t", from_hour="w_start"), [key])
@@ -70,20 +70,12 @@ def _part(d, windows: pl.DataFrame, members: pl.DataFrame, values: pl.DataFrame,
            .agg((pl.col("value") * pl.col("weight")).sum().alias("own"), pl.col("weight").sum().alias("own_hours")))
     out = windows.join(own, on=key, how="left").with_columns(pl.col("own").fill_null(0.0),
                                                              pl.col("own_hours").fill_null(0.0))
-    carry = getattr(d, "window_realized", None)
-    if _has_rows(carry):
-        carry = (carry.filter(pl.col("kind") == kind)
-                 .select(pl.col("entity").alias(key), "period", pl.col("start").round(6).alias("_ws"),
-                         R="value", H="hours", L="limit"))
-        out = (out.with_columns(_ws=pl.col("w_start").round(6))
-               .join(carry, on=[key, "period", "_ws"], how="left").drop("_ws")
-               .with_columns(pl.when(pl.col("reached")).then(None).otherwise(pl.col(c)).alias(c)
-                             for c in ("R", "H", "L")))
-    else:
-        out = out.with_columns(R=pl.lit(None, pl.Float64), H=pl.lit(None, pl.Float64), L=pl.lit(None, pl.Float64))
+    out = (_windows.with_carry(out, getattr(d, "window_realized", None), kind, key,
+                               {"value": "R", "hours": "H", "limit": "L"})
+           .with_columns(pl.when(pl.col("reached")).then(None).otherwise(pl.col(c)).alias(c) for c in ("R", "H", "L")))
     first = limits.select(key, pl.col("d").alias("d_first"), pl.col("t").alias("t_first"), pl.col("value").alias("_v"))
     out = out.join(first, on=[key, "d_first", "t_first"], how="left")
-    return out.select(kind=pl.lit(kind), entity=pl.col(key), period="period", start="w_start",
+    return out.select(kind=pl.lit(kind), entity=pl.col(key), period="period", start="w_key",
                       value=pl.col("own") + pl.col("R").fill_null(0.0),
                       hours=pl.col("own_hours") + pl.col("H").fill_null(0.0),
                       limit=pl.coalesce("L", "_v", pl.lit(no_limit)))

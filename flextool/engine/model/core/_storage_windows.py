@@ -77,8 +77,9 @@ def _storage_names(d, nodes) -> list[str]:
 
 def _check(d, nodes: "pl.DataFrame | None", groups) -> None:
     """The configuration errors of balance windows: a storage with bind_intraperiod_blocks (its state is constant
-    within a block), a rolling horizon shorter than a window, and a window boundary inside a coarse step of a node
-    balanced per coarse step (``new_stepduration`` of a group)."""
+    within a block).  A roll that does not see the end of a window it realises a part of
+    (:func:`_windows.check_rolls_see_windows`) and a window boundary inside a coarse step of a node balanced per
+    coarse step (``new_stepduration`` of a group, :func:`_check_coarse`) are checked on the windows."""
     windowed = [f for f in (nodes.select("n") if nodes is not None else None,
                             groups[1].select("n") if groups is not None else None) if f is not None]
     all_nodes = pl.concat(windowed, how="vertical").unique() if windowed else None
@@ -90,18 +91,6 @@ def _check(d, nodes: "pl.DataFrame | None", groups) -> None:
                 f"storage {', '.join(repr(s) for s in _storage_names(d, bad['n'].to_list()))}: {WHAT} cannot be used "
                 f"with storage_binding_method bind_intraperiod_blocks (the state is constant within each block); "
                 f"use bind_within_timeblock or a *_blended_weights method.")
-    horizon = getattr(d, "rolling_horizon_hours", None)
-    if getattr(d, "solve_is_rolling", False) and horizon is not None:
-        for frame, key, kind in ((nodes, "n", "storage"), (groups[0] if groups is not None else None, "g", "group")):
-            if frame is None:
-                continue
-            longer = frame.filter(pl.col("value") > horizon + _windows.EPS)
-            if longer.height > 0:
-                row = longer.sort("value", descending=True).row(0, named=True)
-                name = _storage_names(d, [row[key]])[0] if key == "n" else row[key]
-                raise FlexToolConfigError(
-                    f"{kind} '{name}': {WHAT} {row['value']:g} h is longer than the rolling_solve_horizon "
-                    f"{horizon:g} h of the rolling solve; each roll must see a whole window.")
 
 
 def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | None") -> None:
@@ -170,15 +159,9 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
 
 
 def _carried(d, kind: str, frame: pl.DataFrame, key: str) -> pl.DataFrame:
-    """``frame`` (``key``, ``period``, ``w_start``, …) with the carried window-start ``value`` (MWh, null where
-    none matches) of ``d.window_start_state`` (kind ``kind``)."""
-    carry = getattr(d, "window_start_state", None)
-    if not _has_rows(carry):
-        return frame.with_columns(value=pl.lit(None, pl.Float64))
-    carry = (carry.filter(pl.col("kind") == kind)
-             .select(pl.col("entity").alias(key), "period", pl.col("start").round(6).alias("_ws"), "value"))
-    return (frame.with_columns(_ws=pl.col("w_start").round(6))
-            .join(carry, on=[key, "period", "_ws"], how="left").drop("_ws"))
+    """``frame`` (``key``, ``period``, ``w_key``, …) with the carried window-start ``value`` (MWh, null where
+    none matches) of ``d.window_start_state`` (kind ``kind``, :func:`_windows.with_carry`)."""
+    return _windows.with_carry(frame, getattr(d, "window_start_state", None), kind, key, {"value": "value"})
 
 
 def _window_starts(d, fw: "_windows.FixedWindows", key: str, kind: str, solve: "str | None") -> pl.DataFrame:
@@ -313,10 +296,15 @@ def _eq_storage_balance_window(b: _Build) -> None:
     # the timeline's first step or, on a date-time timeline, from midnight (W a multiple of 24) / Monday 00:00 (of 168); a
     # gap in the timeline or a representative block's start ends a window; a window follows each forecast's path.
     # A row sits at the window's last step and only when the window ends inside the solve (a roll writes the windows
-    # that end in its horizon; a later roll ends a window it continues at the handed-over start).  The state is
+    # that end in its horizon; a later roll ends a window it continues at the handed-over start; a roll that realises
+    # a part of a window without seeing its end is an error, _windows.check_rolls_see_windows).  The state is
     # compared as it is (self-discharge is paid inside the window).  No row where S⁻ is v_state[n,d,t_l] itself.
     if nodes is not None:
-        fw = _windows.fixed_windows(d, nodes, ["n"], what=WHAT, entity="storage", names=storage_of(d))
+        names = storage_of(d)
+        fw = _windows.fixed_windows(d, nodes, ["n"], what=WHAT, entity="storage", names=names)
+        _windows.check_rolls_see_windows(
+            d, _windows.unseen_windows(d, nodes, ["n"], fw, what=WHAT, entity="storage", names=names), "n",
+            what=WHAT, entity="storage", names=names, solve=b.solve_name)
         rows = None
         if fw is not None:
             _check_coarse(d, fw.steps, "n", None)
@@ -345,6 +333,9 @@ def _eq_storage_balance_window(b: _Build) -> None:
         lengths, members = groups
         g_dtype = d.pg_storage_balance_window.frame.schema["g"]
         fw = _windows.fixed_windows(d, lengths, ["g"], what=WHAT, entity="group")
+        _windows.check_rolls_see_windows(
+            d, _windows.unseen_windows(d, lengths, ["g"], fw, what=WHAT, entity="group"), "g", what=WHAT,
+            entity="group", solve=b.solve_name)
         rows = None
         if fw is not None:
             _check_coarse(d, fw.steps, "g", members)

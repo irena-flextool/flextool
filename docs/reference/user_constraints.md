@@ -115,7 +115,10 @@ window's hours, so a coefficient keeps its per-step meaning. The `constant` is p
 year. It may be a time series: the value at a window's first step applies to the whole window (`inf` for a
 *less_than*, `-inf` for a *greater_than* constraint: no row for that window). With a solve's `new_stepduration` that
 first step is a solve step, whose value is the mean of its time steps: give the value for the whole first solve step.
-A window boundary inside a solve step, or inside a coarse step of a node of the constraint's flows, is an error.
+An `inf` (`-inf`) in any time step of that solve step makes the mean infinite: no row for that window; `inf` and
+`-inf` in one solve step stop the run. A window boundary inside a solve step, or inside a coarse step of a node of the
+constraint's flows or of a unit or connection of its online terms (the `new_stepduration` of a group), is an
+error.
 
 **Not allowed.** A `constraint_state_coeff` (a state summed over steps is not an energy) and `fee_above` /
 `fee_below` stop the run with an error naming the constraint; so do `constraint_window` without *window_total* and
@@ -123,8 +126,9 @@ A window boundary inside a solve step, or inside a coarse step of a node of the 
 
 **Rolling solves and chains of solves.** A window is written in the solve whose horizon reaches its end; a roll or a
 solve of a chain that starts inside a window counts what the earlier ones realised of it: the flow and online terms,
-and the realised hours for the capacity terms. A `rolling_solve_horizon` shorter than the window is an error. A solve
-that realises time steps of a window it does not see to the end has no row for it (warning W-0664), and a solve that
+and the realised hours for the capacity terms. Every roll must see the end of each window it realises a part of
+(error otherwise, see [Storages, "Windows"](storages.md#windows)). A solve of a chain that realises time steps of a
+window it does not see to the end has no row for it (warning W-0664), and a solve that
 starts inside a window without such a carry writes the window from its own first step (W-0663); see
 [Flow groups](flow_groups.md#window-flow-limits) for how to avoid both.
 

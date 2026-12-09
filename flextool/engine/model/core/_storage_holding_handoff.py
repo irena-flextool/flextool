@@ -20,6 +20,7 @@ from flextool.engine.model.core._storage_holding import (
     history_shares,
     holding,
     holding_path,
+    longest,
     reference,
     window_coefficients,
 )
@@ -65,18 +66,16 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
     if last.height == 0:
         return None
     last_d, end = str(last["d"][0]), float(last["end"][0])
-    lengths = pl.concat([h.nodes.select("n", "d", "value"),
-                         h.members.join(h.groups, on="g", how="inner").select("n", "d", "value")], how="vertical")
-    longest = lengths.filter(pl.col("d") == last_d).group_by("n").agg(pl.col("value").max())
-    if longest.height == 0:
+    held = longest(d, h).filter(pl.col("d") == last_d).select("n", "value")
+    if held.height == 0:
         return None
-    anchors = longest.select("n", d=pl.lit(last_d), t=pl.lit(str(last_step[1])),
+    anchors = held.select("n", d=pl.lit(last_d), t=pl.lit(str(last_step[1])),
                              from_hour=pl.lit(end) - pl.col("value"))
     cells = _utf8(compute_nodeState_dt(d).select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
     path = holding_path(_links(d, h.held), _windows.time_path(d, clk))
     walk = _windows.walk_back(clk, path, anchors, ["n"])
     coef, total = window_coefficients(walk, ["n"], None, clk, decay(d, cells))
-    flows = _state_flows(d, sol, sorted(longest["n"].to_list())).rename({"d": STEP[0], "t": STEP[1]})
+    flows = _state_flows(d, sol, sorted(held["n"].to_list())).rename({"d": STEP[0], "t": STEP[1]})
     own = (coef.join(flows, on=["n", *STEP], how="inner")
            .join(clk.select(pl.col("d").alias(STEP[0]), pl.col("t").alias(STEP[1]), pl.col("base").alias("period"),
                             pl.col("hour").alias("start"), "duration"), on=list(STEP), how="inner")
