@@ -915,9 +915,8 @@ _FEES: dict[str, tuple[str, str]] = {
     "maxInstant_flow": ("fee_above_max_instant_flow", "above"),
     "minInstant_flow": ("fee_below_min_instant_flow", "below"),
 }
-#: The cumulative-flow solve rows and the period rows whose fee they share (C1: a priced side has no solve row).
-_SOLVE_ROW_FEE = {"maxCumulative_flow_solve": "maxCumulative_flow_period",
-                  "minCumulative_flow_solve": "minCumulative_flow_period"}
+#: The side priced by the fee of each cumulative-flow solve row's period rows (a priced side has no solve row).
+_SOLVE_ROW_SIDE = {"maxCumulative_flow_solve": "above", "minCumulative_flow_solve": "below"}
 
 
 def _fee_of(b: _Build, family: str) -> "tuple[Param, Param, pl.DataFrame] | None":
@@ -990,11 +989,15 @@ def _solve_carry(d, cap: Param, ratio: pl.DataFrame, r_max: float) -> pl.DataFra
 
 
 def _without_priced_groups(b: _Build, name: str, cap: Param) -> Param:
-    """``cap`` without the groups whose period rows of the same side carry a fee (no solve row there)."""
-    fee = _fee_of(b, _SOLVE_ROW_FEE[name])
-    if fee is None:
+    """``cap`` without the groups that give a cumulative-flow fee on the row's side, in any period of the run
+    (``flowgroup_cumulative_fee_groups``): no solve row there in any solve, so a violation a period paid is not made
+    up in another, whichever periods a solve holds."""
+    groups = getattr(b.d, "flowgroup_cumulative_fee_groups", None)
+    if groups is None or groups.height == 0:
         return cap
-    priced = fee[2].get_column("g").unique().to_list()
+    priced = groups.filter(pl.col("side") == _SOLVE_ROW_SIDE[name]).get_column("g").unique().to_list()
+    if not priced:
+        return cap
     return Param(cap.dims, cap.frame.filter(~pl.col("g").cast(pl.Utf8).is_in(priced)))
 
 
@@ -1041,7 +1044,8 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
     # Σ_{d,t} F[g,d,t]·w_y[d,t]  ≤ max_cumulative_flow[g] · Σ_{d,t} w_y[d,t] + carry_max[g]   (max…)
     #                            ≥ min_cumulative_flow[g] · Σ_{d,t} w_y[d,t] + carry_min[g]   (min…)
     #   ∀ g with a max / min_cumulative_flow (, per leaf under recourse) — an inf max / −inf min is no limit (no row);
-    #   no row on a side whose period rows carry a compliance fee (fee_above_max / fee_below_min_cumulative_flow)
+    #   no row on a side for which the group gives a compliance fee (fee_above_max / fee_below_min_cumulative_flow,
+    #   in any period)
     #   F = net flow into the group (_group_flow; a one-variable connection by v_flow − v_flow_back)
     #   w_y[d,t] = step_duration[d,t]·timestep_weight[d,t]·r[d]
     #   r[d] = (years_represented[d]/period_share[d]) / r_max,  r_max = max_d′(years_represented[d′]/period_share[d′])
@@ -1224,8 +1228,10 @@ def _eq_instant_flow(b: _Build) -> None:
         fee = _fee_of(b, name)
         priced = _priced_rows(over, fee)
         if priced.height > 0:
-            steps = (partition.select("g", "d", "b_first", "t") if partition is not None
-                     else pl.DataFrame(schema={"g": pl.Utf8, "d": pl.Utf8, "b_first": pl.Utf8, "t": pl.Utf8}))
+            # One column per coarse step only where the row is a coarse row (its step fully covered); the rows of a
+            # partly covered step stay per solve step and get a column each.
+            steps = (_coarse_flows.covered_steps(over, partition) if partition is not None and b.has_coarse_proc
+                     else None)
             lhs.update([_fee_deviation(b, name, priced.select("g", "d", "t"), fee, steps=steps)])
         _coarse_flows.add_row_rule_cstr(
             b, name,

@@ -259,6 +259,36 @@ def test_priced_side_has_no_solve_row(tmp_path):
     assert any(c.startswith("vq_cumulative_flow_below[") for c in lp.obj)
 
 
+def test_fee_in_some_periods_leaves_out_the_solve_row_in_every_roll(tmp_path):
+    """Two periods p1 (t01-t02) and p2 (t03-t04), rolling as case 3; constant min 0.5 MW, fee_below_min_cumulative
+    _flow {p1: 50, p2: inf} (p2 keeps a hard minimum), gas 10, coal 100.  p1: coal 90 dearer than gas > 50, so p1
+    pays its shortfall, 0.5·2 = 1 MWh (50 CUR).  p2 is hard: 0.5·2 = 1 MWh of coal over t03-t04, no more.  A
+    whole-solve row in the rolls that hold only p2 would make p2 also make up p1's paid shortfall (2 MWh)."""
+    fee = pack(pmap([("p1", 50.0), ("p2", float("inf"))], index_name="period"), "map")
+    built, steps = scm.run_spec(_spec(gas=10.0, coal=100.0, two_periods=True,
+                                      limits=[("min_cumulative_flow", scalar(0.5)),
+                                              ("fee_below_min_cumulative_flow", fee)]), tmp_path)
+    steps = list(steps.values())
+    assert len(steps) == 4
+    for _solve, mps, _offset in built:
+        rows = {r.split("[", 1)[0] for r in scm.lp_snapshot().parse_mps(mps).rows}
+        assert "minCumulative_flow_solve" not in rows
+    realized = [_coal(s)[0] for s in steps]   # each roll's first step is its realized one
+    assert realized[0] + realized[1] == pytest.approx(0.0, abs=1e-9)
+    assert realized[2] + realized[3] == pytest.approx(1.0, abs=1e-9)
+    settled = _report(tmp_path).filter(pl.col("level") == "settled").sort("period")
+    assert settled.select("period", "deviation", "cost").rows() == [("p1", pytest.approx(1.0), pytest.approx(50.0))]
+
+
+def test_negative_fee_is_an_error(tmp_path):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError, match="must be 0 or more"):
+        scm.run_spec(single(_spec(gas=40.0, coal=10.0, limits=[("max_instant_flow", scalar(0.25)),
+                                                               ("fee_above_max_instant_flow", scalar(-1.0))])),
+                     tmp_path)
+
+
 def test_time_series_on_a_cumulative_fee_is_an_error(tmp_path):
     from flextool.engine.input._solve_state import FlexToolConfigError
 

@@ -164,6 +164,8 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "p_constraint_fee_below_quantity": ("solve_data", "p_constraint_fee_below_quantity.csv",
                                         {"cn": "constraint", "d": "period", "tier": "tier"}),
     # ─── Flow-group compliance fees ──────────────────────────────────
+    "flowgroup_cumulative_fee_groups": ("solve_data", "flowgroup_cumulative_fee_groups.csv",
+                                        {"g": "group", "side": "side"}),
     **{f"p_flowgroup_{name}{part}": ("solve_data", f"p_flowgroup_{name}{part}.csv",
                                      {"g": "group", "d": "period", **({"t": "time"} if not part else {}),
                                       "tier": "tier"})

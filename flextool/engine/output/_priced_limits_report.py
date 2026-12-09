@@ -77,9 +77,12 @@ def _with_step_cost(frame: pl.DataFrame, fee: pl.DataFrame, key: str, flex_data)
                  .with_columns(cost=pl.col("value") * pl.col("fee") * pl.col("__sd") * pl.col("__tw")))
 
 
-def _expanded_coarse(frame: pl.DataFrame, flex_data, family: str, key: str) -> pl.DataFrame:
+def _expanded_coarse(frame: pl.DataFrame, flex_data, family: str, key: str,
+                     over: "pl.DataFrame | None" = None) -> pl.DataFrame:
     """``frame`` (a deviation per row and step, Utf8) with a coarse row's level written on each of its fine steps
-    (the coarse steps of ``family``'s rows, :func:`coarse_row_partition`)."""
+    (the coarse steps of ``family``'s rows, :func:`coarse_row_partition`; with the rows ``over`` (key, d, t) of the
+    family, only the steps they cover whole, which are the coarse rows, :func:`_coarse_flows.covered_steps`)."""
+    from flextool.engine.model._coarse_flows import covered_steps
     from flextool.engine.output._coarse_flows import _expand
     from flextool.engine.preprocess.flex_data import coarse_row_partition
 
@@ -88,6 +91,8 @@ def _expanded_coarse(frame: pl.DataFrame, flex_data, family: str, key: str) -> p
     steps = coarse_row_partition(flex_data, family)
     if steps is None or steps.height == 0:
         return frame
+    if over is not None:
+        steps = covered_steps(over, steps)
     steps = steps.select(*(pl.col(c).cast(pl.Utf8) for c in (key, "d", "b_first", "t")))
     return _expand(frame, steps, mode="copy", p=key, d="d", t="t", value="value")
 
@@ -127,6 +132,8 @@ def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
 
 def _instant_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
     """The report rows of the flow groups' instant-flow deviation variables (``vq_instant_flow_<side>``)."""
+    from flextool.engine.model._cumulative_invest import _instant_flow_support
+
     names = getattr(sol, "_vars", {})
     out: list[pl.DataFrame] = []
     for side, limit in (("above", "max"), ("below", "min")):
@@ -138,7 +145,10 @@ def _instant_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
         if frame is None or frame.height == 0:
             continue
         frame = frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
-        frame = _with_step_cost(_expanded_coarse(frame, flex_data, "instant_flow", "g"), fee, "g", flex_data)
+        cap = getattr(flex_data, f"pdt_{limit}_instant_flow", None)
+        over = (None if cap is None else _instant_flow_support(
+            _frame(cap), _frame(flex_data.p_step_duration).select("d", "t").unique()))
+        frame = _with_step_cost(_expanded_coarse(frame, flex_data, "instant_flow", "g", over), fee, "g", flex_data)
         out.append(frame.select(
             pl.lit(INSTANT_FLOW).alias("family"), pl.col("g").alias("entity"), pl.lit(side).alias("side"), "tier",
             pl.lit("step").alias("level"), pl.col("d").alias("period"), pl.col("t").alias("time"),
@@ -258,7 +268,8 @@ def write_priced_limits_report(sol: "Solution", flex_data, *, output_dir: Path, 
             report.filter(kind == "period_total").join(dispatch, on="period", how="semi"),
             report.filter(kind == "period").join(invest if invest is not None else dispatch, on="period",
                                                  how="semi"),
-            # A solve that realizes no step (a forecast fan with a realized-dispatch sibling) settles nothing.
+            # Settled from the realized periods only; a forecast fan's realized-dispatch sibling re-solves the same
+            # window right after it and its rows win (the last solve that has a row).
             report.filter(kind == SETTLED).join(dispatch, on="period", how="semi"),
         ], how="vertical_relaxed")
     report = report.select(pl.lit(solve_name, dtype=pl.Utf8).alias("solve"), *COLUMNS)

@@ -776,6 +776,8 @@ class FlexData:
     p_flowgroup_fee_above_max_instant_flow_quantity: Param | None = None
     p_flowgroup_fee_below_min_instant_flow: Param | None = None
     p_flowgroup_fee_below_min_instant_flow_quantity: Param | None = None
+    # (g, side): the groups with a cumulative-flow fee on that side in any period (no whole-solve row there)
+    flowgroup_cumulative_fee_groups: pl.DataFrame | None = None
 
     # ─── Delayed processes (read by _delay) ───────────────────────────
     process_delayed: pl.DataFrame | None = None                  # (p,)

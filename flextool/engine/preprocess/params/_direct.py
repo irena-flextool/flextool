@@ -271,11 +271,22 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
     """``flowGroup.fee_*_flow`` (:data:`FLOWGROUP_FEE_PARAMS`) → ``p_flowgroup_<parameter>`` and ``..._quantity``
     (:func:`params._fees.fee_from_source`, keyed ``g``; None without a fee); a time series on a cumulative-flow fee
     is an error.  Both fee'd sides are hard by default, so a fee of 0 on an unlimited tier makes the limit free there:
-    warning W-0652."""
+    warning W-0652.  ``flowgroup_cumulative_fee_groups`` ``(g, side)``: the groups that give a cumulative-flow fee on
+    that side at all (any period, ``inf`` included), whose whole-solve row is left out on that side in every solve."""
     from flextool.engine.preprocess.params._fees import TIER, fee_from_source
 
     free: list[tuple[str, str]] = []
+    authored: list[tuple[str, str]] = []
     for name, allow_time in FLOWGROUP_FEE_PARAMS.items():
+        if not allow_time:
+            # Every entity with a value of any shape (a number or a ladder: the label paths list them all).
+            paths = getattr(source, "parameter_entity_label_paths", None)
+            try:
+                names = sorted(str(ent[0]) for ent in paths("flowGroup", name)) if paths is not None else []
+            except KeyError:
+                names = []
+            side = "above" if name.startswith("fee_above") else "below"
+            authored += [(g, side) for g in names]
         fee = fee_from_source(source, "flowGroup", name, "g", dt, allow_time=allow_time)
         setattr(flex_data, f"p_flowgroup_{name}", None if fee is None else fee[0])
         setattr(flex_data, f"p_flowgroup_{name}_quantity", None if fee is None else fee[1])
@@ -285,6 +296,8 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
         zero = (price.filter(pl.col("value") == 0.0).select("g", "d", TIER).unique()
                 .join(cap.filter(pl.col("value").is_infinite()), on=["g", "d", TIER], how="semi"))
         free += [(g, name) for g in sorted(zero.get_column("g").cast(pl.Utf8).unique().to_list())]
+    flex_data.flowgroup_cumulative_fee_groups = (
+        pl.DataFrame(authored, schema={"g": pl.Utf8, "side": pl.Utf8}, orient="row") if authored else None)
     if free:
         from flextool import run_warnings
         run_warnings.warn_grouped("W-0652", sorted({g for g, _name in free}), per_run=True,
