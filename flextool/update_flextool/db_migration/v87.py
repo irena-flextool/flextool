@@ -3,8 +3,9 @@ parts so far: the compliance fees of the priced limits on user constraints (``co
 ``fee_below``), on profiles (``unit__node__profile``, ``connection__profile``, ``storage__profile``) and on
 flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …) and on the CO2 caps
 (``group.fee_above_co2_max_period`` / ``fee_above_co2_max_total``), the stochastic commodity price
-(``commodity.price`` takes a stochastic-time map) and the storage balance windows (``storage.storage_balance_window``,
-``group.storage_balance_window``).  The step is run by ``db_migration``."""
+(``commodity.price`` takes a stochastic-time map), the storage balance windows (``storage.storage_balance_window``,
+``group.storage_balance_window``) and the max holding time (``storage_max_advance_time``, ``storage_max_delay_time``
+on storage and group).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -251,6 +252,62 @@ def _v87_twa_window_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+# --- time windows: max holding time -----------------------------------------------------------------------------
+
+_HOLDING_RULES = (
+    " The baseline is storage_state_reference_value x the energy capacity (constant or period, whatever the "
+    "storage_solve_horizon_method); the storage starts at the baseline and ends at it at the end of each cycle of its "
+    "storage_binding_method. Not with bind_intraperiod_blocks or the *_blended_weights methods, nor with a "
+    "storage_start_end_method that fixes the start or the end. At least one time step long. Constant or period. "
+    "Not set: no limit in that direction.")
+_ADVANCE_STORAGE_TEXT = (
+    "[hours] Max holding time of load moved earlier: the storage state above its baseline is at most what entered the "
+    "storage in the last this many hours (each unit of energy stored above the baseline is taken out within this "
+    "time)." + _HOLDING_RULES)
+_DELAY_STORAGE_TEXT = (
+    "[hours] Max holding time of load moved later: the storage state below its baseline is at most what left the "
+    "storage in the last this many hours (each unit of energy taken out below the baseline is put back within this "
+    "time)." + _HOLDING_RULES)
+_ADVANCE_GROUP_TEXT = (
+    "[hours] Max holding time of load moved earlier, for the group's storages together (group__storage): their summed "
+    "state above their summed baselines is at most what entered them in the last this many hours. The storages need "
+    "the same storage_binding_method." + _HOLDING_RULES)
+_DELAY_GROUP_TEXT = (
+    "[hours] Max holding time of load moved later, for the group's storages together (group__storage): their summed "
+    "state below their summed baselines is at most what left them in the last this many hours. The storages need "
+    "the same storage_binding_method." + _HOLDING_RULES)
+
+#: ``(class, name, description, parameter group, group colour, group priority)`` of the holding-time definitions.
+V87_HOLDING_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
+    ("storage", "storage_max_advance_time", _ADVANCE_STORAGE_TEXT, "storage", "a598c7", 30),
+    ("storage", "storage_max_delay_time", _DELAY_STORAGE_TEXT, "storage", "a598c7", 30),
+    ("group", "storage_max_advance_time", _ADVANCE_GROUP_TEXT, "storage", "a598c7", 30),
+    ("group", "storage_max_delay_time", _DELAY_GROUP_TEXT, "storage", "a598c7", 30),
+)
+_V87_HOLDING_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("storage", "storage_state_reference_value"): (
+        ("Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note "
+         "W-0319).",
+         "Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note "
+         "W-0319), except that it is also the baseline of storage_max_advance_time and storage_max_delay_time "
+         "(constant or period there)."),),
+}
+
+
+def _v87_twb_holding_definitions(db) -> None:
+    """The max holding time definitions (``storage_max_advance_time``, ``storage_max_delay_time`` on storage and
+    group; no default, no value written: results unchanged without one) and the description of
+    ``storage.storage_state_reference_value`` naming its use as their baseline.  An existing definition keeps its
+    fields.  Idempotent; no commit."""
+    for cls, name, text, group, colour, priority in V87_HOLDING_DEFINITIONS:
+        if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
+            continue
+        _ensure_parameter_group(db, group, colour, priority)
+        db.add_parameter_definition(entity_class_name=cls, name=name, parameter_type_list=("float", "1d_map"),
+                                    parameter_group_name=group, description=text)
+    _apply_text_edits(db, _V87_HOLDING_TEXT_EDITS)
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
@@ -258,7 +315,7 @@ def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...
     The commodity price part adds none (it widens a type list)."""
     return ({(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_PROFILE_FEE_DEFINITIONS,
                                                    *V87_FLOWGROUP_FEE_DEFINITIONS, *V87_CO2_FEE_DEFINITIONS,
-                                                   *V87_WINDOW_DEFINITIONS)}, {})
+                                                   *V87_WINDOW_DEFINITIONS, *V87_HOLDING_DEFINITIONS)}, {})
 
 
 def _v87_definitions(db) -> None:
@@ -269,17 +326,20 @@ def _v87_definitions(db) -> None:
     _v87_flowgroup_fee_definitions(db)
     _v87_pld_co2_fee_definitions(db)
     _v87_twa_window_definitions(db)
+    _v87_twb_holding_definitions(db)
 
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
     idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
-    ``commodity.price`` taking a stochastic-time map and the storage balance windows."""
+    ``commodity.price`` taking a stochastic-time map, the storage balance windows and the max holding time."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
     _v87_pld_co2_fee_definitions(db)
     _v87_scp_commodity_price(db)
     _v87_twa_window_definitions(db)
+    _v87_twb_holding_definitions(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
-                     "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window")
+                     "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; "
+                     "storage_max_advance_time, storage_max_delay_time")

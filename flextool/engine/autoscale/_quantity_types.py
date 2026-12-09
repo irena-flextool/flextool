@@ -671,6 +671,12 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [hours] The summed state of the group's storages returns to its value at the start of each window of this length.
     ('storage_balance_window', 'node'): QuantityType.DURATION,
     # [hours] The storage state returns to its value at the start of each window of this length. Constant or period.
+    ('storage_max_advance_time', 'group'): QuantityType.DURATION,
+    ('storage_max_advance_time', 'node'): QuantityType.DURATION,
+    # [hours] Max holding time of load moved earlier (state above the baseline). Constant or period.
+    ('storage_max_delay_time', 'group'): QuantityType.DURATION,
+    ('storage_max_delay_time', 'node'): QuantityType.DURATION,
+    # [hours] Max holding time of load moved later (state below the baseline). Constant or period.
     ('storage_nested_shortfall_penalty', 'node'): QuantityType.PRICE_PER_ENERGY,
     # [CUR/MWh] Penalty per MWh below the planned level at a horizon end of a lower solve (follow_quantity).
     # Used in nested solve sequences. Set this storage as a long term storage, which end state is passed to the lower level solves as a target. *F...
