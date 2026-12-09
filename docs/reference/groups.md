@@ -120,8 +120,10 @@ The model keeps to the cap where cutting a tonne costs less than the fee, and pa
   (`group__storage`) above (advance) or below (delay) the sum of their baselines (`storage_state_reference_value`
   × capacity of each) is at most what entered (advance) or left (delay) any of them in the last this many hours:
   the storages are one pool of shifted load. Each storage needs a `storage_state_reference_value`, the storages need
-  the same `storage_binding_method`, and a storage may also have its own holding time. Constant or period. See
-  [Storages, "Max holding time"](storages.md#max-holding-time).
+  the same `storage_binding_method`, and a storage may also have its own holding time. Each storage starts at its
+  baseline, and the summed state returns to the summed baselines at the end (one storage may end higher, another
+  lower). Energy moved between two storages of the group counts as leaving one and entering the other (warning
+  W-0667). Constant or period. See [Storages, "Max holding time"](storages.md#max-holding-time).
 
 ## Stochastics
 

@@ -1469,10 +1469,13 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "with more than one flow in and out, or a built-in storage with `charge_discharge_method` "
             "`simultaneous_allowed`. Charging and discharging at once renews the holding window, so shifted energy "
             "can stay longer than the holding time (in tests 2–23 % more value from the shift for short holding "
-            "times).\n\n"
+            "times). A group with a holding time whose storages exchange energy (a unit or connection from one of them "
+            "to another) is named too: the transfer leaves one storage and enters the other, which renews the "
+            "group's windows the same way.\n\n"
             "**How to fix:** use a built-in storage with `charge_discharge_method` `combined_limit` (the default, "
             "removes nearly all of it) or `exclusive_mip` (removes all of it, an integer variable per step), or "
-            "connect a `node_is_the_storage` storage with one connection whose `transfer_method` is `exclusive_mip`."
+            "connect a `node_is_the_storage` storage with one connection whose `transfer_method` is `exclusive_mip`; "
+            "connect the storages of a holding-time group to other nodes, not to each other."
         ),
     ),
     WarningSpec(

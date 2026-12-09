@@ -363,6 +363,46 @@ def test_h10_forecasts_hold_their_own_windows(tmp_path_factory) -> None:
     assert all(r.handoff.holding_history is not None for r in rolls[:-1])
 
 
+# ── H11: two periods ─────────────────────────────────────────────────────────────────────────────────────────────
+#
+# The solve holds p2020 and p2025 (both the 12 steps of H7, years_represented 5 each); S as in H7 with N_a = 1,
+# N_d = 4, bind_forward_only.  The state runs from the end of p2020 into p2025: p2020 ends at its baseline and
+# p2025 starts from it.  With the same baseline in both periods each period shifts as H7 (rows at the end of each
+# period); with storage_state_reference_value {p2020: 0.5, p2025: 0.6} the baseline energy would jump from 50 to 60
+# between them: a configuration error (bind_within_period returns each period to its own baseline instead).
+
+TWO_PERIODS = [["solve", "y2020_2day_dispatch", "period_timeset",
+                b64({"index_type": "str", "index_name": "period", "data": [["p2020", "2day"], ["p2025", "2day"]]},
+                    "map")],
+               ["solve", "y2020_2day_dispatch", "realized_periods",
+                b64({"value_type": "str", "index_name": "period", "data": ["p2020", "p2025"]}, "array")],
+               ["solve", "y2020_2day_dispatch", "years_represented",
+                b64({"index_type": "str", "index_name": "period", "data": [["p2020", 5.0], ["p2025", 5.0]]}, "map")]]
+
+
+def _h11(tmp_path_factory, name: str, ref, binding: str = "bind_forward_only"):
+    return _solve(tmp_path_factory, f"twb_h11_{name}", _model(12, {"gen": (200, H7_PRICE)}),
+                  _storage(unit_size_energy=100.0, unit_size_flow=30.0, storage_state_reference_value=ref,
+                           storage_max_advance_time=1.0, storage_max_delay_time=4.0, storage_binding_method=binding,
+                           **COST), extra_values=TWO_PERIODS)
+
+
+def test_h11_the_state_runs_into_the_next_period_at_the_baseline(tmp_path_factory) -> None:
+    step = list(_h11(tmp_path_factory, "same", 0.5).values())[-1]
+    rows = cstr_over(build(step.flex_data), "storage_holding_baseline")
+    assert sorted(rows.select("d", "t").rows()) == [("p2020", "t0012"), ("p2025", "t0012")]
+    state = utf8(step.solution.value("v_state")).filter(pl.col("n") == "S|state")
+    for period in ("p2020", "p2025"):
+        s = state.filter(pl.col("d") == period).sort("t")["value"].to_list()
+        assert [v * 100.0 for v in s] == pytest.approx([50.0] * 5 + [20.0] * 3 + [50.0] * 4, abs=1e-6)
+    per_period = b64({"index_type": "str", "index_name": "period", "data": [["p2020", 0.5], ["p2025", 0.6]]}, "map")
+    with pytest.raises(FlexToolConfigError, match="the baseline .* must be the same in both"):
+        _h11(tmp_path_factory, "jump", per_period)
+    cyclic = list(_h11(tmp_path_factory, "cyclic", per_period, "bind_within_period").values())[-1]
+    s = utf8(cyclic.solution.value("v_state")).filter((pl.col("n") == "S|state") & (pl.col("d") == "p2025"))
+    assert float(s.sort("t")["value"][-1]) * 100.0 == pytest.approx(60.0, abs=1e-6)
+
+
 def test_time_varying_baseline_is_an_error(tmp_path_factory) -> None:
     params = dict(unit_size_energy=100.0, unit_size_flow=30.0, storage_max_delay_time=2.0,
                   storage_state_reference_value=_tmap([0.5] * 6 + [0.6] * 6))

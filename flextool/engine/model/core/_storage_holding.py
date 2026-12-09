@@ -27,8 +27,8 @@ from polar_high import Param, Sum, Where
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.model import _balance_terms, _self_discharge, _windows
-from flextool.engine.model._common import _has_rows
+from flextool.engine.model import _balance_terms, _extend, _retire_built, _self_discharge, _windows
+from flextool.engine.model._common import _entity_rows, _has_rows
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._node_balance import start_energy_terms
 from flextool.engine.model.core._storage_windows import _typed, _utf8, group_sum, storage_of
@@ -252,6 +252,56 @@ def _check(d, h: Holding, cells: pl.DataFrame, clk: pl.DataFrame) -> None:
                 f"period '{row['d']}'; a max holding time is at least one time step.")
 
 
+def _decided(b: _Build, nodes: list[str]) -> set[str]:
+    """The storage nodes of ``nodes`` whose energy capacity the solve decides (invested, retired, built and retired,
+    extended): the terms of ``start_energy_terms``."""
+    frame = _typed(b, pl.DataFrame({"n": nodes}))
+    parts = []
+    if b.has_invest_n and b.cap.alive is not None:
+        parts.append(_entity_rows(b.cap.alive, "e", frame, "n"))
+    if b.has_divest_n:
+        parts.append(_entity_rows(b.cap.retired_frame("n"), "n", frame, "n"))
+    if _retire_built.retired(b, "n") is not None:
+        parts.append(_entity_rows(_retire_built.retired_frame(b, "n"), "n", frame, "n"))
+    if _extend.extended(b, "n") is not None:
+        parts.append(_entity_rows(_extend.extended_frame(b, "n"), "n", frame, "n"))
+    return {str(n) for p in parts for n in p["n"].to_list()}
+
+
+def _check_period_jumps(b: _Build, h: Holding, links: pl.DataFrame, clk: pl.DataFrame, ref: pl.DataFrame) -> None:
+    """A holding-time storage whose state runs from one period into another in the solve (bind_forward_only,
+    bind_within_solve) ends the first at its baseline and starts the next from there, so the baseline energy must be
+    the same in both: the same storage_state_reference_value and existing capacity, no capacity decided by the
+    solve.  Otherwise a configuration error (a changed baseline would be a deviation that nothing moved)."""
+    d = b.d
+    base = clk.select("d", "t", "base")
+    jumps = (links.join(base, on=["d", "t"], how="inner")
+             .join(base.rename({"d": "d_prev", "t": "t_prev", "base": "_pbase"}), on=["d_prev", "t_prev"], how="inner")
+             .filter(pl.col("base") != pl.col("_pbase")).select("n", "d", "d_prev").unique())
+    if jumps.height == 0:
+        return
+    energy = _utf8(ref.select("n", "d", pl.col("value").cast(pl.Float64).alias("_r")), ("n", "d"))
+    cap = getattr(d, "p_state_existing_capacity", None)
+    if cap is not None:
+        energy = energy.join(_utf8(cap.frame.select("n", "d", pl.col("value").cast(pl.Float64).alias("_c")),
+                                   ("n", "d")), on=["n", "d"], how="left")
+    else:
+        energy = energy.with_columns(_c=pl.lit(0.0))
+    energy = energy.select("n", "d", _b=pl.col("_r") * pl.col("_c").fill_null(0.0), _r=pl.col("_r"))
+    both = (jumps.join(energy, on=["n", "d"], how="left")
+            .join(energy.rename({"d": "d_prev", "_b": "_pb", "_r": "_pr"}), on=["n", "d_prev"], how="left"))
+    decided = _decided(b, sorted(set(jumps["n"].to_list())))
+    bad = both.filter(((pl.col("_b") - pl.col("_pb")).abs() > 1e-9) | ((pl.col("_r") - pl.col("_pr")).abs() > 1e-12)
+                      | pl.col("n").is_in(sorted(decided)))
+    if bad.height > 0:
+        row = bad.sort("n", "d").row(0, named=True)
+        _fail(d, [row["n"]], f"storage_max_advance_time / storage_max_delay_time: the state runs from period "
+                             f"'{row['d_prev']}' into period '{row['d']}' (bind_forward_only or bind_within_solve), so "
+                             f"the baseline (storage_state_reference_value × capacity) must be the same in both and "
+                             f"the solve cannot invest in or retire the storage; use bind_within_period (each period "
+                             f"returns to its own baseline).")
+
+
 def _check_group_paths(d, h: Holding, hpath: pl.DataFrame, base: pl.DataFrame) -> None:
     """A holding-time group's storages need one state chain (the same holding path and baseline steps)."""
     size = h.members.group_by("g").agg(pl.len().alias("_m"))
@@ -269,7 +319,9 @@ def _check_group_paths(d, h: Holding, hpath: pl.DataFrame, base: pl.DataFrame) -
 def _warn_simultaneous(b: _Build, h: Holding) -> None:
     """W-0667: holding-time storages whose charge and discharge may flow in the same step (shifted energy may then
     stay longer than the holding time).  Not for the one process of an ``exclusive_mip`` connection, nor for the
-    process(es) of one built-in storage with ``combined_limit`` or ``exclusive_mip``."""
+    process(es) of one built-in storage with ``combined_limit`` or ``exclusive_mip``.  Also the holding-time groups
+    whose storages exchange energy (a process from one of them to another): the transfer leaves one and enters the
+    other, which renews the group's windows the same way."""
     d = b.d
     held = pl.DataFrame({"n": h.held})
     sides: dict[str, list[pl.DataFrame]] = {"in": [], "out": []}
@@ -304,10 +356,16 @@ def _warn_simultaneous(b: _Build, h: Holding) -> None:
         if (len(ps) == 1 and ps <= exact) or any(ps <= pair for pair in paired.values()):
             continue
         warned.append(n)
-    if warned:
+    of = storage_of(d)
+    names = sorted({of.get(n, n) for n in warned})
+    if h.members.height > 0:
+        transfer = (into.join(h.members, on="n", how="inner")
+                    .join(out.join(h.members, on="n", how="inner").rename({"n": "_n"}), on=["p", "g"], how="inner")
+                    .filter(pl.col("n") != pl.col("_n")))
+        names += sorted(f"group {g}" for g in set(transfer["g"].to_list()))
+    if names:
         from flextool import run_warnings
-        of = storage_of(d)
-        run_warnings.warn_grouped("W-0667", sorted({of.get(n, n) for n in warned}), solve=b.solve_name)
+        run_warnings.warn_grouped("W-0667", names, solve=b.solve_name)
 
 
 # ---------------------------------------------------------------------------
@@ -575,6 +633,7 @@ def _eq_storage_holding(b: _Build) -> None:
     ref = Param(("n", "d"), ref_frame)
     path = _windows.time_path(d, clk)
     links = _links(d, h.held)
+    _check_period_jumps(b, h, links, clk, ref_frame)
     hpath = holding_path(links, path)
     base = baseline_steps(clk, path, links, hpath, cells)
     if h.members.height > 0:

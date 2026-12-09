@@ -645,7 +645,10 @@ the same step, the rows hold exactly when every moved unit returns within its ti
   ends at it wherever its state chain ends or jumps: at the end of each cycle of its `storage_binding_method`
   (*bind_within_timeblock*: each timeblock; *bind_within_period*: each period; *bind_within_solve* and
   *bind_forward_only*: the end of the solve), at a gap in the timeline and at the end of each period. A shift
-  cannot cross these points. A rolling solve ends at b only in the roll that reaches the end, and the next roll
+  cannot cross these points. With *bind_forward_only* or *bind_within_solve* in a solve of several periods the state
+  runs from the end of one period (at its baseline) into the next, so the baseline energy must be the same in both
+  (the same `storage_state_reference_value` and existing capacity, and no investment or retirement of the storage in
+  the solve); otherwise use *bind_within_period*, which returns each period to its own baseline. A rolling solve ends at b only in the roll that reaches the end, and the next roll
   continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours
   (a solve that continues a storage without such a history, for example after a solve without the holding time,
   treats the carried distance from the baseline as just moved: warning W-0668). Each forecast of a stochastic solve
@@ -661,14 +664,19 @@ the same step, the rows hold exactly when every moved unit returns within its ti
   that nothing moved explains: the storage charges it back as it leaks.
 - **A group** (`group__storage`) with `storage_max_advance_time` / `storage_max_delay_time` limits the summed state of
   its storages against their summed baselines by what entered or left any of them (one pool of shifted load, for
-  example a sector split into several storages). Its storages need the same `storage_binding_method` and timeline,
-  and they start and end at their baselines too.
+  example a sector split into several storages). Its storages need the same `storage_binding_method` and timeline.
+  Each starts at its own baseline; where the chain ends or jumps the summed state returns to the summed baselines
+  (one storage may end higher and another lower), unless a storage has a holding time of its own. Energy moved
+  from one storage of the group to another counts as leaving one and entering the other, which renews the windows
+  as charging and discharging in one step does (warning W-0667): connect the storages to other nodes, not to each
+  other.
 - Errors: no `storage_state_reference_value`, one that changes within a period (constant or per period: a
   baseline changing with time would act as a hidden flow; for its other use, *use_reference_value*, it may still be
   a time series), a holding time shorter than the storage's time step, `storage_start_end_method` *fix_start*,
   *fix_end* or *fix_start_end* (the holding time sets the start and the end), *bind_intraperiod_blocks* and the
   *_blended_weights* methods (representative blocks are weighted, not consecutive time), a storage node balanced per
-  coarse step (`new_stepduration` of a group) and a storage that is the start-up input of a unit.
+  coarse step (`new_stepduration` of a group), a storage that is the start-up input of a unit and a baseline energy
+  that changes where the state runs from one period into the next (above).
 - Size: two rows per step with about N_steps + 1 terms each (8760 hourly steps, N = 24: 17 520 rows and about
   440 000 nonzeros per storage).
 - `storage_balance_window` (above) is the simpler, conservative alternative: the storage returns to its level at

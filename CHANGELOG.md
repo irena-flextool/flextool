@@ -99,7 +99,9 @@ solves the same model, and a model without the new values solves the same LP as 
   is accounted for. On a `group` the limits act on the summed states of its storages (`group__storage`). A storage
   that can charge and discharge in the same step is warned about (W-0667): *combined_limit* (the default) or
   *exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
-  end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step. The
+  end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step, a
+  storage balanced per coarse step or used as a start-up input, and a baseline energy that changes where the state
+  runs from one period into the next (*bind_forward_only*, *bind_within_solve*). The
   demand response how-to has a new scenario *dr_shift_holding*. Reference: Storages, "Max holding time".
 
 ### Improvements
