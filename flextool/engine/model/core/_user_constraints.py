@@ -311,10 +311,15 @@ def _eq_user_constraints(b: _Build) -> None:
         from flextool.engine.preprocess.flex_data import coarse_row_members
 
         uc_members = coarse_row_members(d, "user_constraint")
-    # constraint_period_method period_total: its constraints get the one annualised row per period below instead.
+    # constraint_period_method period_total: its constraints get the one annualised row per period below instead;
+    # window_total: one row per window (model/_window_rows.py).
     period_total = d.constraint_period_total
     pt_cns = (sorted(period_total.get_column("cn").cast(pl.Utf8).unique().to_list())
               if period_total is not None and period_total.height > 0 else [])
+    window_total = d.constraint_window_total
+    wt_cns = (sorted(window_total.get_column("cn").cast(pl.Utf8).unique().to_list())
+              if window_total is not None and window_total.height > 0 else [])
+    own_rows = pt_cns + wt_cns
     pending: list[tuple[str, str, pl.DataFrame, list, str]] = []
     unfixed: list[tuple[str, str, pl.DataFrame, list, str]] = []   # rows of constants only, as pending
     fees = _user_constraint_fees(b)
@@ -325,8 +330,8 @@ def _eq_user_constraints(b: _Build) -> None:
     ):
         if not _has_rows(over):
             continue
-        if pt_cns:
-            over = over.filter(~pl.col("cn").cast(pl.Utf8).is_in(pt_cns))
+        if own_rows:
+            over = over.filter(~pl.col("cn").cast(pl.Utf8).is_in(own_rows))
             if over.height == 0:
                 continue
         is_op = pl.col("cn").cast(pl.Utf8).is_in(sorted(op_cns))
@@ -377,6 +382,11 @@ def _eq_user_constraints(b: _Build) -> None:
     if pt_cns:
         _eq_user_constraints_period_total(b, pt_cns, invest_terms + capacity_terms, online_by_class, const_terms,
                                           rhs_constant)
+    if wt_cns:
+        from flextool.engine.model import _window_rows
+
+        _window_rows.add_window_total(b, wt_cns, flow_terms + online_terms, invest_terms + capacity_terms,
+                                      const_terms)
 
 
 def _user_constraint_built_terms(b: _Build, axis: str, unitsize: Param, pre: "Param | None", cap: "Param | None",

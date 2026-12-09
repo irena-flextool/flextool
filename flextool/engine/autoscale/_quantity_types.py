@@ -148,6 +148,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('debug', 'model'): QuantityType.DIMENSIONLESS,
     # Instruction set for performing model debugging and testing — a string toggle, no physical unit.
     ('constraint_period_method', 'constraint'): QuantityType.DIMENSIONLESS,
+    # [hours] The window of a window_total user constraint.
+    ('constraint_window', 'constraint'): QuantityType.DURATION,
     # Whether a user constraint has a row per time step or one annualised total per period — an enum string.
     ('constant', 'constraint'): QuantityType.DIMENSIONLESS,
     # Compliance fees of a user constraint: a price per unit of the constraint's own (user-chosen) unit, so no
@@ -403,6 +405,11 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('max_flow_for_unconstrained_variables', 'model'): QuantityType.POWER,
     # [MW] Upper bound assigned to LP variables that have no other cap (invest_no_limit / invest_retire_no_limit capacity; flows through edges who...
     ('max_instant_flow', 'flowGroup'): QuantityType.POWER,
+    # [MW] Average net flow into the group over each window of flow_window hours, at most / at least.
+    ('max_window_flow', 'flowGroup'): QuantityType.POWER,
+    ('min_window_flow', 'flowGroup'): QuantityType.POWER,
+    # [hours] The window length of max_window_flow / min_window_flow.
+    ('flow_window', 'flowGroup'): QuantityType.DURATION,
     # [MW] Maximum instantenous flow for the aggregated flow of all group members. Constant or period.
     ('max_share', 'reserve__upDown__connection__node'): QuantityType.FRACTION,
     # [factor] Largest share of the connection's built capacity that can be held as this reserve at this node. Constant.

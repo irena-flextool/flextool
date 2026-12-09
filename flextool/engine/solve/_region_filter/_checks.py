@@ -368,11 +368,12 @@ def _validate_co2_on_severed_arcs(data: FlexData, severed: pl.DataFrame | None, 
             "and credit then cancel), or solve the model without Benders decomposition.")
 
 
-#: The flowGroup flow limits (``_cumulative_invest``: maxCumulative_flow_*, maxInstant_flow, ...): Params ``(g, ...)``.
+#: The flowGroup flow limits (``_cumulative_invest``: maxCumulative_flow_*, maxInstant_flow, ...; ``_window_rows``:
+#: maxWindow_flow, ...): Params ``(g, ...)``.
 _FLOW_LIMIT_PARAM_FIELDS: tuple[str, ...] = (
     "p_group_max_cumulative_flow", "p_group_min_cumulative_flow",
     "pd_max_cumulative_flow", "pd_min_cumulative_flow",
-    "pdt_max_instant_flow", "pdt_min_instant_flow",
+    "pdt_max_instant_flow", "pdt_min_instant_flow", "pdt_max_window_flow", "pdt_min_window_flow",
 )
 
 

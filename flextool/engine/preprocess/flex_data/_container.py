@@ -662,6 +662,18 @@ class FlexData:
     # The state (MWh) at the start of each window that an earlier solve began and this solve continues:
     # (kind, entity, period, start, value), kind node / group (handoff/window_start_state, model/_storage_windows.py).
     window_start_state: pl.DataFrame | None = None
+    # The window limits (params/_window_limits.py, model/_window_rows.py): flow_window [h] of each flow group (g, d)
+    # and its max/min_window_flow [MW] (g, [d], [t], the authored dims; no row where no limit); the constraints with
+    # constraint_period_method window_total (cn,), their constraint_window [h] (cn, d) and constant (cn, [d], [t]).
+    pg_flow_window: Param | None = None
+    pdt_max_window_flow: Param | None = None
+    pdt_min_window_flow: Param | None = None
+    constraint_window_total: pl.DataFrame | None = None
+    pc_constraint_window: Param | None = None
+    pdt_constraint_window_constant: Param | None = None
+    # The realised part of each window an earlier solve began and this solve continues: (kind, entity, period, start,
+    # value, hours, limit), kind max_window_flow / min_window_flow / window_total (handoff/window_realized).
+    window_realized: pl.DataFrame | None = None
     # ─── Storage end-state binding (use_reference_value) ─────────────────
     # mod:2802-2822 — pins v_state at the last timestep of period_last to
     # ``reference_value × existing capacity / unitsize`` for nodes with

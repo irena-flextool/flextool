@@ -538,6 +538,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # resolve them silently.
     "maxInstant_flow_coarse": CstrFamily(QuantityType.POWER),
     "minInstant_flow_coarse": CstrFamily(QuantityType.POWER),
+    # model/_window_rows.py add_window_flow ({max,min}Window_flow): the net flow over a window, MWh.
+    "maxWindow_flow": CstrFamily(QuantityType.ENERGY),
+    "minWindow_flow": CstrFamily(QuantityType.ENERGY),
 
     # ── User-defined constraints: composite LHS, RHS in caller's
     # coordinates.  Layer 2 skips per-row scaling.
@@ -553,6 +556,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "process_constraint_equal_period_total": CstrFamily(None),
     "process_constraint_less_than_period_total": CstrFamily(None),
     "process_constraint_greater_than_period_total": CstrFamily(None),
+    # constraint_period_method window_total: one row per window (model/_window_rows.py add_window_total).
+    "process_constraint_equal_window_total": CstrFamily(None),
+    "process_constraint_less_than_window_total": CstrFamily(None),
+    "process_constraint_greater_than_window_total": CstrFamily(None),
     # The row rule on coarse steps — _coarse_flows.add_row_rule_cstr (f"{name}_coarse").
     "process_constraint_equal_coarse": CstrFamily(None),
     "process_constraint_less_than_coarse": CstrFamily(None),

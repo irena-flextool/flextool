@@ -1458,4 +1458,34 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "midnight for a daily window), or give the solves the same `storage_balance_window`."
         ),
     ),
+    WarningSpec(
+        code="W-0663",
+        message="window of {what} continued without its realised part in '{solve}'",
+        title="Window limit starts at the solve's first step",
+        topic=_SOLVES,
+        body=(
+            "These flow groups (`max_window_flow` / `min_window_flow`) or user constraints "
+            "(`constraint_period_method` *window_total*) have a window that an earlier solve began, but no earlier "
+            "solve at this nesting level or below handed over what it realised of that window (for example the first "
+            "solve of a nested level, or a solve that continues a solve with another window length). The window is "
+            "limited from this solve's first step instead: the part of the window before the solve is not counted.\n\n"
+            "**How to fix:** let the solves of a chain or a nested level start at window boundaries (for example at "
+            "midnight for a daily window), or give the solves the same window length."
+        ),
+    ),
+    WarningSpec(
+        code="W-0664",
+        message="window of {what} realised in part without its end in '{solve}'",
+        title="Window limit: a solve realises part of a window it does not see to the end",
+        topic=_SOLVES,
+        body=(
+            "This solve realises time steps of a window of these flow groups or user constraints, but the window ends "
+            "after the solve's last time step, so the solve has no row for it: the realised part is limited only by "
+            "the solve that ends the window, which counts it (and can be infeasible when this part already breaks "
+            "the limit).\n\n"
+            "**How to fix:** let a rolling solve's `rolling_solve_horizon` reach the end of every window that a roll "
+            "realises (a horizon of at least `rolling_solve_jump` plus the window length does), and let the solves "
+            "of a chain end at window boundaries."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

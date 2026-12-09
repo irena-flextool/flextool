@@ -7,15 +7,16 @@ A user constraint is a linear row that you write yourself. It ties flows, storag
 - `constraint`: a user-defined linear constraint between flow, state, units-online and capacity variables on storages, units and connections. The left-hand side is assembled by tagging the relevant entities with the matching coefficient parameter (`constraint_flow_coeff` on `unit__inputNode` / `unit__outputNode` / `connection__node`, `constraint_state_coeff`, `constraint_charge_coeff` and `constraint_discharge_coeff` on `storage`, the flow-capacity coefficients of a built-in storage (`constraint_flow_capacity_coeff`, `constraint_charge_…`, `constraint_discharge_…` in service, invested and retired) on `storage`, `constraint_online_coeff` on `unit` / `connection`, `constraint_invested_capacity_coeff` / `constraint_in_construction_capacity_coeff` / `constraint_cumulative_pre_built_capacity_coeff` / `constraint_capacity_coeff` / `constraint_retired_capacity_coeff` on `storage` / `unit` / `connection`); the constraint entity itself carries:
 
     - `sense` - The sense of the constraint: `greater_than`, `less_than`, or `equal`.
-    - `constant` - Right-hand side of the user constraint (default 0). A period map gives each period its own value; it must cover every period of the solve (a missing period is an error). Constant or period. For a *less_than* constraint `inf`, for a *greater_than* constraint `-inf`, means no constraint in that period (a constant: in no period); its rows are left out. An infinite constant of an *equal* constraint, or the opposite infinity, is an error. FlexTool warns about a finite *less_than* / *greater_than* constant of 1e15 or more: a number that large makes the solve numerically unstable.
-    - `constraint_period_method` - `per_timestep` (default) or `period_total`: whether the constraint holds in each time step or once for the total of each period (see [Rows per period or per time step](#rows-per-period-or-per-time-step)).
+    - `constant` - Right-hand side of the user constraint (default 0). A period map gives each period its own value; it must cover every period of the solve (a missing period is an error). Constant or period; with `constraint_period_method` *window_total* also time or period + time (the value at each window's first step; a time series on another constraint is an error). For a *less_than* constraint `inf`, for a *greater_than* constraint `-inf`, means no constraint in that period (a constant: in no period); its rows are left out. An infinite constant of an *equal* constraint, or the opposite infinity, is an error. FlexTool warns about a finite *less_than* / *greater_than* constant of 1e15 or more: a number that large makes the solve numerically unstable.
+    - `constraint_period_method` - `per_timestep` (default), `period_total` or `window_total`: whether the constraint holds in each time step, once for the total of each period, or once for the total of each window of `constraint_window` hours (see [Rows per period or per time step](#rows-per-period-or-per-time-step) and [Window total](#window-total)).
+    - `constraint_window` - [hours] The window length of a *window_total* constraint. Constant or period.
     - `fee_above`, `fee_below` - Compliance fees [CUR per unit of the constraint]: the price of the left-hand side going above, or staying below, the `constant`. Without a fee the constraint is hard, as before (see [Compliance fees](#compliance-fees)).
 
   Capacity terms, all in MW (MWh for storages) and multiplied by the coefficient: *invested* (`constraint_invested_capacity_coeff`) is the capacity that comes online in the period, *in construction* (`constraint_in_construction_capacity_coeff`) the capacity decided but not yet operating, *retired* (`constraint_retired_capacity_coeff`) what is retired in it, *pre-built* (`constraint_cumulative_pre_built_capacity_coeff`) the capacity in service at the start of the period and *capacity* (`constraint_capacity_coeff`) the capacity in service in the period — the same capacity that limits the flows. Capacity = pre-built + invested − retired holds with or without a construction lead time; capacity in construction is not in *capacity*.
 
   *Online* (`constraint_online_coeff`) is the number of units online in each time step (of `virtual_unitsize`; without it, the largest `existing` capacity, else 1000 MW).
 
-  A constraint with only capacity terms is written once per period, otherwise once per time step (rows `process_constraint_{equal,less_than,greater_than}_period` with dimensions (constraint, period) in the `output_horizon` raw dump, instead of (constraint, period, time)). With `constraint_period_method` *period_total*, the constraint is written once per period over the period's total (rows `process_constraint_{equal,less_than,greater_than}_period_total`, dimensions (constraint, period)). For plain sums of capacity with a period trajectory, the group parameters (`invest_max_period`, `retire_max_period`, `cumulative_max_capacity` and their minimum counterparts) are simpler: user constraints are for weighted, cross-class and ratio forms.
+  A constraint with only capacity terms is written once per period, otherwise once per time step (rows `process_constraint_{equal,less_than,greater_than}_period` with dimensions (constraint, period) in the `output_horizon` raw dump, instead of (constraint, period, time)). With `constraint_period_method` *period_total*, the constraint is written once per period over the period's total (rows `process_constraint_{equal,less_than,greater_than}_period_total`, dimensions (constraint, period)), and with *window_total* once per window (rows `process_constraint_{equal,less_than,greater_than}_window_total` at the window's last time step). For plain sums of capacity with a period trajectory, the group parameters (`invest_max_period`, `retire_max_period`, `cumulative_max_capacity` and their minimum counterparts) are simpler: user constraints are for weighted, cross-class and ratio forms.
 
 ## The coefficient parameters
 
@@ -97,6 +98,51 @@ A fee is a cost the modelled actor would pay. It is not a slack penalty (`penalt
 **Stochastic solves.** Each forecast branch period has its own row: every forecast meets the limit on its own, without a probability weight.
 
 **Dual.** The dual of a *period_total* row (in the `output_horizon` raw dump) is in objective units per unit of the `constant` per year.
+
+## Window total
+
+**One row per window.** With `constraint_period_method` *window_total* and `constraint_window` W [hours], the
+constraint is written once per window of W hours, over the window's total: a process "at most 16 full-load hours a
+day", a daily or weekly energy budget. The windows are placed as the storage balance windows (see
+[Storages, "Windows"](storages.md#windows)): every W hours from the timeline's first step, or from midnight
+(a multiple of 24 h) / Monday 00:00 (a multiple of 168 h) on a timeline of date-time steps; a gap in the timeline ends
+a window; in a stochastic solve each forecast has its own windows along its path, without a probability weight.
+
+**Units.** Each time step's terms are multiplied by its duration and summed over the window, in plain hours: no
+timestep weight and no annualisation (a window is real consecutive time, also inside a representative period).
+Flows count in MWh, units online in unit-hours. Every capacity term, with its existing capacity, is multiplied by the
+window's hours, so a coefficient keeps its per-step meaning. The `constant` is per window, in those units, not per
+year. It may be a time series: the value at a window's first step applies to the whole window (`inf` for a
+*less_than*, `-inf` for a *greater_than* constraint: no row for that window).
+
+**Not allowed.** A `constraint_state_coeff` (a state summed over steps is not an energy) and `fee_above` /
+`fee_below` stop the run with an error naming the constraint; so do `constraint_window` without *window_total* and
+*window_total* without `constraint_window`.
+
+**Rolling solves and chains of solves.** A window is written in the solve whose horizon reaches its end; a roll or a
+solve of a chain that starts inside a window counts what the earlier ones realised of it: the flow and online terms,
+and the realised hours for the capacity terms. A `rolling_solve_horizon` shorter than the window is an error. A solve
+that realises time steps of a window it does not see to the end has no row for it (warning W-0664), and a solve that
+starts inside a window without such a carry writes the window from its own first step (W-0663); see
+[Flow groups](flow_groups.md#window-flow-limits) for how to avoid both.
+
+## Example: at most 16 full-load hours a day
+
+**Goal.** Unit *cheap* (10 MW) runs at most 16 full-load hours in each day.
+
+**Data.**
+
+- `constraint` *daily_hours*: `sense` *less_than*, `constraint_period_method` *window_total*, `constraint_window` 24,
+  `constant` 0
+- `unit__outputNode` (*cheap* | *elec*): `constraint_flow_coeff` Map (*daily_hours* | 1.5)
+- `unit` *cheap*: `constraint_capacity_coeff` Map (*daily_hours* | -1)
+
+**The row.** Once per day: 1.5 × Σ_t flow × 1 h − 10 MW × 24 h ≤ 0, i.e. at most 240 / 1.5 = 160 MWh a day, 16 hours
+at full load (the coefficients 1.5 and −1 keep the ratio 24 / 16 exact). Facing 24 cheap
+hours and a dear peak unit, *cheap* runs 160 MWh a day and the peak unit the rest. The same row with
+`constraint_capacity_coeff` left out and `constant` 160 (MWh per window) holds only while the capacity stays 10 MW;
+the capacity term also follows an investment. A time series in `constant`, with `inf` at the first hour of the
+weekend days, limits the weekdays only.
 
 ## Example: storage size tied to turbine capacity
 

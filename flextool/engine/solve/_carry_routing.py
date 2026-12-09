@@ -120,7 +120,9 @@ class CarryRouter:
             state = None
         end_step = _end_step(handoff)
         windows = getattr(handoff, "window_start_state", None)
-        if state is None and end_step is None and (windows is None or windows.height == 0):
+        realized = getattr(handoff, "window_realized", None)
+        if (state is None and end_step is None and (windows is None or windows.height == 0)
+                and (realized is None or realized.height == 0)):
             return
         end = self._position(*end_step) if end_step is not None else None
         self._entries.append(RealisedEntry(len(self._entries), solve, self.nesting_level(solve), end_step, end,
@@ -192,6 +194,24 @@ class CarryRouter:
         rows = [latest[k] for k in sorted(latest)]
         return pl.DataFrame(rows, schema={"kind": pl.Utf8, "entity": pl.Utf8, "period": pl.Utf8,
                                           "start": pl.Float64, "value": pl.Float64}, orient="row")
+
+    def window_realized(self, solve: str, first_step: "tuple[str, str] | None",
+                        quiet: "set | frozenset" = frozenset()) -> "pl.DataFrame | None":
+        """``SolveHandoff.window_realized`` rows, per (kind, entity) the row of the latest entry holding one (the rule
+        of :meth:`window_start_state`); None when no entry holds one."""
+        cols = ("kind", "entity", "period", "start", "value", "hours", "limit")
+        latest: dict[tuple[str, str], tuple] = {}
+        for entry in self.sources(solve, first_step, quiet):
+            frame = getattr(entry.handoff, "window_realized", None)
+            if frame is None or frame.height == 0:
+                continue
+            for row in frame.select(cols).iter_rows():
+                latest[(str(row[0]), str(row[1]))] = row
+        if not latest:
+            return None
+        return pl.DataFrame([latest[k] for k in sorted(latest)],
+                            schema={**{c: pl.Utf8 for c in cols[:3]}, **{c: pl.Float64 for c in cols[3:]}},
+                            orient="row")
 
     def step_carriers(self, solve: str, first_step: "tuple[str, str] | None") -> dict:
         """``{field: frame | None}`` of :data:`STEP_FIELDS` from the latest entry with a realised end step (all None

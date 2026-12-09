@@ -1,6 +1,6 @@
-## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price, storage balance windows (data version 87)
+## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price, storage balance windows, window limits (data version 87)
 
-Data version 87 adds parameters and widens the allowed value types of `commodity.price`: a migrated database
+Data version 87 adds parameters and the `constraint_period_method` value *window_total*, and widens the allowed value types of `commodity.price` and `constraint.constant`: a migrated database
 solves the same model, and a model without the new values solves the same LP as in 4.8.0.
 
 ### Behaviour changes — read before upgrading
@@ -88,6 +88,18 @@ solves the same model, and a model without the new values solves the same LP as 
   that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
   step, a `rolling_solve_horizon` shorter than the window and *bind_intraperiod_blocks* are errors. Reference:
   Storages, "Windows".
+- **Window flow limits.** `max_window_flow` / `min_window_flow` [MW] with `flow_window` [hours] on a `flowGroup`
+  limit the average net flow into the group over each window (a weekly minimum release under an annual budget, a
+  daily nomination under a yearly contract), on top of the cumulative and instant limits. The value at a window's
+  first time step applies to the whole window, so a time series gives each window its own value (`inf` at the first
+  hour of the weekend days: a weekday-only limit). The windows are placed as the storage balance windows; a rolling
+  solve or a chain of solves counts what earlier solves realised of a window. A limit without its window length, or
+  the other way round, is an error naming the group. Reference: Flow groups, "Window flow limits".
+- **User constraints per window.** `constraint_period_method` *window_total* with `constraint_window` [hours] writes a
+  user constraint once per window over the window's total: flows in MWh, units online in unit-hours, capacity terms
+  times the window's hours (so "at most 16 full-load hours a day" is one constraint), in plain hours without
+  annualisation. Its `constant` is per window and may be a time series (the value at each window's first step). A
+  state coefficient or a compliance fee on such a constraint is an error. Reference: User constraints, "Window total".
 
 ### Improvements
 

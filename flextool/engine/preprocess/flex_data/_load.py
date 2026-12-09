@@ -80,6 +80,7 @@ from flextool.engine.preprocess.flex_data._load_storage import _load_storage
 from flextool.engine.preprocess.flex_data._load_windows import (
     _load_rolling_horizon,
     _load_step_clock,
+    _load_window_realized,
     _load_window_start_state,
 )
 from flextool.engine.preprocess.flex_data._db_overrides import _apply_db_overrides
@@ -666,6 +667,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             step_clock=_load_step_clock(sd, provider=provider),
             rolling_horizon_hours=_load_rolling_horizon(sd, provider=provider),
             window_start_state=_load_window_start_state(provider),
+            window_realized=_load_window_realized(provider),
             # The per-solve BlockLayout loaded above (node -> group, group steps); the coarse-step frames are
             # derived from it at the end of the load (``_apply_coarse_frames``).
             block_layout = block_layout,

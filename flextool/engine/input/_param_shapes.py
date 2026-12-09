@@ -327,13 +327,17 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("group", "cumulative_max_capacity"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "cumulative_min_capacity"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("flowGroup", "max_cumulative_flow"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # Window limits (params/_window_limits.py): window lengths constant or period; limits any of the four shapes.
+    **{key: {Shape.SCALAR, Shape.MAP_PERIOD} for key in (("flowGroup", "flow_window"), ("constraint", "constraint_window"))},
+    **{("flowGroup", f"{side}_window_flow"): {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME}
+       for side in ("max", "min")},
     ("flowGroup", "min_cumulative_flow"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # ─── unit: period-only Params (no time variant) ──────────────────────
     # UC startup cost — Spine schema declares ``unit.startup_cost`` as
     # scalar OR 1d_map(period).  Cascade: pd → p (write_pUnit / startup
     # cost wiring in ``_load_online``).
-    # User-constraint right-hand side: constant, or a period map that covers every period of the solve.
-    ("constraint", "constant"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # User-constraint right-hand side: constant or a period map covering the solve; time shapes only on window_total.
+    ("constraint", "constant"): {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME},
     # Compliance fees of a user constraint (priced limits): constant, period, time, period + time, or a fee ladder
     # (tier -> {price, quantity}, optionally under a period).  Both numeric and ladder shapes: a value is a ladder when
     # its tier level is named ``tier`` (:func:`ladder_entities`); read by ``params/_fees.fee_from_source``.

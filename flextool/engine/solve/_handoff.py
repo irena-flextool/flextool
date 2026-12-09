@@ -41,6 +41,7 @@ carriers, named metric columns for multi-value):
     cum_sim_hours          [period, p_ladder_cum_sim_hours]
     cumulative_flowgroup   [group, period, flow, hours, weight]
     window_start_state     [kind, entity, period, start, value]
+    window_realized        [kind, entity, period, start, value, hours, limit]
 
 Phase 4.1a moved ``cumulative_commodity`` and ``cum_sim_hours`` to their
 canonical column names (matching the ``solve_data/`` Provider key
@@ -238,6 +239,15 @@ class SolveHandoff:
     # ``model/core/_storage_windows.window_start_handoff``.
     window_start_state: pl.DataFrame | None = None
 
+    # The realised part of the window that holds the last realized step, for every flow group with a window flow
+    # limit (kind ``max_window_flow`` / ``min_window_flow``) and user constraint with constraint_period_method
+    # window_total (kind ``window_total``), when the window does not end there: ``period`` / ``start`` as
+    # window_start_state, ``value`` the realised net flow (MWh) or the realised flow and online terms of the
+    # constraint (its unit times hours), ``hours`` the realised hours of the window and ``limit`` the value at the
+    # window's first step (MW, the constraint's constant; inf / -inf: no limit).  Routed per entity like
+    # window_start_state (``CarryRouter.window_realized``).  Producer: ``model/_window_rows_handoff``.
+    window_realized: pl.DataFrame | None = None
+
     # The producing solve's ``reduce_unit_detail_method`` (``"none"`` when not reduced) and the processes it left
     # without online variables (every online process under ``online*``, those without a use under ``integers*``;
     # ``preprocess._reduce_detail.online_gone``).  Routed with the roll-forward carriers
@@ -316,6 +326,7 @@ class SolveHandoff:
         "roll_end_step", "online_history", "fix_online",
         "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
         "cumulative_co2", "cumulative_commodity", "cum_sim_hours", "cumulative_flowgroup", "window_start_state",
+        "window_realized",
     )
 
     def is_empty(self) -> bool:
