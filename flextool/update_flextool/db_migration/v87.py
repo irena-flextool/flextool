@@ -3,11 +3,13 @@ parts so far: the compliance fees of the priced limits on user constraints (``co
 ``fee_below``), on profiles (``unit__node__profile``, ``connection__profile``, ``storage__profile``) and on
 flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …) and on the CO2 caps
 (``group.fee_above_co2_max_period`` / ``fee_above_co2_max_total``), the stochastic commodity price
-(``commodity.price`` takes a stochastic-time map) and the storage balance windows (``storage.storage_balance_window``,
-``group.storage_balance_window``).  The step is run by ``db_migration``."""
+(``commodity.price`` takes a stochastic-time map), the storage balance windows (``storage.storage_balance_window``,
+``group.storage_balance_window``) and the window limits (``flowGroup.flow_window`` / ``max_window_flow`` /
+``min_window_flow``, ``constraint_period_method`` window_total with ``constraint.constraint_window``).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
+    _append_list_members,
     _apply_text_edits,
     _commit_step,
     _ensure_parameter_group,
@@ -251,14 +253,93 @@ def _v87_twa_window_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+# --- time windows: window flow limits and window_total user constraints ------------------------------------------
+
+_WINDOW_VALUE_RULE = (
+    " The value at a window's first time step applies to the whole window (a time series gives each window its own "
+    "value, e.g. weekdays only)")
+_FLOW_WINDOW_TEXT = (
+    "[hours] Window length of the group's max_window_flow and min_window_flow: the average net flow into the group "
+    "over each window of this many hours is limited." + _WINDOW_RULES + " Needs max_window_flow or min_window_flow.")
+_WINDOW_FLOW_TEXT = (
+    "[MW] {Largest} allowed average net flow into the group over each window of flow_window hours (the energy limit is "
+    "this times the window's hours, plain hours without time-step weights). Works together with "
+    "{limit}_cumulative_flow and {limit}_instant_flow." + _WINDOW_VALUE_RULE + ". Constant, period, time or "
+    "period+time. {inf} means no limit for that window. Needs flow_window.")
+_CONSTRAINT_WINDOW_TEXT = (
+    "[hours] Window length of a user constraint with constraint_period_method window_total: one row per window over "
+    "the window's total." + _WINDOW_RULES)
+
+#: ``(class, name, description, type list)`` of the window-limit definitions (parameter groups: flow_limit and
+#: constraint, which the schema has).
+V87_WINDOW_LIMIT_DEFINITIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("flowGroup", "flow_window", _FLOW_WINDOW_TEXT, ("float", "1d_map")),
+    ("flowGroup", "max_window_flow", _WINDOW_FLOW_TEXT.format(Largest="Largest", limit="max", inf="inf"),
+     ("float", "1d_map", "2d_map")),
+    ("flowGroup", "min_window_flow", _WINDOW_FLOW_TEXT.format(Largest="Smallest", limit="min", inf="-inf"),
+     ("float", "1d_map", "2d_map")),
+    ("constraint", "constraint_window", _CONSTRAINT_WINDOW_TEXT, ("float", "1d_map")),
+)
+_WINDOW_LIMIT_GROUPS = {"flowGroup": ("flow_limit", "d9bf96", 55), "constraint": ("constraint", "a36784", 70)}
+#: The value list members the window_total part adds.
+V87_WINDOW_LIST_MEMBERS: dict[str, tuple[str, ...]] = {"constraint_period_methods": ("window_total",)}
+#: ``constraint.constant`` takes a period + time map (a window_total constraint's constant per window).
+V87_CONSTANT_TYPES: tuple[str, ...] = ("float", "1d_map", "2d_map")
+_V87_WINDOW_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    ("constraint", "constraint_period_method"): (
+        ("A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the "
+         "whole period; otherwise the solve leaves it out with a warning.",
+         "A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the "
+         "whole period; otherwise the solve leaves it out with a warning. window_total: one row per window of "
+         "constraint_window hours over the window's total, each step's terms times its duration (plain hours, not "
+         "annualised): flows in MWh and units online in unit-hours; capacity terms and their existing capacity are "
+         "multiplied by the window's hours, and constant is per window (a time series gives each window the value "
+         "at its first step). A state coefficient is not allowed."),),
+    ("constraint", "constant"): (
+        ("Constant or period. inf (sense less_than) or -inf (greater_than) means no constraint in that period.",
+         "Constant or period; with constraint_period_method window_total also time or period+time (the value at "
+         "each window's first step). inf (sense less_than) or -inf (greater_than) means no constraint in that period "
+         "(window)."),),
+}
+
+
+def _v87_twc_window_limits(db) -> None:
+    """The window flow limits (``flowGroup.flow_window``, ``max_window_flow``, ``min_window_flow``) and the window
+    user constraints (``constraint_period_methods`` member ``window_total``, ``constraint.constraint_window``,
+    ``constraint.constant`` taking a period + time map); no default, no value written: results unchanged without a
+    window.  An existing definition keeps its fields.  Idempotent; no commit."""
+    _v87_window_limit_definitions(db)
+    pdef = _pdef_or_none(db, "constraint", "constant")
+    if pdef is not None:
+        union = _v77_union_types(pdef["parameter_type_list"], V87_CONSTANT_TYPES)
+        if tuple(pdef["parameter_type_list"] or ()) != union:
+            db.update_parameter_definition(id=pdef["id"], parameter_type_list=union)
+    _apply_text_edits(db, _V87_WINDOW_TEXT_EDITS)
+
+
+def _v87_window_limit_definitions(db) -> None:
+    """The window-limit definitions and the ``window_total`` list member a database lacks (an existing definition
+    keeps its fields).  Idempotent; no commit."""
+    for cls, name, text, types in V87_WINDOW_LIMIT_DEFINITIONS:
+        if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
+            continue
+        _ensure_parameter_group(db, *_WINDOW_LIMIT_GROUPS[cls])
+        db.add_parameter_definition(entity_class_name=cls, name=name, parameter_type_list=types,
+                                    parameter_group_name=_WINDOW_LIMIT_GROUPS[cls][0], description=text)
+    for name, members in V87_WINDOW_LIST_MEMBERS.items():
+        if db.get_item("parameter_value_list", name=name):
+            _append_list_members(db, name, members)
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
-    The commodity price part adds none (it widens a type list)."""
+    The commodity price part adds none (it widens a type list); the window_total part adds a list member."""
     return ({(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_PROFILE_FEE_DEFINITIONS,
                                                    *V87_FLOWGROUP_FEE_DEFINITIONS, *V87_CO2_FEE_DEFINITIONS,
-                                                   *V87_WINDOW_DEFINITIONS)}, {})
+                                                   *V87_WINDOW_DEFINITIONS, *V87_WINDOW_LIMIT_DEFINITIONS)},
+            dict(V87_WINDOW_LIST_MEMBERS))
 
 
 def _v87_definitions(db) -> None:
@@ -269,17 +350,21 @@ def _v87_definitions(db) -> None:
     _v87_flowgroup_fee_definitions(db)
     _v87_pld_co2_fee_definitions(db)
     _v87_twa_window_definitions(db)
+    _v87_window_limit_definitions(db)
 
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
     idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
-    ``commodity.price`` taking a stochastic-time map and the storage balance windows."""
+    ``commodity.price`` taking a stochastic-time map, the storage balance windows, the window flow limits and the
+    window_total user constraints."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
     _v87_pld_co2_fee_definitions(db)
     _v87_scp_commodity_price(db)
     _v87_twa_window_definitions(db)
+    _v87_twc_window_limits(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
-                     "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window")
+                     "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; window flow "
+                     "limits and window_total user constraints")

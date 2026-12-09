@@ -264,6 +264,16 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "pg_storage_balance_window": ("solve_data", "group_storage_balance_window.csv",
                                   {"g": "group", "d": "period", "value": "value"}),
     "group_storage_member": ("solve_data", "group_storage_member.csv", {"g": "group", "n": "node"}),
+    # The window limits (params/_window_limits.py): flow_window [h], max/min_window_flow [MW] in their authored dims,
+    # the window_total constraints, their constraint_window [h] and constant.
+    "pg_flow_window": ("solve_data", "flow_window.csv", {"g": "group", "d": "period", "value": "value"}),
+    **{f"pdt_{name}": ("solve_data", f"{name}.csv", {"g": "group", "d": "period", "t": "time", "value": "value"})
+       for name in ("max_window_flow", "min_window_flow")},
+    "constraint_window_total": ("solve_data", "constraint_window_total.csv", {"cn": "constraint"}),
+    "pc_constraint_window": ("solve_data", "constraint_window.csv",
+                             {"cn": "constraint", "d": "period", "value": "value"}),
+    "pdt_constraint_window_constant": ("solve_data", "constraint_window_constant.csv",
+                                       {"cn": "constraint", "d": "period", "t": "time", "value": "value"}),
     # Written even when empty (header only): empty = the solve has no investment periods, absent = not loaded.
     "period_invest": ("solve_data", "invest_periods_of_current_solve.csv",
                       {"d": "period"}),

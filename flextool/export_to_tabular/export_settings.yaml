@@ -480,10 +480,11 @@ period_only_params:
     - retire_min_period
     - storage_balance_window
   flowGroup:
+    - flow_window
     - max_cumulative_flow
     - min_cumulative_flow
   constraint:
-    - constant
+    - constraint_window
   solve:
     - years_represented
   unit__inputNode:

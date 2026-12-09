@@ -152,8 +152,21 @@ def p_constraint_constant_from_source(source: "InputSource",
     The constraint axis uses the column name ``cn`` (not ``c``) to avoid
     collision with the commodity axis — see
     ``schemas/flextool_axis_contract.json`` review note ``c_collision``.
+
+    The constraints with ``constraint_period_method`` window_total are read on their own (their constant may be a
+    time series: ``params/_window_limits``); here their values are left out, and a time series on another
+    constraint is an error naming it.
     """
-    resolved = resolve_param_shape(source, "constraint", "constant", period_filter=period_filter)
+    from flextool.engine.input._param_shapes import _view_without
+    from flextool.engine.preprocess.params._window_limits import window_total_constraints
+
+    window_cns = window_total_constraints(source)
+    _check_constant_time_series(source, window_cns)
+    if window_cns:
+        source = _view_without(source, "constraint", "constant", frozenset((cn,) for cn in window_cns),
+                               "window_total_others")
+    resolved = resolve_param_shape(source, "constraint", "constant", period_filter=period_filter,
+                                   shapes=frozenset({Shape.SCALAR, Shape.MAP_PERIOD}))
     if resolved is None or resolved.frame is None or resolved.frame.height == 0:
         return None
     if resolved.shape == Shape.SCALAR:
@@ -168,6 +181,25 @@ def p_constraint_constant_from_source(source: "InputSource",
         return out
     frame = out.frame.collect() if isinstance(out.frame, pl.LazyFrame) else out.frame
     return Param(("cn", "d"), frame.lazy())
+
+
+def _check_constant_time_series(source: "InputSource", window_cns: list[str]) -> None:
+    """A ``constraint.constant`` with a ``time`` level on a constraint whose constraint_period_method is not
+    window_total: error naming the constraints (their rows have no window whose first step picks the value)."""
+    paths = getattr(source, "parameter_entity_label_paths", None)
+    if paths is None:
+        return
+    try:
+        labelled = paths("constraint", "constant")
+    except KeyError:
+        return
+    bad = sorted(ent[0] for ent, path in labelled.items()
+                 if ent[0] not in window_cns and any(str(lbl).strip().lower() == "time" for lbl in path))
+    if bad:
+        raise FlexToolConfigError(
+            f"constraint {', '.join(repr(cn) for cn in bad)}: the constant is a time series, which only a constraint "
+            "with constraint_period_method window_total takes (the value at each window's first step). Give a "
+            "constant or a period map.")
 
 
 def apply_constraint_no_limit(source: "InputSource", flex_data: object) -> None:
@@ -3126,6 +3158,9 @@ def apply_direct_params_b(source: "InputSource",
     apply_constraint_no_limit(source, flex_data)
     apply_constraint_fees(source, flex_data, dt)
     apply_flowgroup_fees(source, flex_data, dt)
+    # The window flow limits and the window_total user constraints (lengths, limits, the per-window constant).
+    from flextool.engine.preprocess.params._window_limits import apply_window_limits
+    apply_window_limits(source, flex_data, dt, need_dispatch)
     from flextool.engine.preprocess.params._profile_fees import apply_profile_fees
     apply_profile_fees(source, flex_data, dt)
     from flextool.engine.preprocess.params._co2_fees import apply_co2_fees

@@ -1136,6 +1136,7 @@ columns are those of the module docstring:
 | `cum_sim_hours` | `[period, p_ladder_cum_sim_hours]` | Running simulated-hour total per period (ladder and CO2 cap). |
 | `cumulative_flowgroup` | `[group, period, flow, hours, weight]` | Running realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit (`_flowgroup_accumulators`); `weight` the years represented / period share of the latest solve that realized steps of the period (one weight per period, for the solve row).  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` hours from the first step of the base timeline (`model/_windows.py`).  Routed per (kind, entity) with the storage state (`CarryRouter.window_start_state`); a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
+| `window_realized` | `[kind, entity, period, start, value, hours, limit]` | The realised part of the window that holds the last realized step, per flow group with a window flow limit (`kind` max_window_flow / min_window_flow: the net flow, MWh) and per window_total user constraint (`kind` window_total: its flow and online terms), when the window does not end there: the realised hours and the limit at the window's first step (`model/_window_rows_handoff.py`).  Routed per (kind, entity) like `window_start_state`; the solve that ends the window counts it (`model/_window_rows.py`). |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
@@ -1367,7 +1368,8 @@ calendar origin of a date-time timeline, and the gap-free piece of the complete 
 API places windows of W hours on it (`step_windows`), walks back along each step's path in time (`time_path`: the
 `dtttdt` predecessor where it is adjacent in time, so a window follows a forecast across a realization roll's seam
 and never wraps) and returns the members of each window that closes in the solve (`fixed_windows`) or holds a given
-step (`window_through`).
+step (`window_through`).  `model/_window_rows.py` maps a term of each step onto its window's last step
+(`on_window_rows`: weights = step durations) for the window flow limits and the window_total user constraints.
 
 The carriers tied to the realised end step (`STEP_FIELDS`:
 `roll_end_online`, `roll_end_flow`, `roll_end_step`, `online_history`)

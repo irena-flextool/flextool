@@ -200,6 +200,8 @@ HANDOFF_CUM_SIM_HOURS = "handoff/cum_sim_hours"
 HANDOFF_CUMULATIVE_FLOWGROUP = "handoff/cumulative_flowgroup"
 # The state (MWh) at the start of each window that an earlier solve began (storage_balance_window carry).
 HANDOFF_WINDOW_START_STATE = "handoff/window_start_state"
+# The realised flow / terms and hours of each window an earlier solve began (window flow limits, window_total).
+HANDOFF_WINDOW_REALIZED = "handoff/window_realized"
 HANDOFF_FIX_STORAGE_QUANTITY = "handoff/fix_storage_quantity"
 HANDOFF_FIX_STORAGE_PRICE = "handoff/fix_storage_price"
 HANDOFF_FIX_STORAGE_USAGE = "handoff/fix_storage_usage"

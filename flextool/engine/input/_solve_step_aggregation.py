@@ -79,6 +79,11 @@ TIME_AGGREGATION: dict[tuple[str, str], Agg] = {
        for cls in ("unit__node__profile", "connection__profile", "node__profile")
        for side in ("above", "below")},
     ("flowGroup", "max_instant_flow"): Agg.MEAN,
+    # A window limit and a window_total constant apply from a window's first step; a window boundary is a step
+    # boundary, so the mean of a solve step is the step's value where the value is constant within it.
+    ("flowGroup", "max_window_flow"): Agg.MEAN,
+    ("flowGroup", "min_window_flow"): Agg.MEAN,
+    ("constraint", "constant"): Agg.MEAN,
     ("flowGroup", "min_instant_flow"): Agg.MEAN,
     ("group", "co2_price"): Agg.MEAN,
     ("group", "inertia_limit"): Agg.MEAN,
@@ -134,9 +139,10 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("connection", "retire_min_period"),
     ("connection", "startup_cost"),
     ("connection__node", "constraint_flow_coeff"),
-    ("constraint", "constant"),
+    ("constraint", "constraint_window"),
     ("flowGroup", "fee_above_max_cumulative_flow"),
     ("flowGroup", "fee_below_min_cumulative_flow"),
+    ("flowGroup", "flow_window"),
     ("flowGroup", "max_cumulative_flow"),
     ("flowGroup", "min_cumulative_flow"),
     ("group", "capacity_margin_absolute"),

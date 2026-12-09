@@ -13,6 +13,46 @@ The limits apply to the net flow into the group's member nodes. A connection cou
 
 When authoring `min_instant_flow` / `max_instant_flow` as a Map, set the Map's `index_name` to `period` or `time` so the period-vs-time axis is unambiguous — see [the note on naming the Map index](entities_and_time.md#timesteps-and-periods) above. A map without that name whose keys are none of the solve's periods is read as giving no value for the solve, so a missing period is not caught there.
 
+## Window flow limits
+
+A window flow limit holds the average net flow into the group over each window of `flow_window` hours: a weekly
+minimum release of a hydro plant under its annual budget, a daily nomination of a gas plant under its yearly
+contract. The windows are placed as the storage balance windows (see [Storages, "Windows"](storages.md#windows)):
+every `flow_window` hours from the timeline's first step, or from midnight / Monday 00:00 on a timeline of date-time
+steps, ended by a gap in the timeline, along each forecast's path in a stochastic solve.
+
+- `flow_window` - [hours] The window length. Constant or period. Needs `max_window_flow` or `min_window_flow`.
+- `max_window_flow` - [MW] Largest average net flow into the group over each window: the net flow summed over the
+  window's time steps (each step's flow times its duration, in plain hours: no timestep weight, no annualisation) is
+  at most this times the window's hours. Constant, period, time or period+time. `inf` means no limit for that window.
+  Needs `flow_window`.
+- `min_window_flow` - [MW] Smallest average net flow into the group over each window, as `max_window_flow`. `-inf`
+  means no limit for that window.
+
+**The value at the window's first step applies to the whole window.** A time series gives each window its own value:
+a daily cap on weekdays only is a `max_window_flow` time series with `inf` at the first hour of each Saturday and
+Sunday (the other hours of a window do not matter). With a solve's `new_stepduration` the first step of a window
+is a solve step, whose value is the mean of its time steps: give the value for the whole first solve step of each
+window (or the whole window). A window boundary inside a solve step, or inside a coarse step of a member node (the
+`new_stepduration` of its group), stops the run with an error. A window limit without `flow_window`, or
+`flow_window` without a limit, stops the run with an error naming the group.
+
+**With the other limits.** The window limits come on top of `max_cumulative_flow` / `min_cumulative_flow` (the
+period or model limits) and the instant limits: a group may have all of them. Example: a hydro plant may release on
+average at most 2 MW over the year (`max_cumulative_flow` 2) but at least 1.5 MW in every week (`min_window_flow`
+1.5, `flow_window` 168): the model moves the water to the dearest weeks only as far as the weekly minimum allows.
+
+**Rolling solves and chains of solves.** A window is limited in the solve whose horizon reaches its end; a roll or
+a solve of a chain that starts inside a window counts what the earlier rolls or solves realised of it (the flow, the
+hours and the window's value), so the realised flow of each window stays within its limit. A `rolling_solve_horizon`
+shorter than the window is an error. A solve that realises time steps of a window it does not see to the end has no
+row for it, and a warning says so (W-0664): let a roll's horizon reach `rolling_solve_jump` plus the window length,
+and let the solves of a chain end at window boundaries. A solve that starts inside a window without such a carry
+(another window length before it, the first solve of a nested level) limits the window from its own first step
+(W-0663).
+
+The window rows have no compliance fee: they are hard.
+
 ## Compliance fees
 
 A flow limit is hard: the model must keep the net flow within it. A compliance fee makes it soft: the net flow may go beyond the limit at a price per MWh of violation. Use it for a take-or-pay fuel contract (pay for the shortfall below the contracted minimum), a soft import or export cap, or a water allocation with a penalty.

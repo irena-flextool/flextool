@@ -3,7 +3,7 @@
 Owns the rows that bound investment from below per entity (per period and over the horizon), bound the
 cumulative capacity (existing + invested − divested) of an entity, bound what a group of entities invests
 or divests (per period, over the horizon, cumulatively), and bound the flow into a flow group (over the
-solve, per period, per step).  The per-entity investment maxima are core rows in model/core/.  The module
+solve, per period, per step; per window through model/_window_rows.py).  The per-entity investment maxima are core rows in model/core/.  The module
 reads v_invest_*, v_divest_* and v_flow from the build context, and its rows are emitted only when some of its data
 is populated (has_feature).  Its own variables and objective terms are the compliance fees of the flow-group limits
 (priced limits, model/_priced_limits): the deviation of a limit row that has a fee, and the fee it costs.
@@ -19,7 +19,15 @@ from polar_high.engine import Expr, Var
 
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned, rename_to_axis
 from flextool.engine.input._param_shapes import drop_no_limit_rows, without_no_limit_rows
-from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _lead_time, _priced_limits, _retire_built
+from flextool.engine.model import (
+    _coarse_flows,
+    _dc_power_flow,
+    _extend,
+    _lead_time,
+    _priced_limits,
+    _retire_built,
+    _window_rows,
+)
 from flextool.engine.model._common import (
     _entities_of_kind,
     _entity_rows,
@@ -58,6 +66,7 @@ _GATE_FIELDS: tuple[str, ...] = (
     "p_group_max_cumulative_flow", "p_group_min_cumulative_flow",
     "pd_max_cumulative_flow", "pd_min_cumulative_flow",
     "pdt_max_instant_flow", "pdt_min_instant_flow",
+    "pdt_max_window_flow", "pdt_min_window_flow",
     "group_process_node",
 )
 
@@ -212,6 +221,8 @@ def add_constraints(b: _Build) -> None:
     _eq_group_invest_cumulative(b)
     _eq_cumulative_flow_solve(b)
     _eq_cumulative_flow_period(b)
+    if b.d.pdt_max_window_flow is not None or b.d.pdt_min_window_flow is not None:
+        _window_rows.add_window_flow(b, _group_flow(b))
     _eq_instant_flow(b)
 
 
