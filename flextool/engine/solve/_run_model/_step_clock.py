@@ -7,8 +7,11 @@ One row per (period, step) of the sub-solve, stochastic branch periods included,
   ``new_stepduration`` aggregation; a branch period's: the period it branches from), so every roll and every solve
   of the run places a step, and so a window, at the same hours;
 * ``duration``: the step's hours;
-* ``calendar``: the hours from Monday 1 January 1900 00:00 to the first step of the base timeline when every step of
-  the timeline is a date-time (``2030-01-01T06:00:00``, ``2030-01-01 06:00``); null otherwise;
+* ``calendar``: when every step of the base timeline is a date-time (``2030-01-01T06:00:00``, ``2030-01-01 06:00``),
+  the hours from Monday 1 January 1900 00:00 to the step's date-time minus its ``hour``: the calendar time of the
+  clock's origin as the step's name places it (the first step's date-time when the names follow the step durations;
+  a timeline whose names jump, e.g. selected weeks named by their real dates, places later steps from their own
+  names); null otherwise;
 * ``piece_start`` / ``piece_end``: the start and the end (hours, as ``hour``) of the gap-free run of steps (a
   timeblock: no gap in the timeline) of the complete solve that holds the step.  A window never crosses a gap.  Null
   where the run continues in another solve of the run: a complete solve that holds the period as one run continues
@@ -84,7 +87,7 @@ class StepClock:
             if len(runs) == 1:
                 self._single.setdefault(base, []).append(
                     (self._first_of.get(cs, 0), self._last_of.get(cs, 0), runs[0][0], runs[0][1]))
-        self._calendar: dict[str, "float | None"] = {}
+        self._calendar: dict[str, "dict[str, float] | None"] = {}
 
     def _span(self, period: str, entry) -> "tuple[str, float, float] | None":
         """``(base period, start, end)`` of a step in hours from its base timeline's first step."""
@@ -94,8 +97,8 @@ class StepClock:
         return self._index.base_of(period), placed[1], placed[1] + float(entry.duration)
 
     def _calendar_of(self, period: str, entry) -> "float | None":
-        """Hours from :data:`CALENDAR_EPOCH` to the first step of the step's base timeline (None without date-time
-        steps)."""
+        """Hours from :data:`CALENDAR_EPOCH` to the step's date-time minus its hour on the clock (None without
+        date-time steps): the ``calendar`` column (module docstring)."""
         placed = self._index.start_hours(period, str(entry.timestep))
         if placed is None:
             return None
@@ -103,9 +106,15 @@ class StepClock:
         if root not in self._calendar:
             names = self._index.step_names(root)
             stamps = [_parse_stamp(n) for n in names]
-            ok = bool(stamps) and all(s is not None for s in stamps)
-            self._calendar[root] = (stamps[0] - CALENDAR_EPOCH).total_seconds() / 3600.0 if ok else None
-        return self._calendar[root]
+            offsets: "dict[str, float] | None" = None
+            if stamps and all(s is not None for s in stamps):
+                offsets, hour = {}, 0.0
+                for i, (name, stamp) in enumerate(zip(names, stamps)):
+                    offsets[name] = (stamp - CALENDAR_EPOCH).total_seconds() / 3600.0 - hour
+                    hour += self._index.hours(root, i, i + 1)
+            self._calendar[root] = offsets
+        offsets = self._calendar[root]
+        return None if offsets is None else offsets.get(str(entry.timestep))
 
     def _pieces(self, cs: str, complete: dict) -> dict[str, list[tuple]]:
         """base period → the gap-free runs ``(start, end)`` of the complete solve, a start or end None where the run

@@ -188,6 +188,46 @@ def test_a4_date_time_windows_start_at_midnight(tmp_path_factory) -> None:
     assert rows["t"].to_list() == ["2030-01-02T11:00:00"]
 
 
+# ── A4b: date-time names that jump ───────────────────────────────────────────────────────────────────────────────
+#
+# 24 hourly steps whose names jump after the twelfth: 2030-01-01T12:00 ... 23:00, then 2030-01-03T00:00 ... 11:00 (a
+# jump by a whole day): with W = 24 the windows run from midnight as the names say: 12:00-24:00 (the steps of day 1,
+# row at 23:00) and 2030-01-03 00:00-12:00 (row at 11:00).  Names 2030-01-01T06:00 ... 17:00, then 2030-01-02T00:00
+# ... 11:00 jump by 6 h + 1 h, not a whole day: placed by the step durations, the step named 2030-01-02T00:00 would
+# lie 12 h after 06:00, i.e. at 18:00, so midnight would not be where its name says: error naming the step.
+
+def _dt_jump(tmp_path_factory, names: list[str], tag: str):
+    entities = [["timeline", "jtl", None], ["timeset", "jts", None], ["node", "elec", None],
+                ["unit", "peak", None], ["unit__outputNode", ["peak", "elec"], None]]
+    values = [["timeline", "jtl", "timestep_duration", b64({"index_type": "str", "data": [[t, 1.0] for t in names]},
+                                                            "map")],
+              ["timeset", "jts", "timeline", b64("jtl", "str")],
+              ["timeset", "jts", "timeset_duration", b64({"index_type": "str", "data": [[names[0], 24.0]]}, "map")],
+              ["solve", "y2020_2day_dispatch", "period_timeset",
+               b64({"index_type": "str", "index_name": "period", "data": [["p2020", "jts"]]}, "map")],
+              ["node", "elec", "node_type", b64("balance", "str")],
+              ["node", "elec", "inflow", b64({"index_type": "str", "index_name": "time",
+                                              "data": [[t, -10.0] for t in names]}, "map")],
+              ["unit", "peak", "existing", b64(200.0, "float")],
+              ["unit__outputNode", ["peak", "elec"], "other_operational_cost", b64(100.0, "float")]]
+    part = _round_trip(**SIZES, storage_balance_window=24.0)
+    return _last(tmp_path_factory, f"twa_a4b_{tag}", entities + part[0], values + part[1])
+
+
+def test_a4b_date_time_names_that_jump(tmp_path_factory) -> None:
+    whole_day = ([f"2030-01-01T{h:02d}:00:00" for h in range(12, 24)]
+                 + [f"2030-01-03T{h:02d}:00:00" for h in range(12)])
+    step = _dt_jump(tmp_path_factory, whole_day, "day")
+    assert sorted(cstr_over(build(step.flex_data), "storage_balance_window")["t"].to_list()) == [
+        "2030-01-01T23:00:00", "2030-01-03T11:00:00"]
+    hours = [f"2030-01-01T{h:02d}:00:00" for h in range(6, 18)] + [f"2030-01-02T{h:02d}:00:00" for h in range(12)]
+    with pytest.raises(FlexToolConfigError, match=r"storage 'S': storage_balance_window 24 h starts its windows at "
+                                                  r"midnight, but the date-time name of time step "
+                                                  r"'2030-01-02T00:00:00' of period 'p2020' is not a whole number of "
+                                                  r"days"):
+        _dt_jump(tmp_path_factory, hours, "hours")
+
+
 # ── A5: a window cut by a roll boundary ──────────────────────────────────────────────────────────────────────────
 #
 # A1's data; the solve rolls with a 12-h jump and a 24-h horizon (4 rolls).  Roll 1 (t0001-t0024, realizes

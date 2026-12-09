@@ -586,7 +586,10 @@ How the windows are placed (the same rules hold for every window parameter):
   step of the timeline is a date-time (for example `2030-01-01T06:00:00` or `2030-01-01 06:00`), a W that is a
   multiple of 168 runs from Monday 00:00 and another multiple of 24 from midnight; the part before the first such
   start is a shorter first window (a timeline that starts at 06:00 with W 24: the first window is 06:00-24:00, 18
-  hours). Any other W on a date-time timeline runs from the timeline's first step. A period's first window starts at
+  hours). Any other W on a date-time timeline runs from the timeline's first step. The steps are placed by their
+  durations; names that jump (selected weeks named by their real dates) must jump by whole days (whole weeks for a
+  multiple of 168), or midnight would not fall where the names say: otherwise the run stops with an error that names
+  the step. A period's first window starts at
   its first time step and its last window ends at its end, so they may be shorter than W. A window of one time step
   keeps the state of that step equal to the state before it.
 - A window boundary must fall on a time-step boundary, also with the solve's `new_stepduration` and with the

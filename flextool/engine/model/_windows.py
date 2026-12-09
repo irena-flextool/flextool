@@ -130,8 +130,10 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
     unit = (pl.when(cal.is_not_null() & ((pl.col("W") % WEEK).abs() < EPS)).then(pl.lit(WEEK))
             .when(cal.is_not_null() & ((pl.col("W") % DAY).abs() < EPS)).then(pl.lit(DAY))
             .otherwise(None))
+    steps = steps.with_columns(_u=unit)
+    _check_calendar(steps, keys, what=what, entity=entity, names=names)
     # The first calendar boundary at or after the start of the timeline, hours after it (0: the timeline's start).
-    anchor = pl.when(unit.is_null()).then(0.0).otherwise((unit - cal % unit) % unit)
+    anchor = pl.when(pl.col("_u").is_null()).then(0.0).otherwise((pl.col("_u") - cal % pl.col("_u")) % pl.col("_u"))
     steps = steps.with_columns(_a=anchor)
     steps = steps.with_columns(_k=((pl.col("hour") - pl.col("_a")) / pl.col("W") + EPS).floor())
     steps = steps.with_columns(_ns=pl.col("_a") + pl.col("_k") * pl.col("W"))
@@ -166,6 +168,30 @@ def with_carry(frame: pl.DataFrame, carry: "pl.DataFrame | None", kind: str, key
                      pl.col("start").round(6).alias("_wk"), *(pl.col(c).alias(n) for c, n in columns.items())))
     return (frame.with_columns(_wk=pl.col("w_key").round(6))
             .join(carry, on=[key, "period", "_wk"], how="left").drop("_wk"))
+
+
+def _check_calendar(steps: pl.DataFrame, keys: list[str], *, what: str, entity: str,
+                    names: "dict[str, str] | None") -> None:
+    """Windows aligned on the calendar (``_u``: a day or a week) need the date-time names of a period's steps to keep
+    one calendar phase: a name that jumps from the step durations by a span that is not a whole number of days
+    (weeks) would put midnight (Monday 00:00) elsewhere than its own date-time says.  Error naming the entity, the
+    length and the step."""
+    aligned = steps.filter(pl.col("_u").is_not_null())
+    if aligned.height == 0:
+        return
+    off = (aligned.sort(*keys, "d", "hour")
+           .with_columns(_r=(pl.col("calendar") - pl.col("calendar").first().over(*keys, "d")).abs() % pl.col("_u"))
+           .filter(pl.min_horizontal(pl.col("_r"), pl.col("_u") - pl.col("_r")) > EPS))
+    if off.height == 0:
+        return
+    row = off.row(0, named=True)
+    name = "', '".join((names or {}).get(str(row[k]), str(row[k])) for k in keys)
+    span = "days" if row["_u"] == DAY else "weeks"
+    raise FlexToolConfigError(
+        f"{entity} '{name}': {what} {row['W']:g} h starts its windows at {'midnight' if span == 'days' else 'Monday 00:00'}, "
+        f"but the date-time name of time step '{row['t']}' of period '{row['d']}' is not a whole number of {span} "
+        f"from where the step durations of the timeline place it; name the steps by date-times that follow the step "
+        f"durations, or jump by whole {span}.")
 
 
 @dataclass(frozen=True)
