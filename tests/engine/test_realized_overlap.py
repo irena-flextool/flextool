@@ -18,6 +18,8 @@ from flextool.engine.solve._realized_overlap import (
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
+    split_period_hours,
+    warn_period_total_on_split_periods,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
 )
@@ -323,3 +325,38 @@ def test_effective_realized_invest_periods_fallback_keeps_only_invest_periods():
         invest_periods={"s": [("p1", "p1"), ("p2", "p2")]},
         realized_periods={"s": [("p1", "p1"), ("p2", "p2")]},
     ) == ["p2"]
+
+
+# ---------------------------------------------------------------------------
+# Periods that the solves of a run split (item 1071)
+
+
+def test_split_period_hours_sums_the_realized_parts_of_two_complete_solves():
+    """s1 realizes p1 t1-t3 and s2 (two rolls) t4-t12: p1 is split, 3 + 9 = 12 h for both.  p2, realized by s2's
+    rolls only, is not split.  inv sees p1 but realizes nothing (its steps were taken by s1 and s2): not counted."""
+    lists = {"inv": {"p1": []},
+             "s1": {"p1": _window(1, 3)},
+             "s2_roll_0": {"p1": _window(4, 8)},
+             "s2_roll_1": {"p1": _window(9, 12), "p2": _window(13, 14)}}
+    complete = {"inv": "inv", "s1": "s1", "s2_roll_0": "s2", "s2_roll_1": "s2"}
+    realized = {s: {"p1", "p2"} for s in lists}
+    assert split_period_hours(lists, complete, realized) == {"s1": {"p1": 12.0}, "s2": {"p1": 12.0}}
+
+
+def test_split_period_hours_ignores_a_period_a_solve_does_not_realize():
+    """s2 lists p1's steps but does not realize p1: only s1 realizes it, so nothing is split."""
+    lists = {"s1": {"p1": _window(1, 2)}, "s2": {"p1": _window(3, 4)}}
+    assert split_period_hours(lists, {"s1": "s1", "s2": "s2"}, {"s1": {"p1"}, "s2": set()}) == {}
+
+
+def test_period_total_constraints_on_a_split_period_warn_once_per_period(caplog):
+    """W-0598 names the period_total constraints, once for the split period p1; nothing without such constraints."""
+    split = {"s1": {"p1": 12.0}, "s2": {"p1": 12.0}}
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        warn_period_total_on_split_periods(None, split)
+        warn_period_total_on_split_periods(["gas_share"], {})
+        assert _warnings(caplog) == []
+        warn_period_total_on_split_periods(["gas_share"], split)
+    (msg,) = _warnings(caplog)
+    assert msg == ("Warning: no period_total user constraint rows in the solves splitting period 'p1' ('gas_share') "
+                   "[W-0598]")

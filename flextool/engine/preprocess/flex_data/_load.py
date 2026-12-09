@@ -416,8 +416,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             kept = (None if g_co2_max_total is None else startup["startup_from_co2_capped_total"].join(
                 g_co2_max_total.select(pl.col("g").cast(pl.Utf8)).unique(), on="g", how="semi"))
             startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
-        (co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_horizon_fraction,
-         co2_hours_before_solve) = load_co2_rolling_carry(sd, provider=provider)
+        (co2_f_d_k, co2_cum_realized, co2_cum_realized_rep,
+         co2_horizon_fraction) = load_co2_rolling_carry(sd, provider=provider)
         co2_plan_quota_period, co2_plan_quota_total = load_co2_plan_quota(provider)
 
         (indir_set, indir_in, indir_out, indir_dt,
@@ -607,7 +607,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_co2_cum_realized_tonnes = co2_cum_realized,
             p_co2_cum_realized_represented = co2_cum_realized_rep,
             co2_horizon_fraction_reached = co2_horizon_fraction,
-            p_co2_hours_before_solve = co2_hours_before_solve,
             p_co2_plan_quota_period = co2_plan_quota_period,
             p_co2_plan_quota_total = co2_plan_quota_total,
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),

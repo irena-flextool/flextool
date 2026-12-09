@@ -3,6 +3,19 @@
 Data version 87 adds parameters and widens the allowed value types of `commodity.price`: a migrated database
 solves the same model, and a model without the new values solves the same LP as in 4.8.0.
 
+### Behaviour changes — read before upgrading
+
+- **A period split across the solves of a chain is one period.** When the solves of a chain each realize a part of
+  one period (their `period_timeset` holds a part of it), each solve took its own part as the whole period: it
+  annualised its hours by its own part, and the results annualised the period's costs, fees and emissions by the
+  largest part. With two equal parts the operating costs, the CO2 fee table and the CO2 total-limit excess came out
+  doubled or more. The period is now as long as the hours the run realizes of it: every solve weighs its hours as
+  hours of that period (its objective is smaller by its part's share), the CO2 and flow-group limits share the
+  period's budget by hours, and the results annualise the period over its real length. User constraints with
+  `constraint_period_method` *period_total* have no row in the solves that split the period (warning W-0598), as in
+  the rolls of a rolling solve that do not realize whole periods. Single and rolling solves, and chains whose
+  solves each realize whole periods, do not change.
+
 ### New features
 
 - **Compliance fees on user constraints.** `fee_above` and `fee_below` on a `constraint` put a price [CUR per unit

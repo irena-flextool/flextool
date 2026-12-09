@@ -185,25 +185,6 @@ def _eq_co2_max_period(b: _Build) -> None:
     )
 
 
-def _co2_total_share(d) -> "pl.DataFrame | None":
-    """``[d, share]`` for the periods that the solves of a chain split (item 1042), None when there is none.
-
-    Each solve's ``period_share`` is its own complete part of a period, so a chain whose solves each hold part of
-    one period (s1 on 3 h, s2 on the next 9 h, single or rolling) annualised each part as if it were the whole
-    period, and co2_max_total weighed the parts' tonnes differently.  For a period with hours that earlier solves
-    realized (``p_co2_hours_before_solve``) the row uses share* = period_share + those hours / 8760: the period as
-    known to the solve, the earlier parts and its own.  Every hour of the period has one weight in the row, the
-    realized tonnes included (:func:`_co2_total_cap_with_carry`), and its share reached is counted against share*
-    (``_co2_carry.split_f_d_k``), so the budget is split by hour weight.  A single solve, and a rolling solve that
-    holds its periods alone, have no such period: nothing changes there."""
-    from flextool.engine.preprocess._co2_carry import split_share
-
-    before = getattr(d, "p_co2_hours_before_solve", None)
-    if before is None or before.frame.height == 0 or d.p_period_share is None:
-        return None
-    return split_share(d.p_period_share.frame, before.frame).rename({"value": "share"})
-
-
 def _co2_total_cap_with_carry(d) -> Param:
     """co2_max_total's remaining budget (#38): allocated up to the end of this roll's horizon minus
     what earlier rolls / chained solves already realized -- same carried-budget pattern as
@@ -245,8 +226,6 @@ def _co2_total_cap_with_carry(d) -> Param:
     realized = getattr(d, "p_co2_cum_realized_represented", None)
     if realized is not None:
         rows = realized.frame.join(cap.select("g"), on="g", how="semi")
-        if (split := _co2_total_share(d)) is not None:
-            rows = _co2_split_represented(rows, d.p_co2_cum_realized_tonnes.frame, split, d)
         missing = rows.filter(pl.col("value").is_null())
         if missing.height:
             raise ValueError(
@@ -260,20 +239,6 @@ def _co2_total_cap_with_carry(d) -> Param:
     else:
         cap = cap.with_columns(realized=pl.lit(0.0))
     return Param(("g",), cap.with_columns(value=pl.col("cap") - pl.col("realized")).select("g", "value"))
-
-
-def _co2_split_represented(rows: pl.DataFrame, tonnes: pl.DataFrame, split: pl.DataFrame, d) -> pl.DataFrame:
-    """``rows`` ``[g, d, value]`` (the represented realized carry) with each split period's value the period's
-    realized tonnes × years_represented / share* (:func:`_co2_total_share`): one weight for every hour of the
-    period.  Shared by the row (this solve's carry) and the extraction (the carrier it hands on)."""
-    years = getattr(d, "p_years_represented_d", None)
-    factor = split.with_columns(years=pl.lit(1.0)) if years is None else join_aligned(
-        split, years.frame.select("d", years="value"), on="d", how="left").with_columns(pl.col("years").fill_null(1.0))
-    redone = join_aligned(tonnes.select("g", "d", tonnes="value"), factor, on="d", how="inner").select(
-        "g", "d", rep=pl.col("tonnes") * pl.col("years") / pl.col("share"))
-    return (join_aligned(rows, redone, on=["g", "d"], how="left")
-            .with_columns(value=pl.when(pl.col("rep").is_null()).then(pl.col("value")).otherwise(pl.col("rep")))
-            .drop("rep"))
 
 
 def _eq_co2_max_total(b: _Build) -> None:
@@ -321,13 +286,11 @@ def _eq_co2_max_total(b: _Build) -> None:
     #   Q_tot[g] = R_rep,U[g] + Σ_{d∈U} y_d/s_d·P_U[g,d](h_d) + M_tot[g]·G(h);  G(h) = Σ_d y_d·f_U[d](h_d) / Σ_d y_d
     #     over U's planned periods (a period before the roll's periods: its plan end and f = 1; a later one: 0);
     #     M_tot = max(0, RHS_U,tot[g] − Σ_d y_d/s_d·E_U[g,d]); R_rep,U the represented carry U's own row subtracted
-    #   ∀ g ∈ group_co2_max_total (, leaf);   w_y = step_duration · timestep_weight / share_eff · years_represented[d]
+    #   ∀ g ∈ group_co2_max_total (, leaf);   w_y = step_duration · timestep_weight / period_share · years_represented[d]
     #   R_rep[g,d] = realized tonnes of d from earlier rolls / solves · years_represented[d] / period_share[d],
     #   with the share and years of the solve that realized them (the w_y its own row gave them)
-    #   share_eff[d] = period_share[d], except for a period with hours that earlier solves of the chain realized
-    #   (H_before[d] > 0, item 1042): share*[d] = period_share[d] + H_before[d] / 8760, its R_rep the period's realized
-    #   tonnes · years_represented[d] / share*[d] and its share reached (realized h + this roll's h) / (share*·8760)
-    #   in horizon_fraction_reached
+    #   period_share[d] of a period that the solves of the run split (item 1071) = the run's hours of it / 8760 in
+    #   every solve that realizes a part of it, so one weight for every hour of the period across the chain
     # Caps the CO2 emissions of a group over the horizon the solve represents (tonnes): each period's
     # annualised emissions (as in co2_max_period, section fuel included) times the years the period
     # represents, summed over the periods — the measure of the model CO2 output.  years_represented is not
@@ -352,17 +315,13 @@ def _eq_co2_max_total(b: _Build) -> None:
     # repeated per leaf (horizon_fraction_reached and the realized carry are chain-wide, not
     # per-branch quantities — the carry is kept exactly as _co2_total_cap_with_carry computes it,
     # same as the entity/group total-cap _path families reuse their own bare cap per leaf).
-    split = _co2_total_share(d)
-    share = d.p_period_share if split is None else Param(("d",), join_aligned(
-        d.p_period_share.frame, split, on="d", how="left").select(
-        "d", value=pl.when(pl.col("share").is_null()).then(pl.col("value")).otherwise(pl.col("share"))))
     lhs: dict = {}
     if b.has_co2_cap_total_eff:
         for key, term in _eff_fuel_input(b, _leafify(d.flow_from_co2_capped_total)):
             lhs[f"emissions_{key}"] = Sum(
                 term
                 * d.p_co2_content
-                * d.p_step_duration * d.p_timestep_weight / share
+                * d.p_step_duration * d.p_timestep_weight / d.p_period_share
                 * d.p_years_represented_d,
                 over=("p", "source", "sink", "c", "d", "t"),
             )
@@ -370,7 +329,7 @@ def _eq_co2_max_total(b: _Build) -> None:
         lhs["emissions_noEff"] = Sum(
             Where(v_flow * d.p_unitsize, _leafify(d.flow_from_co2_capped_total_noEff))
             * d.p_co2_content
-            * d.p_step_duration * d.p_timestep_weight / share
+            * d.p_step_duration * d.p_timestep_weight / d.p_period_share
             * d.p_years_represented_d,
             over=("p", "source", "sink", "c", "d", "t"),
         )
@@ -378,14 +337,14 @@ def _eq_co2_max_total(b: _Build) -> None:
         lhs["removal"] = -Sum(
             Where(v_flow * d.p_unitsize, _leafify(d.flow_to_co2_capped_total))
             * d.p_co2_content
-            * d.p_step_duration * d.p_timestep_weight / share
+            * d.p_step_duration * d.p_timestep_weight / d.p_period_share
             * d.p_years_represented_d,
             over=("p", "source", "sink", "c", "d", "t"),
         )
     if b.has_startup_draw:
         for key, term in _startup_draw(b, _leafify(getattr(d, "startup_from_co2_capped_total", None))):
             lhs[f"emissions_startup_{key}"] = Sum(
-                term * d.p_co2_content * d.p_timestep_weight / share * d.p_years_represented_d,
+                term * d.p_co2_content * d.p_timestep_weight / d.p_period_share * d.p_years_represented_d,
                 over=("p", "n", "c", "d", "t"),
             )
     cap_scalar = _co2_total_cap_with_carry(d)

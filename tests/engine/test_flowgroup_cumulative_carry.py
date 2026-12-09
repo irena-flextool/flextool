@@ -187,23 +187,24 @@ def test_carry_counts_the_fuel_draw_of_a_member_source_arc(tmp_path):
 
 
 def test_constant_carries_across_the_solves_of_a_chain(tmp_path):
-    """E: two solves on p1, ``s1`` (t01-t02) and ``s2`` (t03-t04), period share 2 / 8760 each (factor 4380);
+    """E: two solves on p1, ``s1`` (t01-t02) and ``s2`` (t03-t04); the run realizes the 4 h of p1, so both solves
+    have period share 4 / 8760 (factor 2190);
     ``max_cumulative_flow`` 0.5 MW; coal 10, gas 5/5/40/35.  s1: gas is cheaper, coal 0: 5 + 5 = 10.  s2: coal <=
     0.5 x (2 + 2) - 0 = 2 -> coal at t03 and t04: 20 (before: <= 1, 10 + 35 = 45)."""
     steps = _run(_spec(gas={"t01": 5.0, "t02": 5.0, "t03": 40.0, "t04": 35.0}, coal=10.0,
                        limits=[("max_cumulative_flow", pack(0.5, "float"))], chain=True), tmp_path)
     assert len(steps) == 2
-    assert _objectives(steps, 4380.0) == pytest.approx([10.0, 20.0], rel=1e-9)
+    assert _objectives(steps, 2190.0) == pytest.approx([10.0, 20.0], rel=1e-9)
     assert _carried(steps[1], "hours") == pytest.approx({"p1": 2.0})
 
 
 def test_constant_carries_across_unequal_parts_of_a_period(tmp_path):
-    """F: as E with p1 split 3 h + 1 h (``s1`` t01-t03, share 3 / 8760, factor 2920; ``s2`` t04, share 1 / 8760,
-    factor 8760); ``max_cumulative_flow`` 0.2 MW; coal 10, gas 5 in s1 and 40 in s2.  s1: gas is cheaper, coal 0:
-    3 x 5 = 15.  s2: the period row allows 0.2 x (3 + 1) - 0 = 0.8, and so does the solve row: its history weighs
-    s1's 3 h by s2's own years / share (8760), carry 8760 x (0.2 x 3 - 0) / r_max 8760 = 0.6, RHS 0.2 x 1 + 0.6.
-    Coal 0.8: 8 + 0.2 x 40 = 16.  (Weighing s1's hours by s1's share, 2920, the solve row allowed 0.2 + 0.2 = 0.4:
-    4 + 24 = 28.)"""
+    """F: as E with p1 split 3 h + 1 h (``s1`` t01-t03, ``s2`` t04; both share 4 / 8760, factor 2190);
+    ``max_cumulative_flow`` 0.2 MW; coal 10, gas 5 in s1 and 40 in s2.  s1: gas is cheaper, coal 0: 3 x 5 = 15.
+    s2: the period row allows 0.2 x (3 + 1) - 0 = 0.8, and so does the solve row: its history weighs s1's 3 h by the
+    period's years / share (2190), carry 2190 x (0.2 x 3 - 0) / r_max 2190 = 0.6, RHS 0.2 x 1 + 0.6.  Coal 0.8:
+    8 + 0.2 x 40 = 16.  (Weighing s1's hours by s1's own part, 2920, against s2's 8760, the solve row allowed
+    0.2 + 0.2 = 0.4: 4 + 24 = 28.)"""
     from tests.engine._lp_rows import row_bounds
     from tests.engine._unit_db import build
 
@@ -211,7 +212,7 @@ def test_constant_carries_across_unequal_parts_of_a_period(tmp_path):
     steps = _run(_spec(gas=gas, coal=10.0, limits=[("max_cumulative_flow", pack(0.2, "float"))], chain=True,
                        split=3.0), tmp_path)
     assert len(steps) == 2
-    assert [s.solution.obj for s in steps] == pytest.approx([15.0 * 2920.0, 16.0 * 8760.0], rel=1e-9)
+    assert [s.solution.obj for s in steps] == pytest.approx([15.0 * 2190.0, 16.0 * 2190.0], rel=1e-9)
     lp = build(steps[1].flex_data)
     assert row_bounds(lp, "maxCumulative_flow_solve", "fg")["maxCumulative_flow_solve[fg]"][1] == pytest.approx(
         0.8, rel=1e-12)

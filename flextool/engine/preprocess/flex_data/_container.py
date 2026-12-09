@@ -208,8 +208,6 @@ class FlexData:
     # solve that realized them (the weight co2_max_total's LHS gives them); value null where unknown.
     p_co2_cum_realized_represented: Param | None = None  # (g, d)
     co2_horizon_fraction_reached: float = 1.0
-    # (d,) hours of the solve's periods that earlier solves of the chain realized (item 1042; _co2_carry).
-    p_co2_hours_before_solve: Param | None = None
     # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method
     # cap_from_upper_level; _co2_carry.load_co2_plan_quota): tonnes per (g, d) replacing co2_max_period·f_d_k·share,
     # represented tonnes per g replacing co2_max_total·horizon_fraction_reached.  None: the hours share applies.
