@@ -27,10 +27,10 @@ from polar_high import Param, Sum, Where
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.model import _balance_terms, _extend, _retire_built, _self_discharge, _windows
-from flextool.engine.model._common import _entity_rows, _has_rows
+from flextool.engine.model import _balance_terms, _self_discharge, _windows
+from flextool.engine.model._common import _has_rows
 from flextool.engine.model.core._context import _Build
-from flextool.engine.model.core._node_balance import start_energy_terms
+from flextool.engine.model.core._node_balance import _keep_prev_values, start_energy_terms
 from flextool.engine.model.core._storage_windows import _typed, _utf8, group_sum, storage_of
 
 ADVANCE, DELAY = "storage_max_advance_time", "storage_max_delay_time"
@@ -298,56 +298,6 @@ def _check_rolls(d, h: Holding, clk: pl.DataFrame, base: pl.DataFrame, solve: "s
         f"rolling_solve_horizon at least rolling_solve_jump plus {row['value']:g} h.")
 
 
-def _decided(b: _Build, nodes: list[str]) -> set[str]:
-    """The storage nodes of ``nodes`` whose energy capacity the solve decides (invested, retired, built and retired,
-    extended): the terms of ``start_energy_terms``."""
-    frame = _typed(b, pl.DataFrame({"n": nodes}))
-    parts = []
-    if b.has_invest_n and b.cap.alive is not None:
-        parts.append(_entity_rows(b.cap.alive, "e", frame, "n"))
-    if b.has_divest_n:
-        parts.append(_entity_rows(b.cap.retired_frame("n"), "n", frame, "n"))
-    if _retire_built.retired(b, "n") is not None:
-        parts.append(_entity_rows(_retire_built.retired_frame(b, "n"), "n", frame, "n"))
-    if _extend.extended(b, "n") is not None:
-        parts.append(_entity_rows(_extend.extended_frame(b, "n"), "n", frame, "n"))
-    return {str(n) for p in parts for n in p["n"].to_list()}
-
-
-def _check_period_jumps(b: _Build, h: Holding, links: pl.DataFrame, clk: pl.DataFrame, ref: pl.DataFrame) -> None:
-    """A holding-time storage whose state runs from one period into another in the solve (bind_forward_only,
-    bind_within_solve) ends the first at its baseline and starts the next from there, so the baseline energy must be
-    the same in both: the same storage_state_reference_value and existing capacity, no capacity decided by the
-    solve.  Otherwise a configuration error (a changed baseline would be a deviation that nothing moved)."""
-    d = b.d
-    base = clk.select("d", "t", "base")
-    jumps = (links.join(base, on=["d", "t"], how="inner")
-             .join(base.rename({"d": "d_prev", "t": "t_prev", "base": "_pbase"}), on=["d_prev", "t_prev"], how="inner")
-             .filter(pl.col("base") != pl.col("_pbase")).select("n", "d", "d_prev").unique())
-    if jumps.height == 0:
-        return
-    energy = _utf8(ref.select("n", "d", pl.col("value").cast(pl.Float64).alias("_r")), ("n", "d"))
-    cap = getattr(d, "p_state_existing_capacity", None)
-    if cap is not None:
-        energy = energy.join(_utf8(cap.frame.select("n", "d", pl.col("value").cast(pl.Float64).alias("_c")),
-                                   ("n", "d")), on=["n", "d"], how="left")
-    else:
-        energy = energy.with_columns(_c=pl.lit(0.0))
-    energy = energy.select("n", "d", _b=pl.col("_r") * pl.col("_c").fill_null(0.0), _r=pl.col("_r"))
-    both = (jumps.join(energy, on=["n", "d"], how="left")
-            .join(energy.rename({"d": "d_prev", "_b": "_pb", "_r": "_pr"}), on=["n", "d_prev"], how="left"))
-    decided = _decided(b, sorted(set(jumps["n"].to_list())))
-    bad = both.filter(((pl.col("_b") - pl.col("_pb")).abs() > 1e-9) | ((pl.col("_r") - pl.col("_pr")).abs() > 1e-12)
-                      | pl.col("n").is_in(sorted(decided)))
-    if bad.height > 0:
-        row = bad.sort("n", "d").row(0, named=True)
-        _fail(d, [row["n"]], f"storage_max_advance_time / storage_max_delay_time: the state runs from period "
-                             f"'{row['d_prev']}' into period '{row['d']}' (bind_forward_only or bind_within_solve), so "
-                             f"the baseline (storage_state_reference_value × capacity) must be the same in both and "
-                             f"the solve cannot invest in or retire the storage; use bind_within_period (each period "
-                             f"returns to its own baseline).")
-
-
 def _check_group_paths(d, h: Holding, hpath: pl.DataFrame, base: pl.DataFrame) -> None:
     """A holding-time group's storages need one state chain (the same holding path and baseline steps)."""
     size = h.members.group_by("g").agg(pl.len().alias("_m"))
@@ -420,7 +370,7 @@ def _warn_simultaneous(b: _Build, h: Holding) -> None:
 
 
 HISTORY_SCHEMA = {"n": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "duration": pl.Float64, "q_in": pl.Float64,
-                  "q_out": pl.Float64}
+                  "q_out": pl.Float64, "baseline": pl.Float64}
 
 
 def carried_firsts(d, firsts: pl.DataFrame, keys: list[str], members: "pl.DataFrame | None",
@@ -444,7 +394,8 @@ def carried_firsts(d, firsts: pl.DataFrame, keys: list[str], members: "pl.DataFr
 
 
 def carried_history(d, starts: pl.DataFrame, ref: pl.DataFrame, solve: "str | None") -> pl.DataFrame:
-    """``(n, period, start, duration, q_in, q_out)``: the carried realised history (``FlexData.holding_history``) of
+    """``(n, period, start, duration, q_in, q_out, baseline)``: the carried realised history
+    (``FlexData.holding_history``; ``baseline``: the baseline energy of its period, MWh) of
     the storages of ``starts`` (``n, period, first_hour``: a solve's first step that continues a carried state).  A
     carried storage without history (the earlier solve had no holding time for it) gets its carried deviation from
     the baseline (``ref``, × the existing capacity) as charged (above) or discharged (below) just before the solve: a
@@ -471,7 +422,8 @@ def carried_history(d, starts: pl.DataFrame, ref: pl.DataFrame, solve: "str | No
            .join(cap, on=["n", "period"], how="left")
            .with_columns(_dev=pl.col("_s") - pl.col("_r").fill_null(0.0) * pl.col("_c").fill_null(0.0)))
     rows = dev.select("n", "period", start=pl.col("first_hour"), duration=pl.lit(0.0),
-                      q_in=pl.col("_dev").clip(lower_bound=0.0), q_out=(-pl.col("_dev")).clip(lower_bound=0.0))
+                      q_in=pl.col("_dev").clip(lower_bound=0.0), q_out=(-pl.col("_dev")).clip(lower_bound=0.0),
+                      baseline=pl.col("_r").fill_null(0.0) * pl.col("_c").fill_null(0.0))
     return pl.concat([known, rows.select(list(HISTORY_SCHEMA))], how="vertical")
 
 
@@ -505,6 +457,88 @@ def _history(d, firsts: pl.DataFrame, anchors: pl.DataFrame, total: pl.DataFrame
                                   value=pl.col("share") * pl.col(q) * pl.col("lnk").exp())
                       for side, q in (("in", "q_in"), ("out", "q_out"))],
                      how="vertical").group_by(*keys, "kind", "d", "t", "side").agg(pl.col("value").sum())
+
+
+# ---------------------------------------------------------------------------
+# The seam: the baseline of the next period
+# ---------------------------------------------------------------------------
+
+
+def seam_steps(d, h: "Holding | None" = None) -> pl.DataFrame:
+    """``(n, d, t, kind, d_prev, t_prev, b_prev)`` (Utf8 keys): the first steps of a period where a holding-time
+    storage's state continues from another period (bind_forward_only, bind_within_solve; the wrap of
+    bind_within_solve): ``kind`` link: from the step (d_prev, t_prev) of the solve; ``kind`` carry: from the state an
+    earlier solve realised at the end of another period (its baseline energy ``b_prev``, MWh, from
+    ``FlexData.holding_history``).  The state there moves with the baseline: ``seam_terms``."""
+    schema = {"n": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "kind": pl.Utf8, "d_prev": pl.Utf8, "t_prev": pl.Utf8,
+              "b_prev": pl.Float64}
+    h = holding(d) if h is None else h
+    if h is None or not _has_rows(getattr(d, "step_clock", None)):
+        return pl.DataFrame(schema=schema)
+    base = _windows.clock(d).select("d", "t", "base")
+    link = (_links(d, h.held).join(base, on=["d", "t"], how="inner")
+            .join(base.rename({"d": "d_prev", "t": "t_prev", "base": "_pbase"}), on=["d_prev", "t_prev"], how="inner")
+            .filter(pl.col("base") != pl.col("_pbase"))
+            .select("n", "d", "t", kind=pl.lit("link"), d_prev="d_prev", t_prev="t_prev",
+                    b_prev=pl.lit(None, pl.Float64)))
+    parts = [link]
+    roll, hist = _self_discharge.roll_first(d), getattr(d, "holding_history", None)
+    if roll is not None and _has_rows(hist):
+        carried = (_utf8(hist.select(pl.col("node").alias("n"), "period", "baseline"), ("n", "period"))
+                   .group_by("n").agg(pl.col("period").unique(), pl.col("baseline").drop_nulls().first()))
+        first = (_utf8(roll.select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
+                 .join(base, on=["d", "t"], how="inner").join(carried, on="n", how="inner")
+                 .filter(~pl.col("base").is_in(pl.col("period")) & pl.col("baseline").is_not_null()))
+        parts.append(first.select("n", "d", "t", kind=pl.lit("carry"), d_prev=pl.lit(None, pl.Utf8),
+                                  t_prev=pl.lit(None, pl.Utf8), b_prev="baseline"))
+    return pl.concat([p.select(list(schema)) for p in parts], how="vertical").sort("n", "d", "t")
+
+
+def seam_terms(b: _Build) -> dict:
+    """The terms of nodeBalance_eq at the seams (:func:`seam_steps`): the previous state of the period's first step
+    moves by the change of the baseline, B[n,d] − B_prev (MWh, × (1 − β) as a previous state).  {} without a seam."""
+    d = b.d
+    if not b.has_storage:
+        return {}
+    h = holding(d)
+    if h is None:
+        return {}
+    seams = seam_steps(d, h)
+    if seams.height == 0:
+        return {}
+    ref = Param(("n", "d"), reference(d, h))
+    terms: dict = dict(start_energy_terms(b, _typed(b, seams.select("n", "d", "t").unique().sort("n", "d", "t")),
+                                          weighted=True, share=ref, prefix="holding_seam"))
+    link = seams.filter(pl.col("kind") == "link")
+    if link.height > 0:
+        cells = _typed(b, link.select("n", "d", "t", pl.col("d_prev").alias("d_previous")), {"d_previous": "d"})
+        for name, term in start_energy_terms(b, cells, weighted=True, share=ref, prefix="holding_seam_prev",
+                                             period="d_previous").items():
+            terms[name] = -term
+    carry = seams.filter(pl.col("kind") == "carry")
+    if carry.height > 0:
+        frame = _typed(b, carry.select("n", "d", "t", value=-pl.col("b_prev")))
+        terms["holding_seam_carried"] = Param(("n", "d", "t"), _keep_prev_values(b, frame))
+    return terms
+
+
+def seam_energy(d, chosen) -> "pl.DataFrame | None":
+    """``(n, d, t, value)``: B[n,d] − B_prev (MWh) at each seam of a solved solve (``chosen``:
+    ``_self_discharge.fix_start_energy``), what nodeBalance_eq adds to the previous state there; None without a
+    seam."""
+    h = holding(d)
+    seams = seam_steps(d, h) if h is not None else None
+    if seams is None or seams.height == 0:
+        return None
+    ref = _utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
+    now = _self_discharge.capacity_energy(d, seams.select("n", "d", "t"), ref, chosen, per_period=True)
+    link = seams.filter(pl.col("kind") == "link")
+    prev = _self_discharge.capacity_energy(d, link.select("n", "d", "t", "d_prev"), ref, chosen, per_period=True,
+                                           period="d_prev")
+    prev = pl.concat([prev, seams.filter(pl.col("kind") == "carry").select("n", "d", "t", value="b_prev")],
+                     how="vertical")
+    return (now.join(prev.rename({"value": "_p"}), on=["n", "d", "t"], how="inner")
+            .select("n", "d", "t", value=pl.col("value") - pl.col("_p")))
 
 
 # ---------------------------------------------------------------------------
@@ -683,7 +717,6 @@ def _eq_storage_holding(b: _Build) -> None:
     ref = Param(("n", "d"), ref_frame)
     path = _windows.time_path(d, clk)
     links = _links(d, h.held)
-    _check_period_jumps(b, h, links, clk, ref_frame)
     hpath = holding_path(links, path)
     base = baseline_steps(clk, path, links, hpath, cells)
     _check_rolls(d, h, clk, base, b.solve_name)

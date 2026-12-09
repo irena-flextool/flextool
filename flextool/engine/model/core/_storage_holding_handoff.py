@@ -8,6 +8,7 @@ import polars as pl
 from flextool.engine.model import _windows
 from flextool.engine.model._balance_terms import balance_flow_values
 from flextool.engine.model._common import _has_rows
+from flextool.engine.model._self_discharge import capacity_energy
 from flextool.engine.model._pdt_join import compute_nodeState_dt
 from flextool.engine.model.core._storage_holding import (
     HISTORY_SCHEMA,
@@ -25,6 +26,7 @@ from flextool.engine.model.core._storage_holding import (
     window_coefficients,
 )
 from flextool.engine.model.core._storage_windows import _utf8
+from flextool.engine.model.core._storage_windows_handoff import _solved
 
 
 def _state_flows(d, sol, nodes: list[str]) -> pl.DataFrame:
@@ -53,7 +55,8 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
     longest holding time (its own or a group's, in that period) before the end of that step, with what entered
     (``q_in``) and left (``q_out``) the state there as still in the state at the end of ``last_step`` (decayed by the
     self-discharge since); where the walk reaches the start of the solve, also the carried history of earlier
-    solves still inside it.  None when there is none."""
+    solves still inside it; ``baseline``: the storage's baseline energy (MWh) in the period of ``last_step``.  None
+    when there is none."""
     if (flex_data is None or sol is None or last_step is None
             or not _has_rows(getattr(flex_data, "step_clock", None))):
         return None
@@ -90,7 +93,22 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
                                            on=["n", "period"], how="inner"))
         parts.append(rows.select("n", "period", "start", "duration", q_in=pl.col("q_in") * pl.col("lnk").exp(),
                                  q_out=pl.col("q_out") * pl.col("lnk").exp()))
-    out = pl.concat([p.select(list(HISTORY_SCHEMA)) for p in parts], how="vertical")
+    out = pl.concat([p.select(*[c for c in HISTORY_SCHEMA if c != "baseline"]) for p in parts], how="vertical")
     if out.height == 0:
         return None
-    return out.rename({"n": "node"}).sort("node", "period", "start")
+    # The baseline energy of the period at its last realized step: a later solve that starts in another period moves
+    # the state by the change of the baseline (_storage_holding.seam_terms).
+    ref = _utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
+    baseline = capacity_energy(d, held.select("n", d=pl.lit(last_d), t=pl.lit(str(last_step[1]))), ref,
+                               lambda var, dims: _chosen(sol, var, dims), per_period=True)
+    out = out.join(baseline.select("n", pl.col("value").alias("baseline")), on="n", how="left")
+    return out.select(list(HISTORY_SCHEMA)).rename({"n": "node"}).sort("node", "period", "start")
+
+
+def _chosen(sol, var: str, dims: tuple) -> "pl.DataFrame | None":
+    """A solved variable with its dims renamed ``dims`` (``_self_discharge.capacity_energy``)."""
+    frame = _solved(sol, var)
+    if frame is None:
+        return None
+    keys = [c for c in frame.columns if c != "value"]
+    return frame.select([pl.col(k).alias(n) for k, n in zip(keys, dims)] + [pl.col("value")])

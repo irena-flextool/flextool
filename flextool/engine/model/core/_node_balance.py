@@ -52,6 +52,7 @@ def _eq_node_balance(b: _Build) -> None:
     #        representative block's first step, the fix_start start state / the roll carry at an open chain's
     #        first step, v_state[n,d,t] where the chain is open with neither
     #   + start terms of open-start nodes (fix_start in the first solve, the roll carry in continuation solves)
+    #   + (B[n,d] − B_prev[n])·(1 − β[n,d,t])   at the seams of a max holding time (_storage_holding.seam_terms)
     #   = −inflow[n,d,t]
     #   ∀ (n,d,t) ∈ nodeBalance_dt, n ∉ nodeStateBlock ∪ nodeCoarse;   Δt = step_duration[d,t]
     #   section[p,d,t] = min_load·(1/eta_min − 1/eta) / (1 − min_load)
@@ -84,11 +85,16 @@ def _eq_node_balance(b: _Build) -> None:
         over = over.join(d.nodeStateBlock, on="n", how="anti")
     if b.has_coarse:
         over = over.join(d.nodeCoarse, on="n", how="anti")
+    # A storage with a max holding time whose state runs from one period into the next (bind_forward_only,
+    # bind_within_solve: the step before lies in another period, in this solve or carried from an earlier one) moves
+    # with its baseline there: B = storage_state_reference_value × the capacity in service (invested included) of the
+    # step's period, B_prev the same of the period before (_storage_holding.seam_terms).
+    from flextool.engine.model.core._storage_holding import seam_terms
     m.add_cstr(
         "nodeBalance_eq",
         over      = over,
         sense     = "==",
-        lhs_terms = _node_balance_terms(b),
+        lhs_terms = {**_node_balance_terms(b), **seam_terms(b)},
         rhs_terms = {"neg_inflow": -d.p_inflow},
     )
 
@@ -297,56 +303,71 @@ def _fix_start_terms(b: _Build) -> dict:
 
 
 def start_energy_terms(b: _Build, cells: pl.DataFrame, *, weighted: bool, share: "Param | None" = None,
-                       prefix: str = "fwd_fix") -> dict:
+                       prefix: str = "fwd_fix", period: str = "d") -> dict:
     """The fix_start start energy (MWh) at ``cells`` (n, d, t): storage_state_start × the capacity in service in
     period d (existing + invested − retired, a variable when invested), as the terms of :func:`_fix_start_terms`;
     ``weighted``: each term × (1 − β) of its step (the self-discharge weight of a previous state).  The
     storage_balance_window rows read it unweighted (model/core/_storage_windows.py).  ``share`` ((n,) or (n, d)) in
     place of storage_state_start and the term names ``<prefix>_…``: the baseline of the max holding time
-    (storage_state_reference_value × the capacity, model/core/_storage_holding.py)."""
+    (storage_state_reference_value × the capacity, model/core/_storage_holding.py).  ``period``: the column of
+    ``cells`` that holds the period of the capacity (and of a per-period share), when it is not the row's own d (the
+    baseline of the period before a seam, set on the seam's first step)."""
     d = b.d
     nodes = cells.select("n").unique()
     start, su = (d.p_state_start if share is None else share), d.p_state_unitsize
     loss = b.self_discharge if weighted else None
     terms: dict = {}
+    other = period != "d"
+    over_period: tuple = (period,) if other else ()
+    if other:
+        # The capacity (and a per-period share) of the period in ``period``: the terms sum over it onto (n, d, t).
+        if "d" in start.dims:
+            start = Param(tuple(period if x == "d" else x for x in start.dims), start.frame.rename({"d": period}))
+
+    def at_cells(frame: pl.DataFrame) -> pl.DataFrame:
+        """``frame`` (with n and the capacity period d) at the rows of ``cells``."""
+        if not other:
+            return frame.join(cells.select("n", "d", "t"), on=["n", "d"], how="inner")
+        return frame.rename({"d": period}).join(cells.select("n", period, "d", "t"), on=["n", period], how="inner")
+
+    def at_period(var):
+        return _var_view(var, "__at_period", {"d": period}, to_axis=True) if other else var
+
     # A sparse Param term combines with the dense −inflow by outer join with
     # 0-fill, so rows outside ``first`` keep their balance.
-    start_energy = ((start * b.cap.existing_state_n).frame
-                    .join(cells, on=["n", "d"], how="inner")
-                    .select("n", "d", "t", "value"))
+    energy = (d.p_state_start if share is None else share) * b.cap.existing_state_n
+    start_energy = at_cells(energy.frame).select("n", "d", "t", "value")
     if start_energy.height > 0:
         terms[f"{prefix}_existing_pos"] = Param(("n", "d", "t"),
                                               _keep_prev_values(b, start_energy) if weighted else start_energy)
     if b.has_invest_n:
         invested = _var_view(b.v_invest_n, "__at_fwd_fix", {"d": "d_invest"},
                              to_axis=True)
-        alive = (_entity_rows(b.cap.alive, "e", nodes, "n")
-                 .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        alive = at_cells(_entity_rows(b.cap.alive, "e", nodes, "n"))
         if alive.height > 0:
-            term = Sum(Where(invested * start * su, alive), over=("d_invest",))
+            term = Sum(Where(invested * start * su, alive), over=("d_invest", *over_period))
             terms[f"{prefix}_invest_pos"] = term if loss is None else term * loss.keep_prev
     if b.has_divest_n:
         divested = _var_view(b.v_divest_n, "__at_fwd_fix", {"d": "d_divest"},
                              to_axis=True)
-        active = (_entity_rows(b.cap.retired_frame("n"), "n", nodes, "n")
-                  .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        active = at_cells(_entity_rows(b.cap.retired_frame("n"), "n", nodes, "n"))
         if active.height > 0:
-            term = Sum(Where(divested * start * su, active), over=("d_divest",))
+            term = Sum(Where(divested * start * su, active), over=("d_divest", *over_period))
             terms[f"{prefix}_divest_neg"] = -(term if loss is None else term * loss.keep_prev)
     built = _retire_built.retired(b, "n")
     if built is not None:
-        rows = (_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n")
-                .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        rows = at_cells(_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
-            term = Where(built * start * su, rows)
+            term = Where(at_period(built) * start * su, rows)
+            term = Sum(term, over=over_period) if other else term
             terms[f"{prefix}_divest_built_neg"] = -(term if loss is None else term * loss.keep_prev)
     ext = _extend.extended(b, "n")
     if ext is not None:
         # The extended storage capacity in service (_extend): a capacity term, as an investment's.
-        rows = (_entity_rows(_extend.extended_frame(b, "n"), "n", nodes, "n")
-                .join(cells.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        rows = at_cells(_entity_rows(_extend.extended_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
-            term = Where(ext * start * su, rows)
+            term = Where(at_period(ext) * start * su, rows)
+            term = Sum(term, over=over_period) if other else term
             terms[f"{prefix}_extended_pos"] = term if loss is None else term * loss.keep_prev
     return terms
 

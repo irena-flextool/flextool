@@ -42,7 +42,7 @@ carriers, named metric columns for multi-value):
     cumulative_flowgroup   [group, period, flow, hours, weight]
     window_start_state     [kind, entity, period, start, value]
     window_realized        [kind, entity, period, start, value, hours, limit]
-    holding_history        [node, period, start, duration, q_in, q_out]
+    holding_history        [node, period, start, duration, q_in, q_out, baseline]
 
 Phase 4.1a moved ``cumulative_commodity`` and ``cum_sim_hours`` to their
 canonical column names (matching the ``solve_data/`` Provider key
@@ -253,7 +253,9 @@ class SolveHandoff:
     # longest holding time before the end of the last realized step (and the carried rows of earlier solves still
     # inside it), MWh as at that end (decayed by the self-discharge since): ``period`` the base period, ``start`` /
     # ``duration`` the step's hours on the step clock.  A later solve adds the part of them inside each step's
-    # holding window.  Routed per node (``solve._carry_routing.CarryRouter.holding_history``).  Producer:
+    # holding window.  ``baseline``: the storage's baseline energy (MWh) in the period of the last realized step; a
+    # later solve that starts in another period moves the state by the change of the baseline (the seam).  Routed per
+    # node (``solve._carry_routing.CarryRouter.holding_history``).  Producer:
     # ``model/core/_storage_holding_handoff.holding_history_handoff``.
     holding_history: pl.DataFrame | None = None
 

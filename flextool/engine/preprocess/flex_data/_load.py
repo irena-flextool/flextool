@@ -893,6 +893,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         # use_reference_value without fix_start: the start comes from the reference value (owner decision, Phase 5).
         _reference_start_as_fix_start(flex_data)
+        _holding_owns_its_ends(flex_data)
 
         # Phase 4.6 — end-of-load FlexData → Enum sweep.  With the global
         # flipped on above, the cascade emits Enum-typed dim columns
@@ -1009,6 +1010,28 @@ def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
     flex_data.p_state_start = Param(("n",), frame)
     from flextool.engine import _behaviour_changes
     _behaviour_changes.notice("storage_reference_start", "nodes", names, solve="")
+
+
+#: The storage_roll_end kinds that set where a rolling chain ends (at, or at least at, a level of its start): a storage
+#: with a max holding time ends at its baseline instead (scope_carry stays: it says where the roll's state starts).
+ROLL_END_CONDITIONS = ("anchor", "close", "anchor_share", "close_share", "wrap_end", "match_first", "match",
+                       "scope_anchor", "scope_close")
+
+
+def _holding_owns_its_ends(flex_data: "FlexData") -> None:
+    """A storage with a max holding time starts and ends at its baseline (``model/core/_storage_holding.py``): its
+    rolling end conditions (:data:`ROLL_END_CONDITIONS` of ``storage_roll_end``) are dropped; they would hold its end
+    at the level it started from although its baseline may change between periods."""
+    sre = flex_data.storage_roll_end
+    if sre is None or sre.height == 0:
+        return
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    held = sorted(holding_nodes(flex_data))
+    if not held:
+        return
+    drop = pl.col("n").cast(pl.Utf8).is_in(held) & pl.col("kind").is_in(list(ROLL_END_CONDITIONS))
+    kept = sre.filter(~drop)
+    flex_data.storage_roll_end = kept if kept.height > 0 else None
 
 
 def _check_holding_start(flex_data: "FlexData", fixed: set) -> None:

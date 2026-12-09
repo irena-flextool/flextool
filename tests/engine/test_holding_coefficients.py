@@ -46,7 +46,7 @@ def test_carried_history_stops_at_the_solve_start() -> None:
     from flextool.engine.model.core._storage_holding import carried_history
 
     hist = pl.DataFrame({"node": ["S"] * 3, "period": ["p"] * 3, "start": [3.0, 5.0, 6.0], "duration": [1.0] * 3,
-                         "q_in": [10.0, 20.0, 30.0], "q_out": [0.0] * 3})
+                         "q_in": [10.0, 20.0, 30.0], "q_out": [0.0] * 3, "baseline": [50.0] * 3})
     starts = pl.DataFrame({"n": ["S"], "period": ["p"], "first_hour": [6.0]})
     rows = carried_history(SimpleNamespace(holding_history=hist), starts, pl.DataFrame(), None)
     assert rows.sort("start").select("start", "q_in").rows() == [(3.0, 10.0), (5.0, 20.0)]

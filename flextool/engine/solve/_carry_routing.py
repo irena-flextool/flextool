@@ -192,7 +192,8 @@ class CarryRouter:
         :meth:`roll_end_state`); None when no entry holds one."""
         return self._latest_rows("holding_history", 1, {"node": pl.Utf8, "period": pl.Utf8, "start": pl.Float64,
                                                         "duration": pl.Float64, "q_in": pl.Float64,
-                                                        "q_out": pl.Float64}, solve, first_step, quiet)
+                                                        "q_out": pl.Float64, "baseline": pl.Float64}, solve,
+                                 first_step, quiet)
 
     def _latest_rows(self, field: str, keys: int, schema: dict, solve: str, first_step: "tuple[str, str] | None",
                      quiet: "set | frozenset") -> "pl.DataFrame | None":

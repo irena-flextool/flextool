@@ -165,6 +165,13 @@ def _cyclic_start_pin_steps(b: _Build) -> "pl.DataFrame | None":
         return None
     nodes = cyclic.join(coef.frame.select(pl.col("n").cast(cyclic.schema["n"], strict=False)), on="n", how="inner")
     nodes = _self_discharge.without_nodes(nodes, _self_discharge.carried_nodes(d))
+    # A storage with a max holding time is at its baseline where its cycle wraps (storage_holding_baseline) and its
+    # first step starts from the baseline of its own period (_storage_holding.seam_terms): no start pin.
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    held = holding_nodes(d)
+    if nodes is not None and held:
+        nodes = nodes.filter(~pl.col("n").cast(pl.Utf8).is_in(sorted(held)))
+        nodes = nodes if nodes.height > 0 else None
     if nodes is None:
         return None
     # The step each node's first step starts from: its wrap under the node's own lag (the lags of the state
@@ -208,7 +215,8 @@ def _eq_storage_start_binding_cyclic(b: _Build) -> None:
     #   + state_start[n]·retired[n,d′]
     #   = state_start[n] · capacity[n,d′] / state_unitsize[n]
     #   ∀ n ∈ (storage_fix_start ∪ storage_roll_end(wrap_end)) ∩ (bind_within_timeblock ∪ bind_within_solve
-    #     ∪ bind_within_period ∪ looping nodeStateBlock), n ∉ carried, (n,d,t) ∈ nodeState_first_dt,
+    #     ∪ bind_within_period ∪ looping nodeStateBlock), n ∉ carried, n ∉ max holding time storages (their wrap
+    #     target is at their baseline: storage_holding_baseline), (n,d,t) ∈ nodeState_first_dt,
     #     (d′,t′) = the step (d,t) starts from (the node's wrap), (n,d′,t′) ∉ the steps
     #     node_balance_fix_quantity_eq_lower fixes or storage_follow_quantity_ge / _floor bound
     # The first step of a cyclic node starts from its wrap target, so the start state is pinned there, to the
@@ -574,6 +582,9 @@ def _end_match_nodes(b: _Build) -> "tuple[pl.DataFrame | None, pl.DataFrame | No
         forward = forward.join(nested, on="n", how="anti")
     if _has_rows(d.nodeState_rp):
         forward = forward.join(d.nodeState_rp.select(pl.col("n").cast(pl.Utf8)), on="n", how="anti")
+    # A storage with a max holding time ends at its baseline (storage_holding_baseline), not at a match of its start.
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    forward = forward.filter(~pl.col("n").is_in(sorted(holding_nodes(d))))
     if forward.height == 0:
         return none
 
@@ -621,7 +632,8 @@ def _eq_storage_end_match(b: _Build) -> None:
     # ─── EQ. ─── storage_state_end_match ─────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d_end,t_end] − v_state[n,d,t]  ≥  0
-    #   ∀ n ∈ bind_forward_only, (n,d,t) ∈ nodeState_first_dt with a free start (no fix_start, n ∉ carried),
+    #   ∀ n ∈ bind_forward_only \ max holding time storages, (n,d,t) ∈ nodeState_first_dt with a free start (no
+    #     fix_start, n ∉ carried),
     #     (n,d_end,t_end) ∈ nodeState_last_dt, d_end ∈ period_last, storage_solve_at_model_end
     #     (or n ∈ storage_roll_end(match_first): the first roll of a rolling solve), no upper-level fix on n
     # The matching end: a forward chain that starts free (the solve chooses the level of the first step, which has
@@ -648,7 +660,8 @@ def _eq_storage_end_match(b: _Build) -> None:
     # ─── EQ. ─── storage_state_end_match_share ───────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d_end,t_end] − state_start[n]·invested[n,d] + state_start[n]·retired[n,d]  ≥  0
-    #   ∀ n ∈ bind_forward_only ∩ storage_fix_start, n ∉ carried, (n,d,t) ∈ nodeState_first_dt, the solve can
+    #   ∀ n ∈ bind_forward_only ∩ storage_fix_start \ max holding time storages, n ∉ carried, (n,d,t) ∈
+    #     nodeState_first_dt, the solve can
     #     invest in n in d (nd_invest_set), not fix_start_end with state_end ≥ state_start; (n,d_end,t_end) as above
     # The matching end of a fix_start start on capacity the solve can invest in: the start on the capacity the solve
     # adds in the first period (state units) comes back by the end of the model, so storage is not built as a fuel

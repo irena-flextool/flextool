@@ -302,16 +302,22 @@ def previous_steps(links: list[StateLink]) -> pl.DataFrame:
 
 
 def self_discharge_energy(d, *, state: pl.DataFrame, rp_start: "pl.DataFrame | None", start: "pl.DataFrame | None",
-                          carry: "pl.DataFrame | None", open_first: "pl.DataFrame | None") -> "pl.DataFrame | None":
+                          carry: "pl.DataFrame | None", open_first: "pl.DataFrame | None",
+                          chosen=None) -> "pl.DataFrame | None":
     """The self-discharge of every storage step of a solved solve, MWh per step: ``(n, d, t, value)``.
 
     ``state``: the solve's v_state ``(n, d, t, value)`` (state units).  The previous state S⁻ of a step: the
     linked step's state (:func:`state_links`), ``rp_start`` ``(n, d, t, value)`` (v_state_rp_start at the
     representative blocks' first steps), ``start`` / ``carry`` ``(n, d, t, value)`` (start energy / carried
-    state in MWh at an open chain's first step), ``open_first`` ``(n, d, t)`` (an open first step: S⁻ = S).
+    state in MWh at an open chain's first step), ``open_first`` ``(n, d, t)`` (an open first step: S⁻ = S),
+    ``chosen`` (:func:`fix_start_energy`): the solved capacity variables, for the change of a max holding time's
+    baseline (MWh) that nodeBalance_eq adds to S⁻ at the first step of a period (``core._storage_holding.seam_energy``;
+    no change without ``chosen``).
     Coarse-step and block totals are spread over their fine steps by Δt/Δ_b (a constant rate within the step).
     None when no storage node has a positive loss.
     """
+    from flextool.engine.model.core._storage_holding import seam_energy
+    seam = seam_energy(d, chosen) if chosen is not None else None
     def utf8(frame: pl.DataFrame) -> pl.DataFrame:
         return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t") if c in frame.columns])
 
@@ -342,7 +348,11 @@ def self_discharge_energy(d, *, state: pl.DataFrame, rp_start: "pl.DataFrame | N
                                                               "prev_energy": pl.Float64}))
     w = (w.join(prev_state, on=["n", "d", "t"], how="left")
          .join(prev_energy, on=["n", "d", "t"], how="left")
-         .with_columns(prev=pl.coalesce(pl.col("prev_state") * pl.col("su"), pl.col("prev_energy"), pl.lit(0.0)))
+         .with_columns(prev=pl.coalesce(pl.col("prev_state") * pl.col("su"), pl.col("prev_energy"), pl.lit(0.0))))
+    if seam is not None and seam.height > 0:
+        w = (w.join(utf8(seam).select("n", "d", "t", pl.col("value").alias("_seam")), on=["n", "d", "t"], how="left")
+             .with_columns(prev=pl.col("prev") + pl.col("_seam").fill_null(0.0)).drop("_seam"))
+    w = (w
          .with_columns(value=pl.col("alpha") * pl.col("S") * pl.col("su") + pl.col("beta") * pl.col("prev")))
     grouped = _grouped_steps(d)
     if grouped is not None:
@@ -565,11 +575,21 @@ def fix_start_energy(d, chosen) -> "pl.DataFrame | None":
     fix_first = fix_start_first(d)
     if fix_first is None:
         return None
-    fix_first = fix_first.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t"))
+    share = d.p_state_start.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").cast(pl.Float64))
+    return capacity_energy(d, fix_first.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")), share, chosen,
+                           per_period=False)
+
+
+def capacity_energy(d, cells: pl.DataFrame, share: pl.DataFrame, chosen, *, per_period: bool,
+                    period: str = "d") -> pl.DataFrame:
+    """``(n, d, t, value)``: ``share`` (``(n, d, value)`` with ``per_period``, else ``(n, value)``; Utf8 keys) × the
+    capacity in service (existing + invested − retired, MWh) of a solved solve at ``cells`` (n, d, t; Utf8), in the
+    period of the cell's column ``period`` (``chosen``: :func:`fix_start_energy`)."""
+    cells = cells.with_columns(d_cap=pl.col(period))
     su = d.p_state_unitsize.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").alias("su"))
     cap = (d.p_state_existing_capacity.frame
-           .select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("value").alias("cap")))
-    built = pl.DataFrame(schema={"n": pl.Utf8, "d": pl.Utf8, "built": pl.Float64})
+           .select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8).alias("d_cap"), pl.col("value").alias("cap")))
+    built = pl.DataFrame(schema={"n": pl.Utf8, "d_cap": pl.Utf8, "built": pl.Float64})
     from flextool.engine.preprocess.params._cohorts import in_service
     frames = in_service(d)
     for var, frame, ent, d_col, sign in (("v_invest_n", frames.alive, "e", "d_invest", 1.0),
@@ -580,16 +600,17 @@ def fix_start_energy(d, chosen) -> "pl.DataFrame | None":
         if picked is None or picked.height == 0:
             continue
         alive = frame.select(pl.col(ent).cast(pl.Utf8).alias("n"), pl.col(d_col).cast(pl.Utf8),
-                             pl.col("d").cast(pl.Utf8))
-        part = (alive.join(picked, on=["n", d_col], how="inner").group_by("n", "d")
+                             pl.col("d").cast(pl.Utf8).alias("d_cap"))
+        part = (alive.join(picked, on=["n", d_col], how="inner").group_by("n", "d_cap")
                 .agg((pl.col("value").sum() * sign).alias("built")))
         built = pl.concat([built, part], how="vertical")
-    built = built.group_by("n", "d").agg(pl.col("built").sum())
-    return (fix_first
-            .join(d.p_state_start.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").alias("ss")),
-                  on="n", how="inner")
-            .join(cap, on=["n", "d"], how="left").join(su, on="n", how="left")
-            .join(built, on=["n", "d"], how="left")
+    built = built.group_by("n", "d_cap").agg(pl.col("built").sum())
+    keys = ["n", "d_cap"] if per_period else ["n"]
+    share = share.rename({"d": "d_cap"}) if per_period else share
+    return (cells
+            .join(share.select(*keys, pl.col("value").alias("ss")), on=keys, how="inner")
+            .join(cap, on=["n", "d_cap"], how="left").join(su, on="n", how="left")
+            .join(built, on=["n", "d_cap"], how="left")
             .select("n", "d", "t", value=pl.col("ss") * (pl.col("cap").fill_null(0.0)
                                                          + pl.col("built").fill_null(0.0) * pl.col("su"))))
 
