@@ -1451,7 +1451,6 @@ def write_stochastic_sheet_v2(
         return
 
     pname = spec.parameter_names[0]
-    entity_label = _build_entity_def_label(spec)
     dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout="timeseries")
     desc = _get_param_description(pname, spec.entity_classes, db_contents)
 
@@ -1542,13 +1541,9 @@ def write_stochastic_sheet_v2(
     row_types: dict[int, str] = {cur_row: "param_info"}
     cur_row += 1
 
-    # Row 2: entity
-    ws.cell(row=cur_row, column=def_col, value=entity_label)
-    for col_idx, (alt, byname, ec, _flat) in enumerate(columns, start=def_col + 1):
-        if byname:
-            ws.cell(row=cur_row, column=col_idx, value=str(_to_native(byname[0])))
-    row_types[cur_row] = "entity"
-    cur_row += 1
+    # Rows 2..: entity (one row per dimension) and the filter row of merged classes
+    cur_row, _filter_row = _write_transposed_entity_rows(
+        ws, spec, def_col, [(ec, byname) for _alt, byname, ec, _flat in columns], cur_row, row_types)
 
     # Row 3: index labels + alternative
     for i in range(n_index_cols):
@@ -2350,6 +2345,32 @@ def _build_entity_def_label(spec: SheetSpec) -> str:
             parts.append(f"{cls_name}: ({dims})")
         return f"entity: ({', '.join(parts)})"
     return f"entity: {dims}"
+
+
+def _write_transposed_entity_rows(
+    ws: Worksheet, spec: SheetSpec, label_col: int, entities: list[tuple[str, tuple]], row: int,
+    row_types: dict[int, str],
+) -> tuple[int, int | None]:
+    """Write the entity header rows of a transposed (_t / _s) sheet from *row* on: the entity definition and the
+    first element of each data column's entity, then one row per further dimension (labelled with its name), then,
+    for merged classes, the filter row (the class's direction).  *entities* holds each data column's (class,
+    byname), the columns starting right of *label_col*.  Returns the next free row and the filter row (or None)."""
+    for dim_idx, dim_name in enumerate(spec.entity_columns):
+        ws.cell(row=row, column=label_col, value=_build_entity_def_label(spec) if dim_idx == 0 else dim_name)
+        for col_idx, (_ec, byname) in enumerate(entities, start=label_col + 1):
+            if dim_idx < len(byname):
+                ws.cell(row=row, column=col_idx, value=str(_to_native(byname[dim_idx])))
+        row_types[row] = "entity"
+        row += 1
+    filter_label = _build_filter_label(spec)
+    if not filter_label:
+        return row, None
+    ws.cell(row=row, column=label_col, value=filter_label)
+    for col_idx, (ec, _byname) in enumerate(entities, start=label_col + 1):
+        if direction := _get_direction(ec, spec):
+            ws.cell(row=row, column=col_idx, value=direction)
+    row_types[row] = "entity"
+    return row + 1, row
 
 
 def _build_filter_label(spec: SheetSpec) -> str | None:
@@ -3389,9 +3410,7 @@ def write_timeseries_sheet_v2(
     sorted_times = sorted(all_time_indexes)
 
     single_param = len(spec.parameter_names) == 1
-    n_entity_dims = len(spec.entity_columns)
     has_direction = spec.direction_column is not None
-    _build_entity_def_label(spec)
 
     # ── Build header rows following canonical order ───────────────
     row_types: dict[int, str] = {}
@@ -3443,40 +3462,9 @@ def write_timeseries_sheet_v2(
         row_types[cur_row] = "index name"
         cur_row += 1
 
-    # entity row — simplified label (just dimension names, not full mapping)
-    if n_entity_dims <= 1:
-        simple_label = f"entity: {spec.entity_columns[0]}"
-        ws.cell(row=cur_row, column=2, value=simple_label)
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            if byname:
-                ws.cell(row=cur_row, column=col_idx, value=str(_to_native(byname[0])))
-        row_types[cur_row] = "entity"
-        cur_row += 1
-    else:
-        # Multi-dim: one row per dimension
-        for dim_idx in range(n_entity_dims):
-            if dim_idx == 0:
-                ws.cell(row=cur_row, column=2, value=f"entity: {', '.join(spec.entity_columns)}")
-            else:
-                ws.cell(row=cur_row, column=2, value=spec.entity_columns[dim_idx])
-            for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-                if dim_idx < len(byname):
-                    ws.cell(row=cur_row, column=col_idx, value=str(_to_native(byname[dim_idx])))
-            row_types[cur_row] = "entity"
-            cur_row += 1
-
-    # filter row (for merged classes with direction) — simple label + dropdown
-    filter_row_num = None
-    if has_direction:
-        filter_row_num = cur_row
-        ws.cell(row=cur_row, column=2, value=spec.direction_column)
-        filter_values = sorted(set(spec.direction_map.values()))
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            direction = _get_direction(ec, spec)
-            if direction:
-                ws.cell(row=cur_row, column=col_idx, value=direction)
-        row_types[cur_row] = "entity"
-        cur_row += 1
+    # entity rows (one per dimension) and the filter row of merged classes
+    cur_row, filter_row_num = _write_transposed_entity_rows(
+        ws, spec, 2, [(ec, byname) for ec, byname, _p, _a, _m in columns], cur_row, row_types)
 
     # alternative row
     ws.cell(row=cur_row, column=2, value="alternative")

@@ -38,7 +38,7 @@ solves the same model, and a model without the new values solves the same LP as 
   make a soft target, such as a reservoir rule curve (CUR/MWh per hour on a storage state). Constants, period and
   time maps and fee ladders are accepted, as for the user constraints. New result tables `profile_fee_dt_eefstp` /
   `profile_fee_d_eefstp` and the cost line `profile fee`. In an Excel workbook a number fee is on the class's
-  `_c` / `_p` / `_t` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
+  `_c` / `_p` / `_t` / `_s` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
   `_fee_below`, `connection_profile_fee_above` / `_fee_below` and `storage_profile_fee_above` / `_fee_below`.
   Reference: Units, "Compliance fees on profiles".
 - **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
@@ -62,6 +62,16 @@ solves the same model, and a model without the new values solves the same LP as 
 - **Reserve price unit label is CUR/MWh.** The reserve price was labelled CUR/MW in the unit row of the CSV and
   Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
   one hour, CUR/MWh (the unit of `penalty_reserve`, CUR per MW per hour).  The values do not change.
+
+### Fixes
+
+- **Excel time series and multi-index maps of multi-dimensional classes import.** On a `_t` or `_s` sheet the
+  importer read only the first part of the entity name of a class with several dimensions (for example
+  `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
+  an `_s` sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
+  The merged `unit__inputNode` / `unit__outputNode` sheets tell the two classes apart by a `filter` row on
+  `unit_node_t`, and get a `unit_node_s` sheet for stochastic-time `other_operational_cost`, which an export used to
+  drop.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 

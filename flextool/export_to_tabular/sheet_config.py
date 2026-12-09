@@ -313,6 +313,39 @@ def _sheet_name_in_order(name: str, sheet_order: list[str]) -> bool:
     return name in sheet_order
 
 
+def _goes_to_stochastic_sheet(types: set[str], pdef: dict, db_contents: DatabaseContents, classes: list[str],
+                              pname: str) -> bool:
+    """Whether a parameter gets a multi-index (_s) sheet: it takes a stochastic map, or it is a 2-D map (e.g.
+    period + time) without a stochastic type and the database holds such a value of one of *classes*."""
+    return "stochastic" in types or ("2d_map" in (pdef.get("parameter_type_list") or ()) and any(
+        _has_nested_map_values(db_contents, cls, pname) for cls in classes))
+
+
+def _stochastic_specs(display_name: str, params: list[str], classes: list[str], entity_cols: list[str],
+                      param_defs: dict[str, dict], sheet_order: list[str], direction_col: str | None = None,
+                      direction_map: dict[str, str] | None = None) -> list[SheetSpec]:
+    """One multi-index (_s) sheet per parameter: ``<name>_s`` when there is one (unless sheet_order names its
+    ``<name>_s_<parameter>`` sheet), else ``<name>_s_<parameter>``.  Merged classes (*direction_map*) get the
+    filter row that tells them apart."""
+    specs: list[SheetSpec] = []
+    for pname in params:
+        one = len(params) == 1 and not _sheet_name_in_order(f"{display_name}_s_{pname}", sheet_order)
+        spec = SheetSpec(
+            sheet_name=f"{display_name}_s" if one else f"{display_name}_s_{pname}",
+            layout="stochastic",
+            entity_classes=list(classes),
+            entity_columns=entity_cols,
+            direction_column=direction_col,
+            direction_map=dict(direction_map or {}),
+            has_entity_alternative=False,
+        )
+        spec._raw_params = [pname]  # type: ignore[attr-defined]
+        spec._primary_class = classes[0]  # type: ignore[attr-defined]
+        spec._all_param_defs = param_defs  # type: ignore[attr-defined]
+        specs.append(spec)
+    return specs
+
+
 def build_sheet_specs(
     db_contents: DatabaseContents,
     settings: dict | None = None,
@@ -404,6 +437,7 @@ def build_sheet_specs(
             "constant": [],
             "periodic": [],
             "timeseries": [],
+            "stochastic": [],
         }
         for pname, pdef in remaining_params.items():
             types = classify_param_types(
@@ -417,6 +451,8 @@ def build_sheet_specs(
                 layout_params["periodic"].append(pname)
             if "timeseries" in types:
                 layout_params["timeseries"].append(pname)
+            if _goes_to_stochastic_sheet(types, pdef, db_contents, class_names, pname):
+                layout_params["stochastic"].append(pname)
             # Check for actual time-indexed values across merged classes
             if "periodic" in types and "timeseries" not in types:
                 for cls_name in class_names:
@@ -465,6 +501,8 @@ def build_sheet_specs(
             spec._primary_class = class_names[0]  # type: ignore[attr-defined]
             spec._all_param_defs = all_param_defs  # type: ignore[attr-defined]
             specs.append(spec)
+        specs.extend(_stochastic_specs(group_name, layout_params["stochastic"], class_names, entity_cols,
+                                       all_param_defs, sheet_order, direction_col, direction_map))
 
         for cls_name in class_names:
             handled_classes.add(cls_name)
@@ -652,12 +690,7 @@ def build_sheet_specs(
                 layout_params["periodic"].append(pname)
             if "timeseries" in types:
                 layout_params["timeseries"].append(pname)
-            if "stochastic" in types:
-                layout_params["stochastic"].append(pname)
-            elif "2d_map" in (pdef.get("parameter_type_list") or ()) and _has_nested_map_values(
-                    db_contents, cls_name, pname):
-                # A 2-D map (e.g. period + time) without a stochastic type: written on its own
-                # multi-index sheet, only when the database holds such a value.
+            if _goes_to_stochastic_sheet(types, pdef, db_contents, [cls_name], pname):
                 layout_params["stochastic"].append(pname)
             # For params with periodic capability but no 3d_map: check actual DB values
             if "periodic" in types and "timeseries" not in types:
@@ -719,26 +752,8 @@ def build_sheet_specs(
             spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
             specs.append(spec)
 
-        # Stochastic sheets: one per parameter
-        # Use _s when only one stochastic param (unless sheet_order names its _s_paramname sheet), _s_paramname
-        # when multiple
-        n_stoch = len(layout_params["stochastic"])
-        for stoch_pname in layout_params["stochastic"]:
-            if n_stoch == 1 and not _sheet_name_in_order(f"{display_name}_s_{stoch_pname}", sheet_order):
-                sheet_nm = f"{display_name}_s"
-            else:
-                sheet_nm = f"{display_name}_s_{stoch_pname}"
-            stoch_spec = SheetSpec(
-                sheet_name=sheet_nm,
-                layout="stochastic",
-                entity_classes=[cls_name],
-                entity_columns=entity_cols,
-                has_entity_alternative=False,
-            )
-            stoch_spec._raw_params = [stoch_pname]  # type: ignore[attr-defined]
-            stoch_spec._primary_class = cls_name  # type: ignore[attr-defined]
-            stoch_spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
-            specs.append(stoch_spec)
+        specs.extend(_stochastic_specs(display_name, layout_params["stochastic"], [cls_name], entity_cols,
+                                       remaining_param_defs, sheet_order))
 
         # Ladder sheets: one per parameter that takes tier ladders, named ``<class>_<parameter>`` (e.g.
         # ``constraint_fee_above``), as several classes have fee parameters of one name; ``rename_sheets`` may
