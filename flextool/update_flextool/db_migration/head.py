@@ -18,7 +18,7 @@ RERUNNABLE_HEAD_STEP: dict[int, Callable] = {87: _migrate_v87_schema_batch}
 
 def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the schema step of the current release adds: what a database at that version
-    must have (on the classes it has).  4.9.0 has one step, 87 (:func:`v87.v87_head_additions`)."""
+    must have (on the classes it has).  4.8.0 ends with step 87 (:func:`v87.v87_head_additions`)."""
     if FLEXTOOL_DB_VERSION != 87:
         return set(), {}
     return v87_head_additions()

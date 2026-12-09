@@ -1,209 +1,20 @@
-## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data version 87)
+## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85, 86 and 87)
 
-Data version 87 adds parameters and the `constraint_period_method` value *window_total*, and widens the allowed
-value types of `commodity.price`: a migrated database solves the same model, and a model without the new values
-solves the same LP as in 4.8.0, except a chain of solves that splits a period between its solves (see Behaviour
-changes).
+Data versions 85, 86 and 87 (an upgrade from 4.7 runs all three; a tester's v85 or v86 copy gets the later ones). With
+data version 85 a migrated database solves the same model (the exceptions, printed by the migration, are below), and
+the numbers of its results do not change, but the storage results move to tables of their own and results of FlexTool
+4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit profiles,
+where no reserve link of the model has a `max_share` (both fixed, see below), and in the marginal investment value of
+capped investments and of built-in storages (an output fix, below), and with representative periods for
+`*_blended_weights` storages (bounded within their capacity in every base period, below). Testers: the Storages
+reference page has a section "What changed for my storages in 4.8.0". Data version 86 changes results where the
+Behaviour changes below say so: the default `lifetime_method`, a per-period `existing` as a schedule, and the plans an
+upper solve hands to the solves it contains.
 
-### Behaviour changes — read before upgrading
-
-- **A period split across the solves of a chain is one period.** When the solves of a chain each realize a part of
-  one period (their `period_timeset` holds a part of it), each solve took its own part as the whole period: it
-  annualised its hours by its own part, and the results annualised the period's costs, fees and emissions by the
-  largest part. With two equal parts the operating costs, the CO2 fee table and the CO2 total-limit excess came out
-  doubled or more. The period is now as long as the hours the run realizes of it: every solve weighs its hours as
-  hours of that period (its objective is smaller by its part's share), the CO2 and flow-group limits share the
-  period's budget by hours, and the results annualise the period over its real length. User constraints with
-  `constraint_period_method` *period_total* have no row in a solve that holds only a part of the period (warning
-  W-0598), as in the rolls of a rolling solve that do not realize whole periods; when no solve writes them, the run
-  stops with an error. Single and rolling solves, and chains whose solves each realize whole periods, do not
-  change.
-
-### New features
-
-- **Compliance fees on user constraints.** `fee_above` and `fee_below` on a `constraint` put a price [CUR per unit
-  of the constraint] on its left-hand side going above, or staying below, the `constant`. On a side the `sense`
-  makes hard, the limit becomes soft: for example an alternative compliance payment per MWh of shortfall of a
-  renewable portfolio standard. On the free side the fee prices the deviation from a target (the row becomes an
-  equality). The fee is per hour on a row per time step and per year on a period row (`period_total`, or capacity
-  terms only); it takes a constant, a period or time map, or a fee ladder of tiers (`tier` → `price`,
-  `quantity`) whose prices do not decrease. The new result tables `constraint_fee_dt_cstp` / `constraint_fee_d_cstp`
-  give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
-  `user constraint fee` / `user constraint period fee` in a run with a fee. In an Excel workbook a constant, period
-  or time fee is on the `constraint_sense_c` / `_p` / `_t` sheets, a period + time fee (when the database has one)
-  on `constraint_sense_s_fee_above` / `_fee_below` and a fee ladder on `constraint_fee_above` /
-  `constraint_fee_below`. Reference: User constraints, "Compliance fees".
-- **Compliance fees on flow-group limits.** `fee_above_max_cumulative_flow`, `fee_below_min_cumulative_flow`,
-  `fee_above_max_instant_flow` and `fee_below_min_instant_flow` on a `flowGroup` [CUR/MWh] let the net flow go
-  beyond the limit at a price per MWh of violation: a take-or-pay contract, a soft import or export cap. They take a
-  constant, a period map or a fee ladder (the instant fees also a time map); a ladder tier's `quantity` is in MW (of
-  average flow on a cumulative limit). With a fee on a cumulative limit each period pays for its own violation and
-  the whole-model limit of a constant is not added on that side. In a rolling solve or a chain of solves each roll
-  prices the violation of the period so far, against the carried realized flow, and the fee in the results is settled
-  once from the realized flow of the period (a run that ends partway through a period settles pro rata). New result
-  tables `flowGroup_fee_dt_glstp` / `flowGroup_fee_d_glstp` and the cost lines `instant flow fee` /
-  `cumulative flow fee` in a run with such a fee. In an Excel workbook a number fee is on the `flowGroup_c` / `_p`
-  / `_t` / `_s` sheets and a fee ladder on `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`,
-  `fg_fee_above_max_inst` and `fg_fee_below_min_inst`. Reference: Flow groups, "Compliance fees".
-- **Compliance fees on profiles.** `fee_above` and `fee_below` on `unit__node__profile`, `connection__profile` and
-  `storage__profile` (state, charge or discharge) price the flow or the storage going above, or staying below, the
-  profile × availability × capacity; the `profile_method` still says which sides are hard. `fee_below` on an
-  *upper_limit* profile is a curtailment cost [CUR/MWh]: it scales with the capacity in service (so it curbs
-  investment in capacity that would only be curtailed), counts reserve held in the headroom as curtailment, and adds
-  no variable or constraint to the model. A fee on a hard side makes the profile soft; on a *none* profile the fees
-  make a soft target, such as a reservoir rule curve (CUR/MWh per hour on a storage state). Constants, period and
-  time maps and fee ladders are accepted, as for the user constraints. New result tables `profile_fee_dt_eefstp` /
-  `profile_fee_d_eefstp` and the cost line `profile fee`. In an Excel workbook a number fee is on the class's
-  `_c` / `_p` / `_t` / `_s` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
-  `_fee_below`, `connection_profile_fee_above` / `_fee_below` and `storage_profile_fee_above` / `_fee_below`.
-  Reference: Units, "Compliance fees on profiles".
-- **Compliance fees on CO2 caps.** `fee_above_co2_max_period` and `fee_above_co2_max_total` on a `group`
-  [CUR/tCO2] let the group emit above `co2_max_period` / `co2_max_total` at a price per tonne, as under an emission
-  trading system with an excess-emission penalty: the model cuts emissions where that costs less than the fee and
-  pays the fee on the rest, so the reported CO2 price is at most the fee. The period fee takes a constant, a period
-  map or a fee ladder (tier quantities in tCO2/a), the total fee a constant or a ladder (tCO2); no time series. The
-  two caps are separate limits, each priced by its own fee. In a rolling solve or a chain of solves each roll prices
-  the excess so far against the carried realized emissions, and the fee in the results is settled once from the
-  realized emissions (pro rata in a run that ends partway); with `co2_max_nested_method` *cap_from_upper_level* the
-  fee prices the lower rolls' rows whatever their limit from the plan. New result table `group_fee_d_glstp` and the
-  cost line `CO2 fee` in a run with such a fee. In an Excel workbook a number fee is on the `group_c` / `group_p`
-  sheets and a ladder on `group_fee_above_co2_max_period` / `group_fee_above_co2_max_total`. Reference: Groups,
-  "Compliance fees on the CO2 caps".
-- **One page on compliance fees.** The new Concepts page "Compliance fees" explains what the fees of all limits share
-  (hard, free and priced sides, fee ladders, special values, duals capped at the fee, the settlement of carried limits
-  in rolling runs) and links to each family's reference. The AI assistant's slack summary lists the compliance fees of
-  a run (`compliance_fees`: the fee tables and the fee cost lines) apart from the slack penalties.
-- **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
-  and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
-  in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;
-  otherwise every forecast pays the price of the branch marked `realized: yes`. The checks of the other
-  stochastic-time values apply (a forecasts-only fan needs a value for every forecast or none, and a realized branch
-  for a commodity outside such a group; the forecasts must cover the horizon). Fuel-price uncertainty no longer has to be given as
-  `other_operational_cost` on each unit that burns the fuel.
-- **Storage balance windows.** `storage_balance_window` [hours] on a `storage` makes its state at the end of each
-  window of that many hours equal its state at the start of the window: a heat store or a demand-response storage
-  that cycles every day, a storage that returns to its level every week, on top of `storage_binding_method`. On a
-  `group` it acts on the summed state of the group's storages (`group__storage`): one storage may end a window
-  lower and another higher. Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight
-  (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
-  a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
-  that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
-  step, a roll that does not see the end of a window it realises a part of, date-time step names that jump by other
-  than whole days (whole weeks) under a day- (week-) aligned window and *bind_intraperiod_blocks* are errors.
-  Reference: Storages, "Windows".
-- **Window flow limits.** `max_window_flow` / `min_window_flow` [MW] with `flow_window` [hours] on a `flowGroup`
-  limit the average net flow into the group over each window (a weekly minimum release under an annual budget, a
-  daily nomination under a yearly contract), on top of the cumulative and instant limits. The value at a window's
-  first time step applies to the whole window, so a time series gives each window its own value (`inf` at the first
-  hour of the weekend days: a weekday-only limit). The windows are placed as the storage balance windows; a rolling
-  solve or a chain of solves counts what earlier solves realised of a window. A limit without its window length, or
-  the other way round, is an error naming the group. Reference: Flow groups, "Window flow limits".
-- **User constraints per window.** `constraint_period_method` *window_total* with `constraint_window` [hours] writes a
-  user constraint once per window over the window's total: flows in MWh, units online in unit-hours, capacity terms
-  times the window's hours (so "at most 16 full-load hours a day" is one constraint), in plain hours without
-  annualisation. Its `constant` is per window and may be a time series (the value at each window's first step). A
-  state coefficient or a compliance fee on such a constraint is an error. Reference: User constraints, "Window total".
-- **Max holding time of a storage.** `storage_max_advance_time` and `storage_max_delay_time` [hours] on a `storage`
-  limit how long a load-shifting storage (demand response, a pre-heated building) holds energy away from its
-  baseline, `storage_state_reference_value` × the energy capacity: the state above the baseline is at most what
-  entered the storage in the last `storage_max_advance_time` hours (load moved earlier) and the state below it at
-  most what left it in the last `storage_max_delay_time` hours (load moved later), so each shifted unit comes back
-  within its time. Either may be given alone. The storage starts at its baseline and ends at it at the end of each
-  cycle of its `storage_binding_method`; rolling solves and chains of solves hand on the recent history, stochastic
-  forecasts hold their own windows, a step partly inside the hours counts with its share and `self_discharge_loss`
-  is accounted for. On a `group` the limits act on the summed states of its storages (`group__storage`). A storage
-  that can charge and discharge in the same step is warned about (W-0667): *combined_limit* (the default) or
-  *exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
-  end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step, a
-  storage balanced per coarse step or used as a start-up input, and a roll whose horizon ends less than the holding
-  time after its last realised step (with no return to the baseline in between). Where the state runs from one
-  period into the next (*bind_forward_only*, *bind_within_solve*) and the baseline differs between them (a
-  per-period reference value, a capacity change, an investment), the state moves with the baseline at the first step
-  of the next period. The
-  demand response how-to has a new scenario *dr_shift_holding*. Reference: Storages, "Max holding time".
-
-### Improvements
-
-- **An Excel ladder sheet names its parameter.** A ladder sheet (`price_ladder_annual`, `price_ladder_cumulative`,
-  `constraint_fee_above`, ...) has a `ladder` row above the column names that holds the name of the parameter, and
-  the import reads the parameter from there instead of from the sheet name, so a renamed sheet still imports. A
-  workbook of an earlier version, without the row, imports as before.
-- **Reserve prices in the results database.** A run with the results database on writes the reserve price of each
-  reserve, direction and group as `group__reserve__upDown` `price_t` (solve → period → time), the same values as
-  the `reserve_price__upDown__group__dt` table.  A results database made by an earlier version gets the new
-  parameter at the next run.
-- **Reserve price unit label is CUR/MWh.** The reserve price was labelled CUR/MW in the unit row of the CSV and
-  Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
-  one hour, CUR/MWh (the unit of `penalty_reserve`, CUR per MW per hour).  The values do not change.
-
-### Fixes
-
-- **Excel keeps infinite values.** An export wrote an `inf` or `-inf` value as an empty cell (except in the ladder
-  sheets), so it was lost on import: a constant, a step of a time series (where `inf` leaves a limit out, e.g. a
-  `max_instant_flow` on weekdays only), a period or a multi-index value. The export now writes the text `inf` /
-  `-inf` (and `nan` for a stored NaN, which used to vanish too), which the import reads back as a number, as it
-  already did for a typed `inf`.
-- **Excel time series and multi-index maps of multi-dimensional classes import.** On a `_t` or `_s` sheet the
-  importer read only the first part of the entity name of a class with several dimensions (for example
-  `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
-  an `_s` sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
-  The merged `unit__inputNode` / `unit__outputNode` sheets tell the two classes apart by a `filter` row on
-  `unit_node_t`, and get `unit_node_s` / `unit_node_pt` sheets for a stochastic-time or period + time
-  `other_operational_cost`, which an export used to drop. Re-export a workbook of an earlier version to bring such
-  values over: its `_s` sheets of these classes are skipped with a warning, and its `unit_node_t` time series still
-  do not import.
-- **Excel: period + time maps no longer share a sheet with stochastic maps.** A parameter that takes both (for
-  example `unit.efficiency`, `other_operational_cost`, `reservation`) wrote its period + time values into the index
-  columns of the stochastic `_s` sheet when the database also held a stochastic value of it, and the import dropped
-  them. Such period + time values now have a sheet of their own, `<class>_pt` (`<class>_pt_<parameter>` when the
-  class has several). A 2-level map of a parameter that takes no stochastic map stays on its `_s` sheet.
-- **A FlexTool installed from a git worktree is recognised as a git checkout.** In a worktree (`git worktree add`)
-  `.git` is a file, not a directory, so FlexTool took such an editable install for a PyPI install: it showed the
-  version of the last `pip install -e .` instead of the checkout's, and its update offered `pip install --upgrade`
-  instead of `git pull`.
-- **On Linux all text of the GUI follows the desktop's text scaling.** The theme's fonts (buttons, lists, most
-  labels) stayed at their 100 % size while the other text ("Scenarios [S]", frame titles, tree headings) was drawn
-  at the desktop's `Xft.dpi` (GNOME, KDE and Xfce set it from their text scaling, 120 at 125 %), so at 125 % and
-  above the two kinds of text no longer matched. Sizes Tk takes from its own scaling (the plot toolbar's icons,
-  for one) followed the DPI the X server reports, which comes from the screen's physical size (208 on a 4K laptop
-  panel, say) rather than from the desktop, and came out up to 1.7 times too large; without `Xft.dpi` the other
-  text did too, about twice the theme text. Now, as on Windows, Tk's scaling is DPI / 72 and the theme fonts are
-  multiplied by DPI / 96, with the DPI from `Xft.dpi`, else `GDK_SCALE` × 96, else the monitor's DPI from
-  `xrandr`, else the X server's DPI (the last three never below 96), capped so that the 100 % layout (about
-  1280 × 800 pixels) still fits the primary monitor: at most 100 % on 1366 × 768, 135 % on 1920 × 1080 and 180 %
-  on 2560 × 1440. A 125 % desktop on a large enough screen gets a GUI 1.25 times its 100 % size and a 200 % one
-  twice. All Tk fonts follow the same DPI (they are set in pixels, as Tk draws a size in points at `Xft.dpi`),
-  also in the dialogs that had fixed sizes (solver settings, update, database upgrade), and the UI font size
-  setting now changes the theme's text too. `FLEXTOOL_DPI` still overrides without a cap (one below 96 now also
-  shrinks the theme fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens
-  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), its
-  "Project:" label is no longer covered by the project list at large text sizes, the text of the update and
-  database-upgrade dialogs wraps at a width that grows with the display scale (440 px at 100 %), and the solver
-  settings dialog's heading follows the UI font.
-- **The result viewer gives the plots more room.** Without a saved divider position the Scenarios / Plots column
-  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for; the position is
-  saved only when the divider was dragged. A position saved by an earlier version stays until **Reset window
-  layout** (UI settings). A plot's
-  `subplots_per_row` is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
-  they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
-  number that fits. Then, down to one column, the drawing area itself narrows to fit, to at least 3 inches (below
-  that the plot area scrolls); the labels and legend keep their size. Horizontal bar plots narrow their bars the
-  same way but keep their columns; vertical bar plots and the PNG files are unchanged.
-- **The execution window's settings take two rows:** their names on the first, the controls under them. The single
-  row needed about 1650 pixels and was cut off on 1366-pixel screens.
-
-## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
-
-Data versions 85 and 86 (an upgrade from 4.7 runs both; a tester's v85 copy gets 86). With data version 85 a migrated
-database solves the same model (the exceptions, printed by the migration, are below), and the numbers of its results
-do not change, but the storage results move to tables of their own and results of FlexTool 4.7 are no longer plotted
-(re-run the scenarios). Results change only where a connection profile meets unit profiles, where no reserve link of
-the model has a `max_share` (both fixed, see below), and in the marginal investment value of capped investments and of
-built-in storages (an output fix, below), and with representative periods for `*_blended_weights` storages (bounded
-within their capacity in every base period, below). Testers: the Storages reference page has a section "What changed
-for my storages in 4.8.0". Data version 86 changes results where the Behaviour changes below say so: the default
-`lifetime_method`, a per-period `existing` as a schedule, and the plans an upper solve hands to the solves it
-contains.
+Data version 87 adds parameters and the `constraint_period_method` value *window_total*, and widens the allowed value
+types of `commodity.price`: a database migrated from 86 solves the same model, and a model without the new values
+solves the same LP as with data version 86, except a chain of solves that splits a period between its solves (see
+Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
@@ -426,6 +237,17 @@ contains.
   realized; those rows are gone too). When it is the run's only solve, the dispatch tables and the tables per time
   step are not written, the cost tables have only the investment and fixed cost categories, and `summary_solve`
   gives the Benders upper bound as the objective with the investment and fixed cost lines only.
+- **A period split across the solves of a chain is one period.** When the solves of a chain each realize a part of
+  one period (their `period_timeset` holds a part of it), each solve took its own part as the whole period: it
+  annualised its hours by its own part, and the results annualised the period's costs, fees and emissions by the
+  largest part. With two equal parts the operating costs, the CO2 fee table and the CO2 total-limit excess came out
+  doubled or more. The period is now as long as the hours the run realizes of it: every solve weighs its hours as
+  hours of that period (its objective is smaller by its part's share), the CO2 and flow-group limits share the
+  period's budget by hours, and the results annualise the period over its real length. User constraints with
+  `constraint_period_method` *period_total* have no row in a solve that holds only a part of the period (warning
+  W-0598), as in the rolls of a rolling solve that do not realize whole periods; when no solve writes them, the run
+  stops with an error. Single and rolling solves, and chains whose solves each realize whole periods, do not
+  change.
 
 ### New features
 
@@ -556,6 +378,106 @@ contains.
   periods, or a rolling one, cannot hand the plan (a configuration error). A nested solve whose `co2_max_total`
   follows the plan need not see every period of the model; the solve that contains it still must. Result table
   `group__co2_plan__period__t` (group "9. extras"): the planned and realised cumulative CO2 and each roll's limit.
+- **Compliance fees on user constraints.** `fee_above` and `fee_below` on a `constraint` put a price [CUR per unit
+  of the constraint] on its left-hand side going above, or staying below, the `constant`. On a side the `sense`
+  makes hard, the limit becomes soft: for example an alternative compliance payment per MWh of shortfall of a
+  renewable portfolio standard. On the free side the fee prices the deviation from a target (the row becomes an
+  equality). The fee is per hour on a row per time step and per year on a period row (`period_total`, or capacity
+  terms only); it takes a constant, a period or time map, or a fee ladder of tiers (`tier` → `price`,
+  `quantity`) whose prices do not decrease. The new result tables `constraint_fee_dt_cstp` / `constraint_fee_d_cstp`
+  give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
+  `user constraint fee` / `user constraint period fee` in a run with a fee. In an Excel workbook a constant, period
+  or time fee is on the `constraint_sense_c` / `_p` / `_t` sheets, a period + time fee (when the database has one)
+  on `constraint_sense_s_fee_above` / `_fee_below` and a fee ladder on `constraint_fee_above` /
+  `constraint_fee_below`. Reference: User constraints, "Compliance fees".
+- **Compliance fees on flow-group limits.** `fee_above_max_cumulative_flow`, `fee_below_min_cumulative_flow`,
+  `fee_above_max_instant_flow` and `fee_below_min_instant_flow` on a `flowGroup` [CUR/MWh] let the net flow go
+  beyond the limit at a price per MWh of violation: a take-or-pay contract, a soft import or export cap. They take a
+  constant, a period map or a fee ladder (the instant fees also a time map); a ladder tier's `quantity` is in MW (of
+  average flow on a cumulative limit). With a fee on a cumulative limit each period pays for its own violation and
+  the whole-model limit of a constant is not added on that side. In a rolling solve or a chain of solves each roll
+  prices the violation of the period so far, against the carried realized flow, and the fee in the results is settled
+  once from the realized flow of the period (a run that ends partway through a period settles pro rata). New result
+  tables `flowGroup_fee_dt_glstp` / `flowGroup_fee_d_glstp` and the cost lines `instant flow fee` /
+  `cumulative flow fee` in a run with such a fee. In an Excel workbook a number fee is on the `flowGroup_c` / `_p`
+  / `_t` / `_s` sheets and a fee ladder on `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`,
+  `fg_fee_above_max_inst` and `fg_fee_below_min_inst`. Reference: Flow groups, "Compliance fees".
+- **Compliance fees on profiles.** `fee_above` and `fee_below` on `unit__node__profile`, `connection__profile` and
+  `storage__profile` (state, charge or discharge) price the flow or the storage going above, or staying below, the
+  profile × availability × capacity; the `profile_method` still says which sides are hard. `fee_below` on an
+  *upper_limit* profile is a curtailment cost [CUR/MWh]: it scales with the capacity in service (so it curbs
+  investment in capacity that would only be curtailed), counts reserve held in the headroom as curtailment, and adds
+  no variable or constraint to the model. A fee on a hard side makes the profile soft; on a *none* profile the fees
+  make a soft target, such as a reservoir rule curve (CUR/MWh per hour on a storage state). Constants, period and
+  time maps and fee ladders are accepted, as for the user constraints. New result tables `profile_fee_dt_eefstp` /
+  `profile_fee_d_eefstp` and the cost line `profile fee`. In an Excel workbook a number fee is on the class's
+  `_c` / `_p` / `_t` / `_s` sheets (`unit_node_profile_c`, ...) and a fee ladder on `unit_node_profile_fee_above` /
+  `_fee_below`, `connection_profile_fee_above` / `_fee_below` and `storage_profile_fee_above` / `_fee_below`.
+  Reference: Units, "Compliance fees on profiles".
+- **Compliance fees on CO2 caps.** `fee_above_co2_max_period` and `fee_above_co2_max_total` on a `group`
+  [CUR/tCO2] let the group emit above `co2_max_period` / `co2_max_total` at a price per tonne, as under an emission
+  trading system with an excess-emission penalty: the model cuts emissions where that costs less than the fee and
+  pays the fee on the rest, so the reported CO2 price is at most the fee. The period fee takes a constant, a period
+  map or a fee ladder (tier quantities in tCO2/a), the total fee a constant or a ladder (tCO2); no time series. The
+  two caps are separate limits, each priced by its own fee. In a rolling solve or a chain of solves each roll prices
+  the excess so far against the carried realized emissions, and the fee in the results is settled once from the
+  realized emissions (pro rata in a run that ends partway); with `co2_max_nested_method` *cap_from_upper_level* the
+  fee prices the lower rolls' rows whatever their limit from the plan. New result table `group_fee_d_glstp` and the
+  cost line `CO2 fee` in a run with such a fee. In an Excel workbook a number fee is on the `group_c` / `group_p`
+  sheets and a ladder on `group_fee_above_co2_max_period` / `group_fee_above_co2_max_total`. Reference: Groups,
+  "Compliance fees on the CO2 caps".
+- **One page on compliance fees.** The new Concepts page "Compliance fees" explains what the fees of all limits share
+  (hard, free and priced sides, fee ladders, special values, duals capped at the fee, the settlement of carried limits
+  in rolling runs) and links to each family's reference. The AI assistant's slack summary lists the compliance fees of
+  a run (`compliance_fees`: the fee tables and the fee cost lines) apart from the slack penalties.
+- **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
+  and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
+  in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;
+  otherwise every forecast pays the price of the branch marked `realized: yes`. The checks of the other
+  stochastic-time values apply (a forecasts-only fan needs a value for every forecast or none, and a realized branch
+  for a commodity outside such a group; the forecasts must cover the horizon). Fuel-price uncertainty no longer has to be given as
+  `other_operational_cost` on each unit that burns the fuel.
+- **Storage balance windows.** `storage_balance_window` [hours] on a `storage` makes its state at the end of each
+  window of that many hours equal its state at the start of the window: a heat store or a demand-response storage
+  that cycles every day, a storage that returns to its level every week, on top of `storage_binding_method`. On a
+  `group` it acts on the summed state of the group's storages (`group__storage`): one storage may end a window
+  lower and another higher. Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight
+  (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
+  a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
+  that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
+  step, a roll that does not see the end of a window it realises a part of, date-time step names that jump by other
+  than whole days (whole weeks) under a day- (week-) aligned window and *bind_intraperiod_blocks* are errors.
+  Reference: Storages, "Windows".
+- **Window flow limits.** `max_window_flow` / `min_window_flow` [MW] with `flow_window` [hours] on a `flowGroup`
+  limit the average net flow into the group over each window (a weekly minimum release under an annual budget, a
+  daily nomination under a yearly contract), on top of the cumulative and instant limits. The value at a window's
+  first time step applies to the whole window, so a time series gives each window its own value (`inf` at the first
+  hour of the weekend days: a weekday-only limit). The windows are placed as the storage balance windows; a rolling
+  solve or a chain of solves counts what earlier solves realised of a window. A limit without its window length, or
+  the other way round, is an error naming the group. Reference: Flow groups, "Window flow limits".
+- **User constraints per window.** `constraint_period_method` *window_total* with `constraint_window` [hours] writes a
+  user constraint once per window over the window's total: flows in MWh, units online in unit-hours, capacity terms
+  times the window's hours (so "at most 16 full-load hours a day" is one constraint), in plain hours without
+  annualisation. Its `constant` is per window and may be a time series (the value at each window's first step). A
+  state coefficient or a compliance fee on such a constraint is an error. Reference: User constraints, "Window total".
+- **Max holding time of a storage.** `storage_max_advance_time` and `storage_max_delay_time` [hours] on a `storage`
+  limit how long a load-shifting storage (demand response, a pre-heated building) holds energy away from its
+  baseline, `storage_state_reference_value` × the energy capacity: the state above the baseline is at most what
+  entered the storage in the last `storage_max_advance_time` hours (load moved earlier) and the state below it at
+  most what left it in the last `storage_max_delay_time` hours (load moved later), so each shifted unit comes back
+  within its time. Either may be given alone. The storage starts at its baseline and ends at it at the end of each
+  cycle of its `storage_binding_method`; rolling solves and chains of solves hand on the recent history, stochastic
+  forecasts hold their own windows, a step partly inside the hours counts with its share and `self_discharge_loss`
+  is accounted for. On a `group` the limits act on the summed states of its storages (`group__storage`). A storage
+  that can charge and discharge in the same step is warned about (W-0667): *combined_limit* (the default) or
+  *exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
+  end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step, a
+  storage balanced per coarse step or used as a start-up input, and a roll whose horizon ends less than the holding
+  time after its last realised step (with no return to the baseline in between). Where the state runs from one
+  period into the next (*bind_forward_only*, *bind_within_solve*) and the baseline differs between them (a
+  per-period reference value, a capacity change, an investment), the state moves with the baseline at the first step
+  of the next period. The
+  demand response how-to has a new scenario *dr_shift_holding*. Reference: Storages, "Max holding time".
 
 ### Improvements
 
@@ -617,6 +539,17 @@ contains.
   *fix_nothing*, *fix_quantity*, *fix_price*, *fix_usage* keep their names), and **`fix_storage_periods` is
   `plans_to_lower_solve_periods`** (solve): the periods for which a solve hands its plans to the solves it contains.
   The upgrade to data version 86 renames them in your database; results do not change.
+- **An Excel ladder sheet names its parameter.** A ladder sheet (`price_ladder_annual`, `price_ladder_cumulative`,
+  `constraint_fee_above`, ...) has a `ladder` row above the column names that holds the name of the parameter, and
+  the import reads the parameter from there instead of from the sheet name, so a renamed sheet still imports. A
+  workbook of an earlier version, without the row, imports as before.
+- **Reserve prices in the results database.** A run with the results database on writes the reserve price of each
+  reserve, direction and group as `group__reserve__upDown` `price_t` (solve → period → time), the same values as
+  the `reserve_price__upDown__group__dt` table.  A results database made by an earlier version gets the new
+  parameter at the next run.
+- **Reserve price unit label is CUR/MWh.** The reserve price was labelled CUR/MW in the unit row of the CSV and
+  Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
+  one hour, CUR/MWh (the unit of `penalty_reserve`, CUR per MW per hour).  The values do not change.
 
 ### Fixes
 
@@ -669,6 +602,66 @@ contains.
   period prices") and in the results database as the `node` parameter `price_period`: per solve and period, the
   cost of one more MWh of demand in the period, in the same price base as `price_t`. In a rolling solve each roll
   reports its own price for the periods it realizes. Models without such nodes get no new table.
+- **Excel keeps infinite values.** An export wrote an `inf` or `-inf` value as an empty cell (except in the ladder
+  sheets), so it was lost on import: a constant, a step of a time series (where `inf` leaves a limit out, e.g. a
+  `max_instant_flow` on weekdays only), a period or a multi-index value. The export now writes the text `inf` /
+  `-inf` (and `nan` for a stored NaN, which used to vanish too), which the import reads back as a number, as it
+  already did for a typed `inf`.
+- **Excel time series and multi-index maps of multi-dimensional classes import.** On a `_t` or `_s` sheet the
+  importer read only the first part of the entity name of a class with several dimensions (for example
+  `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
+  an `_s` sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
+  The merged `unit__inputNode` / `unit__outputNode` sheets tell the two classes apart by a `filter` row on
+  `unit_node_t`, and get `unit_node_s` / `unit_node_pt` sheets for a stochastic-time or period + time
+  `other_operational_cost`, which an export used to drop. Re-export a workbook of an earlier version to bring such
+  values over: its `_s` sheets of these classes are skipped with a warning, and its `unit_node_t` time series still
+  do not import.
+- **Excel: period + time maps no longer share a sheet with stochastic maps.** A parameter that takes both (for
+  example `unit.efficiency`, `other_operational_cost`, `reservation`) wrote its period + time values into the index
+  columns of the stochastic `_s` sheet when the database also held a stochastic value of it, and the import dropped
+  them. Such period + time values now have a sheet of their own, `<class>_pt` (`<class>_pt_<parameter>` when the
+  class has several). A 2-level map of a parameter that takes no stochastic map stays on its `_s` sheet.
+- **A FlexTool installed from a git worktree is recognised as a git checkout.** In a worktree (`git worktree add`)
+  `.git` is a file, not a directory, so FlexTool took such an editable install for a PyPI install: it showed the
+  version of the last `pip install -e .` instead of the checkout's, and its update offered `pip install --upgrade`
+  instead of `git pull`.
+- **On Linux all text of the GUI follows the desktop's text scaling.** The theme's fonts (buttons, lists, most
+  labels) stayed at their 100 % size while the other text ("Scenarios [S]", frame titles, tree headings) was drawn
+  at the desktop's `Xft.dpi` (GNOME, KDE and Xfce set it from their text scaling, 120 at 125 %), so at 125 % and
+  above the two kinds of text no longer matched. Sizes Tk takes from its own scaling (the plot toolbar's icons,
+  for one) followed the DPI the X server reports, which comes from the screen's physical size (208 on a 4K laptop
+  panel, say) rather than from the desktop, and came out up to 1.7 times too large; without `Xft.dpi` the other
+  text did too, about twice the theme text. Now, as on Windows, Tk's scaling is DPI / 72 and the theme fonts are
+  multiplied by DPI / 96, with the DPI from `Xft.dpi`, else `GDK_SCALE` × 96, else the monitor's DPI from
+  `xrandr`, else the X server's DPI (the last three never below 96), capped so that the 100 % layout (about
+  1280 × 800 pixels) still fits the primary monitor: at most 100 % on 1366 × 768, 135 % on 1920 × 1080 and 180 %
+  on 2560 × 1440. A 125 % desktop on a large enough screen gets a GUI 1.25 times its 100 % size and a 200 % one
+  twice. All Tk fonts follow the same DPI (they are set in pixels, as Tk draws a size in points at `Xft.dpi`),
+  also in the dialogs that had fixed sizes (solver settings, update, database upgrade), and the UI font size
+  setting now changes the theme's text too. `FLEXTOOL_DPI` still overrides without a cap (one below 96 now also
+  shrinks the theme fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens
+  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), its
+  "Project:" label is no longer covered by the project list at large text sizes, the text of the update and
+  database-upgrade dialogs wraps at a width that grows with the display scale (440 px at 100 %), and the solver
+  settings dialog's heading follows the UI font.
+- **The result viewer gives the plots more room.** Without a saved divider position the Scenarios / Plots column
+  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for; the position is
+  saved only when the divider was dragged. A position saved by an earlier version stays until **Reset window
+  layout** (UI settings). A plot's
+  `subplots_per_row` is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
+  they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
+  number that fits. Then, down to one column, the drawing area itself narrows to fit, to at least 3 inches (below
+  that the plot area scrolls); the labels and legend keep their size. Horizontal bar plots narrow their bars the
+  same way but keep their columns; vertical bar plots and the PNG files are unchanged.
+- **The execution window's settings take two rows:** their names on the first, the controls under them. The single
+  row needed about 1650 pixels and was cut off on 1366-pixel screens.
+- **The start energy of a `fix_start` storage counts retired and extended capacity in the results.** Where a
+  storage's capacity at a fixed start includes model-built capacity retired by then, or extended capacity, the model
+  already fixed the start at `storage_state_start` × that capacity, but the results took the start energy without
+  them. So the self-discharge loss reported at that step, and the start level handed on to the next solve (a nested
+  lower-level solve starting from the upper solve's level, a rolling solve's cyclic or scope start), were off by
+  `storage_state_start` × the retired or extended capacity. Both now use the capacity the model uses; models without
+  retired built or extended storage capacity do not change.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 

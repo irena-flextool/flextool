@@ -1,4 +1,4 @@
-"""Data version 87 (FlexTool 4.9.0): the compliance fees of the priced limits (``constraint.fee_above`` /
+"""Data version 87 (FlexTool 4.8.0): the compliance fees of the priced limits (``constraint.fee_above`` /
 ``fee_below``).
 
 A database at 86 with a constraint ``c`` (sense less_than, constant 5 in alternative A) migrated to 87:

@@ -1,7 +1,7 @@
-"""Data version 87 (FlexTool 4.9.0): one step, :func:`_migrate_v87_schema_batch`, made of one part per feature.  The
-parts so far: the compliance fees of the priced limits on user constraints (``constraint.fee_above`` /
-``fee_below``), on profiles (``unit__node__profile``, ``connection__profile``, ``storage__profile``) and on
-flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …) and on the CO2 caps
+"""Data version 87 (FlexTool 4.8.0, after data versions 85 and 86): one step, :func:`_migrate_v87_schema_batch`, made
+of one part per feature.  The parts: the compliance fees of the priced limits on user constraints
+(``constraint.fee_above`` / ``fee_below``), on profiles (``unit__node__profile``, ``connection__profile``,
+``storage__profile``), on flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …) and on the CO2 caps
 (``group.fee_above_co2_max_period`` / ``fee_above_co2_max_total``), the stochastic commodity price
 (``commodity.price`` takes a stochastic-time map), the storage balance windows (``storage.storage_balance_window``,
 ``group.storage_balance_window``), the window limits (``flowGroup.flow_window`` / ``max_window_flow`` /
