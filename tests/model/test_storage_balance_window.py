@@ -272,3 +272,75 @@ def test_a1_period_map_is_the_constant(tmp_path_factory) -> None:
     assert (cstr_over(build(mapped.flex_data), "storage_balance_window").sort("t").rows()
             == cstr_over(build(constant.flex_data), "storage_balance_window").sort("t").rows())
 
+
+# ── A7: a chain of two solves whose first solve starts inside a window ───────────────────────────────────────────
+#
+# A1's storage (W = 24) with storage_solve_horizon_method use_reference_price, the stored energy valued at 50
+# CUR/MWh at the end of each solve.  cheap only at t0007; elec inflow -20.25 at t0018.  Solve s1 holds p2020
+# t0007-t0012 (it starts 6 h after the timeline's first step), s2 t0013-t0048.  The first window is t0007-t0024 (the
+# 0-24 h window, shortened by the period's first step): s1 sees no end of it.  s1 charges 22.222 MWh into the state
+# at t0007 (its flow limit; 25 MWh from cheap at 10, worth 22.5 x 50 at its end).  s2 continues that window from the state at
+# its start that s1 hands over (0): the state at t0024 returns to 0, so the 22.5 MWh give the 20.25 MWh of t0018.  A window that s2
+# started at its own first step (state 22.5) would end at 22.5 and peak would serve t0018.
+
+REFERENCE_PRICE = dict(storage_solve_horizon_method="use_reference_price", storage_state_reference_price=50.0)
+
+
+def _chain_solves(timeline: str, first: tuple[str, float], second: tuple[str, float]) -> tuple:
+    """``(entities, values)`` of the chain s1, s2 (single solves realising p2020) on timesets ts_a / ts_b of
+    ``timeline``, each ``(first step, hours)``."""
+    entities = [["solve", "s1", None], ["solve", "s2", None], ["timeset", "ts_a", None], ["timeset", "ts_b", None]]
+    values = [["model", "flexTool", "solves", b64({"value_type": "str", "data": ["s1", "s2"]}, "array")]]
+    for solve, timeset, (start, hours) in (("s1", "ts_a", first), ("s2", "ts_b", second)):
+        values += [["timeset", timeset, "timeline", b64(timeline, "str")],
+                   ["timeset", timeset, "timeset_duration", b64({"index_type": "str", "data": [[start, hours]]}, "map")],
+                   ["solve", solve, "solve_mode", b64("single_solve", "str")],
+                   ["solve", solve, "period_timeset",
+                    b64({"index_type": "str", "index_name": "period", "data": [["p2020", timeset]]}, "map")],
+                   ["solve", solve, "realized_periods", b64({"value_type": "str", "data": ["p2020"]}, "array")]]
+    return entities, values
+
+
+def test_a7_chain_continues_a_shortened_first_window(tmp_path_factory) -> None:
+    base = _base(steps=48, inflow=[0.0] * 17 + [-20.25] + [0.0] * 30, cheap_avail=[0.0] * 6 + [1.0] + [0.0] * 41)
+    part = _round_trip(**SIZES, **REFERENCE_PRICE, storage_balance_window=24.0)
+    chain = _chain_solves("y2020", ("t0007", 6.0), ("t0013", 36.0))
+    steps = _steps(tmp_path_factory, "twa_a7", base[0] + part[0] + chain[0], base[1] + part[1] + chain[1])
+    s1, s2 = steps["s1"], steps["s2"]
+    assert _state_mwh(s1)[0] == pytest.approx(22.5, abs=1e-6)          # t0007
+    carry = s1.handoff.window_start_state.select("kind", "entity", "period", "value").rows()
+    assert carry == [("node", "S|state", "p2020", pytest.approx(0.0, abs=1e-9))]
+    s2_state = _state_mwh(s2)                                                    # t0013 ... t0048
+    assert s2_state[24 - 13] == pytest.approx(0.0, abs=1e-6)                     # t0024: the window's start, 0
+    assert cstr_over(build(s2.flex_data), "storage_balance_window")["t"].to_list() == ["t0024", "t0048"]
+
+
+# ── A8: the same on a date-time timeline from 06:00 ──────────────────────────────────────────────────────────────
+#
+# A4's timeline (30 hourly steps from 2030-01-01T06:00) and A7's storage; cheap only at 06:00, elec inflow -20.25 at
+# 18:00 on day 1.  s1 holds 06:00-08:00, s2 09:00 - 2030-01-02T11:00.  The first window is 06:00-24:00 (the day's
+# window from midnight, shortened by the timeline's first step).  s1 charges 22.5 MWh at 06:00; s2 continues the
+# window from s1's handed-over start (0): the state at 23:00 (the end of 23:00-24:00) is 0 and the energy serves 18:00.
+
+def test_a8_date_time_chain_continues_the_first_window(tmp_path_factory) -> None:
+    entities = [["timeline", "dtl", None], ["node", "elec", None],
+                ["unit", "cheap", None], ["unit__outputNode", ["cheap", "elec"], None],
+                ["unit", "peak", None], ["unit__outputNode", ["peak", "elec"], None]]
+    values = [["timeline", "dtl", "timestep_duration",
+               b64({"index_type": "str", "data": [[t, 1.0] for t in DT_STEPS]}, "map")],
+              ["node", "elec", "node_type", b64("balance", "str")],
+              ["node", "elec", "inflow", _dt_map({"2030-01-01T18:00:00": -20.25})],
+              ["unit", "cheap", "existing", b64(1000.0, "float")],
+              ["unit", "cheap", "availability", _dt_map({DT_STEPS[0]: 1.0})],
+              ["unit__outputNode", ["cheap", "elec"], "other_operational_cost", b64(10.0, "float")],
+              ["unit", "peak", "existing", b64(200.0, "float")],
+              ["unit__outputNode", ["peak", "elec"], "other_operational_cost", b64(100.0, "float")]]
+    chain = _chain_solves("dtl", (DT_STEPS[0], 3.0), (DT_STEPS[3], 27.0))
+    part = _round_trip(**SIZES, **REFERENCE_PRICE, storage_balance_window=24.0)
+    steps = _steps(tmp_path_factory, "twa_a8", entities + part[0] + chain[0], values + part[1] + chain[1])
+    s1, s2 = steps["s1"], steps["s2"]
+    assert _state_mwh(s1)[0] == pytest.approx(22.5, abs=1e-6)          # 06:00
+    assert _state_mwh(s2)[23 - 9] == pytest.approx(0.0, abs=1e-6)                # 23:00
+    assert cstr_over(build(s2.flex_data), "storage_balance_window")["t"].to_list() == ["2030-01-01T23:00:00",
+                                                                                      "2030-01-02T11:00:00"]
+

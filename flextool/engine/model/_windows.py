@@ -21,7 +21,8 @@ API (each frame has Utf8 keys ``d`` / ``t``, hours Float64):
 * :func:`time_path` — ``(d, t, d_prev, t_prev)``: the step each step continues in time (none at a window-ending
   gap, a block start or the start of the solve).
 * :func:`step_windows` — the window of length W (per entity and period) that holds each step:
-  ``(*keys, d, t, w_start, w_end, closes)``; ``closes``: the step ends its window.
+  ``(*keys, d, t, w_start, w_end, w_key, closes)``; ``closes``: the step ends its window; ``w_key``: the key by which
+  a later solve or roll that continues the window finds its carried part (:func:`with_carry`).
 * :func:`walk_back` — from anchor steps back along each one's path (or its entity's own path) to an hour
   ``from_hour``: the members with the share of their hours after ``from_hour`` (a step partly after it counts with
   that share: the per-step sliding windows of max holding time use this with ``from_hour`` = end − N), and per anchor
@@ -115,9 +116,12 @@ def time_path(d, clk: pl.DataFrame) -> pl.DataFrame:
 
 def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, what: str, entity: str,
                  names: "dict[str, str] | None" = None) -> pl.DataFrame:
-    """``(*keys, d, t, w_start, w_end, closes)``: for each entity (``keys``) and step of its periods, the window of
-    length ``lengths.value`` (``(*keys, d, value)``, hours) that holds the step; ``w_start`` / ``w_end`` in hours
-    from the start of the timeline, cut by the step's gap-free piece; ``closes``: the step ends at ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
+    """``(*keys, d, t, w_start, w_end, w_key, closes)``: for each entity (``keys``) and step of its periods, the
+    window of length ``lengths.value`` (``(*keys, d, value)``, hours) that holds the step; ``w_start`` / ``w_end`` in
+    hours from the start of the timeline, cut by the step's gap-free piece; ``w_key`` the window's key: the start of
+    its span before that cut (hours, as ``w_start``), the same in every solve and roll that holds part of the window
+    (a solve that starts inside a window cuts ``w_start`` at its first step, the solve that continues it does not
+    know that cut); ``closes``: the step ends at ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
     e.g. ``storage``; ``names`` maps a key value to the name to show), the parameter ``what``, the length and the
     step."""
     w = lengths.select(*keys, pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("W"))
@@ -143,9 +147,25 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
             f"24 h starts at midnight, of 168 h on Monday 00:00).")
     w_start = pl.max_horizontal(pl.col("_ns"), pl.col("piece_start").fill_null(float("-inf")))
     w_end = pl.min_horizontal(pl.col("_ne"), pl.col("piece_end").fill_null(float("inf")))
-    return (steps.with_columns(w_start=w_start, w_end=w_end)
+    return (steps.with_columns(w_start=w_start, w_end=w_end, w_key=pl.col("_ns"))
             .with_columns(closes=(pl.col("end") - pl.col("w_end")).abs() < EPS)
-            .select(*keys, "d", "t", "w_start", "w_end", "closes"))
+            .select(*keys, "d", "t", "w_start", "w_end", "w_key", "closes"))
+
+
+def with_carry(frame: pl.DataFrame, carry: "pl.DataFrame | None", kind: str, key: str,
+               columns: dict[str, str]) -> pl.DataFrame:
+    """``frame`` (``key``, ``period``, ``w_key``, ...) with the carried part of each window an earlier solve began:
+    the ``columns`` (carrier column -> new name) of the carrier rows ``carry`` (``(kind, entity, period, start,
+    ...)``, ``SolveHandoff.window_start_state`` / ``window_realized``) of ``kind`` whose ``(entity, period, start)``
+    is the window's ``(key, period, w_key)``; null where none matches.  The one rule by which a window is the same
+    window in every solve and roll that holds part of it."""
+    if carry is None or carry.height == 0:
+        return frame.with_columns(pl.lit(None, pl.Float64).alias(new) for new in columns.values())
+    carry = (carry.filter(pl.col("kind") == kind)
+             .select(pl.col("entity").cast(pl.Utf8).alias(key), pl.col("period").cast(pl.Utf8),
+                     pl.col("start").round(6).alias("_wk"), *(pl.col(c).alias(n) for c, n in columns.items())))
+    return (frame.with_columns(_wk=pl.col("w_key").round(6))
+            .join(carry, on=[key, "period", "_wk"], how="left").drop("_wk"))
 
 
 @dataclass(frozen=True)
@@ -228,8 +248,8 @@ class FixedWindows:
 
     ``steps``: :func:`step_windows`.  ``first``: ``(*keys, d_end, t_end, d_first, t_first, reached)``, each closing
     window's last step ``(d_end, t_end)`` and its first step (:func:`window_firsts`).  ``starts``: ``(*keys, d_end,
-    t_end, period, w_start)``, the window's base period and start (hours from the start of the timeline), the key of
-    a carried window start.  :meth:`members` walks each window (:func:`walk_back`): its steps, share 1.
+    t_end, period, w_start, w_key)``, the window's base period, start (hours from the start of the timeline) and key
+    (:func:`step_windows`, the key of a carried window part).  :meth:`members` walks each window (:func:`walk_back`): its steps, share 1.
     """
     keys: tuple[str, ...]
     clk: pl.DataFrame
@@ -266,7 +286,7 @@ def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entit
     path = time_path(d, clk)
     starts = (closing.join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
               .select(*keys, pl.col("d").alias("d_end"), pl.col("t").alias("t_end"), pl.col("base").alias("period"),
-                      "w_start"))
+                      "w_start", "w_key"))
     return FixedWindows(keys=tuple(keys), clk=clk, path=path, steps=steps,
                         first=_firsts_of(clk, path, steps, closing, keys),
                         starts=starts)
@@ -275,7 +295,7 @@ def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entit
 def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, *, what: str, entity: str,
                    names: "dict[str, str] | None" = None) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
     """The window of each entity that holds the step ``at`` (``(d, t)``, e.g. the last realized step): ``(windows,
-    first)`` with ``windows`` = ``(*keys, d, t, period, w_start, w_end, closes)`` and ``first`` its first step on
+    first)`` with ``windows`` = ``(*keys, d, t, period, w_start, w_end, w_key, closes)`` and ``first`` its first step on
     the path (``(*keys, d_end, t_end, d_first, t_first, reached)``, :func:`window_firsts`); None when no entity has
     a window there."""
     clk = clock(d)
@@ -288,4 +308,4 @@ def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, 
     first = _firsts_of(clk, time_path(d, clk),
                        steps.join(held.select(*keys, "w_start").unique(), on=[*keys, "w_start"], how="semi"), held,
                        keys)
-    return held.select(*keys, "d", "t", "period", "w_start", "w_end", "closes"), first
+    return held.select(*keys, "d", "t", "period", "w_start", "w_end", "w_key", "closes"), first

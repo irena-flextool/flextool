@@ -101,7 +101,7 @@ def check_rolling_horizon(d, lengths: pl.DataFrame, key: str, *, what: str, enti
 class WindowRows:
     """The windows that end in the solve.
 
-    ``rows``: ``(key, d_end, t_end, period, w_start, d_first, t_first, reached, hours)`` per window, at its last step
+    ``rows``: ``(key, d_end, t_end, period, w_start, w_key, d_first, t_first, reached, hours)`` per window, at its last step
     ``(d_end, t_end)``; ``hours`` = Σ of its steps' durations in the solve.  ``members``: ``(key, d_end, t_end, d, t,
     weight)``, each step of each window with its duration [h].
     """
@@ -126,7 +126,7 @@ def window_rows(d, lengths: pl.DataFrame, key: str, *, what: str, entity: str, s
            .group_by(key, "d_end", "t_end", maintain_order=True).agg(pl.col("weight").sum().alias("hours")))
     rows = (fw.first.join(fw.starts, on=[key, "d_end", "t_end"], how="inner")
             .join(own, on=[key, "d_end", "t_end"], how="inner")
-            .select(key, "d_end", "t_end", "period", "w_start", "d_first", "t_first", "reached", "hours")
+            .select(key, "d_end", "t_end", "period", "w_start", "w_key", "d_first", "t_first", "reached", "hours")
             .sort(key, "d_end", "t_end"))
     return WindowRows(rows=rows, members=members)
 
@@ -185,16 +185,8 @@ def carried(d, rows: pl.DataFrame, key: str, kind: str, solve: "str | None") -> 
     earlier = rows.filter(~pl.col("reached"))
     if earlier.height == 0:
         return empty
-    carry = getattr(d, "window_realized", None)
-    if _has_rows(carry):
-        carry = (carry.filter(pl.col("kind") == kind)
-                 .select(pl.col("entity").alias(key), "period", pl.col("start").round(6).alias("_ws"),
-                         carried="value", carried_hours="hours", carried_limit="limit"))
-        earlier = (earlier.with_columns(_ws=pl.col("w_start").round(6))
-                   .join(carry, on=[key, "period", "_ws"], how="left").drop("_ws"))
-    else:
-        earlier = earlier.with_columns(carried=pl.lit(None, pl.Float64), carried_hours=pl.lit(None, pl.Float64),
-                                       carried_limit=pl.lit(None, pl.Float64))
+    earlier = _windows.with_carry(earlier, getattr(d, "window_realized", None), kind, key,
+                                  {"value": "carried", "hours": "carried_hours", "limit": "carried_limit"})
     missing = earlier.filter(pl.col("carried_hours").is_null())
     if missing.height > 0:
         from flextool import run_warnings

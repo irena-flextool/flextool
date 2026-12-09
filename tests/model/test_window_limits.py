@@ -35,11 +35,11 @@ def _value(v) -> list:
 
 def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | None" = None,
           constraint: "tuple[dict, dict] | None" = None, rolling: "tuple[float, float] | None" = None,
-          chain: "int | None" = None) -> dict:
+          chain: "int | None" = None, first: int = 0) -> dict:
     """The model above.  *units*: ``{name: (capacity, cost)}`` (a cost list is a time series).  *group*: ``(member
     unit, {parameter: value})`` of ``fg``.  *constraint*: ``({parameter: value} of c, {unit: (flow coefficient,
     capacity coefficient or None)})``.  *rolling*: ``(jump, horizon)`` of a rolling solve ``s``.  *chain*: two single
-    solves ``s1`` (the first *chain* hours) and ``s2`` (the rest) instead of the one solve ``s``."""
+    solves ``s1`` (the first *chain* hours, from hour *first*) and ``s2`` (the rest) instead of the one solve ``s``."""
     from flextool.update_flextool.fixture_schema import schema_sections
 
     spec = schema_sections("packed")
@@ -84,7 +84,7 @@ def _spec(*, hours: int, demand: float, units: dict, group: "tuple[str, dict] | 
     timesets = {"s": ("ts",)}
     if chain:
         ents += [["timeset", "ts_a", None], ["timeset", "ts_b", None]]
-        for name, start, n in (("ts_a", steps[0], chain), ("ts_b", steps[chain], hours - chain)):
+        for name, start, n in (("ts_a", steps[first], chain - first), ("ts_b", steps[chain], hours - chain)):
             values += [["timeset", name, "timeline", pack("tl", "str")],
                        ["timeset", name, "timeset_duration", pack(pmap([(start, float(n))], index_name="time"),
                                                                     "map")]]
@@ -292,6 +292,21 @@ def test_c5_chain_carries_the_realised_part(tmp_path) -> None:
         ("max_window_flow", "fg", "p1", 0.0, pytest.approx(120.0), pytest.approx(12.0), pytest.approx(160.0 / 24.0))]
     assert _rows(s1, "maxWindow_flow") == []
     assert _rows(s2, "maxWindow_flow") == ["t0024", "t0048"]
+
+
+# C5 with s1 holding only t0007-t0012: the period's first window is t0007-t0024 (18 h of the 0-24 h window), limited
+# to 160 / 24 x 18 = 120 MWh.  s1 runs cheap in its 6 hours (60 MWh) and hands the window over; s2 continues the same
+# window (not one that starts at its own first step): day 1 ends at 160 / 24 x (12 + 6) - 60 = 60 MWh more
+# (t0013-t0018, where peak is dearest), so cheap gives 120 MWh on day 1.  Day 2 as in the single solve.
+
+def test_c5_chain_continues_a_shortened_first_window(tmp_path) -> None:
+    spec = _spec(hours=48, demand=10.0, units={"cheap": (10.0, 10.0), "peak": (10.0, PEAK_FALLING)},
+                 group=("cheap", {"max_window_flow": 160.0 / 24.0, "flow_window": 24.0}), chain=12, first=6)
+    s1, s2 = _run(spec, tmp_path / "chain")
+    assert _flows(s1, "cheap") == pytest.approx([10.0] * 6, abs=1e-6)
+    assert _flows(s2, "cheap") == pytest.approx([10.0] * 6 + [0.0] * 6 + [10.0] * 16 + [0.0] * 8, abs=1e-6)
+    assert s1.handoff.window_realized.select("kind", "entity", "period", "value", "hours").rows() == [
+        ("max_window_flow", "fg", "p1", pytest.approx(60.0), pytest.approx(6.0))]
 
 
 # ── C6: stochastic forecasts (realization rolls) ─────────────────────────────────────────────────────────────────

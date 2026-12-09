@@ -170,15 +170,9 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
 
 
 def _carried(d, kind: str, frame: pl.DataFrame, key: str) -> pl.DataFrame:
-    """``frame`` (``key``, ``period``, ``w_start``, …) with the carried window-start ``value`` (MWh, null where
-    none matches) of ``d.window_start_state`` (kind ``kind``)."""
-    carry = getattr(d, "window_start_state", None)
-    if not _has_rows(carry):
-        return frame.with_columns(value=pl.lit(None, pl.Float64))
-    carry = (carry.filter(pl.col("kind") == kind)
-             .select(pl.col("entity").alias(key), "period", pl.col("start").round(6).alias("_ws"), "value"))
-    return (frame.with_columns(_ws=pl.col("w_start").round(6))
-            .join(carry, on=[key, "period", "_ws"], how="left").drop("_ws"))
+    """``frame`` (``key``, ``period``, ``w_key``, …) with the carried window-start ``value`` (MWh, null where
+    none matches) of ``d.window_start_state`` (kind ``kind``, :func:`_windows.with_carry`)."""
+    return _windows.with_carry(frame, getattr(d, "window_start_state", None), kind, key, {"value": "value"})
 
 
 def _window_starts(d, fw: "_windows.FixedWindows", key: str, kind: str, solve: "str | None") -> pl.DataFrame:
