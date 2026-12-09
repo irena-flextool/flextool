@@ -320,6 +320,34 @@ def test_fee_zero_warns(tmp_path, coded_log):
     assert log.count("[W-0656]") == 1 and "co2g" in log
 
 
+def test_total_weight_counts_a_split_period_once():
+    """A split realization roll's leaf holds the base period p1 (the jump) and its branch period p1_f (the tail) as
+    one calendar period, plus p2_f: p1 years 5 / inflation_op 4.5, p2 years 5 / inflation_op 3.0 (the branch periods
+    inherit their period's values), branch weights 1, 0.5, 0.5.  The objective weight of the leaf's total row is
+    P · Σ inflation_op / Σ years over the calendar periods: 0.5 · (4.5 + 3.0) / (5 + 5) = 0.375 (counting p1 twice:
+    0.5 · 12 / 15 = 0.4)."""
+    from types import SimpleNamespace
+
+    from polar_high import Param
+
+    from flextool.engine.model.core._co2 import _co2_total_fee_weight
+
+    def per_d(values: dict) -> Param:
+        return Param(("d",), pl.DataFrame({"d": list(values), "value": list(values.values())}))
+
+    periods = ["p1", "p1_f", "p2_f"]
+    d = SimpleNamespace(
+        p_step_duration=Param(("d", "t"), pl.DataFrame({"d": periods, "t": ["t1", "t2", "t3"], "value": [1.0] * 3})),
+        p_inflation_op=per_d({"p1": 4.5, "p1_f": 4.5, "p2_f": 3.0}),
+        pd_branch_weight=per_d({"p1": 1.0, "p1_f": 0.5, "p2_f": 0.5}),
+        p_years_represented_d=per_d({"p1": 5.0, "p1_f": 5.0, "p2_f": 5.0}),
+        period_branch_full=pl.DataFrame({"d": ["p1", "p1", "p2", "p2"], "b": ["p1", "p1_f", "p2", "p2_f"]}))
+    rows = pl.DataFrame({"g": ["co2g"], "leaf": ["L"]})
+    mask = pl.DataFrame({"g": ["co2g"] * 3, "d": periods, "leaf": ["L"] * 3})
+    weight = _co2_total_fee_weight(SimpleNamespace(d=d), rows, mask, 1.0)
+    assert weight.frame["value"].to_list() == pytest.approx([0.375], rel=1e-12)
+
+
 # ---------------------------------------------------------------------------
 # 7. Stochastic: one total row per scenario path, each priced with its probability
 

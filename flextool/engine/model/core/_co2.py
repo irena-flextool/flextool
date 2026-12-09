@@ -5,6 +5,7 @@ from polar_high import Sum, Where, Param
 from flextool.engine.input._axis_enums import join_aligned
 from flextool.engine.model._common import (
     _has_rows,
+    _period_branch_pairs,
     branch_periods_inherit,
     d_period_path,
     leaf_rows,
@@ -474,11 +475,11 @@ def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
 
 
 def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | None", scale: float) -> Param:
-    """``(g[, leaf])`` weight of a total row's fee: F · P_row · Σ_{d∈D} inflation_op[d] / Σ_{d∈D} years_represented[d]
-    (F = horizon_fraction_reached; D = the row's periods with time steps: the leaf's under recourse, else the
-    solve's; P_row = the smallest branch weight of D, the leaf's probability, 1 without recourse).  The excess over
-    the horizon is spread
-    over the row's periods by their represented years, each part discounted like an operating cost of its period."""
+    """``(g[, leaf])`` weight of a total row's fee: F · P_row · Σ_{d∈D'} inflation_op[d] / Σ_{d∈D'}
+    years_represented[d] (F = horizon_fraction_reached; D = the row's periods with time steps: the leaf's under
+    recourse, else the solve's; D' = D with one period per period label; P_row = the smallest branch weight of D, the
+    leaf's probability, 1 without recourse).  The excess over the horizon is spread over the row's periods by their
+    represented years, each part discounted like an operating cost of its period."""
     d = b.d
     lead = list(rows.columns)
     # The periods with time steps in the solve (a stochastic fan's period label has none: no emissions, weight 0).
@@ -507,8 +508,17 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | N
         frame = frame.with_columns(pl.col("y").fill_null(1.0))
     else:
         frame = frame.with_columns(y=pl.lit(1.0))
-    per_row = (frame.sort(*lead, "d").group_by(*lead, maintain_order=True)
-               .agg(pl.col("infl").sum(), pl.col("y").sum(), pl.col("bw").min().alias("p")))
+    # Each calendar period once: a split realization roll's base period (the jump) and its branch period (the tail)
+    # are one period of the leaf, whose LHS counts its represented years once.
+    pairs = _period_branch_pairs(d)
+    label = pl.col("d").cast(pl.Utf8)
+    if pairs is not None:
+        label = label.replace_strict(dict(zip(pairs["br"].to_list(), pairs["anchor"].to_list())), default=label)
+    frame = frame.with_columns(label.alias("__label"))
+    prob = frame.group_by(*lead).agg(pl.col("bw").min().alias("p"))
+    per_row = (frame.sort(*lead, "__label", "d").unique(subset=[*lead, "__label"], keep="first", maintain_order=True)
+               .group_by(*lead, maintain_order=True).agg(pl.col("infl").sum(), pl.col("y").sum()))
+    per_row = join_aligned(per_row, prob, on=lead, how="left")
     return Param(tuple(lead), per_row.select(*lead, value=scale * pl.col("p") * pl.col("infl") / pl.col("y")))
 
 
@@ -523,8 +533,9 @@ def objective_terms(b: _Build):
     # + Σ_{(g,tier,d)} vq_co2_max_period[g,tier,d] · fee_above_co2_max_period[g,d,tier] · f_d_k[d] · inflation_op[d]
     #                                                                                  · bw[d]
     # + Σ_{(g,(leaf),tier)} vq_co2_max_total[_path][g,(leaf),tier] · fee_above_co2_max_total[g,tier]
-    #       · F · P_row · Σ_{d∈D} inflation_op[d] / Σ_{d∈D} years_represented[d]
-    #   F = horizon_fraction_reached;  D = the row's periods with time steps (the leaf's under recourse, else the solve's);
+    #       · F · P_row · Σ_{d∈D'} inflation_op[d] / Σ_{d∈D'} years_represented[d]
+    #   F = horizon_fraction_reached;  D = the row's periods with time steps (the leaf's under recourse, else the
+    #   solve's); D' = D with one period per period label (a split realization roll's jump p and tail p_f are one);
     #   P_row = min_{d∈D} bw[d] (the leaf's probability);  bw = pd_branch_weight[d], 1 where it has no row
     # The compliance fee [CUR/tCO2] of each tier of the excess.  A period row's excess [tCO2/a of the part reached]
     # times f_d_k is the annual excess so far, priced as a year's cost of the period discounted like operations (a
