@@ -1,4 +1,4 @@
-## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price, storage balance windows (data version 87)
+## Release 4.9.0 (unreleased) — compliance fees on limits, stochastic commodity price, storage balance windows, max holding time (data version 87)
 
 Data version 87 adds parameters and widens the allowed value types of `commodity.price`: a migrated database
 solves the same model, and a model without the new values solves the same LP as in 4.8.0.
@@ -88,6 +88,19 @@ solves the same model, and a model without the new values solves the same LP as 
   that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
   step, a `rolling_solve_horizon` shorter than the window and *bind_intraperiod_blocks* are errors. Reference:
   Storages, "Windows".
+- **Max holding time of a storage.** `storage_max_advance_time` and `storage_max_delay_time` [hours] on a `storage`
+  limit how long a load-shifting storage (demand response, a pre-heated building) holds energy away from its
+  baseline, `storage_state_reference_value` × the energy capacity: the state above the baseline is at most what
+  entered the storage in the last `storage_max_advance_time` hours (load moved earlier) and the state below it at
+  most what left it in the last `storage_max_delay_time` hours (load moved later), so each shifted unit comes back
+  within its time. Either may be given alone. The storage starts at its baseline and ends at it at the end of each
+  cycle of its `storage_binding_method`; rolling solves and chains of solves hand on the recent history, stochastic
+  forecasts hold their own windows, a step partly inside the hours counts with its share and `self_discharge_loss`
+  is accounted for. On a `group` the limits act on the summed states of its storages (`group__storage`). A storage
+  that can charge and discharge in the same step is warned about (W-0667): *combined_limit* (the default) or
+  *exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
+  end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step. The
+  demand response how-to has a new scenario *dr_shift_holding*. Reference: Storages, "Max holding time".
 
 ### Improvements
 

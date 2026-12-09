@@ -113,9 +113,37 @@ of 150 €/MWh, since a 110 €/MWh price difference does not pay the 120 €/MW
 are equally cheap, the hours the solver picks are one choice of several equally good ones.
 
 Energy that is moved can also be lost (e.g. a building that cools down): give the storage *town_shift* a
-`self_discharge_loss`. The storage does not require the moved consumption to be made up within the same day or
-within a given number of hours. That would need a storage balance every N hours, which is a possible future
-option.
+`self_discharge_loss`. In *dr_shift* the moved consumption may be made up at any time of the solve; the next
+section limits how long it may wait.
+
+## How to make shifted demand come back within a few hours
+
+**(demand_response.sqlite, scenario: dr_shift_holding)**
+***base - dr_shift - dr_shift_holding***
+
+Consumers accept a shift of a few hours, not of a day. The storage parameters `storage_max_advance_time` and
+`storage_max_delay_time` [hours] set how long consumption may be moved earlier or later. They act around a
+baseline: `storage_state_reference_value` times the storage capacity, the level at which nothing is moved. The
+storage starts and ends at the baseline; above it, consumption has been moved earlier (made up before it was due),
+below it, consumption has been moved later. The alternative *dr_shift_holding* adds to *town_shift*:
+
+- `storage_state_reference_value` 0.5: the baseline is 250 MWh of the 500 MWh;
+- `storage_max_advance_time` 4 and `storage_max_delay_time` 4: consumption moves at most 4 hours either way;
+
+and gives *shift_link* the `transfer_method` *exclusive_mip*, so the link flows in one direction in each hour (with
+a link that may flow both ways in one hour, consumption could be moved back and forth in the same hour and so wait
+longer than 4 hours: warning W-0667, see [Storages, "Max holding time"](../reference/storages.md#max-holding-time)).
+
+In *dr_shift_holding* no demand goes unserved either: the storage again delivers 80 MW at Friday 17–18 and
+130 MW at 19–20 (420 MWh). The consumption cut at 20–21 may be made up until Saturday 00–01, and that hour has a
+price of 40 €/MWh: 130 MWh are made up there. The other 290 MWh must come back within 4 hours of 17:00–20:00, where
+every hour costs 150 €/MWh: consumption moved earlier to Friday 13–16 (the 50 MW left on *peak_plant* in each of
+those hours) and made up at Friday 21–23. The split between the two is one choice of several equally good ones (the
+storage ends 17:00 at 420 MWh, 170 MWh above the baseline, and reaches 0 MWh at 21:00, 250 MWh below it, in the
+solution the solver picks). The energy then costs 290 · 150 + 130 · 40 = 48 700 € instead of 420 · 40 = 16 800 €
+in *dr_shift*, where the consumption was made up on Friday night and on Saturday: the holding times cost 31 900 €
+over the two days. A storage balance every N hours (`storage_balance_window`, e.g. 24 for a daily balance) is the
+simpler alternative: it lets consumption move anywhere within each day, but never across midnight.
 
 ## How to model EV smart charging
 

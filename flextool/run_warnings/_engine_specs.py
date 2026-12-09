@@ -1458,4 +1458,34 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "midnight for a daily window), or give the solves the same `storage_balance_window`."
         ),
     ),
+    WarningSpec(
+        code="W-0667",
+        message="max holding time with charging and discharging in the same step in '{solve}'",
+        title="Max holding time: charge and discharge may flow in the same step",
+        topic=_STORAGE,
+        body=(
+            "These storages have `storage_max_advance_time` or `storage_max_delay_time` (their own or a group's), "
+            "and their charge and discharge can both flow in the same time step: a `node_is_the_storage` storage "
+            "with more than one flow in and out, or a built-in storage with `charge_discharge_method` "
+            "`simultaneous_allowed`. Charging and discharging at once renews the holding window, so shifted energy "
+            "can stay longer than the holding time (in tests 2–23 % more value from the shift for short holding "
+            "times).\n\n"
+            "**How to fix:** use a built-in storage with `charge_discharge_method` `combined_limit` (the default, "
+            "removes nearly all of it) or `exclusive_mip` (removes all of it, an integer variable per step), or "
+            "connect a `node_is_the_storage` storage with one connection whose `transfer_method` is `exclusive_mip`."
+        ),
+    ),
+    WarningSpec(
+        code="W-0668",
+        message="max holding time continued without history in '{solve}'",
+        title="Max holding time: the deviation carried in is treated as just shifted",
+        topic=_STORAGE,
+        body=(
+            "These storages have a max holding time, and this solve continues their state from an earlier solve that "
+            "handed over no holding history for them (for example an earlier solve without the holding time). Their "
+            "carried deviation from the baseline is treated as shifted just before this solve: it must be paid back "
+            "within the holding time from the start of the solve.\n\n"
+            "**How to fix:** give the solves the same `storage_max_advance_time` / `storage_max_delay_time`."
+        ),
+    ),
 ) + BEHAVIOUR_SPECS

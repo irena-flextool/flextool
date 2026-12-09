@@ -11,6 +11,8 @@ from flextool.engine.preprocess.flex_data._readers import _provider_has, _provid
 
 #: The columns of the carried window starts (``SolveHandoff.window_start_state``).
 WINDOW_START_COLUMNS: tuple[str, ...] = ("kind", "entity", "period", "start", "value")
+#: The columns of the carried holding-time history (``SolveHandoff.holding_history``).
+HOLDING_HISTORY_COLUMNS: tuple[str, ...] = ("node", "period", "start", "duration", "q_in", "q_out")
 
 
 def _load_step_clock(sd: Path, *, provider: "object | None" = None) -> pl.DataFrame | None:
@@ -48,3 +50,18 @@ def _load_window_start_state(provider: "object | None") -> pl.DataFrame | None:
         return None
     return raw.select(*(pl.col(c).cast(pl.Utf8) for c in WINDOW_START_COLUMNS[:3]),
                       *(pl.col(c).cast(pl.Float64, strict=False) for c in WINDOW_START_COLUMNS[3:]))
+
+
+def _load_holding_history(provider: "object | None") -> pl.DataFrame | None:
+    """``handoff/holding_history``: what entered and left each holding-time storage node in the realised steps of
+    earlier solves (``(node, period, start, duration, q_in, q_out)``, Utf8 keys, Float64 hours and MWh); None
+    without one."""
+    if provider is None:
+        return None
+    from flextool.engine.preprocess._provider_translators import read_handoff_frame
+
+    raw = read_handoff_frame(provider, K.HANDOFF_HOLDING_HISTORY)
+    if raw is None or raw.height == 0:
+        return None
+    return raw.select(*(pl.col(c).cast(pl.Utf8) for c in HOLDING_HISTORY_COLUMNS[:2]),
+                      *(pl.col(c).cast(pl.Float64, strict=False) for c in HOLDING_HISTORY_COLUMNS[2:]))

@@ -1065,6 +1065,7 @@ def build_handoff_from_solution(
         cum_sim_hours=cum_sim_hours_df,
         cumulative_flowgroup=_fg.flowgroup_handoff(flex_data, sol, prior_handoff, _is_dispatch_sibling_parent),
         window_start_state=_window_start_state(flex_data, sol, last_step),
+        holding_history=_holding_history(flex_data, sol, last_step),
         cycle_start_state=cycle_start_state_df,
         storage_level=storage_level_df,
         storage_level_plan=storage_level_plan_df,
@@ -1082,3 +1083,10 @@ def _window_start_state(flex_data, sol, last_step):
     from flextool.engine.model.core._storage_windows_handoff import window_start_handoff
 
     return window_start_handoff(flex_data, sol, last_step)
+
+
+def _holding_history(flex_data, sol, last_step):
+    """``SolveHandoff.holding_history`` (``model/core/_storage_holding_handoff.holding_history_handoff``)."""
+    from flextool.engine.model.core._storage_holding_handoff import holding_history_handoff
+
+    return holding_history_handoff(flex_data, sol, last_step)

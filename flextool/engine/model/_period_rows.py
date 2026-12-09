@@ -148,6 +148,8 @@ REVIEWED_STEP_LEVEL = frozenset({
     "reserve_total_upper", "rp_block_max_state", "rp_block_state_max", "rp_block_state_min",
     "stateConstantCoarse_eq", "stateConstantWithinBlock_eq", "storage_split_path_end", "storage_follow_quantity_floor",
     "storage_balance_window", "storage_balance_window_group",
+    "storage_holding_advance", "storage_holding_advance_group", "storage_holding_baseline",
+    "storage_holding_baseline_group", "storage_holding_delay", "storage_holding_delay_group",
     "storage_follow_quantity_ge",
     "storage_state_end_binding",
     "storage_state_end_match", "storage_state_end_match_share", "storage_state_fan_start",

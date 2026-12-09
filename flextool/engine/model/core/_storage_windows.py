@@ -217,6 +217,16 @@ def _typed(b: _Build, frame: pl.DataFrame, rename: "dict | None" = None, g_dtype
     return frame.with_columns(exprs) if exprs else frame
 
 
+def group_sum(b: _Build, term, gmap: pl.DataFrame, g_dtype):
+    """``term`` (n, d, t; a Param or an expression) summed over the storages of each group: (g, d, t) at the rows of
+    ``gmap`` (g, n, d, t; typed as v_state, ``g`` as ``g_dtype``)."""
+    if isinstance(term, Param):
+        frame = (_utf8(term.frame).join(_utf8(gmap), on=["n", "d", "t"], how="inner")
+                 .group_by("g", "d", "t").agg(pl.col("value").sum()).sort("g", "d", "t"))
+        return Param(("g", "d", "t"), _typed(b, frame, g_dtype=g_dtype))
+    return Sum(Where(term, gmap), over=("n",))
+
+
 def _start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) -> "tuple[dict, pl.DataFrame]":
     """``(lhs terms, constants)`` of −S⁻ summed onto the rows ``row_keys`` (``n, d, t`` or ``g, d, t``); ``rows``:
     ``(*row_keys, n, src, d_s, t_s, carried)``, one per row and storage.  ``constants``: ``(*row_keys, value)`` (MWh,
@@ -239,13 +249,7 @@ def _start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) ->
         cells = fixed.select("n", "d", "t").unique()
         for name, term in start_energy_terms(b, _typed(b, cells), weighted=False).items():
             if group:
-                gmap = _typed(b, fixed.select("g", "n", "d", "t"), g_dtype=g_dtype)
-                if isinstance(term, Param):
-                    frame = (_utf8(term.frame).join(_utf8(gmap), on=["n", "d", "t"], how="inner")
-                             .group_by("g", "d", "t").agg(pl.col("value").sum()).sort("g", "d", "t"))
-                    term = Param(("g", "d", "t"), _typed(b, frame, g_dtype=g_dtype))
-                else:
-                    term = Sum(Where(term, gmap), over=("n",))
+                term = group_sum(b, term, _typed(b, fixed.select("g", "n", "d", "t"), g_dtype=g_dtype), g_dtype)
             terms[f"start_{name}"] = -term
     const = rows.filter(pl.col("src") == "roll").drop("carried")
     if const.height > 0:

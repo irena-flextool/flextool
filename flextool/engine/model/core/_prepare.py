@@ -421,6 +421,9 @@ def _check_storage_accounting(b: _Build) -> None:
         if _has_rows(frame):
             forward |= set(str(n) for n in frame["n"].to_list())
     forward -= carried
+    # A storage with a max holding time ends its chain at its baseline (storage_holding_baseline): not open.
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    forward -= holding_nodes(d)
     if not forward:
         return
     nested = set()

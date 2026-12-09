@@ -614,3 +614,62 @@ What the storage balance window compares:
   `*_blended_weights` method the windows lie inside the representative blocks, and the first window of a block
   starts from the block's start level.
 
+
+## Max holding time
+
+A load-shifting storage (demand response, a pre-heated building, a battery of electric vehicles that must be charged
+again before the next drive) moves energy in time, but each moved unit must come back within a few hours.
+`storage_max_advance_time` and `storage_max_delay_time` [hours] limit how long the storage may hold energy away
+from its **baseline** b = `storage_state_reference_value` × the energy capacity (invested capacity included):
+
+- `storage_max_advance_time` N_a: load moved earlier. The storage state above the baseline is at most what entered
+  the storage in the last N_a hours: every unit stored above b is taken out within N_a hours.
+- `storage_max_delay_time` N_d: load moved later. The state below the baseline is at most what left the storage in
+  the last N_d hours: every unit taken out below b is put back within N_d hours.
+
+Either may be given alone: the other direction is then limited only by the storage's capacity (with b at 0 the
+storage moves load only one way). With hourly steps and N = 1 a unit moved in one hour returns in the next. The
+rows of each step t (on the storage's state, MWh):
+
+    state(t) − b ≤ Σ a·(what entered the state in the steps of the last N_a hours)
+    b − state(t) ≤ Σ a·(what left the state in the steps of the last N_d hours)
+
+What enters the state is the charge after its loss and a positive `inflow` of the storage; what leaves it is the
+discharge before its loss and a negative `inflow` (for a *node_is_the_storage* storage: every flow into and out of
+its node). A step only partly in the last N hours counts with the share of its hours inside (a 3-h step with N = 4:
+the step itself and a third of the step before). The factor a is 1 without a loss; with `self_discharge_loss` it is
+the part of the step's energy still in the storage at the end of t. When charging and discharging never happen in
+the same step, the rows hold exactly when every moved unit returns within its time (first in, first out).
+
+- **Start and end.** The storage starts at its baseline (it starts as with `fix_start` at the reference value) and
+  ends at it wherever its state chain ends or jumps: at the end of each cycle of its `storage_binding_method`
+  (*bind_within_timeblock*: each timeblock; *bind_within_period*: each period; *bind_within_solve* and
+  *bind_forward_only*: the end of the solve), at a gap in the timeline and at the end of each period. A shift
+  cannot cross these points. A rolling solve ends at b only in the roll that reaches the end, and the next roll
+  continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours
+  (a solve that continues a storage without such a history, for example after a solve without the holding time,
+  treats the carried distance from the baseline as just moved: warning W-0668). Each forecast of a stochastic solve
+  holds its own windows along its path.
+- **Charging and discharging in the same step** renews the window: shifted energy can then stay longer than N. With
+  a built-in storage's `charge_discharge_method` *combined_limit* (the default: charge + discharge ≤ the flow
+  capacity) a storage can hold at most N × the flow capacity / 2 this way (the rotation of a pool of consumers, a
+  fair model of aggregated demand response); *exclusive_mip* (one direction per step, an integer variable per step)
+  removes it; *simultaneous_allowed*, and a *node_is_the_storage* storage with more than one flow in and out, allow
+  up to N × the flow capacity (warning W-0667). A built-in storage with a holding time keeps a charge and a discharge
+  flow of its own (never the one signed flow of a lossless *simultaneous_allowed* storage).
+- **Self-discharge with b > 0**: the loss acts on the whole state, so the leak of the baseline energy is a deficit
+  that nothing moved explains: the storage charges it back as it leaks.
+- **A group** (`group__storage`) with `storage_max_advance_time` / `storage_max_delay_time` limits the summed state of
+  its storages against their summed baselines by what entered or left any of them (one pool of shifted load, for
+  example a sector split into several storages). Its storages need the same `storage_binding_method` and timeline,
+  and they start and end at their baselines too.
+- Errors: no `storage_state_reference_value`, one that changes within a period (constant or per period: a
+  baseline changing with time would act as a hidden flow; for its other use, *use_reference_value*, it may still be
+  a time series), a holding time shorter than the storage's time step, `storage_start_end_method` *fix_start*,
+  *fix_end* or *fix_start_end* (the holding time sets the start and the end), *bind_intraperiod_blocks* and the
+  *_blended_weights* methods (representative blocks are weighted, not consecutive time), a storage node balanced per
+  coarse step (`new_stepduration` of a group) and a storage that is the start-up input of a unit.
+- Size: two rows per step with about N_steps + 1 terms each (8760 hourly steps, N = 24: 17 520 rows and about
+  440 000 nonzeros per storage).
+- `storage_balance_window` (above) is the simpler, conservative alternative: the storage returns to its level at
+  fixed hours (every midnight), so a shift cannot cross midnight even when it would return within N hours.

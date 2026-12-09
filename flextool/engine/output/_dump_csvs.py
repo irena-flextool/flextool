@@ -263,6 +263,15 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                                  {"n": "node", "d": "period", "value": "value"}),
     "pg_storage_balance_window": ("solve_data", "group_storage_balance_window.csv",
                                   {"g": "group", "d": "period", "value": "value"}),
+    # The max holding times [h] (params/_windows.py).
+    "p_storage_max_advance_time": ("solve_data", "storage_max_advance_time.csv",
+                                   {"n": "node", "d": "period", "value": "value"}),
+    "p_storage_max_delay_time": ("solve_data", "storage_max_delay_time.csv",
+                                 {"n": "node", "d": "period", "value": "value"}),
+    "pg_storage_max_advance_time": ("solve_data", "group_storage_max_advance_time.csv",
+                                    {"g": "group", "d": "period", "value": "value"}),
+    "pg_storage_max_delay_time": ("solve_data", "group_storage_max_delay_time.csv",
+                                  {"g": "group", "d": "period", "value": "value"}),
     "group_storage_member": ("solve_data", "group_storage_member.csv", {"g": "group", "n": "node"}),
     # Written even when empty (header only): empty = the solve has no investment periods, absent = not loaded.
     "period_invest": ("solve_data", "invest_periods_of_current_solve.csv",

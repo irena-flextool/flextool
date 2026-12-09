@@ -114,6 +114,15 @@ The model keeps to the cap where cutting a tonne costs less than the fee, and pa
   the group may also have its own `storage_balance_window`. Constant or period. The windows are placed as in
   [Storages, "Windows"](storages.md#windows); a storage of the group with *bind_intraperiod_blocks* is an error.
 
+## Max holding time of a group
+
+- `storage_max_advance_time`, `storage_max_delay_time` - [hours] The summed state of the group's storages
+  (`group__storage`) above (advance) or below (delay) the sum of their baselines (`storage_state_reference_value`
+  × capacity of each) is at most what entered (advance) or left (delay) any of them in the last this many hours:
+  the storages are one pool of shifted load. Each storage needs a `storage_state_reference_value`, the storages need
+  the same `storage_binding_method`, and a storage may also have its own holding time. Constant or period. See
+  [Storages, "Max holding time"](storages.md#max-holding-time).
+
 ## Stochastics
 
 - `include_stochastics` Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it. A node of a commodity in the group makes the commodity's stochastic-time `price` per forecast for every unit that uses the commodity's nodes, and a unit, node or connection in the group does the same for a stochastic-time profile it uses.
