@@ -329,3 +329,36 @@ def test_period_time_fee_sheet_says_two_levels(exported) -> None:
     finally:
         wb.close()
     assert not [c for c in cells if "3d-map" in c]
+
+
+def test_earlier_multi_index_sheet_of_a_multi_dimensional_class_is_skipped(tmp_path) -> None:
+    """An _s sheet of FlexTool 4.8 or earlier carried one entity row (the first element of the name) above the
+    alternative row: its columns are skipped, never read as an entity named after the alternative and a value."""
+    wb = openpyxl.Workbook()
+    try:
+        ws = wb.active
+        ws.title = "reserve_group_s"
+        ws.cell(row=1, column=4, value="parameter: reservation | data type: float (3d-map)")
+        ws.cell(row=2, column=4, value="entity: reserve, upDown, group")
+        ws.cell(row=2, column=5, value="primary")
+        for col, label in enumerate(("index: branch", "index: analysis_time", "index: time", "alternative"), start=1):
+            ws.cell(row=3, column=col, value=label)
+        ws.cell(row=3, column=5, value="base")
+        for row, (t, v) in enumerate((("t01", 2.0), ("t02", 3.0)), start=4):
+            for col, cell in enumerate(("real", "t01", t), start=1):
+                ws.cell(row=row, column=col, value=cell)
+            ws.cell(row=row, column=5, value=v)
+        old = tmp_path / "old_s.xlsx"
+        wb.save(str(old))
+    finally:
+        wb.close()
+    sheets = read_self_describing_excel(str(old))
+    assert [r for sheet in sheets for r in sheet.records] == []
+
+
+def test_merged_sheets_read_without_filter_warnings(exported, caplog) -> None:
+    """The blank and reference-block columns of unit_node_t / unit_node_s are not entity columns: no warning."""
+    _out, xlsx = exported
+    with caplog.at_level("WARNING"):
+        read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
+    assert not [r.message for r in caplog.records if "didn't match any entity class" in r.message]

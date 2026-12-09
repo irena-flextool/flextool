@@ -484,12 +484,8 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
             meta.param_cols[c] = val
 
     # --- Parse crossing point for defaults ---
-    # NOTE: kept defensively — the current exporter ALWAYS writes a
-    # parameter name into every right-of-crossing header cell, so the
-    # back-fill loop below is dead code on writer-generated files.  It
-    # remains in place to keep hand-edited sheets (where the user relies
-    # on the crossing's ``parameter: <default>`` to label an empty
-    # column) loadable.  If the exporter contract changes, revisit.
+    # The exporter names every parameter column; a hand-edited sheet may label empty columns by the crossing's
+    # ``parameter: <default>``.
     keyword, default = _parse_default_value(crossing_val)
     if keyword.lower() == "parameter" and default:
         meta.default_parameter = default
@@ -658,7 +654,7 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
 
     # Determine data start row (row after last metadata row)
     metadata_rows = [
-        r for r in [meta.alt_row, meta.param_row, *_entity_rows(meta), datatype_row, default_row, index_name_row]
+        r for r in [meta.alt_row, meta.param_row, *_entity_rows(meta, ws, label_col), datatype_row, default_row, index_name_row]
         if r is not None
     ]
     if metadata_rows:
@@ -854,7 +850,7 @@ def parse_stochastic_sheet_metadata(ws: Worksheet, def_col: int) -> SheetMetadat
 
     # Data rows start after the last header (role) row.
     role_rows = [
-        r for r in (meta.alt_row, meta.param_row, *_entity_rows(meta))
+        r for r in (meta.alt_row, meta.param_row, *_entity_rows(meta, ws, def_col))
         if r is not None
     ]
     meta.data_start_row = (max(role_rows) + 1) if role_rows else def_col + 1
@@ -1031,8 +1027,7 @@ def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
             entity_col = c
             break
 
-    # Dimension element columns follow the entity column
-    # Their count = max dimensions across entity classes
+    # Dimension element columns follow the entity column, as many as the most dimensions of its classes
     if meta.entity_classes:
         max_dims = max(len(ec.dimensions) for ec in meta.entity_classes)
     else:
@@ -1241,12 +1236,20 @@ def _filtered_class(meta: SheetMetadata, filter_val: str | None, where: str) -> 
     return meta.entity_classes[0] if meta.entity_classes else None
 
 
-def _entity_rows(meta: SheetMetadata) -> list[int]:
+def _entity_rows(meta: SheetMetadata, ws: Worksheet | None = None, label_col: int = 0) -> list[int]:
     """The header rows of a transposed sheet that name the entity: one per dimension from the entity row on, and
-    the filter row."""
+    the filter row.  With *ws*, each further dimension row must be labelled with its dimension's name in *label_col*
+    (a sheet of FlexTool 4.8 or earlier wrote one entity row on an _s sheet); otherwise the sheet's columns are
+    skipped with a warning."""
     if meta.entity_row is None or not meta.entity_classes:
         return []
-    n_dims = len(meta.entity_classes[0].dimensions)
+    dims = meta.entity_classes[0].dimensions
+    n_dims = len(dims)
+    if ws is not None and any(_cell_value(ws, meta.entity_row + i, label_col) != dims[i] for i in range(1, n_dims)):
+        logger.warning("Sheet '%s': no header row per dimension (%s) under the entity row; re-export the sheet to "
+                       "import its values.", meta.sheet_name, ", ".join(dims[1:]))
+        meta.entity_classes = []
+        return []
     rows = list(range(meta.entity_row, meta.entity_row + n_dims))
     return rows + ([meta.filter_row] if meta.filter_row is not None else [])
 
@@ -1259,6 +1262,8 @@ def _column_entity(ws: Worksheet, meta: SheetMetadata,
     if not rows:
         return None
     filter_val = _cell_value(ws, meta.filter_row, c) if meta.filter_row is not None else None
+    if filter_val == "":
+        return None  # a blank column
     entity_class = _filtered_class(meta, filter_val, f"column {c + 1}")
     if entity_class is None:
         return None
@@ -1310,13 +1315,8 @@ def _extract_transposed(ws: Worksheet, meta: SheetMetadata) -> SheetData:
             if not val or not index_val:
                 continue
 
-            # Use the column/triplet data type for value conversion.
-            # The pre-fix code force-cast every cell to float, which only
-            # worked by accident for ``boolean (array)`` (period names
-            # like ``"Y2025"`` raise on ``float()`` and ``_convert_value``
-            # falls back to returning the raw string).  A schema-string
-            # series with numeric-looking entries (e.g. ``"01"``) would
-            # silently get coerced to ``1.0`` and round-trip wrong.
+            # The column / triplet data type converts the value: a string series of numeric-looking entries
+            # (``"01"``) stays a string.
             value_dtype = col_dtype or "string"
             converted = _convert_value(val, value_dtype)
             data.records.append({

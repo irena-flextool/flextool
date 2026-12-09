@@ -70,8 +70,9 @@ solves the same model, and a model without the new values solves the same LP as 
   `reserve__upDown__group` `reservation` as a time series on `reserve_group_t`), so such a value was lost on import;
   an `_s` sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
   The merged `unit__inputNode` / `unit__outputNode` sheets tell the two classes apart by a `filter` row on
-  `unit_node_t`, and get a `unit_node_s` sheet for stochastic-time `other_operational_cost`, which an export used to
-  drop.
+  `unit_node_t`, and get a `unit_node_s` sheet for a stochastic-time or period + time `other_operational_cost`,
+  which an export used to drop. Re-export a workbook of an earlier version to bring such values over: its `_s` sheets
+  of these classes are skipped with a warning, and its `unit_node_t` time series still do not import.
 
 ## Release 4.8.0 (unreleased) — storages get their own class (data versions 85 and 86)
 
