@@ -76,9 +76,9 @@ def _open_window_starts(d, sol, at: pl.DataFrame, lengths: pl.DataFrame, key: st
                                       names=storage_of(d) if key == "n" else None)
     if through is None:
         return None
-    windows, walk = through
+    windows, first = through
     open_ = (windows.filter(~pl.col("closes"))
-             .join(walk.first.rename({"d_end": "d", "t_end": "t", "d_first": "d_f", "t_first": "t_f"}),
+             .join(first.rename({"d_end": "d", "t_end": "t", "d_first": "d_f", "t_first": "t_f"}),
                    on=[key, "d", "t"], how="inner"))
     if open_.height == 0:
         return None

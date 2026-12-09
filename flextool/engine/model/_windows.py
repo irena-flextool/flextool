@@ -3,10 +3,11 @@ max holding time, window flow limits and window user constraints build on the sa
 
 The rules (user docs: reference/storages.md "Windows"):
 
-* A window length W [h] cuts each period into consecutive windows from the period start; on a timeline whose steps
+* A window length W [h] cuts the timeline into consecutive windows from its first step; on a timeline whose steps
   are date-times a W that is a multiple of 168 starts on Monday 00:00 and another multiple of 24 at midnight (the
   part before the first such boundary is a shorter first window).  Hours are counted on the period's base timeline
-  from the period's first step in the run (``solve._run_model._step_clock``).
+  (before ``new_stepduration``) from its first step (``solve._run_model._step_clock``), so every solve and roll of
+  the run places a window at the same hours.  A period's first window starts at its first step.
 * A gap in the timeline (between timeblocks) and the start of a representative block end a window; a window
   longer than a block is the block.  A window that continues in an earlier or later solve of the run (a period
   split across the solves of a chain, a roll) is the same window there.
@@ -25,8 +26,10 @@ API (each frame has Utf8 keys ``d`` / ``t``, hours Float64):
   share of their hours after ``from_hour`` (a step partly after it counts with that share: the per-step sliding
   windows of max holding time use this with ``from_hour`` = end − N), and per anchor its first member and whether
   the walk reached ``from_hour`` (else the window began before the solve).
-* :func:`fixed_windows` — the windows of length W that close in the solve, their members and first steps:
-  :class:`FixedWindows`.  A row per window sits at its last step ``(d_end, t_end)``.
+* :func:`window_firsts` — the first step of each step's fixed window on its path (pointer doubling).
+* :func:`fixed_windows` — the windows of length W that close in the solve and their first steps
+  (:class:`FixedWindows`, whose ``members()`` walks them).  A row per window sits at its last step ``(d_end,
+  t_end)``.  :func:`window_through` — the window that holds a given step (the carry of a later solve).
 
 Window sums are plain hours (no timestep weight, no annualisation): a member's term × its duration × its share.
 """
@@ -69,6 +72,18 @@ def clock(d) -> pl.DataFrame:
         out = out.join(pairs, on="d", how="left")
         base = pl.coalesce("_base", "d")
     out = out.with_columns(base=base, end=pl.col("hour") + pl.col("duration"))
+    rp_first = getattr(d, "rp_block_first", None)
+    if _has_rows(rp_first):
+        # Each representative block is a piece of its own (adjacent blocks stand for different base periods).
+        starts = _utf8(rp_first.select("d", "t"), ("d", "t")).with_columns(_rp=pl.lit(1))
+        rp = out.join(starts.select("d").unique(), on="d", how="semi")
+        rp = (rp.join(starts, on=["d", "t"], how="left").sort("d", "hour")
+              .with_columns(_blk=pl.col("_rp").fill_null(0).cum_sum().over("d"))
+              .with_columns(piece_start=pl.col("hour").min().over("d", "_blk"),
+                            piece_end=pl.col("end").max().over("d", "_blk"))
+              .drop("_rp", "_blk"))
+        out = pl.concat([out.join(starts.select("d").unique(), on="d", how="anti"), rp.select(out.columns)],
+                        how="vertical")
     missing = _utf8(d.dt.select("d", "t"), ("d", "t")).join(out, on=["d", "t"], how="anti")
     if missing.height > 0:
         raise FlexToolConfigError(f"time windows: step {missing.row(0)} of the solve has no step clock row.")
@@ -102,8 +117,7 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
                  names: "dict[str, str] | None" = None) -> pl.DataFrame:
     """``(*keys, d, t, w_start, w_end, closes)``: for each entity (``keys``) and step of its periods, the window of
     length ``lengths.value`` (``(*keys, d, value)``, hours) that holds the step; ``w_start`` / ``w_end`` in hours
-    after the period start, cut by the period start and the step's gap-free piece; ``closes``: the step ends at
-    ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
+    from the start of the timeline, cut by the step's gap-free piece; ``closes``: the step ends at ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
     e.g. ``storage``; ``names`` maps a key value to the name to show), the parameter ``what``, the length and the
     step."""
     w = lengths.select(*keys, pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("W"))
@@ -112,7 +126,7 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
     unit = (pl.when(cal.is_not_null() & ((pl.col("W") % WEEK).abs() < EPS)).then(pl.lit(WEEK))
             .when(cal.is_not_null() & ((pl.col("W") % DAY).abs() < EPS)).then(pl.lit(DAY))
             .otherwise(None))
-    # The first calendar boundary at or after the period start, hours after it (0: the period start).
+    # The first calendar boundary at or after the start of the timeline, hours after it (0: the timeline's start).
     anchor = pl.when(unit.is_null()).then(0.0).otherwise((unit - cal % unit) % unit)
     steps = steps.with_columns(_a=anchor)
     steps = steps.with_columns(_k=((pl.col("hour") - pl.col("_a")) / pl.col("W") + EPS).floor())
@@ -124,10 +138,10 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
         name = "', '".join((names or {}).get(str(row[k]), str(row[k])) for k in keys)
         raise FlexToolConfigError(
             f"{entity} '{name}': {what} {row['W']:g} h puts a window boundary inside the time step '{row['t']}' of "
-            f"period '{row['d']}' ({row['duration']:g} h, from {row['hour']:g} to {row['end']:g} h after the period "
-            f"start); a window must start and end on time-step boundaries (on a date-time timeline a multiple of "
+            f"period '{row['d']}' ({row['duration']:g} h, from {row['hour']:g} to {row['end']:g} h after the start of "
+            f"the timeline); a window must start and end on time-step boundaries (on a date-time timeline a multiple of "
             f"24 h starts at midnight, of 168 h on Monday 00:00).")
-    w_start = pl.max_horizontal(pl.col("_ns"), pl.lit(0.0), pl.col("piece_start").fill_null(float("-inf")))
+    w_start = pl.max_horizontal(pl.col("_ns"), pl.col("piece_start").fill_null(float("-inf")))
     w_end = pl.min_horizontal(pl.col("_ne"), pl.col("piece_end").fill_null(float("inf")))
     return (steps.with_columns(w_start=w_start, w_end=w_end)
             .with_columns(closes=(pl.col("end") - pl.col("w_end")).abs() < EPS)
@@ -149,7 +163,8 @@ class Walk:
 
 def walk_back(clk: pl.DataFrame, path: pl.DataFrame, anchors: pl.DataFrame, keys: list[str]) -> Walk:
     """Walk from each anchor ``(*keys, d, t, from_hour)`` back along :func:`time_path` while the steps end after
-    ``from_hour`` (:class:`Walk`)."""
+    ``from_hour`` (:class:`Walk`).  One join per step of the longest walk: for the first step of a fixed window
+    alone, :func:`window_firsts` is faster."""
     hours = clk.select("d", "t", "hour", "duration", "end")
     cur = (anchors.select(*keys, "d", "t", pl.col("from_hour").cast(pl.Float64))
            .with_columns(d_end=pl.col("d"), t_end=pl.col("t"))
@@ -178,17 +193,63 @@ def walk_back(clk: pl.DataFrame, path: pl.DataFrame, anchors: pl.DataFrame, keys
     return Walk(members=members, first=first)
 
 
+def window_firsts(clk: pl.DataFrame, path: pl.DataFrame, steps: pl.DataFrame) -> pl.DataFrame:
+    """``(d, t, w_start, d_first, t_first, reached)``: for each step ``(d, t)`` of ``steps`` (with its window's
+    ``w_start``) the first step of its window on its path, and whether that step starts at ``w_start`` (False: the
+    window began before the solve).  Pointer doubling over the steps of the windows: log2 of the longest window's
+    steps joins, not one per step as :func:`walk_back`."""
+    cells = steps.select("d", "t", "w_start").unique()
+    hours = clk.select("d", "t", "hour")
+    jump = (cells.join(hours, on=["d", "t"], how="inner")
+            .join(path, on=["d", "t"], how="left")
+            .with_columns(follow=(pl.col("hour") > pl.col("w_start") + EPS) & pl.col("d_prev").is_not_null())
+            .select("d", "t", "w_start",
+                    d_j=pl.when("follow").then("d_prev").otherwise("d"),
+                    t_j=pl.when("follow").then("t_prev").otherwise("t")))
+    for _ in range(64):
+        nxt = (jump.join(jump.select(pl.col("d").alias("d_j"), pl.col("t").alias("t_j"), "w_start",
+                                     pl.col("d_j").alias("_d"), pl.col("t_j").alias("_t")),
+                         on=["d_j", "t_j", "w_start"], how="left")
+               .select("d", "t", "w_start", d_j=pl.coalesce("_d", "d_j"), t_j=pl.coalesce("_t", "t_j")))
+        if nxt.join(jump, on=["d", "t", "w_start", "d_j", "t_j"], how="anti").height == 0:
+            break
+        jump = nxt
+    return (jump.join(hours.select(pl.col("d").alias("d_j"), pl.col("t").alias("t_j"), pl.col("hour").alias("_h")),
+                      on=["d_j", "t_j"], how="left")
+            .select("d", "t", "w_start", d_first="d_j", t_first="t_j",
+                    reached=(pl.col("_h") - pl.col("w_start")).abs() < EPS))
+
+
 @dataclass(frozen=True)
 class FixedWindows:
     """The windows of length W of the entities (``keys``) that close in the solve.
 
-    ``steps``: :func:`step_windows`.  ``walk``: :func:`walk_back` from each closing step ``(d_end, t_end)`` to its
-    window's start (members of share 1).  ``starts``: ``(*keys, d_end, t_end, period, w_start)``, the window's base
-    period and start (hours after the period start), the key of a carried window start.
+    ``steps``: :func:`step_windows`.  ``first``: ``(*keys, d_end, t_end, d_first, t_first, reached)``, each closing
+    window's last step ``(d_end, t_end)`` and its first step (:func:`window_firsts`).  ``starts``: ``(*keys, d_end,
+    t_end, period, w_start)``, the window's base period and start (hours from the start of the timeline), the key of
+    a carried window start.  :meth:`members` walks each window (:func:`walk_back`): its steps, share 1.
     """
+    keys: tuple[str, ...]
+    clk: pl.DataFrame
+    path: pl.DataFrame
     steps: pl.DataFrame
-    walk: Walk
+    first: pl.DataFrame
     starts: pl.DataFrame
+
+    def members(self) -> pl.DataFrame:
+        """``(*keys, d_end, t_end, d, t, share)``: the steps of each closing window (on its path)."""
+        anchors = self.starts.select(*self.keys, pl.col("d_end").alias("d"), pl.col("t_end").alias("t"),
+                                     pl.col("w_start").alias("from_hour"))
+        return walk_back(self.clk, self.path, anchors, list(self.keys)).members
+
+
+def _firsts_of(clk: pl.DataFrame, path: pl.DataFrame, steps: pl.DataFrame, rows: pl.DataFrame,
+               keys: list[str]) -> pl.DataFrame:
+    """``(*keys, d_end, t_end, d_first, t_first, reached)`` of the steps ``rows`` (``(*keys, d, t, w_start)``);
+    ``steps``: every step of their windows (the jump table of :func:`window_firsts`)."""
+    firsts = window_firsts(clk, path, steps)
+    return (rows.select(*keys, "d", "t", "w_start").join(firsts, on=["d", "t", "w_start"], how="inner")
+            .select(*keys, pl.col("d").alias("d_end"), pl.col("t").alias("t_end"), "d_first", "t_first", "reached"))
 
 
 def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entity: str,
@@ -197,27 +258,32 @@ def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entit
     (``what``, ``entity``, ``names``: :func:`step_windows`)."""
     clk = clock(d)
     steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
-    closing = steps.filter(pl.col("closes")).select(*keys, "d", "t", pl.col("w_start").alias("from_hour"))
+    closing = steps.filter(pl.col("closes"))
     if closing.height == 0:
         return None
-    walk = walk_back(clk, time_path(d, clk), closing, keys)
+    path = time_path(d, clk)
     starts = (closing.join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
               .select(*keys, pl.col("d").alias("d_end"), pl.col("t").alias("t_end"), pl.col("base").alias("period"),
-                      pl.col("from_hour").alias("w_start")))
-    return FixedWindows(steps=steps, walk=walk, starts=starts)
+                      "w_start"))
+    return FixedWindows(keys=tuple(keys), clk=clk, path=path, steps=steps,
+                        first=_firsts_of(clk, path, steps, closing, keys),
+                        starts=starts)
 
 
 def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, *, what: str, entity: str,
-                   names: "dict[str, str] | None" = None) -> "tuple[pl.DataFrame, Walk] | None":
+                   names: "dict[str, str] | None" = None) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
     """The window of each entity that holds the step ``at`` (``(d, t)``, e.g. the last realized step): ``(windows,
-    walk)`` with ``windows`` = ``(*keys, d, t, period, w_start, w_end, closes)`` and ``walk`` from that step back
-    to the window's start; None when no entity has a window there."""
+    first)`` with ``windows`` = ``(*keys, d, t, period, w_start, w_end, closes)`` and ``first`` its first step on
+    the path (``(*keys, d_end, t_end, d_first, t_first, reached)``, :func:`window_firsts`); None when no entity has
+    a window there."""
     clk = clock(d)
-    steps = (step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
-             .join(_utf8(at.select("d", "t"), ("d", "t")), on=["d", "t"], how="semi"))
-    if steps.height == 0:
+    steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+    held = steps.join(_utf8(at.select("d", "t"), ("d", "t")), on=["d", "t"], how="semi")
+    if held.height == 0:
         return None
-    steps = steps.join(clk.select("d", "t", pl.col("base").alias("period")), on=["d", "t"], how="inner")
-    walk = walk_back(clk, time_path(d, clk),
-                     steps.select(*keys, "d", "t", pl.col("w_start").alias("from_hour")), keys)
-    return steps.select(*keys, "d", "t", "period", "w_start", "w_end", "closes"), walk
+    held = held.join(clk.select("d", "t", pl.col("base").alias("period")), on=["d", "t"], how="inner")
+    # The jump table needs every step of the windows the walk may pass through.
+    first = _firsts_of(clk, time_path(d, clk),
+                       steps.join(held.select(*keys, "w_start").unique(), on=[*keys, "w_start"], how="semi"), held,
+                       keys)
+    return held.select(*keys, "d", "t", "period", "w_start", "w_end", "closes"), first

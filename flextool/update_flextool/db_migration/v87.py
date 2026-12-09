@@ -221,9 +221,9 @@ def _v87_scp_commodity_price(db) -> None:
 # --- time windows: storage balance window ------------------------------------------------------------------------
 
 _WINDOW_RULES = (
-    " Windows run from the period start or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or "
-    "Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary inside a time step is "
-    "an error. Constant or period. Not set: no window.")
+    " Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight (a "
+    "multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary "
+    "inside a time step is an error. Constant or period. Not set: no window.")
 _BALANCE_WINDOW_STORAGE_TEXT = (
     "[hours] Storage balance window: the storage state at the end of each window of this many hours equals its state "
     "at the start of the window (a cycle per window, on top of storage_binding_method). Not with "

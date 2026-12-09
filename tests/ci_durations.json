@@ -564,6 +564,7 @@
  "tests/engine/test_subprocess_warm_cache.py": 13.7,
  "tests/engine/test_subprocess_warm_gating.py": 41.1,
  "tests/engine/test_time_aggregation_registry.py": 0.3,
+ "tests/engine/test_time_windows.py": 2.0,
  "tests/engine/test_timeline_breaks_outputs.py": 83.9,
  "tests/engine/test_timeline_default_db.py": 50.9,
  "tests/engine/test_timeline_pieces_mirror.py": 9.0,

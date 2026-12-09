@@ -82,7 +82,7 @@ solves the same model, and a model without the new values solves the same LP as 
   window of that many hours equal its state at the start of the window: a heat store or a demand-response storage
   that cycles every day, a storage that returns to its level every week, on top of `storage_binding_method`. On a
   `group` it acts on the summed state of the group's storages (`group__storage`): one storage may end a window
-  lower and another higher. Windows run from the period start or, on a timeline of date-time steps, from midnight
+  lower and another higher. Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight
   (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
   a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
   that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time

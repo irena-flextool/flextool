@@ -185,7 +185,7 @@ def _window_starts(d, fw: "_windows.FixedWindows", key: str, kind: str, solve: "
     """``(key, d_end, t_end, period, w_start, d_f, t_f, carried)``: each closing window's first step and, for a
     window that began in an earlier solve, the carried state at its start (MWh).  Such a window without a carried
     state starts at the solve's first step (W-0660)."""
-    out = (fw.walk.first.join(fw.starts, on=[key, "d_end", "t_end"], how="inner")
+    out = (fw.first.join(fw.starts, on=[key, "d_end", "t_end"], how="inner")
            .rename({"d_first": "d_f", "t_first": "t_f"}))
     earlier = _carried(d, kind, out.filter(~pl.col("reached")), key)
     missing = earlier.filter(pl.col("value").is_null())
@@ -306,7 +306,7 @@ def _eq_storage_balance_window(b: _Build) -> None:
     #     invested·su − retired·su) at the solve's first step (constants and capacity terms, MWh);
     #     the carried window start (window_start_state, MWh) when w began in an earlier solve
     # A cycle per window on top of the binding method (reference/storages.md "Windows"): windows of W hours from
-    # the period start or, on a date-time timeline, from midnight (W a multiple of 24) / Monday 00:00 (of 168); a
+    # the timeline's first step or, on a date-time timeline, from midnight (W a multiple of 24) / Monday 00:00 (of 168); a
     # gap in the timeline or a representative block's start ends a window; a window follows each forecast's path.
     # A row sits at the window's last step and only when the window ends inside the solve (a roll writes the windows
     # that end in its horizon; a later roll ends a window it continues at the handed-over start).  The state is

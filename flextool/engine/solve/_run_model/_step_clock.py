@@ -3,17 +3,17 @@ windows (``model/_windows.py``).
 
 One row per (period, step) of the sub-solve, stochastic branch periods included, with the Float64 columns:
 
-* ``hour``: the start of the step in hours after the start of its period (a branch period's: the period it
-  branches from), measured on the period's base timeline (before ``new_stepduration`` aggregation) from the
-  period's first step in the whole run, so a period split across the solves of a chain and a roll keep one origin;
+* ``hour``: the start of the step in hours from the first step of the period's base timeline (the timeline before
+  ``new_stepduration`` aggregation; a branch period's: the period it branches from), so every roll and every solve
+  of the run places a step, and so a window, at the same hours;
 * ``duration``: the step's hours;
-* ``calendar``: the hours from Monday 1 January 1900 00:00 to the start of the period when every step of the base
-  timeline is a date-time (``2030-01-01T06:00:00``, ``2030-01-01 06:00``); null otherwise;
-* ``piece_start`` / ``piece_end``: the start and the end (hours after the period start) of the gap-free run of
-  steps (a timeblock: no gap in the timeline) of the complete solve that holds the step.  A window never crosses a
-  gap.  Null where the run continues in another solve of the run: the step before the complete solve's first step
-  of the period is placed by an earlier sub-solve (null start), or the step after its last one by a later sub-solve
-  (null end).  Only a complete solve that holds the period as one run continues; one with gaps keeps its pieces.
+* ``calendar``: the hours from Monday 1 January 1900 00:00 to the first step of the base timeline when every step of
+  the timeline is a date-time (``2030-01-01T06:00:00``, ``2030-01-01 06:00``); null otherwise;
+* ``piece_start`` / ``piece_end``: the start and the end (hours, as ``hour``) of the gap-free run of steps (a
+  timeblock: no gap in the timeline) of the complete solve that holds the step.  A window never crosses a gap.  Null
+  where the run continues in another solve of the run: a complete solve that holds the period as one run continues
+  an earlier sub-solve whose complete solve also holds the period as one run and ends where this one starts (null
+  start), and a later one that starts where this one ends (null end).
 """
 from __future__ import annotations
 
@@ -40,6 +40,17 @@ def _parse_stamp(name: str) -> "datetime | None":
     return when.replace(tzinfo=None)
 
 
+def _runs(spans: list[tuple[float, float]]) -> list[list[float]]:
+    """The gap-free runs ``[start, end]`` of the step spans."""
+    runs: list[list[float]] = []
+    for a, b in sorted(spans):
+        if runs and a <= runs[-1][1] + _EPS:
+            runs[-1][1] = max(runs[-1][1], b)
+        else:
+            runs.append([a, b])
+    return runs
+
+
 class StepClock:
     """The step clock of the run's sub-solves (one per cascade run).
 
@@ -49,107 +60,90 @@ class StepClock:
 
     def __init__(self, solves: list, active_time_lists: dict, complete_solve: dict, time_index) -> None:
         self._index = time_index
-        self._order = {s: i for i, s in enumerate(solves)}
         self._complete = dict(complete_solve)
         self._first_of: dict[str, int] = {}
         self._last_of: dict[str, int] = {}
-        for s, i in self._order.items():
+        for i, s in enumerate(solves):
             cs = self._complete.get(s, s)
             self._first_of.setdefault(cs, i)
             self._last_of[cs] = i
-        # base period → [(sub-solve position, start, end)] of every step the run places in it.
-        self._placed: dict[str, list[tuple[int, float, float]]] = {}
+        # (complete solve, base period) → the spans of the steps its sub-solves place there.
+        spans: dict[tuple[str, str], list[tuple[float, float]]] = {}
         for s in solves:
+            cs = self._complete.get(s, s)
             for period, steps in (active_time_lists.get(s) or {}).items():
                 for entry in steps:
                     span = self._span(period, entry)
                     if span is not None:
-                        self._placed.setdefault(span[0], []).append((self._order[s], span[1], span[2]))
-        self._period_start = {base: min(a for _i, a, _b in spans) for base, spans in self._placed.items()}
-        self._calendar: dict[str, "list[datetime] | None"] = {}
+                        spans.setdefault((cs, span[0]), []).append((span[1], span[2]))
+        # base period → [(first and last sub-solve position, start, end)] of the complete solves that hold it as one
+        # run (the ones a window may continue into or from).
+        self._single: dict[str, list[tuple[int, int, float, float]]] = {}
+        for (cs, base), items in spans.items():
+            runs = _runs(items)
+            if len(runs) == 1:
+                self._single.setdefault(base, []).append(
+                    (self._first_of.get(cs, 0), self._last_of.get(cs, 0), runs[0][0], runs[0][1]))
+        self._calendar: dict[str, "float | None"] = {}
 
     def _span(self, period: str, entry) -> "tuple[str, float, float] | None":
-        """``(base period, start, end)`` of a step in hours from its base timeline's start."""
+        """``(base period, start, end)`` of a step in hours from its base timeline's first step."""
         placed = self._index.start_hours(period, str(entry.timestep))
         if placed is None:
             return None
         return self._index.base_of(period), placed[1], placed[1] + float(entry.duration)
 
-    def _stamps(self, root: str) -> "list[datetime] | None":
-        if root not in self._calendar:
-            stamps = [_parse_stamp(n) for n in self._index.step_names(root)]
-            self._calendar[root] = stamps if stamps and all(s is not None for s in stamps) else None
-        return self._calendar[root]
-
-    def _calendar_start(self, base: str, period_steps: list, period: str) -> "float | None":
-        """Hours from :data:`CALENDAR_EPOCH` to the start of the base period (None without date-time steps)."""
-        if not period_steps:
-            return None
-        placed = self._index.start_hours(period, str(period_steps[0].timestep))
+    def _calendar_of(self, period: str, entry) -> "float | None":
+        """Hours from :data:`CALENDAR_EPOCH` to the first step of the step's base timeline (None without date-time
+        steps)."""
+        placed = self._index.start_hours(period, str(entry.timestep))
         if placed is None:
             return None
-        root, first_hours = placed
-        stamps = self._stamps(root)
-        if stamps is None:
-            return None
-        names = self._index.step_names(root)
-        at = {n: s for n, s in zip(names, stamps)}
-        start = at.get(str(period_steps[0].timestep))
-        if start is None:
-            return None
-        # The period starts (in the run) before this step by first_hours - period start.
-        offset = first_hours - self._period_start.get(base, first_hours)
-        return (start - CALENDAR_EPOCH).total_seconds() / 3600.0 - offset
+        root = placed[0]
+        if root not in self._calendar:
+            names = self._index.step_names(root)
+            stamps = [_parse_stamp(n) for n in names]
+            ok = bool(stamps) and all(s is not None for s in stamps)
+            self._calendar[root] = (stamps[0] - CALENDAR_EPOCH).total_seconds() / 3600.0 if ok else None
+        return self._calendar[root]
 
-    def _pieces(self, cs: str, complete: dict) -> dict[str, list[tuple[float, float]]]:
-        """base period → the gap-free runs ``(start, end)`` (hours after the period start) of the complete solve,
-        a start or end None where the run continues in an earlier or later sub-solve."""
+    def _pieces(self, cs: str, complete: dict) -> dict[str, list[tuple]]:
+        """base period → the gap-free runs ``(start, end)`` of the complete solve, a start or end None where the run
+        continues in an earlier or later sub-solve (module docstring)."""
         spans: dict[str, list[tuple[float, float]]] = {}
         for period, steps in complete.items():
             for entry in steps:
                 span = self._span(period, entry)
                 if span is not None:
                     spans.setdefault(span[0], []).append((span[1], span[2]))
-        out: dict[str, list] = {}
+        first, last = self._first_of.get(cs, 0), self._last_of.get(cs, 0)
+        out: dict[str, list[tuple]] = {}
         for base, items in spans.items():
-            items.sort()
-            runs: list[list[float]] = []
-            for a, b in items:
-                if runs and abs(a - runs[-1][1]) < _EPS:
-                    runs[-1][1] = max(runs[-1][1], b)
-                elif runs and a < runs[-1][1]:
-                    runs[-1][1] = max(runs[-1][1], b)
-                else:
-                    runs.append([a, b])
-            origin = self._period_start.get(base, runs[0][0])
-            pieces: list = [(a - origin, b - origin) for a, b in runs]
-            if len(runs) == 1:
-                start, end = runs[0]
-                first, last = self._first_of.get(cs, 0), self._last_of.get(cs, 0)
-                others = self._placed.get(base, [])
-                before = any(i < first and a < start - _EPS and b > start - _EPS for i, a, b in others)
-                after = any(i > last and a < end + _EPS and b > end + _EPS for i, a, b in others)
-                pieces = [(None if before else start - origin, None if after else end - origin)]
-            out[base] = pieces
+            runs = _runs(items)
+            if len(runs) > 1:
+                out[base] = [(a, b) for a, b in runs]
+                continue
+            start, end = runs[0]
+            others = self._single.get(base, [])
+            before = any(o_last < first and abs(o_end - start) < _EPS for _f, o_last, _s, o_end in others)
+            after = any(o_first > last and abs(o_start - end) < _EPS for o_first, _l, o_start, _e in others)
+            out[base] = [(None if before else start, None if after else end)]
         return out
 
     def frame(self, solve: str, active_time_list: dict, complete_active_time_list: dict) -> pl.DataFrame:
         """The step clock of sub-solve ``solve`` (:data:`CLOCK_COLUMNS`), in period and step order."""
-        cs = self._complete.get(solve, solve)
-        pieces = self._pieces(cs, complete_active_time_list)
+        pieces = self._pieces(self._complete.get(solve, solve), complete_active_time_list)
         rows: list[tuple] = []
         for period, steps in active_time_list.items():
-            base = self._index.base_of(period)
-            calendar = self._calendar_start(base, steps, period)
-            origin = self._period_start.get(base)
             for entry in steps:
                 span = self._span(period, entry)
-                if span is None or origin is None:
+                if span is None:
                     continue
-                start, end = span[1] - origin, span[2] - origin
+                base, start, end = span
                 piece = next(((a, b) for a, b in pieces.get(base, [])
                               if (a is None or a <= start + _EPS) and (b is None or end <= b + _EPS)), (start, end))
-                rows.append((str(period), str(entry.timestep), start, end - start, calendar, piece[0], piece[1]))
+                rows.append((str(period), str(entry.timestep), start, end - start, self._calendar_of(period, entry),
+                             piece[0], piece[1]))
         if not rows:
             return empty_clock()
         return pl.DataFrame(rows, schema=empty_clock().schema, orient="row")

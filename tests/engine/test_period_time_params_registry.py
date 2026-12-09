@@ -38,7 +38,7 @@ _STORAGE_PERIOD_ONLY = {("storage", p) for p in (
     "cumulative_max_capacity", "cumulative_min_capacity", "discount_rate", "invest_cost_energy",
     "invest_max_period", "invest_min_period", "life_extension_cost", "life_extension_years", "lifetime_technical",
     "net_salvage_value", "payback_time", "retire_max_period", "retire_min_period", "number_of_existing_storages",
-    "storage_nested_shortfall_penalty")} | _BUILT_IN_PERIOD_ONLY
+    "storage_nested_shortfall_penalty", "storage_balance_window")} | _BUILT_IN_PERIOD_ONLY
 _STORAGE_EXCLUDED = {("storage", p) for p in (
     "age_at_model_start", "build_year", "end_of_life_method", "invest_method", "unit_size_energy")} | _BUILT_IN_EXCLUDED
 
@@ -55,8 +55,8 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_128_split_44_dual_1_time_only_79_period_only_3_period_ladder_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 128
+def test_count_is_131_split_44_dual_1_time_only_82_period_only_3_period_ladder_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 131
     # 44 dual-axis: 43 with the full 2-D shape (33 of the other classes, incl. node.energy_margin_adder, which has no
     # time-only map, the user-constraint fee_above / fee_below, the flow-group fee_above_max_instant_flow /
     # fee_below_min_instant_flow and the profile fees of unit__node__profile, connection__profile, storage__profile and
@@ -79,13 +79,15 @@ def test_count_is_128_split_44_dual_1_time_only_79_period_only_3_period_ladder_1
     # 1 time-only: the per-timestep weight map of a timeset.
     time_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_TIME}}
     assert time_only == {("timeset", "timeset_weights")}
-    # 79 period-only: 58 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative, the user-constraint
-    # constant, unit__inputNode.startup_energy, node.storage_nested_shortfall_penalty and the entities' lifetime_technical /
-    # payback_time / discount_rate / life_extension_cost / life_extension_years) + the 15 + 6 storage ones: exactly
+    # 82 period-only: 60 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative, the user-constraint
+    # constant, unit__inputNode.startup_energy, node.storage_nested_shortfall_penalty, node / group storage_balance_window and the
+    # entities' lifetime_technical / payback_time / discount_rate / life_extension_cost / life_extension_years) + the 16 + 6 storage
+    # ones: exactly
     # {SCALAR, MAP_PERIOD}.
     period_only = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                    if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD}}
-    assert len(period_only) == 79
+    assert len(period_only) == 82
+    assert {("node", "storage_balance_window"), ("group", "storage_balance_window")} <= period_only
     assert {k for k in period_only if k[0] == "storage"} == _STORAGE_PERIOD_ONLY
     for cls in ("unit", "node", "connection", "storage"):
         assert {(cls, "lifetime_technical"), (cls, "payback_time"), (cls, "discount_rate"),
