@@ -65,11 +65,16 @@ def flow_lengths(d, kind: "str | None" = None) -> "pl.DataFrame | None":
 
 
 def constraint_lengths(d) -> "pl.DataFrame | None":
-    """``(cn, d, value)``: the constraint_window [h] of the window_total constraints."""
+    """``(cn, d, value)``: the constraint_window [h] of the window_total constraints the solve writes (in a sense set
+    ``cdt_eq`` / ``cdt_le`` / ``cdt_ge``: a constraint the solve leaves out, e.g. one with units online under
+    ``reduce_unit_detail_method`` online, has no window rows and hands on no realised part)."""
     cns = getattr(d, "constraint_window_total", None)
     if not _has_rows(cns):
         return None
-    return _lengths(d, getattr(d, "pc_constraint_window", None), "cn", cns.get_column("cn").cast(pl.Utf8).to_list())
+    written = set().union(*(set(_collected(f).get_column("cn").cast(pl.Utf8).to_list())
+                            for f in (getattr(d, k, None) for k in ("cdt_eq", "cdt_le", "cdt_ge")) if _has_rows(f)))
+    kept = sorted(set(cns.get_column("cn").cast(pl.Utf8).to_list()) & written)
+    return _lengths(d, getattr(d, "pc_constraint_window", None), "cn", kept) if kept else None
 
 
 def first_step_values(d, param: "Param | None", key: str) -> pl.DataFrame:

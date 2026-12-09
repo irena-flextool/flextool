@@ -334,6 +334,10 @@ CONSUMERS: dict[str, set[str]] = {
     "core:_startup_draw": {"startup_energy"},
     "core:_validate_startup_inputs": {"validation"},
     "core:_eq_user_constraints": {"user_constraint"},
+    # The realised part of a window_total constraint (the carry): its online terms evaluated at the solution, only of
+    # the constraints the solve writes (_window_rows.constraint_lengths), which keep their units online as above; a
+    # constraint the level leaves out hands on nothing (test_window_limits C10).
+    "_window_rows_handoff:_constraint_values": {"user_constraint"},
     "core:_obj_variable_cost": {"min_load_efficiency"},
     "core:_obj_startup_cost": {"startup_cost"},
     "core:_max_flow_rhs": {"min_load_efficiency"},

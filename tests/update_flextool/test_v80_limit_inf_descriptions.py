@@ -35,7 +35,7 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v57_v69, v79, v80, v83
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v86 import V86_RENAMES
-from tests.db_utils import before_v86_text, json_to_db, names_before_v85
+from tests.db_utils import before_v86_text, before_v87_text, json_to_db, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -74,7 +74,8 @@ def _values(db) -> dict:
 def _shipped() -> tuple[dict, dict[str, list[str]]]:
     """``({(class, name): description}, lists)`` of the shipped schema; a description v83 replaced is its old text; a
     definition v85 moved to ``storage`` is under its node name (:func:`tests.db_utils.names_before_v85`); a text v86
-    edited is the 4.8.0 one (:func:`tests.db_utils.before_v86_text`)."""
+    edited is the 4.8.0 one (:func:`tests.db_utils.before_v86_text`), a text v87 edited the one before it
+    (:func:`tests.db_utils.before_v87_text`)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     lists: dict[str, list[str]] = {}
@@ -86,7 +87,7 @@ def _shipped() -> tuple[dict, dict[str, list[str]]]:
     # definition v86 renamed is under its name at 85.
     at_85 = {(cls, new): (cls, old) for cls, old, new in V86_RENAMES}
     keys = [(before_v85.get(at_85.get((r[0], r[1]), (r[0], r[1])), at_85.get((r[0], r[1]), (r[0], r[1]))),
-             before_v86_text((r[0], r[1]), r[4])) for r in schema["parameter_definitions"]]
+             before_v86_text((r[0], r[1]), before_v87_text((r[0], r[1]), r[4]))) for r in schema["parameter_definitions"]]
     return {key: v83_back.get(key, text) for key, text in keys}, lists
 
 

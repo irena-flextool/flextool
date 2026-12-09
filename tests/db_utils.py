@@ -149,6 +149,20 @@ def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
     return text
 
 
+def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
+    """*text* of the definition *key* (its class and name now) with the v87 text edits undone (the commodity price,
+    the window user constraints and the max-holding baseline): the description a database at 86 holds, where the
+    shipped schema has the one of data version 87."""
+    from flextool.update_flextool.db_migration import v87
+
+    if text is None:
+        return None
+    edits = {**v87._V87_COMMODITY_PRICE_TEXT_EDITS, **v87._V87_WINDOW_TEXT_EDITS, **v87._V87_HOLDING_TEXT_EDITS}
+    for old, new in reversed(edits.get(key, ())):
+        text = text.replace(new, old)  # an insertion's new part holds its old part: no guard on the old one
+    return text
+
+
 def as_v85_data(data: dict) -> dict:
     """The fixture data *data* (data version 86, the JSON import form) in the vocabulary of data version 85: the v86
     renames undone (``storage_nested_method`` / ``plans_to_lower_solve_periods`` and the value list), the

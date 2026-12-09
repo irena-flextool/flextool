@@ -416,6 +416,43 @@ def test_c9_window_inside_a_coarse_online_step_is_an_error(tmp_path_factory) -> 
         run(tmp_path_factory, url, scen)
 
 
+# ── C10: units online in a window_total constraint under reduce_unit_detail_method ───────────────────────────────
+#
+# C3's model; cheap has startup_method linear and c counts its units online: Σ online·Δt ≤ 16 unit-hours per day
+# (constraint_online_coeff 1, constant 16, no flow term).  Unit size 10 MW: cheap runs at most 16 h a day: per day
+# 160 x 10 + 80 x 100 = 9 600, two days 19 200.  With reduce_unit_detail_method online the solve has no units online,
+# so c is left out of the solve (as a per-step or period_total constraint with online terms is): cheap runs every
+# hour, 480 x 10 = 4 800, and no window_total row is written.  Rolling 12/24 under online: no roll hands on a
+# realised part of c (it is not limited in these solves).  Under integers the units online stay (c uses them).
+
+def _c10(level: "str | None", rolling=None) -> dict:
+    spec = _c3(16.0, flow_coef=0.0, rolling=rolling)
+    rows = [["unit", "cheap", "startup_method", pack("linear", "str")],
+            ["unit", "cheap", "virtual_unitsize", pack(10.0, "float")],
+            ["unit", "cheap", "existing", pack(1.0, "float")],
+            ["unit", "cheap", "constraint_online_coeff", pack(pmap([("c", 1.0)]), "map")]]
+    if level is not None:
+        rows.append(["solve", "s", "reduce_unit_detail_method", pack(level, "str")])
+    spec["parameter_values"] = [v for v in spec["parameter_values"] if not (v[0] == "unit" and v[1] == "cheap"
+                                                                             and v[2] == "existing")]
+    spec["parameter_values"] += [[*row, "init"] for row in rows]
+    return spec
+
+
+def test_c10_window_total_online_terms_follow_the_unit_detail(tmp_path) -> None:
+    full = _run(_c10(None), tmp_path / "full")[-1]
+    assert _cost(full, 48) == pytest.approx(19200.0, rel=1e-9)
+    relaxed = _run(_c10("integers"), tmp_path / "integers")[-1]
+    assert _cost(relaxed, 48) == pytest.approx(19200.0, rel=1e-9)
+    assert _rows(relaxed, "process_constraint_less_than_window_total") == ["t0024", "t0048"]
+    reduced = _run(_c10("online"), tmp_path / "online")[-1]
+    assert _cost(reduced, 48) == pytest.approx(4800.0, rel=1e-9)
+    assert _rows(reduced, "process_constraint_less_than_window_total") == []
+    rolls = _run(_c10("online", rolling=(12.0, 24.0)), tmp_path / "rolling")
+    assert all(roll.handoff.window_realized is None
+               or roll.handoff.window_realized.filter(pl.col("kind") == "window_total").height == 0 for roll in rolls)
+
+
 # ── C8: a roll that does not see the end of a window it realises a part of ───────────────────────────────────────
 #
 # 72 h, max_window_flow 100 / 24 MW over flow_window 24 on cheap, rolling jump 18 / horizon 24 (rolls at 0, 18, 36,
