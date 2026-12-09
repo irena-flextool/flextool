@@ -3274,6 +3274,17 @@
     ],
     [
       "group",
+      "storage_balance_window",
+      [
+        null,
+        null
+      ],
+      null,
+      "[hours] Storage balance window of the group: the summed state of the group's storages (group__storage) at the end of each window of this many hours equals the sum at the start of the window; a storage may end a window lower and another higher. Not with bind_intraperiod_blocks. Windows run from the period start or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary inside a time step is an error. Constant or period. Not set: no window.",
+      "storage"
+    ],
+    [
+      "group",
       "transfer_method",
       [
         "InVzZV9jb25uZWN0aW9uX3RyYW5zZmVyX21ldGhvZHMi",
@@ -4766,6 +4777,17 @@
       ],
       null,
       "[-] e.g. 0.01 means 1% per hour. Loss of stored energy over time: the content shrinks by the factor 1/(1 + loss) every hour (with 0.01, by about 0.99% per hour), decaying continuously at ln(1 + loss) per hour. Constant, period, time or period+time.",
+      "storage"
+    ],
+    [
+      "storage",
+      "storage_balance_window",
+      [
+        null,
+        null
+      ],
+      null,
+      "[hours] Storage balance window: the storage state at the end of each window of this many hours equals its state at the start of the window (a cycle per window, on top of storage_binding_method). Not with bind_intraperiod_blocks. Windows run from the period start or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary inside a time step is an error. Constant or period. Not set: no window.",
       "storage"
     ],
     [
@@ -6954,6 +6976,18 @@
     ],
     [
       "group",
+      "storage_balance_window",
+      "float",
+      0
+    ],
+    [
+      "group",
+      "storage_balance_window",
+      "map",
+      1
+    ],
+    [
+      "group",
       "transfer_method",
       "str",
       0
@@ -8181,6 +8215,18 @@
       "self_discharge_loss",
       "map",
       2
+    ],
+    [
+      "storage",
+      "storage_balance_window",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "storage_balance_window",
+      "map",
+      1
     ],
     [
       "storage",

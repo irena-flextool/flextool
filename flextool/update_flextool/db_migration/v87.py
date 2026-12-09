@@ -2,8 +2,9 @@
 parts so far: the compliance fees of the priced limits on user constraints (``constraint.fee_above`` /
 ``fee_below``), on profiles (``unit__node__profile``, ``connection__profile``, ``storage__profile``) and on
 flow-group limits (``flowGroup.fee_above_max_cumulative_flow`` …) and on the CO2 caps
-(``group.fee_above_co2_max_period`` / ``fee_above_co2_max_total``), and the stochastic commodity price
-(``commodity.price`` takes a stochastic-time map).  The step is run by ``db_migration``."""
+(``group.fee_above_co2_max_period`` / ``fee_above_co2_max_total``), the stochastic commodity price
+(``commodity.price`` takes a stochastic-time map) and the storage balance windows (``storage.storage_balance_window``,
+``group.storage_balance_window``).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -217,13 +218,47 @@ def _v87_scp_commodity_price(db) -> None:
     _apply_text_edits(db, _V87_COMMODITY_PRICE_TEXT_EDITS)
 
 
+# --- time windows: storage balance window ------------------------------------------------------------------------
+
+_WINDOW_RULES = (
+    " Windows run from the period start or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or "
+    "Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window; a window boundary inside a time step is "
+    "an error. Constant or period. Not set: no window.")
+_BALANCE_WINDOW_STORAGE_TEXT = (
+    "[hours] Storage balance window: the storage state at the end of each window of this many hours equals its state "
+    "at the start of the window (a cycle per window, on top of storage_binding_method). Not with "
+    "bind_intraperiod_blocks." + _WINDOW_RULES)
+_BALANCE_WINDOW_GROUP_TEXT = (
+    "[hours] Storage balance window of the group: the summed state of the group's storages (group__storage) at the end "
+    "of each window of this many hours equals the sum at the start of the window; a storage may end a window lower "
+    "and another higher. Not with bind_intraperiod_blocks." + _WINDOW_RULES)
+
+#: ``(class, name, description, parameter group, group colour, group priority)`` of the window definitions.
+V87_WINDOW_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
+    ("storage", "storage_balance_window", _BALANCE_WINDOW_STORAGE_TEXT, "storage", "a598c7", 30),
+    ("group", "storage_balance_window", _BALANCE_WINDOW_GROUP_TEXT, "storage", "a598c7", 30),
+)
+
+
+def _v87_twa_window_definitions(db) -> None:
+    """The time-window definitions (``storage_balance_window`` on storage and group; no default, no value written:
+    results unchanged without a window).  An existing definition keeps its fields.  Idempotent; no commit."""
+    for cls, name, text, group, colour, priority in V87_WINDOW_DEFINITIONS:
+        if not db.get_item("entity_class", name=cls) or _pdef_or_none(db, cls, name) is not None:
+            continue
+        _ensure_parameter_group(db, group, colour, priority)
+        db.add_parameter_definition(entity_class_name=cls, name=name, parameter_type_list=("float", "1d_map"),
+                                    parameter_group_name=group, description=text)
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
     """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
     The commodity price part adds none (it widens a type list)."""
     return ({(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_PROFILE_FEE_DEFINITIONS,
-                                                   *V87_FLOWGROUP_FEE_DEFINITIONS, *V87_CO2_FEE_DEFINITIONS)}, {})
+                                                   *V87_FLOWGROUP_FEE_DEFINITIONS, *V87_CO2_FEE_DEFINITIONS,
+                                                   *V87_WINDOW_DEFINITIONS)}, {})
 
 
 def _v87_definitions(db) -> None:
@@ -233,16 +268,18 @@ def _v87_definitions(db) -> None:
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
     _v87_pld_co2_fee_definitions(db)
+    _v87_twa_window_definitions(db)
 
 
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
-    idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps, and
-    ``commodity.price`` taking a stochastic-time map."""
+    idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
+    ``commodity.price`` taking a stochastic-time map and the storage balance windows."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
     _v87_pld_co2_fee_definitions(db)
     _v87_scp_commodity_price(db)
+    _v87_twa_window_definitions(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
-                     "and CO2 caps; commodity.price takes a stochastic-time map")
+                     "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window")

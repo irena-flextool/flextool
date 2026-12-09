@@ -102,7 +102,7 @@ NODE_PARAMETERS: dict[str, str] = {name: name for name in (
     "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period", "invest_max_total", "invest_method",
     "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
     "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
-    "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_binding_method",
+    "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_balance_window", "storage_binding_method",
     "storage_nested_method", "storage_nested_shortfall_penalty", "storage_solve_horizon_method", "storage_start_end_method", "storage_state_end",
     "storage_state_reference_price", "storage_state_reference_value", "storage_state_start")}
 NODE_PARAMETERS.update({"invest_cost_energy": "invest_cost", "fixed_cost_energy": "fixed_cost",
