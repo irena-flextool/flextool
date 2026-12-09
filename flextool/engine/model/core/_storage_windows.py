@@ -250,18 +250,17 @@ def _window_rows(d, fw: "_windows.FixedWindows", key: str, kind: str, members: "
                  solve: "str | None") -> pl.DataFrame:
     """``(key, d, t, n, src, d_s, t_s, carried)``: per closing window (its last step (d, t)) and storage, where the
     state before the window lies; a window that began in an earlier solve with a carried state has one row per
-    window with ``src`` ``carried`` (and n null for a group).  Rows of a node whose start is its own end state (an
-    open first step that is the window's only step) are dropped: the row would be 0 = 0."""
+    window with ``src`` ``carried`` (and n null for a group).  A window of one time step (it starts in the solve at
+    the step it ends at) has no row: a cycle over one step is no cycle, the step's state change stays free."""
     starts = _window_starts(d, fw, key, kind, solve)
+    starts = starts.filter(~(pl.col("reached") & (pl.col("d_f") == pl.col("d_end"))
+                             & (pl.col("t_f") == pl.col("t_end"))))
     carried = starts.filter(pl.col("carried").is_not_null())
     resolve = starts.filter(pl.col("carried").is_null())
     if key == "g":
         resolve = resolve.join(members, on="g", how="inner")
     src = start_sources(d, resolve.select(*dict.fromkeys([key, "d_end", "t_end", "n", "d_f", "t_f"])))
     src = src.with_columns(carried=pl.lit(None, pl.Float64))
-    if key == "n":
-        src = src.filter(~((pl.col("src") == "state") & (pl.col("d_s") == pl.col("d_end"))
-                           & (pl.col("t_s") == pl.col("t_end"))))
     cols = [key, "d_end", "t_end"] + (["n"] if key == "g" else []) + ["src", "d_s", "t_s", "carried"]
     car = carried.select(key, "d_end", "t_end", *([pl.lit(None, pl.Utf8).alias("n")] if key == "g" else []),
                          src=pl.lit("carried"), d_s=pl.lit(None, pl.Utf8), t_s=pl.lit(None, pl.Utf8),
@@ -285,7 +284,8 @@ def _eq_storage_balance_window(b: _Build) -> None:
     # ─── EQ. ─── storage_balance_window ──────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t_l]·state_unitsize[n] − S⁻[n,f]·state_unitsize[n] = 0
-    #   ∀ n with storage_balance_window W[n,d], window w of length W ending at (d, t_l) inside the solve
+    #   ∀ n with storage_balance_window W[n,d], window w of length W ending at (d, t_l) inside the solve, w more than
+    #     one time step (f ≠ t_l, or w began in an earlier solve)
     #   f = the first step of w on the path of (d, t_l); S⁻[n,f] = the state before f as nodeBalance_eq sees it:
     #     v_state[n,d′,t⁻] of the step f continues from (by storage_binding_method; the wrap of a cyclic method),
     #     v_state_rp_start[n,d,f] at a representative block's first step, v_state[n,d,f] at an open first step;
@@ -298,7 +298,7 @@ def _eq_storage_balance_window(b: _Build) -> None:
     # A row sits at the window's last step and only when the window ends inside the solve (a roll writes the windows
     # that end in its horizon; a later roll ends a window it continues at the handed-over start; a roll that realises
     # a part of a window without seeing its end is an error, _windows.check_rolls_see_windows).  The state is
-    # compared as it is (self-discharge is paid inside the window).  No row where S⁻ is v_state[n,d,t_l] itself.
+    # compared as it is (self-discharge is paid inside the window).  No row for a window of one time step.
     if nodes is not None:
         names = storage_of(d)
         fw = _windows.fixed_windows(d, nodes, ["n"], what=WHAT, entity="storage", names=names)
@@ -325,8 +325,8 @@ def _eq_storage_balance_window(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{n ∈ g} v_state[n,d,t_l]·state_unitsize[n] − Σ_{n ∈ g} S⁻[n,f]·state_unitsize[n] = 0
     #   ∀ group g with storage_balance_window W[g,d] and storages n (group__storage), window w of length W ending at
-    #     (d, t_l) inside the solve; f and S⁻ as storage_balance_window; Σ S⁻ = the carried window start of the
-    #     group when w began in an earlier solve
+    #     (d, t_l) inside the solve, w more than one time step; f and S⁻ as storage_balance_window; Σ S⁻ = the
+    #     carried window start of the group when w began in an earlier solve
     # The summed state of the group's storages returns per window: a member may end lower and another higher (a
     # cascade carries energy between them).  A member may also have its own storage_balance_window.
     if groups is not None:
