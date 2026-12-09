@@ -15,6 +15,15 @@ solves the same model, and a model without the new values solves the same LP as 
   give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
   `user constraint fee` / `user constraint period fee` in a run with a fee. Reference: User constraints,
   "Compliance fees".
+- **Compliance fees on profiles.** `fee_above` and `fee_below` on `unit__node__profile`, `connection__profile` and
+  `storage__profile` (state, charge or discharge) price the flow or the storage going above, or staying below, the
+  profile × availability × capacity; the `profile_method` still says which sides are hard. `fee_below` on an
+  *upper_limit* profile is a curtailment cost [CUR/MWh]: it scales with the capacity in service (so it curbs
+  investment in capacity that would only be curtailed), counts reserve held in the headroom as curtailment, and adds
+  no variable or constraint to the model. A fee on a hard side makes the profile soft; on a *none* profile the fees
+  make a soft target, such as a reservoir rule curve (CUR/MWh per hour on a storage state). Constants, period and
+  time maps and fee ladders are accepted, as for the user constraints. New result tables `profile_fee_dt_eefstp` /
+  `profile_fee_d_eefstp` and the cost line `profile fee`. Reference: Units, "Compliance fees on profiles".
 - **Stochastic commodity price.** `commodity.price` takes a stochastic-time value (a map over branch, analysis_time
   and time), like `other_operational_cost` and the other stochastic-time parameters. When a node of the commodity is
   in a group with `include_stochastics`, every forecast pays its own branch's price, at every node of the commodity;

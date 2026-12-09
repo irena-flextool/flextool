@@ -164,6 +164,8 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
     - *user constraint fee* / *user constraint period fee* — M[CUR] compliance fees of the user constraints with a
       `fee_above` / `fee_below`, of their rows per time step / per period (see [Compliance fees](#compliance-fees));
       only in a run with a fee. They are part of the total cost, not of the slack penalties.
+    - *profile fee* — M[CUR] compliance fees of the profiles with a `fee_above` / `fee_below` (e.g. a curtailment
+      cost); only in a run with such a fee, part of the total cost.
 
     The investment-type categories (*investment* … *salvage pre-existing*) are events: each is reported in the
     period it happens, at the amount the objective charges for it, so the discounted costs add up to the
@@ -634,6 +636,18 @@ constraints reference, "Compliance fees"). Only a run with a fee has these table
   `period_total` row, in the constraint's unit for a row of capacity terms only) and `cost` [CUR/a].
 - The cost tables: *user constraint fee* (rows per time step, in `costs__dt` and annualised / discounted like the
   operating costs) and *user constraint period fee* (period rows, a year's fee discounted like operations).
+
+A profile with `fee_above` or `fee_below` (a curtailment cost, a soft profile, a soft target; see the Units
+reference, "Compliance fees on profiles"):
+
+- `profile_fee_dt_eefstp` — each realized time step × (entity, node, profile, side, tier, quantity): the unit,
+  connection or storage (a built-in storage's internal parts are shown as the storage), the node of the profiled
+  flow (a storage state: its node) and the profile; `deviation` [MW; MWh of storage level on a state profile] —
+  for a curtailment cost the curtailment, profile × availability × capacity − flow, reserve headroom included — and
+  `cost` [CUR] = deviation · fee · step duration · timestep weight.
+- `profile_fee_d_eefstp` — the same per period and year: Σ deviation · step duration · weight / period share
+  [MWh/a] and the cost [CUR/a].
+- The cost tables: *profile fee* (in `costs__dt`, annualised and discounted like the operating costs).
 
 A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
 

@@ -439,6 +439,8 @@ for _key, _producer, _note in (
     ("nodeGroup_reserve_d_eegp",            "out_ancillary.reserve_requirement", "Per-period weighted averages and maxima of the reserve requirement by group; only with reserves active."),
     ("constraint_fee_dt_cstp",              "out_fees.constraint_fees", "Per-(period,time) deviation and compliance fee of each user constraint, side and tier; only with fees."),
     ("constraint_fee_d_cstp",               "out_fees.constraint_fees", "Per-period deviation and compliance fee per year of each user constraint, side and tier; only with fees."),
+    ("profile_fee_dt_eefstp",               "out_fees.profile_fees",    "Per-(period,time) deviation and compliance fee of each profile, side and tier; only with fees."),
+    ("profile_fee_d_eefstp",                "out_fees.profile_fees",    "Per-period deviation and compliance fee per year of each profile, side and tier; only with fees."),
     ("nodeGroup_reserve_provider_dt_eegee", "out_ancillary.reserve_requirement", "Per-(period,time) counted reserve of each provider by group; only with reserves active."),
 ):
     REGISTRY[_key] = _proc(

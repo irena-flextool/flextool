@@ -559,9 +559,12 @@ def compute_costs(par, s, v, r) -> None:
     r.costOper_and_penalty_d = r.costOper_d.add(r.costPenalty_d, fill_value=0)
     # The compliance fees (out_fees): per step annualised and discounted like the operating costs, per period a
     # year's fee discounted like operations.  Not a slack penalty, but part of the total cost.
-    from flextool.process_outputs.out_fees import fee_cost_lines
+    from flextool.process_outputs.out_fees import fee_cost_lines, profile_cost_line
 
     fee_dt, fee_period = fee_cost_lines(v, s.dt_realize_dispatch)
+    profile_dt = profile_cost_line(v, s.dt_realize_dispatch)
+    if profile_dt is not None:
+        fee_dt = profile_dt if fee_dt is None else fee_dt.add(profile_dt, fill_value=0.0)
     r.costFee_d = pd.Series(dtype=float)
     if fee_dt is not None:
         r.costFee_d = (fee_dt.groupby(level='period').sum()

@@ -1,7 +1,13 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
-from flextool.process_outputs.out_fees import PERIOD_LINE as FEE_PERIOD_LINE, STEP_LINE as FEE_STEP_LINE, fee_cost_lines
+from flextool.process_outputs.out_fees import (
+    PERIOD_LINE as FEE_PERIOD_LINE,
+    PROFILE_LINE,
+    STEP_LINE as FEE_STEP_LINE,
+    fee_cost_lines,
+    profile_cost_line,
+)
 from flextool.process_outputs.out_storage import by_storage, storage_flows
 
 
@@ -84,6 +90,9 @@ def cost_summaries(par, s, v, r, debug):
     fee_dt, _fee_period = fee_cost_lines(v, costs_dt.index)
     if fee_dt is not None:
         costs_dt[FEE_STEP_LINE] = fee_dt
+    profile_dt = profile_cost_line(v, costs_dt.index)
+    if profile_dt is not None:
+        costs_dt[PROFILE_LINE] = profile_dt
 
     results.append((costs_dt, 'costs_dt_p'))
 

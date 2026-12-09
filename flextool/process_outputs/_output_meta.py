@@ -528,6 +528,20 @@ FEE_COST_ANNUAL = Transform(
 )
 _FEE_DT = {'deviation': FEE_DEVIATION, 'cost': MONEY_PERSTEP}
 _FEE_D = {'deviation': FEE_DEVIATION_ANNUAL, 'cost': FEE_COST_ANNUAL}
+#: The compliance fees of the profiles (out_fees): the flow's deviation from its profile in MW (a storage state's in
+#: MWh of level), and its fee.
+PROFILE_FEE_DEVIATION = Transform(
+    "MW (MWh on a state profile)", Semantics.LEVEL,
+    "Deviation of the flow (storage level) from its profile × availability × capacity on the side and tier.",
+    algebra="vq_profile_<flow|state>_<side> · unitsize;  determined: ±(PK − v_flow) · unitsize",
+)
+PROFILE_FEE_DEVIATION_ANNUAL = Transform(
+    "MWh/a (MWh·h/a on a state profile)", Semantics.ANNUALIZED,
+    "Deviation from the profile over the period: Σ deviation · step_duration · weight / period share (per year).",
+    algebra="Σₜ deviation · Δt · w / period_share",
+)
+_PROFILE_FEE_DT = {'deviation': PROFILE_FEE_DEVIATION, 'cost': MONEY_PERSTEP}
+_PROFILE_FEE_D = {'deviation': PROFILE_FEE_DEVIATION_ANNUAL, 'cost': FEE_COST_ANNUAL}
 _RESERVE_REQUIREMENT_D = {
     'requirement_avg': RESERVE_REQUIREMENT_AVG,
     'provided_avg': RESERVE_REQUIREMENT_AVG,
@@ -680,6 +694,8 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "nodeGroup_reserve_d_eegp": _RESERVE_REQUIREMENT_D,
     "constraint_fee_dt_cstp": _FEE_DT,
     "constraint_fee_d_cstp": _FEE_D,
+    "profile_fee_dt_eefstp": _PROFILE_FEE_DT,
+    "profile_fee_d_eefstp": _PROFILE_FEE_D,
     "nodeGroup_reserve_provider_dt_eegee": RESERVE_PROVIDER_MW,
     "nodeGroup_slack_capacity_margin_d_g": SLACK_CAP_MARGIN,
     "nodeGroup_capacity_margin_d_g": _CAPACITY_MARGIN_D_G,
@@ -745,6 +761,8 @@ DOCS_ANCHOR: dict[str, str] = {
     "costs_dt_p": "results.html#costs",
     "constraint_fee_dt_cstp": "results.html#compliance-fees",
     "constraint_fee_d_cstp": "results.html#compliance-fees",
+    "profile_fee_dt_eefstp": "results.html#compliance-fees",
+    "profile_fee_d_eefstp": "results.html#compliance-fees",
     "cost_unit_annualized_d_ec": "results.html#cost-by-entity",
     "cost_connection_annualized_d_ec": "results.html#cost-by-entity",
     "cost_node_annualized_d_ec": "results.html#cost-by-entity",
@@ -837,6 +855,9 @@ _PARAM_QUANTITY = (("param", "quantity"),)
 _RESERVE_QUANTITY = (("reserve", "quantity"), ("updown", "quantity"))
 #: A fee table: constraints are entities (their units differ, so a sum is per constraint), side and tier quantities.
 _FEE_KINDS = (("constraint", "quantity"), ("side", "quantity"), ("tier", "part"), ("quantity", "quantity"))
+#: A profile fee table: (entity, node, profile) name one profile row, side and tier quantities.
+_PROFILE_FEE_KINDS = (("entity", "entity"), ("node", "entity"), ("profile", "quantity"), ("side", "quantity"),
+                      ("tier", "part"), ("quantity", "quantity"))
 _NODE_CATEGORY = (("category", "quantity"),)              # signed balance terms: their sum is the net (about 0)
 _GROUP_FLOW_KINDS = (("type", "quantity"), ("item", "entity"))
 _BAND_QUANTITY = (("band", "quantity"),)                 # the ramp lines and the up / down room of each band
@@ -1073,6 +1094,11 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                               "step: the deviation above or below the constant per fee tier and its cost.",
     "constraint_fee_d_cstp": "Compliance fee of each user constraint with a fee_above / fee_below in each period, "
                              "per year: the deviation per fee tier and its cost.",
+    "profile_fee_dt_eefstp": "Compliance fee of each profile with a fee_above / fee_below (unit, connection or "
+                             "storage, node, profile) in each time step: the deviation above or below the profile "
+                             "per fee tier and its cost (a curtailment cost: the curtailment).",
+    "profile_fee_d_eefstp": "Compliance fee of each profile with a fee_above / fee_below in each period, per year: "
+                            "the deviation per fee tier and its cost.",
     "nodeGroup_reserve_provider_dt_eegee": "Counted reserve (× reliability) of each unit, connection or storage at each "
                                            "node for each reserve, direction and group in each time step, summing "
                                            "to the group's provided reserve.",
@@ -1261,6 +1287,10 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
                                          _FEE_KINDS),
     "constraint_fee_d_cstp": OutputDims(_D, ("constraint", "side", "tier", "quantity"), "constraint_fee_dt_cstp",
                                         _FEE_KINDS),
+    "profile_fee_dt_eefstp": OutputDims(_DT, ("entity", "node", "profile", "side", "tier", "quantity"),
+                                        "profile_fee_d_eefstp", _PROFILE_FEE_KINDS),
+    "profile_fee_d_eefstp": OutputDims(_D, ("entity", "node", "profile", "side", "tier", "quantity"),
+                                       "profile_fee_dt_eefstp", _PROFILE_FEE_KINDS),
     "nodeGroup_reserve_provider_dt_eegee": OutputDims(_DT, ("reserve", "updown", "node_group", "process", "node"),
                                                       None,
                                                       (*_RESERVE_QUANTITY, ("process", "part"), ("node", "part"))),

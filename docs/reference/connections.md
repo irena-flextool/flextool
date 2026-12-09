@@ -48,6 +48,7 @@ Connections can transfer energy between two nodes. Parameters for the connection
 ## connection__profile
 
 - `profile_method` - limits the connection's flow with a profile (*upper_limit*, *lower_limit*, *fixed*; the profile is a share of the capacity). The default is *none*: the profile is not applied, and FlexTool warns about a link without a `profile_method`. An *upper_limit* or *fixed* link to a profile without a value in the scenario stops the run with an error (it would hold the flow at 0). See [units constrained by profiles](units.md#units-constrained-by-profiles).
+- `fee_above`, `fee_below` - compliance fees [CUR/MWh] for the flow going above, or staying below, the profile: on a side the `profile_method` makes hard the profile becomes soft, on a free side the fee prices the deviation (a *none* profile with fees is a soft target). Each arc the profile limits pays for its own deviation. See [compliance fees on profiles](units.md#compliance-fees-on-profiles).
 
 ## Investment parameters for connections
 
