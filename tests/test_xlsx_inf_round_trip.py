@@ -43,6 +43,14 @@ CASES: list[tuple[str, tuple[str, ...], str, object, str]] = [
     ("flowGroup", ("fg_time",), "max_instant_flow", Map(["t01", "t02", "t03"], [5.0, INF, 5.0], index_name="time"),
      "flowGroup_t"),
     ("node", ("n_time",), "inflow", Map(["t01", "t02"], [-INF, -4.0], index_name="time"), "node_t"),
+    # The window limits: the value at a window's first step, inf / -inf where a window has no limit.
+    ("flowGroup", ("fg_window_time",), "max_window_flow",
+     Map(["t01", "t02", "t03"], [5.0, INF, 5.0], index_name="time"), "flowGroup_t"),
+    ("flowGroup", ("fg_window_pt",), "min_window_flow", _period_time(-INF), "flowGroup_s"),
+    # A window_total user constraint's constant per window: a time series and a period + time map.
+    ("constraint", ("c_window_time",), "constant", Map(["t01", "t02"], [INF, 10.0], index_name="time"),
+     "constraint_sense_t"),
+    ("constraint", ("c_window_pt",), "constant", _period_time(INF), "constraint_sense_s_constant"),
     ("node", ("n_stoch",), "penalty_up", _stochastic(INF), "node_s_penalty_up"),
     # unit.efficiency holds a stochastic and a period + time value: the latter goes to unit_pt.
     ("unit", ("u_stoch",), "efficiency", _stochastic(0.4), "unit_s_efficiency"),
