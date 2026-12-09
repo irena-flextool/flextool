@@ -1259,7 +1259,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
-        code="W-0652",
+        code="W-0653",
         message="compliance fee 0 makes the flow group's flow limit free",
         title="Compliance fee 0 on a flow-group limit",
         topic=_INPUTS,

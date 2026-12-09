@@ -271,7 +271,7 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
     """``flowGroup.fee_*_flow`` (:data:`FLOWGROUP_FEE_PARAMS`) → ``p_flowgroup_<parameter>`` and ``..._quantity``
     (:func:`params._fees.fee_from_source`, keyed ``g``; None without a fee); a time series on a cumulative-flow fee
     is an error.  Both fee'd sides are hard by default, so a fee of 0 on an unlimited tier makes the limit free there:
-    warning W-0652.  ``flowgroup_cumulative_fee_groups`` ``(g, side)``: the groups that give a cumulative-flow fee on
+    warning W-0653.  ``flowgroup_cumulative_fee_groups`` ``(g, side)``: the groups that give a cumulative-flow fee on
     that side at all (any period, ``inf`` included), whose whole-solve row is left out on that side in every solve."""
     from flextool.engine.preprocess.params._fees import TIER, fee_from_source
 
@@ -300,7 +300,7 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
         pl.DataFrame(authored, schema={"g": pl.Utf8, "side": pl.Utf8}, orient="row") if authored else None)
     if free:
         from flextool import run_warnings
-        run_warnings.warn_grouped("W-0652", sorted({g for g, _name in free}), per_run=True,
+        run_warnings.warn_grouped("W-0653", sorted({g for g, _name in free}), per_run=True,
                                   details={g: f"{name} 0" for g, name in free})
 
 
