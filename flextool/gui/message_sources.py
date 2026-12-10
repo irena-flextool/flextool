@@ -12,8 +12,9 @@ its messages, texts included, from current facts at every recompute.  No Tk here
   (:meth:`~flextool.gui.input_sources.InputSourceManager.list_defaults_findings`), with the same button.  Not
   dismissable and not attention (a note: it opens the list by itself at two project opens per set of empty
   defaults); only the repair tool's part B record ends it.  TODO(v5.0.0): remove with W-0491.
-- ``database_upgraded``: one message per database with a pending upgrade event (posted by :func:`post_upgrades`
-  after a migration run), for the databases that are input sources of the open project.
+- ``database_upgraded``: the pending upgrade events (one per database, posted by :func:`post_upgrades` after a
+  migration run) of the databases that are input sources of the open project, all in one message: the database's
+  own message for one, a grouped message listing each database (``GuiMessage.covers``) for several.
 - ``database_unreadable``: one message per :class:`~flextool.gui.input_sources.PlanningNote` of the latest
   migration plan (a file whose data version or frozen marker cannot be read).
 - ``solver_defaults_updated``: the open project's pending event (posted when its old solver settings were
@@ -38,6 +39,7 @@ from flextool.gui.messages import (
     MessageCenter,
     MessageSource,
     MessageStore,
+    covers_instance,
     database_key,
     project_key,
 )
@@ -57,6 +59,7 @@ _SOLVER = MESSAGE_SPECS["solver_defaults_updated"]
 _UPDATE = MESSAGE_SPECS["update_available"]
 
 _OLDER_FLEXTOOL = "An older FlexTool may not be able to run it any more."
+_OLDER_FLEXTOOL_THEM = "An older FlexTool may not be able to run them any more."
 _GONE_WHEN_READABLE = ("Close other programs that use it and press Refresh; this message goes away once FlexTool "
                        "can read the file.")
 
@@ -141,15 +144,27 @@ def _box_line(message: str) -> str:
 
 
 # -- texts -----------------------------------------------------------------------------------------------------------
-def upgraded_text(facts: dict) -> tuple[str, tuple[str, ...]]:
-    """Title and paragraphs of a ``database_upgraded`` message, from the facts of its event."""
-    before, after, copy_of = facts.get("from"), facts.get("to"), facts.get("copy_of")
+def _versions(facts: dict) -> str:
+    """``"from data version 80 to 82"`` (or ``"to data version 82"`` when the version before is not known)."""
+    before, after = facts.get("from"), facts.get("to")
     if before is not None and after is not None and before != after:
-        versions = f"from data version {before} to {after}"
-    else:
-        versions = f"to data version {after}" if after is not None else "to the current data version"
-    notes = _notice_paragraphs(_str_list(facts.get("notices")),
-                               [(text, code, _str_list(facts.get(key))) for key, code, text in _UNDECIDED_LISTS])
+        return f"from data version {before} to {after}"
+    return f"to data version {after}" if after is not None else "to the current data version"
+
+
+def _upgrade_notes(facts: dict, of: str | None = None) -> tuple[str, ...]:
+    """The notice paragraphs of one upgrade event (:func:`_notice_paragraphs`, without the closing note)."""
+    return _notice_paragraphs(_str_list(facts.get("notices")),
+                              [(text, code, _str_list(facts.get(key))) for key, code, text in _UNDECIDED_LISTS], of)
+
+
+def upgraded_text(facts: dict) -> tuple[str, tuple[str, ...]]:
+    """Title and paragraphs of a ``database_upgraded`` message of one database, from the facts of its event."""
+    copy_of = facts.get("copy_of")
+    versions = _versions(facts)
+    notes = _upgrade_notes(facts)
+    if notes:
+        notes = (*notes, _NOTES_CLOSING)
     if copy_of:
         return "An upgraded copy was added", (
             f"This is an upgraded copy of the frozen database {copy_of} ({versions}), added as a new input "
@@ -160,6 +175,27 @@ def upgraded_text(facts: dict) -> tuple[str, tuple[str, ...]]:
             *notes)
     return "This database was upgraded", (
         f"FlexTool upgraded it {versions} so that this FlexTool can run it. {_OLDER_FLEXTOOL}", *notes)
+
+
+def upgraded_group_text(events: Iterable[tuple[str, dict]]) -> tuple[str, tuple[str, ...]]:
+    """Title and paragraphs of the one ``database_upgraded`` message of several databases (*events*: the label and
+    facts of each database's event, in the order to list them): a line per database with its data versions (or
+    its frozen original), then each database's notices with its name in their headings, the closing note once."""
+    events = list(events)
+    lines, notes = [], []
+    for label, facts in events:
+        copy_of = facts.get("copy_of")
+        if copy_of:
+            lines.append(f"{label}: an upgraded copy of the frozen database {copy_of} ({_versions(facts)}), added as "
+                         "a new input source; the frozen file is unchanged")
+        elif facts.get("schema"):
+            lines.append(f"{label}: database format updated")
+        else:
+            lines.append(f"{label}: {_versions(facts)}")
+        notes.extend(_upgrade_notes(facts, of=label))
+    return f"{len(events)} databases were upgraded", (
+        f"FlexTool upgraded these databases so that this FlexTool can run them. {_OLDER_FLEXTOOL_THEM}",
+        "\n".join(lines), *notes, *((_NOTES_CLOSING,) if notes else ()))
 
 
 #: How many undecided units (or nodes) the upgrade message names (the code after the list names them all).
@@ -183,13 +219,20 @@ _UNDECIDED_LISTS = (("undecided", "W-0231", _UNDECIDED), ("undecided_nodes", "W-
                     ("undecided_lifetime", "W-0642", _UNDECIDED_LIFETIME))
 
 
-def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]]]) -> tuple[str, ...]:
+_NOTES_CLOSING = ("Each run names the affected entities in its Notes; delete a note's marker in the database's "
+                  "Metadata tab once checked.")
+
+
+def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]]],
+                       of: str | None = None) -> tuple[str, ...]:
     """The paragraphs naming the behaviour notices an upgrade added (*ids*; unknown ids skipped), results-changing
     ones first, each group a heading and one line per notice (``<code>: <console text>``, in code order); each
     *undecided* list ``(paragraph, code, names)`` with names under the results heading, as its paragraph and the
-    names (capped at :data:`UNDECIDED_SHOWN`) followed by the code.  ``()`` when there are none.  Headings end in
-    ":" and lines have no sentence end, so the group adds one sentence (plus the sentences of each undecided
-    list's paragraph: two for the units, three for the nodes and for the lifetime entities)."""
+    names (capped at :data:`UNDECIDED_SHOWN`) followed by the code.  ``()`` when there are none.  *of*: the
+    database the headings name (``None``: "this model" / "the upgrade", for a database's own message).  Headings
+    end in ":" and lines have no sentence end; the caller adds :data:`_NOTES_CLOSING` (one sentence) after them
+    (plus the sentences of each undecided list's paragraph: two for the units, three for the nodes and for the
+    lifetime entities)."""
     from flextool.run_warnings._behaviour_specs import BEHAVIOUR_TEXTS, RESULTS_UNCHANGED
 
     known = sorted((i for i in dict.fromkeys(ids) if i in BEHAVIOUR_TEXTS), key=lambda i: BEHAVIOUR_TEXTS[i][0])
@@ -202,17 +245,15 @@ def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]
     out: list[str] = []
     undecided = [(text, code, names) for text, code, names in undecided if names]
     if changing or undecided:
-        out.append("These FlexTool changes affect the results of this model:")
+        out.append(f"These FlexTool changes affect the results of {of or 'this model'}:")
         if changing:
             out.append(lines(changing))
         for text, code, names in undecided:
             more = len(names) - UNDECIDED_SHOWN
             out += [text, ", ".join(names[:UNDECIDED_SHOWN]) + (f" and {more} more" if more > 0 else "") + f" ({code})"]
     if unchanged:
-        out += ["The upgrade added these behaviour notes:", lines(unchanged)]
-    if out:
-        out.append("Each run names the affected entities in its Notes; delete a note's marker in the database's "
-                   "Metadata tab once checked.")
+        out += [f"The upgrade of {of} added these behaviour notes:" if of else "The upgrade added these behaviour notes:",
+                lines(unchanged)]
     return tuple(out)
 
 
@@ -351,18 +392,26 @@ def list_defaults_source(findings: Callable[[], Iterable[tuple[Path, LostDefault
 
 
 def upgraded_source(database_keys: Callable[[], Iterable[str]]) -> MessageSource:
-    """``database_upgraded`` messages of the pending events of the databases in *database_keys()* (the input
-    sources of the open project)."""
+    """The ``database_upgraded`` message of the pending events of the databases in *database_keys()* (the input
+    sources of the open project): that database's own message for one event, one grouped message listing every
+    database (by name) for several, none for none."""
     def source(store: MessageStore) -> list[GuiMessage]:
         keys = set(database_keys())
-        out = []
-        for subject, entry in store.pending("database_upgraded").items():
-            if subject not in keys:
-                continue
+        events = sorted(((subject, entry) for subject, entry in store.pending("database_upgraded").items()
+                         if subject in keys),
+                        key=lambda item: (str(item[1].get("label", "")).casefold(), item[0]))
+        if not events:
+            return []
+        if len(events) == 1:
+            subject, entry = events[0]
             title, paragraphs = upgraded_text(entry.get("facts") or {})
-            out.append(GuiMessage(_UPGRADED, subject, entry.get("label", ""), title, paragraphs,
-                                  instance=str(entry.get("run", ""))))
-        return out
+            return [GuiMessage(_UPGRADED, subject, entry.get("label", ""), title, paragraphs,
+                               instance=str(entry.get("run", "")))]
+        covers = tuple((subject, str(entry.get("run", ""))) for subject, entry in events)
+        title, paragraphs = upgraded_group_text((str(entry.get("label", "")), entry.get("facts") or {})
+                                                for _subject, entry in events)
+        return [GuiMessage(_UPGRADED, events[0][0], "", title, paragraphs, instance=covers_instance(covers),
+                           covers=covers)]
     return source
 
 

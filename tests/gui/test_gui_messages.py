@@ -552,7 +552,14 @@ def _result(path: Path, before, after, *, upgraded=True, failed=False, copy_of=N
     return UpgradeResult(path.name, path, before, after, copy_of, upgraded, failed, list(messages))
 
 
-def test_upgraded_messages_from_upgrade_results(tmp_path):
+_GROUP_INTRO = ("FlexTool upgraded these databases so that this FlexTool can run them. An older FlexTool may not be "
+                "able to run them any more.")
+
+
+def test_upgraded_databases_are_one_message(tmp_path):
+    """Three databases of the project upgraded in one run (a data upgrade, a SpineDB schema upgrade and a frozen
+    database's upgraded copy) give ONE message listing each, by name; the failed, unchanged and other-project
+    files are not in it."""
     store_path = tmp_path / "s.json"
     project = tmp_path / "P" / "input_sources"
     project.mkdir(parents=True)
@@ -570,27 +577,108 @@ def test_upgraded_messages_from_upgrade_results(tmp_path):
     ]
     center = _center(store_path, ms.upgraded_source(lambda: [database_key(p) for p in project.iterdir()]))
     ms.post_upgrades(center, results, "2026-11-23T10:15:02")
-    center.recompute("project_open")
-    by_label = {msg.subject_label: msg for msg in center.messages}
-    # One message per upgraded database of the project; neither the failed, the unchanged nor the other one.
-    assert sorted(by_label) == ["a.sqlite", "a_v82.sqlite", "schema.sqlite"]
-    assert by_label["a.sqlite"].title == "This database was upgraded"
-    assert "from data version 80 to 82" in by_label["a.sqlite"].paragraphs[0]
-    assert "data version" not in by_label["schema.sqlite"].paragraphs[0]
-    assert "database format" in by_label["schema.sqlite"].paragraphs[0]
-    assert by_label["a_v82.sqlite"].title == "An upgraded copy was added"
-    assert "frozen database frozen.sqlite (from data version 80 to 82)" in by_label["a_v82.sqlite"].paragraphs[0]
-    for msg in center.messages:
-        assert msg.instance == "2026-11-23T10:15:02" and msg.spec.dismissable and not msg.spec.attention
-        _check_style(msg)
+    assert center.recompute("project_open") is not None
+    (msg,) = center.messages
+    assert (msg.title, msg.subject_label) == ("3 databases were upgraded", "")
+    assert msg.paragraphs == (
+        _GROUP_INTRO,
+        "a.sqlite: from data version 80 to 82\n"
+        "a_v82.sqlite: an upgraded copy of the frozen database frozen.sqlite (from data version 80 to 82), added as "
+        "a new input source; the frozen file is unchanged\n"
+        "schema.sqlite: database format updated")
+    assert msg.spec.dismissable and not msg.spec.attention
+    _check_style(msg)
+    a, a_copy, schema = (database_key(project / n) for n in ("a.sqlite", "a_v82.sqlite", "schema.sqlite"))
+    assert set(msg.subjects) == {a, a_copy, schema}
+    # The store keeps one event per database, with its own facts.
     facts = MessageStore(store_path).pending("database_upgraded")
-    assert facts[database_key(project / "schema.sqlite")]["facts"]["schema"] is True
-    assert "schema" not in facts[database_key(project / "a.sqlite")]["facts"]
-    # A newer run of the same file replaces its message (one per database).
+    assert set(facts) == {a, a_copy, schema, database_key(other)}     # the other project's file keeps its event
+    assert facts[schema]["facts"]["schema"] is True and "schema" not in facts[a]["facts"]
+    # A newer run of one file replaces its event: still one message, a new one (a new instance), its new versions.
     ms.post_upgrades(center, [_result(project / "a.sqlite", 82, 83)], "2026-11-24T08:00:00")
     center.recompute("other")
-    again = [msg for msg in center.messages if msg.subject_label == "a.sqlite"]
-    assert len(again) == 1 and "from data version 82 to 83" in again[0].paragraphs[0]
+    (again,) = center.messages
+    assert again.instance != msg.instance
+    assert again.paragraphs[1].splitlines()[0] == "a.sqlite: from data version 82 to 83"
+    # Dismissing it resolves every database's event it lists.
+    center.dismiss(again)
+    assert center.messages == ()
+    assert set(MessageStore(store_path).pending("database_upgraded")) == {database_key(other)}
+    center.recompute("refresh")
+    assert center.messages == ()
+
+
+def test_one_upgraded_database_keeps_its_own_message(tmp_path):
+    store_path = tmp_path / "s.json"
+    db = tmp_path / "P" / "a.sqlite"
+    db.parent.mkdir(parents=True)
+    db.write_bytes(b"")
+    center = _center(store_path, ms.upgraded_source(lambda: [database_key(db)]))
+    center.recompute("project_open")
+    assert center.messages == ()                             # nothing upgraded: no message
+    ms.post_upgrades(center, [_result(db, 80, 82)], "run1")
+    center.recompute("project_open")
+    (msg,) = center.messages
+    assert (msg.title, msg.subject_key, msg.subject_label, msg.instance, msg.covers) == (
+        "This database was upgraded", database_key(db), "a.sqlite", "run1", ())
+    assert msg.paragraphs == ("FlexTool upgraded it from data version 80 to 82 so that this FlexTool can run it. An "
+                              "older FlexTool may not be able to run it any more.",)
+
+
+def test_grouped_upgrade_message_names_each_database_in_its_notices(tmp_path):
+    """The notices of each database stay in the one message, under headings that name the database; the closing
+    note comes once."""
+    from flextool.run_warnings._behaviour_specs import BEHAVIOUR_TEXTS
+
+    folder = tmp_path / "P"
+    folder.mkdir()
+    paths = [folder / n for n in ("a.sqlite", "b.sqlite", "c.sqlite")]
+    for path in paths:
+        path.write_bytes(b"")
+    center = _center(tmp_path / "s.json", ms.upgraded_source(lambda: [database_key(p) for p in paths]))
+    ms.post_upgrades(center, [
+        UpgradeResult("a.sqlite", paths[0], 82, 83, None, True, False, [], ("rolling_within_solve_one_solve",),
+                      ("u1",)),
+        UpgradeResult("b.sqlite", paths[1], 82, 83, None, True, False, []),
+        UpgradeResult("c.sqlite", paths[2], 83, 84, None, True, False, [], ("minimum_time_method_written",)),
+    ], "run1")
+    center.recompute("other")
+    (msg,) = center.messages
+    w0635 = "{}: {}".format(*BEHAVIOUR_TEXTS["rolling_within_solve_one_solve"])
+    w0634 = "{}: {}".format(*BEHAVIOUR_TEXTS["minimum_time_method_written"])
+    assert msg.paragraphs == (
+        _GROUP_INTRO,
+        "a.sqlite: from data version 82 to 83\nb.sqlite: from data version 82 to 83\n"
+        "c.sqlite: from data version 83 to 84",
+        "These FlexTool changes affect the results of a.sqlite:", w0635, ms._UNDECIDED, "u1 (W-0231)",
+        "The upgrade of c.sqlite added these behaviour notes:", w0634,
+        "Each run names the affected entities in its Notes; delete a note's marker in the database's Metadata tab "
+        "once checked.")
+
+
+def test_grouped_upgrade_message_shows_again_when_a_database_joins(tmp_path):
+    """The one message is capped like a database's own (two project opens); a database upgraded later joins it
+    and makes it a new message, shown again; dismissed, it is gone for every database it listed."""
+    path = tmp_path / "s.json"
+    keys = [_db(tmp_path, n) for n in ("a.sqlite", "b.sqlite", "c.sqlite")]
+    source = ms.upgraded_source(lambda: keys)
+    store = MessageStore(path)
+    store.post("database_upgraded", keys[0], "a.sqlite", run="r1", facts={"from": 80, "to": 82})
+    store.post("database_upgraded", keys[1], "b.sqlite", run="r1", facts={"from": 80, "to": 82})
+    assert _open_project(path, source) is not None           # open 1
+    assert _open_project(path, source) is not None           # open 2
+    assert _open_project(path, source) is None               # capped at the third
+    MessageStore(path).post("database_upgraded", keys[2], "c.sqlite", run="r2", facts={"from": 80, "to": 82})
+    center = _center(path, source)
+    key = center.recompute("project_open")
+    (msg,) = center.messages
+    assert key == msg.key and msg.title == "3 databases were upgraded"
+    # The labels of the covered databases stay their own after the counts were written.
+    assert {e["label"] for e in MessageStore(path).pending("database_upgraded").values()} == {
+        "a.sqlite", "b.sqlite", "c.sqlite"}
+    center.dismiss(msg)
+    assert MessageStore(path).pending("database_upgraded") == {}
+    assert _open_project(path, source) is None
 
 
 def test_failure_lines_route_failed_and_unexplained_results():
@@ -804,9 +892,9 @@ def _set_version(path: Path, version: int) -> None:
         db.close()
 
 
-def test_two_databases_one_version_back_give_two_upgraded_messages(schema_db_url, tmp_path):
+def test_two_databases_one_version_back_give_one_upgraded_message(schema_db_url, tmp_path):
     """M3a acceptance: two schema databases set one data version back, migrated headless by the worker's per-file
-    step, give two ``database_upgraded`` messages from that version to the current one."""
+    step, give one ``database_upgraded`` message listing both, from that version to the current one."""
     import shutil
 
     from flextool.gui.main_window import upgrade_one
@@ -827,9 +915,9 @@ def test_two_databases_one_version_back_give_two_upgraded_messages(schema_db_url
     center = _center(tmp_path / "s.json", ms.upgraded_source(lambda: [database_key(p) for p in paths]))
     ms.post_upgrades(center, results, "run1")
     center.recompute("project_open")
-    assert sorted(msg.subject_label for msg in center.messages) == ["one.sqlite", "two.sqlite"]
-    for msg in center.messages:
-        assert f"from data version {old} to {FLEXTOOL_DB_VERSION}" in msg.paragraphs[0]
+    (msg,) = center.messages
+    assert msg.paragraphs[1] == (f"one.sqlite: from data version {old} to {FLEXTOOL_DB_VERSION}\n"
+                                 f"two.sqlite: from data version {old} to {FLEXTOOL_DB_VERSION}")
 
 
 # -- W-0490 (M3b) ----------------------------------------------------------------------------------------------------

@@ -3195,7 +3195,7 @@ class MainWindow(tk.Tk):
 
         Returns ``(failure lines, copy errors)``: the lines of the "upgrade failed" box (``failure_lines``) and the
         errors of external files that could not be copied into the project.  Each upgraded file gets a
-        ``database_upgraded`` event in the message list (one per database, design §3.1); the files that could not
+        ``database_upgraded`` event in the message list (the list shows them all in one message); the files that could not
         be planned are the input source manager's ``planning_notes``.  Step-level progress is streamed to the
         Execution window; a modal dialog keeps the interface locked until the run finishes.  A database upgraded
         across data version 85 has its storages converted (a test build's copy) or offered for conversion

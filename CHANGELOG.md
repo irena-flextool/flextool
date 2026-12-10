@@ -494,6 +494,10 @@ Behaviour changes).
   Spine Toolbox".
 - The version FlexTool shows (update dialog, messages, run notes, the assistant) is that of the code that runs, also
   in a git checkout not reinstalled since, and a test build adds its tag, e.g. "4.8.0.dev0 (test build v85test)".
+- **One message for all upgraded databases.** When FlexTool upgrades several databases of a project at once, the
+  message list shows one message, "N databases were upgraded", listing each database with its data versions before
+  and after, followed by each database's behaviour notes, instead of one message per database. Dismissing it
+  dismisses it for all of them; a single upgraded database still gets its own "This database was upgraded" message.
 - **Storage warnings and descriptions.** Warning W-0318 names a storage that has values in the scenario and whose
   node is active while the storage itself is not (it is left out of the model, as before). Note W-0319 names a
   storage whose `storage_state_reference_value` has no effect, and why: its `storage_solve_horizon_method` is not

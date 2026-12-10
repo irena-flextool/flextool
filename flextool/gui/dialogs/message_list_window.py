@@ -410,7 +410,7 @@ class MessageListController:
         """The key of the first listed message about *subject_key* (e.g. a :func:`database_key`), else ``None``."""
         if self.center is None:
             return None
-        return next((m.key for m in self.center.messages if m.subject_key == subject_key), None)
+        return next((m.key for m in self.center.messages if subject_key in m.subjects), None)
 
     def open_about(self, subject_key: str) -> bool:
         """Open the list (or show the open one) at the first message about *subject_key*, as the indicator

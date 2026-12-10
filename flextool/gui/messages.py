@@ -12,6 +12,12 @@ upgraded) exists while the store has its ``pending`` entry (:meth:`MessageStore.
 into a message whose ``instance`` is the entry's ``run``.  Sources of database messages return messages only for
 the input sources of the open project.  A source that raises is logged and skipped.
 
+A *grouped* message stands for the pending events of several subjects (all upgraded databases in one message):
+its :attr:`GuiMessage.covers` holds their ``(subject key, run)`` pairs, and the store applies every operation to
+each of them, as for a message of that one event: a dismissal resolves each event, ``shown`` is the smallest count
+of the events (an event that joins the group shows the message again), and it is dismissed only when each is.  The
+source gives it an instance that changes when a covered event does (:func:`covers_instance`).
+
 The store (``user_config_dir()/gui_messages.json``, one per user, never inside a database)
 ------------------------------------------------------------------------------------------------
 ``{"format": 1, "subjects": {<subject key>: {"label", "updated", "pending": {<spec id>: {"run", "posted",
@@ -49,6 +55,7 @@ Auto-show (``recompute(trigger)``; design §3.4, decisions 18 and 20)
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -106,6 +113,13 @@ class GuiMessage:
     #: What makes this occurrence new: the upgrade run, the offered version, a hash of a finding set.
     instance: str = ""
     action: MessageAction | None = None
+    #: A grouped message (module docstring): the ``(subject key, run)`` of each pending event it stands for.
+    covers: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def subjects(self) -> tuple[str, ...]:
+        """The subject keys this message is about: those it covers, else its own."""
+        return tuple(s for s, _run in self.covers) if self.covers else (self.subject_key,)
 
     @property
     def key(self) -> str:
@@ -115,6 +129,19 @@ class GuiMessage:
     def store_key(self) -> str:
         """The key under the subject in the store's ``dismissed`` / ``shown``."""
         return f"{self.spec.id}|{self.instance}"
+
+    def parts(self) -> tuple[tuple[str, str, str], ...]:
+        """``(subject key, store key, instance)`` of each stored occurrence this message stands for: one for a plain
+        message, one per covered event for a grouped one."""
+        if self.covers:
+            return tuple((s, f"{self.spec.id}|{run}", run) for s, run in self.covers)
+        return ((self.subject_key, self.store_key, self.instance),)
+
+
+def covers_instance(covers: Iterable[tuple[str, str]]) -> str:
+    """The instance of a grouped message: a short hash of its covered ``(subject key, run)`` pairs."""
+    text = "\n".join(f"{s}|{run}" for s, run in sorted(covers))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 #: The kinds of message, by id.  A later package may add one with :func:`register_spec`.
@@ -217,12 +244,15 @@ class MessageStore:
         return out
 
     def is_dismissed(self, msg: GuiMessage) -> bool:
-        """Whether *msg* was dismissed (always ``False`` for a non-dismissable kind, whatever the file holds)."""
-        return msg.spec.dismissable and msg.store_key in self._section(msg.subject_key, "dismissed")
+        """Whether *msg* was dismissed (always ``False`` for a non-dismissable kind, whatever the file holds; a
+        grouped message: when each covered event was)."""
+        return msg.spec.dismissable and all(store_key in self._section(subject, "dismissed")
+                                            for subject, store_key, _instance in msg.parts())
 
     def shown(self, msg: GuiMessage) -> int:
-        value = self._section(msg.subject_key, "shown").get(msg.store_key, 0)
-        return value if isinstance(value, int) else 0
+        """How many project opens listed *msg* (a grouped message: the smallest count of its covered events)."""
+        counts = (self._section(subject, "shown").get(store_key, 0) for subject, store_key, _i in msg.parts())
+        return min(value if isinstance(value, int) else 0 for value in counts)
 
     def offered_version(self) -> str | None:
         """The FlexTool version the last conclusive update check offered, if any."""
@@ -286,17 +316,19 @@ class MessageStore:
         self._mutate(change)
 
     def resolve(self, msg: GuiMessage) -> None:
-        """Dismiss *msg*: remove its pending event (when it is that one) or record the dismissal; drop ``shown``."""
+        """Dismiss *msg*: remove its pending event (when it is that one) or record the dismissal; drop ``shown``.  A
+        grouped message does so for each covered event."""
         def change(data: dict) -> None:
-            entry = self._subject(data, msg.subject_key)
-            pending = entry.get("pending", {})
-            event = pending.get(msg.spec.id)
-            if isinstance(event, dict):
-                if event.get("run", "") == msg.instance:
-                    del pending[msg.spec.id]
-            else:
-                entry.setdefault("dismissed", {})[msg.store_key] = self._today().isoformat()
-            entry.get("shown", {}).pop(msg.store_key, None)
+            for subject, store_key, instance in msg.parts():
+                entry = self._subject(data, subject)
+                pending = entry.get("pending", {})
+                event = pending.get(msg.spec.id)
+                if isinstance(event, dict):
+                    if event.get("run", "") == instance:
+                        del pending[msg.spec.id]
+                else:
+                    entry.setdefault("dismissed", {})[store_key] = self._today().isoformat()
+                entry.get("shown", {}).pop(store_key, None)
         self._mutate(change)
 
     def count_shown(self, msgs: Iterable[GuiMessage]) -> None:
@@ -306,9 +338,11 @@ class MessageStore:
 
         def change(data: dict) -> None:
             for msg in msgs:
-                shown = self._subject(data, msg.subject_key, msg.subject_label).setdefault("shown", {})
-                old = shown.get(msg.store_key, 0)
-                shown[msg.store_key] = (old if isinstance(old, int) else 0) + 1
+                label = None if msg.covers else msg.subject_label      # a covered subject keeps its own label
+                for subject, store_key, _instance in msg.parts():
+                    shown = self._subject(data, subject, label).setdefault("shown", {})
+                    old = shown.get(store_key, 0)
+                    shown[store_key] = (old if isinstance(old, int) else 0) + 1
         self._mutate(change)
 
     def set_offered_version(self, version: str | None) -> None:
@@ -424,7 +458,7 @@ class MessageCenter:
             except Exception:       # a broken source must never break the GUI
                 _logger.exception("Message list: source %r failed", source)
         return sorted(found.values(), key=lambda m: (0 if m.spec.attention else _SCOPE_RANK[m.spec.scope],
-                                                     self._rank(m.subject_key)))
+                                                     min(self._rank(s) for s in m.subjects)))
 
     def is_capped(self, msg: GuiMessage) -> bool:
         return not msg.spec.attention and self.store.shown(msg) >= AUTO_SHOW_LIMIT
