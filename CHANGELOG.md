@@ -488,6 +488,10 @@ Behaviour changes).
 
 ### Improvements
 
+- **Windows: a ready-made Spine Toolbox + FlexTool zip with every release.** Each GitHub release now carries
+  `FlexTool-<version>-SpineToolbox-<toolbox version>-win64.zip`: the latest Spine Toolbox release with this FlexTool
+  version and its own Python, nothing else to install. Unzip it anywhere and start `Flextool.bat`. See "Install with
+  Spine Toolbox".
 - The version FlexTool shows (update dialog, messages, run notes, the assistant) is that of the code that runs, also
   in a git checkout not reinstalled since, and a test build adds its tag, e.g. "4.8.0.dev0 (test build v85test)".
 - **Storage warnings and descriptions.** Warning W-0318 names a storage that has values in the scenario and whose

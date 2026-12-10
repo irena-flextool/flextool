@@ -4,6 +4,19 @@ This page describes the **Spine Toolbox** installation path for IRENA FlexTool. 
 
 Most users do not need this path. If your work is centred on FlexTool itself — building scenarios, running them, inspecting results — follow [Install with FlexTool GUI](install_gui.md) instead. The Spine Toolbox path is intended for users who already use Spine Toolbox or who combine FlexTool with other Spine-based models. See [Choosing an interface](interface_overview.md) for the side-by-side comparison.
 
+## Windows: the ready-made bundle
+
+On 64-bit Windows you can skip the steps below. Every [FlexTool release](https://github.com/irena-flextool/flextool/releases)
+has a zip with Spine Toolbox, FlexTool and their own Python under *Assets*:
+`FlexTool-<version>-SpineToolbox-<toolbox version>-win64.zip`.
+
+1. Download the zip from the latest release and unzip it anywhere, for example to `C:\FlexTool`.
+2. Start `Flextool.bat` in the unzipped `Spine Toolbox` folder. It opens Spine Toolbox with the FlexTool project.
+3. To update FlexTool, download the zip of the newer release.
+
+The bundle needs neither Python nor Git. It does not include the FlexTool GUI (its Python has no tkinter); for the GUI,
+follow [Install with FlexTool GUI](install_gui.md).
+
 ## Requirements
 
 - **Python ≥ 3.11** (see `requires-python` in `pyproject.toml` for up-to-date requirement)

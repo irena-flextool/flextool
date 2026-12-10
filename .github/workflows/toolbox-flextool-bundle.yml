@@ -11,8 +11,8 @@ on:
   workflow_dispatch:
     inputs:
       git-ref:
-        description: "Spine Toolbox git branch, tag or SHA to bundle."
-        required: true
+        description: "Spine Toolbox git branch, tag or SHA to bundle (empty: the latest Spine Toolbox release)."
+        required: false
         type: string
         default: ""
       flextool-ref:
@@ -20,6 +20,26 @@ on:
         required: false
         type: string
         default: "main"
+      release-tag:
+        description: "FlexTool release tag to attach the bundle zip to (empty: no upload)."
+        required: false
+        type: string
+        default: ""
+  # publish.yml calls this after it has created the GitHub release of a tag.
+  workflow_call:
+    inputs:
+      git-ref:
+        required: false
+        type: string
+        default: ""
+      flextool-ref:
+        required: false
+        type: string
+        default: "main"
+      release-tag:
+        required: false
+        type: string
+        default: ""
 
 env:
   # Minor version of both the runner's Python and the embedded Python. The
@@ -34,10 +54,23 @@ jobs:
   bundle:
     name: Bundle
     runs-on: windows-latest
+    permissions:
+      contents: write          # the release-tag upload
     steps:
+      - name: Resolve the Spine Toolbox ref
+        id: toolbox-ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOOLBOX_REF: ${{ inputs.git-ref }}
+        run: |
+          $ref = $Env:TOOLBOX_REF
+          if (-not $ref) { $ref = gh api repos/spine-tools/Spine-Toolbox/releases/latest --jq .tag_name }
+          if (-not $ref) { throw "could not find the latest Spine Toolbox release" }
+          "ref=$ref" >> $Env:GITHUB_OUTPUT
+          Write-Output "Spine Toolbox $ref"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.git-ref }}
+          ref: ${{ steps.toolbox-ref.outputs.ref }}
           fetch-depth: 0
           repository: spine-tools/Spine-Toolbox
       - name: "Set up Python"
@@ -502,3 +535,16 @@ jobs:
           path: "./dist/Spine Toolbox"
           if-no-files-found: error
           include-hidden-files: true
+      - name: Attach the bundle zip to the FlexTool release
+        if: inputs.release-tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+          TOOLBOX_VERSION: ${{ steps.toolbox-version.outputs.version }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # One top folder in the zip, so unzipping does not spill the bundle
+          # into the download folder.
+          $zip = Join-Path $Env:RUNNER_TEMP "FlexTool-$($Env:RELEASE_TAG.TrimStart('v'))-SpineToolbox-$Env:TOOLBOX_VERSION-win64.zip"
+          7z a -tzip -bso0 -bsp0 $zip "./dist/Spine Toolbox"
+          gh release upload $Env:RELEASE_TAG $zip --repo $Env:GITHUB_REPOSITORY --clobber

@@ -13,6 +13,8 @@ name: Publish to PyPI
 #             resolves its bundled package-data, and exposes its console
 #             scripts, then `twine check` the metadata.
 #   publish — download the vetted artifacts and upload to PyPI via OIDC.
+#   github-release — the GitHub Release with the CHANGELOG section, sdist and wheel.
+#   toolbox-bundle — the Windows Spine Toolbox + FlexTool zip, attached to the Release.
 #
 # ONE-TIME SETUP (maintainer/admin, outside this repo):
 #   1. Own/create the `flextool` project on https://pypi.org (the name is
@@ -243,3 +245,19 @@ jobs:
             $REL_FLAG \
             "${notes[@]}" \
             dist/*
+
+  toolbox-bundle:
+    name: Attach the Windows Toolbox bundle
+    # The Windows zip with Spine Toolbox (its latest release) and this FlexTool
+    # version, built and smoke-tested by the bundle workflow and attached to the
+    # Release just created. It runs after PyPI and the Release, so a failing
+    # bundle never holds back the release itself; re-run it by hand with
+    # toolbox-flextool-bundle.yml (release-tag = the tag).
+    needs: github-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/toolbox-flextool-bundle.yml
+    with:
+      flextool-ref: ${{ github.ref_name }}
+      release-tag: ${{ github.ref_name }}

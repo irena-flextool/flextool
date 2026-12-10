@@ -419,8 +419,11 @@ The input database may set only the parameters in FlexTool's list of each solver
   axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
   `publish.yml` and `old-cpu.yml`.
 - **`canary.yml`** — weekly dependency canary (see below).
-- **`toolbox-flextool-bundle.yml`** — manual (*Run workflow*, inputs: the Spine Toolbox ref and the FlexTool
-  ref): builds the Windows zip with a frozen Spine Toolbox and FlexTool. The runner's Python (3.14) only builds the
+- **`toolbox-flextool-bundle.yml`** — manual (*Run workflow*, inputs: the Spine Toolbox ref, empty for its latest
+  release; the FlexTool ref; and a release tag to attach the zip to, empty for none), and called by `publish.yml`
+  after it has created the GitHub release of a tag, which then gets
+  `FlexTool-<version>-SpineToolbox-<toolbox version>-win64.zip` (a failed bundle leaves the release without it; re-run
+  it by hand with the tag as both FlexTool ref and release tag). It builds the Windows zip with a frozen Spine Toolbox and FlexTool. The runner's Python (3.14) only builds the
   frozen Toolbox; the Python embedded in the bundle (`_internal/Python/python.exe`, same 3.14.x, which Toolbox runs
   the FlexTool tools with) gets FlexTool and all its dependencies installed with its own pip, and
   `update_flextool.py` runs with it. FlexTool is an editable install of the bundled clone (`<bundle>/flextool`);
