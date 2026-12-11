@@ -494,17 +494,16 @@ Behaviour changes).
 
 ### Improvements
 
-- **The ramp envelope plots are stacked.** *Node ramp envelope* and *NodeGroup ramp envelope* (the `debug` plot
-  set) stack the bands cumulatively, the up bands above zero and the down bands below it, with units nearest zero,
-  then storage, VRE and connections, so the bands no longer cross; the demand ramp (solid yellow) and the net-load
-  ramp (dotted black) are lines over them, and the legend lists connections_up, vre_up, storage_up, units_up,
-  ramp_demand, ramp_net_load, units_down, storage_down, vre_down, connections_down. The Result viewer's *Ramp
-  envelope* view and the comparison's ramp envelope plots draw the two ramps the same way. All of them take their colours from the new plot settings
-  section `categories: ramp_envelope_bands:` (units brown, storage blue, VRE green, connections pink, the same in
-  both directions); the earlier section `ramp_envelope` is no longer read, so colours a project set there are
-  replaced by the new ones (set them again under `ramp_envelope_bands`).
-- **Plot settings: lines over a stacked plot.** A stacked time plot can draw some of its items as lines over the
-  stack with the new plot setting `overlay_lines` (item → `solid`, `dashed`, `dotted` or `dashdot`).
+- **The ramp envelope is one plot, drawn alike everywhere.** The Result viewer's *Ramp envelope* view (Dispatch
+  mode, for a node or a node group) and the comparison's `ramp_envelope_*` plots stack the bands cumulatively, the
+  up bands above zero and the down bands below it, with units nearest zero, then storage, VRE and connections; the
+  demand ramp is a solid yellow line and the net-load ramp a dotted black one over them; the legend lists
+  Connections, VRE, Storage, Units, Demand ramp, Net load ramp. The colours (units brown, storage blue, VRE green,
+  connections pink, a band the same in both directions) are in the new plot settings section
+  `categories: ramp_envelope_bands:`; the earlier section `ramp_envelope` is no longer read, so colours a project
+  set there are replaced by the new ones (set them again under `ramp_envelope_bands`). The line plots *Node ramp
+  envelope* and *NodeGroup ramp envelope* of the `debug` plot set, which drew every band and ramp as its own line,
+  are removed: the Ramp envelope view shows the same tables.
 - **A project's plot settings file without a colour section uses the bundled one.** A `plot_settings.yaml` written
   before a `categories:` section existed (for example `storage_flows` or `ramp_envelope_bands`) now takes that
   section's colours and order from the bundled starting point in the PNG files and the result viewer, as the

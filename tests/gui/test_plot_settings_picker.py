@@ -206,22 +206,21 @@ class TestPickerBuild:
         assert "ramp_envelope_bands" in _tab_titles(picker)
         assert picker._data["categories"]["ramp_envelope_bands"] == bundled["ramp_envelope_bands"]
         tree = picker._category_trees["ramp_envelope_bands"]
-        assert _row_names(tree) == ["connections_up", "vre_up", "storage_up", "units_up", "ramp_demand",
-                                    "ramp_net_load", "connections_down", "vre_down", "storage_down", "units_down"]
+        assert _row_names(tree) == ["connections", "vre", "storage", "units", "ramp_demand", "ramp_net_load"]
         # The file's sections are untouched (no keys added to the partial one).
         assert picker._data["categories"]["costs"] == {"co2": "#010203"}
         # A copy, not the cached bundled dict: an edit cannot leak into it.
-        picker._data["categories"]["ramp_envelope_bands"]["vre_up"] = "#000000"
-        assert _bundled_categories()["ramp_envelope_bands"]["vre_up"] != "#000000"
+        picker._data["categories"]["ramp_envelope_bands"]["vre"] = "#000000"
+        assert _bundled_categories()["ramp_envelope_bands"]["vre"] != "#000000"
         from flextool.plot_outputs.color_template import load_color_template
-        assert load_color_template()["categories"]["ramp_envelope_bands"]["vre_up"] != "#000000"
+        assert load_color_template()["categories"]["ramp_envelope_bands"]["vre"] != "#000000"
         picker._on_cancel()
         assert f.read_text(encoding="utf-8") == original
 
     def test_present_ramp_section_is_not_overwritten(self, tk_root, tmp_path):
-        data = {"categories": {"ramp_envelope_bands": {"units_up": "#111111"}}}
+        data = {"categories": {"ramp_envelope_bands": {"units": "#111111"}}}
         picker, _ = _make_picker(tk_root, tmp_path, data=data)
-        assert picker._data["categories"]["ramp_envelope_bands"] == {"units_up": "#111111"}
+        assert picker._data["categories"]["ramp_envelope_bands"] == {"units": "#111111"}
 
     def test_rows_populated_with_names(self, tk_root, tmp_path):
         picker, _ = _make_picker(tk_root, tmp_path)

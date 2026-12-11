@@ -123,19 +123,19 @@ def test_bins_degenerate_and_closed_last_bin() -> None:
 
 
 def test_band_colors_from_the_template_and_the_default() -> None:
-    """``categories.ramp_envelope_bands`` of plot_settings.yaml colours each band and line; a band the project's
-    section does not list is grey; a project file without the section takes the bundled colours (units brown
-    #8c564b, storage blue #1f77b4, VRE green #2ca02c, connections pink #e377c2, up and down alike)."""
-    colors = ramp_band_colors({"categories": {"ramp_envelope_bands": {"vre_up": "#ff0000"}}})
-    assert colors["vre_up"] == (1.0, 0.0, 0.0)
-    assert colors["units_up"] == "gray"
-    assert set(colors) == {f"{key}_{side}" for key in RAMP_BAND_KEYS for side in ("up", "down")} | {
-        "ramp_demand", "ramp_net_load"}
+    """``categories.ramp_envelope_bands`` of plot_settings.yaml colours each band (its up and down part alike) and
+    line; a key the project's section does not list is grey; a project file without the section takes the bundled
+    colours (units brown #8c564b, storage blue #1f77b4, VRE green #2ca02c, connections pink #e377c2, the demand
+    ramp gold #e6b800, the net-load ramp black)."""
+    colors = ramp_band_colors({"categories": {"ramp_envelope_bands": {"vre": "#ff0000"}}})
+    assert colors["vre"] == (1.0, 0.0, 0.0)
+    assert colors["units"] == "gray"
+    assert set(colors) == set(RAMP_BAND_KEYS) | {"ramp_demand", "ramp_net_load"}
     bundled = ramp_band_colors({"categories": {"node_flows": {"Inflow": "#7dd87a"}}})
-    hexes = {"units": "#8c564b", "storage": "#1f77b4", "vre": "#2ca02c", "connections": "#e377c2"}
+    hexes = {"units": "#8c564b", "storage": "#1f77b4", "vre": "#2ca02c", "connections": "#e377c2",
+             "ramp_demand": "#e6b800", "ramp_net_load": "#000000"}
     for key, hex_color in hexes.items():
-        rgb = tuple(int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
-        assert bundled[f"{key}_up"] == pytest.approx(rgb) and bundled[f"{key}_down"] == pytest.approx(rgb), key
+        assert bundled[key] == pytest.approx(tuple(int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))), key
     assert ramp_band_colors(None) == bundled
 
 
@@ -157,9 +157,9 @@ def _results() -> TimeSeriesResults:
 
 
 def test_envelope_figure_draws_the_bands_and_lines() -> None:
-    """The envelope of Case 1's node: one legend entry per band, outermost first, then the demand (solid) and the
-    net-load (dotted) line;
-    empty rows are gaps."""
+    """The envelope of Case 1's node: one legend entry per band, outermost first, then the demand (solid gold) and
+    the net-load (dotted black) line, not stacked; a band's up and down part share its colour; empty rows are
+    gaps."""
     fig = build_ramp_envelope_figure(ENTITY_A, "n", timeline=(0, 4), keep_plot_data=True)
     ax = fig.axes[0]
     labels = ax.get_legend().get_texts()
@@ -167,7 +167,17 @@ def test_envelope_figure_draws_the_bands_and_lines() -> None:
                                               "Net load ramp"]
     net_line = next(ln for ln in ax.lines if ln.get_label() == "Net load ramp")
     assert net_line.get_linestyle() == ":"
-    assert next(ln for ln in ax.lines if ln.get_label() == "Demand ramp").get_linestyle() == "-"
+    demand_line = next(ln for ln in ax.lines if ln.get_label() == "Demand ramp")
+    assert demand_line.get_linestyle() == "-"
+    colors = ramp_band_colors(None)
+    assert matplotlib.colors.to_rgb(demand_line.get_color()) == pytest.approx(colors["ramp_demand"])
+    assert matplotlib.colors.to_rgb(net_line.get_color()) == pytest.approx(colors["ramp_net_load"])
+    # Eight areas (four bands up, four down; the down parts without a legend entry), the two ramp lines and the
+    # zero axis.
+    units = [c for c in ax.collections if tuple(c.get_facecolor()[0][:3]) == pytest.approx(colors["units"])]
+    assert len(units) == 2 and len(ax.collections) == 8
+    assert sorted(ln.get_label() for ln in ax.lines if not ln.get_label().startswith("_")) == [
+        "Demand ramp", "Net load ramp"]
     net = net_line.get_ydata()
     assert net[0] == 35.0 and math.isnan(net[1]) and net[2] == -50.0
     assert "change toward the next step" in ax.get_ylabel()

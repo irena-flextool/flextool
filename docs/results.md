@@ -623,14 +623,10 @@ and `ramp_frequency_nodeGroup_<group>.png` (every compared scenario in one histo
 for every node group with `print_dispatch` *yes*, and `ramp_envelope_node_<node>_<scenario>.png` /
 `ramp_frequency_node_<node>.png` for every node when the GUI's **Debug** option is on (`--debug` of
 `flextool-scenario-results`), as for the per-node dispatch plots; with [Write plotted data](#plotted-data-as-csv)
-each comes with a CSV file. The `debug` plot set of `default_plots.yaml` draws the same envelope from the two
-tables, *Node ramp envelope* and *NodeGroup ramp envelope* (the stacks are cumulative, so the up and the down
-bands never cross). The colours of the bands and lines are `categories: ramp_envelope_bands:` in the project's
-`plot_settings.yaml` (keys `connections_up`, `vre_up`, `storage_up`, `units_up`, `ramp_demand`, `ramp_net_load`,
-`connections_down`, `vre_down`, `storage_down`, `units_down`; by default units brown, storage blue, VRE green and
-connections pink in both directions, the demand ramp yellow and the net-load ramp black). The Ramp envelope
-view and the comparison plots colour a band in both directions with its `_up` colour. A project file without
-that section uses the bundled colours.
+each comes with a CSV file. The colours are `categories: ramp_envelope_bands:` in the project's
+`plot_settings.yaml` (keys `connections`, `vre`, `storage`, `units` — a band's up and down part alike —,
+`ramp_demand` and `ramp_net_load`; by default connections pink, VRE green, storage blue, units brown, the demand
+ramp yellow and the net-load ramp black). A project file without that section uses the bundled colours.
 
 ## DC power flow
 

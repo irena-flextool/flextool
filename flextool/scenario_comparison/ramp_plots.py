@@ -212,17 +212,17 @@ def histogram_data(envelopes: dict, transitions: dict, weights: dict) -> dict:
 
 
 def ramp_band_colors(template: dict | None) -> dict:
-    """The colour of each band and line of the envelope (``units_up``, ..., ``ramp_net_load``):
-    ``categories.ramp_envelope_bands`` of the plot-settings *template* (the bundled one without a template or
-    when the template has no such section, :func:`~flextool.plot_outputs.color_template.category_section`); a
-    band or line it does not list is grey."""
+    """The colour of each band key (``units``, ..., one for its up and its down part) and line
+    (``ramp_demand``, ``ramp_net_load``) of the envelope: ``categories.ramp_envelope_bands`` of the plot-settings
+    *template* (the bundled one without a template or when the template has no such section,
+    :func:`~flextool.plot_outputs.color_template.category_section`); a key it does not list is grey."""
     from flextool.plot_outputs.color_template import load_color_template, resolve_label_color
 
     template = template or load_color_template()
     out = {}
-    for band in (*UP_BANDS, *DOWN_BANDS, *(band for band, _, _, _ in ENVELOPE_LINES)):
-        color = resolve_label_color(band, template, category=RAMP_COLOR_CATEGORY)
-        out[band] = color if color is not None else "gray"
+    for key in (*RAMP_BAND_KEYS, *(band for band, _, _, _ in ENVELOPE_LINES)):
+        color = resolve_label_color(key, template, category=RAMP_COLOR_CATEGORY)
+        out[key] = color if color is not None else "gray"
     return out
 
 
@@ -289,8 +289,8 @@ def build_ramp_envelope_figure(
 
 def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
     """Draw the envelope rows as steps: row i (the transition from step i to the next) spans x ∈ [i, i + 1).  The
-    up bands stack above 0 and the down bands below it in band order (units nearest the axis), each in its
-    colour (*colors*, :func:`ramp_band_colors`; the legend shows a band once, in its up colour); the demand ramp
+    up bands stack above 0 and the down bands below it in band order (units nearest the axis), a band's up and
+    down part in its colour (*colors*, :func:`ramp_band_colors`; one legend entry per band); the demand ramp
     is a solid line, the net-load ramp a dotted one.  An empty row (no single next step, a timeline-break gap row) is a gap."""
     n = len(plot)
     x = np.arange(n + 1)
@@ -306,7 +306,7 @@ def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
         for band in bands:
             key = band.rsplit("_", 1)[0]
             top = base + plot[band].fillna(0.0).to_numpy(dtype=float)
-            ax.fill_between(x, ext(base), ext(top), where=where, step="post", color=colors[band], linewidth=0,
+            ax.fill_between(x, ext(base), ext(top), where=where, step="post", color=colors[key], linewidth=0,
                             label=RAMP_BAND_LABELS[key] if legend else None)
             base = top
     for band, label, style, width in ENVELOPE_LINES:
