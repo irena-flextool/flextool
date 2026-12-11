@@ -10,7 +10,9 @@ and ``S|discharge``.  The model stays the same.
 The conversion is exact or it is not done:
 
 * every explicit value of X, of the parts and of their links is one :data:`ALLOWED` carries, or equals its class
-  default; a limit of a part (:data:`PART_LIMITS`) only where the old model did not use it;
+  default; a limit of a part (:data:`PART_LIMITS`) only where the old model did not use it, or, for a part whose
+  investment a tie constraint ties to the energy's, an investment limit (:data:`TIED_LIMITS`), carried as the
+  energy limit it implies;
 * the values are written per alternative, each from the old value in the same alternative, so the ranking of the
   scenarios is kept;
 * every scenario is then resolved on both sides: the built-in storage's resolved values must equal what the old
@@ -53,11 +55,13 @@ from flextool.engine.input._storage_view import (
     investment_tie,
     state_node_name,
 )
-from flextool.engine.preprocess.params._existing import (
-    _DIVEST_PERIOD_METHODS,
-    _DIVEST_TOTAL_METHODS,
-    _INVEST_PERIOD_METHODS,
-    _INVEST_TOTAL_METHODS,
+from flextool.update_flextool._flatten_limits import (
+    PART_LIMITS,
+    TIED_LIMITS,
+    _depth,
+    _limit_acts,
+    carry_limits,
+    check_limits,
 )
 from flextool.update_flextool.db_migration.common import _same, _values
 from flextool.update_flextool.db_migration.v77 import _scenario_alternatives, _v77_winner
@@ -67,16 +71,6 @@ from flextool.update_flextool.db_migration.v85 import _fmt, _is_active, _old_siz
 #: ``constraint_<part>_capacity_coeff`` / ``_invested_`` / ``_retired_`` (:data:`FLOW_CAPACITY_COEFFS`), which the
 #: storage view writes back to the same part's parameter.
 PART_COEFFS: tuple[str, ...] = tuple(FLOW_CAPACITY_COEFFS["flow"].values())
-#: The investment and retirement limits of a part: they count its flow capacity [MW], where the storage's of the same
-#: name count its energy [MWh], and a built-in storage's flow capacity has no limits of its own.  The engine reads each
-#: only under these ``invest_method`` values: under the others the old model ignores it, and it is not carried
-#: (:meth:`_Plan.per_scenario`).
-PART_LIMITS: dict[str, frozenset[str]] = {
-    **dict.fromkeys(("invest_max_period", "invest_min_period"), _INVEST_PERIOD_METHODS),
-    **dict.fromkeys(("retire_max_period", "retire_min_period"), _DIVEST_PERIOD_METHODS),
-    **dict.fromkeys(("invest_max_total", "invest_min_total"), _INVEST_TOTAL_METHODS),
-    **dict.fromkeys(("retire_max_total", "retire_min_total"), _DIVEST_TOTAL_METHODS),
-    **dict.fromkeys(("cumulative_max_capacity", "cumulative_min_capacity"), frozenset({"cumulative_limits"}))}
 #: The parameters each class of the old pattern may carry (anything else must equal its class default).  ``None``:
 #: every parameter (the reserve links copy all of theirs).
 _PROCESS = ("virtual_unitsize", "existing", "invest_cost", "fixed_cost", "invest_method", *CONNECTION_LIFECYCLE,
@@ -201,15 +195,6 @@ class FlattenResult:
                 "refused": self.refused}
 
 
-def _limit_acts(param: str, value) -> bool:
-    """Whether the limit *param* = *value* gives a row: a maximum other than ``inf``, a minimum above 0 (the
-    engine leaves out the rows of ``inf`` and of 0 / ``-inf``; the capacities and decisions are never negative)."""
-    leaves = _leaves(value)
-    if "_min_" in param:
-        return any(v > 0.0 for v in leaves)
-    return any(v != math.inf for v in leaves)
-
-
 def _without(value, names: set[str]):
     """The coefficient map *value* without the entries of the constraints *names*; ``None`` when none is left."""
     if not isinstance(value, Map):
@@ -218,8 +203,6 @@ def _without(value, names: set[str]):
     return Map([k for k, _v in keep], [v for _k, v in keep], index_name=value.index_name) if keep else None
 
 
-def _depth(x) -> int:
-    return 1 + max((_depth(v) for v in x.values), default=0) if isinstance(x, Map) else 0
 
 
 # --- the data ------------------------------------------------------------------------------------------------------
@@ -492,8 +475,9 @@ class _Plan:
             self.refuse("the tie ratio or unit_size_energy differs between scenarios (one unit size per part)")
             self.stop()
         energy = energy_sizes.pop()
+        self.ratios: dict[str, float] = {}
         for p, found in ratios.items():
-            r = found.pop()
+            r = self.ratios[p] = found.pop()
             target = r * energy
             if self.size_free[p]:
                 self.sizes[p] = target
@@ -914,7 +898,9 @@ class _Plan:
         self.invest_any = False
         units, self.active_in = set(), []
         slack: dict[tuple[str, str], list[str]] = {}
-        ignored: set[tuple[str, str, str]] = set()
+        seen: set[tuple[str, str, str]] = set()
+        #: ``{(part, limit)}`` of the tied parts' limits that act in a scenario: carried as energy limits
+        self.carried: set[tuple[str, str]] = set()
 
         def note(reason: str, scen: str) -> None:
             problems.setdefault(reason, []).append(scen)
@@ -951,12 +937,16 @@ class _Plan:
                     value = d.resolve(cls, b, limit, alts)
                     if value is None:
                         continue
-                    if part_method in methods and _limit_acts(limit, value):
-                        note(f"{cls} {b[0]} limits its flow capacity with {limit} (invest_method {part_method}): a "
-                             f"built-in storage's {limit} limits its energy capacity, and its flow capacity has no "
-                             "limits of its own", scen)
-                    else:
-                        ignored.add((cls, b[0], limit))
+                    seen.add((cls, b[0], limit))
+                    if not (part_method in methods and _limit_acts(limit, value)):
+                        continue
+                    if self.tie_names and limit in TIED_LIMITS:
+                        self.carried.add((p, limit))
+                        continue
+                    note(f"{cls} {b[0]} limits its flow capacity with {limit} (invest_method {part_method}): a "
+                         f"built-in storage's {limit} limits its energy capacity, and its flow capacity has no "
+                         "limits of its own" + (" (a tie constraint of its investment to the energy's would carry "
+                                                "it)" if limit in TIED_LIMITS else ""), scen)
                 for name in CONNECTION_LIFECYCLE:
                     if not _same(d.resolve(cls, b, name, alts), d.resolve("storage", (s,), name, alts)):
                         note(f"{cls} {b[0]} has another {name} than the storage (a built-in storage has one lifecycle)",
@@ -990,7 +980,10 @@ class _Plan:
                 slack.setdefault(("added", side), []).append(scen)
         for reason, scens in problems.items():
             self.refuse(f"{reason} ({_scenarios_text(scens)})")
-        for cls, name, limit in sorted(ignored):
+        carried = {(self.invest_parts()[p][1][0], limit) for p, limit in self.carried}
+        for cls, name, limit in sorted(seen):
+            if (name, limit) in carried:
+                continue
             conv.notes.append(f"{cls} {name}: {limit} is not carried (the old model did not use it: its invest_method "
                               "does not read it, or it sets no limit)")
         if not self.active_in:
@@ -1145,6 +1138,8 @@ class _Plan:
                 if not _same(got, want):
                     problems.setdefault(f"{key[0]} {'__'.join(key[1])}: {key[2]} would be {_fmt(got)} where the old "
                                         f"model has {_fmt(want)}", []).append(scen)
+            for reason in check_limits(self, alts, conv):
+                problems.setdefault(reason, []).append(scen)
             if self.invest_any and _flow_invest_method(d.resolve("storage", (s,), "invest_method", alts)) not in (
                     None, "not_allowed"):
                 given = {name: d.explicit("storage", (s,), name, alts, conv.writes)
@@ -1170,6 +1165,7 @@ class _Plan:
         self.stop()
         self.per_scenario(conv)
         self.tie_sizes(conv)
+        carry_limits(self, conv)
         self.write_values(conv)
         self.profiles(conv)
         self.reserves(conv)

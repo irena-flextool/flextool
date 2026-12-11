@@ -581,8 +581,11 @@ Behaviour changes).
   `constraint_retired_capacity_coeff`) become the storage's flow, charge or discharge capacity coefficients. An
   investment, retirement or cumulative limit of the connection or units that the old model did not use (its
   `invest_method` does not read it, e.g. `invest_max_period` without a *period* method) no longer stops the
-  conversion; the report names it. One that acts still stops it, and the report now says why: it limits the flow
-  capacity, and the storage's parameter of the same name limits the energy capacity.
+  conversion; the report names it. When a tie constraint ties the part's investment to the energy's (power = r ×
+  energy), an investment limit of the part that acts becomes the storage's energy limit F / r, combined with the
+  storage's own (the smaller maximum, the larger minimum, per period). Without a tie it still stops the conversion,
+  and the report now says why: it limits the flow capacity, and the storage's parameter of the same name limits the
+  energy capacity.
 
 - **The empty Excel template of a workspace set up by FlexTool 4.7 gets the storage sheets.** FlexTool made
   `templates/input_data_template.sqlite` only when it was missing, so a workspace from an earlier FlexTool kept the

@@ -394,10 +394,11 @@ lifetime or other lifecycle value that differs from the storage's. These also st
 
 - an investment, retirement or cumulative capacity limit of the connection or a unit (`invest_max_period`,
   `invest_max_total`, `retire_max_period`, `cumulative_max_capacity` and their minimum counterparts) that its
-  `invest_method` reads: it limits the flow capacity [MW], while the storage's parameter of the same name limits the
-  energy capacity [MWh], and a built-in storage's flow capacity has no limits of its own. A limit the old model did
-  not use (its `invest_method` does not read it, for example `invest_max_period` without a *period* method, or a
-  maximum of `inf` or a minimum of 0) does not stop the conversion: it is left out, and the report names it;
+  `invest_method` reads, unless a tie constraint ties the part's investment to the energy's (below): the limit
+  counts the flow capacity [MW], while the storage's parameter of the same name counts the energy capacity [MWh],
+  and a built-in storage's flow capacity has no limits of its own. A limit the old model did not use (its
+  `invest_method` does not read it, for example `invest_max_period` without a *period* method, or a maximum of
+  `inf` or a minimum of 0) does not stop the conversion: it is left out, and the report names it;
 
 - a profile on both directions of a connection;
 - a reserve on only one of two units;
@@ -417,6 +418,15 @@ so only when it is exactly the same model: each such constraint has these two te
 tied to the energy, h is the same in every scenario, the storage cannot retire (the old constraint tied only the
 investment), and a part with existing capacity already has that ratio to the existing energy. Otherwise the report
 says why and the storage is left as it is.
+
+With a tie, the part's investment is r × the energy's in every period, so an investment limit of the part
+(`invest_max_period`, `invest_min_period`, `invest_max_total`, `invest_min_total`) that its `invest_method` reads is
+the energy limit F / r. It is written as the storage's limit of the same name, combined with the storage's own value
+of the same alternative: the smaller maximum, the larger minimum, period by period for a period map. For example,
+with power = 0.5 × energy, a connection's `invest_max_period` 15 MW is 30 MWh, and a storage's own 20 MWh stays.
+The storage's `invest_method` must read that limit. When the two values are in different alternatives and no
+alternative can give their combination in every scenario, the report names the scenario and the storage is left as
+it is.
 
 Three things are reported but do not stop the conversion:
 

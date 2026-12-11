@@ -663,3 +663,77 @@ def test_a_tied_connection_keeps_its_other_invested_coefficients(tmp_path_factor
     assert _capacity(old, "v_invest_n", "n", "bat", 100.0) == pytest.approx(30.0, rel=1e-6)
     assert _capacity(new, "v_invest_p", "p", "bat|flow", 50.0) == pytest.approx(15.0, rel=1e-6)
     assert _capacity(new, "v_invest_n", "n", "bat|state", 100.0) == pytest.approx(30.0, rel=1e-6)
+
+
+# ── a tied part's investment limit becomes an energy limit ───────────────────────────────────────────────────────
+#
+# The round_trip tie case (R3: the load could use E 44.44 MWh, F = 0.5 x E by the tie constraint).  The connection's
+# limit F_lim on its flow investment is the energy limit F_lim / 0.5 = 2 x F_lim; with the storage's own limit the
+# tighter one acts (a maximum: the smaller, a minimum: the larger).
+
+
+def _period_map(value: float) -> list:
+    return b64({"index_type": "str", "index_name": "period", "data": [["p2020", value]]}, "map")
+
+
+def _tied_with_limits(method: str, limit: str, flow_value, own_value):
+    part = _with_invest_method(_rt_tied(), method)
+    rows = [["connection", "link", limit, flow_value if isinstance(flow_value, list) else b64_auto(flow_value)]]
+    if own_value is not None:
+        rows.append(["storage", "bat", limit, own_value if isinstance(own_value, list) else b64_auto(own_value)])
+    return part[0], part[1] + rows
+
+
+@pytest.mark.parametrize("case, method, limit, flow_value, own_value, written, energy", [
+    # (the storage always has its own value: the engine stops a run where another entity's cap applies to it and it
+    # has none)
+    # F <= 15 -> E <= 30 binds (below 44.44 and the own 1000): E 30, F 15
+    ("flow_tighter", "invest_period", "invest_max_period", 15.0, 1000.0, 30.0, 30.0),
+    # own E <= 20 is tighter than 30: E 20, F 10
+    ("own_tighter", "invest_period", "invest_max_period", 15.0, 20.0, 20.0, 20.0),
+    # a total over the solve, the same arithmetic
+    ("total", "invest_total", "invest_max_total", 15.0, 1000.0, 30.0, 30.0),
+    # a minimum: F >= 25 -> E >= 50 (above 44.44 and the own 0) binds: E 50, F 25
+    ("minimum", "invest_period", "invest_min_period", 25.0, 0.0, 50.0, 50.0),
+    # period maps of 500 000 on both: min(500 000, 1 000 000) per period; no limit binds, E 44.44
+    ("period_maps", "invest_period", "invest_max_period", _period_map(5e5), _period_map(5e5), [["p2020", 5e5]],
+     400.0 / 9.0),
+])
+def test_a_tied_flow_limit_becomes_an_energy_limit(tmp_path_factory, case, method, limit, flow_value, own_value,
+                                                    written, energy) -> None:
+    from tests.model.test_round_trip_storage import R3_BASE, _capacity
+
+    name = f"f_tlim_{case}"
+    part = _tied_with_limits(method, limit, flow_value, own_value)
+    if limit == "invest_min_period":
+        # an invest_period part has its maximum too (1000 on both: min(1000, 2000) = 1000 MWh, no bind)
+        part = (part[0], part[1] + [[cls, n, "invest_max_period", b64_auto(1000.0)]
+                                    for cls, n in (("connection", "link"), ("storage", "bat"))])
+    path, (scenario,) = _make(tmp_path_factory, name, _base(**R3_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    got = _written(out)[(limit, name)]
+    assert got == (pytest.approx(written, rel=1e-12) if isinstance(written, float) else written)
+    assert any(limit in n and "tie ratio" in n for n in result.converted["bat"].notes)
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    assert _obj(new) == pytest.approx(_obj(old), rel=1e-9)
+    for step, (proc, state, flow_size) in ((old, ("link", "bat", 100.0)), (new, ("bat|flow", "bat|state", 50.0))):
+        assert _capacity(step, "v_invest_n", "n", state, 100.0) == pytest.approx(energy, rel=1e-6)
+        assert _capacity(step, "v_invest_p", "p", proc, flow_size) == pytest.approx(energy / 2.0, rel=1e-6)
+
+
+def test_a_tied_flow_limit_and_the_own_limit_in_different_alternatives_is_named(tmp_path_factory) -> None:
+    """The storage's own invest_max_period 20 in the base alternative, the connection's 15 in the stacked x_tsplit_b:
+    the old model limits the energy to min(20, 30) = 20 there, but x_tsplit_b's written 30 would win over the base's
+    20.  Refused, the scenario named."""
+    from tests.model.test_round_trip_storage import R3_BASE
+
+    part = _tied_with_limits("invest_period", "invest_max_period", 15.0, 20.0)
+    part = (part[0], [v for v in part[1] if v[:3] != ["connection", "link", "invest_max_period"]])
+    path, _scenarios = _make(tmp_path_factory, "x_tsplit", _base(**R3_BASE), part,
+                             alts=(("x_tsplit_b", [["connection", "link", "invest_max_period", b64_auto(15.0)]]),))
+    _out, result = _flatten(path)
+    assert not result.converted
+    reasons = " ".join(result.refused["bat"])
+    assert "invest_max_period would be 30 where the old model limits the energy to 20" in reasons, reasons
+    assert "x_tsplit_b_test" in reasons
