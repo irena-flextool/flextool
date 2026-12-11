@@ -3,8 +3,8 @@ W-0407 for a plot-settings file that names a removed node storage table, and the
 
 Expected values come from the spec (``specs/release_4.8.0/st2/spec.md``) and the shipped files, not from the
 output of the code: the Storages group is number 10, shown after Nodes (7) and before Unit/Conn details (8) and
-Extras (9); it holds the state, capacity and marginal investment value of the storages; the Capacities and Nodes
-groups no longer hold them.
+Extras (9); it holds the state, flows, capacity, flow capacity and marginal investment value of the storages; the
+Capacities and Nodes groups no longer hold them.
 """
 from __future__ import annotations
 
@@ -22,8 +22,9 @@ from flextool import run_warnings  # noqa: E402
 from flextool._resources import package_data_path  # noqa: E402
 
 _DEFAULT_PLOTS = package_data_path("schemas/default_plots.yaml")
-_STORAGE_KEYS = {"storage_state_dt_e", "storage_capacity_ed_p", "dual_invest_effective_storage_d_e",
-                 "storage_state_rp_dt_e", "storage_plan_dt_ep"}
+_STORAGE_KEYS = {"storage_state_dt_e", "storage_flow_dt_ep", "storage_flow_d_ep", "storage_capacity_ed_p",
+                 "storage_flow_capacity_ed_p", "dual_invest_effective_storage_d_e", "storage_state_rp_dt_e",
+                 "storage_plan_dt_ep"}
 
 
 @pytest.fixture
@@ -51,7 +52,8 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     storages = groups[8]
     assert storages.name == "Storages"
     assert [e.full_name for e in storages.entries] == [
-        "Storage state", "Storage capacity", "Storage marginal investment value",
+        "Storage state", "Storage flows", "Storage capacity", "Storage flow capacity",
+        "Storage marginal investment value",
         "Storage level of representative periods", "Storage plan of an upper solve"]
     keys = {v.result_key for e in storages.entries for v in e.variants}
     assert keys == _STORAGE_KEYS
@@ -80,10 +82,18 @@ def test_the_storage_plots_colour_by_the_storage_class() -> None:
                        ("Storage marginal investment value", "dual_invest_effective_storage_d_e")):
         for setting in entries[entry][key].values():
             assert setting["color_entity_class"] == "storage", (entry, setting)
-    for setting in entries["Storage capacity"]["storage_capacity_ed_p"].values():
-        assert setting["color_category"] == "capacity"
+    for entry, key in (("Storage capacity", "storage_capacity_ed_p"),
+                       ("Storage flow capacity", "storage_flow_capacity_ed_p")):
+        for setting in entries[entry][key].values():
+            assert setting["color_category"] == "capacity", entry
     settings = yaml.safe_load(package_data_path("schemas/default_plot_settings.yaml").read_text(encoding="utf-8"))
     assert "storage" in settings["entities"]
+    # The flows are coloured by flow, every flow of storage_flow__dt having a colour.
+    for key in ("storage_flow_dt_ep", "storage_flow_d_ep"):
+        for setting in entries["Storage flows"][key].values():
+            assert setting["color_category"] == "storage_flows"
+    assert set(settings["categories"]["storage_flows"]) == {"charge", "discharge", "charge_loss", "discharge_loss",
+                                                            "self_discharge"}
 
 
 def test_the_colour_seeding_reads_the_storages(tmp_path) -> None:

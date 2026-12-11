@@ -130,6 +130,16 @@ categories:
     Loss of load:       '#d62728'   # strong red — upward slack (unmet demand)
     Excess load:        '#ff7f7f'   # light red — downward slack (spill / dump)
 
+  # The flows of a built-in storage (flextool/process_outputs/out_storage.py, the "Storage flows" plot): the
+  # charge blue (drawn from the node, as consumption), the discharge green as From storages in node_flows, the
+  # losses in grays.
+  storage_flows:
+    charge:             '#1f77b4'   # strong blue — into the storage
+    discharge:          '#43a047'   # bright green — into the node (From storages)
+    charge_loss:        '#9e9e9e'   # light gray — lost on the way in
+    discharge_loss:     '#6b6b6b'   # gray — lost on the way out
+    self_discharge:     '#808080'   # gray — as Self discharge in node_flows
+
   # NodeGroup flow components emitted by
   # flextool/process_outputs/out_group.py::nodeGroup_flows().  The column
   # index there has two levels, ``type`` and ``item``; legend labels arrive

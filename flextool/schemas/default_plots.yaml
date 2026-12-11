@@ -1909,9 +1909,66 @@ plots:
           map_dimensions_for_plots: [dt_se, ti_lu]
           skip_data_with_only_zeroes: true
           legend: shared
-  'Storage capacity':
+  'Storage flows':
     group: 10
     order: 1
+    # A built-in storage's flows (a node_is_the_storage storage has none): charge, discharge, charge_loss,
+    # discharge_loss and self_discharge, per period as bars of each storage with its flows side by side, per step
+    # as a line per flow in a subplot per storage (lines, not a stack: charge and discharge are both positive).
+    storage_flow_d_ep:
+      default:
+        variant: p
+        map_dimensions_for_plots: [d_ep, u_bg]
+        color_category: storage_flows
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        skip_data_with_only_zeroes: true
+        xlabel: '{A} (annualized)'
+        ylabel: Storage
+        scenario_rule: g
+      sum_periods:
+        plot_name: 'Storage flows total'
+        variant: a
+        map_dimensions_for_plots: [d_ep, y_bg]
+        color_category: storage_flows
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        skip_data_with_only_zeroes: true
+        xlabel: '{A} (horizon total)'
+        ylabel: Storage
+        scenario_rule: g
+    storage_flow_dt_ep:
+      default:
+        variant: h
+        map_dimensions_for_plots: [dt_ep, tt_ul]
+        color_category: storage_flows
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        legend: all
+        skip_data_with_only_zeroes: true
+        ylabel: '{A}/h'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_sep, tt_luu]
+          legend: shared
+      chunks:
+        plot_name: 'Storage flows weekly avg'
+        variant: w
+        map_dimensions_for_plots: [dt_ep, ti_ul]
+        color_category: storage_flows
+        time_average_duration: 168
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        legend: all
+        skip_data_with_only_zeroes: true
+        ylabel: '{A}/h'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_sep, ti_luu]
+          legend: shared
+  'Storage capacity':
+    group: 10
+    order: 2
     storage_capacity_ed_p:
       default:
         variant: p
@@ -1931,9 +1988,31 @@ plots:
           max_subplots_per_file: 2
           base_length: 4
           legend: shared
+  'Storage flow capacity':
+    group: 10
+    order: 3
+    storage_flow_capacity_ed_p:
+      default:
+        variant: p
+        # A bar per storage and part (flow of a round_trip storage, charge and discharge of a separate one), a
+        # panel per period, the capacity components side by side, coloured by categories.capacity.
+        map_dimensions_for_plots: [eed_p, bbu_g]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        xlabel: '{R}'
+        skip_data_with_only_zeroes: true
+        axis_bounds: shared
+        value_label: dynamic
+        color_category: capacity
+        comparison_overrides:
+          map_dimensions_for_plots: [eed_sp, eeb_gu]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 4
   'Storage marginal investment value':
     group: 10
-    order: 2
+    order: 4
     dual_invest_effective_storage_d_e:
       default:
         variant: p
@@ -1950,7 +2029,7 @@ plots:
           max_subplots_per_file: 2
   'Storage level of representative periods':
     group: 10
-    order: 3
+    order: 5
     storage_state_rp_dt_e:
       default:
         variant: h
@@ -1965,7 +2044,7 @@ plots:
           legend: shared
   'Storage plan of an upper solve':
     group: 10
-    order: 4
+    order: 6
     storage_plan_dt_ep:
       default:
         variant: h

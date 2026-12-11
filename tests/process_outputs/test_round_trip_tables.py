@@ -101,6 +101,40 @@ def test_node_and_group_tables_show_the_storage(tmp_path_factory) -> None:
 
 
 @pytest.mark.solver
+def test_storage_flows_are_plotted(tmp_path_factory) -> None:
+    """The storage's flows get plots of their own (a converted battery leaves the connection flow plots): a line
+    per flow in a subplot of S, per period a bar of S with its flows side by side, and a bar of its flow capacity.
+    Zero-only flows (self_discharge) are left out."""
+    from flextool.plot_outputs.plan import load_plot_plan
+
+    plans = _r1(tmp_path_factory) / "plot_plans"
+    lines = load_plot_plan(plans, "storage_flow_dt_ep", "default")
+    assert lines is not None and lines.chart_type == "lines"
+    assert [title for title, _ in lines.effective_plot_specs] == ["S"]
+    df = lines.processed_df
+    flows = {c[-1] if isinstance(c, tuple) else c: df[c].tolist() for c in df.columns}
+    assert set(flows) == {"charge", "discharge", "charge_loss", "discharge_loss"}
+    expected = {"charge": [22.5, 0.0], "discharge": [0.0, 20.25], "charge_loss": [2.5, 0.0],
+                "discharge_loss": [0.0, 2.25]}
+    for parameter, values in expected.items():
+        assert flows[parameter] == pytest.approx(values, abs=1e-6), parameter
+    # Annualized: the two 1-h steps scaled to 8760 h, × 4380.
+    bars = load_plot_plan(plans, "storage_flow_d_ep", "default")
+    assert bars is not None and bars.chart_type == "bar"
+    assert [title for title, _ in bars.effective_plot_specs] == ["p2020"]
+    row = bars.processed_df.loc["S"]
+    by_flow = {key[0] if isinstance(key, tuple) else key: float(v) for key, v in row.items()}
+    assert by_flow == pytest.approx({"charge": 22.5 * 4380, "discharge": 20.25 * 4380, "charge_loss": 2.5 * 4380,
+                                     "discharge_loss": 2.25 * 4380}, rel=1e-9)
+    # The flow capacity: a bar of S's part flow, 1 × 22.5 MW existing and in total.
+    capacity = load_plot_plan(plans, "storage_flow_capacity_ed_p", "default")
+    assert capacity is not None and capacity.chart_type == "bar"
+    row = capacity.processed_df.loc[("S", "flow")]
+    by_column = {key[0] if isinstance(key, tuple) else key: float(v) for key, v in row.items()}
+    assert by_column == pytest.approx({"existing": 22.5, "total": 22.5})
+
+
+@pytest.mark.solver
 def test_storage_costs_include_the_flow_part(tmp_path_factory) -> None:
     folder = _r1(tmp_path_factory)
     costs = _table(folder, "cost_storage_annualized_d_ec")

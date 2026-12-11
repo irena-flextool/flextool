@@ -103,6 +103,13 @@ OLD_LABELS = {
     ('storage_state_rp_dt_e', 'default', '', 'ylabel'): 'MWh',
     # The plan of an upper solve (4.8.0): '{A}', the amount unit of the storage, MWh for an MWh storage.
     ('storage_plan_dt_ep', 'default', '', 'ylabel'): 'MWh',
+    # The flows and flow capacity of a built-in storage (4.8.0): per step '{A}/h' as the node flows, per period the
+    # annualized and horizon-total amounts, the flow capacity '{R}' as the unit and connection capacities.
+    ('storage_flow_dt_ep', 'chunks', '', 'ylabel'): 'MWh/h',
+    ('storage_flow_dt_ep', 'default', '', 'ylabel'): 'MWh/h',
+    ('storage_flow_d_ep', 'default', '', 'xlabel'): 'MWh (annualized)',
+    ('storage_flow_d_ep', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
+    ('storage_flow_capacity_ed_p', 'default', '', 'xlabel'): 'MW',
     ('unit_VRE_potential_outputNode_d_ee', 'debug', '', 'xlabel'): 'MWh (annualized)',
     ('unit_VRE_potential_outputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
     ('unit_VRE_potential_outputNode_dt_ee', 'debug', '', 'ylabel'): 'MWh/h',

@@ -91,7 +91,8 @@ flows in `storage_flow__dt` / `storage_flow__d` (*charge* into the storage, *dis
 and *discharge_loss*, *self_discharge*), its flow capacity in `storage_flow_capacity__d` (part *flow*) and the
 slack of its `inflow` in `slack__upward__storage__dt` / `slack__downward__storage__dt`. Its flow-side costs are in its rows of
 `cost_storage_*`. Its node's balance shows it as *From storages* / *To storages*, a node group's dispatch as
-*from_storage* / *to_storage*. See [Storage results](../results.md#storage-results).
+*from_storage* / *to_storage*. The result viewer plots its flows in *Storage flows* and its flow capacity in *Storage
+flow capacity* (group Storages). See [Storage results](../results.md#storage-results).
 
 **Sizes.** A *round_trip* storage has two sizes, both required:
 

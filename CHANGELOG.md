@@ -337,7 +337,10 @@ Behaviour changes).
   `slack_up_t` and `slack_down_t`. Its reserve is under its name in the process reserve tables (a *separate*
   storage's two machines summed) and in `results.sqlite` as `storage__reserve__upDown__node`. A
   *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
-  cost uses one signed flow variable internally (a smaller model, the same results).
+  cost uses one signed flow variable internally (a smaller model, the same results). The result viewer's Storages
+  group plots the flows (*Storage flows*: a line per flow in each time step, weekly averages, and bars per period
+  and for the horizon) and the flow capacity (*Storage flow capacity*), so a battery converted from a storage node
+  behind a connection shows its charge and discharge there instead of in the connection flow plots.
 
 - **Profiles and user constraints on a built-in storage's charge and discharge.** `storage__profile` gets
   `profile_target`: *state* (the default, as before), *charge* (measured into the storage) or *discharge* (measured
