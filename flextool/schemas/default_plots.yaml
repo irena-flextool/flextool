@@ -1865,12 +1865,12 @@ plots:
     nodeGroup_ramp_envelope_dt_gp:
       debug:
         variant: h
-        # The up bands stacked upward and the down bands downward (cumulative room), the net-load and demand
-        # ramps dotted over them; colours and order from categories.ramp_envelope_bands.
+        # The up bands stacked upward and the down bands downward (cumulative room), the demand ramp (solid)
+        # and the net-load ramp (dotted) over them; colours and order from categories.ramp_envelope_bands.
         map_dimensions_for_plots: [dt_gp, tt_us]
         color_category: ramp_envelope_bands
         overlay_lines:
-          ramp_demand: dotted
+          ramp_demand: solid
           ramp_net_load: dotted
         subplots_per_row: 2
         max_items_per_plot: 10
@@ -1986,12 +1986,12 @@ plots:
     node_ramp_envelope_dt_ep:
       debug:
         variant: h
-        # The up bands stacked upward and the down bands downward (cumulative room), the net-load and demand
-        # ramps dotted over them; colours and order from categories.ramp_envelope_bands.
+        # The up bands stacked upward and the down bands downward (cumulative room), the demand ramp (solid)
+        # and the net-load ramp (dotted) over them; colours and order from categories.ramp_envelope_bands.
         map_dimensions_for_plots: [dt_ep, tt_us]
         color_category: ramp_envelope_bands
         overlay_lines:
-          ramp_demand: dotted
+          ramp_demand: solid
           ramp_net_load: dotted
         subplots_per_row: 2
         max_items_per_plot: 10

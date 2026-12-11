@@ -157,7 +157,8 @@ def _results() -> TimeSeriesResults:
 
 
 def test_envelope_figure_draws_the_bands_and_lines() -> None:
-    """The envelope of Case 1's node: one legend entry per band, outermost first, then the two dotted lines;
+    """The envelope of Case 1's node: one legend entry per band, outermost first, then the demand (solid) and the
+    net-load (dotted) line;
     empty rows are gaps."""
     fig = build_ramp_envelope_figure(ENTITY_A, "n", timeline=(0, 4), keep_plot_data=True)
     ax = fig.axes[0]
@@ -165,7 +166,8 @@ def test_envelope_figure_draws_the_bands_and_lines() -> None:
     assert [t.get_text() for t in labels] == ["Connections", "VRE", "Storage", "Units", "Demand ramp",
                                               "Net load ramp"]
     net_line = next(ln for ln in ax.lines if ln.get_label() == "Net load ramp")
-    assert all(ln.get_linestyle() == ":" for ln in ax.lines)
+    assert net_line.get_linestyle() == ":"
+    assert next(ln for ln in ax.lines if ln.get_label() == "Demand ramp").get_linestyle() == "-"
     net = net_line.get_ydata()
     assert net[0] == 35.0 and math.isnan(net[1]) and net[2] == -50.0
     assert "change toward the next step" in ax.get_ylabel()

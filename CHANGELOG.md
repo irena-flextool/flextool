@@ -496,10 +496,10 @@ Behaviour changes).
 
 - **The ramp envelope plots are stacked.** *Node ramp envelope* and *NodeGroup ramp envelope* (the `debug` plot
   set) stack the bands cumulatively, the up bands above zero and the down bands below it, with units nearest zero,
-  then storage, VRE and connections, so the bands no longer cross; the demand and the net-load ramp are dotted lines
-  over them, and the legend lists connections_up, vre_up, storage_up, units_up, ramp_demand, ramp_net_load,
-  units_down, storage_down, vre_down, connections_down. The Result viewer's *Ramp envelope* view and the comparison's
-  ramp envelope plots draw the two ramps dotted too. All of them take their colours from the new plot settings
+  then storage, VRE and connections, so the bands no longer cross; the demand ramp (solid yellow) and the net-load
+  ramp (dotted black) are lines over them, and the legend lists connections_up, vre_up, storage_up, units_up,
+  ramp_demand, ramp_net_load, units_down, storage_down, vre_down, connections_down. The Result viewer's *Ramp
+  envelope* view and the comparison's ramp envelope plots draw the two ramps the same way. All of them take their colours from the new plot settings
   section `categories: ramp_envelope_bands:` (units brown, storage blue, VRE green, connections pink, the same in
   both directions); the earlier section `ramp_envelope` is no longer read, so colours a project set there are
   replaced by the new ones (set them again under `ramp_envelope_bands`).

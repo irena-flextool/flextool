@@ -5,8 +5,8 @@ The tables are ``node_ramp_envelope_dt_ep`` / ``nodeGroup_ramp_envelope_dt_gp`` 
 of each step, the histogram weight) and ``transition_hours_dt`` ((Δt + Δt⁺)/2 of each row's transition, h).
 
 * Envelope (:func:`build_ramp_envelope_figure`): the up bands stacked above 0, the down bands below (units
-  nearest 0, then storage, VRE, connections; colours :func:`ramp_band_colors`), the demand and the net-load ramp
-  as dotted lines over them; empty rows (no single next step) and timeline breaks are gaps.
+  nearest 0, then storage, VRE, connections; colours :func:`ramp_band_colors`), the demand ramp as a solid and
+  the net-load ramp as a dotted line over them; empty rows (no single next step) and timeline breaks are gaps.
 * Histogram (:func:`build_ramp_histogram_figure`), per entity and period: the demand rate and the net-load rate
   x = line / ((Δt + Δt⁺)/2) [MW/h] of every compared scenario as step histograms weighted by the hours a year
   [h/year], on one bin set per plot (:func:`ramp_histogram_bins`, spec §2.11); vertical lines at the smallest
@@ -40,8 +40,8 @@ RAMP_BAND_KEYS = ("units", "storage", "vre", "connections")
 RAMP_BAND_LABELS = {"units": "Units", "storage": "Storage", "vre": "VRE", "connections": "Connections"}
 #: The two histogram series: (band of the envelope table, legend label).
 RATE_SERIES = (("ramp_net_load", "net load"), ("ramp_demand", "demand"))
-#: The lines of the envelope plot, in legend order: (band of the envelope table, legend label, line width).
-ENVELOPE_LINES = (("ramp_demand", "Demand ramp", 1.5), ("ramp_net_load", "Net load ramp", 1.8))
+#: The lines of the envelope plot, in legend order: (band of the envelope table, legend label, line style, width).
+ENVELOPE_LINES = (("ramp_demand", "Demand ramp", "solid", 1.8), ("ramp_net_load", "Net load ramp", "dotted", 1.8))
 #: The plot-settings colour section of the envelope's bands and lines.
 RAMP_COLOR_CATEGORY = "ramp_envelope_bands"
 #: The y-axis note of the envelope plot (row t is the change from t toward the next step).
@@ -220,7 +220,7 @@ def ramp_band_colors(template: dict | None) -> dict:
 
     template = template or load_color_template()
     out = {}
-    for band in (*UP_BANDS, *DOWN_BANDS, *(band for band, _, _ in ENVELOPE_LINES)):
+    for band in (*UP_BANDS, *DOWN_BANDS, *(band for band, _, _, _ in ENVELOPE_LINES)):
         color = resolve_label_color(band, template, category=RAMP_COLOR_CATEGORY)
         out[band] = color if color is not None else "gray"
     return out
@@ -277,7 +277,7 @@ def build_ramp_envelope_figure(
     ax.set_xlim(0, len(plot))
     # The bands from the outermost (connections) to the innermost (units), then the two lines.
     handles, labels = ax.get_legend_handles_labels()
-    line_labels = [label for _, label, _ in ENVELOPE_LINES]
+    line_labels = [label for _, label, _, _ in ENVELOPE_LINES]
     lines = [(h, lbl) for h, lbl in zip(handles, labels) if lbl in line_labels]
     areas = [(h, lbl) for h, lbl in zip(handles, labels) if lbl not in line_labels]
     ordered = areas[::-1] + lines
@@ -290,8 +290,8 @@ def build_ramp_envelope_figure(
 def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
     """Draw the envelope rows as steps: row i (the transition from step i to the next) spans x ∈ [i, i + 1).  The
     up bands stack above 0 and the down bands below it in band order (units nearest the axis), each in its
-    colour (*colors*, :func:`ramp_band_colors`; the legend shows a band once, in its up colour); the demand and
-    the net-load ramp are dotted lines.  An empty row (no single next step, a timeline-break gap row) is a gap."""
+    colour (*colors*, :func:`ramp_band_colors`; the legend shows a band once, in its up colour); the demand ramp
+    is a solid line, the net-load ramp a dotted one.  An empty row (no single next step, a timeline-break gap row) is a gap."""
     n = len(plot)
     x = np.arange(n + 1)
     drawn = plot[[*UP_BANDS, *DOWN_BANDS]].notna().any(axis=1).to_numpy()
@@ -309,8 +309,8 @@ def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
             ax.fill_between(x, ext(base), ext(top), where=where, step="post", color=colors[band], linewidth=0,
                             label=RAMP_BAND_LABELS[key] if legend else None)
             base = top
-    for band, label, width in ENVELOPE_LINES:
-        ax.step(x, ext(plot[band].to_numpy(dtype=float)), where="post", color=colors[band], linestyle="dotted",
+    for band, label, style, width in ENVELOPE_LINES:
+        ax.step(x, ext(plot[band].to_numpy(dtype=float)), where="post", color=colors[band], linestyle=style,
                 linewidth=width, label=label)
 
 

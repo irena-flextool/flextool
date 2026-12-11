@@ -4,7 +4,7 @@ Fixture: one node ``n``, two steps, the ramp envelope bands of the table (MW): u
 units_down [-8, -6], storage_down [-2, -4], ramp_net_load [3, -1], ramp_demand [2, 1].  By hand: the up stack tops at
 units + storage = [15, 25], the down stack bottoms at [-10, -10]; units nearest zero, storage outermost (the order of
 ``categories.ramp_envelope_bands``: connections_up, vre_up, storage_up, units_up, ramp_demand, ramp_net_load,
-connections_down, vre_down, storage_down, units_down); the two ramps are dotted lines, not stacked; the legend reads
+connections_down, vre_down, storage_down, units_down); the two ramps are lines (demand solid, net load dotted), not stacked; the legend reads
 storage_up, units_up, ramp_demand, ramp_net_load, units_down, storage_down.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ from flextool.plot_outputs.config import PlotConfig  # noqa: E402
 BANDS = {"units_up": [10.0, 20.0], "storage_up": [5.0, 5.0], "units_down": [-8.0, -6.0],
          "storage_down": [-2.0, -4.0], "ramp_net_load": [3.0, -1.0], "ramp_demand": [2.0, 1.0]}
 LEGEND = ["storage_up", "units_up", "ramp_demand", "ramp_net_load", "units_down", "storage_down"]
-OVERLAY = {"ramp_demand": "dotted", "ramp_net_load": "dotted"}
+OVERLAY = {"ramp_demand": "solid", "ramp_net_load": "dotted"}
 
 
 def _frame() -> pd.DataFrame:
@@ -45,7 +45,7 @@ def _check_figure(fig) -> None:
     assert [t.get_text() for t in ax.get_legend().get_texts()] == LEGEND
     lines = {ln.get_label(): ln for ln in ax.get_lines()}
     assert set(lines) == {"ramp_demand", "ramp_net_load"}
-    assert all(ln.get_linestyle() == ":" for ln in lines.values())
+    assert lines["ramp_net_load"].get_linestyle() == ":" and lines["ramp_demand"].get_linestyle() == "-"
     assert list(lines["ramp_net_load"].get_ydata()) == [3.0, -1.0]
     assert list(lines["ramp_demand"].get_ydata()) == [2.0, 1.0]
     # The outermost areas reach the cumulative room: storage_up tops at [15, 25], storage_down at [-10, -10].
