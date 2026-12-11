@@ -659,6 +659,12 @@ Behaviour changes).
   "Project:" label is no longer covered by the project list at large text sizes, the text of the update and
   database-upgrade dialogs wraps at a width that grows with the display scale (440 px at 100 %), and the solver
   settings dialog's heading follows the UI font.
+- **A window's saved size is kept when the text size changes.** FlexTool scaled the saved size of the main,
+  result viewer, execution and AI assistant windows by the change in text size, width and height alike, so after the
+  Linux text scaling fix above (or a font size change) a window saved at the full height of the screen reopened
+  shorter, with the old width-to-height ratio. The saved size is now restored as it was saved for that monitor
+  layout, only clamped to the screen and the window's minimum size. A size already shrunk this way stays until the
+  window is resized or **Reset window layout** (UI settings) is used.
 - **The result viewer gives the plots more room.** Without a saved divider position the Scenarios / Plots column
   takes a quarter of the window's width (at least 32 characters), not the width its lists ask for; the position is
   saved only when the divider was dragged. A position saved by an earlier version stays until **Reset window

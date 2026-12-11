@@ -500,14 +500,13 @@ def test_a_resize_is_remembered_per_monitor_configuration(windows):
     from flextool.gui.ui_metrics import monitor_signature
 
     save_provider(LOCAL)
-    settings = SimpleNamespace(assistant_window_geometry={}, assistant_window_layout_cw=0)
+    settings = SimpleNamespace(assistant_window_geometry={})
     window = windows.open(global_settings=settings)
     window.geometry("700x600+30+40")
     pump(window, lambda: window.wm_geometry() == "700x600+30+40", timeout=3)
     signature = monitor_signature(window)
     window.close(ask=False)
     assert settings.assistant_window_geometry == {signature: "700x600+30+40"}
-    assert settings.assistant_window_layout_cw > 0
     again = windows.open(global_settings=settings)
     pump(again, timeout=0.2)
     assert again.wm_geometry().startswith("700x600")

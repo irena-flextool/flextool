@@ -1272,12 +1272,10 @@ class MainWindow(tk.Tk):
 
         # Restore the saved geometry for the current monitor configuration
         # (the user's last manual placement on this layout), overriding the
-        # default above. Clamped/rescaled against the full virtual desktop.
+        # default above. Clamped against the full virtual desktop.
         clamped = resolve_saved_geometry(
             self.global_settings.main_window_geometry,
             monitor_signature(self),
-            self.global_settings.main_window_layout_cw,
-            cw,
             screen_w, screen_h,
             min_w=min(nat_width, mon_w), min_h=lh * 20,
         )
@@ -2034,9 +2032,7 @@ class MainWindow(tk.Tk):
         self.global_settings.exec_jobs_layout_cw = 0
         self.global_settings.exec_jobs_geometry = {}
         self.global_settings.main_window_geometry = {}
-        self.global_settings.main_window_layout_cw = 0
         self.global_settings.assistant_window_geometry = {}
-        self.global_settings.assistant_window_layout_cw = 0
         try:
             save_global_settings(get_projects_dir(), self.global_settings)
         except Exception:
@@ -2350,7 +2346,6 @@ class MainWindow(tk.Tk):
             self.global_settings.main_window_geometry[monitor_signature(self)] = (
                 self.geometry()
             )
-            self.global_settings.main_window_layout_cw = self._char_width
             save_global_settings(get_projects_dir(), self.global_settings)
         except Exception:
             logger.exception("Error saving main-window geometry during close")

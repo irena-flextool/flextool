@@ -110,8 +110,10 @@ def rescale_pixels(saved_px: int, saved_cw: int, current_cw: int) -> int:
     the ratio is within 10%, or when either cw is non-positive. Otherwise
     returns ``round(saved_px * current_cw / saved_cw)``.
 
-    Used to make saved sash positions and (optionally) window dimensions
-    survive a DPI change between sessions.
+    Used to make saved sash positions survive a DPI change between
+    sessions.  Window sizes are not rescaled: a saved size is a share of the
+    monitor (often its full height), and ``resolve_saved_geometry`` already
+    keys it by the monitor configuration.
     """
     if saved_px <= 0 or saved_cw <= 0 or current_cw <= 0:
         return saved_px
@@ -119,22 +121,6 @@ def rescale_pixels(saved_px: int, saved_cw: int, current_cw: int) -> int:
     if 0.90 <= ratio <= 1.10:
         return saved_px
     return round(saved_px * ratio)
-
-
-def rescale_geometry(saved: str, saved_cw: int, current_cw: int) -> str:
-    """Apply rescale_pixels to W and H in a Tk geometry string."""
-    if not saved or saved_cw <= 0 or current_cw <= 0 or saved_cw == current_cw:
-        return saved
-    m = _GEOMETRY_RE.match(saved.strip())
-    if not m:
-        return saved
-    new_w = rescale_pixels(int(m["w"]), saved_cw, current_cw)
-    new_h = rescale_pixels(int(m["h"]), saved_cw, current_cw)
-    if m["x"] is None:
-        return f"{new_w}x{new_h}"
-    xs = m["xs"]
-    ys = m["ys"]
-    return f"{new_w}x{new_h}{xs}{m['x']}{ys}{m['y']}"
 
 
 def monitor_signature(window: tk.Misc | None = None) -> str:
@@ -475,8 +461,6 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
 def resolve_saved_geometry(
     geom_map: dict[str, str],
     signature: str,
-    saved_cw: int,
-    current_cw: int,
     screen_w: int,
     screen_h: int,
     *,
@@ -486,18 +470,19 @@ def resolve_saved_geometry(
     """Pick the geometry saved for *signature* and make it safe to apply.
 
     Looks up *geom_map* by the current monitor *signature*, falling back to
-    a ``"legacy"`` entry migrated from the old single-string format. The
-    result is rescaled for any font/DPI change (``rescale_geometry``) and
-    clamped to the current screen (``clamp_geometry``). Returns ``None``
-    when nothing usable is saved, so callers keep the default placement.
+    a ``"legacy"`` entry migrated from the old single-string format, and
+    clamps it to the current screen and the window's minimum size
+    (``clamp_geometry``).  The size is not rescaled for a font/DPI change:
+    the user chose it against this monitor layout (a full-height window
+    stays full height).  Returns ``None`` when nothing usable is saved, so
+    callers keep the default placement.
     """
     if not geom_map:
         return None
     saved = geom_map.get(signature) or geom_map.get("legacy", "")
     if not saved:
         return None
-    geom = rescale_geometry(saved, saved_cw, current_cw)
-    return clamp_geometry(geom, screen_w, screen_h, min_w=min_w, min_h=min_h)
+    return clamp_geometry(saved, screen_w, screen_h, min_w=min_w, min_h=min_h)
 
 
 def blend_rgb(base16: tuple[int, int, int], target_hex: str, frac: float) -> str:

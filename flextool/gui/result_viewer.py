@@ -324,14 +324,12 @@ class ResultViewer(tk.Toplevel):
             self.geometry(f"{viewer_w}x{usable_h}+{left_gap}+{mon_y}")
 
         # Restore the saved geometry for the current monitor configuration,
-        # rescaled/clamped so a value saved at a different resolution does
-        # not run off-screen. Overrides the default placement above.
+        # clamped so a value saved at a different resolution does not run
+        # off-screen. Overrides the default placement above.
         from flextool.gui.ui_metrics import monitor_signature, resolve_saved_geometry
         clamped = resolve_saved_geometry(
             self._viewer_settings.window_geometry,
             monitor_signature(self),
-            self._viewer_settings.layout_cw,
-            cw,
             screen_w, screen_h,
             min_w=cw * 80, min_h=lh * 30,
         )

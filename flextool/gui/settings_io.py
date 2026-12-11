@@ -394,7 +394,6 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
         exec_jobs_layout_cw=data.get("exec_jobs_layout_cw", 0),
         exec_jobs_geometry=_as_geometry_map(data.get("exec_jobs_geometry")),
         main_window_geometry=_as_geometry_map(data.get("main_window_geometry")),
-        main_window_layout_cw=data.get("main_window_layout_cw", 0),
         max_workers=data.get("max_workers", 0),
         execution_limits=execution_limits,
         font_size_pt=data.get("font_size_pt", 10),
@@ -402,7 +401,6 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
         check_updates_on_startup=data.get("check_updates_on_startup", True),
         polars_check_fingerprint=data.get("polars_check_fingerprint", ""),
         assistant_window_geometry=_as_geometry_map(data.get("assistant_window_geometry")),
-        assistant_window_layout_cw=data.get("assistant_window_layout_cw", 0),
     )
 
 

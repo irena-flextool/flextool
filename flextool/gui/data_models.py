@@ -38,8 +38,8 @@ class ViewerSettings:
     window_geometry: dict[str, str] = field(default_factory=dict)
     left_pane_width: int = 0  # saved horizontal sash position (0 = use default)
     scenario_pane_height: int = 0  # saved vertical sash in left column (0 = default)
-    # cw (TkDefaultFont.measure("0")) at the time window_geometry / sash
-    # positions were saved. 0 means unknown — use raw saved values.
+    # cw (TkDefaultFont.measure("0")) at the time the sash positions were
+    # saved (window_geometry is not rescaled). 0 means unknown — use raw saved values.
     layout_cw: int = 0
     cache_gb: float = 0.5     # plot cache memory limit in GB
 
@@ -259,7 +259,7 @@ class GlobalSettings:
     recent_project: str | None = None
     theme: str = "dark"  # Valid values: "dark", "light", "os"
     exec_jobs_sash: int = 0  # saved Jobs/Progress sash position (0 = default)
-    # cw at the time the exec-jobs geometry/sash was saved. 0 = unknown.
+    # cw at the time the exec-jobs sash was saved. 0 = unknown.
     exec_jobs_layout_cw: int = 0
     # Saved exec-jobs window placement, keyed by monitor configuration
     # (ui_metrics.monitor_signature): {signature -> "WxH+X+Y"}. Each layout
@@ -268,8 +268,6 @@ class GlobalSettings:
     exec_jobs_geometry: dict[str, str] = field(default_factory=dict)
     # Saved main-window placement, same per-configuration scheme as above.
     main_window_geometry: dict[str, str] = field(default_factory=dict)
-    # cw at the time main_window_geometry was saved. 0 = unknown.
-    main_window_layout_cw: int = 0
     # Legacy fallback for projects whose settings.yaml predates the
     # per-project ``max_workers`` field.  0 means "not set yet".
     max_workers: int = 0
@@ -288,10 +286,9 @@ class GlobalSettings:
     # exactly once).  See flextool.env_check.
     polars_check_fingerprint: str = ""
     # Saved AI assistant chat-window placement, same per-configuration scheme
-    # as exec_jobs_geometry ({signature -> "WxH+X+Y"}), and the cw it was
-    # saved at (0 = unknown).  Written by the chat window when it closes.
+    # as exec_jobs_geometry ({signature -> "WxH+X+Y"}).  Written by the chat
+    # window when it closes.
     assistant_window_geometry: dict[str, str] = field(default_factory=dict)
-    assistant_window_layout_cw: int = 0
 
 
 @dataclass

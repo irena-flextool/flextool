@@ -189,8 +189,6 @@ class ExecutionWindow(tk.Toplevel):
             clamped = resolve_saved_geometry(
                 self._global_settings.exec_jobs_geometry,
                 monitor_signature(self),
-                self._global_settings.exec_jobs_layout_cw,
-                cw,
                 screen_w, screen_h,
                 min_w=cw * 70, min_h=lh * 20,
             )
