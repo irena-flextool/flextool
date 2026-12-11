@@ -38,7 +38,14 @@ from flextool.gui.assistant.entry import AssistantEntry
 from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
 from flextool.gui._menus import popup_at_pointer
 from flextool.gui.check_tree import CheckTreeController
-from flextool.gui.data_models import ExecutedScenarioInfo, GlobalSettings, ProjectSettings, ScenarioInfo
+from flextool.gui.data_models import (
+    DEFAULT_FONT_SIZE_PT,
+    FONT_SIZE_CHOICES_PT,
+    ExecutedScenarioInfo,
+    GlobalSettings,
+    ProjectSettings,
+    ScenarioInfo,
+)
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import (
     AvailableScenarioManager,
@@ -341,7 +348,7 @@ class MainWindow(tk.Tk):
         scale_theme_fonts(self, dpi_factor)
 
         # Load global settings early so the user's saved font size drives
-        # setup_fonts on the very first call — avoids a 10pt → saved-size
+        # setup_fonts on the very first call — avoids a default → saved-size
         # flash that would otherwise be visible at every startup. The
         # YAML loader is pure file IO (no Tk dependency), so it's safe to
         # call here before any widgets exist.
@@ -352,7 +359,7 @@ class MainWindow(tk.Tk):
         # render at the same size as body text (monospace already runs a
         # touch shorter than the proportional body font at equal points).
         from flextool.gui.ui_metrics import setup_fonts
-        _body_pt = self.global_settings.font_size_pt or 10
+        _body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         _code_pt = self._resolve_code_pt(_body_pt)
         setup_fonts(self, body_pt=_body_pt, code_pt=_code_pt)
 
@@ -1723,7 +1730,7 @@ class MainWindow(tk.Tk):
                 value=current
             )
             self._font_size_var.set(current)
-            for sz in (9, 10, 11, 12, 14):
+            for sz in FONT_SIZE_CHOICES_PT:
                 size_menu.add_radiobutton(
                     label=f"{sz} pt",
                     variable=self._font_size_var,
@@ -1754,7 +1761,7 @@ class MainWindow(tk.Tk):
             command=lambda: self._set_code_font_size(0),
         )
         code_menu.add_separator()
-        for sz in (8, 9, 10, 11, 12, 14):
+        for sz in FONT_SIZE_CHOICES_PT:
             code_menu.add_radiobutton(
                 label=f"{sz} pt",
                 variable=self._code_font_size_var,
@@ -1870,7 +1877,7 @@ class MainWindow(tk.Tk):
             logger.warning("Failed to save code font size", exc_info=True)
 
         from flextool.gui.ui_metrics import setup_fonts
-        body_pt = self.global_settings.font_size_pt or 10
+        body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         # Reconfigures the shared TkFixedFont named font in place, so every
         # open log/code view (incl. the execution progress window) restyles
         # live — they reference the named font, not a private copy.
@@ -5161,7 +5168,7 @@ class MainWindow(tk.Tk):
         # Re-apply font sizes so points render at the new DPI.
         from flextool.gui.ui_metrics import setup_fonts, get_metrics
         from tkinter import ttk
-        body_pt = self.global_settings.font_size_pt or 10
+        body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         code_pt = self._resolve_code_pt(body_pt)
         setup_fonts(self, body_pt=body_pt, code_pt=code_pt)
         _m = get_metrics(self)

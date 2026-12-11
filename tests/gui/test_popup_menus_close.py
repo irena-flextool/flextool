@@ -15,6 +15,7 @@ Run headless:  env -u DISPLAY xvfb-run -a python -m pytest tests/gui/test_popup_
 """
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from collections.abc import Iterator
 from tkinter import ttk
@@ -199,6 +200,23 @@ def test_the_ui_settings_menu_works_from_the_keyboard(window):
     posted(menu)
     xdotool(window, "key", "Down", "Down", "Down", "Down", "Return")   # the fourth entry, "Reset window layout"
     pump(window, lambda: owner.reset == 1)
+    assert closes(menu)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the UI font size cascade is hidden on Windows")
+def test_the_ui_font_size_menu_offers_8_to_14_pt(window):
+    owner = _SettingsOwner(window)
+    owner.pack(fill="x")
+    take_focus(window)
+    owner._on_ui_settings_btn()
+    menu = _settings_menu(owner)
+    posted(menu)
+    cascade = next(menu.nametowidget(menu.entrycget(i, "menu")) for i in range(menu.index("end") + 1)
+                   if menu.type(i) == "cascade" and menu.entrycget(i, "label") == "UI font size")
+    labels = [cascade.entrycget(i, "label") for i in range(cascade.index("end") + 1)
+              if cascade.type(i) != "separator"]
+    assert labels == ["8 pt", "9 pt", "10 pt", "11 pt", "12 pt", "14 pt", "Custom..."]
+    xdotool(window, "key", "Escape")
     assert closes(menu)
 
 

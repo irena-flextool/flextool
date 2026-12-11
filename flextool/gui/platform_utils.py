@@ -513,7 +513,7 @@ def scale_theme_fonts(root: tk.Tk, factor: float) -> None:
 
 def set_theme_text_scale(root: tk.Misc, text_scale: float) -> None:
     """Set the SunValley* fonts to their sv_ttk size x the DPI factor x *text_scale* (the font size setting over
-    its default 10 pt), so the theme's text follows the font size setting as the Tk fonts do."""
+    :data:`~flextool.gui.ui_metrics.THEME_FONT_BODY_PT`), so the theme's text follows the font size setting as the Tk fonts do."""
     import tkinter
     import tkinter.font as tkfont
 

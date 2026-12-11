@@ -498,6 +498,9 @@ Behaviour changes).
   message list shows one message, "N databases were upgraded", listing each database with its data versions before
   and after, followed by each database's behaviour notes, instead of one message per database. Dismissing it
   dismisses it for all of them; a single upgraded database still gets its own "This database was upgraded" message.
+- **Smaller UI font available, and a smaller default.** UI settings → UI font size now offers 8 pt as well (8, 9,
+  10, 11, 12, 14 pt), and the default is 9 pt instead of 10 pt. A size you already chose is kept: an existing
+  `projects/projects.yaml` carries it, so only a new installation starts at 9 pt; pick 9 pt in the menu to switch.
 - **Storage warnings and descriptions.** Warning W-0318 names a storage that has values in the scenario and whose
   node is active while the storage itself is not (it is left out of the model, as before). Note W-0319 names a
   storage whose `storage_state_reference_value` has no effect, and why: its `storage_solve_horizon_method` is not

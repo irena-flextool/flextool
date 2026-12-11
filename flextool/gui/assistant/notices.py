@@ -178,8 +178,8 @@ class WelcomeFonts(NamedTuple):
 
 
 def welcome_fonts(widget: tk.Misc) -> WelcomeFonts:
-    """The welcome's fonts, the chat's (:mod:`flextool.gui.assistant.fonts`): the body in the base font (11 pt at
-    the default 10 pt; the font size setting still scales it), the section headings bold at its size, the title as
+    """The welcome's fonts, the chat's (:mod:`flextool.gui.assistant.fonts`): the body in the base font (10 pt at
+    the default 9 pt; the font size setting still scales it), the section headings bold at its size, the title as
     a ``##`` heading of an answer."""
     from flextool.gui.assistant.fonts import sync_fonts
 

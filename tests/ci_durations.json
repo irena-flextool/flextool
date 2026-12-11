@@ -644,6 +644,7 @@
  "tests/gui/test_execution_manager_force.py": 0.7,
  "tests/gui/test_execution_manager_solver_options.py": 6.1,
  "tests/gui/test_execution_manager_wrap.py": 0.7,
+ "tests/gui/test_font_size_setting.py": 0.1,
  "tests/gui/test_frozen_migration_dialog.py": 0.0,
  "tests/gui/test_ft2_conversion_job.py": 0.8,
  "tests/gui/test_gui_log_file_only.py": 0.8,

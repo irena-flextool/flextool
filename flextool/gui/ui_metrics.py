@@ -562,8 +562,12 @@ def derived_font(widget: tk.Misc | None, base: str, **changes: object) -> tkfont
 #: :func:`font_size` as well.
 _OTHER_TK_FONTS = ("TkCaptionFont", "TkSmallCaptionFont", "TkIconFont")
 
+#: The body font size, in points, at which the theme's SunValley* fonts keep their sv_ttk size (x the DPI
+#: factor); a body size of 9 pt draws them at 90 %.
+THEME_FONT_BODY_PT = 10.0
 
-def setup_fonts(root: tk.Misc, *, body_pt: int = 10, code_pt: int = 10) -> None:
+
+def setup_fonts(root: tk.Misc, *, body_pt: int, code_pt: int) -> None:
     """Configure the six standard Tk named fonts with role-aware sizes.
 
     Sets:
@@ -575,7 +579,8 @@ def setup_fonts(root: tk.Misc, *, body_pt: int = 10, code_pt: int = 10) -> None:
     Sizes are points, given to Tk through :func:`font_size` (points, or on
     X11 the pixels at ``tk scaling`` when Xft would draw points at another
     DPI), so they follow FlexTool's DPI.  On X11 the
-    theme's SunValley* fonts also follow *body_pt* (scaled by body_pt / 10,
+    theme's SunValley* fonts also follow *body_pt* (scaled by body_pt /
+    :data:`THEME_FONT_BODY_PT`,
     :func:`~flextool.gui.platform_utils.set_theme_text_scale`), so the font
     size setting changes all text; elsewhere they keep their DPI-scaled size.
 
@@ -614,7 +619,7 @@ def setup_fonts(root: tk.Misc, *, body_pt: int = 10, code_pt: int = 10) -> None:
         except tk.TclError:
             pass
     from flextool.gui.platform_utils import set_theme_text_scale
-    set_theme_text_scale(root, body_pt / 10.0)
+    set_theme_text_scale(root, body_pt / THEME_FONT_BODY_PT)
 
 
 def monitor_dpi(widget: tk.Misc) -> float:

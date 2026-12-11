@@ -2,7 +2,7 @@
 the fonts derived from it.
 
 :data:`CHAT_FONT` is FlexTool's body text font (``TkTextFont``, ``ui_metrics.setup_fonts``) :data:`CHAT_STEP_PT`
-point larger: 11 pt at the default 10 pt (in pixels where the body font is), and the font size setting still
+point larger: 10 pt at the default 9 pt (in pixels where the body font is), and the font size setting still
 scales it.  It is the font of the
 transcript, the input box ("Ask here") and the text of the welcome, the data notice, the rename dialog and the
 questions.  Bold and italic are its family at its size; inline code, code blocks, tables and the details of a tool
@@ -26,7 +26,7 @@ BODY_FONT = "TkTextFont"
 CHAT_FONT = "FlexToolChat"
 FONTS = {"bold": "FlexToolChatBold", "italic": "FlexToolChatItalic", "code": "FlexToolChatCode",
          "h1": "FlexToolChatHeading1", "h2": "FlexToolChatHeading2"}
-#: How many points the chat font is above the body font (11 pt at the default 10 pt).
+#: How many points the chat font is above the body font (10 pt at the default 9 pt).
 CHAT_STEP_PT = 1
 #: How much larger the headings are than the chat text (a Markdown ``###`` heading, and a section heading of a
 #: dialog, is bold at the same size; the welcome's title is the ``##`` heading font).

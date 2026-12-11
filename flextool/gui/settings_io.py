@@ -8,6 +8,7 @@ import yaml
 
 from flextool import project_paths
 from flextool.gui.data_models import (
+    DEFAULT_FONT_SIZE_PT,
     SOLVER_SETTINGS_REVISION,
     ExecutionLimits,
     GlobalSettings,
@@ -396,7 +397,7 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
         main_window_geometry=_as_geometry_map(data.get("main_window_geometry")),
         max_workers=data.get("max_workers", 0),
         execution_limits=execution_limits,
-        font_size_pt=data.get("font_size_pt", 10),
+        font_size_pt=data.get("font_size_pt", DEFAULT_FONT_SIZE_PT),
         code_font_size_pt=data.get("code_font_size_pt", 0),
         check_updates_on_startup=data.get("check_updates_on_startup", True),
         polars_check_fingerprint=data.get("polars_check_fingerprint", ""),

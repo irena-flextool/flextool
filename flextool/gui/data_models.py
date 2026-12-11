@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+#: The UI body font size, in points, until the user picks another (UI settings -> UI font size).
+DEFAULT_FONT_SIZE_PT = 9
+#: The sizes, in points, that the UI font size and code/log font size menus offer (Custom... takes any 6-32).
+FONT_SIZE_CHOICES_PT = (8, 9, 10, 11, 12, 14)
+
 # Revision of the GUI solver settings in settings.yaml.  1 (no key): presolve "choose" and a 0.001 MIP gap were
 # sent with every run.  2: presolve and scaling are sent only when the user picks them; the GUI sends no MIP gap.
 SOLVER_SETTINGS_REVISION = 2
@@ -276,7 +281,7 @@ class GlobalSettings:
     # ProjectSettings first and only consults this when the project
     # field is missing / empty.
     execution_limits: ExecutionLimits = field(default_factory=ExecutionLimits)
-    font_size_pt: int = 10        # body / menu / heading base size
+    font_size_pt: int = DEFAULT_FONT_SIZE_PT  # body / menu / heading base size
     code_font_size_pt: int = 0    # TkFixedFont (logs, code views); 0 = auto = body
     # Check PyPI / the git remote for a newer version once at startup.
     check_updates_on_startup: bool = True
