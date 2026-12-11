@@ -571,6 +571,14 @@ Behaviour changes).
 
 ### Fixes
 
+- **Converting existing storages no longer refuses values a built-in storage carries.** The capacity coefficients
+  of the connection or units in user constraints (`constraint_capacity_coeff`, `constraint_invested_capacity_coeff`,
+  `constraint_retired_capacity_coeff`) become the storage's flow, charge or discharge capacity coefficients. An
+  investment, retirement or cumulative limit of the connection or units that the old model did not use (its
+  `invest_method` does not read it, e.g. `invest_max_period` without a *period* method) no longer stops the
+  conversion; the report names it. One that acts still stops it, and the report now says why: it limits the flow
+  capacity, and the storage's parameter of the same name limits the energy capacity.
+
 - **The empty Excel template of a workspace set up by FlexTool 4.7 gets the storage sheets.** FlexTool made
   `templates/input_data_template.sqlite` only when it was missing, so a workspace from an earlier FlexTool kept the
   old one and `templates/empty_input_template.xlsx` made from it had no storage sheets (and still had

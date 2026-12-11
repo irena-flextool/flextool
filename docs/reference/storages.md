@@ -381,15 +381,22 @@ model. One scenario that cannot be written this way keeps the storage as it is, 
 | `invest_cost`, `fixed_cost` | `invest_cost_flow`, `fixed_cost_flow` (or `_charge` / `_discharge`).  A storage that may invest or retire gets an explicit invest cost on every part (0 where none was given), so that its parts are still invested on their own (unless a tie constraint ties them, below) |
 | a user constraint invested power = h × invested energy | `tie_energy_power_ratio_method` *tie_by_unit_size* with `unit_size_flow` (or `_charge` / `_discharge`) = h × `unit_size_energy`; the constraint is removed (below) |
 | `constraint_flow_coeff` | `constraint_charge_coeff` / `constraint_discharge_coeff` |
+| the connection's or a unit's `constraint_capacity_coeff`, `constraint_invested_capacity_coeff`, `constraint_retired_capacity_coeff` | `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff`, `constraint_flow_retired_capacity_coeff` (or the `constraint_charge_…` / `constraint_discharge_…` ones); a tie constraint's entry goes with the tie (below) |
 | a one-way connection's or a unit's output profile | `storage__profile` with `profile_target` *charge* / *discharge* |
 | reserve of the connection or of both units at Y | `reserve__upDown__storage__node` |
 | X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed; no `inflow` under `inflow_method` *no_inflow*) |
 | X in a group | the same structural group as Y (stochastics, `new_stepduration`, decomposition); `group__storage` for investment limits; output-only groups (their outputs change) |
 
 These stop the conversion: any other parameter of X, the connection or the units, except at its default value.
-That includes start-ups, minimum load, ramps, delay, investment limits of the connection or units,
-`life_extension_years` (on the storage or its parts), and a lifetime or other lifecycle value that differs from the
-storage's. These also stop it:
+That includes start-ups, minimum load, ramps, delay, `life_extension_years` (on the storage or its parts), and a
+lifetime or other lifecycle value that differs from the storage's. These also stop it:
+
+- an investment, retirement or cumulative capacity limit of the connection or a unit (`invest_max_period`,
+  `invest_max_total`, `retire_max_period`, `cumulative_max_capacity` and their minimum counterparts) that its
+  `invest_method` reads: it limits the flow capacity [MW], while the storage's parameter of the same name limits the
+  energy capacity [MWh], and a built-in storage's flow capacity has no limits of its own. A limit the old model did
+  not use (its `invest_method` does not read it, for example `invest_max_period` without a *period* method, or a
+  maximum of `inf` or a minimum of 0) does not stop the conversion: it is left out, and the report names it;
 
 - a profile on both directions of a connection;
 - a reserve on only one of two units;

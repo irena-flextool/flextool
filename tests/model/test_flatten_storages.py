@@ -260,7 +260,7 @@ REFUSALS = {
     "min_load": (sp._twin(unit={"min_load": 0.2}, storage_state_start=0.0), "min_load"),
     "lifetime": (_rt_twin(connection={"lifetime_technical": 30.0}), "lifetime_technical"),
     "part_limit": (_rt_twin(connection={"invest_method": "invest_total", "invest_max_total": 10.0}),
-                   "invest_max_total"),
+                   "limits its flow capacity with invest_max_total"),
     "two_way_profile": (_with(_rt_twin(), [["connection__profile", ["link", "wind_profile"], None]],
                               [["connection__profile", ["link", "wind_profile"], "profile_method",
                                 b64("upper_limit", "str")]]), "profile"),
@@ -551,3 +551,115 @@ def test_report_notes_penalties_carried_over_from_the_node(tmp_path_factory) -> 
     notes = " ".join(result.converted["bat"].notes)
     assert "penalty_down 1 carried over from node bat" in notes
     assert "penalty_up" not in notes
+
+
+# ── the flow parts' capacity coefficients and investment limits ──────────────────────────────────────────────────
+#
+# A part's capacity coefficients (in service, invested, retired) are the built-in storage's flow / charge / discharge
+# capacity coefficients: the storage view writes them back to the same part.  A part's investment limits count its
+# flow capacity [MW], the storage's limits of the same name its energy [MWh]: a limit the part's invest_method reads
+# stops the conversion, one it does not read was ignored by the old model and is not carried.
+
+
+def _constraint(name: str, sense: str, constant: float):
+    return ([["constraint", name, None]],
+            [["constraint", name, "sense", b64(sense, "str")], ["constraint", name, "constant", b64(constant, "float")]])
+
+
+def _plus(part, *more):
+    for extra in more:
+        part = (part[0] + extra[0], part[1] + extra[1])
+    return part
+
+
+def test_a_flow_limit_the_old_model_ignores_does_not_stop_the_conversion(tmp_path_factory) -> None:
+    """R1's twin with the connection's invest_max_period 5 under its invest_method not_allowed (the default, as the
+    storage's): the engine reads invest_max_period only under a period method, so the old model ignores it.  It
+    converts; nothing is written as the storage's invest_max_period (that one would limit its energy); the report
+    names the value left behind."""
+    path, (scenario,) = _make(tmp_path_factory, "f_lim_ignored", _base(**R1_BASE),
+                              _rt_twin(connection={"invest_max_period": 5.0}))
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    assert "invest_max_period" not in {param for param, _alt in _written(out)}
+    assert "connection link: invest_max_period is not carried" in " ".join(result.converted["bat"].notes)
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, RT_NAMES)
+
+
+@pytest.mark.parametrize("method, limit, value", [
+    ("invest_period", "invest_max_period", 5.0),
+    ("invest_period", "invest_min_period", 1.0),
+    ("cumulative_limits", "cumulative_max_capacity", 50.0),
+])
+def test_a_flow_limit_that_acts_stops_the_conversion(tmp_path_factory, method, limit, value) -> None:
+    """The same limit under a method that reads it limits the flow capacity: a built-in storage's flow capacity has no
+    limits of its own, so the storage is left alone, and the reason says why."""
+    invest = dict(invest_method=method, lifetime_technical=20.0)
+    part = _rt_twin(**invest, invest_cost_energy=1.0, connection={limit: value, "invest_cost": 1.0, **invest})
+    path, _scenarios = _make(tmp_path_factory, f"x_lim_{method}_{limit}", _base(**R1_BASE), part)
+    _out, result = _flatten(path)
+    assert not result.converted
+    reasons = " ".join(result.refused["bat"])
+    assert f"connection link limits its flow capacity with {limit}" in reasons, reasons
+    assert "energy" in reasons
+
+
+def test_connection_capacity_coefficients_become_the_flow_coefficients(tmp_path_factory) -> None:
+    """R1's twin with the connection's constraint_capacity_coeff {cap: 1} in constraint cap (less_than 100): the
+    storage gets constraint_flow_capacity_coeff {cap: 1}, the row is the same (22.5 <= 100), the model too."""
+    part = _plus(_rt_twin(connection={"constraint_capacity_coeff": _tie_map(cap=1.0)}),
+                 _constraint("cap", "less_than", 100.0))
+    path, (scenario,) = _make(tmp_path_factory, "f_cap_coeff", _base(**R1_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    written = _written(out)
+    assert written[("constraint_flow_capacity_coeff", "f_cap_coeff")] == [["cap", 1.0]]
+    assert ("cap",) in _entities(out, "constraint")
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, RT_NAMES)
+
+
+def test_unit_capacity_coefficients_become_the_charge_and_discharge_coefficients(tmp_path_factory) -> None:
+    """H-twin with chg's constraint_capacity_coeff {cap: 2} (cap less_than 100: 2 x 20 = 40 <= 100) and dis's
+    constraint_retired_capacity_coeff {ret: 1} (ret less_than 0: nothing retires): written as
+    constraint_charge_capacity_coeff {cap: 2} and constraint_discharge_retired_capacity_coeff {ret: 1}."""
+    part = _plus(sp._twin(storage_state_start=0.0),
+                 ([], [["unit", "chg", "constraint_capacity_coeff", _tie_map(cap=2.0)],
+                       ["unit", "dis", "constraint_retired_capacity_coeff", _tie_map(ret=1.0)]]),
+                 _constraint("cap", "less_than", 100.0), _constraint("ret", "less_than", 0.0))
+    path, (scenario,) = _make(tmp_path_factory, "f_unit_coeff", _base(**R1_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    written = _written(out)
+    assert written[("constraint_charge_capacity_coeff", "f_unit_coeff")] == [["cap", 2.0]]
+    assert written[("constraint_discharge_retired_capacity_coeff", "f_unit_coeff")] == [["ret", 1.0]]
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, SP_NAMES)
+
+
+def test_a_tied_connection_keeps_its_other_invested_coefficients(tmp_path_factory) -> None:
+    """The round_trip tie case (R3, h 0.5) with the connection's invested map {tie: 1, cap_inv: 1} and cap_inv
+    less_than 15: the tie becomes tie_by_unit_size, the cap_inv entry constraint_flow_invested_capacity_coeff
+    {cap_inv: 1}.  The cap binds: F = 15 MW, so E = 15 / 0.5 = 30 MWh (below the 44.44 the load could use)."""
+    from tests.model.test_round_trip_storage import R3_BASE, _capacity
+
+    part = _rt_tied()
+    part = (part[0], [v if not (v[:3] == ["connection", "link", "constraint_invested_capacity_coeff"])
+                      else [*v[:3], _tie_map(tie=1.0, cap_inv=1.0)] for v in part[1]])
+    part = _plus(part, _constraint("cap_inv", "less_than", 15.0))
+    path, (scenario,) = _make(tmp_path_factory, "f_tie_extra", _base(**R3_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    written = _written(out)
+    assert written[("tie_energy_power_ratio_method", "f_tie_extra")] == "tie_by_unit_size"
+    assert written[("constraint_flow_invested_capacity_coeff", "f_tie_extra")] == [["cap_inv", 1.0]]
+    assert ("cap_inv",) in _entities(out, "constraint") and ("tie",) not in _entities(out, "constraint")
+    # the cap leaves the cheap hours with spare capacity, so the dispatch has ties: the objective and the
+    # investments are compared, not the flows
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    assert _obj(new) == pytest.approx(_obj(old), rel=1e-9)
+    assert _capacity(old, "v_invest_p", "p", "link", 100.0) == pytest.approx(15.0, rel=1e-6)
+    assert _capacity(old, "v_invest_n", "n", "bat", 100.0) == pytest.approx(30.0, rel=1e-6)
+    assert _capacity(new, "v_invest_p", "p", "bat|flow", 50.0) == pytest.approx(15.0, rel=1e-6)
+    assert _capacity(new, "v_invest_n", "n", "bat|state", 100.0) == pytest.approx(30.0, rel=1e-6)
