@@ -1,4 +1,5 @@
-"""The plot tree of the Result viewer: groups 8 (unit / connection details) and 9 (extras) start collapsed.
+"""The plot tree of the Result viewer: groups 8 (unit / connection details) and 9 (extras) start collapsed; the
+tree shows the group and plot names without their numbers (the numbers stay the items' keys).
 
 Drives the real ``ResultViewer._populate_plot_tree`` / ``_restore_or_select_first_entry`` against a real
 ``ttk.Treeview`` with a lightweight stand-in for the rest of the viewer.  Must run under ``xvfb-run -a``.
@@ -81,3 +82,12 @@ def test_a_remembered_entry_in_group_8_reopens_it(tk_root, ten_groups):
     assert tree.selection() == ("entry_8.1",)
     assert tree.item("group_8", "open")
     assert not tree.item("group_9", "open")
+
+
+def test_the_tree_shows_names_without_numbers(tk_root, ten_groups):
+    viewer = _FakeViewer(tk_root, last_entry="3.1")
+    rv.ResultViewer._populate_plot_tree(viewer)
+    tree = viewer._plot_tree
+    assert tree.item("group_3", "text") == "group 3"
+    assert tree.item("entry_3.1", "text") == "entry 3.1"
+    assert tree.selection() == ("entry_3.1",)

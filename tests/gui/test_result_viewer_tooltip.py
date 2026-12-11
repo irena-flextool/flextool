@@ -51,7 +51,7 @@ def test_tooltip_p_and_a_share_key_both_get_adjusted_lines():
     )
     text = _tooltip(entry)
     lines = text.splitlines()
-    assert lines[0] == "1.0 Annualized costs"
+    assert lines[0] == "Annualized costs"   # the title is the name, without the entry number
     # both variants present — a no longer dropped by dedup
     assert any(line.startswith("   [p]") for line in lines)
     assert any(line.startswith("   [a]") for line in lines)

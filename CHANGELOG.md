@@ -76,7 +76,10 @@ Behaviour changes).
 - **Storage plots are in a Storages group.** The result viewer has a new group **Storages** (number 10, shown after
   Nodes) with *Storage state*, *Storage capacity* and *Storage marginal investment value*; these left the Capacities and
   Nodes groups (*Capacity nodes*, *Node marginal investment value*, *Node state*), whose other plots are renumbered
-  within the group. *Cost by storage* (annualized and discounted) is new in Costs, after *Cost by node*. *Storage state*
+  within the group. *Storage flows* is new in Flows, after *Flows connection*, and *Storage flow capacity* in
+  Capacities, after *Capacity connections*; the plots after them in those groups move down one number (a plot
+  selection the viewer remembered there may point to the plot before it once). *Cost by storage* (annualized and
+  discounted) is new in Costs, after *Cost by node*. *Storage state*
   and *Storage marginal investment value* are coloured by the new `entities: storage:` section of `plot_settings.yaml`
   (filled from the input databases like the other classes); a colour a project set for a storage node under `node:` no
   longer applies to them. *Storage capacity* and *Cost by storage* are coloured by their categories, as the unit and
@@ -337,9 +340,9 @@ Behaviour changes).
   `slack_up_t` and `slack_down_t`. Its reserve is under its name in the process reserve tables (a *separate*
   storage's two machines summed) and in `results.sqlite` as `storage__reserve__upDown__node`. A
   *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
-  cost uses one signed flow variable internally (a smaller model, the same results). The result viewer's Storages
-  group plots the flows (*Storage flows*: a line per flow in each time step, weekly averages, and bars per period
-  and for the horizon) and the flow capacity (*Storage flow capacity*), so a battery converted from a storage node
+  cost uses one signed flow variable internally (a smaller model, the same results). The result viewer plots the
+  flows with the other flows (*Storage flows*: a line per flow in each time step, weekly averages, and bars per
+  period and for the horizon) and the flow capacity with the other capacities (*Storage flow capacity*), so a battery converted from a storage node
   behind a connection shows its charge and discharge there instead of in the connection flow plots.
 
 - **Profiles and user constraints on a built-in storage's charge and discharge.** `storage__profile` gets
@@ -491,6 +494,8 @@ Behaviour changes).
 
 ### Improvements
 
+- The result viewer's Plots list shows the plot groups and plots by name only, without their numbers,
+  leaving the narrow column more room for the names. The order is the same.
 - The hourly "Curtailment amount" plot is a stacked area plot of the units' curtailment, like the flow plots, instead
   of one line per unit. The weekly average and the per-period plots are unchanged.
 - **Windows: a ready-made Spine Toolbox + FlexTool zip with every release.** Each GitHub release now carries

@@ -889,9 +889,11 @@ class ResultViewer(tk.Toplevel):
             self._plot_groups = list(parsed)
             self._template_default_durations = {}
 
+        # The tree shows names only: the group / entry numbers order the tree and key the remembered selection
+        # (``last_entry``), but they would take room in the narrow pane.
         for group in self._plot_groups:
             group_iid = f"group_{group.number}"
-            group_text = f"{group.number} {group.name}"
+            group_text = group.name
             # The unit / connection details (8) and the extras (9) start
             # collapsed; a remembered selection inside reopens its group.
             self._plot_tree.insert(
@@ -901,9 +903,8 @@ class ResultViewer(tk.Toplevel):
 
             for entry in group.entries:
                 entry_iid = f"entry_{entry.number}"
-                label = f"{entry.number} {entry.full_name}"
                 self._plot_tree.insert(
-                    group_iid, "end", iid=entry_iid, text=label,
+                    group_iid, "end", iid=entry_iid, text=entry.full_name,
                 )
                 self._tree_entry_map[entry_iid] = entry
 
@@ -1314,7 +1315,7 @@ class ResultViewer(tk.Toplevel):
         # With node units (some node not MWh), the units the selected scenario's run wrote.
         finder = getattr(self, "_tooltip_scenario_folder", None)
         folder = finder() if finder is not None else None
-        lines = [f"{entry.number} {entry.full_name}"]
+        lines = [entry.full_name]
         seen: set[tuple[str, str]] = set()
         for variant in entry.variants:
             key = (variant.letter, variant.result_key)

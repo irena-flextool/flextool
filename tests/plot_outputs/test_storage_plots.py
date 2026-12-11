@@ -3,8 +3,9 @@ W-0407 for a plot-settings file that names a removed node storage table, and the
 
 Expected values come from the spec (``specs/release_4.8.0/st2/spec.md``) and the shipped files, not from the
 output of the code: the Storages group is number 10, shown after Nodes (7) and before Unit/Conn details (8) and
-Extras (9); it holds the state, flows, capacity, flow capacity and marginal investment value of the storages; the
-Capacities and Nodes groups no longer hold them.
+Extras (9); it holds the state, capacity and marginal investment value of the storages; the Capacities and Nodes
+groups no longer hold them.  A built-in storage's flows are in Flows (2) after the connection flows, its flow
+capacity in Capacities (4) after the connection capacity.
 """
 from __future__ import annotations
 
@@ -22,9 +23,8 @@ from flextool import run_warnings  # noqa: E402
 from flextool._resources import package_data_path  # noqa: E402
 
 _DEFAULT_PLOTS = package_data_path("schemas/default_plots.yaml")
-_STORAGE_KEYS = {"storage_state_dt_e", "storage_flow_dt_ep", "storage_flow_d_ep", "storage_capacity_ed_p",
-                 "storage_flow_capacity_ed_p", "dual_invest_effective_storage_d_e", "storage_state_rp_dt_e",
-                 "storage_plan_dt_ep"}
+_STORAGE_KEYS = {"storage_state_dt_e", "storage_capacity_ed_p", "dual_invest_effective_storage_d_e",
+                 "storage_state_rp_dt_e", "storage_plan_dt_ep"}
 
 
 @pytest.fixture
@@ -52,8 +52,7 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     storages = groups[8]
     assert storages.name == "Storages"
     assert [e.full_name for e in storages.entries] == [
-        "Storage state", "Storage flows", "Storage capacity", "Storage flow capacity",
-        "Storage marginal investment value",
+        "Storage state", "Storage capacity", "Storage marginal investment value",
         "Storage level of representative periods", "Storage plan of an upper solve"]
     keys = {v.result_key for e in storages.entries for v in e.variants}
     assert keys == _STORAGE_KEYS
@@ -61,6 +60,18 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     for group in groups:
         if group.number != "10":
             assert not {v.result_key for e in group.entries for v in e.variants} & _STORAGE_KEYS, group.name
+
+
+def test_the_storage_flows_are_with_the_flows_and_the_flow_capacity_with_the_capacities() -> None:
+    from flextool.gui.plot_config_reader import parse_plot_config
+
+    by_name = {g.name: g for g in parse_plot_config(_DEFAULT_PLOTS)}
+    flows = [(e.full_name, {v.result_key for v in e.variants}) for e in by_name["Flows"].entries]
+    assert [name for name, _ in flows][2:4] == ["Flows connection", "Storage flows"]
+    assert flows[3][1] == {"storage_flow_dt_ep", "storage_flow_d_ep"}
+    capacities = [(e.full_name, {v.result_key for v in e.variants}) for e in by_name["Capacities"].entries]
+    assert [name for name, _ in capacities][:3] == ["Capacity units", "Capacity connections", "Storage flow capacity"]
+    assert capacities[2][1] == {"storage_flow_capacity_ed_p"}
 
 
 def test_cost_by_storage_is_in_costs_after_cost_by_node() -> None:
