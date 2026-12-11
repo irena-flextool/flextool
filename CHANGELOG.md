@@ -74,11 +74,11 @@ Behaviour changes).
   plots do not read them: re-run with 4.8 to get the storage plots (the model is the same, so a re-run gives the
   same results).
 - **Storage plots are in a Storages group.** The result viewer has a new group **Storages** (number 10, shown after
-  Nodes) with *Storage state*, *Storage capacity* and *Storage marginal investment value*; these left the Capacities and
-  Nodes groups (*Capacity nodes*, *Node marginal investment value*, *Node state*), whose other plots are renumbered
-  within the group. *Storage flows* is new in Flows, after *Flows connection*, and *Storage flow capacity* in
-  Capacities, after *Capacity connections*; the plots after them in those groups move down one number (a plot
-  selection the viewer remembered there may point to the plot before it once). *Cost by storage* (annualized and
+  Nodes) with *Storage state* and *Storage marginal investment value*; these left the Capacities and Nodes groups
+  (*Node marginal investment value*, *Node state*), whose other plots are renumbered within the group. *Capacity
+  nodes* is now *Storage capacity*, in Capacities after *Capacity connections*, followed by the new *Storage flow
+  capacity*; *Storage flows* is new in Flows, after *Flows connection*. The plots after them in those groups move
+  down (a plot selection the viewer remembered there may point to another plot once). *Cost by storage* (annualized and
   discounted) is new in Costs, after *Cost by node*. *Storage state*
   and *Storage marginal investment value* are coloured by the new `entities: storage:` section of `plot_settings.yaml`
   (filled from the input databases like the other classes); a colour a project set for a storage node under `node:` no

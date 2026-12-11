@@ -56,8 +56,8 @@ applies to both built-in methods).
   data give a storage sizes that no single pair can reproduce in every scenario, the upgrade prints the storage and
   the scenarios.
 - **The storage results are in the `storage_*` tables** (`storage_state__dt`, `storage_capacity__d`, ...) and
-  under the **Storages** group of the result viewer, keyed by the storage's name; the node tables keep the node's
-  balance. Plot settings of your own that name a removed node table get warning W-0407.
+  under the **Storages** group of the result viewer (the capacities under **Capacities**), keyed by the storage's
+  name; the node tables keep the node's balance. Plot settings of your own that name a removed node table get warning W-0407.
 - **Results of FlexTool 4.7 are not plotted.** The result viewer, the comparison and the AI assistant refuse result
   folders of an earlier FlexTool: run the scenarios again (the model is the same, so are the results).
 - **A new storage is *round_trip* by default.** A storage you add yourself and charge with your own units or

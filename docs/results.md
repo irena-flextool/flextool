@@ -323,11 +323,12 @@ These are period-level tables only — there are no per-timestep per-entity cost
 
 Storage results are keyed by the storage's name (a storage on a node of another name reports under its own name;
 a migrated database names each storage as its node). The node tables keep the node's balance: its flows, self
-discharge, prices and slacks. In the result viewer the storage plots (state, capacity and marginal investment
-value) are in the **Storages** group, after Nodes, and *Cost by storage* is in Costs. A built-in storage's flows
-are with the other flows: *Storage flows* (in **Flows**, after *Flows connection*) shows its charge, discharge and
-losses (`storage_flow__dt`, `storage_flow__d`), and *Storage flow capacity* (in **Capacities**, after *Capacity
-connections*) its flow capacity (`storage_flow_capacity__d`); a *node_is_the_storage* storage has neither (its
+discharge, prices and slacks. In the result viewer the storage plots (state and marginal investment value) are in
+the **Storages** group, after Nodes, *Storage capacity* is in **Capacities** after *Capacity connections*, and
+*Cost by storage* is in Costs. A built-in storage's flows are with the other flows: *Storage flows* (in **Flows**,
+after *Flows connection*) shows its charge, discharge and losses (`storage_flow__dt`, `storage_flow__d`), and
+*Storage flow capacity* (in **Capacities**, after *Storage capacity*) its flow capacity
+(`storage_flow_capacity__d`); a *node_is_the_storage* storage has neither (its
 flows are in the unit and connection plots). *Storage state* and *Storage marginal investment value* take their
 colours from the `entities: storage:` section of the project's `plot_settings.yaml`; *Storage flows* is coloured by
 `categories: storage_flows:`, *Storage capacity*, *Storage flow capacity* and *Cost by storage* by their categories

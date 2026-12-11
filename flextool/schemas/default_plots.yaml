@@ -1365,9 +1365,31 @@ plots:
           legend: shared
           max_subplots_per_file: 2
           base_length: 4
-  'Storage flow capacity':
+  'Storage capacity':
     group: 4
     order: 2
+    storage_capacity_ed_p:
+      default:
+        variant: p
+        # Bars per entity, a panel per period, the capacity components (existing, invested,
+        # in_construction, divested, total) side by side, coloured by categories.capacity.
+        map_dimensions_for_plots: [ed_p, bu_g]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        xlabel: '{A}'
+        skip_data_with_only_zeroes: true
+        axis_bounds: shared
+        value_label: dynamic
+        color_category: capacity
+        comparison_overrides:
+          map_dimensions_for_plots: [ed_sp, eb_gu]
+          max_subplots_per_file: 2
+          base_length: 4
+          legend: shared
+  'Storage flow capacity':
+    group: 4
+    order: 3
     storage_flow_capacity_ed_p:
       default:
         variant: p
@@ -1389,7 +1411,7 @@ plots:
           base_length: 4
   'Unit marginal investment value':
     group: 4
-    order: 3
+    order: 4
     dual_invest_effective_unit_d_e:
       default:
         variant: p
@@ -1406,7 +1428,7 @@ plots:
           max_subplots_per_file: 2
   'Connection marginal investment value':
     group: 4
-    order: 4
+    order: 5
     dual_invest_effective_connection_d_e:
       default:
         variant: p
@@ -1991,31 +2013,9 @@ plots:
           map_dimensions_for_plots: [dt_se, ti_lu]
           skip_data_with_only_zeroes: true
           legend: shared
-  'Storage capacity':
-    group: 10
-    order: 1
-    storage_capacity_ed_p:
-      default:
-        variant: p
-        # Bars per entity, a panel per period, the capacity components (existing, invested,
-        # in_construction, divested, total) side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
-        subplots_per_row: 2
-        max_items_per_plot: 40
-        max_subplots_per_file: 8
-        xlabel: '{A}'
-        skip_data_with_only_zeroes: true
-        axis_bounds: shared
-        value_label: dynamic
-        color_category: capacity
-        comparison_overrides:
-          map_dimensions_for_plots: [ed_sp, eb_gu]
-          max_subplots_per_file: 2
-          base_length: 4
-          legend: shared
   'Storage marginal investment value':
     group: 10
-    order: 2
+    order: 1
     dual_invest_effective_storage_d_e:
       default:
         variant: p
@@ -2032,7 +2032,7 @@ plots:
           max_subplots_per_file: 2
   'Storage level of representative periods':
     group: 10
-    order: 3
+    order: 2
     storage_state_rp_dt_e:
       default:
         variant: h
@@ -2047,7 +2047,7 @@ plots:
           legend: shared
   'Storage plan of an upper solve':
     group: 10
-    order: 4
+    order: 3
     storage_plan_dt_ep:
       default:
         variant: h
