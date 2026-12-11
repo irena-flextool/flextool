@@ -55,6 +55,7 @@ from flextool.engine.input._storage_view import (
     investment_tie,
     state_node_name,
 )
+from flextool.engine.preprocess.params._existing import REQUIRED_MAXIMA
 from flextool.update_flextool._flatten_limits import (
     PART_LIMITS,
     TIED_LIMITS,
@@ -928,6 +929,16 @@ class _Plan:
             st_method = _flow_invest_method(d.resolve("storage", (s,), "invest_method", alts))
             if st_method not in (None, "not_allowed"):
                 self.invest_any = True
+            # a maximum the invest_method reads and the scenario does not give is an input error of the old model
+            # (input_derivation._validators._missing_maxima): such a storage is not converted into a valid one
+            own_method = d.resolve("storage", (s,), "invest_method", alts)
+            for cls, b, method in [("storage", (s,), own_method),
+                                   *((c, n, d.resolve(c, n, "invest_method", alts))
+                                     for c, n in self.invest_parts().values())]:
+                for name in REQUIRED_MAXIMA:
+                    if method in PART_LIMITS[name] and d.resolve(cls, b, name, alts) is None:
+                        note(f"{cls} {b[0]} has invest_method {method} but no {name} (an input error: give it a "
+                             "value, 0 or inf)", scen)
             for p, (cls, b) in self.invest_parts().items():
                 part_method = d.resolve(cls, b, "invest_method", alts)
                 if _flow_invest_method(part_method) != st_method:

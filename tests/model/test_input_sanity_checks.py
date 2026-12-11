@@ -115,6 +115,7 @@ def test_invest_min_period_above_a_constant_max_is_an_error_per_period(tmp_path_
 def test_min_above_max_is_silent_when_the_method_does_not_use_the_pair(tmp_path_factory) -> None:
     _validate(*make_db(tmp_path_factory, alt="b170_unused", base_chain=PLANT_CHAIN, values=[
         ["unit", "coal_plant", "invest_method", b64("invest_total", "str")],
+        ["unit", "coal_plant", "invest_max_total", _f(1000.0)],
         ["unit", "coal_plant", "invest_min_period", _f(200.0)],
         ["unit", "coal_plant", "invest_max_period", _f(100.0)]]))
 
@@ -189,6 +190,7 @@ def test_investing_unit_with_a_cost_needs_a_lifetime(tmp_path_factory) -> None:
                                    ["unit", "coal_plant", "invest_cost", _f(400.0)]]),
     ("le_life_invest_period_total_salvage", [
         ["unit", "coal_plant", "invest_method", b64("invest_period_total", "str")],
+        ["unit", "coal_plant", "invest_max_period", _f(100.0)], ["unit", "coal_plant", "invest_max_total", _f(100.0)],
         ["unit", "coal_plant", "net_salvage_value", _f(100.0)]]),
 ])
 def test_lifetime_not_needed_is_silent(tmp_path_factory, alt, values) -> None:
@@ -359,3 +361,94 @@ def test_age_and_build_year_with_a_start_year_are_silent(tmp_path_factory) -> No
     _validate(*make_db(tmp_path_factory, alt="age_ok", base_chain=PLANT_CHAIN, values=[
         ["unit", "coal_plant", "build_year", _f(2017.0)], ["unit", "coal_chp", "age_at_model_start", _f(0.0)],
         ["model", "flexTool", "start_year", _f(2020.0)]]))
+
+
+# ── a maximum the invest_method reads must be given ─────────────────────────────────────────────────────────────
+#
+# Before the check a missing invest_max_period / invest_max_total read as 0 (no investment, silently; with a minimum
+# the problem was infeasible), a missing retire maximum as no limit.  Now it is an input error: 0 forbids, inf sets
+# no limit.  Every method that reads a maximum, without it: one error per missing maximum, in the method's order.
+# The unit mx_unit has no values of its own (coal_plant has explicit zero maxima in the base fixture).
+
+_MX = [["unit", "mx_unit", None]]
+
+_READS = {
+    "invest_period": ("invest_max_period",),
+    "invest_total": ("invest_max_total",),
+    "invest_period_total": ("invest_max_period", "invest_max_total"),
+    "retire_period": ("retire_max_period",),
+    "retire_total": ("retire_max_total",),
+    "retire_period_total": ("retire_max_period", "retire_max_total"),
+    "invest_retire_period": ("invest_max_period", "retire_max_period"),
+    "invest_retire_total": ("invest_max_total", "retire_max_total"),
+    "invest_retire_period_total": ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total"),
+}
+
+
+def _mx_error(tmp_path_factory, alt: str, values: list) -> str:
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN, entities=_MX))
+    return str(err.value)
+
+
+def _missing_message(cls: str, name: str, method: str, limit: str) -> str:
+    what = "investment" if limit.startswith("invest") else "retirement"
+    return (f"{cls} '{name}' has invest_method {method}, which reads {limit}, but the scenario gives no {limit}. "
+            f"Give it a value: 0 forbids the {what}, inf sets no limit.")
+
+
+@pytest.mark.parametrize("method", list(_READS))
+def test_a_missing_maximum_the_method_reads_is_an_error(tmp_path_factory, method) -> None:
+    msg = _mx_error(tmp_path_factory, f"mx_{method}", [["unit", "mx_unit", "invest_method", b64(method, "str")]])
+    expected = [_missing_message("unit", "mx_unit", method, limit) for limit in _READS[method]]
+    assert msg == PREFIX + "\n  ".join(expected), msg
+
+
+@pytest.mark.parametrize("method", ["not_allowed", "invest_no_limit", "retire_no_limit", "invest_retire_no_limit"])
+def test_a_method_without_limits_needs_no_maximum(tmp_path_factory, method) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mx_free_{method}", base_chain=PLANT_CHAIN, entities=_MX,
+                       values=[["unit", "mx_unit", "invest_method", b64(method, "str")]]))
+
+
+@pytest.mark.parametrize("value", [0.0, float("inf")], ids=["zero", "inf"])
+def test_zero_and_inf_are_values_of_a_maximum(tmp_path_factory, value) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mx_given_{value}", base_chain=PLANT_CHAIN, entities=_MX, values=[
+        ["unit", "mx_unit", "invest_method", b64("invest_retire_period_total", "str")],
+        *(["unit", "mx_unit", limit, _f(value)] for limit in _READS["invest_retire_period_total"])]))
+
+
+def test_cumulative_limits_needs_one_of_its_limits(tmp_path_factory) -> None:
+    """``cumulative_limits`` reads cumulative_max_capacity and / or cumulative_min_capacity: one is enough (the other
+    side then has no limit, as documented), none is an error."""
+    msg = _mx_error(tmp_path_factory, "mx_cum", [["unit", "mx_unit", "invest_method", b64("cumulative_limits", "str")]])
+    assert msg == PREFIX + (
+        "unit 'mx_unit' has invest_method cumulative_limits, which needs cumulative_max_capacity and / or "
+        "cumulative_min_capacity, but the scenario gives neither. Give the limit (inf: no limit)."), msg
+    _validate(*make_db(tmp_path_factory, alt="mx_cum_min", base_chain=PLANT_CHAIN, entities=_MX, values=[
+        ["unit", "mx_unit", "invest_method", b64("cumulative_limits", "str")],
+        ["unit", "mx_unit", "cumulative_min_capacity", _f(100.0)]]))
+
+
+def test_a_storage_and_a_connection_without_their_maximum(tmp_path_factory) -> None:
+    """The storage west (read as its node) and the connection west_east, invest_period without invest_max_period."""
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*make_db(tmp_path_factory, alt="mx_storage", base_chain=NETWORK_CHAIN, entities=_WEST_STORAGE[0],
+                           values=[*_west_storage(1.0),
+                                   ["storage", "west", "invest_method", b64("invest_period", "str")],
+                                   ["connection", "west_east", "invest_method", b64("invest_period", "str")]]))
+    msg = str(err.value)
+    assert _missing_message("connection", "west_east", "invest_period", "invest_max_period") in msg, msg
+    assert _missing_message("node", "west", "invest_period", "invest_max_period") in msg, msg
+
+
+def test_a_missing_maximum_stops_the_run_before_the_solve(tmp_path_factory) -> None:
+    """The run (not only the check) stops in the input checks, before the solve: before, invest_period with
+    invest_min_period 100 and no invest_max_period was infeasible (the missing maximum bounded the investment to 0)."""
+    url, scen = make_db(tmp_path_factory, alt="mx_run", base_chain=PLANT_CHAIN, entities=_MX, values=[
+        ["unit", "mx_unit", "invest_method", b64("invest_period", "str")],
+        ["unit", "mx_unit", "invest_cost", _f(400.0)],
+        ["unit", "mx_unit", "lifetime_technical", _f(30.0)],
+        ["unit", "mx_unit", "invest_min_period", _f(100.0)]])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert _missing_message("unit", "mx_unit", "invest_period", "invest_max_period") in str(err.value)

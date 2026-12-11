@@ -723,13 +723,12 @@ def test_a_tied_flow_limit_becomes_an_energy_limit(tmp_path_factory, case, metho
 
 
 def test_a_tied_flow_limit_and_the_own_limit_in_different_alternatives_is_named(tmp_path_factory) -> None:
-    """The storage's own invest_max_period 20 in the base alternative, the connection's 15 in the stacked x_tsplit_b:
-    the old model limits the energy to min(20, 30) = 20 there, but x_tsplit_b's written 30 would win over the base's
-    20.  Refused, the scenario named."""
+    """The storage's own invest_max_period 20 and the connection's inf (no limit) in the base alternative, the
+    connection's 15 in the stacked x_tsplit_b: the old model limits the energy to min(20, 30) = 20 there, but
+    x_tsplit_b's written 30 would win over the base's 20.  Refused, the scenario named."""
     from tests.model.test_round_trip_storage import R3_BASE
 
-    part = _tied_with_limits("invest_period", "invest_max_period", 15.0, 20.0)
-    part = (part[0], [v for v in part[1] if v[:3] != ["connection", "link", "invest_max_period"]])
+    part = _tied_with_limits("invest_period", "invest_max_period", float("inf"), 20.0)
     path, _scenarios = _make(tmp_path_factory, "x_tsplit", _base(**R3_BASE), part,
                              alts=(("x_tsplit_b", [["connection", "link", "invest_max_period", b64_auto(15.0)]]),))
     _out, result = _flatten(path)
@@ -737,3 +736,17 @@ def test_a_tied_flow_limit_and_the_own_limit_in_different_alternatives_is_named(
     reasons = " ".join(result.refused["bat"])
     assert "invest_max_period would be 30 where the old model limits the energy to 20" in reasons, reasons
     assert "x_tsplit_b_test" in reasons
+
+
+def test_a_storage_without_the_maximum_its_method_reads_is_not_converted(tmp_path_factory) -> None:
+    """The tied case with invest_period on the storage and the connection and only the connection's
+    invest_max_period 15: the storage's missing invest_max_period is an input error of the old model, so the
+    conversion does not turn it into a valid storage with the energy limit 30.  Refused, the reason names it."""
+    from tests.model.test_round_trip_storage import R3_BASE
+
+    path, _scenarios = _make(tmp_path_factory, "x_tlim_missing", _base(**R3_BASE),
+                             _tied_with_limits("invest_period", "invest_max_period", 15.0, None))
+    _out, result = _flatten(path)
+    assert not result.converted
+    reasons = " ".join(result.refused["bat"])
+    assert "storage bat has invest_method invest_period but no invest_max_period (an input error" in reasons, reasons

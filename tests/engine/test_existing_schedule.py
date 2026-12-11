@@ -142,6 +142,7 @@ def test_capacity_a_schedule_adds_has_no_age(tmp_path_factory) -> None:
 
 def _retire(minimum: float) -> list:
     return [["unit", PLANT, "invest_method", b64("retire_period", "str")],
+            ["unit", PLANT, "retire_max_period", b64(float("inf"), "float")],  # no limit (as a missing one was)
             ["unit", PLANT, "net_salvage_value", b64(100.0, "float")],
             ["unit", PLANT, "retire_min_period", _map({"p2020": minimum, "p2025": 0.0, "p2030": 0.0})]]
 

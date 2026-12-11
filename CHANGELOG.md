@@ -23,6 +23,14 @@ Behaviour changes).
   keep the project settings in `settings.v85test.yaml` and write results to `output_*.v85test/` folders and
   `results.v85test.sqlite`, so a tester's FlexTool 4.7 files are never changed. Delete a copy to copy the original
   again. Command-line runs use the files you name.
+- **A maximum the `invest_method` reads must be given.** A unit, connection or storage whose `invest_method` is a
+  *period* method needs `invest_max_period` (and `retire_max_period` when it retires), a *total* method
+  `invest_max_total` (and `retire_max_total`), and *cumulative_limits* `cumulative_max_capacity` and / or
+  `cumulative_min_capacity`. A missing one now stops the run before the solve with an input error naming the
+  entity, its method and the parameter to add: 0 forbids the investment (retirement), `inf` sets no limit. Before,
+  a missing investment maximum silently allowed no investment (with a minimum the problem was infeasible), a
+  missing retirement maximum no limit, and *cumulative_limits* without either limit none. To keep the old results,
+  give 0 for a missing investment maximum and `inf` for a missing retirement maximum.
 - **Storages are a class of their own.** A storage is now a `storage` entity linked to its balance node by
   `storage__node`; its parameters (`availability`, `self_discharge_loss`, the `storage_*` state settings, the
   investment, retirement, lifetime and cumulative capacity parameters, the `constraint_*_coeff` maps) are on the

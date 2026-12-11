@@ -69,8 +69,8 @@ With `virtual_unitsize`, investment and retirement limits stay in MW; the amount
 
 - `invest_method` - Choice of investment method: either *not_allowed* or then a combination of 
     - *invest* and/or *retire* 
-    - investment limits for each *period* and/or for all periods (*total*) or *no_limit* 
-    - *cumulative_limits* considers investments, retirements and existing together, requires `cumulative_max_capacity` and/or `cumulative_min_capacity`
+    - investment limits for each *period* and/or for all periods (*total*) or *no_limit*. A *period* method needs `invest_max_period` (and `retire_max_period` when it retires), a *total* method `invest_max_total` (and `retire_max_total`): 0 forbids, `inf` sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional
+    - *cumulative_limits* considers investments, retirements and existing together, requires `cumulative_max_capacity` and/or `cumulative_min_capacity` (one is enough, the other side then has no limit; neither stops the run with an input error)
     - any method other than *not_allowed* offers investment (retirement) in every investment period, also without `invest_cost` (`net_salvage_value`) or where it is 0: that capacity has no annuity, its `fixed_cost` still counts. To forbid investment in a period, use a *period* method (*invest_period*, *invest_period_total* and their *invest_retire_* forms) and set `invest_max_period` 0 for it: the other methods do not use `invest_max_period`. A 0 in an `invest_cost` map does not forbid it.
 - `lifetime_method` - What happens when capacity reaches the end of its `lifetime_technical` (see [lifetime, age and end of life](#lifetime-age-and-end-of-life)):
     - *reinvest_automatic*: the plant is replaced, without a model choice, by a new plant at the `invest_cost`, `discount_rate`, `payback_time`, `lifetime_technical` and `net_salvage_value` of the period the replacement comes online, and so on to the end of the model horizon. Each plant pays its own level yearly cost for its years in service. A constant `existing` is replaced the same way (free without an `invest_cost`).

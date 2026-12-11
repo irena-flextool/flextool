@@ -424,7 +424,7 @@ With a tie, the part's investment is r × the energy's in every period, so an in
 the energy limit F / r. It is written as the storage's limit of the same name, combined with the storage's own value
 of the same alternative: the smaller maximum, the larger minimum, period by period for a period map. For example,
 with power = 0.5 × energy, a connection's `invest_max_period` 15 MW is 30 MWh, and a storage's own 20 MWh stays.
-The storage's `invest_method` must read that limit. When the two values are in different alternatives and no
+The storage's `invest_method` must read that limit. A storage or a part whose `invest_method` reads a maximum it does not have is an input error of the old model and is not converted. When the two values are in different alternatives and no
 alternative can give their combination in every scenario, the report names the scenario and the storage is left as
 it is.
 
@@ -452,8 +452,8 @@ need editing by hand. Logs may name the internal parts, for example `battery|sta
 
 - `invest_method` - Whether the storage may invest and retire: either *not_allowed* or then a combination of 
     - *invest* and/or *retire* 
-    - investment limits for each *period* and/or for all periods (*total*) or *no_limit* 
-    - *cumulative_limits* considers investments, retirements and existing together, requires `cumulative_max_capacity` and/or `cumulative_min_capacity`
+    - investment limits for each *period* and/or for all periods (*total*) or *no_limit*. A *period* method needs `invest_max_period` (and `retire_max_period` when it retires), a *total* method `invest_max_total` (and `retire_max_total`): 0 forbids, `inf` sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional
+    - *cumulative_limits* considers investments, retirements and existing together, requires `cumulative_max_capacity` and/or `cumulative_min_capacity` (one is enough, the other side then has no limit; neither stops the run with an input error)
     - the limits count the energy capacity (MWh). A built-in storage's flow capacity invests and retires under the same method and has no limits of its own (see `tie_energy_power_ratio_method`)
     - any method other than *not_allowed* offers storage investment (retirement) in every investment period, also without `invest_cost_energy` (`net_salvage_value`) or where it is 0: that capacity has no annuity, its `fixed_cost_energy` still counts. To forbid investment in a period, use a *period* method (*invest_period*, *invest_period_total* and their *invest_retire_* forms) and set `invest_max_period` 0 for it: the other methods do not use `invest_max_period`. A 0 in an `invest_cost_energy` map does not forbid it.
 - `invest_cost_energy` - [CUR/kWh] Overnight investment cost of new storage capacity. It is annualized over `payback_time` with `discount_rate`; with `lifetime_method` *reinvest_choice* or *no_reinvestment* that annuity is spread evenly over `lifetime_technical` and paid for each year the storage capacity is in service (with *reinvest_automatic*: each replacement at the `invest_cost_energy` of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used. A built-in storage's flow capacity has its own invest cost (`invest_cost_flow`, or `invest_cost_charge` and `invest_cost_discharge`).

@@ -11,7 +11,6 @@ from flextool.engine.model._common import (
     _has_rows,
     _var_view,
     chain_prior,
-    check_max_cap,
     leaf_rows,
     minus_prior,
 )
@@ -115,10 +114,6 @@ def _eq_invest_period_caps(b: _Build) -> None:
             if cap is None:
                 continue
             entities = period_set.pipe(rename_to_axis, {"e": axis}).join(var_set, on=[axis, "d"], how="semi")
-            rows = _lead_time.commission_rows(d, var, axis).select(axis, "d").unique()
-            rows, ents = align_join_dtypes(rows, entities.select(axis).unique(), [axis])
-            check_max_cap(rows.join(ents, on=axis, how="semi"), cap.frame.pipe(rename_to_axis, {"e": axis}),
-                          axis, True, param_name=param_name)  # FA-12
             _lead_time.period_limit(b, name, axis, var, unitsize, entities, cap, "<=", param_name)
             continue
         cells = var_set if built is None else _retire_built.retirement_cells(b, axis, var if active else None)
@@ -126,7 +121,6 @@ def _eq_invest_period_caps(b: _Build) -> None:
         if over.height == 0 or cap is None:
             continue
         cap_frame = cap.frame.pipe(rename_to_axis, {"e": axis})
-        check_max_cap(over, cap_frame, axis, True, param_name=param_name)  # FA-12
         cap_param = Param((axis, "d"), cap_frame.select(axis, "d", "value"))
         # A period with the limit inf has no row (no limit there).
         over = without_no_limit_rows(over, cap_param, "upper")
@@ -206,7 +200,6 @@ def _eq_invest_total_caps(b: _Build) -> None:
         if over_e.height == 0:
             continue
         max_total_frame = max_total.frame.pipe(rename_to_axis, {"e": axis})
-        check_max_cap(over_e, max_total_frame, axis, False, param_name=param_name)  # FA-12
         cap = Param((axis,), minus_prior(max_total_frame, axis, prior))
         unitsize = d.p_unitsize if axis == "p" else Param(("n",), d.p_state_unitsize.frame)
         terms = over_e.join(cells.select(axis, "d").unique(), on=axis, how="inner")

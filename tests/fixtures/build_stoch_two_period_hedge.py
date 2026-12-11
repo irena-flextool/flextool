@@ -375,6 +375,9 @@ def build() -> dict:
          _pack("invest_retire_total", "str"), "divest"],
         ["unit", "base", "existing", _pack(50.0, "float"), "divest"],
         ["unit", "base", "net_salvage_value", _pack(1.0, "float"), "divest"],
+        # invest_retire_total reads retire_max_total: inf, no limit (what a missing one gave before it became an
+        # input error)
+        ["unit", "base", "retire_max_total", _pack(float("inf"), "float"), "divest"],
         # ---- invest_none: none composition (T-None) --------------------
         ["solve", "stoch_2p_hedge", "invest_solve_branching_method",
          _pack("operations_only", "str"), "invest_none"],

@@ -399,7 +399,7 @@ def p_entity_max_units_from_source(source: "InputSource",
     # With a construction lead time imp[e,d] is imp[e,c(d)], at the period c(d) the decision's capacity starts to
     # operate in.
     #
-    # invest_max_period[e, d]: constant or period map via the shape resolver, default 0.
+    # invest_max_period[e, d]: constant or period map via the shape resolver.
     imp_map = _ed_period_value_map(source, "invest_max_period", piu)
     if commission is not None and commission.height > 0:
         imp_map = dict(imp_map)
@@ -410,7 +410,7 @@ def p_entity_max_units_from_source(source: "InputSource",
     ed_invest_period = {(e, d) for (e, d) in ed_invest.iter_rows()
                          if methods_by_e.get(e, set()) & _INVEST_METHODS_INVEST_PERIOD}
 
-    # invest_max_total[e]: explicit values, default 0.
+    # invest_max_total[e]: explicit values.
     eim_df = _e_explicit_param(source, "invest_max_total").collect()
     eim_map: dict[str, float] = dict(eim_df.iter_rows())
 
@@ -467,14 +467,14 @@ def p_entity_max_units_from_source(source: "InputSource",
             else:
                 v = existing_map.get((e, d), 0.0)
                 in_period = (e, d) in ed_invest_period
-                imp = imp_map.get((e, d), 0.0)
-                eim = eim_map.get(e, 0.0)
+                # The maxima a period / total method reads are given (a missing one is an input error,
+                # input_derivation._validators._missing_maxima; a period map covers the investment periods).
                 if in_period and not in_total:
-                    v += imp
+                    v += imp_map[(e, d)]
                 if in_total and not in_period:
-                    v += eim
+                    v += eim_map[e]
                 if in_period and in_total:
-                    v += max(imp, eim)
+                    v += max(imp_map[(e, d)], eim_map[e])
                 if has_no_limit:
                     v += p_unc
             mu = (v / us) if us != 0.0 else 0.0

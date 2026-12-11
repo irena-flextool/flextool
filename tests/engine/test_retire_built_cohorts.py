@@ -153,7 +153,8 @@ def test_retirement_after_the_payback_time_with_unequal_rates(tmp_path_factory) 
     """payback_time 20 < lifetime 40, r 3 %, i 5 %, built p2020: the change of retiring a MW at the start of p2025 /
     p2030 / p2035 instead of keeping it: +892.39 / +15 332.59 / +31 803.55 (the loan is paid off at par, weighed at
     i), and 200 000 = C − S when retired at once."""
-    step = _step(tmp_path_factory, "rb_payback", _values(r=0.03, life=40.0, payback=20.0))
+    step = _step(tmp_path_factory, "rb_payback", _values(r=0.03, life=40.0, payback=20.0, extra=[
+        ["unit", PLANT, "retire_max_period", b64(float("inf"), "float")]]))
     cost = _plant(step.flex_data.cd_divest_built_cost, "invest:p2020")
     fixed = _plant(step.flex_data.cd_divest_built_fixed, "invest:p2020")
     lump = _plant(step.flex_data.ed_entity_annual_discounted)["p2020"]
@@ -194,6 +195,7 @@ def test_partly_retired_cohort(tmp_path_factory, life, rest) -> None:
 
 #: Existing 100 MW with lifetime 10 (in service p2020, p2025); 200 MW built in p2025 (lifetime 10: p2025, p2030).
 _RETIRE_ALL = _values(existing=100.0, method="invest_retire_period_total", extra=[
+    ["unit", PLANT, "retire_max_period", b64(float("inf"), "float")],  # no limit (as a missing one was)
     ["unit", PLANT, "invest_min_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})],
     ["unit", PLANT, "invest_max_period", _period_map({"p2020": 0.0, "p2025": 200.0, "p2030": 0.0, "p2035": 0.0})]])
 
@@ -232,6 +234,7 @@ def test_a_retirement_minimum_above_what_the_cohorts_have_is_an_error(tmp_path_f
     msg = _config_error(tmp_path_factory, "rb_total_301", _RETIRE_ALL + _retire_total(301.0))
     assert PLANT in msg and "301" in msg and "100" in msg and "200" in msg
     msg = _config_error(tmp_path_factory, "rb_p2035", _RETIRE_ALL + [
+        ["unit", PLANT, "retire_max_total", b64(float("inf"), "float")],
         ["unit", PLANT, "retire_min_period", _period_map({"p2020": 0.0, "p2025": 0.0, "p2030": 0.0, "p2035": 1.0})]])
     assert PLANT in msg and "p2035" in msg and "retire_min_period" in msg
 

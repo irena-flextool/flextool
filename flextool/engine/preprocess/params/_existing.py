@@ -125,6 +125,19 @@ _DIVEST_PERIOD_METHODS: frozenset[str] = frozenset((
     "retire_period", "retire_period_total",
     "invest_retire_period", "invest_retire_period_total",
 ))
+#: The investment and retirement limits of a unit, connection or storage and the ``invest_method`` values that read
+#: each (the per-period, total and cumulative rows and the investment variable's bound); under another method a value
+#: is ignored.
+LIMIT_METHODS: dict[str, frozenset[str]] = {
+    **dict.fromkeys(("invest_max_period", "invest_min_period"), _INVEST_PERIOD_METHODS),
+    **dict.fromkeys(("retire_max_period", "retire_min_period"), _DIVEST_PERIOD_METHODS),
+    **dict.fromkeys(("invest_max_total", "invest_min_total"), _INVEST_TOTAL_METHODS),
+    **dict.fromkeys(("retire_max_total", "retire_min_total"), _DIVEST_TOTAL_METHODS),
+    **dict.fromkeys(("cumulative_max_capacity", "cumulative_min_capacity"), frozenset({"cumulative_limits"}))}
+#: The maxima an entity must give where its ``invest_method`` reads them (0 forbids, ``inf`` sets no limit; a missing
+#: value is an input error, ``validate_basic_sanity``).  ``cumulative_limits`` needs ``cumulative_max_capacity``
+#: and / or ``cumulative_min_capacity``.
+REQUIRED_MAXIMA: tuple[str, ...] = ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total")
 
 
 # ---------------------------------------------------------------------------

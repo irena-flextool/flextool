@@ -180,6 +180,10 @@ def test_net_salvage_value_mixed_shapes(tmp_path_factory):
         # A retirement with a net_salvage_value needs a lifetime (validate_basic_sanity).
         ["unit", "wind_plant", "lifetime_technical", 20.0],
         ["unit", "wind_plant", "lifetime_method", "reinvest_automatic"],  # the default before data version 86
+        # invest_retire_total reads both totals: a missing investment total was 0, a missing retirement total no limit
+        ["unit", "coal_plant", "retire_max_total", float("inf")],
+        ["unit", "wind_plant", "invest_max_total", 0.0],
+        ["unit", "wind_plant", "retire_max_total", float("inf")],
     ]
     step = _single(_solve(tmp_path_factory, "tests.json", _overlay(values)))
     divest = _pairs(step.flex_data.ed_divest_set)

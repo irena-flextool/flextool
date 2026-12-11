@@ -14,12 +14,7 @@ from typing import TYPE_CHECKING
 from spinedb_api import Map
 
 from flextool.engine.input._storage_view import _apply, _leaves
-from flextool.engine.preprocess.params._existing import (
-    _DIVEST_PERIOD_METHODS,
-    _DIVEST_TOTAL_METHODS,
-    _INVEST_PERIOD_METHODS,
-    _INVEST_TOTAL_METHODS,
-)
+from flextool.engine.preprocess.params._existing import LIMIT_METHODS
 from flextool.update_flextool.db_migration.common import _same
 from flextool.update_flextool.db_migration.v85 import _fmt
 
@@ -30,12 +25,7 @@ if TYPE_CHECKING:
 #: name count its energy [MWh], and a built-in storage's flow capacity has no limits of its own.  The engine reads each
 #: only under these ``invest_method`` values: under the others the old model ignores it, and it is not carried
 #: (``_Plan.per_scenario``).
-PART_LIMITS: dict[str, frozenset[str]] = {
-    **dict.fromkeys(("invest_max_period", "invest_min_period"), _INVEST_PERIOD_METHODS),
-    **dict.fromkeys(("retire_max_period", "retire_min_period"), _DIVEST_PERIOD_METHODS),
-    **dict.fromkeys(("invest_max_total", "invest_min_total"), _INVEST_TOTAL_METHODS),
-    **dict.fromkeys(("retire_max_total", "retire_min_total"), _DIVEST_TOTAL_METHODS),
-    **dict.fromkeys(("cumulative_max_capacity", "cumulative_min_capacity"), frozenset({"cumulative_limits"}))}
+PART_LIMITS: dict[str, frozenset[str]] = LIMIT_METHODS
 #: The part limits a tie constraint makes energy limits: invested part = r x invested energy in every period, so a part
 #: limit F is the energy limit F / r, combined with the storage's own (the smaller maximum, the larger minimum).  A
 #: tied storage cannot retire (``_Plan.tie_sizes``), so the retirement and cumulative limits never act on one.

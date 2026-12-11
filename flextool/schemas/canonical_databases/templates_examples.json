@@ -14914,10 +14914,30 @@
       "coal_plant",
       "invest_max_period",
       [
+        "0.0",
+        "float"
+      ],
+      "coal"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "invest_max_period",
+      [
         "{\"index_type\": \"str\", \"data\": [[\"p2020\", 250.0], [\"p2025\", 350.0], [\"p2030\", 400.0], [\"p2035\", 0.0]], \"index_name\": \"period\"}",
         "map"
       ],
       "coal_invest"
+    ],
+    [
+      "unit",
+      "coal_plant",
+      "invest_max_total",
+      [
+        "0.0",
+        "float"
+      ],
+      "coal"
     ],
     [
       "unit",

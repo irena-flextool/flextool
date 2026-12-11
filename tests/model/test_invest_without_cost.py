@@ -183,6 +183,9 @@ def test_d_period_total_methods_are_one_sided(tmp_path_factory) -> None:
         ["unit", "rpt", "net_salvage_value", _f(100.0)],
         ["unit", "rpt", "lifetime_technical", _f(20.0)],
         ["unit", "rpt", "lifetime_method", _s("reinvest_automatic")],
+        # the maxima the methods read: a missing investment maximum was 0, a missing retirement maximum no limit
+        ["unit", "ipt", "invest_max_period", _f(0.0)], ["unit", "ipt", "invest_max_total", _f(0.0)],
+        ["unit", "rpt", "retire_max_period", _f(float("inf"))], ["unit", "rpt", "retire_max_total", _f(float("inf"))],
     ], _unit("ipt") + _unit("rpt"))
     assert ("ipt", "p2020") in invest and ("ipt", "p2020") not in divest
     assert ("rpt", "p2020") in divest and ("rpt", "p2020") not in invest

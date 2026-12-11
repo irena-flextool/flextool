@@ -9807,6 +9807,16 @@
     [
       "unit",
       "base",
+      "retire_max_total",
+      [
+        "SW5maW5pdHk=",
+        "float"
+      ],
+      "divest"
+    ],
+    [
+      "unit",
+      "base",
       "virtual_unitsize",
       [
         "MS4w",
