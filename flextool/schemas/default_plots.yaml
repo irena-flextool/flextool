@@ -457,7 +457,7 @@ plots:
     unit_curtailment_outputNode_dt_ee:
       default:
         variant: h
-        map_dimensions_for_plots: [dt_ee, tt_lu]
+        map_dimensions_for_plots: [dt_ee, tt_su]
         color_entity_class: unit
         legend: all
         subplots_per_row: 2
@@ -467,6 +467,8 @@ plots:
         ylabel: '{A}/h'
         axis_tick_format: '1,.0f'
         scenario_rule: l
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_see, tt_llu]
       chunks:
         plot_name: 'Curtail. amount weekly avg'
         variant: w

@@ -491,6 +491,8 @@ Behaviour changes).
 
 ### Improvements
 
+- The hourly "Curtailment amount" plot is a stacked area plot of the units' curtailment, like the flow plots, instead
+  of one line per unit. The weekly average and the per-period plots are unchanged.
 - **Windows: a ready-made Spine Toolbox + FlexTool zip with every release.** Each GitHub release now carries
   `FlexTool-<version>-SpineToolbox-<toolbox version>-win64.zip`: the latest Spine Toolbox release with this FlexTool
   version and its own Python, nothing else to install. Unzip it anywhere and start `Flextool.bat`. See "Install with
