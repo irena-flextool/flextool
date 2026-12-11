@@ -188,6 +188,9 @@ class PlotPlan:
     grouped_bar_levels: list[int] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
 
+    # Stack charts: the items drawn as lines over the stack, item label → line style (PlotConfig.overlay_lines).
+    overlay_lines: dict[str, str] | None = None
+
 
 # ---------------------------------------------------------------------------
 #  save / load
@@ -272,6 +275,9 @@ def save_plot_plan(
         meta['batch_xlabels'] = plan.batch_xlabels
     if plan.batch_ylabels is not None:
         meta['batch_ylabels'] = plan.batch_ylabels
+    # Only a plan with overlay lines carries them (the other plan files are unchanged).
+    if plan.overlay_lines:
+        meta['overlay_lines'] = plan.overlay_lines
 
     with open(output_dir / f"{prefix}_plan.json", 'w', encoding='utf-8') as f:
         json.dump(meta, f, indent=2, default=_json_safe)
@@ -382,6 +388,7 @@ def load_plot_plan(
             expand_axis_level_names=meta.get('expand_axis_level_names', []),
             grouped_bar_levels=meta.get('grouped_bar_levels', []),
             grouped_bar_level_names=meta.get('grouped_bar_level_names', []),
+            overlay_lines=meta.get('overlay_lines'),
         )
 
         # Compute subplot_y_ranges from data if not stored in the plan file
@@ -680,6 +687,7 @@ def build_figure_from_plan(
             layout, plan.shared_color_map,
             period_labels=period_labels,
             expected_x_length=expected_x_length,
+            overlay_lines=plan.overlay_lines,
         )
     elif plan.chart_type == 'bar':
         from flextool.plot_outputs.plot_bars import _build_bar_figure
@@ -815,7 +823,7 @@ def _compute_time_plan(
     """
     from flextool.plot_outputs.plot_lines import (
         _build_effective_plots, _compute_line_layout, _make_file_batches,
-        _get_column_items,
+        _get_column_items, overlay_column_mask,
     )
     from flextool.plot_outputs.legend_helpers import build_shared_color_map
     from flextool.plot_outputs.color_template import (
@@ -964,6 +972,7 @@ def _compute_time_plan(
     # max — using the per-series max here clips peaks when multiple
     # series are non-zero at the same timestep.
     include_zero = cfg.always_include_zero_in_axis
+    overlay_lines = cfg.overlay_lines if is_stack else None
     subplot_y_ranges: list[tuple[float, float]] = []
     for _title, df_sub in effective_plots:
         lo, hi = 0.0, 0.0
@@ -975,9 +984,15 @@ def _compute_time_plan(
             num = df_sub.select_dtypes(include='number')
             if not num.empty:
                 if is_stack:
-                    pos_stack = num.clip(lower=0).sum(axis=1)
-                    neg_stack = num.clip(upper=0).sum(axis=1)
+                    # The overlay lines are not stacked: they widen the range by their own extremes.
+                    on_top = overlay_column_mask(num.columns, item_level_names, overlay_lines)
+                    stacked = num.loc[:, ~on_top]
+                    pos_stack = stacked.clip(lower=0).sum(axis=1)
+                    neg_stack = stacked.clip(upper=0).sum(axis=1)
                     lo, hi = float(neg_stack.min()), float(pos_stack.max())
+                    if on_top.any():
+                        lo = min(lo, float(num.loc[:, on_top].min().min()))
+                        hi = max(hi, float(num.loc[:, on_top].max().max()))
                 else:
                     lo, hi = float(num.min().min()), float(num.max().max())
         if include_zero:
@@ -1017,6 +1032,7 @@ def _compute_time_plan(
         axis_tick_format=cfg.axis_tick_format,
         always_include_zero_in_axis=cfg.always_include_zero_in_axis,
         subplot_y_ranges=subplot_y_ranges,
+        overlay_lines=overlay_lines,
     )
 
 
@@ -1687,7 +1703,7 @@ def compute_plot_plans_for_result(
         axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
         axis_bounds = _resolve_shared_axis_bounds(
             df_processed, axis_bounds, stack_levels, subplot_levels,
-            cfg.always_include_zero_in_axis,
+            cfg.always_include_zero_in_axis, cfg.overlay_lines,
         )
 
         # Process each file member
@@ -1836,7 +1852,7 @@ def compute_live_plan(
     axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
     axis_bounds = _resolve_shared_axis_bounds(
         df_processed, axis_bounds, stack_levels, subplot_levels,
-        cfg.always_include_zero_in_axis,
+        cfg.always_include_zero_in_axis, cfg.overlay_lines,
     )
 
     result = _process_file_member(

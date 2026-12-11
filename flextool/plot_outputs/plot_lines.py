@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 from flextool.safe_names import safe_file_component
+from flextool.plot_outputs.color_template import order_labels_by_template
 from flextool.plot_outputs.format_helpers import _get_value_formatter
 from flextool.plot_outputs.legend_helpers import (
     estimate_legend_width, _format_legend_labels, _should_show_legend,
@@ -618,7 +619,10 @@ def build_line_figures(
                 label = str(item)
                 if label not in all_labels:
                     all_labels.append(label)
-        all_labels.sort()
+        # As the plot plans (the result viewer) order them: listed labels in plot-settings file order, the
+        # others after them alphabetically.
+        all_labels = order_labels_by_template(
+            all_labels, color_template or {}, category=category, entity_class=entity_class)
         shared_color_map = build_shared_color_map(
             all_labels,
             color_template=color_template,
@@ -673,6 +677,29 @@ def build_line_figures(
 #  Stacked area
 # ---------------------------------------------------------------------------
 
+def overlay_column_mask(columns: pd.Index, stack_level_names: list, overlay_lines: dict | None) -> np.ndarray:
+    """Which *columns* of a stacked chart are drawn as overlay lines: those whose stack item (the label
+    ``str(item)`` of the *stack_level_names* values, as the legend shows it) is a key of *overlay_lines*."""
+    if not overlay_lines or not stack_level_names:
+        return np.zeros(len(columns), dtype=bool)
+    if isinstance(columns, pd.MultiIndex):
+        names = [n for n in stack_level_names if n in columns.names]
+        if len(names) == 1:
+            items = columns.get_level_values(names[0])
+        else:
+            items = pd.Index(list(zip(*(columns.get_level_values(n) for n in names))))
+    else:
+        items = columns
+    return np.array([str(item) in overlay_lines for item in items], dtype=bool)
+
+
+def draw_overlay_lines(ax, df: pd.DataFrame, colors, styles) -> None:
+    """Draw *df*'s columns as lines at x = 0, 1, ... over a stack (empty cells are gaps), labelled ``str(column)``."""
+    x = np.arange(len(df))
+    for col, color, style in zip(df.columns, colors, styles):
+        ax.plot(x, df[col].to_numpy(dtype=float), color=color, linestyle=style, linewidth=1.8, label=str(col))
+
+
 def draw_stacked_area(ax, df: pd.DataFrame, colors) -> None:
     """Draw *df*'s columns as stacked areas at x = 0, 1, ...: positive columns upward from zero, negative ones
     downward, in column order (as pandas' stacked ``plot.area``).
@@ -716,10 +743,12 @@ def _build_stack_figure(
     shared_color_map: dict[str, tuple] | None = None,
     period_labels: list[str] | None = None,
     expected_x_length: int | None = None,
+    overlay_lines: dict | None = None,
 ) -> plt.Figure:
     """Build a stacked-area Figure and return it (without saving or closing).
 
-    *expected_x_length* — see :func:`_build_lines_figure` for semantics.
+    *expected_x_length* — see :func:`_build_lines_figure` for semantics.  *overlay_lines* (stack item label →
+    line style, :attr:`~flextool.plot_outputs.config.PlotConfig.overlay_lines`) are drawn as lines over the stack.
     """
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
@@ -816,6 +845,11 @@ def _build_stack_figure(
             )
             df_to_plot = df_to_plot[ordered_cols]
 
+        # The overlay lines leave the stack (kept in the colour map's order).
+        line_cols = [c for c in df_to_plot.columns if overlay_lines and str(c) in overlay_lines]
+        lines_df = df_to_plot[line_cols]
+        df_to_plot = df_to_plot.drop(columns=line_cols)
+
         # Split columns with both positive and negative values (preserving order)
         new_cols: dict[str, pd.Series] = {}
         for col_name in df_to_plot.columns.tolist():
@@ -850,11 +884,15 @@ def _build_stack_figure(
                             return shared_color_map[base]
                 return (0.5, 0.5, 0.5)
             colors = [_lookup_color(col) for col in df_to_plot.columns]
+            line_colors = [_lookup_color(str(col)) for col in line_cols]
         else:
             colors = plt.colormaps['tab10'].colors[:n_columns]
             if n_columns > 10:
                 colors = plt.colormaps['tab20'].colors[:n_columns]
+            line_colors = ['black'] * len(line_cols)
         draw_stacked_area(ax, df_to_plot, colors)
+        if line_cols:
+            draw_overlay_lines(ax, lines_df, line_colors, [overlay_lines[str(c)] for c in line_cols])
 
         # Subplot formatting
         if eff_title is not None:
@@ -866,15 +904,19 @@ def _build_stack_figure(
                 # Build legend so visual top-to-bottom matches legend top-to-bottom.
                 # Positive areas stack upward (col 0 = bottom → reverse for legend).
                 # Negative areas stack downward (col 0 = top → keep order for legend).
+                # The overlay lines go between the two stacks.
                 pos_pairs = []
                 neg_pairs = []
+                line_pairs = []
                 for h, label in zip(handles, labels):
-                    if label in df_to_plot.columns and (df_to_plot[label].dropna() <= 0).all():
+                    if label in line_cols:
+                        line_pairs.append((h, label))
+                    elif label in df_to_plot.columns and (df_to_plot[label].dropna() <= 0).all():
                         neg_pairs.append((h, label))
                     else:
                         pos_pairs.append((h, label))
                 pos_pairs.reverse()
-                ordered = pos_pairs + neg_pairs
+                ordered = pos_pairs + line_pairs + neg_pairs
                 handles = [h for h, _ in ordered]
                 labels = [label for _, label in ordered]
                 legend_x = 1 + LEGEND_GAP / layout.base_width
@@ -915,12 +957,15 @@ def _build_stack_figure(
     # so the legend lists keys in plain file order to match top-of-legend =
     # top-of-stack.
     if legend_position == 'shared' and shared_color_map:
+        from matplotlib.lines import Line2D
         from matplotlib.patches import Patch
         legend_ax_idx = min(n_cols - 1, n_subs - 1)
         ax_legend = axes[legend_ax_idx]
         keys = list(shared_color_map.keys())
         colors_list = list(shared_color_map.values())
-        handles = [Patch(facecolor=c) for c in colors_list]
+        handles = [Line2D([], [], color=c, linestyle=overlay_lines[k], linewidth=1.8)
+                   if overlay_lines and k in overlay_lines else Patch(facecolor=c)
+                   for k, c in zip(keys, colors_list)]
         labels_all = list(keys)
         legend_x = 1 + LEGEND_GAP / layout.base_width
         ax_legend.legend(handles, labels_all, bbox_to_anchor=(legend_x, 1),
@@ -982,6 +1027,7 @@ def build_stack_figures(
     entity_class: str | None = None,
     keep_plot_data: bool = False,
     axis_units=None,
+    overlay_lines: dict | None = None,
 ) -> tuple[list[tuple[str, 'plt.Figure']], int]:
     """Build stacked-area Figures and return them without saving or closing.
 
@@ -1026,7 +1072,10 @@ def build_stack_figures(
                 label = str(item)
                 if label not in all_labels:
                     all_labels.append(label)
-        all_labels.sort()
+        # As the plot plans (the result viewer) order them: listed labels in plot-settings file order, the
+        # others after them alphabetically.
+        all_labels = order_labels_by_template(
+            all_labels, color_template or {}, category=category, entity_class=entity_class)
         shared_color_map = build_shared_color_map(
             all_labels,
             color_template=color_template,
@@ -1066,6 +1115,7 @@ def build_stack_figures(
             layout, shared_color_map,
             period_labels=period_labels,
             expected_x_length=expected_x_length,
+            overlay_lines=overlay_lines,
         )
         if keep_plot_data:
             fig.flextool_plot_batch = _batch_as_drawn(batch, fig)

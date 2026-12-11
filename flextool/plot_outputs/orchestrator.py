@@ -475,8 +475,12 @@ def _resolve_shared_axis_bounds(
     stack_levels: list[int],
     subplot_levels: list[int],
     always_include_zero: bool,
+    overlay_lines: dict | None = None,
 ):
     """Resolve 'shared' axis_bounds to actual min/max tuple list.
+
+    The columns of the *overlay_lines* items of a stacked chart are lines, not stack parts: they widen the range by
+    their own extremes.
 
     For stacked charts the visible bar/area height at each x is the
     sum over stack_levels only. Other remaining column levels
@@ -491,6 +495,14 @@ def _resolve_shared_axis_bounds(
     numeric_df = df.select_dtypes(include='number')
     if numeric_df.empty:
         return None
+    lines_df = None
+    if stack_levels and overlay_lines:
+        from flextool.plot_outputs.plot_lines import overlay_column_mask
+        mask = overlay_column_mask(numeric_df.columns, [numeric_df.columns.names[i] for i in stack_levels]
+                                   if isinstance(numeric_df.columns, pd.MultiIndex) else [None], overlay_lines)
+        if mask.any():
+            lines_df = numeric_df.loc[:, mask]
+            numeric_df = numeric_df.loc[:, ~mask]
 
     def _stack_extremes(frame: pd.DataFrame) -> tuple[float, float]:
         """Max of stacked positives and min of stacked negatives."""
@@ -504,8 +516,9 @@ def _resolve_shared_axis_bounds(
                 pos = frame.clip(lower=0).sum(axis=1).to_frame()
                 neg = frame.clip(upper=0).sum(axis=1).to_frame()
         else:
-            pos = frame.clip(lower=0)
-            neg = frame.clip(upper=0)
+            # One column level left (the subplot level taken out): every column is a part of the stack.
+            pos = frame.clip(lower=0).sum(axis=1).to_frame()
+            neg = frame.clip(upper=0).sum(axis=1).to_frame()
         return float(pos.max().max()), float(neg.min().min())
 
     if stack_levels and subplot_levels:
@@ -543,6 +556,9 @@ def _resolve_shared_axis_bounds(
     else:
         global_min = float(numeric_df.min().min())
         global_max = float(numeric_df.max().max())
+    if lines_df is not None:
+        global_min = min(global_min, float(lines_df.min().min()))
+        global_max = max(global_max, float(lines_df.max().max()))
     if always_include_zero:
         global_min = min(global_min, 0.0)
         global_max = max(global_max, 0.0)
@@ -738,7 +754,7 @@ def prepare_plot_data(
     # Resolve shared axis bounds
     axis_bounds = _resolve_shared_axis_bounds(
         df_processed, axis_bounds, stack_levels, subplot_levels,
-        cfg.always_include_zero_in_axis,
+        cfg.always_include_zero_in_axis, cfg.overlay_lines,
     )
 
     figures: list[tuple[str, plt.Figure]] = []
@@ -836,6 +852,7 @@ def prepare_plot_data(
                     entity_class=color_entity_class,
                     keep_plot_data=keep_plot_data,
                     axis_units=fm_labeler,
+                    overlay_lines=cfg.overlay_lines,
                 )
             else:
                 figs, count = build_line_figures(
@@ -922,6 +939,7 @@ def prepare_plot_data(
                         entity_class=color_entity_class,
                         keep_plot_data=keep_plot_data,
                         axis_units=fm_labeler,
+                        overlay_lines=cfg.overlay_lines,
                     )
                 else:
                     chunk_figs, _count = build_line_figures(

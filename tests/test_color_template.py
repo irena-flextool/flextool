@@ -1177,8 +1177,14 @@ class TestTemplateLabelOrder:
 
     def test_missing_section_returns_empty(self):
         assert ct.template_label_order({}, category="costs") == []
-        assert ct.template_label_order({"categories": {}}, category="costs") == []
         assert ct.template_label_order({"x": 1}) == []
+        assert ct.template_label_order({"categories": {"costs": {}}}, category="costs") == []
+
+    def test_a_project_file_without_the_section_takes_the_bundled_order(self):
+        """A plot settings file written before a category section existed reads that section from the bundled
+        starting point."""
+        bundled = list(ct.load_color_template()["categories"]["costs"])
+        assert ct.template_label_order({"categories": {}}, category="costs") == bundled
 
 
 class TestOrderLabelsByTemplate:

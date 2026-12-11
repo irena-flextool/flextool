@@ -4,9 +4,9 @@ The tables are ``node_ramp_envelope_dt_ep`` / ``nodeGroup_ramp_envelope_dt_gp`` 
 ``(entity, band)`` columns per scenario; row t is the transition t → t⁺, MW), ``timestep_hours_dt`` (hours a year
 of each step, the histogram weight) and ``transition_hours_dt`` ((Δt + Δt⁺)/2 of each row's transition, h).
 
-* Envelope (:func:`build_ramp_envelope_figure`): the up bands stacked above 0, the down bands below (one colour
-  per band, :func:`ramp_band_colors`), the net-load ramp as a black line, the demand ramp as a grey line; empty
-  rows (no single next step) and timeline breaks are gaps.
+* Envelope (:func:`build_ramp_envelope_figure`): the up bands stacked above 0, the down bands below (units
+  nearest 0, then storage, VRE, connections; colours :func:`ramp_band_colors`), the demand and the net-load ramp
+  as dotted lines over them; empty rows (no single next step) and timeline breaks are gaps.
 * Histogram (:func:`build_ramp_histogram_figure`), per entity and period: the demand rate and the net-load rate
   x = line / ((Δt + Δt⁺)/2) [MW/h] of every compared scenario as step histograms weighted by the hours a year
   [h/year], on one bin set per plot (:func:`ramp_histogram_bins`, spec §2.11); vertical lines at the smallest
@@ -30,20 +30,20 @@ from flextool.plot_outputs.format_helpers import (
     write_plot_data_csv,
 )
 from flextool.process_outputs.calc_ramp_envelope import DOWN_BANDS, UP_BANDS
-from flextool.scenario_comparison.constants import DEFAULT_RAMP_BAND_COLORS
 from flextool.safe_names import safe_file_component
 
 logger = logging.getLogger(__name__)
 
-#: The band keys of the colours (``categories.ramp_envelope`` of plot_settings.yaml), in stacking order.
+#: The band keys in stacking order (units nearest the axis); a band ``<key>_up`` / ``<key>_down`` of the table.
 RAMP_BAND_KEYS = ("units", "storage", "vre", "connections")
 #: Legend label of each band key.
 RAMP_BAND_LABELS = {"units": "Units", "storage": "Storage", "vre": "VRE", "connections": "Connections"}
 #: The two histogram series: (band of the envelope table, legend label).
 RATE_SERIES = (("ramp_net_load", "net load"), ("ramp_demand", "demand"))
-#: The colour of the net-load and the demand line of the envelope plot.
-NET_LOAD_COLOR = "black"
-DEMAND_COLOR = "dimgray"
+#: The lines of the envelope plot, in legend order: (band of the envelope table, legend label, line width).
+ENVELOPE_LINES = (("ramp_demand", "Demand ramp", 1.5), ("ramp_net_load", "Net load ramp", 1.8))
+#: The plot-settings colour section of the envelope's bands and lines.
+RAMP_COLOR_CATEGORY = "ramp_envelope_bands"
 #: The y-axis note of the envelope plot (row t is the change from t toward the next step).
 ENVELOPE_AXIS_NOTE = "change toward the next step"
 #: Default number of bins across [−M, M] the bin width is rounded up from (spec §2.11: w ≥ 2M/40).
@@ -212,14 +212,17 @@ def histogram_data(envelopes: dict, transitions: dict, weights: dict) -> dict:
 
 
 def ramp_band_colors(template: dict | None) -> dict:
-    """The colour of each band key: ``categories.ramp_envelope`` of the plot-settings *template*, else
-    :data:`~flextool.scenario_comparison.constants.DEFAULT_RAMP_BAND_COLORS`."""
-    from flextool.plot_outputs.color_template import resolve_label_color
+    """The colour of each band and line of the envelope (``units_up``, ..., ``ramp_net_load``):
+    ``categories.ramp_envelope_bands`` of the plot-settings *template* (the bundled one without a template or
+    when the template has no such section, :func:`~flextool.plot_outputs.color_template.category_section`); a
+    band or line it does not list is grey."""
+    from flextool.plot_outputs.color_template import load_color_template, resolve_label_color
 
+    template = template or load_color_template()
     out = {}
-    for key in RAMP_BAND_KEYS:
-        color = resolve_label_color(key, template or {}, category="ramp_envelope")
-        out[key] = color if color is not None else DEFAULT_RAMP_BAND_COLORS[key]
+    for band in (*UP_BANDS, *DOWN_BANDS, *(band for band, _, _ in ENVELOPE_LINES)):
+        color = resolve_label_color(band, template, category=RAMP_COLOR_CATEGORY)
+        out[band] = color if color is not None else "gray"
     return out
 
 
@@ -272,10 +275,12 @@ def build_ramp_envelope_figure(
     ax.set_ylabel(f"{unit}, {ENVELOPE_AXIS_NOTE}")
     ax.set_title(title)
     ax.set_xlim(0, len(plot))
+    # The bands from the outermost (connections) to the innermost (units), then the two lines.
     handles, labels = ax.get_legend_handles_labels()
-    lines = [(h, lbl) for h, lbl in zip(handles, labels) if lbl in ("Net load ramp", "Demand ramp")]
-    areas = [(h, lbl) for h, lbl in zip(handles, labels) if lbl not in ("Net load ramp", "Demand ramp")]
-    ordered = lines + areas[::-1]
+    line_labels = [label for _, label, _ in ENVELOPE_LINES]
+    lines = [(h, lbl) for h, lbl in zip(handles, labels) if lbl in line_labels]
+    areas = [(h, lbl) for h, lbl in zip(handles, labels) if lbl not in line_labels]
+    ordered = areas[::-1] + lines
     ax.legend([h for h, _ in ordered], [lbl for _, lbl in ordered], bbox_to_anchor=(1.02, 1), loc="upper left")
     if keep_plot_data:
         fig.flextool_plot_batch = [(None, data)]
@@ -284,9 +289,9 @@ def build_ramp_envelope_figure(
 
 def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
     """Draw the envelope rows as steps: row i (the transition from step i to the next) spans x ∈ [i, i + 1).  The
-    up bands stack above 0 and the down bands below it in band order (units nearest the axis), one colour per
-    band; the net-load and the demand ramp are lines.  An empty row (no single next step, a timeline-break gap
-    row) is a gap."""
+    up bands stack above 0 and the down bands below it in band order (units nearest the axis), each in its
+    colour (*colors*, :func:`ramp_band_colors`; the legend shows a band once, in its up colour); the demand and
+    the net-load ramp are dotted lines.  An empty row (no single next step, a timeline-break gap row) is a gap."""
     n = len(plot)
     x = np.arange(n + 1)
     drawn = plot[[*UP_BANDS, *DOWN_BANDS]].notna().any(axis=1).to_numpy()
@@ -301,12 +306,12 @@ def _draw_envelope_steps(ax, plot: pd.DataFrame, colors: dict) -> None:
         for band in bands:
             key = band.rsplit("_", 1)[0]
             top = base + plot[band].fillna(0.0).to_numpy(dtype=float)
-            ax.fill_between(x, ext(base), ext(top), where=where, step="post", color=colors[key], linewidth=0,
+            ax.fill_between(x, ext(base), ext(top), where=where, step="post", color=colors[band], linewidth=0,
                             label=RAMP_BAND_LABELS[key] if legend else None)
             base = top
-    for band, color, width, label in (("ramp_net_load", NET_LOAD_COLOR, 1.5, "Net load ramp"),
-                                      ("ramp_demand", DEMAND_COLOR, 1.0, "Demand ramp")):
-        ax.step(x, ext(plot[band].to_numpy(dtype=float)), where="post", color=color, linewidth=width, label=label)
+    for band, label, width in ENVELOPE_LINES:
+        ax.step(x, ext(plot[band].to_numpy(dtype=float)), where="post", color=colors[band], linestyle="dotted",
+                linewidth=width, label=label)
 
 
 def histogram_plot_frame(period_data: dict) -> pd.DataFrame:

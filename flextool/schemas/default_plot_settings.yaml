@@ -196,17 +196,26 @@ categories:
   # so a project with no per-entity dispatch colors renders exactly as before.
   # (The dashed ``Curtailed`` line and the solid ``Demand`` line are drawn
   # with fixed red / black and are not configured here.)
-  # Ramp envelope bands (scenario_comparison/ramp_plots.py, the Result viewer's
-  # "Ramp envelope" view and the comparison run's ramp_envelope_* plots): one
-  # color per band, the up part stacked above zero and the down part below it
-  # in the same color.  The net-load ramp is drawn black and the demand ramp
-  # gray (fixed).  Keys are exact; the stacking order is fixed (units nearest
-  # the zero axis, then storage, VRE, connections).
-  ramp_envelope:
-    units:        '#4e79a7'   # steel blue — unit flows
-    storage:      '#76b7b2'   # teal — flows from / to storages
-    vre:          '#edc948'   # yellow — VRE curtailment release / extra curtailment
-    connections:  '#b07aa1'   # purple — connection flows
+  # Ramp envelope bands and lines (the "NodeGroup / Node ramp envelope" plots,
+  # and the Result viewer's "Ramp envelope" view and the comparison run's
+  # ramp_envelope_* plots, scenario_comparison/ramp_plots.py).  The bands stack
+  # from zero: the up bands upward with the first-listed outermost, the down
+  # bands downward with the last-listed nearest zero, so units are nearest the
+  # axis, then storage, VRE and connections outermost.  The legend lists the
+  # keys in this order (the two ramp lines, drawn dotted over the bands, between
+  # the up and the down bands).  The view and the comparison plots colour a
+  # band's up and down parts with its *_up colour.
+  ramp_envelope_bands:
+    connections_up:   '#e377c2'   # pink — connection flows
+    vre_up:           '#2ca02c'   # green — VRE curtailment release
+    storage_up:       '#1f77b4'   # blue — flows from / to storages
+    units_up:         '#8c564b'   # brown — unit flows
+    ramp_demand:      '#696969'   # dim gray — the demand ramp (dotted line)
+    ramp_net_load:    '#000000'   # black — the net-load ramp (dotted line)
+    connections_down: '#e377c2'
+    vre_down:         '#2ca02c'   # extra curtailment
+    storage_down:     '#1f77b4'
+    units_down:       '#8c564b'
 
   dispatch:
     # Positive side, visual top-to-bottom (top of the stacked area / legend)

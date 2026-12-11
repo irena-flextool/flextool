@@ -368,12 +368,7 @@ def resolve_label_color(
         # by their ``item`` via the ``entities`` section — which works even
         # when ``categories.<category>`` is absent — while group-property
         # types (inflow / internal_losses / slack) stay category-keyed.
-        section = template.get("categories")
-        if not isinstance(section, dict):
-            section = template.get("category")
-        cat_map = section.get(category) if isinstance(section, dict) else None
-        if not isinstance(cat_map, dict):
-            cat_map = {}
+        cat_map = category_section(template, category)
         entity_routed = False
         parts = _split_composite_label(label)
         if parts is not None:
@@ -400,13 +395,7 @@ def resolve_label_color(
         if raw is None and not entity_routed:
             raw = cat_map.get(label)
     elif category:
-        section = template.get("categories")
-        if not isinstance(section, dict):
-            section = template.get("category")
-        if isinstance(section, dict):
-            cat_map = section.get(category)
-            if isinstance(cat_map, dict):
-                raw = cat_map.get(label)
+        raw = category_section(template, category).get(label)
 
     if raw is None:
         return None
@@ -464,13 +453,7 @@ def template_label_order(
         return []
 
     if category:
-        section = template.get("categories")
-        if not isinstance(section, dict):
-            section = template.get("category")
-        if isinstance(section, dict):
-            cat_map = section.get(category)
-            if isinstance(cat_map, dict):
-                return [str(k) for k in cat_map.keys()]
+        return [str(k) for k in category_section(template, category).keys()]
     return []
 
 
@@ -638,6 +621,27 @@ _DISPATCH_ENTITY_CLASSES: tuple[str, ...] = (
     "nodeGroup",
     "group",
 )
+
+
+def category_section(template: dict, category: str) -> dict:
+    """The ``categories.<category>`` mapping of *template* (legacy ``category``), or {}.
+
+    A project's plot settings file that has no section for *category* (it was written before the section was
+    added, e.g. ``storage_flows``) takes the section of the bundled starting point
+    (``schemas/default_plot_settings.yaml``); a section the file has, even an empty one, is its own.  An empty
+    *template* (no plot settings at all) has no sections.
+    """
+    if not isinstance(template, dict) or not template:
+        return {}
+    section = template.get("categories")
+    if not isinstance(section, dict):
+        section = template.get("category")
+    if isinstance(section, dict) and category in section:
+        cat_map = section.get(category)
+        return cat_map if isinstance(cat_map, dict) else {}
+    default = load_color_template().get("categories")
+    cat_map = default.get(category) if isinstance(default, dict) else None
+    return cat_map if isinstance(cat_map, dict) else {}
 
 
 def _entities_section(template: dict) -> dict:

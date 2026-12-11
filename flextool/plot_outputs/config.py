@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass, field
 
 # Dimension rule characters come from templates/default_plots.yaml and must remain unchanged.
@@ -42,7 +43,11 @@ PLOT_FIELD_NAMES = {
     'variant',  # used by plot_config_reader to override variant letter derivation
     'color_category', 'color_entity_class',  # color-template hints (chunk D)
     'scenario_rule', 'comparison_overrides',  # comparison-mode add-ons
+    'overlay_lines',  # stacked charts: items drawn as lines over the stack
 }
+
+#: The line styles an ``overlay_lines`` entry may name (matplotlib's names).
+OVERLAY_LINE_STYLES = ('solid', 'dashed', 'dotted', 'dashdot')
 
 
 @dataclass
@@ -76,6 +81,26 @@ class PlotConfig:
     # Default None means "no hint" — fall back to the tab10/tab20 palette as today.
     color_category: str | None = None
     color_entity_class: str | None = None
+    # A stacked time chart (stack rule 's'): the stack items (legend labels) drawn as lines over the stack instead
+    # of being stacked, each with its line style (one of OVERLAY_LINE_STYLES), e.g. a net load over the bands that
+    # can cover it.  Their colours and legend places come from the colour template as for the stacked items; the
+    # legend lists them between the positive and the negative stack.  Ignored by line and bar charts.
+    overlay_lines: dict | None = None
+
+    def __post_init__(self):
+        # A malformed overlay_lines setting is left out with a warning (the plot is drawn without it).
+        if self.overlay_lines is None:
+            return
+        if not isinstance(self.overlay_lines, dict):
+            logging.warning("Plot setting overlay_lines must map item names to line styles, not %r: ignored",
+                            self.overlay_lines)
+            self.overlay_lines = None
+            return
+        good = {str(k): str(v) for k, v in self.overlay_lines.items() if v in OVERLAY_LINE_STYLES}
+        if len(good) < len(self.overlay_lines):
+            logging.warning("Plot setting overlay_lines: unknown line style in %r (use one of %s): those items "
+                            "are stacked", self.overlay_lines, ", ".join(OVERLAY_LINE_STYLES))
+        self.overlay_lines = good or None
 
     # --- Comparison-mode add-ons ---
     # The unioned plan parquet at comparison-view time has the post-single-rules

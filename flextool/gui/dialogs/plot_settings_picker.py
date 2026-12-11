@@ -50,7 +50,8 @@ logger = logging.getLogger(__name__)
 # Entity classes, in the order they should appear as tabs.
 _ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node", "storage")
 # Category subsections, in tab order.
-_CATEGORY_SECTIONS = ("costs", "capacity", "node_flows", "nodegroup_flows", "dispatch", "ramp_envelope")
+_CATEGORY_SECTIONS = ("costs", "capacity", "node_flows", "storage_flows", "nodegroup_flows", "dispatch",
+                      "ramp_envelope_bands")
 
 # The ``("categories", "dispatch")`` category is ENGINE-FIXED order (see the
 # module docstring for the stack): its special columns are pinned by the
@@ -666,7 +667,7 @@ class PlotSettingsPicker(tk.Toplevel):
         # Add-only; Cancel still restores the on-disk text untouched.
         self._merge_scenarios_from_folders()
         # Fill the category sections the project file lacks (a file seeded
-        # before e.g. ``ramp_envelope`` existed) from the bundled default, so
+        # before e.g. ``ramp_envelope_bands`` existed) from the bundled default, so
         # their colors are editable.  Add-only; Cancel restores the file.
         self._merge_categories_from_default()
         # Populate the entity sections from the input DB(s) ∪ the dispatch
@@ -1791,7 +1792,7 @@ class PlotSettingsPicker(tk.Toplevel):
         ``schemas/default_plot_settings.yaml`` (add-only — a section the file
         has, even an empty one, and its colors are never touched).  Called on
         open, like :meth:`_merge_scenarios_from_folders`, so a project whose
-        file predates a section (e.g. ``ramp_envelope``) can edit its colors.
+        file predates a section (e.g. ``ramp_envelope_bands``) can edit its colors.
         """
         from flextool.plot_outputs.color_template import load_color_template
 

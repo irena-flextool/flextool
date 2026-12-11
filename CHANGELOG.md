@@ -494,6 +494,24 @@ Behaviour changes).
 
 ### Improvements
 
+- **The ramp envelope plots are stacked.** *Node ramp envelope* and *NodeGroup ramp envelope* (the `debug` plot
+  set) stack the bands cumulatively, the up bands above zero and the down bands below it, with units nearest zero,
+  then storage, VRE and connections, so the bands no longer cross; the demand and the net-load ramp are dotted lines
+  over them, and the legend lists connections_up, vre_up, storage_up, units_up, ramp_demand, ramp_net_load,
+  units_down, storage_down, vre_down, connections_down. The Result viewer's *Ramp envelope* view and the comparison's
+  ramp envelope plots draw the two ramps dotted too. All of them take their colours from the new plot settings
+  section `categories: ramp_envelope_bands:` (units brown, storage blue, VRE green, connections pink, the same in
+  both directions); the earlier section `ramp_envelope` is no longer read, so colours a project set there are
+  replaced by the new ones (set them again under `ramp_envelope_bands`).
+- **Plot settings: lines over a stacked plot.** A stacked time plot can draw some of its items as lines over the
+  stack with the new plot setting `overlay_lines` (item → `solid`, `dashed`, `dotted` or `dashdot`).
+- **A project's plot settings file without a colour section uses the bundled one.** A `plot_settings.yaml` written
+  before a `categories:` section existed (for example `storage_flows` or `ramp_envelope_bands`) now takes that
+  section's colours and order from the bundled starting point in the PNG files and the result viewer, as the
+  *Colors, order…* dialog already showed them, instead of the default palette.
+- The PNG files of stacked and line plots order their series as the result viewer does (the plot settings' order,
+  the others alphabetically after them), not alphabetically; and a shared value axis (`axis_bounds: shared`) of a
+  stacked plot with a subplot per item fits the stacks, not only the largest single series.
 - The result viewer's Plots list shows the plot groups and plots by name only, without their numbers,
   leaving the narrow column more room for the names. The order is the same.
 - The hourly "Curtailment amount" plot is a stacked area plot of the units' curtailment, like the flow plots, instead

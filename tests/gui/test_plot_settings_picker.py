@@ -100,8 +100,8 @@ def _opened(data: dict) -> dict:
 _SAMPLE_OPENED = _opened(_SAMPLE)
 #: The category tabs of _SAMPLE after opening, in display order.
 _SAMPLE_CATEGORY_TABS = [
-    "costs", "capacity", "node_flows", "nodegroup_flows", "dispatch",
-    "ramp_envelope",
+    "costs", "capacity", "node_flows", "storage_flows", "nodegroup_flows", "dispatch",
+    "ramp_envelope_bands",
 ]
 
 
@@ -192,35 +192,36 @@ class TestPickerBuild:
         self, tk_root, tmp_path,
     ):
         """A file seeded before a category section existed (here
-        ``ramp_envelope``) gets it from the bundled default on open, so its
+        ``ramp_envelope_bands``) gets it from the bundled default on open, so its
         colors are editable; add-only — a section the file has keeps its
         colors and keys, and Cancel restores the file untouched."""
         from flextool.gui.dialogs.plot_settings_picker import _CATEGORY_SECTIONS
 
         bundled = _bundled_categories()
         old = {name: dict(bundled[name]) for name in _CATEGORY_SECTIONS
-               if name != "ramp_envelope"}
+               if name != "ramp_envelope_bands"}
         old["costs"] = {"co2": "#010203"}  # an edited, partial section
         picker, f = _make_picker(tk_root, tmp_path, data={"categories": old})
         original = f.read_text(encoding="utf-8")
-        assert "ramp_envelope" in _tab_titles(picker)
-        assert picker._data["categories"]["ramp_envelope"] == bundled["ramp_envelope"]
-        tree = picker._category_trees["ramp_envelope"]
-        assert _row_names(tree) == ["units", "storage", "vre", "connections"]
+        assert "ramp_envelope_bands" in _tab_titles(picker)
+        assert picker._data["categories"]["ramp_envelope_bands"] == bundled["ramp_envelope_bands"]
+        tree = picker._category_trees["ramp_envelope_bands"]
+        assert _row_names(tree) == ["connections_up", "vre_up", "storage_up", "units_up", "ramp_demand",
+                                    "ramp_net_load", "connections_down", "vre_down", "storage_down", "units_down"]
         # The file's sections are untouched (no keys added to the partial one).
         assert picker._data["categories"]["costs"] == {"co2": "#010203"}
         # A copy, not the cached bundled dict: an edit cannot leak into it.
-        picker._data["categories"]["ramp_envelope"]["vre"] = "#000000"
-        assert _bundled_categories()["ramp_envelope"]["vre"] != "#000000"
+        picker._data["categories"]["ramp_envelope_bands"]["vre_up"] = "#000000"
+        assert _bundled_categories()["ramp_envelope_bands"]["vre_up"] != "#000000"
         from flextool.plot_outputs.color_template import load_color_template
-        assert load_color_template()["categories"]["ramp_envelope"]["vre"] != "#000000"
+        assert load_color_template()["categories"]["ramp_envelope_bands"]["vre_up"] != "#000000"
         picker._on_cancel()
         assert f.read_text(encoding="utf-8") == original
 
     def test_present_ramp_section_is_not_overwritten(self, tk_root, tmp_path):
-        data = {"categories": {"ramp_envelope": {"units": "#111111"}}}
+        data = {"categories": {"ramp_envelope_bands": {"units_up": "#111111"}}}
         picker, _ = _make_picker(tk_root, tmp_path, data=data)
-        assert picker._data["categories"]["ramp_envelope"] == {"units": "#111111"}
+        assert picker._data["categories"]["ramp_envelope_bands"] == {"units_up": "#111111"}
 
     def test_rows_populated_with_names(self, tk_root, tmp_path):
         picker, _ = _make_picker(tk_root, tmp_path)

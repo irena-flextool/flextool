@@ -615,16 +615,22 @@ its *transition_hours*: a net-load rate beyond them was close to the limit at le
 
 **Where to see it.** In the [Result viewer](flextool_gui_interface.md#result-viewer), Dispatch mode, the view
 selector next to the time range chooses *Dispatch*, *Ramp envelope* (the bands stacked over the Start / Duration
-window, up above zero and down below, the net-load ramp as a black line and the demand ramp as a grey one) or
+window, up above zero and down below, units nearest zero, then storage, VRE and connections; the demand ramp and
+the net-load ramp as dotted lines over them) or
 *Ramp frequency* (the histogram of the selected scenario, every period) for the selected node or node group. The
 scenario comparison with dispatch plots writes `ramp_envelope_nodeGroup_<group>_<scenario>.png` (one per scenario)
 and `ramp_frequency_nodeGroup_<group>.png` (every compared scenario in one histogram) to `output_plot_comparisons/`
 for every node group with `print_dispatch` *yes*, and `ramp_envelope_node_<node>_<scenario>.png` /
 `ramp_frequency_node_<node>.png` for every node when the GUI's **Debug** option is on (`--debug` of
 `flextool-scenario-results`), as for the per-node dispatch plots; with [Write plotted data](#plotted-data-as-csv)
-each comes with a CSV file. The band colours are `categories: ramp_envelope:` in the project's `plot_settings.yaml`
-(keys `units`, `storage`, `vre`, `connections`; the lines are always black and grey). The `debug` plot set of
-`default_plots.yaml` also has line plots of the two tables, *Node ramp envelope* and *NodeGroup ramp envelope*.
+each comes with a CSV file. The `debug` plot set of `default_plots.yaml` draws the same envelope from the two
+tables, *Node ramp envelope* and *NodeGroup ramp envelope* (the stacks are cumulative, so the up and the down
+bands never cross). The colours of the bands and lines are `categories: ramp_envelope_bands:` in the project's
+`plot_settings.yaml` (keys `connections_up`, `vre_up`, `storage_up`, `units_up`, `ramp_demand`, `ramp_net_load`,
+`connections_down`, `vre_down`, `storage_down`, `units_down`; by default units brown, storage blue, VRE green and
+connections pink in both directions, the net-load ramp black and the demand ramp dark grey). The Ramp envelope
+view and the comparison plots colour a band in both directions with its `_up` colour. A project file without
+that section uses the bundled colours.
 
 ## DC power flow
 
