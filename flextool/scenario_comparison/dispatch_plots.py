@@ -149,6 +149,33 @@ def _set_step_ticks(ax, index: pd.Index) -> None:
             ax.set_xlabel('')
 
 
+#: The dispatch and ramp-envelope figures: a drawing area 2.8 in tall (the preferred, maximum height on screen)
+#: with 0.8 in below it for the step labels and 0.4 in above it for the title, 4 in in all.
+STEP_PLOT_HEIGHT_IN = 4.0
+STEP_PLOT_DRAWING_IN = 2.8
+STEP_PLOT_BELOW_IN = 0.8
+
+
+def step_plot_height(max_height_in: float | None) -> tuple[float, float, float]:
+    """``(figure height in inches, axes bottom, axes height)``, the last two as fractions of the figure height, of a
+    dispatch or ramp-envelope figure on a plot area *max_height_in* inches tall.
+
+    The drawing area is a maximum: it shrinks, in whole tenths of an inch and not below
+    :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`, until the figure fits (shorter than that the plot area
+    scrolls); the labels and the title keep their size.  ``None`` (a file written to disk) or an area that holds
+    the whole figure: 4 in, the axes from 0.2 to 0.9 of it.
+    """
+    from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN, fitted_length
+
+    if max_height_in is not None:
+        fixed = STEP_PLOT_HEIGHT_IN - STEP_PLOT_DRAWING_IN
+        drawing = fitted_length(STEP_PLOT_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: d + fixed, max_height_in)
+        if drawing is not None:
+            fig_h = drawing + fixed
+            return fig_h, STEP_PLOT_BELOW_IN / fig_h, drawing / fig_h
+    return STEP_PLOT_HEIGHT_IN, 0.2, 0.7
+
+
 def _build_dispatch_figure(
     df_dispatch: pd.DataFrame,
     inflow_series: pd.Series | None,
@@ -158,10 +185,12 @@ def _build_dispatch_figure(
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
     break_times: pd.MultiIndex | None = None,
+    max_height_in: float | None = None,
 ) -> plt.Figure | None:
     """Build a dispatch stacked-area Figure and return it (without saving or closing).
 
-    Returns None if there's nothing to plot.
+    Returns None if there's nothing to plot.  *max_height_in* (the plot area's height on screen) fits the drawing
+    area's height to it (:func:`step_plot_height`).
     """
     from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
 
@@ -204,12 +233,13 @@ def _build_dispatch_figure(
 
     plot_width = 10
     fig_width = plot_width + legend_width_in + 0.3
-    fig = Figure(figsize=(fig_width, 4))
+    fig_height, axes_bottom, axes_height = step_plot_height(max_height_in)
+    fig = Figure(figsize=(fig_width, fig_height))
 
     # Position axes to leave room for legend on the right
     left_margin = 0.08
     right_margin = (legend_width_in + 0.2) / fig_width
-    ax = fig.add_axes([left_margin, 0.2, 1.0 - left_margin - right_margin, 0.7])
+    ax = fig.add_axes([left_margin, axes_bottom, 1.0 - left_margin - right_margin, axes_height])
 
     # Plot area chart.  A timeline-break row (all NaN) is a gap: nothing is
     # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is

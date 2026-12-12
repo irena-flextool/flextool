@@ -688,8 +688,9 @@ class ResultViewer(tk.Toplevel):
         # ── Plot canvas ──────────────────────────────────────────────
         self._plot_canvas = PlotCanvas(right)
         self._plot_canvas.on_size_changed = self._on_plot_size_changed
-        #: How the plan figure on screen fits the plot area: ``(plan, paged plan, page, fit_area.AreaFit)``.  A
-        #: resize that changes what fits replots it (fit_area.page_to_area / fit_to_area).
+        #: How the figure on screen fits the plot area: ``(plan, paged plan, page, fit_area.AreaFit)`` of a plan figure,
+        #: ``("step", step_plot_height(...))`` of a dispatch / ramp-envelope figure.  A resize that changes what
+        #: fits replots it (fit_area.page_to_area / fit_to_area, dispatch_plots.step_plot_height).
         self._fit_state: tuple | None = None
         #: The left column's default width when no position was saved (_restore_sash_position), else None.
         self._default_left_px: int | None = None
@@ -3424,15 +3425,34 @@ class ResultViewer(tk.Toplevel):
         self._fit_state = (plan, paged, self._file_index, fit_to_area(paged, self._file_index, *area))
         return paged, area
 
+    def _fit_step_plot(self) -> float | None:
+        """The plot area's height in inches for a dispatch or ramp-envelope figure, remembering the figure height
+        that fits it (:attr:`_fit_state`)."""
+        from flextool.scenario_comparison.dispatch_plots import step_plot_height
+
+        size = self._plot_canvas.available_size_in()
+        height = size[1] if size else None
+        self._fit_state = ("step", step_plot_height(height))
+        return height
+
     def _on_plot_size_changed(self) -> None:
         """Replot when the plot area's new size fits a different figure: other pages, subplot columns, drawing
         width or free vertical length (the configured sizes are maximums).  A new paging keeps the first subplot
         of the page on screen."""
         from flextool.plot_outputs.fit_area import fit_to_area, page_holding, page_to_area
+        from flextool.scenario_comparison.dispatch_plots import step_plot_height
 
-        if self._fit_state is None or self._mode.get() not in ("single", "comparison"):
+        if self._fit_state is None:
             return
-        area = self._plot_canvas.available_size_in() or (None, None)
+        mode = self._mode.get()
+        size = self._plot_canvas.available_size_in()
+        area = size or (None, None)
+        if self._fit_state[0] == "step":
+            if mode == "dispatch" and step_plot_height(area[1]) != self._fit_state[1]:
+                self._trigger_replot()
+            return
+        if mode not in ("single", "comparison"):
+            return
         plan, paged, page, fit = self._fit_state
         if plan is not self._live_plan or page != self._file_index:
             return
@@ -4294,7 +4314,7 @@ class ResultViewer(tk.Toplevel):
             fig = build_ramp_envelope_figure(
                 env, f"{entity} \u2014 {scenario}: ramp envelope", unit=unit,
                 colors=ramp_band_colors(template), timeline=(start, start + self._duration_var.get()),
-                break_times=self._load_break_times(scenario),
+                break_times=self._load_break_times(scenario), max_height_in=self._fit_step_plot(),
             )
         else:
             trans = transition_hours(results, tag, env.index)
@@ -4307,6 +4327,7 @@ class ResultViewer(tk.Toplevel):
                 )
                 return
             data = histogram_data({tag: env}, {tag: trans}, {tag: timestep_hours(results, tag, env.index)})
+            self._fit_state = None      # the ramp frequency figure keeps its size
             fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit)
         if fig is None:
             self._plot_canvas.show_message(f"No ramp data for {entity} in this window")
@@ -4451,6 +4472,7 @@ class ResultViewer(tk.Toplevel):
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
+            max_height_in=self._fit_step_plot(),
         )
 
         if fig is None:
@@ -4567,6 +4589,7 @@ class ResultViewer(tk.Toplevel):
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
+            max_height_in=self._fit_step_plot(),
         )
 
         if fig is None:

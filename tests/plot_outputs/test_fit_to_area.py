@@ -292,3 +292,26 @@ def test_built_vertical_bar_figure_is_the_height_of_the_fit(n_periods, max_heigh
         if max_height_in is not None:
             assert expected <= max_height_in + 1e-9 or b == pytest.approx(2.5)
 
+
+# ── Dispatch and ramp envelope ──────────────────────────────────────────────────────────────────────────────────
+# A 2.8-in drawing area with 0.8 in below (step labels) and 0.4 in above (title): 4 in in all.
+
+@pytest.mark.parametrize(("max_height_in", "fig_height", "drawing"),
+                         [(None, 4.0, 2.8), (10.0, 4.0, 2.8), (4.0, 4.0, 2.8), (3.9, 3.9, 2.7), (3.5, 3.7, 2.5)])
+def test_dispatch_and_ramp_envelope_drawing_height_fits(max_height_in, fig_height, drawing):
+    import numpy as np
+    import pandas as pd
+
+    from flextool.scenario_comparison.dispatch_plots import _build_dispatch_figure
+    from flextool.scenario_comparison.ramp_plots import DOWN_BANDS, UP_BANDS, build_ramp_envelope_figure
+
+    flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
+    envelope = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
+    for fig in (_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
+                                       max_height_in=max_height_in),
+                build_ramp_envelope_figure(envelope, "r", timeline=(0, 24), max_height_in=max_height_in)):
+        height = fig.get_size_inches()[1]
+        assert height == pytest.approx(fig_height)
+        position = fig.axes[0].get_position()
+        assert position.height * height == pytest.approx(drawing)
+        assert position.y0 * height == pytest.approx(0.8)

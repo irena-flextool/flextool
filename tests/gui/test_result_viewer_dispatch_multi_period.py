@@ -40,6 +40,9 @@ class _Canvas:
     def show_message(self, msg):
         self.message = msg
 
+    def available_size_in(self):
+        return None             # not laid out: the configured sizes
+
 
 class _FakeViewer:
     """What ``_display_dispatch`` / ``_display_node_dispatch`` touch, with real Tk variables."""
@@ -82,6 +85,9 @@ class _FakeViewer:
 
     def _resolve_dispatch_template(self):
         return ResultViewer._resolve_dispatch_template(self)
+
+    def _fit_step_plot(self):
+        return ResultViewer._fit_step_plot(self)
 
 
 @pytest.fixture()

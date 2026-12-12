@@ -53,6 +53,9 @@ class _Canvas:
     def show_message(self, msg):
         self.message = msg
 
+    def available_size_in(self):
+        return None             # not laid out: the configured sizes
+
 
 class _FakeViewer:
     """What ``_display_dispatch_iid`` / ``_display_ramp`` touch, with real Tk variables."""
@@ -88,6 +91,9 @@ class _FakeViewer:
 
     def _ramp_envelope_status(self, scenario, kind, entity):
         return ResultViewer._ramp_envelope_status(self, scenario, kind, entity)
+
+    def _fit_step_plot(self):
+        return ResultViewer._fit_step_plot(self)
 
     def _display_dispatch(self, scenario, group):
         self.dispatch_calls.append(("group", group))

@@ -256,19 +256,23 @@ def build_ramp_envelope_figure(
     timeline: tuple[int, int] = (0, 168),
     break_times: pd.MultiIndex | None = None,
     keep_plot_data: bool = False,
+    max_height_in: float | None = None,
 ) -> Figure | None:
     """The envelope of one entity in one scenario over the rows ``timeline`` (positions); ``None`` when the
     window has no filled row.  With *keep_plot_data* the drawn frame is kept for
-    :func:`~flextool.plot_outputs.format_helpers.write_plot_data_csv`."""
-    from flextool.scenario_comparison.dispatch_plots import _set_step_ticks
+    :func:`~flextool.plot_outputs.format_helpers.write_plot_data_csv`.  *max_height_in* (the plot area's height on
+    screen) fits the drawing area's height to it
+    (:func:`~flextool.scenario_comparison.dispatch_plots.step_plot_height`)."""
+    from flextool.scenario_comparison.dispatch_plots import _set_step_ticks, step_plot_height
 
     colors = colors or ramp_band_colors(None)
     data = envelope_plot_frame(envelope, timeline)
     if data.empty or data.isna().all().all():
         return None
     plot = insert_timeline_breaks(data, break_times) if has_timeline_breaks(break_times) else data
-    fig = Figure(figsize=(12.0, 4.0))
-    ax = fig.add_axes([0.08, 0.2, 0.74, 0.7])
+    fig_height, axes_bottom, axes_height = step_plot_height(max_height_in)
+    fig = Figure(figsize=(12.0, fig_height))
+    ax = fig.add_axes([0.08, axes_bottom, 0.74, axes_height])
     _draw_envelope_steps(ax, plot, colors)
     ax.axhline(0.0, color="black", linestyle=":", linewidth=0.5)
     _set_step_ticks(ax, plot.index)
