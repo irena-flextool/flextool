@@ -24,7 +24,7 @@ from flextool._resources import package_data_path  # noqa: E402
 
 _DEFAULT_PLOTS = package_data_path("schemas/default_plots.yaml")
 _STORAGE_KEYS = {"storage_state_dt_e", "dual_invest_effective_storage_d_e", "storage_state_rp_dt_e",
-                 "storage_plan_dt_ep"}
+                 "storage_plan_dt_ep", "storage_flow_dt_ep"}
 
 
 @pytest.fixture
@@ -53,7 +53,7 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     assert storages.name == "Storages"
     assert [e.full_name for e in storages.entries] == [
         "Storage state", "Storage marginal investment value",
-        "Storage level of representative periods", "Storage plan of an upper solve"]
+        "Storage level of representative periods", "Storage plan of an upper solve", "Storage flows and losses"]
     keys = {v.result_key for e in storages.entries for v in e.variants}
     assert keys == _STORAGE_KEYS
     # No other group holds these.
@@ -68,7 +68,7 @@ def test_the_storage_flows_are_with_the_flows_and_the_capacities_with_the_capaci
     by_name = {g.name: g for g in parse_plot_config(_DEFAULT_PLOTS)}
     flows = [(e.full_name, {v.result_key for v in e.variants}) for e in by_name["Flows"].entries]
     assert [name for name, _ in flows][2:4] == ["Flows connection", "Storage flows"]
-    assert flows[3][1] == {"storage_flow_dt_ep", "storage_flow_d_ep"}
+    assert flows[3][1] == {"storage_node_flow_dt_ee", "storage_node_flow_d_eep"}
     capacities = [(e.full_name, {v.result_key for v in e.variants}) for e in by_name["Capacities"].entries]
     assert [name for name, _ in capacities][:4] == ["Capacity units", "Capacity connections", "Storage capacity",
                                                     "Storage flow capacity"]
@@ -100,10 +100,13 @@ def test_the_storage_plots_colour_by_the_storage_class() -> None:
             assert setting["color_category"] == "capacity", entry
     settings = yaml.safe_load(package_data_path("schemas/default_plot_settings.yaml").read_text(encoding="utf-8"))
     assert "storage" in settings["entities"]
-    # The flows are coloured by flow, every flow of storage_flow__dt having a colour.
-    for key in ("storage_flow_dt_ep", "storage_flow_d_ep"):
+    # The flows at the node are coloured by storage, as the unit flows by unit; the debug plot of the flows and
+    # losses by flow, every flow of storage_flow__dt having a colour.
+    for key in ("storage_node_flow_dt_ee", "storage_node_flow_d_eep"):
         for setting in entries["Storage flows"][key].values():
-            assert setting["color_category"] == "storage_flows"
+            assert setting["color_entity_class"] == "storage"
+    for setting in entries["Storage flows and losses"]["storage_flow_dt_ep"].values():
+        assert setting["color_category"] == "storage_flows"
     assert set(settings["categories"]["storage_flows"]) == {"charge", "discharge", "charge_loss", "discharge_loss",
                                                             "self_discharge"}
 

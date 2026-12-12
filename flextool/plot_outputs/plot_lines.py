@@ -822,12 +822,14 @@ def _build_stack_figure(
 
         # Split columns with both positive and negative values (preserving order)
         new_cols: dict[str, pd.Series] = {}
+        split_parts: dict[str, str] = {}   # the label of each part of a split column: the column's own name
         for col_name in df_to_plot.columns.tolist():
             has_pos = (df_to_plot[col_name] > 0).any()
             has_neg = (df_to_plot[col_name] < 0).any()
             if has_pos and has_neg:
                 new_cols[f'{col_name}_pos'] = df_to_plot[col_name].clip(lower=0)
                 new_cols[f'{col_name}_neg'] = df_to_plot[col_name].clip(upper=0)
+                split_parts[f'{col_name}_pos'] = split_parts[f'{col_name}_neg'] = str(col_name)
             else:
                 new_cols[col_name] = df_to_plot[col_name]
         # matplotlib's stacked area places column 0 at the bottom (nearest
@@ -878,7 +880,13 @@ def _build_stack_figure(
                     else:
                         pos_pairs.append((h, label))
                 pos_pairs.reverse()
-                ordered = pos_pairs + neg_pairs
+                # A column with both signs is drawn in two parts of one colour: one legend entry, its own name.
+                ordered, shown = [], set()
+                for h, label in pos_pairs + neg_pairs:
+                    label = split_parts.get(label, label)
+                    if label not in shown:
+                        shown.add(label)
+                        ordered.append((h, label))
                 handles = [h for h, _ in ordered]
                 labels = [label for _, label in ordered]
                 legend_x = 1 + LEGEND_GAP / layout.base_width

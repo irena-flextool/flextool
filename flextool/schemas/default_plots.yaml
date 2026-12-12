@@ -786,60 +786,71 @@ plots:
   'Storage flows':
     group: 2
     order: 3
-    # A built-in storage's flows (a node_is_the_storage storage has none): charge, discharge, charge_loss,
-    # discharge_loss and self_discharge, per period as bars of each storage with its flows side by side, per step
-    # as a line per flow in a subplot per storage (lines, not a stack: charge and discharge are both positive).
-    storage_flow_d_ep:
+    # A built-in storage's flows at its node, as the unit flows: the discharge into the node positive and the
+    # charging draw from it negative (losses and self discharge are the storage's, in storage_flow_*_ep and the
+    # Storages group's debug entry).  A node_is_the_storage storage has none: its flows are its units' and
+    # connections'.
+    storage_node_flow_d_eep:
       default:
         variant: p
-        map_dimensions_for_plots: [d_ep, u_bg]
-        color_category: storage_flows
-        subplots_per_row: 2
-        max_items_per_plot: 40
-        max_subplots_per_file: 8
-        skip_data_with_only_zeroes: true
+        map_dimensions_for_plots: [d_eep, b_eug]
+        color_entity_class: storage
+        ylabel: Node
+        value_label: dynamic
         xlabel: '{A} (annualized)'
-        ylabel: Storage
+        max_items_per_plot: 40
+        max_subplots_per_file: 6
+        skip_data_with_only_zeroes: true
         scenario_rule: g
+        comparison_overrides:
+          legend: shared
       sum_periods:
         plot_name: 'Storage flows total'
         variant: a
-        map_dimensions_for_plots: [d_ep, y_bg]
-        color_category: storage_flows
-        subplots_per_row: 2
-        max_items_per_plot: 40
-        max_subplots_per_file: 8
-        skip_data_with_only_zeroes: true
+        map_dimensions_for_plots: [d_eep, y_beg]
+        color_entity_class: storage
+        ylabel: Node
+        value_label: dynamic
         xlabel: '{A} (horizon total)'
-        ylabel: Storage
+        axis_bounds: shared
+        max_items_per_plot: 40
+        max_subplots_per_file: 6
+        skip_data_with_only_zeroes: true
         scenario_rule: g
-    storage_flow_dt_ep:
+        comparison_overrides:
+          legend: shared
+    storage_node_flow_dt_ee:
       default:
         variant: h
-        map_dimensions_for_plots: [dt_ep, tt_ul]
-        color_category: storage_flows
-        max_items_per_plot: 10
-        max_subplots_per_file: 6
         legend: all
+        # The storages stacked, a subplot per node: discharging above zero, charging below.
+        map_dimensions_for_plots: [dt_ee, tt_su]
+        color_entity_class: storage
+        max_items_per_plot: 12
+        max_subplots_per_file: 6
+        base_length: 5
         skip_data_with_only_zeroes: true
         ylabel: '{A}/h'
         comparison_overrides:
-          map_dimensions_for_plots: [dt_sep, tt_luu]
+          map_dimensions_for_plots: [dt_see, tt_luu]
           legend: shared
+          ylabel: '{A}'
       chunks:
         plot_name: 'Storage flows weekly avg'
         variant: w
-        map_dimensions_for_plots: [dt_ep, ti_ul]
-        color_category: storage_flows
-        time_average_duration: 168
-        max_items_per_plot: 10
-        max_subplots_per_file: 6
         legend: all
+        map_dimensions_for_plots: [dt_ee, ti_su]
+        color_entity_class: storage
+        time_average_duration: 168
+        max_items_per_plot: 30
+        max_subplots_per_file: 6
+        base_length: 5
         skip_data_with_only_zeroes: true
         ylabel: '{A}/h'
         comparison_overrides:
-          map_dimensions_for_plots: [dt_sep, ti_luu]
+          map_dimensions_for_plots: [dt_see, ti_luu]
           legend: shared
+          ylabel: '{A}'
 
   'Connection leftward':
     group: 2
@@ -2033,6 +2044,24 @@ plots:
         legend: all
         ylabel: '{A}'
         scenario_rule: u
+  'Storage flows and losses':
+    group: 10
+    order: 4
+    # Debug: each built-in storage's flows with its losses, a subplot per storage (the flows at the node are the
+    # "Storage flows" of the Flows group).
+    storage_flow_dt_ep:
+      debug:
+        variant: h
+        map_dimensions_for_plots: [dt_ep, tt_ul]
+        color_category: storage_flows
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        legend: all
+        skip_data_with_only_zeroes: true
+        ylabel: '{A}/h'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_sep, tt_luu]
+          legend: shared
 
   # Unit and connection (process) details
   'Unit cf for inputs':
@@ -2571,6 +2600,8 @@ rename:
   storage_cohort_capacity_ed_p: [storage_cohort_capacity__d, true]
   storage_flow_capacity_ed_p: [storage_flow_capacity__d, true]
   storage_flow_d_ep: [storage_flow__d, true]
+  storage_node_flow_dt_ee: [storage_node_flow__dt, true]
+  storage_node_flow_d_eep: [storage_node_flow__d, true]
   storage_flow_dt_ep: [storage_flow__dt, true]
   storage_retirement_ed_p: [storage_retirement__d, true]
   storage_slack_down_d_e: [slack__downward__storage__d, true]

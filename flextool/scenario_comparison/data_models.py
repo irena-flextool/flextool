@@ -117,6 +117,8 @@ class TimeSeriesResults:
     storage_retirement_ed_p: pd.DataFrame | None = None
     storage_flow_dt_ep: pd.DataFrame | None = None
     storage_flow_d_ep: pd.DataFrame | None = None
+    storage_node_flow_dt_ee: pd.DataFrame | None = None
+    storage_node_flow_d_eep: pd.DataFrame | None = None
     storage_flow_capacity_ed_p: pd.DataFrame | None = None
     storage_slack_up_dt_e: pd.DataFrame | None = None
     storage_slack_down_dt_e: pd.DataFrame | None = None

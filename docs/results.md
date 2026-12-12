@@ -326,12 +326,15 @@ a migrated database names each storage as its node). The node tables keep the no
 discharge, prices and slacks. In the result viewer the storage plots (state and marginal investment value) are in
 the **Storages** group, after Nodes, *Storage capacity* is in **Capacities** after *Capacity connections*, and
 *Cost by storage* is in Costs. A built-in storage's flows are with the other flows: *Storage flows* (in **Flows**,
-after *Flows connection*) shows its charge, discharge and losses (`storage_flow__dt`, `storage_flow__d`), and
-*Storage flow capacity* (in **Capacities**, after *Storage capacity*) its flow capacity
-(`storage_flow_capacity__d`); a *node_is_the_storage* storage has neither (its
-flows are in the unit and connection plots). *Storage state* and *Storage marginal investment value* take their
-colours from the `entities: storage:` section of the project's `plot_settings.yaml`; *Storage flows* is coloured by
-`categories: storage_flows:`, *Storage capacity*, *Storage flow capacity* and *Cost by storage* by their categories
+after *Flows connection*) shows them at the storage's node as the unit flows are shown, the storages stacked in a
+subplot per node with the discharge above zero and the charging draw below it (per step the net flow
+`storage_node_flow__dt`; per period and for the horizon the charge and the discharge apart, `storage_node_flow__d`),
+and *Storage flow capacity* (in **Capacities**, after *Storage capacity*) its flow capacity
+(`storage_flow_capacity__d`); a *node_is_the_storage* storage has neither (its flows are in the unit and connection
+plots). The storage's own flows with their losses (`storage_flow__dt`) are in the `debug` plot *Storage flows and
+losses* of the Storages group. *Storage state*, *Storage flows* and *Storage marginal investment value* take their
+colours from the `entities: storage:` section of the project's `plot_settings.yaml`; *Storage flows and losses* is
+coloured by `categories: storage_flows:`, *Storage capacity*, *Storage flow capacity* and *Cost by storage* by their categories
 (`categories: capacity:` and `costs:`), as the unit and connection plots are. Plot settings of your own that still name an old
 node table (`node_state_dt_e`, `node_capacity_ed_p`, …) give warning W-0407: this FlexTool no longer writes that
 table, so its results have nothing for that plot; the warning names the table that replaces it. Results written by
@@ -343,6 +346,11 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
   node (both measured where they arrive, as the flow size is), *charge_loss* and *discharge_loss* (what the losses
   take on each way: the energy drawn less the flow) and *self_discharge*. A *node_is_the_storage* storage has none:
   its flows are those of your own units and connections.
+- `storage_node_flow__dt` / `storage_node_flow__d` (tables `storage_node_flow_dt_ee`, `storage_node_flow_d_eep`, not
+  in the results database) — [MW; MWh scaled to a full year] a built-in storage's flows at its node, in the node's
+  unit, as the node balance's *From storages* / *To storages*: per step the net flow (the discharge into the node
+  less the charging draw from it, negative while charging), per period *discharge* (positive) and *charge*
+  (negative) apart.
 - `storage` entity `flow_capacity` parameter — [MW] the flow capacity of a built-in storage by part and period
   (`storage_flow_capacity__d`): *existing*, *invested*, *in_construction*, *divested*, *total* of part *flow* (a
   *round_trip* storage) or of parts *charge* and *discharge* (the two machines of a *separate* storage); in the

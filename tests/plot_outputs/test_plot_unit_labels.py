@@ -105,10 +105,13 @@ OLD_LABELS = {
     ('storage_plan_dt_ep', 'default', '', 'ylabel'): 'MWh',
     # The flows and flow capacity of a built-in storage (4.8.0): per step '{A}/h' as the node flows, per period the
     # annualized and horizon-total amounts, the flow capacity '{R}' as the unit and connection capacities.
-    ('storage_flow_dt_ep', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('storage_flow_dt_ep', 'default', '', 'ylabel'): 'MWh/h',
-    ('storage_flow_d_ep', 'default', '', 'xlabel'): 'MWh (annualized)',
-    ('storage_flow_d_ep', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
+    ('storage_flow_dt_ep', 'debug', '', 'ylabel'): 'MWh/h',
+    ('storage_node_flow_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
+    ('storage_node_flow_dt_ee', 'chunks', 'comparison', 'ylabel'): 'MWh',
+    ('storage_node_flow_dt_ee', 'default', '', 'ylabel'): 'MWh/h',
+    ('storage_node_flow_dt_ee', 'default', 'comparison', 'ylabel'): 'MWh',
+    ('storage_node_flow_d_eep', 'default', '', 'xlabel'): 'MWh (annualized)',
+    ('storage_node_flow_d_eep', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('storage_flow_capacity_ed_p', 'default', '', 'xlabel'): 'MW',
     ('unit_VRE_potential_outputNode_d_ee', 'debug', '', 'xlabel'): 'MWh (annualized)',
     ('unit_VRE_potential_outputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',

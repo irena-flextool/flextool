@@ -651,6 +651,8 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "storage_usage_dt_e": ENERGY_PERSTEP,
     "storage_flow_dt_ep": RATE,
     "storage_flow_d_ep": ENERGY_ANNUAL,
+    "storage_node_flow_dt_ee": RATE,
+    "storage_node_flow_d_eep": ENERGY_ANNUAL,
     "storage_slack_up_dt_e": RATE,
     "storage_slack_down_dt_e": RATE,
     "storage_slack_up_d_e": ENERGY_ANNUAL,
@@ -813,7 +815,8 @@ DOCS_ANCHOR: dict[str, str] = {
     "cost_node_discounted_d_ec": "results.html#cost-by-entity",
     "cost_storage_discounted_d_ec": "results.html#cost-by-entity",
     **{key: "results.html#storage-results" for key in (
-        "storage_flow_dt_ep", "storage_flow_d_ep", "storage_flow_capacity_ed_p", "storage_slack_up_dt_e",
+        "storage_flow_dt_ep", "storage_flow_d_ep", "storage_node_flow_dt_ee", "storage_node_flow_d_eep",
+        "storage_flow_capacity_ed_p", "storage_slack_up_dt_e",
         "storage_slack_down_dt_e", "storage_slack_up_d_e", "storage_slack_down_d_e")},
 }
 
@@ -953,6 +956,9 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "storage_plan_dt_ep": OutputDims(_DT, ("storage", "parameter"), kinds=_PARAMETER_QUANTITY),
     "storage_flow_dt_ep": OutputDims(_DT, ("storage", "parameter"), "storage_flow_d_ep", _PARAMETER_QUANTITY),
     "storage_flow_d_ep": OutputDims(_D, ("storage", "parameter"), "storage_flow_dt_ep", _PARAMETER_QUANTITY),
+    "storage_node_flow_dt_ee": OutputDims(_DT, ("storage", "node"), "storage_node_flow_d_eep"),
+    "storage_node_flow_d_eep": OutputDims(_D, ("storage", "node", "parameter"), "storage_node_flow_dt_ee",
+                                          _PARAMETER_QUANTITY),
     "storage_slack_up_dt_e": OutputDims(_DT, ("storage",), "storage_slack_up_d_e"),
     "storage_slack_down_dt_e": OutputDims(_DT, ("storage",), "storage_slack_down_d_e"),
     "storage_slack_up_d_e": OutputDims(_D, ("storage",), "storage_slack_up_dt_e"),
@@ -1535,6 +1541,8 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "storage_usage_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_flow_dt_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
     "storage_flow_d_ep": UnitSource("storage", _U.STORAGE, side="parameter"),
+    "storage_node_flow_dt_ee": UnitSource("node", _U.NODE),
+    "storage_node_flow_d_eep": UnitSource("node", _U.NODE),
     "storage_slack_up_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_slack_down_dt_e": UnitSource("storage", _U.STORAGE),
     "storage_slack_up_d_e": UnitSource("storage", _U.STORAGE),

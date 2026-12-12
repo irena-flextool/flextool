@@ -101,32 +101,39 @@ def test_node_and_group_tables_show_the_storage(tmp_path_factory) -> None:
 
 
 @pytest.mark.solver
+def test_storage_flows_at_the_node(tmp_path_factory) -> None:
+    """S's flows at elec (as the node balance's From / To storages): t1 the charging draw −25 (22.5 / 0.9, before
+    the charge loss), t2 the discharge 20.25 (after the discharge loss) — per step the net flow
+    (storage_node_flow_dt_ee), per period the two apart × 4380 (two 1-h steps scaled to 8760 h)."""
+    folder = _r1(tmp_path_factory)
+    at_node = _table(folder, "storage_node_flow_dt_ee")
+    assert list(at_node.columns) == [("S", "elec")]
+    assert _steps(at_node[("S", "elec")]) == pytest.approx([-25.0, 20.25], abs=1e-6)
+    period = _table(folder, "storage_node_flow_d_eep")
+    assert float(period[("S", "elec", "charge")].iloc[0]) == pytest.approx(-25.0 * 4380, rel=1e-9)
+    assert float(period[("S", "elec", "discharge")].iloc[0]) == pytest.approx(20.25 * 4380, rel=1e-9)
+
+
+@pytest.mark.solver
 def test_storage_flows_are_plotted(tmp_path_factory) -> None:
-    """The storage's flows get plots of their own (a converted battery leaves the connection flow plots): a line
-    per flow in a subplot of S, per period a bar of S with its flows side by side, and a bar of its flow capacity.
-    Zero-only flows (self_discharge) are left out."""
+    """The storages' flows at their node are plotted as the unit flows are: the storages stacked in a subplot per
+    node, discharge up and charge down (S: −25 at t1, 20.25 at t2), no losses; per period bars of the storage's
+    charge and discharge; the flow capacity a bar of S's part flow (1 × 22.5 MW existing and in total)."""
     from flextool.plot_outputs.plan import load_plot_plan
 
     plans = _r1(tmp_path_factory) / "plot_plans"
-    lines = load_plot_plan(plans, "storage_flow_dt_ep", "default")
-    assert lines is not None and lines.chart_type == "lines"
-    assert [title for title, _ in lines.effective_plot_specs] == ["S"]
-    df = lines.processed_df
-    flows = {c[-1] if isinstance(c, tuple) else c: df[c].tolist() for c in df.columns}
-    assert set(flows) == {"charge", "discharge", "charge_loss", "discharge_loss"}
-    expected = {"charge": [22.5, 0.0], "discharge": [0.0, 20.25], "charge_loss": [2.5, 0.0],
-                "discharge_loss": [0.0, 2.25]}
-    for parameter, values in expected.items():
-        assert flows[parameter] == pytest.approx(values, abs=1e-6), parameter
-    # Annualized: the two 1-h steps scaled to 8760 h, × 4380.
-    bars = load_plot_plan(plans, "storage_flow_d_ep", "default")
+    stack = load_plot_plan(plans, "storage_node_flow_dt_ee", "default")
+    assert stack is not None and stack.chart_type == "stack"
+    assert [title for title, _ in stack.effective_plot_specs] == ["elec"]
+    df = stack.processed_df
+    assert [c[0] if isinstance(c, tuple) else c for c in df.columns] == ["S"]
+    assert df.iloc[:, 0].tolist() == pytest.approx([-25.0, 20.25], abs=1e-6)
+    bars = load_plot_plan(plans, "storage_node_flow_d_eep", "default")
     assert bars is not None and bars.chart_type == "bar"
-    assert [title for title, _ in bars.effective_plot_specs] == ["p2020"]
-    row = bars.processed_df.loc["S"]
-    by_flow = {key[0] if isinstance(key, tuple) else key: float(v) for key, v in row.items()}
-    assert by_flow == pytest.approx({"charge": 22.5 * 4380, "discharge": 20.25 * 4380, "charge_loss": 2.5 * 4380,
-                                     "discharge_loss": 2.25 * 4380}, rel=1e-9)
-    # The flow capacity: a bar of S's part flow, 1 × 22.5 MW existing and in total.
+    values = {str(k): float(v) for k, v in bars.processed_df.stack(
+        list(range(bars.processed_df.columns.nlevels)), future_stack=True).items() if v == v and v != 0}
+    assert sorted(values.values()) == pytest.approx(sorted([-25.0 * 4380, 20.25 * 4380]), rel=1e-9)
+    assert not any("loss" in k for k in values)
     capacity = load_plot_plan(plans, "storage_flow_capacity_ed_p", "default")
     assert capacity is not None and capacity.chart_type == "bar"
     row = capacity.processed_df.loc[("S", "flow")]

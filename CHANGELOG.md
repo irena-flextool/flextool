@@ -360,9 +360,11 @@ Behaviour changes).
   storage's two machines summed) and in `results.sqlite` as `storage__reserve__upDown__node`. A
   *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
   cost uses one signed flow variable internally (a smaller model, the same results). The result viewer plots the
-  flows with the other flows (*Storage flows*: a line per flow in each time step, weekly averages, and bars per
-  period and for the horizon) and the flow capacity with the other capacities (*Storage flow capacity*), so a battery converted from a storage node
-  behind a connection shows its charge and discharge there instead of in the connection flow plots.
+  flows at the node with the other flows (*Storage flows*, as the unit flows: the storages stacked, discharge above
+  zero and the charging draw below it, from the new tables `storage_node_flow__dt` / `storage_node_flow__d`) and the
+  flow capacity with the other capacities (*Storage flow capacity*), so a battery converted from a storage node
+  behind a connection shows its charge and discharge there instead of in the connection flow plots; the flows with
+  their losses are the `debug` plot *Storage flows and losses*.
 
 - **Profiles and user constraints on a built-in storage's charge and discharge.** `storage__profile` gets
   `profile_target`: *state* (the default, as before), *charge* (measured into the storage) or *discharge* (measured

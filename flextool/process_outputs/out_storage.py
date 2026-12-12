@@ -214,7 +214,9 @@ def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
 
 def storage_flow(par, s, v, r, debug):
     """The flows of each built-in storage (``storage_flow_dt_ep``, MW; ``storage_flow_d_ep``, MWh a year, annualised
-    as the node balance): :data:`FLOW_PARAMETERS`.  ``node_is_the_storage`` storages have none (their flows are
+    as the node balance): :data:`FLOW_PARAMETERS`; and its flows at its node: per step the net flow
+    (``storage_node_flow_dt_ee``: the discharge into the node less the draw from it), per period *discharge* and
+    *charge* (``storage_node_flow_d_eep``, the draw negative).  ``node_is_the_storage`` storages have none (their flows are
     the user's own units and connections)."""
     parts = built_in_flows_dt(s, r)
     if not parts:
@@ -245,7 +247,22 @@ def storage_flow(par, s, v, r, debug):
     dt = dt.reindex(s.dt_realize_dispatch).fillna(0.0)
     d = annualize_dt_to_d(dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration,
                           div_level=1)
-    return [(dt, 'storage_flow_dt_ep'), (d, 'storage_flow_d_ep')]
+    # At the node (the node's unit), as the node balance's From / To storages; losses and self discharge are the
+    # storage's.  Per step the net flow (storage_node_flow_dt_ee: the discharge into the node less the charging draw
+    # from it); per period the two apart (storage_node_flow_d_eep: discharge positive, charge negative).
+    node_of = built_in_storage_nodes(s)
+    at_node = {}
+    for storage, f in parts.items():
+        at_node[(storage, node_of[storage], "discharge")] = f["into_node"]
+        at_node[(storage, node_of[storage], "charge")] = -f["from_node"]
+    gross_dt = pd.DataFrame(at_node, index=r.flow_dt.index)
+    gross_dt.columns = pd.MultiIndex.from_tuples(list(at_node), names=["storage", "node", "parameter"])
+    gross_dt = gross_dt.reindex(s.dt_realize_dispatch).fillna(0.0) + 0.0
+    node_dt = gross_dt.T.groupby(level=["storage", "node"], sort=False).sum().T + 0.0
+    node_d = annualize_dt_to_d(gross_dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration,
+                               div_level=1)
+    return [(dt, 'storage_flow_dt_ep'), (d, 'storage_flow_d_ep'),
+            (node_dt, 'storage_node_flow_dt_ee'), (node_d, 'storage_node_flow_d_eep')]
 
 
 def storage_slack(par, s, v, r, debug):

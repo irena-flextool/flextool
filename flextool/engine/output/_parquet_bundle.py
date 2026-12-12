@@ -360,6 +360,8 @@ for _key, _producer, _note in (
     ("storage_usage_dt_e",         "out_storage.storage_usage",        "Per-(period,time) net use of the fix_usage storages."),
     ("storage_flow_dt_ep",         "out_storage.storage_flow",         "Per-(period,time) flows of the built-in storages; only with one."),
     ("storage_flow_d_ep",          "out_storage.storage_flow",         "Per-period flows of the built-in storages; only with one."),
+    ("storage_node_flow_dt_ee",   "out_storage.storage_flow",         "Per-(period,time) flows of the built-in storages at their nodes; only with one."),
+    ("storage_node_flow_d_eep",    "out_storage.storage_flow",         "Per-period flows of the built-in storages at their nodes; only with one."),
     ("storage_slack_up_dt_e",      "out_storage.storage_slack",        "Per-(period,time) unserved negative inflow of the built-in storages; only with one."),
     ("storage_slack_down_dt_e",    "out_storage.storage_slack",        "Per-(period,time) spilled inflow of the built-in storages; only with one."),
     ("storage_slack_up_d_e",       "out_storage.storage_slack",        "Per-period unserved negative inflow of the built-in storages; only with one."),

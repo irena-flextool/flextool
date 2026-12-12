@@ -103,6 +103,12 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                           "the self discharge.",
     "storage_flow_d_ep": "Flows of each built-in storage summed over the period and scaled to a full year: charge, "
                          "discharge, the losses each way and the self discharge.",
+    "storage_node_flow_dt_ee": "Net flow of each built-in storage at its node in each time step: the discharge "
+                               "into the node less the charging draw from it (negative while charging), in the "
+                               "node's unit.",
+    "storage_node_flow_d_eep": "Flows of each built-in storage at its node summed over the period and scaled to a "
+                               "full year: the discharge into the node (positive) and the charging draw from it "
+                               "(negative).",
     "storage_slack_up_dt_e": "Negative inflow of each built-in storage left unserved in each time step.",
     "storage_slack_down_dt_e": "Positive inflow of each built-in storage spilled in each time step.",
     "storage_slack_up_d_e": "Negative inflow of each built-in storage left unserved, summed over the period and "
