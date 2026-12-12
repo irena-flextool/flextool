@@ -25,6 +25,7 @@ from flextool.gui.plot_config_reader import (
     PlotConfigData, PlotEntry, PlotGroup, PlotVariant, parse_plot_config,
 )
 from flextool.gui.settings_io import save_project_settings
+from flextool.gui.ui_metrics import PLOT_TREE_STYLE
 from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config, flatten_new_format
 from flextool.plot_outputs.orchestrator import prepare_plot_data
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
@@ -358,7 +359,7 @@ class ResultViewer(tk.Toplevel):
         # is not overwritten when this viewer opens.
         style = ttk.Style()
         style.map(
-            "PlotTree.Treeview",
+            PLOT_TREE_STYLE,
             background=[
                 ("selected !focus", "#2074d5"),
                 ("selected", "#2074d5"),
@@ -557,7 +558,7 @@ class ResultViewer(tk.Toplevel):
             tree_frame,
             show="tree",
             selectmode="browse",
-            style="PlotTree.Treeview",
+            style=PLOT_TREE_STYLE,
         )
         self._plot_tree.grid(row=0, column=0, sticky="nsew")
 
@@ -1430,7 +1431,7 @@ class ResultViewer(tk.Toplevel):
         # so a hard-coded TkDefaultFont made the variant letters look 2-3
         # sizes smaller than the adjacent tree text on every platform.
         letter_font = str(
-            ttk.Style().lookup("PlotTree.Treeview", "font")
+            ttk.Style().lookup(PLOT_TREE_STYLE, "font")
         ) or "TkDefaultFont"
 
         # Determine focus state
@@ -1833,7 +1834,7 @@ class ResultViewer(tk.Toplevel):
         # blue selection.
         style = ttk.Style()
         style.map(
-            "PlotTree.Treeview",
+            PLOT_TREE_STYLE,
             background=[
                 ("selected !focus", self._bg_color),
                 ("selected", self._bg_color),
@@ -1852,7 +1853,7 @@ class ResultViewer(tk.Toplevel):
         # PlotTree.Treeview).
         style = ttk.Style()
         style.map(
-            "PlotTree.Treeview",
+            PLOT_TREE_STYLE,
             background=[
                 ("selected !focus", "#2074d5"),
                 ("selected", "#2074d5"),

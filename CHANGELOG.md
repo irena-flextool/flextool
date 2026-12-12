@@ -513,6 +513,8 @@ Behaviour changes).
 
 ### Improvements
 
+- The Result viewer's Plots [P] list (single and comparison modes) has rows 20 % lower than before, at
+  every font size, so more plots fit on screen; the other lists keep their row height.
 - A value axis with a fixed tick format (`axis_tick_format`, e.g. `'1,.0f'` of the *Curtailment amount* plots or
   `'.0%'` of the shares) gets more decimals where the format would print the same label for different ticks: an
   axis from 0 to 0.000002 MWh/h read 0, 0, 0, … and now reads 0.0000000, 0.0000005, …

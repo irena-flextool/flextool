@@ -254,7 +254,7 @@ The **Result viewer** is its own window. It reads scenarios directly from parque
 
 The **Single**, **Comparison**, **Dispatch** and **Network** buttons next to the file arrows choose the view.
 
-The Plots list shows the plot groups and their plots by name. Their order comes from the `group` and `order` numbers of the plot settings (`default_plots.yaml`, or your own), except that the **Storages** group (10) comes after **Nodes** (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions.
+The Plots list shows the plot groups and their plots by name. Their order comes from the `group` and `order` numbers of the plot settings (`default_plots.yaml`, or your own), except that the **Storages** group (10) comes after **Nodes** (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen.
 
 In **Dispatch** mode a selector next to the time range chooses what the selected node or node group shows: **Dispatch** (the stacked flows), **Ramp envelope** (how much the flows could still change toward the next step, over the Start / Duration window, with the demand ramp as a solid yellow line and the net-load ramp as a dotted black one) or **Ramp frequency** (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See [Ramp envelope](results.md#ramp-envelope).
 
@@ -273,7 +273,7 @@ All text-rendering widgets share six named Tk fonts that are configured at start
 
 **Result viewer layout.** Without a saved position the Scenarios / Plots column takes a quarter of the viewer's width (at least 32 characters, at most half); a divider dragged off that default is saved when the viewer closes, and **Reset window layout** forgets it. A plot's `subplots_per_row` and its drawing width are maximums on screen: a line or area plot uses fewer columns when they would not fit the plot area without a horizontal scroll bar, then (at one column) narrows its drawing area, to at least 3 inches; below that the plot area scrolls. Labels and legends keep their size. It goes back to more columns and the full width when the viewer is made wider. Horizontal bar plots narrow their bars the same way but keep their columns (their files are split for the configured columns); vertical bar plots and the PNG files are unchanged.
 
-Changing the size via **UI settings → UI font size** calls `setup_fonts` and recomputes the Treeview row height live — every widget that uses the named fonts updates without restart. The new size is persisted to `projects/projects.yaml`.
+Changing the size via **UI settings → UI font size** calls `setup_fonts` and recomputes the Treeview row heights (and the Plots list's tighter one) live — every widget that uses the named fonts updates without restart. The new size is persisted to `projects/projects.yaml`.
 
 **Per-monitor DPI.** When the main window is moved between monitors with different scaling factors, the `<Configure>` handler reads `winfo fpixels 1i` and, if the effective DPI has changed by more than 10 %, re-applies the configured font sizes so points render at the new DPI. Already-placed widgets keep their pixel positions until the user resizes or re-opens the window; this is intentionally a partial fix — it beats leaving text frozen-tiny or frozen-huge until restart. If auto-detection picks the wrong monitor, setting `FLEXTOOL_DPI` at startup forces a value.
 

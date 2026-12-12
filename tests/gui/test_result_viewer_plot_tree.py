@@ -91,3 +91,29 @@ def test_the_tree_shows_names_without_numbers(tk_root, ten_groups):
     assert tree.item("group_3", "text") == "group 3"
     assert tree.item("entry_3.1", "text") == "entry 3.1"
     assert tree.selection() == ("entry_3.1",)
+
+
+@pytest.mark.parametrize("body_pt", [8, 9, 12, 14])
+def test_plot_list_rows_are_four_fifths_of_the_standard_rows(tk_root, body_pt):
+    """The Plots [P] list (its own style, in single and comparison modes) packs its rows to 0.8 x the standard tree
+    row height, at every font size and after a font-size change; the other trees keep the standard height; the rows
+    still hold a line of the tree font."""
+    import tkinter.font as tkfont
+
+    import sv_ttk
+
+    from flextool.gui.platform_utils import scale_theme_fonts
+    from flextool.gui.ui_metrics import PLOT_TREE_STYLE, apply_tree_row_heights, get_metrics, setup_fonts
+
+    sv_ttk.set_theme("dark")
+    scale_theme_fonts(tk_root, 1.0)
+    style = ttk.Style()
+    for pt in (10, body_pt):  # the second pass is the live font-size change
+        setup_fonts(tk_root, body_pt=pt, code_pt=pt)
+        apply_tree_row_heights(get_metrics(tk_root))
+        standard = int(style.lookup("Treeview", "rowheight"))
+        linespace = tkfont.nametofont(str(style.lookup("Treeview", "font"))).metrics("linespace")
+        assert standard == max(18, round(1.3 * linespace))
+        plot_rows = int(style.lookup(PLOT_TREE_STYLE, "rowheight"))
+        assert plot_rows == round(0.8 * standard)
+        assert plot_rows >= linespace

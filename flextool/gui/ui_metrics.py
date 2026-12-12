@@ -515,7 +515,8 @@ class FontMetrics:
     cw: int            # char width — TkDefaultFont.measure("0")
     lh: int            # line height — TkDefaultFont.metrics("linespace")
     em: int            # alias for cw, exposed for readability in spacing code
-    row_height: int    # treeview row height (max(24, int(lh * 1.25)))
+    row_height: int    # treeview row height (1.3 x the tree font's linespace, at least 18 px)
+    plot_tree_row_height: int  # row height of the Result viewer's plot list (PLOT_TREE_ROW_FACTOR x row_height)
     bold_font: tkfont.Font  # body font with weight=bold
 
 
@@ -649,6 +650,14 @@ def scaled_px(widget: tk.Misc, px: int) -> int:
     return max(px, round(px * monitor_dpi(widget) / 96.0))
 
 
+PLOT_TREE_STYLE = "PlotTree.Treeview"
+"""The ttk style of the Result viewer's Plots [P] list (single and comparison modes)."""
+
+PLOT_TREE_ROW_FACTOR = 0.8
+"""The plot list's rows are this fraction of the standard tree row height: the list is long, so it packs its rows
+tighter than the other trees (still at least the tree font's linespace at 8-14 pt, so text is not clipped)."""
+
+
 def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
     """Compute current font metrics from TkDefaultFont. Safe to call any time."""
     default = tkfont.nametofont("TkDefaultFont")
@@ -674,10 +683,21 @@ def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
             tree_lh = tkfont.nametofont(tree_font_name).metrics("linespace")
     except (tk.TclError, RuntimeError):
         pass
+    row_height = max(18, round(tree_lh * 1.3))
     return FontMetrics(
         cw=cw,
         lh=lh,
         em=cw,
-        row_height=max(18, round(tree_lh * 1.3)),
+        row_height=row_height,
+        plot_tree_row_height=round(row_height * PLOT_TREE_ROW_FACTOR),
         bold_font=bold,
     )
+
+
+def apply_tree_row_heights(metrics: FontMetrics) -> None:
+    """Set the Treeview row heights from *metrics*: the standard height on every tree, the plot list's tighter one
+    on :data:`PLOT_TREE_STYLE`.  Called at startup and whenever the font size or DPI changes."""
+    import tkinter.ttk as ttk
+    style = ttk.Style()
+    style.configure("Treeview", rowheight=metrics.row_height)
+    style.configure(PLOT_TREE_STYLE, rowheight=metrics.plot_tree_row_height)

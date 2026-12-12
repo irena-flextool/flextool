@@ -407,14 +407,11 @@ class MainWindow(tk.Tk):
         )
 
         # ── Treeview row height and selection visibility ──────────
-        # Add ~25% vertical padding so rows don't touch the row above —
-        # otherwise large fonts (high-DPI) clip and small fonts make
-        # the trees look cramped.  Min of 24px keeps trees readable on
-        # setups where DPI auto-detection underreports or where the
-        # user has chosen a small font size.
+        # Row heights follow the tree font (get_metrics); the Result
+        # viewer's plot list has its own, tighter style.
+        from flextool.gui.ui_metrics import apply_tree_row_heights
+        apply_tree_row_heights(_metrics)
         style = ttk.Style()
-        row_height = _metrics.row_height
-        style.configure("Treeview", rowheight=row_height)
 
         # Make LabelFrame titles track the body font live (named-font
         # string reference, not a snapshot Font object).
@@ -1827,12 +1824,12 @@ class MainWindow(tk.Tk):
         except Exception:
             logger.warning("Failed to save font size", exc_info=True)
 
-        from flextool.gui.ui_metrics import setup_fonts, get_metrics
+        from flextool.gui.ui_metrics import apply_tree_row_heights, setup_fonts, get_metrics
         _code_pt = self._resolve_code_pt(size_pt)
         setup_fonts(self, body_pt=size_pt, code_pt=_code_pt)
         # Treeview rowheight depends on line-height — recompute & re-apply.
         _m = get_metrics(self)
-        ttk.Style().configure("Treeview", rowheight=_m.row_height)
+        apply_tree_row_heights(_m)
         self._char_width = _m.cw
         self._line_height = _m.lh
         # Section headers use _bold_font = SunValleyBodyStrongFont (an sv_ttk
@@ -5166,13 +5163,12 @@ class MainWindow(tk.Tk):
             return
         self._last_dpi = new_dpi
         # Re-apply font sizes so points render at the new DPI.
-        from flextool.gui.ui_metrics import setup_fonts, get_metrics
-        from tkinter import ttk
+        from flextool.gui.ui_metrics import apply_tree_row_heights, setup_fonts, get_metrics
         body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         code_pt = self._resolve_code_pt(body_pt)
         setup_fonts(self, body_pt=body_pt, code_pt=code_pt)
         _m = get_metrics(self)
-        ttk.Style().configure("Treeview", rowheight=_m.row_height)
+        apply_tree_row_heights(_m)
         self._char_width = _m.cw
         self._line_height = _m.lh
         # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font:
