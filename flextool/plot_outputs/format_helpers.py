@@ -280,17 +280,23 @@ def split_into_chunks(items, chunk_size):
         yield items[i:i + chunk_size]
 
 
-def _chunk_average_df(df: pd.DataFrame, chunk_size: int) -> pd.DataFrame:
+def _chunk_average_df(df: pd.DataFrame, chunk_size: int, block_starts=()) -> pd.DataFrame:
     """Chunk-average a DataFrame along its (simple) index.
 
-    Divides the index into consecutive blocks of `chunk_size` rows,
-    averages each block, and labels the result with the first original
-    index label of each chunk.
+    Divides the rows into consecutive chunks of `chunk_size` rows, averages each chunk, and labels the result with
+    the first original index label of each chunk.  *block_starts*: the row positions at which a new time block
+    starts (a timeline break); chunks restart there, so no chunk mixes two blocks, and the last chunk of a block
+    may be shorter.
     """
-    chunk_ids = np.arange(len(df)) // chunk_size
-    first_labels = df.index[::chunk_size]
+    n = len(df)
+    starts = np.unique(np.concatenate(([0], np.asarray(block_starts, dtype=np.intp))))
+    starts = starts[(starts >= 0) & (starts < n)]
+    block = np.searchsorted(starts, np.arange(n), side='right') - 1
+    within = np.arange(n) - starts[block]
+    first = np.flatnonzero(within % chunk_size == 0)
+    chunk_ids = np.cumsum(within % chunk_size == 0) - 1
     averaged = df.groupby(chunk_ids).mean()
-    averaged.index = first_labels[:len(averaged)]
+    averaged.index = df.index[first]
     averaged.index.name = df.index.name
     return averaged
 

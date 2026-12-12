@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 import logging
 from flextool import project_paths
 from flextool.plot_outputs.format_helpers import (
-    generate_split_filename, split_into_chunks, _chunk_average_df,
+    generate_split_filename, split_into_chunks, _chunk_average_df, _break_positions,
     file_member_period,
     has_timeline_breaks,
     insert_timeline_breaks,
@@ -143,11 +143,43 @@ def _sum_period_weights(period_weights, periods) -> float:
     return float(w.reindex(periods).sum())
 
 
+def time_chunked(cfg: PlotConfig) -> bool:
+    """True when the plot averages its time rows ('i') over chunks of ``time_average_duration`` steps.
+
+    Each chunk is one point of its own: no gap rows go between the chunks of different time blocks (the chunks
+    already restart at every break), else a block shorter than a chunk would be a lone point between gaps and its
+    line would not be drawn.
+    """
+    dims = cfg.map_dimensions_for_plots
+    return bool(cfg.time_average_duration) and len(dims) >= 2 and 'i' in (dims[1] or '')
+
+
+def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int, int] | None:
+    """*plot_rows* when the plot's time rows are cut to that window, else ``None``.
+
+    Only a time chart without 'i' rows and without ``full_timeline`` is cut; the others draw all their rows
+    (chunk averages, the full timeline), so the window must not pin their time axis.
+    """
+    dims = cfg.map_dimensions_for_plots
+    rules = (dims[1] or '') if len(dims) >= 2 else ''
+    if 't' in rules and 'i' not in rules and not cfg.full_timeline:
+        return plot_rows
+    return None
+
+
+def _block_starts(df: pd.DataFrame, break_times: pd.MultiIndex | None):
+    """Row positions of *df* where a time block starts (see :func:`format_helpers._break_positions`)."""
+    if not has_timeline_breaks(break_times):
+        return ()
+    return _break_positions(df, break_times)
+
+
 def _apply_dimension_rules(
     df_orig: pd.DataFrame,
     cfg: PlotConfig,
     plot_rows: tuple[int, int],
     period_weights=None,
+    break_times: pd.MultiIndex | None = None,
 ) -> tuple[pd.DataFrame, str, str, list[str], list[str]] | None:
     """Apply dimension rules from PlotConfig to a DataFrame.
 
@@ -157,6 +189,9 @@ def _apply_dimension_rules(
     one year (the model default), i.e. unit weights: 'y' is a plain sum and
     'z' a plain mean.  This is a valid configuration, not a degradation, so
     no warning is emitted.
+
+    ``break_times``: the ``(period, time)`` steps where a time block starts; the chunk averages of
+    ``time_average_duration`` restart there (:func:`format_helpers._chunk_average_df`).
 
     Returns (df, rules, chart_type, summed_dimensions, averaged_dimensions)
     or None if config is invalid / should be skipped.
@@ -180,18 +215,9 @@ def _apply_dimension_rules(
             'contain one underscore to separate row and column index indicators'
         )
 
-    if 't' in rules and 'i' not in rules:
-        chart_type = 'time'
-        if cfg.full_timeline:
-            df = df_orig.copy()
-        else:
-            df = df_orig.iloc[plot_rows[0]:plot_rows[1]].copy()
-    elif 'i' in rules:
-        chart_type = 'time'
-        df = df_orig.copy()
-    else:
-        chart_type = 'bar'
-        df = df_orig.copy()
+    chart_type = 'time' if 't' in rules or 'i' in rules else 'bar'
+    window = rows_window(cfg, plot_rows)
+    df = df_orig.iloc[window[0]:window[1]].copy() if window is not None else df_orig.copy()
 
     # Normalise to always-MultiIndex at entry to simplify downstream handling
     if not isinstance(df.index, pd.MultiIndex):
@@ -349,7 +375,7 @@ def _apply_dimension_rules(
             group_level = other_levels[0] if len(other_levels) == 1 else other_levels
             for group_key, group_df in df.groupby(level=group_level):
                 flat = group_df.droplevel(other_levels)
-                averaged = _chunk_average_df(flat, chunk_size)
+                averaged = _chunk_average_df(flat, chunk_size, _block_starts(group_df, break_times))
                 if not isinstance(group_key, tuple):
                     group_key = (group_key,)
                 new_tuples = []
@@ -365,7 +391,7 @@ def _apply_dimension_rules(
                 chunk_parts.append(averaged)
             df = pd.concat(chunk_parts)
         else:
-            df = _chunk_average_df(df, chunk_size)
+            df = _chunk_average_df(df, chunk_size, _block_starts(df, break_times))
 
     if df.empty or len(df) == 0:
         return None
@@ -699,7 +725,9 @@ def prepare_plot_data(
     color_category = cfg.color_category if cfg is not None else None
     color_entity_class = cfg.color_entity_class if cfg is not None else None
 
-    dim_result = _apply_dimension_rules(df, cfg, plot_rows, period_weights=period_weights)
+    dim_result = _apply_dimension_rules(df, cfg, plot_rows, period_weights=period_weights,
+                                        break_times=break_times)
+    x_rows = rows_window(cfg, plot_rows)
     if dim_result is None:
         return [], 0
     df_processed, rules, chart_type, summed_dimensions, averaged_dimensions = dim_result
@@ -780,7 +808,7 @@ def prepare_plot_data(
             df_fm = df_fm * cfg.multiply_by
 
         # Insert NaN rows at timeline breaks for visual gaps
-        if chart_type == 'time' and has_timeline_breaks(break_times):
+        if chart_type == 'time' and has_timeline_breaks(break_times) and not time_chunked(cfg):
             file_level_names = [df_processed.columns.names[i] for i in file_levels]
             df_fm = insert_timeline_breaks(
                 df_fm, break_times, period=file_member_period(file_member, file_level_names))
@@ -822,7 +850,7 @@ def prepare_plot_data(
                 figs, count = build_stack_figures(
                     df_fm, effective_plot_name, '',
                     fm_stack_levels, fm_subplot_levels,
-                    rows=plot_rows, subplots_per_row=cfg.subplots_per_row,
+                    rows=x_rows, subplots_per_row=cfg.subplots_per_row,
                     legend_position=cfg.legend,
                     xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                     base_width_per_col=6, subplot_height=cfg.base_length,
@@ -842,7 +870,7 @@ def prepare_plot_data(
                 figs, count = build_line_figures(
                     df_fm, effective_plot_name, '',
                     fm_subplot_levels, fm_line_levels,
-                    rows=plot_rows, subplots_per_row=cfg.subplots_per_row,
+                    rows=x_rows, subplots_per_row=cfg.subplots_per_row,
                     legend_position=cfg.legend,
                     xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                     base_width_per_col=6, subplot_height=cfg.base_length,
@@ -912,7 +940,7 @@ def prepare_plot_data(
                     chunk_figs, _count = build_stack_figures(
                         df_chunk, effective_plot_name, '',
                         fm_stack_levels, fm_subplot_levels,
-                        rows=plot_rows, legend_position=cfg.legend,
+                        rows=x_rows, legend_position=cfg.legend,
                         xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                         base_width_per_col=6, subplot_height=cfg.base_length,
                         axis_bounds=axis_bounds,
@@ -928,7 +956,7 @@ def prepare_plot_data(
                     chunk_figs, _count = build_line_figures(
                         df_chunk, effective_plot_name, '',
                         fm_subplot_levels, fm_line_levels,
-                        rows=plot_rows, legend_position=cfg.legend,
+                        rows=x_rows, legend_position=cfg.legend,
                         xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                         base_width_per_col=6, subplot_height=cfg.base_length,
                         axis_bounds=axis_bounds,

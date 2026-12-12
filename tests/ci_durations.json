@@ -761,6 +761,7 @@
  "tests/plot_outputs/test_plot_unit_labels.py": 0.9,
  "tests/plot_outputs/test_stack_plot_order.py": 2.0,
  "tests/plot_outputs/test_storage_plots.py": 2.8,
+ "tests/plot_outputs/test_time_chunks.py": 0.6,
  "tests/process_inputs/test_ft2_import.py": 470.1,
  "tests/process_inputs/test_read_tabular_input_pipeline.py": 60.0,
  "tests/process_outputs/test_capacity_margin_outputs.py": 16.1,

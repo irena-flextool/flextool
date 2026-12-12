@@ -1523,7 +1523,7 @@ def compute_plot_plans_for_result(
     """
     from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config
     from flextool.plot_outputs.orchestrator import (
-        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member,
+        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member, time_chunked,
         reattach_file_level_for_color,
     )
     from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
@@ -1572,7 +1572,8 @@ def compute_plot_plans_for_result(
         # This prevents hourly variants from being marked unavailable when
         # spikes happen outside the displayed window.
         full_range = (0, len(df))
-        avail_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights)
+        avail_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
+                                              break_times=break_times)
         if avail_result is None:
             continue
         df_avail = avail_result[0]
@@ -1588,7 +1589,8 @@ def compute_plot_plans_for_result(
         # Apply dimension rules.  For time-series plans, use the full data
         # range so the plan can be rendered at any start/duration without
         # recomputing.  For bar charts, plot_rows is irrelevant.
-        dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights)
+        dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
+                                            break_times=break_times)
         if dim_result is None:
             continue
         df_processed, rules, chart_type, summed_dims, averaged_dims = dim_result
@@ -1664,7 +1666,7 @@ def compute_plot_plans_for_result(
             if cfg.multiply_by is not None:
                 df_fm = df_fm * cfg.multiply_by
 
-            if chart_type == 'time' and has_timeline_breaks(break_times):
+            if chart_type == 'time' and has_timeline_breaks(break_times) and not time_chunked(cfg):
                 file_level_names = [df_processed.columns.names[i] for i in file_levels]
                 df_fm = insert_timeline_breaks(
                     df_fm, break_times, period=file_member_period(file_member, file_level_names))
@@ -1737,7 +1739,7 @@ def compute_live_plan(
     (see :func:`compute_plot_plans_for_result`).
     """
     from flextool.plot_outputs.orchestrator import (
-        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member,
+        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member, time_chunked,
         reattach_file_level_for_color,
     )
     from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
@@ -1745,7 +1747,8 @@ def compute_live_plan(
         file_member_period, has_timeline_breaks, insert_timeline_breaks)
 
     full_range = (0, len(df))
-    dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights)
+    dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
+                                        break_times=break_times)
     if dim_result is None:
         return None
     df_processed, rules, chart_type, summed_dims, averaged_dims = dim_result
@@ -1808,7 +1811,7 @@ def compute_live_plan(
     if cfg.multiply_by is not None:
         df_fm = df_fm * cfg.multiply_by
 
-    if chart_type == 'time' and has_timeline_breaks(break_times):
+    if chart_type == 'time' and has_timeline_breaks(break_times) and not time_chunked(cfg):
         file_level_names = [df_processed.columns.names[i] for i in file_levels]
         df_fm = insert_timeline_breaks(
             df_fm, break_times, period=file_member_period(file_member, file_level_names))

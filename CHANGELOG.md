@@ -648,6 +648,12 @@ Behaviour changes).
 
 ### Fixes
 
+- **Weekly-average plots show their lines again.** The chunk-averaged time plots (`time_average_duration`, the
+  weekly "w" variants such as NodeGroup indicators, unit flows, node balance and costs) put empty gap rows between
+  the chunks of different time blocks, so a block of one week was a lone point between gaps and its line was not
+  drawn; the saved plots also kept the hourly plots' time-axis width, squeezing the weeks into the left edge. The
+  chunks now restart at each time block (no chunk averages steps of two blocks), are joined without gap rows, and
+  the time axis spans the chunks.
 - **Converting existing storages no longer refuses values a built-in storage carries.** The capacity coefficients
   of the connection or units in user constraints (`constraint_capacity_coeff`, `constraint_invested_capacity_coeff`,
   `constraint_retired_capacity_coeff`) become the storage's flow, charge or discharge capacity coefficients. An
