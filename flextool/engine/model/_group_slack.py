@@ -1130,7 +1130,8 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         requirement = M + demand,  demand = Σ_{n ∈ N(g)} −inflow_real / Δt
         deficit[t]  = requirement − counted (0 within solver precision, process_outputs._solver_noise);
                       binding step = argmax_t deficit (the first of equal ones)
-        shortfall   = vq_capacity_margin · group_capacity_for_scaling   (= max(0, max_t deficit) at the optimum)
+        shortfall   = vq_capacity_margin · group_capacity_for_scaling   (= max(0, max_t deficit) at the optimum;
+                      0 within solver precision of max(requirement, group_capacity_for_scaling))
         penalty_cost = shortfall · penalty_capacity_margin · 1000 · inflation_op / 1e6                 [M CUR]
         capacity_price = Σ_t dual(capacityMargin[g,d,t]) · icap / s / (1000 · inflation_op · bw)      [CUR/kW/a]
 
@@ -1265,7 +1266,7 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     wide = wide.with_columns(counted=pl.sum_horizontal(class_cols))
     # A deficit within solver precision of zero is 0 (process_outputs._solver_noise), so steps where the margin
     # binds tie and the first of them is the binding step, not the one the solver's noise favours.
-    from flextool.process_outputs._solver_noise import snap_difference_expr
+    from flextool.process_outputs._solver_noise import snap_difference_expr, snap_slack_expr
 
     wide = wide.with_columns(__deficit=snap_difference_expr(pl.col("requirement"), pl.col("counted")))
     binding = (wide.sort("g", "d", "__deficit", "__order", descending=[False, False, True, False])
@@ -1280,7 +1281,11 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
     infl = _param_utf8(d.p_inflation_op, ("d",), "infl")
     peak = _param_utf8(getattr(d, "pdGroup_peak_demand", None), ("g", "d"), "peak_demand")
     out = binding.join(vq, on=["g", "d"], how="left").join(gcs, on=["g", "d"], how="left")
-    out = out.with_columns(shortfall=pl.col("vq").fill_null(0.0) * pl.col("gcs").fill_null(1.0))
+    # The shortfall is 0 within solver precision of the requirement or the slack's unit (group_capacity_for_scaling),
+    # as nodeGroup_slack_capacity_margin (process_outputs.calc_slacks.snap_slack_variables).
+    out = out.with_columns(shortfall=snap_slack_expr(
+        pl.col("vq").fill_null(0.0) * pl.col("gcs").fill_null(1.0),
+        pl.max_horizontal(pl.col("requirement").abs(), pl.col("gcs").fill_null(1.0))))
     for frame, on in ((pen, ["g", "d"]), (infl_run, ["d"]), (infl, ["d"]), (peak, ["g", "d"])):
         if frame is not None:
             out = out.join(frame, on=on, how="left")

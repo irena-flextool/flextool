@@ -11,6 +11,10 @@ Two rules, one per kind of value:
   quantities, so a difference of 1e-6 MW between a 14 571 MW potential and the output at that potential is noise,
   while 1e-3 − 0.5e-3 is a real difference of small quantities.  A result derived from the difference (a share of
   it, its period sum) is computed from the snapped value.
+
+A slack read from the solution (loss of load, a reserve shortfall, ...) is the amount by which a constraint is
+relaxed, so it is judged by the size of that constraint: zero where ``|slack| ≤ DIFFERENCE_RTOL · scale``, and below
+the absolute :data:`FLOW_RESIDUAL_TOLERANCE` where it has no scale (:func:`snap_slack`).
 """
 from __future__ import annotations
 
@@ -64,6 +68,19 @@ def snap_difference(a, b, fill_value: float | None = None, scale=None):
     return np.where(np.abs(diff) <= DIFFERENCE_RTOL * size, 0.0, diff)
 
 
+def snap_slack(slack: pd.DataFrame, scale: pd.DataFrame | None) -> pd.DataFrame:
+    """*slack* (read from the solution) with every cell ``|slack| ≤ DIFFERENCE_RTOL · |scale|`` or
+    ``|slack| < FLOW_RESIDUAL_TOLERANCE`` set to exactly ``0.0``; empty cells stay empty.
+
+    *scale* is the size of the constraint the slack relaxes (a node's demand and flows, a reserve requirement, ...),
+    aligned to *slack* as in :func:`snap_difference` (a missing or empty cell has no scale and keeps the absolute
+    rule alone).
+    """
+    if slack.empty:
+        return slack
+    return clip_flow_residuals(snap_difference(slack, 0.0, scale=scale))
+
+
 def capacity_by_step(capacity: pd.DataFrame, index: pd.MultiIndex, processes) -> pd.DataFrame:
     """The capacity of *processes* (``r.entity_all_capacity``: period × process) on the ``(period, time)`` rows of
     *index*, as the *scale* of :func:`snap_difference`; a process without a capacity is 0 (no extra scale)."""
@@ -77,3 +94,9 @@ def snap_difference_expr(a: pl.Expr, b: pl.Expr, scale: pl.Expr | None = None) -
     diff = a - b
     sizes = [a.abs(), b.abs()] + ([scale.abs().fill_null(0.0)] if scale is not None else [])
     return pl.when(diff.abs() <= DIFFERENCE_RTOL * pl.max_horizontal(*sizes)).then(0.0).otherwise(diff)
+
+
+def snap_slack_expr(slack: pl.Expr, scale: pl.Expr | None) -> pl.Expr:
+    """The polars form of :func:`snap_slack` (a null scale keeps the absolute rule alone)."""
+    snapped = snap_difference_expr(slack, pl.lit(0.0), scale)
+    return pl.when(snapped.abs() < FLOW_RESIDUAL_TOLERANCE).then(0.0).otherwise(snapped)

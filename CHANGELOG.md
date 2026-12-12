@@ -26,7 +26,16 @@ Behaviour changes).
   storages, the net commodity flow behind CO2 emissions, the rooms of the ramp envelope, the end-of-life
   retirements and the cohort capacities. The binding step of a capacity margin is the first of the steps whose
   deficit is within that tolerance of the largest, not the one the solver's noise favoured. A run without real curtailment used to show curtailment of about 1e-6 MW in the hours its VRE
-  produced; it now shows none. Differences larger than that tolerance do not change.
+  produced; it now shows none. Differences larger than that tolerance do not change. Slacks are 0 where they are
+  at most 1e-6 of the size of the constraint they relax, or below 1e-9 where there is no such size: loss of load
+  and excess load against the node's demand and the flows into and out of it, the reserve shortfall against the
+  group's largest requirement, the inertia shortfall against the inertia limit, the non-synchronous excess against
+  the demand of the group, the capacity margin shortfall against its requirement and the storage plan shortfall
+  against the plan's target. Their group sums, period sums, penalty costs and shares follow; a run without real
+  loss of load used to show about 1e-8 MWh of it in every step.
+- **The loss of load and excess load of a node group count only the group's nodes.** The node group indicators
+  (`nodeGroup_gdt_p`, `nodeGroup_gd_p`, `nodeGroup_g_p`) summed the balance slack of every node of the model into
+  each group; a group's indicators now differ where nodes outside it had loss of load or excess load.
 - **Test version only (removed before the release):** the test version's FlexTool window, the runs it starts and
   `flextool-assistant` work on a copy `<name>.v85test.sqlite` (`.xlsx`) of each input source, made once next to it,
   keep the project settings in `settings.v85test.yaml` and write results to `output_*.v85test/` folders and

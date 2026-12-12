@@ -149,3 +149,17 @@ def test_horizon_shares_are_energy_ratios():
     assert g["6. Curtailed VRE of potential VRE"] == pytest.approx(440 / 1360)
     assert g["5. Inflow (horizon total)"] == pytest.approx(1080)
     assert vre["nodeGroup_VRE_share_g"].loc["total", "g"] == pytest.approx(920 / 1080)
+
+
+def test_loss_of_load_counts_only_the_group_nodes():
+    """Node ``m`` is balanced but outside group g: its loss of load 7, 9 is not g's.  g's node ``n`` has 2, 0 →
+    '1. Loss of load' 2, 0 MWh (1-h steps); excess load: m 1, 1 outside, n 0, 3 → 0, 3."""
+    par, s, v, r = _case(["t1", "t2"], [100, 50], [90, 70], [80, 30], [1, 1])
+    s.node_balance = ["n", "m"]
+    par.node_capacity_for_scaling = pd.Series({"n": 1.0, "m": 1.0})
+    dt = par.node_inflow.index
+    v.q_state_up = pd.DataFrame({"n": [2.0, 0.0], "m": [7.0, 9.0]}, index=dt)
+    v.q_state_down = pd.DataFrame({"n": [0.0, 3.0], "m": [1.0, 1.0]}, index=dt)
+    ind, _, _ = _run(par, s, v, r)
+    assert ind["1. Loss of load"].tolist() == [2.0, 0.0]
+    assert ind["3. Excess load"].tolist() == [0.0, 3.0]

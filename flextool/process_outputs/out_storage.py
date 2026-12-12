@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
+from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference, snap_slack
 
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
@@ -144,11 +144,21 @@ def storage_plan(par, s, v, r, debug):
     """What an upper solve's plan set for each storage at the horizon ends and period ends of the solves it contains,
     and how they met it (MWh): ``target`` (fix_quantity from the level plan of a solve with representative periods,
     or follow_quantity), ``floor`` (follow_quantity), ``level``, ``shortfall`` (follow_quantity) and ``clipped``
-    (the plan above the capacity of the solve).  Rows at those steps only.  Nothing without a plan."""
+    (the plan above the capacity of the solve).  Rows at those steps only.  Nothing without a plan.
+
+    The shortfall (the slack vq_follow_quantity_short) is 0 within solver precision of the node's largest
+    target, floor or level at the step (_solver_noise.snap_slack)."""
     plan = getattr(v, "storage_plan", None)
     if plan is None or plan.empty or plan.columns.nlevels < 2:
         return []
     plan = plan.copy()
+    parameter = plan.columns.get_level_values("parameter")
+    is_short = parameter == "shortfall"
+    if is_short.any():
+        short = plan.loc[:, is_short]
+        size = plan.loc[:, parameter.isin(["target", "floor", "level"])].abs().T.groupby(level="node").max().T
+        scale = size.reindex(columns=short.columns.get_level_values("node")).set_axis(short.columns, axis=1)
+        plan.loc[:, is_short] = snap_slack(short, scale)
     plan.columns = by_storage(plan.columns, s)
     return [(to_storage_unit(plan, s), 'storage_plan_dt_ep')]
 

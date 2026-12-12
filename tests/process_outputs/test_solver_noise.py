@@ -92,3 +92,115 @@ def test_the_capacity_sets_the_size_of_the_noise() -> None:
     assert _curtailment([0.05, 0.05], [0.05 - 1.1e-6, 0.04], 1000.0) == pytest.approx([0.0, 0.01])
     assert _curtailment([0.05, 0.05], [0.05 - 1.1e-6, 0.04], 1000.0)[0] == 0.0
     assert snap_difference(0.05, 0.05 - 1.1e-6)[()] != 0.0
+
+
+# --- Slacks read from the solution: 0 where |slack| ≤ 1e-6 · the size of the constraint they relax ---------------
+
+
+def _slack_case(q_up, inflow, *, ncs=1.0, flow=None, q_reserve=None, reserve_scale=None):
+    """par / s / v / r of one balanced node ``n`` over 1-h steps of period p1 (in memory, no DB): ``q_up`` the
+    vq_state_up values, ``inflow`` the node's inflow (MWh per step), ``flow`` a unit u's flow into n (MW)."""
+    from types import SimpleNamespace
+
+    steps = len(q_up)
+    index = pd.MultiIndex.from_tuples([("p1", f"t{i + 1}") for i in range(steps)], names=["period", "time"])
+    nodes = pd.Index(["n"], name="node")
+    fcols = pd.MultiIndex.from_tuples([("u", "u", "n")], names=["process", "source", "sink"])
+    empty_t = pd.DataFrame(index=index)
+    rcols = pd.MultiIndex.from_tuples([("primary", "up", "g")], names=["reserve", "updown", "node_group"])
+    par = SimpleNamespace(
+        node_capacity_for_scaling=pd.DataFrame({"n": [ncs]}, index=pd.Index(["p1"], name="period")),
+        node_inflow=pd.DataFrame({"n": inflow}, index=index, dtype=float),
+        step_duration=pd.Series(1.0, index=index),
+        reserve_upDown_group_shortfall_scale=(
+            pd.DataFrame([[reserve_scale]] * steps, index=index, columns=rcols) if reserve_scale is not None
+            else pd.DataFrame(index=index)),
+        group_inertia_limit=pd.DataFrame(index=index),
+        group_capacity_for_scaling=pd.DataFrame(index=pd.Index(["p1"], name="period")),
+    )
+    s = SimpleNamespace(groupNonSync=pd.Index([], name="group"), groupCapacityMargin=pd.Index([], name="group"),
+                        group_node=pd.MultiIndex.from_tuples([("g", "n")], names=["group", "node"]))
+    v = SimpleNamespace(
+        q_state_up=pd.DataFrame({"n": q_up}, index=index, dtype=float).rename_axis(columns=nodes.name),
+        q_state_down=pd.DataFrame({"n": [0.0] * steps}, index=index).rename_axis(columns=nodes.name),
+        q_reserve=(pd.DataFrame([[x] for x in q_reserve], index=index, columns=rcols) if q_reserve is not None
+                   else empty_t),
+        q_inertia=empty_t, q_non_synchronous=empty_t,
+        q_capacity_margin=pd.DataFrame(index=pd.Index(["p1"], name="period")),
+    )
+    r = SimpleNamespace(flow_dt=pd.DataFrame({fcols[0]: flow if flow is not None else [0.0] * steps},
+                                             index=index).set_axis(fcols, axis=1))
+    return par, s, v, r
+
+
+def test_loss_of_load_within_solver_precision_of_the_demand_is_zero() -> None:
+    """Demand 10000 MW (inflow −10000 MWh in a 1-h step): 8e-9 ≤ 1e-6 · 10000 = 1e-2 → 0; 0.5 > 1e-2 → kept."""
+    from flextool.process_outputs.calc_slacks import snap_slack_variables
+
+    par, s, v, r = _slack_case([8e-9, 0.5], [-10000.0, -10000.0])
+    snap_slack_variables(par, s, v, r)
+    assert v.q_state_up["n"].tolist() == [0.0, 0.5]
+
+
+def test_the_flows_into_the_node_set_the_size_when_the_demand_is_small() -> None:
+    """No inflow, node capacity for scaling 1e-3, 3000 MW flowing in: 2e-3 ≤ 1e-6 · 3000 = 3e-3 → 0; 0.5 kept."""
+    from flextool.process_outputs.calc_slacks import snap_slack_variables
+
+    par, s, v, r = _slack_case([2e-3 / 1e-3, 0.5 / 1e-3], [0.0, 0.0], ncs=1e-3, flow=[3000.0, 3000.0])
+    snap_slack_variables(par, s, v, r)
+    assert v.q_state_up["n"].tolist() == pytest.approx([0.0, 500.0])
+    assert v.q_state_up["n"].iloc[0] == 0.0
+
+
+def test_a_slack_without_a_scale_keeps_the_absolute_clip() -> None:
+    """Demand 0, no flows, node capacity for scaling 1e-6 (scale 1e-6 MW, relative bound 1e-12): 8e-9 MW is
+    kept, 5e-10 MW < 1e-9 is 0 (vq = MW / 1e-6)."""
+    from flextool.process_outputs.calc_slacks import snap_slack_variables
+
+    par, s, v, r = _slack_case([8e-9 / 1e-6, 5e-10 / 1e-6], [0.0, 0.0], ncs=1e-6)
+    snap_slack_variables(par, s, v, r)
+    assert v.q_state_up["n"].tolist() == pytest.approx([8e-3, 0.0])
+    assert v.q_state_up["n"].iloc[1] == 0.0
+
+
+def test_reserve_shortfall_within_solver_precision_of_the_requirement_is_zero() -> None:
+    """Reserve requirement (shortfall scale) 300 MW: vq 3e-10 · 300 = 9e-8 MW ≤ 3e-4 → 0; vq 0.01 → 3 MW kept."""
+    from flextool.process_outputs.calc_slacks import snap_slack_variables
+
+    par, s, v, r = _slack_case([0.0, 0.0], [-1.0, -1.0], q_reserve=[3e-10, 0.01], reserve_scale=300.0)
+    snap_slack_variables(par, s, v, r)
+    assert v.q_reserve.iloc[:, 0].tolist() == [0.0, 0.01]
+
+
+def test_snap_slack_rule() -> None:
+    """The helper alone: scale 10000, 8e-9 → 0 and 0.5 kept; no scale (NaN), 8e-9 kept, 5e-10 → 0."""
+    import polars as pl
+
+    from flextool.process_outputs._solver_noise import snap_slack, snap_slack_expr
+
+    slack = pd.DataFrame({"a": [8e-9, 0.5], "b": [8e-9, 5e-10]})
+    scale = pd.DataFrame({"a": [10000.0, 10000.0], "b": [np.nan, np.nan]})
+    out = snap_slack(slack, scale)
+    assert out["a"].tolist() == [0.0, 0.5] and out["b"].tolist() == [8e-9, 0.0]
+    frame = pl.DataFrame({"x": [8e-9, 0.5, 8e-9, 5e-10], "s": [1e4, 1e4, None, None]})
+    assert frame.select(snap_slack_expr(pl.col("x"), pl.col("s")).alias("x"))["x"].to_list() == [0.0, 0.5, 8e-9, 0.0]
+
+
+def test_storage_plan_shortfall_within_solver_precision_of_the_target_is_zero() -> None:
+    """Storage node s, target 5000 MWh: shortfall 2e-7 ≤ 1e-6 · 5000 = 5e-3 → 0; a real shortfall 40 is kept."""
+    from types import SimpleNamespace
+
+    from flextool.process_outputs import out_storage
+
+    index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+    cols = pd.MultiIndex.from_tuples([("s", "target"), ("s", "level"), ("s", "shortfall")],
+                                     names=["node", "parameter"])
+    plan = pd.DataFrame([[5000.0, 5000.0, 2e-7], [5000.0, 4960.0, 40.0]], index=index, columns=cols)
+    v = SimpleNamespace(storage_plan=plan)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(out_storage, "by_storage", lambda columns, s: columns)
+        mp.setattr(out_storage, "to_storage_unit", lambda frame, s: frame)
+        (table, name), = out_storage.storage_plan(None, None, v, None, False)
+    assert name == "storage_plan_dt_ep"
+    assert table[("s", "shortfall")].tolist() == [0.0, 40.0]
+    assert table[("s", "level")].tolist() == [5000.0, 4960.0]

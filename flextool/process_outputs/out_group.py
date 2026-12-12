@@ -169,14 +169,17 @@ def nodeGroup_indicators(par, s, v, r, debug):
             # node_capacity_for_scaling is complete over nodeBalance ∪
             # nodeBalancePeriod (⊇ q_state nodes), so direct column indexing
             # is safe.
-            upward_slack = v.q_state_up.mul(par.node_capacity_for_scaling[v.q_state_up.columns]).sum(axis=1).clip(lower=0)
+            up_nodes = v.q_state_up.columns.intersection(balance_nodes)
+            upward_slack = v.q_state_up[up_nodes].mul(par.node_capacity_for_scaling[up_nodes]).sum(axis=1).clip(lower=0)
             upward_slack = upward_slack.mul(step_dur)
         else:
             upward_slack = pd.Series(0, index=dt_index)
 
         # 6. Downward slack (MWh/step)
         if balance_nodes and not v.q_state_down.empty:
-            downward_slack = v.q_state_down.mul(par.node_capacity_for_scaling[v.q_state_down.columns]).sum(axis=1).clip(lower=0)
+            down_nodes = v.q_state_down.columns.intersection(balance_nodes)
+            downward_slack = (v.q_state_down[down_nodes].mul(par.node_capacity_for_scaling[down_nodes]).sum(axis=1)
+                              .clip(lower=0))
             downward_slack = downward_slack.mul(step_dur)
         else:
             downward_slack = pd.Series(0, index=dt_index)
