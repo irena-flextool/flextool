@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_difference
 
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
@@ -228,8 +229,9 @@ def storage_flow(par, s, v, r, debug):
         # The state side is in k × the storage's units, the node side in the node's (D57: each where measured).
         charge = f["into_storage"] / k
         values = {"charge": charge, "discharge": f["into_node"],
-                  "charge_loss": f["from_node"] - charge * c,
-                  "discharge_loss": f["from_storage"] / k - f["into_node"] / c,
+                  # The losses are differences of flows: 0 within solver precision (_solver_noise).
+                  "charge_loss": snap_difference(f["from_node"], charge * c),
+                  "discharge_loss": snap_difference(f["from_storage"] / k, f["into_node"] / c),
                   "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0) / k}
         for parameter in FLOW_PARAMETERS:
             columns[(storage, parameter)] = values[parameter]

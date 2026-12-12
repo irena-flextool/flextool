@@ -772,6 +772,7 @@
  "tests/process_outputs/test_separate_tables.py": 30.2,
  "tests/process_outputs/test_sheet_names.py": 0.8,
  "tests/process_outputs/test_slack_summary_weights.py": 0.1,
+ "tests/process_outputs/test_solver_noise.py": 1.0,
  "tests/process_outputs/test_storage_invest_dual.py": 51.9,
  "tests/process_outputs/test_storage_reserve_tables.py": 22.3,
  "tests/process_outputs/test_storage_tables.py": 10.0,

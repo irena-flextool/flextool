@@ -74,6 +74,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from flextool.process_outputs._solver_noise import snap_difference
+
 #: The bands of the envelope tables, in table order.
 UP_BANDS = ("units_up", "storage_up", "vre_up", "connections_up")
 DOWN_BANDS = ("units_down", "storage_down", "vre_down", "connections_down")
@@ -440,10 +442,11 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
             del pot_now
         del pot_next
 
-    up_a = cap - f2
+    # The rooms are differences of model quantities: 0 within solver precision of their size (_solver_noise).
+    up_a = snap_difference(cap, f2)
     down_a = f2.copy()
     if low is not None:
-        down_a[:, fl_pos] -= low
+        down_a[:, fl_pos] = snap_difference(down_a[:, fl_pos], low)
     del cap, low
 
     # Coarse processes: the coarse step durations in ρ̄; no room on the rows inside a coarse step.
@@ -513,8 +516,8 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
     sink_up, sink_down = up_a[:, sink_idx], down_a[:, sink_idx]
     if delta_p is not None:
         at = pd.Index(sink_idx).get_indexer(shift_pos)
-        sink_up[:, at] -= delta_p
-        sink_down[:, at] += delta_p
+        sink_up[:, at] = snap_difference(sink_up[:, at], delta_p)
+        sink_down[:, at] = snap_difference(sink_down[:, at], -delta_p)
     slope_now_d = np.nan_to_num(par.process_slope.reindex(index=rows, columns=procs[direct_pos])
                                 .to_numpy(dtype=float), nan=1.0)
     f2_d, up_d, down_d = f2[:, direct_pos], up_a[:, direct_pos], down_a[:, direct_pos]
@@ -596,8 +599,8 @@ def _connection_contributions(par, s, r, nx: _Next, shared: _Shared):
         [ends["process"], ["up"] * len(ends), ends["node"]])).to_numpy(dtype=float))
     r_down = np.nan_to_num(res.reindex(columns=pd.MultiIndex.from_arrays(
         [ends["process"], ["down"] * len(ends), ends["node"]])).to_numpy(dtype=float))
-    up = cap - f_in - r_up
-    down = f_in + cap * slope - r_down
+    up = snap_difference(cap, f_in + r_up)   # 0 within solver precision (_solver_noise)
+    down = snap_difference(f_in + cap * slope, r_down)
     coarse_dur = par.process_coarse_step_duration_dt
     if coarse_dur.shape[1] > 0:
         last = par.process_coarse_step_last_dt.reindex(index=rows, columns=conn).to_numpy(dtype=float)
@@ -730,7 +733,7 @@ def _storage_state(par, s, v, r, nx: _Next, dur_next: np.ndarray) -> "tuple[pd.I
     snk = flow.columns.get_level_values("sink")
     out_of = flow.loc[:, src.isin(stores)].T.groupby(level="source").sum().T.reindex(columns=stores)
     into = flow.loc[:, snk.isin(stores)].T.groupby(level="sink").sum().T.reindex(columns=stores)
-    draw = (out_of.fillna(0.0) - into.fillna(0.0)).reindex(rows).to_numpy(dtype=float)
+    draw = snap_difference(out_of.fillna(0.0), into.fillna(0.0)).reindex(rows).to_numpy(dtype=float)
     unitsize = par.entity_unitsize.reindex(stores).to_numpy(dtype=float)
     state_tab = v.state.reindex(columns=stores)
     state_now = state_tab.reindex(index=rows).to_numpy(dtype=float)
@@ -757,8 +760,9 @@ def _storage_state(par, s, v, r, nx: _Next, dur_next: np.ndarray) -> "tuple[pd.I
         state = np.where(np.isnan(linked), state_now, linked)
     state = state * unitsize[None, :]
     capacity = nx.by_period(r.entity_all_capacity, stores).to_numpy(dtype=float)
-    room_up_s = np.clip(state / dur_next[:, None] - draw, 0.0, None)
-    room_down_s = np.clip((capacity - state) / dur_next[:, None] + draw, 0.0, None)
+    # Differences of model quantities: 0 within solver precision of their size (_solver_noise).
+    room_up_s = np.clip(snap_difference(state / dur_next[:, None], draw), 0.0, None)
+    room_down_s = np.clip(snap_difference(snap_difference(capacity, state) / dur_next[:, None], -draw), 0.0, None)
     return stores, room_up_s, room_down_s
 
 

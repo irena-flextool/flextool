@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_difference
 from flextool.process_outputs.calc_capacity_flows import flows_with_startup
 
 
@@ -370,7 +371,7 @@ def compute_costs(par, s, v, r) -> None:
     flow_into_node_grouped = flow_into_node.T.groupby(level=[0, 2, 3]).sum().T
     flow_outof_node_grouped = flow_outof_node.T.groupby(level=[0, 1, 3]).sum().T
 
-    net_flow = flow_outof_node_grouped.sub(flow_into_node_grouped, fill_value=0)
+    net_flow = snap_difference(flow_outof_node_grouped, flow_into_node_grouped, fill_value=0)   # (_solver_noise)
     # Emissions are physical MWh, so only step_duration applies here (no
     # timestep_weight).  timestep_weight is added downstream on the monetary
     # group_cost_co2_dt to match the objective's CO2-price term

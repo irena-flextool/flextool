@@ -1,6 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_difference
 
 
 def compute_connection_flows(par, s, v, r) -> None:
@@ -55,18 +56,18 @@ def compute_connection_flows(par, s, v, r) -> None:
     conn_to_right.columns.names = ['process', 'node']
     right_to_conn.columns.names = ['process', 'node']
 
-    r.connection_dt = conn_to_right.droplevel('node', axis=1).sub(
-        conn_to_left.droplevel('node', axis=1), fill_value=0
-    )
+    # The net flows and the losses are differences of flows: within solver precision of their size they are 0
+    # (_solver_noise.snap_difference).
+    r.connection_dt = snap_difference(conn_to_right.droplevel('node', axis=1),
+                                      conn_to_left.droplevel('node', axis=1), fill_value=0)
     # Losses = total_out - total_in (negative when energy is lost in connections)
-    r.connection_losses_dt = (
-        conn_to_left.droplevel('node', axis=1)
-        .add(conn_to_right.droplevel('node', axis=1), fill_value=0)
-        .sub(left_to_conn.droplevel('node', axis=1), fill_value=0)
-        .sub(right_to_conn.droplevel('node', axis=1), fill_value=0)
+    r.connection_losses_dt = snap_difference(
+        conn_to_left.droplevel('node', axis=1).add(conn_to_right.droplevel('node', axis=1), fill_value=0),
+        left_to_conn.droplevel('node', axis=1).add(right_to_conn.droplevel('node', axis=1), fill_value=0),
+        fill_value=0,
     )
-    r.connection_to_left_node__dt = conn_to_left.sub(left_to_conn, fill_value=0)
-    r.connection_to_right_node__dt = conn_to_right.sub(right_to_conn, fill_value=0)
+    r.connection_to_left_node__dt = snap_difference(conn_to_left, left_to_conn, fill_value=0)
+    r.connection_to_right_node__dt = snap_difference(conn_to_right, right_to_conn, fill_value=0)
     # v_flow is MW — multiply by step_duration for MWh, then weight each
     # (d, t) by par.timestep_weight (=1.0 with no/uniform timeset_weights →
     # byte-identical) before the period sum and annualisation.

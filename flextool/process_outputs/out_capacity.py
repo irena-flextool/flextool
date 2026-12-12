@@ -1,5 +1,6 @@
 import pandas as pd
 
+from flextool.process_outputs._solver_noise import snap_difference_expr
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
 from flextool.process_outputs.out_storage import (
     by_storage,
@@ -256,8 +257,9 @@ def retirement_causes(cohorts, periods: list[str]):
                   .select("e", "block", d=pl.col("_i").replace_strict(dict(enumerate(periods)), return_dtype=pl.Utf8),
                           before=pl.col("capacity")))
     leaving = (before.join(held, on=["e", "block", "d"], how="left")
-                     .select("e", "d", leaving=(pl.col("before") - pl.col("capacity").fill_null(0.0)
-                                                - pl.col("retired_in_period").fill_null(0.0)).clip(lower_bound=0.0))
+                     .select("e", "d", leaving=snap_difference_expr(   # 0 within solver precision (_solver_noise)
+                         pl.col("before"), pl.col("capacity").fill_null(0.0) + pl.col("retired_in_period").fill_null(0.0)
+                     ).clip(lower_bound=0.0))
                      .group_by("e", "d").agg(pl.col("leaving").sum()))
     starts = pl.col("d_on") == pl.col("d")
     by_period = (rows.group_by("e", "d").agg(
@@ -268,7 +270,8 @@ def retirement_causes(cohorts, periods: list[str]):
     grid = rows.select("e").unique().join(pl.DataFrame({"d": periods}, schema={"d": pl.Utf8}), how="cross")
     return (grid.join(by_period, on=["e", "d"], how="left").join(leaving, on=["e", "d"], how="left")
                 .with_columns(pl.col("economic", "extended", "replaced", "leaving").fill_null(0.0))
-                .with_columns(end_of_life=(pl.col("leaving") - pl.col("extended")).clip(lower_bound=0.0) + 0.0)
+                .with_columns(end_of_life=snap_difference_expr(pl.col("leaving"), pl.col("extended"))
+                              .clip(lower_bound=0.0) + 0.0)
                 .with_columns(_o=pl.col("d").replace_strict(order, return_dtype=pl.Int64))
                 .sort("e", "_o")
                 .select("e", "d", *RETIREMENT_CAUSES))

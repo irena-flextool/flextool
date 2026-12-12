@@ -18,6 +18,14 @@ Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
+- **Results within solver precision of zero are exactly zero.** A result computed from two model quantities as
+  their difference is 0 where the difference is at most 1e-6 of the larger one (the solver meets its limits only to
+  such a tolerance): VRE curtailment (potential − output) and its share, the curtailed VRE of node groups, the net
+  flows, losses and leftward / rightward flows of connections, the net flow of a two-variable process, unit ramps,
+  node group net unit flows and internal losses, storage usage and the charge and discharge losses of built-in
+  storages, the net commodity flow behind CO2 emissions, the rooms of the ramp envelope and the end-of-life
+  retirements. A run without real curtailment used to show curtailment of about 1e-6 MW in the hours its VRE
+  produced; it now shows none. Differences larger than that tolerance do not change.
 - **Test version only (removed before the release):** the test version's FlexTool window, the runs it starts and
   `flextool-assistant` work on a copy `<name>.v85test.sqlite` (`.xlsx`) of each input source, made once next to it,
   keep the project settings in `settings.v85test.yaml` and write results to `output_*.v85test/` folders and

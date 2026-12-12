@@ -1,33 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-
-
-# Threshold below which LP residuals on flow variables are treated as exact
-# zero.  HiGHS's primal feasibility tolerance is 1e-8 (see HiGHS options),
-# so any output below 1e-9 is conclusively below solver precision and
-# represents zero.  Without this clip the wide-format flow CSVs round-trip
-# through ``pd.read_csv`` as ``float64`` while integer-zero goldens load
-# as ``int64``, causing ``pd.testing.assert_frame_equal`` to fail on dtype
-# even when values match under ``round_for_comparison``'s 4-decimal
-# threshold.
-#
-# Apply ONLY to the wide output frames destined for CSV write — never to
-# ``r.flow_dt`` itself, because curtailment derives ``potentialVRE - flow``
-# and small physically-meaningful curtailment values could otherwise be
-# masked.
-_FLOW_RESIDUAL_TOLERANCE: float = 1e-9
-
-
-def _clip_flow_residuals(df: pd.DataFrame) -> pd.DataFrame:
-    """Snap sub-femto LP residuals to exactly zero.
-
-    Returns a frame where every cell with ``|x| < 1e-9`` is replaced with
-    ``0.0``.  Empty / all-NaN frames are returned unchanged.
-    """
-    if df.empty:
-        return df
-    return df.mask(df.abs() < _FLOW_RESIDUAL_TOLERANCE, 0.0)
+from flextool.process_outputs._solver_noise import clip_flow_residuals, snap_difference
 
 
 def _indirect_units(s) -> set:
@@ -101,7 +75,7 @@ def unit_outputNode(par, s, v, r, debug):
 
     # Snap sub-femto HiGHS LP residuals to exact zero before emitting so the
     # CSV round-trip preserves the int dtype of zero-valued columns.
-    result_multi_dt = _clip_flow_residuals(result_multi_dt)
+    result_multi_dt = clip_flow_residuals(result_multi_dt)
 
     # Return timestep results
     results.append((result_multi_dt, 'unit_outputNode_dt_ee'))
@@ -114,7 +88,7 @@ def unit_outputNode(par, s, v, r, debug):
         result_multi_dt, par.timestep_weight,
         par.complete_period_share_of_year, par.step_duration,
     )
-    result_multi_d = _clip_flow_residuals(result_multi_d)
+    result_multi_d = clip_flow_residuals(result_multi_d)
 
     # Return period results
     results.append((result_multi_d, 'unit_outputNode_d_ee'))
@@ -160,7 +134,7 @@ def unit_inputNode(par, s, v, r, debug):
     result_multi_dt = _sort_unit_node_columns(result_multi_dt, indirect)
 
     # Snap sub-femto HiGHS LP residuals to exact zero (see ``unit_outputNode``).
-    result_multi_dt = _clip_flow_residuals(result_multi_dt)
+    result_multi_dt = clip_flow_residuals(result_multi_dt)
 
     # Return timestep results
     results.append((result_multi_dt, 'unit_inputNode_dt_ee'))
@@ -172,7 +146,7 @@ def unit_inputNode(par, s, v, r, debug):
         result_multi_dt, par.timestep_weight,
         par.complete_period_share_of_year, par.step_duration,
     )
-    result_multi_d = _clip_flow_residuals(result_multi_d)
+    result_multi_d = clip_flow_residuals(result_multi_d)
 
     # Return period results
     results.append((result_multi_d, 'unit_inputNode_d_ee'))
@@ -192,9 +166,9 @@ def unit_startup_energy(par, s, v, r, debug):
         return results
     energy_dt = draw[cols].mul(par.step_duration.reindex(draw.index), axis=0)
     energy_dt.columns = pd.MultiIndex.from_tuples(list(cols), names=['unit', 'node'])
-    energy_dt = _clip_flow_residuals(energy_dt)
+    energy_dt = clip_flow_residuals(energy_dt)
     results.append((energy_dt, 'unit_startup_energy_dt_ee'))
-    energy_d = _clip_flow_residuals(annualize_dt_to_d(
+    energy_d = clip_flow_residuals(annualize_dt_to_d(
         energy_dt, par.timestep_weight, par.complete_period_share_of_year))
     results.append((energy_d, 'unit_startup_energy_d_ee'))
     return results
@@ -245,7 +219,7 @@ def unit_VRE_curtailment_and_potential(par, s, v, r, debug):
         for col in r.flow_dt.columns:
             u, source, sink = col
             if u in vre_processes and (u, sink) in s.process_sink and (u, sink) in r.potentialVREgen_dt.columns:
-                curtail_dt[u, sink] = r.potentialVREgen_dt[(u, sink)] - r.flow_dt[col]
+                curtail_dt[u, sink] = snap_difference(r.potentialVREgen_dt[(u, sink)], r.flow_dt[col])
                 potential_dt[u, sink] = r.potentialVREgen_dt[(u, sink)]
 
         results.append((curtail_dt, 'unit_curtailment_outputNode_dt_ee'))

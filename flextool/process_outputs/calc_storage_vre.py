@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_difference
 
 _logger = logging.getLogger(__name__)
 
@@ -221,6 +222,6 @@ def compute_storage_and_vre(par, s, v, r) -> None:
     for n in usage_nodes:
         out = r.flow_dt.loc[:, sources == n].fillna(0.0).sum(axis=1)
         into = r.flow_dt.loc[:, sinks == n].fillna(0.0).sum(axis=1)
-        r_storage_usage[n] = (out - into) * duration
+        r_storage_usage[n] = snap_difference(out, into) * duration   # 0 within solver precision (_solver_noise)
     r.storage_usage_dt = pd.DataFrame(r_storage_usage, index=r.flow_dt.index, columns=usage_nodes, dtype=float)
     r.storage_usage_dt.columns.name = 'node'

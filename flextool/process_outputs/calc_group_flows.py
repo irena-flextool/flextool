@@ -1,6 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_difference
 
 
 def _with_startup_draws(node_to_unit: pd.DataFrame, r, s) -> "tuple[pd.DataFrame, pd.MultiIndex]":
@@ -184,9 +185,12 @@ def compute_group_flows(par, s, v, r) -> None:
     r.nodeGroupDispatch__group_aggregate_Group_to_unit_positive__dt = group_to_unit_selected_positive.T.groupby(level=['group', 'group_aggregate']).sum().T
     r.nodeGroupDispatch__group_aggregate_Group_to_unit_negative__dt = group_to_unit_selected_negative.T.groupby(level=['group', 'group_aggregate']).sum().T
 
-    r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt = r.nodeGroupDispatch__group_aggregate_Unit_to_group_positive__dt.sub(
+    # Net aggregates and internal losses are differences of flows: 0 within solver precision of their size.
+    r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt = snap_difference(
+        r.nodeGroupDispatch__group_aggregate_Unit_to_group_positive__dt,
         r.nodeGroupDispatch__group_aggregate_Group_to_unit_negative__dt, fill_value=0.0)
-    r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt = r.nodeGroupDispatch__group_aggregate_Group_to_unit_positive__dt.sub(
+    r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt = snap_difference(
+        r.nodeGroupDispatch__group_aggregate_Group_to_unit_positive__dt,
         r.nodeGroupDispatch__group_aggregate_Unit_to_group_negative__dt, fill_value=0.0)
 
     r.nodeGroupDispatch__group_aggregate_Group_to_unit__d = annualize_dt_to_d(r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
@@ -209,7 +213,7 @@ def compute_group_flows(par, s, v, r) -> None:
     node_to_unit_filtered.columns = group_losses_sets_node_to_unit
     unit_to_node_filtered.columns = group_losses_sets_unit_to_node
 
-    unit_losses_dt = node_to_unit_filtered.sub(unit_to_node_filtered, axis=1, fill_value=0.0)
+    unit_losses_dt = snap_difference(node_to_unit_filtered, unit_to_node_filtered, fill_value=0.0)
     r.nodeGroupDispatch_Internal_unit_losses__dt = unit_losses_dt
     r.nodeGroupDispatch_Internal_unit_losses__d = annualize_dt_to_d(r.nodeGroupDispatch_Internal_unit_losses__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 

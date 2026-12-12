@@ -2,6 +2,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight
+from flextool.process_outputs._solver_noise import snap_difference
 from flextool.process_outputs.out_storage import storage_group_flows
 
 
@@ -154,7 +155,7 @@ def nodeGroup_indicators(par, s, v, r, debug):
             [flow_cols.get_level_values('process'), flow_cols.get_level_values('sink')]
         ).isin(potential_cols) & flow_cols.isin(s.process_source_sink_alwaysProcess)
         profiled_flow_sum = r.flow_dt[flow_cols[profiled_arc]].mul(step_dur, axis=0).sum(axis=1)
-        curtailed_vre = (potential_sum - profiled_flow_sum).clip(lower=0)
+        curtailed_vre = snap_difference(potential_sum, profiled_flow_sum).clip(lower=0)   # (_solver_noise)
 
         # Filter balance nodes directly from the sets
         balance_set = set(s.node_balance) | set(s.node_balance_period)
