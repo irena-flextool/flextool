@@ -12,10 +12,11 @@ has a zip with Spine Toolbox, FlexTool and their own Python under *Assets*:
 
 1. Download the zip from the latest release and unzip it anywhere, for example to `C:\FlexTool`.
 2. Start `Flextool.bat` in the unzipped `Spine Toolbox` folder. It opens Spine Toolbox with the FlexTool project.
+   `FlexTool GUI.bat` in the same folder opens the [FlexTool GUI](flextool_gui_interface.md) instead; its projects
+   are in the `flextool\projects` folder of the bundle.
 3. To update FlexTool, download the zip of the newer release.
 
-The bundle needs neither Python nor Git. It does not include the FlexTool GUI (its Python has no tkinter); for the GUI,
-follow [Install with FlexTool GUI](install_gui.md).
+The bundle needs neither Python nor Git.
 
 ## Requirements
 

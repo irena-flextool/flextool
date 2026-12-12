@@ -119,6 +119,24 @@ jobs:
           Add-Content $pth "Lib/site-packages"
           Get-Content $pth
           if (-not (Select-String -Path $pth -Pattern '^import site' -Quiet)) { throw "import site not enabled in $pth" }
+      - name: Add Tk to embedded Python
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # The embeddable zip has no tkinter, which the FlexTool GUI needs.
+          # The runner's Python has the same full version (checked above), so
+          # its tkinter package, _tkinter extension, Tcl/Tk DLLs and Tcl
+          # library are copied as they are. _tkinter finds the Tcl library in
+          # <sys.prefix>/tcl, and sys.prefix of the embedded Python is its own
+          # folder (_internal/Python in the bundle).
+          $base = python -c "import sys; print(sys.base_prefix)"
+          Copy-Item -Recurse (Join-Path $base "Lib/tkinter") "embedded-python/Lib/tkinter"
+          Copy-Item -Recurse (Join-Path $base "tcl") "embedded-python/tcl"
+          $dlls = Get-ChildItem (Join-Path $base "DLLs") -File |
+            Where-Object { $_.Name -like "_tkinter*.pyd" -or $_.Name -like "tcl*.dll" -or $_.Name -like "tk*.dll" -or
+                           $_.Name -like "zlib*.dll" -or $_.Name -like "libtommath*.dll" }
+          $dlls | ForEach-Object { Copy-Item $_.FullName "embedded-python/"; Write-Output "  copied $($_.Name)" }
+          if (-not ($dlls | Where-Object { $_.Name -like "_tkinter*.pyd" })) { throw "no _tkinter extension in $base/DLLs" }
+          ./embedded-python/python.exe -c "import tkinter; print('Tcl/Tk', tkinter.Tcl().eval('info patchlevel'))"
       - name: Download get-pip.py
         run: |
           cd embedded-python
@@ -268,6 +286,14 @@ jobs:
           cd "dist/Spine Toolbox"
           $content = 'start "" ./spinetoolbox.exe flextool'
           Set-Content -Path Flextool.bat -Value $content
+          # The FlexTool GUI keeps its projects in the folder it starts in:
+          # the FlexTool clone, as the Toolbox project does.
+          $gui = @(
+            '@echo off',
+            'cd /d "%~dp0flextool"',
+            'start "" "%~dp0_internal\Python\pythonw.exe" -m flextool.gui'
+          )
+          Set-Content -Path "FlexTool GUI.bat" -Value $gui
       - name: "Size report: before slimming"
         run: |
           # Total size and the 20 largest entries. An entry is a file or folder
@@ -420,6 +446,15 @@ jobs:
           $broken = $check | Where-Object { $_ -and $_ -notmatch '^ipykernel \S+ requires debugpy, which is not installed\.$' -and $_ -ne 'No broken requirements found.' }
           if ($broken) { throw "pip check: $($broken -join '; ')" }
           & $py -m flextool.env_check
+      - name: "Smoke: the FlexTool GUI's Tk in the bundled Python"
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $py = Resolve-Path "dist/Spine Toolbox/_internal/Python/python.exe"
+          if (-not (Test-Path "dist/Spine Toolbox/_internal/Python/pythonw.exe")) { throw "no pythonw.exe for FlexTool GUI.bat" }
+          if (-not (Test-Path "dist/Spine Toolbox/FlexTool GUI.bat")) { throw "no FlexTool GUI.bat" }
+          # A window opened and closed again, then the GUI's modules imported
+          # (opening the main window would wait for a user).
+          & $py -c "import tkinter; r = tkinter.Tk(); r.withdraw(); r.update(); print('Tk', r.tk.call('info', 'patchlevel')); r.destroy(); import flextool.gui.main_window; print('flextool.gui imports ok')"
       - name: "Smoke: FlexTool runs from the clone, also when the bundle is moved"
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
