@@ -195,7 +195,9 @@ FAMILY = [
     ("group_invest_max_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)]],
      ("group", "ginv", "invest_max_period", 20), "p_group_invest_max_period", "g", "ginv", GROUP_ENTS,
      "invest_period"),
-    ("group_invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)]],
+    # the group's maximum its method reads: inf, no limit (what a missing one gave)
+    ("group_invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)],
+                                                  ["group", "ginv", "invest_max_period", S(float("inf"))]],
      ("group", "ginv", "invest_min_period", 30), "p_group_invest_min_period", "g", "ginv", GROUP_ENTS,
      "invest_period"),
 ]

@@ -448,7 +448,7 @@ def _eq_cumulative_capacity(b: _Build) -> None:
             rows = rows_src.join(cap_dt.select(axis).unique(), on=axis, how="semi")
             if rows.height == 0:
                 continue
-            check_max_cap(rows, cap_dt, axis, True, param_name=param_name)
+            check_max_cap(rows, cap_dt, axis, param_name=param_name)
             # A period with cumulative_max_capacity = inf has no row (no limit there).
             rows = without_no_limit_rows(rows, Param((axis, "d"), cap_frame), "upper")
             if rows.height == 0:
@@ -526,19 +526,19 @@ def _eq_group_entity_period(b: _Build) -> None:
     # ``gd_invest_period`` / ``gd_divest_period`` list a group's own invest/divest period's branch periods
     # too (#67); a branch period with no member actually invest/divest-eligible there (e.g. a branch's own
     # 0 beating the anchor's cost, #82) gets no row, not a vacuous 0 ≥ a positive floor.
-    for kind, sense, gd_idx, cap, sides, param_name in (
+    for kind, sense, gd_idx, cap, sides in (
         ("invest", "<=", d.gd_invest_period, d.p_group_invest_max_period,
          (("maxInvestGroup_entity_period_p", b.v_invest_p, "p"),
-          ("maxInvestGroup_entity_period_n", b.v_invest_n, "n")), "invest_max_period"),
+          ("maxInvestGroup_entity_period_n", b.v_invest_n, "n"))),
         ("invest", ">=", d.gd_invest_period, d.p_group_invest_min_period,
          (("minInvestGroup_entity_period_p", b.v_invest_p, "p"),
-          ("minInvestGroup_entity_period_n", b.v_invest_n, "n")), None),
+          ("minInvestGroup_entity_period_n", b.v_invest_n, "n"))),
         ("divest", "<=", d.gd_divest_period, d.p_group_retire_max_period,
          (("maxDivestGroup_entity_period_p", b.v_divest_p, "p"),
-          ("maxDivestGroup_entity_period_n", b.v_divest_n, "n")), "retire_max_period"),
+          ("maxDivestGroup_entity_period_n", b.v_divest_n, "n"))),
         ("divest", ">=", d.gd_divest_period, d.p_group_retire_min_period,
          (("minDivestGroup_entity_period_p", b.v_divest_p, "p"),
-          ("minDivestGroup_entity_period_n", b.v_divest_n, "n")), None),
+          ("minDivestGroup_entity_period_n", b.v_divest_n, "n"))),
     ):
         if not _has_rows(gd_idx) or cap is None:
             continue
@@ -560,16 +560,13 @@ def _eq_group_entity_period(b: _Build) -> None:
             # the branch's (inherited-or-own) cap, turning an unconstrained branch into an
             # infeasible one for the ">=" (min) sense.
             if kind == "invest" and _lead_time.active(d):
-                _group_period_limit_online(b, name, axis, var, unitsize, members, gd_idx, cap, sense, param_name)
+                _group_period_limit_online(b, name, axis, var, unitsize, members, gd_idx, cap, sense)
                 continue
             terms = (members.join(cells, on=axis, how="inner")
                      .join(gd_idx, on=["g", "d"], how="inner"))
             if terms.height == 0:
                 continue
             if sense == "<=":
-                # FA-12: only on (g, d) whose members have the variable.
-                check_max_cap(terms.select("g", "d").unique(), cap.frame, "g", True,
-                              param_name=param_name)
                 # A period with the group limit inf has no row (no limit there).
                 terms = without_no_limit_rows(terms, cap, "upper")
                 if terms.height == 0:
@@ -588,7 +585,7 @@ def _eq_group_entity_period(b: _Build) -> None:
 
 
 def _group_period_limit_online(b: _Build, name: str, axis: str, var, unitsize, members: pl.DataFrame,
-                               gd_idx: pl.DataFrame, cap: Param, sense: str, param_name: str | None) -> None:
+                               gd_idx: pl.DataFrame, cap: Param, sense: str) -> None:
     """The group per-period invest row with a construction lead time: the members' capacity coming online in d
     (decisions of this solve and capacity carried from earlier solves) against the group limit, over the (g, d)
     where a member's decision comes online, for the groups of ``gd_idx``."""
@@ -604,7 +601,6 @@ def _group_period_limit_online(b: _Build, name: str, axis: str, var, unitsize, m
         return
     over = rows.select("g", "d").unique().sort("g", "d")
     if sense == "<=":
-        check_max_cap(over, cap.frame, "g", True, param_name=param_name)  # FA-12
         over = without_no_limit_rows(over, cap, "upper")
         if over.height == 0:
             return
@@ -656,17 +652,15 @@ def _eq_group_invest_total(b: _Build) -> None:
     #     one branch meet the floor for every branch (Q3, same reason as the entity min side)
     # Changed from per-(g,d) "invested and still alive" rows to one row per group (per leaf);
     # processes and storage nodes of a group get separate rows.
-    for sense, cap, var, axis, legacy_name, path_name, always_path, param_name in (
+    for sense, cap, var, axis, legacy_name, path_name, always_path in (
         ("<=", d.p_group_invest_max_total, b.v_invest_p, "p",
-         "maxInvestGroup_entity_total_p", "maxInvestGroup_entity_total_path_p", False,
-         "invest_max_total"),
+         "maxInvestGroup_entity_total_p", "maxInvestGroup_entity_total_path_p", False),
         ("<=", d.p_group_invest_max_total, b.v_invest_n, "n",
-         "maxInvestGroup_entity_total_n", "maxInvestGroup_entity_total_path_n", False,
-         "invest_max_total"),
+         "maxInvestGroup_entity_total_n", "maxInvestGroup_entity_total_path_n", False),
         (">=", d.p_group_invest_min_total, b.v_invest_p, "p",
-         None, "minInvestGroup_entity_total_path_p", True, None),
+         None, "minInvestGroup_entity_total_path_p", True),
         (">=", d.p_group_invest_min_total, b.v_invest_n, "n",
-         None, "minInvestGroup_entity_total_path_n", True, None),
+         None, "minInvestGroup_entity_total_path_n", True),
     ):
         unitsize = _group_unitsize(d, axis)
         if cap is None or var is None or unitsize is None:
@@ -678,9 +672,6 @@ def _eq_group_invest_total(b: _Build) -> None:
         terms = members.join(var.frame.select(axis, "d").unique(), on=axis, how="inner")
         if terms.height == 0:
             continue
-        if sense == "<=":
-            # FA-12: only on g whose members have the variable.
-            check_max_cap(terms.select("g").unique(), cap.frame, "g", False, param_name=param_name)
         cap_g = Param(("g",), minus_prior(cap.frame, "g", group_prior(group_entity, prior, d, axis)))
         is_path, over, mask = leaf_rows(terms, "g", var, d_leaf)
         name = path_name if (always_path or is_path) else legacy_name
@@ -721,17 +712,15 @@ def _eq_group_divest_total(b: _Build) -> None:
     # Bounds the capacity a group retires over the chain; processes and storage nodes of a group
     # get separate rows.  Group retire_{max,min}_total is not a schema parameter, so these rows
     # are reachable only with off-schema data.
-    for sense, cap, var, axis, legacy_name, path_name, always_path, param_name in (
+    for sense, cap, var, axis, legacy_name, path_name, always_path in (
         ("<=", d.p_group_retire_max_total, b.v_divest_p, "p",
-         "maxDivestGroup_entity_total_p", "maxDivestGroup_entity_total_path_p", False,
-         "retire_max_total"),
+         "maxDivestGroup_entity_total_p", "maxDivestGroup_entity_total_path_p", False),
         ("<=", d.p_group_retire_max_total, b.v_divest_n, "n",
-         "maxDivestGroup_entity_total_n", "maxDivestGroup_entity_total_path_n", False,
-         "retire_max_total"),
+         "maxDivestGroup_entity_total_n", "maxDivestGroup_entity_total_path_n", False),
         (">=", d.p_group_retire_min_total, b.v_divest_p, "p",
-         None, "minDivestGroup_entity_total_path_p", True, None),
+         None, "minDivestGroup_entity_total_path_p", True),
         (">=", d.p_group_retire_min_total, b.v_divest_n, "n",
-         None, "minDivestGroup_entity_total_path_n", True, None),
+         None, "minDivestGroup_entity_total_path_n", True),
     ):
         unitsize = _group_unitsize(d, axis)
         built = _retire_built.decided(b, axis)
@@ -745,9 +734,6 @@ def _eq_group_divest_total(b: _Build) -> None:
         terms = members.join(cells.select(axis, "d").unique(), on=axis, how="inner")
         if terms.height == 0:
             continue
-        if sense == "<=":
-            # FA-12: only on g whose members have the variable.
-            check_max_cap(terms.select("g").unique(), cap.frame, "g", False, param_name=param_name)
         cap_g = Param(("g",), minus_prior(cap.frame, "g", group_prior(group_entity, prior, d, axis)))
         is_path, over, mask = leaf_rows(terms, "g", var if built is None else cells, d_leaf)
         name = path_name if (always_path or is_path) else legacy_name
@@ -817,7 +803,7 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
             over = over.join(cap_frame.select("g").unique(), on="g", how="semi")
             if over.height == 0:
                 continue
-            check_max_cap(over, cap_frame, "g", True, param_name=param_name)
+            check_max_cap(over, cap_frame, "g", param_name=param_name)
             # A period with cumulative_max_capacity = inf has no row (no limit there).
             over = without_no_limit_rows(over, cap, "upper")
             if over.height == 0:

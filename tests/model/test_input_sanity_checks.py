@@ -452,3 +452,52 @@ def test_a_missing_maximum_stops_the_run_before_the_solve(tmp_path_factory) -> N
     with pytest.raises(FlexToolConfigError) as err:
         run(tmp_path_factory, url, scen)
     assert _missing_message("unit", "mx_unit", "invest_period", "invest_max_period") in str(err.value)
+
+
+# ── a group's maximum likewise ───────────────────────────────────────────────────────────────────────────────────
+#
+# A group's invest_method (value list group_invest_methods, the same limit methods with not_active for "no limits")
+# reads the same maxima.  Before, a missing one was no limit (no row), unless another group set the parameter (then
+# an error in the model build).  Now it is an input error as for an entity.  The group mx_group has no members: the
+# check needs none.
+
+_MX_GROUP = [["group", "mx_group", None]]
+
+
+def _mx_group_error(tmp_path_factory, alt: str, values: list) -> str:
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN, entities=_MX_GROUP))
+    return str(err.value)
+
+
+@pytest.mark.parametrize("method", list(_READS))
+def test_a_missing_group_maximum_the_method_reads_is_an_error(tmp_path_factory, method) -> None:
+    msg = _mx_group_error(tmp_path_factory, f"mxg_{method}",
+                          [["group", "mx_group", "invest_method", b64(method, "str")]])
+    expected = [_missing_message("group", "mx_group", method, limit) for limit in _READS[method]]
+    assert msg == PREFIX + "\n  ".join(expected), msg
+
+
+@pytest.mark.parametrize("method", ["not_active", "invest_no_limit", "retire_no_limit", "invest_retire_no_limit"])
+def test_a_group_method_without_limits_needs_no_maximum(tmp_path_factory, method) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mxg_free_{method}", base_chain=PLANT_CHAIN, entities=_MX_GROUP,
+                       values=[["group", "mx_group", "invest_method", b64(method, "str")]]))
+
+
+@pytest.mark.parametrize("value", [0.0, float("inf")], ids=["zero", "inf"])
+def test_zero_and_inf_are_values_of_a_group_maximum(tmp_path_factory, value) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mxg_given_{value}", base_chain=PLANT_CHAIN, entities=_MX_GROUP,
+                       values=[["group", "mx_group", "invest_method", b64("invest_retire_period_total", "str")],
+                               *(["group", "mx_group", limit, _f(value)]
+                                 for limit in _READS["invest_retire_period_total"])]))
+
+
+def test_a_cumulative_limits_group_needs_one_of_its_limits(tmp_path_factory) -> None:
+    msg = _mx_group_error(tmp_path_factory, "mxg_cum",
+                          [["group", "mx_group", "invest_method", b64("cumulative_limits", "str")]])
+    assert msg == PREFIX + (
+        "group 'mx_group' has invest_method cumulative_limits, which needs cumulative_max_capacity and / or "
+        "cumulative_min_capacity, but the scenario gives neither. Give the limit (inf: no limit)."), msg
+    _validate(*make_db(tmp_path_factory, alt="mxg_cum_max", base_chain=PLANT_CHAIN, entities=_MX_GROUP, values=[
+        ["group", "mx_group", "invest_method", b64("cumulative_limits", "str")],
+        ["group", "mx_group", "cumulative_max_capacity", _f(100.0)]]))

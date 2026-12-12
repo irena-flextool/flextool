@@ -2754,7 +2754,7 @@ def validate_basic_sanity(src) -> None:
     * a maximum the entity's ``invest_method`` reads and the scenario does not give (:func:`_missing_maxima`):
       ``invest_max_period``, ``retire_max_period``, ``invest_max_total``, ``retire_max_total``, or for
       ``cumulative_limits`` neither ``cumulative_max_capacity`` nor ``cumulative_min_capacity`` (unit, connection,
-      node; a storage under its node's name); 0 and ``inf`` are values;
+      node, group; a storage under its node's name); 0 and ``inf`` are values;
     * ``lifetime_technical`` or ``payback_time`` ≤ 0 on a unit / connection / node that can invest or retire
       (``invest_method`` other than ``not_allowed``): the investment would be charged for no years.
     * no ``lifetime_technical`` on a unit / connection / node whose annuity needs it (:func:`_missing_lifetime`):
@@ -2848,7 +2848,7 @@ def validate_basic_sanity(src) -> None:
                             f"{lo} or raise {hi}.")
                         break
 
-    for cls in ("unit", "connection", "node"):
+    for cls in ("unit", "connection", "node", "group"):
         errors.extend(_missing_maxima(src, cls, methods[cls]))
     for cls in ("unit", "connection", "node"):
         investing = {e for e, m in methods[cls].items() if m != "not_allowed"}

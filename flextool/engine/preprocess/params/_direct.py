@@ -1520,8 +1520,8 @@ def p_group_invest_max_period_from_source(source: "InputSource",
     Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept (``filter_zero=False``) — an explicit 0 is a given value
-    (it binds, forbidding investment that period) and must not be read back as "no limit" by
-    ``check_max_cap`` (FA-12) once some other group sets ``invest_max_period``.
+    (it binds, forbidding investment that period); a group whose ``invest_method`` reads the limit has a value
+    (a missing one is an input error, ``validate_basic_sanity``).
     """
     resolved = resolve_param_shape(
         source, "group", "invest_max_period", period_filter=period_filter)

@@ -115,6 +115,7 @@ def test_a_group_invest_minimum_straddling_regions_is_refused(tmp_path_factory) 
     subproblems (each would have to build the whole minimum from its own members): split refuses it."""
     values = [["group", "wind_AB", "invest_method", b64("invest_period", "str")],
               ["group", "wind_AB", "invest_min_period", _period_map({"y2030": 100.0})],
+              ["group", "wind_AB", "invest_max_period", b64(float("inf"), "float")],  # no limit
               ["unit", "wind_B", "invest_method", b64("invest_period", "str")],
               ["unit", WIND, "invest_method", b64("invest_period", "str")],
               # the units' own maxima: 0, as a missing one was
@@ -144,10 +145,12 @@ _WIND_AB = [["group", "wind_AB", None], ["group__unit", ["wind_AB", WIND], None]
 
 
 @pytest.mark.solver
-def test_a_straddling_group_with_only_a_method_is_not_refused(tmp_path_factory) -> None:
-    """Review m1: a group over wind_A (region_A) and wind_B (region_B) with ``invest_method`` and no limit value
-    makes no limit row, so split does not refuse it: the Benders solve runs."""
+def test_a_straddling_group_without_a_binding_limit_is_not_refused(tmp_path_factory) -> None:
+    """Review m1: a group over wind_A (region_A) and wind_B (region_B) with ``invest_method`` and no binding limit
+    (``invest_max_total`` inf, the value its method needs) makes no limit row, so split does not refuse it: the
+    Benders solve runs."""
     values = [["group", "wind_AB", "invest_method", b64("invest_total", "str")],
+              ["group", "wind_AB", "invest_max_total", b64(float("inf"), "float")],
               ["unit", "wind_B", "invest_method", b64("invest_total", "str")],
               ["unit", WIND, "invest_method", b64("invest_total", "str")],
               # the units' own maxima: 0, as a missing one was

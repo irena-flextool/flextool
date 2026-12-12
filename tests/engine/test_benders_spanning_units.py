@@ -269,6 +269,9 @@ def _limit_group(members: list[str], param: str, value: float) -> tuple[list, li
     vals = [["group", "lim", "invest_method", b64("invest_period", "str")],
             ["group", "lim", param, b64({"index_type": "str", "index_name": "period", "data": [["p2020", value]]},
                                         "map")]]
+    if param != "invest_max_period":
+        # the maximum the method reads: inf, no limit (what a missing one gave)
+        vals.append(["group", "lim", "invest_max_period", b64(float("inf"), "float")])
     return ents, vals
 
 

@@ -685,8 +685,7 @@ def _tied_with_limits(method: str, limit: str, flow_value, own_value):
 
 
 @pytest.mark.parametrize("case, method, limit, flow_value, own_value, written, energy", [
-    # (the storage always has its own value: the engine stops a run where another entity's cap applies to it and it
-    # has none)
+    # (the storage always has its own value: a maximum its invest_method reads and lacks is an input error)
     # F <= 15 -> E <= 30 binds (below 44.44 and the own 1000): E 30, F 15
     ("flow_tighter", "invest_period", "invest_max_period", 15.0, 1000.0, 30.0, 30.0),
     # own E <= 20 is tighter than 30: E 20, F 10
