@@ -376,6 +376,19 @@ def _horizontal_bar_figure_width(
     return total_width
 
 
+def _vertical_bar_figure_height(layout: BarLayoutParams, n_rows: int, has_xlabel: bool) -> float:
+    """Height in inches of a vertical-bar figure with *n_rows* subplot rows: per row the subplot title, the value
+    axis (``base_bar_length``) and the rotated category labels, the gaps between rows, the figure title, the bottom
+    pad (and x-label), and the part of the legend that is taller than a value axis."""
+    cell_height = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD
+    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
+    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
+    total_height = content_height + TITLE_PAD + bottom_pad
+    if layout.legend_height > 0:
+        total_height += max(0, layout.legend_height - layout.base_bar_length)
+    return total_height
+
+
 def _build_bar_figure(
     effective_plots, df, key_name, plot_dir,
     stack_levels, stack_level_names,
@@ -628,13 +641,7 @@ def _build_bar_figure(
 
             total_width = max(row_total_widths) if row_total_widths else 1.0
             total_width += left_edge_pad
-            content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
-            total_height = content_height + TITLE_PAD + bottom_pad
-            # Add legend height excess
-            if layout and layout.legend_height > 0:
-                axes_h = layout.base_bar_length
-                legend_excess = max(0, layout.legend_height - axes_h)
-                total_height += legend_excess
+            total_height = _vertical_bar_figure_height(layout, n_rows, bool(xlabel))
 
             fig = Figure(figsize=(total_width, total_height))
 
@@ -825,11 +832,8 @@ def _build_bar_figure(
                 fig_w = layout.value_axis_width + bars_only_h + RIGHT_PAD
                 if layout.legend_width > 0:
                     fig_w += layout.legend_width + LEGEND_GAP
-                fig_h = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD + TITLE_PAD + bottom_pad
-                legend_excess = 0.0
-                if layout and layout.legend_height > 0:
-                    legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
-                    fig_h += legend_excess
+                fig_h = _vertical_bar_figure_height(layout, 1, bool(xlabel))
+                legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
                 fig = Figure(figsize=(fig_w, fig_h))
                 ax = fig.add_axes([
                     layout.value_axis_width / fig_w,

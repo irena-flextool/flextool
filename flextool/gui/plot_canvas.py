@@ -76,9 +76,9 @@ class PlotCanvas(ttk.Frame):
         self._cache = PlotCache()
         self._last_widget_size: tuple[int, int] = (0, 0)
         self._resize_pending: str | None = None
-        #: Called (no arguments) after a resize changed the plot area's width; the result viewer uses it to
-        #: re-fit the subplot columns and drawing width (``plan.fit_to_width``).
-        self.on_width_changed: Callable[[], None] | None = None
+        #: Called (no arguments) after a resize changed the plot area's width or height; the result viewer uses it
+        #: to re-fit the figure to the area (``fit_area.fit_to_area``).
+        self.on_size_changed: Callable[[], None] | None = None
         self._natural_size_inches: tuple[float, float] = (6.0, 4.0)
 
         # Render figures at a DPI that sizes the plot text to the plot
@@ -339,8 +339,8 @@ class PlotCanvas(ttk.Frame):
         if abs(w - old_w) > 4 or abs(h - old_h) > 4:
             self._cache.clear()
             self._last_widget_size = (w, h)
-            if abs(w - old_w) > 4 and self.on_width_changed is not None:
-                self.on_width_changed()
+            if self.on_size_changed is not None:
+                self.on_size_changed()
 
     def _fit_toolbar_font(self) -> None:
         from flextool.gui.ui_metrics import font_size
@@ -352,19 +352,23 @@ class PlotCanvas(ttk.Frame):
             except tk.TclError:
                 pass
 
-    def available_width_in(self) -> float | None:
-        """The width of the plot area in inches at the DPI the next figure is drawn at (what it may take without
-        a horizontal scroll bar), or ``None`` before the area is laid out.  Measured as if the vertical scroll bar
-        showed: a figure taller than the area gets one, which narrows the area without a resize event."""
+    def available_size_in(self) -> tuple[float, float] | None:
+        """The ``(width, height)`` of the plot area in inches at the DPI the next figure is drawn at (what it may
+        take without scroll bars), or ``None`` before the area is laid out.  Measured as if both scroll bars showed:
+        a figure larger than the area in one direction gets one, which narrows the area in the other without a
+        resize event."""
         w = self._scroll_canvas.winfo_width()
-        if w < 2:
+        h = self._scroll_canvas.winfo_height()
+        if w < 2 or h < 2:
             return None
         if not self._vscroll.winfo_ismapped():
             w -= self._vscroll.winfo_reqwidth()
+        if not self._hscroll.winfo_ismapped():
+            h -= self._hscroll.winfo_reqheight()
         dpi = self._detect_system_dpi()
         if dpi <= 0:
             return None
-        return max(w, 1) / dpi
+        return max(w, 1) / dpi, max(h, 1) / dpi
 
     def _size_and_draw(self) -> None:
         """Set the figure to its natural pixel size, update scroll region, draw."""

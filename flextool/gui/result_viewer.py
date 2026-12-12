@@ -687,9 +687,9 @@ class ResultViewer(tk.Toplevel):
 
         # ── Plot canvas ──────────────────────────────────────────────
         self._plot_canvas = PlotCanvas(right)
-        self._plot_canvas.on_width_changed = self._on_plot_width_changed
-        #: (plan, file index, (subplot columns, drawing width)) of the plan figure on screen: a resize that changes
-        #: what fits replots it (plan.fit_to_width).
+        self._plot_canvas.on_size_changed = self._on_plot_size_changed
+        #: How the plan figure on screen fits the plot area: ``(plan, paged plan, page, fit_area.AreaFit)``.  A
+        #: resize that changes what fits replots it (fit_area.page_to_area / fit_to_area).
         self._fit_state: tuple | None = None
         #: The left column's default width when no position was saved (_restore_sash_position), else None.
         self._default_left_px: int | None = None
@@ -3190,8 +3190,7 @@ class ResultViewer(tk.Toplevel):
                 start = self._start_var.get()
                 duration = self._duration_var.get()
                 plot_rows = (start, start + duration)
-                self._file_count = plan.total_file_count
-                self._file_index = min(self._file_index, max(0, self._file_count - 1))
+                paged, area = self._fit_plan(plan)
                 self._update_file_nav()
                 # build_figure_from_plan can be slow for plots with many
                 # bars / ticks (matplotlib does the heavy lifting). Run it
@@ -3200,10 +3199,9 @@ class ResultViewer(tk.Toplevel):
                 self._render_gen += 1
                 gen = self._render_gen
                 self._schedule_placeholder(gen, f"Rendering {variant.full_name}…")
-                max_width_in = self._fit_plan_columns(plan)
                 self._executor.submit(
                     self._build_figure_from_plan_async,
-                    gen, plan, self._file_index, plot_rows, variant, max_width_in,
+                    gen, paged, self._file_index, plot_rows, variant, area,
                 )
                 return
         except Exception:
@@ -3243,7 +3241,7 @@ class ResultViewer(tk.Toplevel):
         )
 
     def _build_figure_from_plan_async(
-        self, generation: int, plan, file_index, plot_rows, variant, max_width_in=None,
+        self, generation: int, plan, file_index, plot_rows, variant, area=None,
     ) -> None:
         """Run plan-based figure building on the background executor.
 
@@ -3256,7 +3254,7 @@ class ResultViewer(tk.Toplevel):
         from flextool.plot_outputs.plan import build_figure_from_plan
         t0 = time.perf_counter()
         try:
-            fig = build_figure_from_plan(plan, file_index, plot_rows, max_width_in)
+            fig = build_figure_from_plan(plan, file_index, plot_rows, area)
         except Exception as exc:
             self.after(0, self._on_figure_error, generation, str(exc), variant.result_key)
             return
@@ -3413,26 +3411,35 @@ class ResultViewer(tk.Toplevel):
         except Exception:
             pass  # prefetch failure is not critical
 
-    def _fit_plan_columns(self, plan) -> float | None:
-        """The plot area's width in inches for *plan*'s figure, remembering the subplot columns and drawing width
-        that fit it (:attr:`_fit_state`)."""
-        from flextool.plot_outputs.plan import fit_to_width
+    def _fit_plan(self, plan) -> tuple:
+        """``(paged plan, area)``: *plan* paged to the plot area (fit_area.page_to_area) and the area's ``(width,
+        height)`` in inches to draw its pages in.  Sets the file navigation's page count and remembers what fits
+        (:attr:`_fit_state`)."""
+        from flextool.plot_outputs.fit_area import fit_to_area, page_to_area
 
-        max_width_in = self._plot_canvas.available_width_in()
-        self._fit_state = (plan, self._file_index, fit_to_width(plan, self._file_index, max_width_in))
-        return max_width_in
+        area = self._plot_canvas.available_size_in() or (None, None)
+        paged = page_to_area(plan, *area)
+        self._file_count = paged.total_file_count
+        self._file_index = min(self._file_index, max(0, self._file_count - 1))
+        self._fit_state = (plan, paged, self._file_index, fit_to_area(paged, self._file_index, *area))
+        return paged, area
 
-    def _on_plot_width_changed(self) -> None:
-        """Replot when the plot area's new width fits different subplot columns or a different drawing width (the
-        configured ``subplots_per_row`` and drawing width are maximums)."""
-        from flextool.plot_outputs.plan import fit_to_width
+    def _on_plot_size_changed(self) -> None:
+        """Replot when the plot area's new size fits a different figure: other pages, subplot columns, drawing
+        width or free vertical length (the configured sizes are maximums).  A new paging keeps the first subplot
+        of the page on screen."""
+        from flextool.plot_outputs.fit_area import fit_to_area, page_holding, page_to_area
 
         if self._fit_state is None or self._mode.get() not in ("single", "comparison"):
             return
-        plan, file_index, fit = self._fit_state
-        if plan is not self._live_plan or file_index != self._file_index:
+        area = self._plot_canvas.available_size_in() or (None, None)
+        plan, paged, page, fit = self._fit_state
+        if plan is not self._live_plan or page != self._file_index:
             return
-        if fit_to_width(plan, file_index, self._plot_canvas.available_width_in()) != fit:
+        new_paged = page_to_area(plan, *area)
+        new_page = page_holding(new_paged, paged.file_batches[page][0]) if paged.file_batches[page] else page
+        if new_paged.file_batches != paged.file_batches or fit_to_area(new_paged, new_page, *area) != fit:
+            self._file_index = new_page
             self._trigger_replot()
 
     def _trigger_replot(self) -> None:
@@ -3584,15 +3591,14 @@ class ResultViewer(tk.Toplevel):
         start = self._start_var.get()
         duration = self._duration_var.get()
         plot_rows = (start, start + duration)
-        self._file_count = plan.total_file_count
-        self._file_index = min(self._file_index, max(0, self._file_count - 1))
+        paged, area = self._fit_plan(plan)
         self._update_file_nav()
-        fig = build_figure_from_plan(plan, self._file_index, plot_rows, self._fit_plan_columns(plan))
+        fig = build_figure_from_plan(paged, self._file_index, plot_rows, area)
         if fig is not None:
             self._plot_canvas.display_figure(fig)
             logger.info(
                 "Comparison %s (merged-config): file %d/%d",
-                variant.result_key, self._file_index, plan.total_file_count,
+                variant.result_key, self._file_index, paged.total_file_count,
             )
         else:
             self._plot_canvas.show_message(

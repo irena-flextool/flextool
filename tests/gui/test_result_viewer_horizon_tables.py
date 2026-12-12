@@ -55,8 +55,8 @@ class _Canvas:
     def show_message(self, text):
         self.message = text
 
-    def available_width_in(self):
-        return None             # not laid out: the configured subplot columns
+    def available_size_in(self):
+        return None             # not laid out: the configured sizes
 
 
 class _Viewer(ResultViewer):

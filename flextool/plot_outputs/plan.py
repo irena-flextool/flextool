@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field, replace
-import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,6 +21,7 @@ import numpy as np
 
 from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
 from flextool.safe_names import safe_file_component
+from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
 from flextool.plot_outputs.unit_labels import AxisLabeler
 import pandas as pd
 
@@ -187,6 +187,10 @@ class PlotPlan:
     expand_axis_level_names: list[str] = field(default_factory=list)
     grouped_bar_levels: list[int] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
+
+    # A plan paged to a plot area (page_to_area, on screen only; never saved): per file, the position of its first
+    # subplot in the planned file it came from.  None: the planned files.
+    page_offsets: list[int] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -478,79 +482,11 @@ def _select_time_columns(df: pd.DataFrame, selector: list) -> pd.DataFrame:
     return df[valid] if valid else df
 
 
-#: The narrowest drawing area, in inches, a figure is shrunk to on screen (:func:`fit_to_width`): about six
-#: 10-pt tick labels side by side.  Below it the plot area gets a horizontal scroll bar instead.
-MIN_DRAWING_WIDTH_IN = 3.0
-
-
-def _file_ylabel(plan: PlotPlan, file_index: int):
-    return (plan.batch_ylabels[file_index] if plan.batch_ylabels and file_index < len(plan.batch_ylabels)
-            else plan.ylabel)
-
-
-def fit_to_width(plan: PlotPlan, file_index: int, max_width_in: float | None) -> tuple[int, float | None]:
-    """``(subplot columns, drawing width)`` of file *file_index* of *plan* on a plot area *max_width_in* inches
-    wide.
-
-    ``plan.subplots_per_row`` and the plan's drawing width (``base_width`` of a line / stack figure,
-    ``base_bar_length`` of a horizontal bar figure) are maximums on screen:
-
-    * a line or stack figure first drops subplot columns, down to one, until it fits;
-    * then the drawing width shrinks, down to :data:`MIN_DRAWING_WIDTH_IN`, until it fits (wider than the
-      area below that: the plot area scrolls).  Labels and legends keep their size.
-
-    Bar plans keep their columns (their files are batched for ``subplots_per_row`` at plan time: no grid row
-    split, the per-column item limit); horizontal bars shrink their bar length the same way, vertical bars (whose
-    width comes from the number of bars) keep it.  The drawing width is ``None`` when unchanged, and
-    *max_width_in* ``None`` (a file written to disk) changes nothing.
-    """
-    spr = max(plan.subplots_per_row, 1)
-    if max_width_in is None or not 0 <= file_index < len(plan.file_batches):
-        return spr, None
-    n_subs = len(plan.file_batches[file_index])
-    has_ylabel = bool(_file_ylabel(plan, file_index))
-    if plan.chart_type in ('lines', 'stack') and plan.layout_type == 'line':
-        from flextool.plot_outputs.plot_lines import _line_figure_widths
-        from flextool.plot_outputs.subplot_helpers import LineLayoutParams
-
-        layout = LineLayoutParams(**plan.layout_params)
-
-        def width(n: int, drawing: float) -> float:
-            return _line_figure_widths(replace(layout, base_width=drawing), n, plan.legend_position,
-                                       has_ylabel)[2]
-
-        drawing = layout.base_width
-        n_cols = min(spr, n_subs)
-        while n_cols > 1 and width(n_cols, drawing) > max_width_in:
-            n_cols -= 1
-        n_cols = max(n_cols, 1)
-    elif plan.chart_type == 'bar' and plan.layout_type == 'bar' and plan.bar_orientation == 'horizontal':
-        from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_width
-        from flextool.plot_outputs.subplot_helpers import BarLayoutParams
-
-        layout = BarLayoutParams(**plan.layout_params)
-
-        def width(n: int, drawing: float) -> float:
-            return _horizontal_bar_figure_width(replace(layout, base_bar_length=drawing), n,
-                                                plan.legend_position, has_ylabel)
-
-        drawing = layout.base_bar_length
-        n_cols = min(spr, n_subs)
-    else:
-        return spr, None
-    excess = width(n_cols, drawing) - max_width_in
-    if excess <= 0 or drawing <= MIN_DRAWING_WIDTH_IN:
-        return (n_cols if plan.chart_type != 'bar' else spr), None
-    # Whole tenths of an inch (rounded down, so the figure fits): a resize redraws only when it changes by one.
-    fitted = max(MIN_DRAWING_WIDTH_IN, math.floor((drawing - excess / max(n_cols, 1)) * 10) / 10)
-    return (n_cols if plan.chart_type != 'bar' else spr), fitted
-
-
 def build_figure_from_plan(
     plan: PlotPlan,
     file_index: int = 0,
     plot_rows: tuple[int, int] | None = None,
-    max_width_in: float | None = None,
+    area: tuple[float | None, float | None] | None = None,
 ) -> 'Figure | None':
     """Build a single Figure from a pre-computed PlotPlan.
 
@@ -559,15 +495,16 @@ def build_figure_from_plan(
 
     For time-series plans whose *processed_df* covers the full timeline,
     pass *plot_rows* ``(start, start + duration)`` to display a sub-range.
-    *max_width_in* (the width available on screen, in inches) lets the
-    figure use fewer subplot columns and a narrower drawing area than
-    configured (:func:`fit_to_width`).
+    *area* (the ``(width, height)`` available on screen, in inches) lets the
+    figure use fewer subplot columns, a narrower drawing area and a shorter
+    free vertical length than configured (:func:`fit_to_area`; page the plan
+    with :func:`page_to_area` first).
     """
     from flextool.plot_outputs.subplot_helpers import LineLayoutParams, BarLayoutParams
 
     if file_index >= plan.total_file_count or file_index < 0:
         return None
-    subplots_per_row, drawing_width = fit_to_width(plan, file_index, max_width_in)
+    subplots_per_row, drawing_width, free_height = fit_to_area(plan, file_index, *(area or (None, None)))
 
     # For time-series plans, slice to the requested window.
     # When slicing, use pre-computed global y-ranges so the axis stays stable.
@@ -617,8 +554,7 @@ def build_figure_from_plan(
         return None
 
     # The axis labels of this file (per-file labels when the units differ by file).
-    xlabel = (plan.batch_xlabels[file_index] if plan.batch_xlabels and file_index < len(plan.batch_xlabels)
-              else plan.xlabel)
+    xlabel = _file_xlabel(plan, file_index)
     ylabel = _file_ylabel(plan, file_index)
 
     # Reconstruct time_index
@@ -631,6 +567,8 @@ def build_figure_from_plan(
         layout = LineLayoutParams(**plan.layout_params)
         if drawing_width is not None:
             layout = replace(layout, base_width=drawing_width)
+        if free_height is not None:
+            layout = replace(layout, subplot_height=free_height)
     elif plan.layout_type == 'bar':
         # The category-label margin is computed once at plan-build time
         # (_compute_bar_layout → _bar_label_width_inches: the longest label
@@ -639,13 +577,18 @@ def build_figure_from_plan(
         # area stays at the same horizontal position when paging, and render
         # stays fast (no recompute).
         layout = BarLayoutParams(**plan.layout_params)
-        if drawing_width is not None:
-            layout = replace(layout, base_bar_length=drawing_width)
+        # Horizontal bars fit their length to the width, vertical bars to the height (at most one is set).
+        if drawing_width is not None or free_height is not None:
+            layout = replace(layout, base_bar_length=drawing_width if drawing_width is not None else free_height)
     else:
         return None
 
-    # Determine axis bounds — use global y-ranges when time-slicing
+    # Determine axis bounds — use global y-ranges when time-slicing.  Per-subplot bounds of a page keep the
+    # subplots of the planned file the page came from.
     axis_bounds = plan.axis_bounds
+    offset = plan.page_offsets[file_index] if plan.page_offsets else 0
+    if offset and axis_bounds and len(axis_bounds) > 1:
+        axis_bounds = list(axis_bounds[offset:]) + [None] * offset
     if use_global_y_ranges and plan.subplot_y_ranges:
         # Slice to match the current batch (batch_indices are global positions)
         axis_bounds = [
@@ -705,7 +648,7 @@ def build_figure_from_plan(
             xlabel, ylabel,
             plan.bar_orientation, plan.base_bar_length,
             value_fmt,
-            plan.axis_bounds, plan.axis_tick_format,
+            axis_bounds, plan.axis_tick_format,
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             plan.skip_data_with_only_zeroes,

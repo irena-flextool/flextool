@@ -340,6 +340,16 @@ def _line_figure_widths(
     return cell_width, left_edge, total_width
 
 
+def _line_figure_height(layout: LineLayoutParams, n_rows: int, has_titles: bool, has_xlabel: bool) -> float:
+    """Height in inches of a line or stack figure with *n_rows* subplot rows: the figure title, each row's subplot
+    title (when the subplots have titles) and drawing area, the gaps between rows (time and period tick labels) and
+    the bottom pad (tick labels, the x-label)."""
+    cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
+    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
+    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
+    return TITLE_PAD + content_height + bottom_pad
+
+
 def _build_lines_figure(
     effective_plots, plot_name, sub_levels, line_level_names, time_index,
     subplots_per_row, legend_position,
@@ -365,15 +375,11 @@ def _build_lines_figure(
 
     # Only reserve space for subplot titles when at least one exists
     has_titles = any(title is not None for title, _ in effective_plots)
-    subplot_vpad = SUBPLOT_VPAD if has_titles else 0
 
     # ── Figure sizing ──
     cell_width, left_edge, total_width = _line_figure_widths(layout, n_cols, legend_position, bool(ylabel))
-
-    cell_height = layout.subplot_height + subplot_vpad
-    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
-    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if xlabel else 0)
-    total_height = TITLE_PAD + content_height + bottom_pad
+    cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
+    total_height = _line_figure_height(layout, n_rows, has_titles, bool(xlabel))
 
     # ── Axes placement ──
     fig = Figure(figsize=(total_width, total_height))
@@ -730,15 +736,11 @@ def _build_stack_figure(
 
     # Only reserve space for subplot titles when at least one exists
     has_titles = any(title is not None for title, _ in effective_plots)
-    subplot_vpad = SUBPLOT_VPAD if has_titles else 0
 
     # ── Figure sizing ──
     cell_width, left_edge, total_width = _line_figure_widths(layout, n_cols, legend_position, bool(ylabel))
-
-    cell_height = layout.subplot_height + subplot_vpad
-    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
-    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if xlabel else 0)
-    total_height = TITLE_PAD + content_height + bottom_pad
+    cell_height = layout.subplot_height + (SUBPLOT_VPAD if has_titles else 0)
+    total_height = _line_figure_height(layout, n_rows, has_titles, bool(xlabel))
 
     # ── Axes placement ──
     fig = Figure(figsize=(total_width, total_height))

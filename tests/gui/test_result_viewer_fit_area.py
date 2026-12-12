@@ -1,0 +1,90 @@
+"""The result viewer fits a plan figure to the plot area: a file whose subplot rows do not fit is shown as pages, and
+a resize that changes the paging or the fit replots, keeping the first subplot of the page on screen.
+
+Fixture: a line plot of three nodes (one subplot each, titled), ``subplots_per_row`` 1, ``base_length`` (subplot
+height) 4 in, no x-label.  Heights (plot_lines.py: TITLE_PAD 0.3, BOTTOM_PAD 0.6, SUBPLOT_VPAD 0.25, INTER_ROW_GAP
+0.5): height(r, h) = 0.9 + r (h + 0.25) + 0.5 (r - 1).  Three rows need 3 · 2.5 + 2.65 = 10.15 in at the 2.5-in
+minimum: an 8-in area holds two rows (3.25 r + 0.4 <= 8), so pages [node0, node1] and [node2]; a 20-in area holds
+the three rows at the full 4 in (14.65 in).  No Tk window is opened.
+"""
+from __future__ import annotations
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+from flextool.gui.result_viewer import ResultViewer  # noqa: E402
+from flextool.plot_outputs.config import PlotConfig  # noqa: E402
+from flextool.plot_outputs.plan import compute_live_plan  # noqa: E402
+
+
+class _Var:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+
+class _Canvas:
+    def __init__(self, size):
+        self.size = size
+
+    def available_size_in(self):
+        return self.size
+
+
+class _Viewer:
+    """What ``_fit_plan`` / ``_on_plot_size_changed`` touch."""
+
+    def __init__(self, plan, size):
+        self._plot_canvas = _Canvas(size)
+        self._mode = _Var("single")
+        self._live_plan = plan
+        self._file_index = 0
+        self._file_count = 1
+        self._fit_state = None
+        self.replots = 0
+
+    def _fit_plan(self, plan):
+        return ResultViewer._fit_plan(self, plan)
+
+    def _on_plot_size_changed(self):
+        return ResultViewer._on_plot_size_changed(self)
+
+    def _trigger_replot(self):
+        self.replots += 1
+        self._fit_plan(self._live_plan)
+
+
+def _plan():
+    times = [f"t{i:02d}" for i in range(24)]
+    cols = pd.MultiIndex.from_tuples([(f"node{k}",) for k in range(3)], names=["node"])
+    df = pd.DataFrame(np.arange(72.0).reshape(24, 3), index=pd.Index(times, name="time"), columns=cols)
+    cfg = PlotConfig(map_dimensions_for_plots=["t_e", "t_u"], subplots_per_row=1, base_length=4.0)
+    return compute_live_plan(df, cfg, "Flows")
+
+
+def test_rows_that_do_not_fit_are_pages_and_a_resize_keeps_the_subplot_on_screen():
+    plan = _plan()
+    assert plan.file_batches == [[0, 1, 2]]
+    viewer = _Viewer(plan, (20.0, 8.0))
+    paged, area = viewer._fit_plan(plan)
+    assert area == (20.0, 8.0)
+    assert paged.file_batches == [[0, 1], [2]] and viewer._file_count == 2
+    assert viewer._fit_state[3].height == 3.0                       # 2h + 1.9 <= 8 -> 3.05 -> 3.0
+
+    viewer._file_index = 1                                          # the user pages to node2
+    viewer._fit_plan(plan)
+    viewer._plot_canvas.size = (20.0, 20.0)                         # the window grows: one page at 4 in
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 1
+    assert viewer._file_count == 1 and viewer._file_index == 0      # the page that holds node2
+    assert viewer._fit_state[3].height is None
+
+    viewer._plot_canvas.size = (20.0, 19.0)                         # still holds 14.65 in: nothing to redraw
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 1
