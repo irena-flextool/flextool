@@ -248,7 +248,11 @@ def test_coefficient_gives_zero_cost_entity_its_variables(tmp_path_factory, kind
                  ["unit", "wind_plant", "invest_cost", b64(0.0, "float")],
                  ["unit", "wind_plant", "fixed_cost", b64(0.0, "float")],
                  ["constraint", "c_link", "constant", b64(-1.0e9, "float")],
-                 ["unit", "wind_plant", kind, _map({"c_link": 1.0})]])
+                 ["unit", "wind_plant", kind, _map({"c_link": 1.0})],
+                 # without coal_invest, coal_plant's invest_period_total (from the invest_* alternatives) has no
+                 # maxima of its own: 0, what the missing ones gave
+                 ["unit", "coal_plant", "invest_max_period", b64(0.0, "float")],
+                 ["unit", "coal_plant", "invest_max_total", b64(0.0, "float")]])
     single_wind = ["wind_invest" if a == "coal_invest" else a for a in SINGLE]
     url, scen = make_db(tmp_path_factory, alt=f"uc_link_{kind[11:20]}", values=values, base_chain=single_wind,
                         entities=[["constraint", "c_link", None]])

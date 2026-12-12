@@ -15738,26 +15738,6 @@
     ],
     [
       "unit",
-      "coal_plant",
-      "invest_max_period",
-      [
-        "MC4w",
-        "float"
-      ],
-      "coal"
-    ],
-    [
-      "unit",
-      "coal_plant",
-      "invest_max_total",
-      [
-        "MC4w",
-        "float"
-      ],
-      "coal"
-    ],
-    [
-      "unit",
       "csp_backup_boiler",
       "conversion_method",
       [
