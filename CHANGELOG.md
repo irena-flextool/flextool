@@ -504,6 +504,9 @@ Behaviour changes).
 
 ### Improvements
 
+- A value axis with a fixed tick format (`axis_tick_format`, e.g. `'1,.0f'` of the *Curtailment amount* plots or
+  `'.0%'` of the shares) gets more decimals where the format would print the same label for different ticks: an
+  axis from 0 to 0.000002 MWh/h read 0, 0, 0, … and now reads 0.0000000, 0.0000005, …
 - **The ramp envelope is one plot, drawn alike everywhere.** The Result viewer's *Ramp envelope* view (Dispatch
   mode, for a node or a node group) and the comparison's `ramp_envelope_*` plots stack the bands cumulatively, the
   up bands above zero and the down bands below it, with units nearest zero, then storage, VRE and connections; the
