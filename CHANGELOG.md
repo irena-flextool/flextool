@@ -277,6 +277,10 @@ Behaviour changes).
   lower-level solve starting from the upper solve's level, a rolling solve's cyclic or scope start), were off by
   `storage_state_start` × the retired or extended capacity. Both now use the capacity the model uses; models without
   retired built or extended storage capacity do not change.
+- **Shorter default vertical bar plots.** The default plot settings draw the value axis of vertical bar plots at
+  most 6 inches long, so a plot of one row fits a 1366×768 screen: the comparison plots of *Costs*, *Costs total*
+  and *Costs discounted* (were 8 or 10 inches), *NodeGroup inflow* (8) and the horizon total of *NodeGroup
+  dispatch* (12). Their PNG files are shorter; a project's own copy of the plot settings keeps its values.
 
 ### New features
 
@@ -515,6 +519,15 @@ Behaviour changes).
 
 ### Improvements
 
+- **Result viewer plots fit the plot area's height.** The configured heights are maximums in the viewer, as the
+  widths already were: the subplot height of a line or area plot and the value axis of a vertical bar plot
+  (`base_length`), and the drawing area of the dispatch and ramp envelope plots, shrink until the plot fits without
+  a vertical scroll bar, to at least 2.5 inches; titles, labels, legends and bar thickness keep their size (the
+  plot text follows the GUI font as before). When a file's subplot rows do not fit even at 2.5 inches, the viewer
+  shows it as pages of fewer rows (the File buttons step through them), and a single row taller than the plot area
+  scrolls. A plot never grows beyond its configured size, and it is redrawn when a resize changes what fits.
+  Horizontal bar plots keep their height (it comes from the number of bars). The PNG files keep the configured
+  sizes.
 - Grouped bar plots keep 0.04 inches between the groups of two categories and 0.02 inches between the bars of a
   group; before, the bars of a group were a tenth of a bar apart and groups whose bars filled their row (e.g.
   capacities with value labels) touched the next group.
