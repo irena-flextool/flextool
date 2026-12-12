@@ -515,8 +515,9 @@ Behaviour changes).
 
 ### Improvements
 
-- Grouped bar plots keep a gap between the groups of two categories twice the gap between the bars of a group;
-  before, groups whose bars filled their row (e.g. capacities with value labels) touched the next group.
+- Grouped bar plots keep 0.04 inches between the groups of two categories and 0.02 inches between the bars of a
+  group; before, the bars of a group were a tenth of a bar apart and groups whose bars filled their row (e.g.
+  capacities with value labels) touched the next group.
 - The Result viewer's Plots [P] list (single and comparison modes) has rows 20 % lower than before, at
   every font size, so more plots fit on screen; the other lists keep their row height.
 - A value axis with a fixed tick format (`axis_tick_format`, e.g. `'1,.0f'` of the *Curtailment amount* plots or

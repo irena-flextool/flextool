@@ -19,7 +19,7 @@ from flextool.plot_outputs.subplot_helpers import (
     _sort_subs,
 )
 from flextool.plot_outputs.plot_bars_detail import (
-    BAR_GAP_FRACTION, BAR_HEIGHT, GROUP_GAP_FRACTION, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
+    BAR_GAP, BAR_HEIGHT, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
     _plot_grouped_bars, _plot_stacked_bars, _plot_simple_bars,
 )
 
@@ -433,10 +433,10 @@ def _build_bar_figure(
             # One bar per label: keep the bar thin even when value labels are
             # on. Their room comes from the (value-label-aware) slot_floor, not
             # from fattening the bar.  At least the gap between groups to its neighbours.
-            return max(slot_floor, SOLO_BAR_THICKNESS * (1 + GROUP_GAP_FRACTION))
+            return max(slot_floor, SOLO_BAR_THICKNESS + GROUP_GAP)
         # The group's bars with their gaps, and the (larger) gap between groups.
         bar_t = REFERENCE_BAR_THICKNESS * thickness_mult
-        needed = n * bar_t + (n - 1) * BAR_GAP_FRACTION * bar_t + GROUP_GAP_FRACTION * bar_t
+        needed = n * bar_t + (n - 1) * BAR_GAP + GROUP_GAP
         return max(slot_floor, needed)
 
     def _count_grouped(df_check: pd.DataFrame) -> int:

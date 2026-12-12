@@ -1,10 +1,9 @@
-"""Horizontal grouped bars: the gap between the groups of two categories is twice the gap between the bars of a
-group (plot_bars_detail.GROUP_GAP_FRACTION = 2 × BAR_GAP_FRACTION), also where the groups fill their slots.
+"""Horizontal grouped bars: 0.02 in between the bars of a group and 0.04 in between the groups of two categories
+(plot_bars_detail.BAR_GAP / GROUP_GAP), also where the groups fill their slots.
 
 Fixture: units A and B, capacity columns existing and total, value labels on (bars 2.5 × 0.24 / 4.3 = 0.1395 in
-thick — the reference bar fits four to the 0.24 in baseline slot with three 10 % gaps — gap 0.1 of that).  Two bars
-and their gap, 0.1395 · 2.1 = 0.293 in, exceed the slot floor, so each slot holds the group and the group gap: the
-bars of a group 0.01395 in apart, the groups 0.0279 in apart.
+thick).  Two bars, their gap and the group gap, 2 · 0.1395 + 0.02 + 0.04 = 0.339 in, exceed the slot floor, so each
+slot holds the group and the group gap.
 """
 from __future__ import annotations
 
@@ -35,8 +34,7 @@ def test_the_gap_between_groups_is_twice_the_gap_within_one() -> None:
     edges = _bar_edges(fig)
     assert len(edges) == 4
     gaps = [edges[i + 1][0] - edges[i][1] for i in range(3)]
-    bar = 2.5 * 0.24 / 4.3
-    within, between = 0.1 * bar, 0.2 * bar
+    within, between = 0.02, 0.04
     # Bottom up: a group's two bars, the gap to the next group, the next group's two bars.
     assert gaps[0] == pytest.approx(within, rel=1e-3) and gaps[2] == pytest.approx(within, rel=1e-3)
     assert gaps[1] == pytest.approx(between, rel=1e-3)

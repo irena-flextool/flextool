@@ -12,19 +12,12 @@ from flextool.plot_outputs.format_helpers import format_value_label
 # Bar geometry (inches), the single source for this module and plot_bars.py (which imports the drawing functions
 # from here, so the constants live here).
 BAR_HEIGHT = 0.24           # Minimum row slot height (font-driven baseline)
-# Bar thickness is fixed per row regardless of how many bars share the row.
-# REFERENCE_BARS_PER_ROW + (n-1) gaps fit exactly into BAR_HEIGHT, so a row
-# of REFERENCE_BARS_PER_ROW bars uses the baseline slot. Fewer bars leave
-# whitespace; more bars grow the slot.
-REFERENCE_BARS_PER_ROW = 4
-BAR_GAP_FRACTION = 0.10            # gap between adjacent bars = 10% of bar thickness
-# The gap between the bar groups of two categories, as a fraction of the bar thickness: twice the gap between the
-# bars of one group, so the groups read apart.  A slot holds its group and half this gap on each side.
-GROUP_GAP_FRACTION = 2 * BAR_GAP_FRACTION
+# Bar thickness is fixed per row regardless of how many bars share the row; more bars grow the slot.
+REFERENCE_BAR_THICKNESS = 0.24 / 4.3   # ≈ 0.0558 in
 SOLO_BAR_THICKNESS_MULT = 2.0      # one-bar-per-row case (no grouping → no legend needed for groups)
-_REF_DENOM = REFERENCE_BARS_PER_ROW + (REFERENCE_BARS_PER_ROW - 1) * BAR_GAP_FRACTION
-REFERENCE_BAR_THICKNESS = BAR_HEIGHT / _REF_DENOM   # ≈ 0.0558 in
 SOLO_BAR_THICKNESS = REFERENCE_BAR_THICKNESS * SOLO_BAR_THICKNESS_MULT  # ≈ 0.1116 in
+BAR_GAP = 0.02      # inches between the bars of one group
+GROUP_GAP = 0.04    # inches between the bar groups of two categories: a slot holds its group and half this each side
 
 # Default fill for simple bars when the plot doesn't opt into entity coloring
 # (no color_entity_class), and the fallback for an unresolved entity value.
@@ -241,8 +234,8 @@ def _plot_grouped_bars(
         bar_w = SOLO_BAR_THICKNESS
     else:
         bar_w = REFERENCE_BAR_THICKNESS * thickness_mult
-    step = bar_w * (1 + BAR_GAP_FRACTION)
-    total_w = bar_w * n_grouped + bar_w * BAR_GAP_FRACTION * max(0, n_grouped - 1)
+    step = bar_w + BAR_GAP
+    total_w = bar_w * n_grouped + BAR_GAP * max(0, n_grouped - 1)
 
     # y-positions (one per bar)
     if y_positions is None:
