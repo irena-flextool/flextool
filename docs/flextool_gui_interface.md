@@ -126,13 +126,15 @@ See [Excel interface](excel_interface.md) for the resulting file structure.
 
 Lists every scenario found in the **checked** input sources. The header text `[V]` is the keyboard shortcut: press **V** to focus the list.
 
+The keys below work wherever the focus is in the main window, except while you type in a text field (which gets the key); a focused button, check box or radio button keeps Space to press itself, and in the Input sources and Executed scenarios lists Space checks / unchecks their own selected rows.
+
 | Key | Action |
 | --- | --- |
 | V | Focus the Available scenarios list |
-| A | Select all rows |
+| A | Select all rows (and focus the list) |
 | Space | Check / uncheck the selected rows |
-| Alt-A | Add checked scenarios to the execution queue |
-| F9 | Same as Alt-A |
+| Alt-C | Same as Space |
+| F9 | Add checked scenarios to the execution list |
 | Click column header | Sort by that column |
 | Right-click | Check selected / Add selected to execution jobs |
 
@@ -145,8 +147,8 @@ A row appears here as soon as a scenario produces a parquet result tree under `o
 | Key | Action |
 | --- | --- |
 | X | Focus the Executed scenarios list |
-| E | Check / uncheck all rows |
-| Space | Check / uncheck the selected rows |
+| E | Check / uncheck all rows (from anywhere in the main window, as above) |
+| Space | Check / uncheck the selected rows (when this list has the focus) |
 | Right-click | Check selected / View results / Delete irrevocably |
 | Click the **View** column | Open the scenario's plot directory |
 

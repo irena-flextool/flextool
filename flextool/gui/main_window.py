@@ -12,6 +12,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, simpledialog
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
@@ -279,6 +280,23 @@ def upgrade_one(
 def _is_ghost_iid(iid: str) -> bool:
     """True for a retired "ghost" input-source row (no live file)."""
     return iid.startswith(_GHOST_IID_PREFIX)
+
+
+#: Widget classes that type the keys they get (an editable combobox is a TCombobox that is not read-only).
+_TEXT_ENTRY_CLASSES = frozenset({"Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox", "Text"})
+
+
+def _is_text_entry(widget: tk.Misc) -> bool:
+    """Whether *widget* types the keys it gets, so the main window's single-key shortcuts must leave them."""
+    cls = widget.winfo_class()
+    if cls not in _TEXT_ENTRY_CLASSES:
+        return False
+    return not (cls == "TCombobox" and str(widget.cget("state")) == "readonly")
+
+
+def _class_binds_space(widget: tk.Misc) -> bool:
+    """Whether *widget*'s class acts on space (buttons press, check / radio buttons toggle, a Treeview toggles)."""
+    return "<Key-space>" in widget.bind_class(widget.winfo_class())
 
 # Animated spinner frames for output action progress indication
 _SPINNER_FRAMES = ["\u25d0", "\u25d3", "\u25d1", "\u25d2"]  # rotating circle (Geometric Shapes; render on Windows Tk, unlike the old U+29D6/7 hourglasses)
@@ -1166,7 +1184,7 @@ class MainWindow(tk.Tk):
 
         self.select_all_btn = ttk.Button(
             bottom_left, text="Select all [A]",
-            command=self._on_select_all,
+            command=self._select_all_available,
         )
         self.select_all_btn.grid(row=0, column=0, padx=(0, 10))
 
@@ -1208,15 +1226,18 @@ class MainWindow(tk.Tk):
         self.bind_all("<F9>", lambda e: self._on_add_to_execution())
         self.bind_all("<Control-Key-a>", self._on_ctrl_a)
         self.bind_all("<Control-Key-A>", self._on_ctrl_a)
-        # Plain 'a' also selects all (only in Treeviews, not text entries)
-        self.bind_all("<Key-a>", self._on_key_a)
-        self.bind_all("<Key-A>", self._on_key_a)
-        # 'e' toggles checkboxes on selected executed scenarios
-        self.bind_all("<Key-e>", self._on_key_e)
-        self.bind_all("<Key-E>", self._on_key_e)
-        # 'v' focuses available scenarios, 'x' focuses executed scenarios
-        self.bind_all("<Key-v>", self._on_key_v)
-        self.bind_all("<Key-x>", self._on_key_x)
+        # The single keys work from every widget of the main window (bound on the root's tag, which only the main
+        # window's widgets carry, so other windows and dialogs never get them), except while typing in a text
+        # entry (_is_text_entry): 'a' selects all available scenarios, space checks / unchecks the selected
+        # available scenarios, 'e' all executed scenarios, 'v' / 'x' focus the available / executed list.
+        for sequence, action in (
+            ("<Key-a>", self._select_all_available), ("<Key-A>", self._select_all_available),
+            ("<Key-space>", self._on_check_selected),
+            ("<Key-e>", self._on_check_executed), ("<Key-E>", self._on_check_executed),
+            ("<Key-v>", lambda: self._focus_tree(self.available_tree)),
+            ("<Key-x>", lambda: self._focus_tree(self.executed_tree)),
+        ):
+            self.bind(sequence, lambda e, act=action: self._on_main_window_key(e, act))
 
         # ── Window close handler ─────────────────────────────────────
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -5010,35 +5031,28 @@ class MainWindow(tk.Tk):
         """Select all items in the focused Treeview, if any."""
         return self._select_all_in_focused_tree(event)
 
-    def _on_key_a(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Select all items in the focused Treeview on plain 'a' press.
+    def _select_all_available(self) -> None:
+        """Select every row of Available scenarios and give the list the focus (key 'a', "Select all [A]")."""
+        tree = self.available_tree
+        tree.focus_set()
+        children = tree.get_children()
+        if not children:
+            return
+        tree.selection_set(children)
+        if not tree.focus():
+            tree.focus(children[0])     # the item arrow keys move from
 
-        Only fires when focus is on a Treeview (not text entries).
-        """
+    def _on_main_window_key(self, event: tk.Event, action: Callable[[], None]) -> str | None:  # type: ignore[type-arg]
+        """Run *action* for a single-key shortcut pressed anywhere in the main window, unless the key belongs to
+        the focused widget: a text entry types every key, and a widget whose class binds space (a button, check
+        button, radio button or menu button presses itself; a check list checks its own rows) keeps space."""
         widget = event.widget
-        # Only handle 'a' when a Treeview has focus (skip entries, text widgets)
-        w = widget
-        while w is not None:
-            if isinstance(w, ttk.Treeview):
-                return self._select_all_in_focused_tree(event)
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        return None
-
-    def _on_select_all(self) -> None:
-        """Select all items in whichever treeview last had focus."""
-        # Try each tree — select all in the one that has focus, or the first non-empty one
-        for tree in (self.input_sources_tree, self.available_tree, self.executed_tree):
-            if str(tree.focus_get()) == str(tree) or tree.focus_get() is tree:
-                children = tree.get_children()
-                if children:
-                    tree.selection_set(children)
-                return
-        # Fallback: select all in available_tree
-        children = self.available_tree.get_children()
-        if children:
-            self.available_tree.selection_set(children)
+        if not isinstance(widget, tk.Misc) or _is_text_entry(widget):
+            return None
+        if event.keysym == "space" and _class_binds_space(widget):
+            return None
+        action()
+        return "break"
 
     def _select_all_in_focused_tree(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
         """Select all items in the focused Treeview, if any."""
@@ -5074,37 +5088,6 @@ class MainWindow(tk.Tk):
             return
         self.executed_tree.selection_set(children)
         self._executed_check_ctrl.toggle_selected()
-
-    def _on_key_e(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Toggle checkboxes on selected executed scenarios on 'e' press."""
-        widget = event.widget
-        w = widget
-        while w is not None:
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        self._on_check_executed()
-        return "break"
-
-    def _on_key_v(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Focus the available scenarios tree on 'v' press."""
-        w = event.widget
-        while w is not None:
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        self._focus_tree(self.available_tree)
-        return "break"
-
-    def _on_key_x(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Focus the executed scenarios tree on 'x' press."""
-        w = event.widget
-        while w is not None:
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        self._focus_tree(self.executed_tree)
-        return "break"
 
     def _on_tree_focus_in(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """When a treeview gets focus, clear selection in the other trees.

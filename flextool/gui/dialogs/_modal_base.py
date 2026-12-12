@@ -22,9 +22,9 @@ from tkinter import ttk
 
 logger = logging.getLogger(__name__)
 
-#: The main window's ``bind_all`` shortcuts (``main_window.py``) that must not fire from a dialog.
-SHIELDED_KEYS = ("<F9>", "<Alt-Key-c>", "<Key-e>", "<Key-E>", "<Key-v>", "<Key-x>", "<Key-a>", "<Key-A>",
-                 "<Control-Key-a>", "<Control-Key-A>")
+#: The main window's ``bind_all`` shortcuts (``main_window.py``) that must not fire from a dialog.  Its single-key
+#: shortcuts are bound on the main window's own tag, which a dialog's widgets do not carry.
+SHIELDED_KEYS = ("<F9>", "<Alt-Key-c>", "<Control-Key-a>", "<Control-Key-A>")
 #: How long the deferred grab is retried, and the step between tries.
 GRAB_RETRY_S = 5.0
 GRAB_STEP_MS = 20

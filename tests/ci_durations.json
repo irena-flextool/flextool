@@ -653,6 +653,7 @@
  "tests/gui/test_local_solver_settings_dialog.py": 0.0,
  "tests/gui/test_log_view.py": 0.4,
  "tests/gui/test_main_window_calibrate_entry.py": 0.0,
+ "tests/gui/test_main_window_shortcuts.py": 10.6,
  "tests/gui/test_menu_position.py": 0.9,
  "tests/gui/test_message_box.py": 0.1,
  "tests/gui/test_message_list_window.py": 0.6,

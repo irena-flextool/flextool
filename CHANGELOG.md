@@ -528,6 +528,13 @@ Behaviour changes).
   scrolls. A plot never grows beyond its configured size, and it is redrawn when a resize changes what fits.
   Horizontal bar plots keep their height (it comes from the number of bars). The PNG files keep the configured
   sizes.
+- **Main window keys work wherever the focus is.** **A** selects all available scenarios (and focuses that list),
+  **Space** checks / unchecks the selected available scenarios, **E**, **V** and **X** work as before, from any
+  widget of the main window, not only from a list; a text field still gets the keys typed into it, a focused button
+  keeps Space, and Space in the Input sources or Executed scenarios list checks that list's rows. The **Select all
+  [A]** button selects all available scenarios. These keys no longer act from the result viewer or the Execution
+  jobs window (Ctrl-A still selects all rows of a focused list there). F9 adds the checked scenarios from
+  anywhere, as before.
 - Grouped bar plots keep 0.04 inches between the groups of two categories and 0.02 inches between the bars of a
   group; before, the bars of a group were a tenth of a bar apart and groups whose bars filled their row (e.g.
   capacities with value labels) touched the next group.
