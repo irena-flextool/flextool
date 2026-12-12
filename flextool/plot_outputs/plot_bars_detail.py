@@ -9,12 +9,22 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from flextool.plot_outputs.format_helpers import format_value_label
 
-# Bar geometry constants (kept in sync with plot_bars.py module-level
-# values). Duplicated here to avoid a circular import — plot_bars.py
-# imports the rendering functions from this module.
-BAR_GAP_FRACTION = 0.10
-REFERENCE_BAR_THICKNESS = 0.0558    # matches plot_bars.REFERENCE_BAR_THICKNESS
-SOLO_BAR_THICKNESS = 0.1116         # = 2 × REFERENCE_BAR_THICKNESS
+# Bar geometry (inches), the single source for this module and plot_bars.py (which imports the drawing functions
+# from here, so the constants live here).
+BAR_HEIGHT = 0.24           # Minimum row slot height (font-driven baseline)
+# Bar thickness is fixed per row regardless of how many bars share the row.
+# REFERENCE_BARS_PER_ROW + (n-1) gaps fit exactly into BAR_HEIGHT, so a row
+# of REFERENCE_BARS_PER_ROW bars uses the baseline slot. Fewer bars leave
+# whitespace; more bars grow the slot.
+REFERENCE_BARS_PER_ROW = 4
+BAR_GAP_FRACTION = 0.10            # gap between adjacent bars = 10% of bar thickness
+# The gap between the bar groups of two categories, as a fraction of the bar thickness: twice the gap between the
+# bars of one group, so the groups read apart.  A slot holds its group and half this gap on each side.
+GROUP_GAP_FRACTION = 2 * BAR_GAP_FRACTION
+SOLO_BAR_THICKNESS_MULT = 2.0      # one-bar-per-row case (no grouping → no legend needed for groups)
+_REF_DENOM = REFERENCE_BARS_PER_ROW + (REFERENCE_BARS_PER_ROW - 1) * BAR_GAP_FRACTION
+REFERENCE_BAR_THICKNESS = BAR_HEIGHT / _REF_DENOM   # ≈ 0.0558 in
+SOLO_BAR_THICKNESS = REFERENCE_BAR_THICKNESS * SOLO_BAR_THICKNESS_MULT  # ≈ 0.1116 in
 
 # Default fill for simple bars when the plot doesn't opt into entity coloring
 # (no color_entity_class), and the fallback for an unresolved entity value.

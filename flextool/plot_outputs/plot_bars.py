@@ -19,6 +19,7 @@ from flextool.plot_outputs.subplot_helpers import (
     _sort_subs,
 )
 from flextool.plot_outputs.plot_bars_detail import (
+    BAR_GAP_FRACTION, BAR_HEIGHT, GROUP_GAP_FRACTION, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
     _plot_grouped_bars, _plot_stacked_bars, _plot_simple_bars,
 )
 
@@ -26,17 +27,7 @@ from flextool.plot_outputs.plot_bars_detail import (
 CHAR_WIDTH = 0.081          # Approximate width per character at font-size 9
 LEFT_PAD = 0.25             # Left edge padding
 RIGHT_PAD = 0.35            # Right margin for value-axis tick labels
-BAR_HEIGHT = 0.24           # Minimum row slot height (font-driven baseline)
-# Bar thickness is fixed per row regardless of how many bars share the row.
-# REFERENCE_BARS_PER_ROW + (n-1) gaps fit exactly into BAR_HEIGHT, so a row
-# of REFERENCE_BARS_PER_ROW bars uses the baseline slot. Fewer bars leave
-# whitespace; more bars grow the slot.
-REFERENCE_BARS_PER_ROW = 4
-BAR_GAP_FRACTION = 0.10            # gap between adjacent bars = 10% of bar thickness
-SOLO_BAR_THICKNESS_MULT = 2.0      # one-bar-per-row case (no grouping → no legend needed for groups)
-_REF_DENOM = REFERENCE_BARS_PER_ROW + (REFERENCE_BARS_PER_ROW - 1) * BAR_GAP_FRACTION
-REFERENCE_BAR_THICKNESS = BAR_HEIGHT / _REF_DENOM   # ≈ 0.0558 in
-SOLO_BAR_THICKNESS = REFERENCE_BAR_THICKNESS * SOLO_BAR_THICKNESS_MULT  # ≈ 0.1116 in
+# The bar geometry (BAR_HEIGHT, the bar thickness and the gaps) is defined in plot_bars_detail.
 # When value labels are drawn on GROUPED bars (several bars — and several
 # labels — share one slot), the thin reference bar thickness leaves the
 # numeric labels too close together (center-to-center pitch ~0.44x the label
@@ -441,10 +432,11 @@ def _build_bar_figure(
         if n == 1:
             # One bar per label: keep the bar thin even when value labels are
             # on. Their room comes from the (value-label-aware) slot_floor, not
-            # from fattening the bar.
-            return max(slot_floor, SOLO_BAR_THICKNESS)
+            # from fattening the bar.  At least the gap between groups to its neighbours.
+            return max(slot_floor, SOLO_BAR_THICKNESS * (1 + GROUP_GAP_FRACTION))
+        # The group's bars with their gaps, and the (larger) gap between groups.
         bar_t = REFERENCE_BAR_THICKNESS * thickness_mult
-        needed = n * bar_t + (n - 1) * BAR_GAP_FRACTION * bar_t
+        needed = n * bar_t + (n - 1) * BAR_GAP_FRACTION * bar_t + GROUP_GAP_FRACTION * bar_t
         return max(slot_floor, needed)
 
     def _count_grouped(df_check: pd.DataFrame) -> int:
