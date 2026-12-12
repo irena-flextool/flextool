@@ -52,7 +52,8 @@ def test_curtailment_within_solver_precision_is_zero_and_its_share_follows() -> 
     flow.columns.names = ["process", "source", "sink"]
     potential = pd.DataFrame({("PV", "elec"): [14571.0, 100.0]}, index=index)
     potential.columns.names = ["process", "node"]
-    r = SimpleNamespace(flow_dt=flow, potentialVREgen_dt=potential)
+    r = SimpleNamespace(flow_dt=flow, potentialVREgen_dt=potential,
+                        entity_all_capacity=pd.DataFrame({"PV": [14571.0]}, index=pd.Index(["p1"], name="period")))
     par = SimpleNamespace(timestep_weight=pd.Series(1.0, index=index), step_duration=pd.Series(1.0, index=index),
                           complete_period_share_of_year=pd.Series({"p1": 2.0 / 8760.0}))
     tables = {name: df for df, name in unit_VRE_curtailment_and_potential(par, s, None, r, False)}
@@ -61,3 +62,33 @@ def test_curtailment_within_solver_precision_is_zero_and_its_share_follows() -> 
     assert float(tables["unit_curtailment_outputNode_d_ee"][("PV", "elec")].iloc[0]) == pytest.approx(40.0 * 4380)
     assert float(tables["unit_curtailment_share_outputNode_d_ee"][("PV", "elec")].iloc[0]) == pytest.approx(
         40.0 / 14671.0)
+
+
+def _curtailment(potential, output, capacity):
+    """unit_curtailment_outputNode_dt_ee of one Wind unit at node elec over 1-h steps."""
+    from types import SimpleNamespace
+
+    from flextool.process_outputs.out_flows import unit_VRE_curtailment_and_potential
+
+    index = pd.MultiIndex.from_tuples([("p1", f"t{i + 1}") for i in range(len(potential))], names=["period", "time"])
+    s = SimpleNamespace(process_VRE=pd.Index(["Wind"], name="process"),
+                        process_sink=pd.MultiIndex.from_tuples([("Wind", "elec")], names=["process", "sink"]),
+                        dt_realize_dispatch=index)
+    flow = pd.DataFrame({("Wind", "Wind", "elec"): output}, index=index)
+    flow.columns.names = ["process", "source", "sink"]
+    pot = pd.DataFrame({("Wind", "elec"): potential}, index=index)
+    pot.columns.names = ["process", "node"]
+    capacity = pd.DataFrame({"Wind": [capacity]}, index=pd.Index(["p1"], name="period"))
+    r = SimpleNamespace(flow_dt=flow, potentialVREgen_dt=pot, entity_all_capacity=capacity)
+    par = SimpleNamespace(timestep_weight=pd.Series(1.0, index=index), step_duration=pd.Series(1.0, index=index),
+                          complete_period_share_of_year=pd.Series({"p1": len(potential) / 8760.0}))
+    tables = {name: df for df, name in unit_VRE_curtailment_and_potential(par, s, None, r, False)}
+    return tables["unit_curtailment_outputNode_dt_ee"][("Wind", "elec")].tolist()
+
+
+def test_the_capacity_sets_the_size_of_the_noise() -> None:
+    """A 1000 MW Wind unit with a 0.05 MW potential: a residual of 1.1e-6 MW ≤ 1e-6 · 1000 is 0 (it was kept by
+    the operands alone, 1.1e-6 > 5e-8); a real curtailment of 0.01 MW > 1e-3 is kept."""
+    assert _curtailment([0.05, 0.05], [0.05 - 1.1e-6, 0.04], 1000.0) == pytest.approx([0.0, 0.01])
+    assert _curtailment([0.05, 0.05], [0.05 - 1.1e-6, 0.04], 1000.0)[0] == 0.0
+    assert snap_difference(0.05, 0.05 - 1.1e-6)[()] != 0.0

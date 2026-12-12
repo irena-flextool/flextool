@@ -761,8 +761,10 @@ def _storage_state(par, s, v, r, nx: _Next, dur_next: np.ndarray) -> "tuple[pd.I
     state = state * unitsize[None, :]
     capacity = nx.by_period(r.entity_all_capacity, stores).to_numpy(dtype=float)
     # Differences of model quantities: 0 within solver precision of their size (_solver_noise).
-    room_up_s = np.clip(snap_difference(state / dur_next[:, None], draw), 0.0, None)
-    room_down_s = np.clip(snap_difference(snap_difference(capacity, state) / dur_next[:, None], -draw), 0.0, None)
+    size = capacity / dur_next[:, None]   # the storage's size as a rate: the scale of the noise rule
+    room_up_s = np.clip(snap_difference(state / dur_next[:, None], draw, scale=size), 0.0, None)
+    room_down_s = np.clip(snap_difference(snap_difference(capacity, state) / dur_next[:, None], -draw, scale=size),
+                          0.0, None)
     return stores, room_up_s, room_down_s
 
 

@@ -25,6 +25,7 @@ from flextool.engine.preprocess.params._cohorts import (
     within_life,
 )
 from flextool.engine.preprocess.params._run_calendar import YEAR_TOL
+from flextool.process_outputs._solver_noise import snap_difference_expr
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -132,7 +133,9 @@ def cohort_capacity(cohort: pl.DataFrame,
               .group_by("e", "cohort", "d").agg(pl.col("mw").sum().alias("retired"), pl.col("now").sum()))
     held = (sized.join(gone, on=["e", "cohort", "d"], how="left")
                  .with_columns(retired=pl.col("retired").fill_null(0.0), now=pl.col("now").fill_null(0.0))
-                 .with_columns(capacity=pl.col("size") - pl.col("retired") + 0.0, retired=pl.col("retired") + 0.0,
+                 # In service: the size less what retired, 0 within solver precision (process_outputs._solver_noise).
+                 .with_columns(capacity=snap_difference_expr(pl.col("size"), pl.col("retired")) + 0.0,
+                               retired=pl.col("retired") + 0.0,
                                now=pl.col("now") + 0.0)
                  .join(roots.select("e", "cohort", "kind", "d_on", "d_eol"), on=["e", "cohort"], how="inner"))
 

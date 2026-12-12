@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from flextool.process_outputs._solver_noise import snap_difference
+from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
 
 #: Sink label of the start-up draws when they join the flows of a node (calc_costs): a draw is not an arc.
 STARTUP_SINK = "__startup__"
@@ -123,9 +123,11 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
             # index, so its column lines up element-wise with ``flow_val``
             # (which is ``v.flow[[col]] * unitsize``).  Subtract by raw
             # values to stay agnostic to row-index level differences.
-            # A net flow within solver precision of the two directions is 0 (_solver_noise.snap_difference).
+            # A net flow within solver precision of the process's size (its capacity, or the two directions) is
+            # 0 (_solver_noise.snap_difference).
             back_vals = (flow_back[(p, orig_source, orig_sink)] * unitsize[p]).to_numpy()
-            flow_val = pd.DataFrame(snap_difference(flow_val.to_numpy(), back_vals[:, None]),
+            cap = capacity_by_step(r.entity_all_capacity, flow_val.index, [p]).to_numpy()
+            flow_val = pd.DataFrame(snap_difference(flow_val.to_numpy(), back_vals[:, None], scale=cap),
                                     index=flow_val.index, columns=flow_val.columns)
 
         # A direct unit's single v_flow is its output; the input it draws is output × slope (+ online × section),
@@ -158,9 +160,11 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
     if len(s.ramp_link) > 0:
         current_idx = s.ramp_link.droplevel(['period_previous', 'time_previous'])
         previous_idx = s.ramp_link.droplevel(['period', 'time']).set_names(['period', 'time'])
+        # A change within solver precision of the process's size (its capacity, or the flows) is 0 (_solver_noise).
+        cap = capacity_by_step(r.entity_all_capacity, current_idx, r.flow_dt.columns.get_level_values('process'))
         change = pd.DataFrame(
             snap_difference(r.flow_dt.reindex(current_idx).to_numpy(dtype=float),
-                            r.flow_dt.reindex(previous_idx).to_numpy(dtype=float)),
+                            r.flow_dt.reindex(previous_idx).to_numpy(dtype=float), scale=cap.to_numpy()),
             index=current_idx, columns=r.flow_dt.columns, dtype=float)
         r.ramp_dt = change.reindex(r.flow_dt.index)
 

@@ -1,7 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import clip_flow_residuals, snap_difference
+from flextool.process_outputs._solver_noise import capacity_by_step, clip_flow_residuals, snap_difference
 
 
 def _indirect_units(s) -> set:
@@ -216,10 +216,12 @@ def unit_VRE_curtailment_and_potential(par, s, v, r, debug):
         curtail_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['unit', 'sink']))
         potential_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_tuples([], names=['unit', 'sink']))
 
+        # Within solver precision of the unit's size (its capacity) the curtailment is 0 (_solver_noise).
         for col in r.flow_dt.columns:
             u, source, sink = col
             if u in vre_processes and (u, sink) in s.process_sink and (u, sink) in r.potentialVREgen_dt.columns:
-                curtail_dt[u, sink] = snap_difference(r.potentialVREgen_dt[(u, sink)], r.flow_dt[col])
+                scale = capacity_by_step(r.entity_all_capacity, r.flow_dt.index, [u])[u]
+                curtail_dt[u, sink] = snap_difference(r.potentialVREgen_dt[(u, sink)], r.flow_dt[col], scale=scale)
                 potential_dt[u, sink] = r.potentialVREgen_dt[(u, sink)]
 
         results.append((curtail_dt, 'unit_curtailment_outputNode_dt_ee'))

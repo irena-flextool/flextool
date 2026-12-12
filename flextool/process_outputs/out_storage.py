@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import snap_difference
+from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
 
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
@@ -222,16 +222,21 @@ def storage_flow(par, s, v, r, debug):
     state = {storage: node for node, storage in storage_of_node(s).items()}
     conversion, k_of = unit_conversions(s), state_conversions(s)
     columns = {}
+    # The size of each storage's flows for the noise rule: the capacity of its flow processes (_solver_noise).
+    processes: dict[str, list] = {}
+    for storage, p in storage_flows(s):
+        processes.setdefault(storage, []).append(p)
     for storage, f in parts.items():
         node, c, k = state[storage], conversion[storage], k_of[storage]
+        size = capacity_by_step(r.entity_all_capacity, r.flow_dt.index, processes.get(storage, [])).sum(axis=1)
         self_discharge = (r.self_discharge_loss_dt[node] if node in r.self_discharge_loss_dt.columns
                           else pd.Series(0.0, index=r.flow_dt.index))
         # The state side is in k × the storage's units, the node side in the node's (D57: each where measured).
         charge = f["into_storage"] / k
         values = {"charge": charge, "discharge": f["into_node"],
-                  # The losses are differences of flows: 0 within solver precision (_solver_noise).
-                  "charge_loss": snap_difference(f["from_node"], charge * c),
-                  "discharge_loss": snap_difference(f["from_storage"] / k, f["into_node"] / c),
+                  # The losses are differences of flows: 0 within solver precision of the flow capacity.
+                  "charge_loss": snap_difference(f["from_node"], charge * c, scale=size),
+                  "discharge_loss": snap_difference(f["from_storage"] / k, f["into_node"] / c, scale=size),
                   "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0) / k}
         for parameter in FLOW_PARAMETERS:
             columns[(storage, parameter)] = values[parameter]

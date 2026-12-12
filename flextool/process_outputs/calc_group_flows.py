@@ -1,7 +1,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import snap_difference
+from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
 
 
 def _with_startup_draws(node_to_unit: pd.DataFrame, r, s) -> "tuple[pd.DataFrame, pd.MultiIndex]":
@@ -213,7 +213,12 @@ def compute_group_flows(par, s, v, r) -> None:
     node_to_unit_filtered.columns = group_losses_sets_node_to_unit
     unit_to_node_filtered.columns = group_losses_sets_unit_to_node
 
-    unit_losses_dt = snap_difference(node_to_unit_filtered, unit_to_node_filtered, fill_value=0.0)
+    # Within solver precision of the unit's size (its capacity) a loss is 0 (_solver_noise).
+    loss_columns = node_to_unit_filtered.columns.union(unit_to_node_filtered.columns)
+    unit_cap = capacity_by_step(r.entity_all_capacity, node_to_unit_filtered.index,
+                                loss_columns.get_level_values('process'))
+    unit_cap.columns = loss_columns
+    unit_losses_dt = snap_difference(node_to_unit_filtered, unit_to_node_filtered, fill_value=0.0, scale=unit_cap)
     r.nodeGroupDispatch_Internal_unit_losses__dt = unit_losses_dt
     r.nodeGroupDispatch_Internal_unit_losses__d = annualize_dt_to_d(r.nodeGroupDispatch_Internal_unit_losses__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 

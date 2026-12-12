@@ -1128,7 +1128,8 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         dumped      = − Σ_{n ∈ N(g)} vq_state_down
         counted     = the sum of these (the row's left-hand side without the slack)
         requirement = M + demand,  demand = Σ_{n ∈ N(g)} −inflow_real / Δt
-        deficit[t]  = requirement − counted;  binding step = argmax_t deficit (the first of equal ones)
+        deficit[t]  = requirement − counted (0 within solver precision, process_outputs._solver_noise);
+                      binding step = argmax_t deficit (the first of equal ones)
         shortfall   = vq_capacity_margin · group_capacity_for_scaling   (= max(0, max_t deficit) at the optimum)
         penalty_cost = shortfall · penalty_capacity_margin · 1000 · inflation_op / 1e6                 [M CUR]
         capacity_price = Σ_t dual(capacityMargin[g,d,t]) · icap / s / (1000 · inflation_op · bw)      [CUR/kW/a]
@@ -1262,7 +1263,11 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         wide = wide.join(sums.filter(pl.col("col") == col).select("g", "d", "t", pl.col("value").alias(col)),
                          on=["g", "d", "t"], how="left").with_columns(pl.col(col).fill_null(0.0))
     wide = wide.with_columns(counted=pl.sum_horizontal(class_cols))
-    wide = wide.with_columns(__deficit=pl.col("requirement") - pl.col("counted"))
+    # A deficit within solver precision of zero is 0 (process_outputs._solver_noise), so steps where the margin
+    # binds tie and the first of them is the binding step, not the one the solver's noise favours.
+    from flextool.process_outputs._solver_noise import snap_difference_expr
+
+    wide = wide.with_columns(__deficit=snap_difference_expr(pl.col("requirement"), pl.col("counted")))
     binding = (wide.sort("g", "d", "__deficit", "__order", descending=[False, False, True, False])
                .unique(["g", "d"], keep="first", maintain_order=True))
 

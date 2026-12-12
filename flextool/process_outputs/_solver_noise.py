@@ -35,25 +35,45 @@ def clip_flow_residuals(df: pd.DataFrame) -> pd.DataFrame:
     return df.mask(df.abs() < FLOW_RESIDUAL_TOLERANCE, 0.0)
 
 
-def snap_difference(a, b, fill_value: float | None = None):
-    """``a − b`` with every cell where ``|a − b| ≤ DIFFERENCE_RTOL · max(|a|, |b|)`` set to exactly ``0.0``.
+def snap_difference(a, b, fill_value: float | None = None, scale=None):
+    """``a − b`` with every cell where ``|a − b| ≤ DIFFERENCE_RTOL · max(|a|, |b|, |scale|)`` set to exactly ``0.0``.
 
-    Pandas operands align as ``a.sub(b, fill_value=fill_value)`` does (a cell missing on one side counts as
-    *fill_value*; without it a cell empty in either operand stays empty).  Scalars and arrays give an array.
+    *scale* is the size the solver works at besides the operands, e.g. the capacity of the entity whose potential
+    and flow are differenced (the solver's tolerance follows the size of the variable, so a flow of 0.05 MW of a
+    1000 MW unit carries the noise of 1000 MW); without it the operands alone set the size.  Pandas operands align
+    as ``a.sub(b, fill_value=fill_value)`` does (a cell missing on one side counts as *fill_value*; without it a
+    cell empty in either operand stays empty), and a pandas *scale* aligns to the difference (a missing cell adds
+    nothing).  Scalars and arrays give an array.
     """
     if isinstance(a, (pd.DataFrame, pd.Series)):
         diff = a.sub(b, fill_value=fill_value) if fill_value is not None else a - b
         size_a, size_b = abs(a), abs(b)
         if isinstance(b, (pd.DataFrame, pd.Series)):
             size_a, size_b = size_a.align(size_b, fill_value=fill_value)
-        return diff.mask(diff.abs() <= DIFFERENCE_RTOL * np.maximum(size_a, size_b), 0.0)
+        size = np.maximum(size_a, size_b)
+        if scale is not None:
+            extra = abs(scale)
+            if isinstance(extra, (pd.DataFrame, pd.Series)):
+                extra = extra.reindex_like(size).fillna(0.0)
+            size = np.maximum(size, extra)
+        return diff.mask(diff.abs() <= DIFFERENCE_RTOL * size, 0.0)
     diff = np.asarray(a - b, dtype=float)
-    scale = np.maximum(np.abs(a), np.abs(b))
-    return np.where(np.abs(diff) <= DIFFERENCE_RTOL * scale, 0.0, diff)
+    size = np.maximum(np.abs(a), np.abs(b))
+    if scale is not None:
+        size = np.maximum(size, np.nan_to_num(np.abs(np.asarray(scale, dtype=float))))
+    return np.where(np.abs(diff) <= DIFFERENCE_RTOL * size, 0.0, diff)
 
 
-def snap_difference_expr(a: pl.Expr, b: pl.Expr) -> pl.Expr:
-    """The polars form of :func:`snap_difference`: ``a − b``, exactly 0 within ``DIFFERENCE_RTOL · max(|a|, |b|)``
-    (a null operand gives null)."""
+def capacity_by_step(capacity: pd.DataFrame, index: pd.MultiIndex, processes) -> pd.DataFrame:
+    """The capacity of *processes* (``r.entity_all_capacity``: period × process) on the ``(period, time)`` rows of
+    *index*, as the *scale* of :func:`snap_difference`; a process without a capacity is 0 (no extra scale)."""
+    cap = capacity.reindex(columns=pd.Index(processes)).reindex(index.get_level_values("period"))
+    return pd.DataFrame(cap.to_numpy(dtype=float), index=index, columns=pd.Index(processes)).fillna(0.0)
+
+
+def snap_difference_expr(a: pl.Expr, b: pl.Expr, scale: pl.Expr | None = None) -> pl.Expr:
+    """The polars form of :func:`snap_difference`: ``a − b``, exactly 0 within
+    ``DIFFERENCE_RTOL · max(|a|, |b|, |scale|)`` (a null operand gives null)."""
     diff = a - b
-    return pl.when(diff.abs() <= DIFFERENCE_RTOL * pl.max_horizontal(a.abs(), b.abs())).then(0.0).otherwise(diff)
+    sizes = [a.abs(), b.abs()] + ([scale.abs().fill_null(0.0)] if scale is not None else [])
+    return pl.when(diff.abs() <= DIFFERENCE_RTOL * pl.max_horizontal(*sizes)).then(0.0).otherwise(diff)
