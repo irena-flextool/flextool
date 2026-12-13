@@ -17,7 +17,7 @@ from flextool.scenario_comparison.dispatch_data import (
     prepare_node_dispatch_data,
 )
 from flextool.plot_outputs.format_helpers import unique_series_names
-from flextool.plot_outputs.plot_lines import draw_stacked_area
+from flextool.plot_outputs.plot_lines import draw_stacked_area, plot_line
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
 from flextool.process_outputs._excel_writer import XLSX_TEXT_OPTIONS
 from flextool.process_outputs._sheet_names import excel_sheet_name
@@ -254,7 +254,7 @@ def _build_dispatch_figure(
     # Plot curtailed as dashed line
     if has_curtailed:
         curtailed = df_plot['Curtailed']
-        ax.plot(x_positions, curtailed.values, linestyle='--', color='red', linewidth=1, label='Curtailed')
+        plot_line(ax, x_positions, curtailed.values, linestyle='--', color='red', linewidth=1, label='Curtailed')
 
     # Plot demand line
     if has_demand:
@@ -262,7 +262,7 @@ def _build_dispatch_figure(
             inflow_plot = inflow_series
         else:
             inflow_plot = inflow_series.iloc[timeline[0]:timeline[1]]
-        ax.plot(np.arange(len(inflow_plot)), inflow_plot.values, linestyle='solid', color='black', linewidth=1.5, label='Demand')
+        plot_line(ax, np.arange(len(inflow_plot)), inflow_plot.values, linestyle='solid', color='black', linewidth=1.5, label='Demand')
 
     ax.axhline(y=0, color='black', linestyle=':', linewidth=0.5)
     _set_step_ticks(ax, df_plot.index)

@@ -143,15 +143,16 @@ def _sum_period_weights(period_weights, periods) -> float:
     return float(w.reindex(periods).sum())
 
 
-def time_chunked(cfg: PlotConfig) -> bool:
-    """True when the plot averages its time rows ('i') over chunks of ``time_average_duration`` steps.
+def timeline_gap_rows(cfg: PlotConfig) -> int:
+    """The number of empty rows put before each timeline break of the plot (:func:`insert_timeline_breaks`).
 
-    Each chunk is one point of its own: no gap rows go between the chunks of different time blocks (the chunks
-    already restart at every break), else a block shorter than a chunk would be a lone point between gaps and its
-    line would not be drawn.
+    A plot that averages its time rows ('i') over chunks of ``time_average_duration`` steps gets one: its chunks
+    restart at every break, so one empty row keeps the line from joining two time blocks, and a wider gap would
+    stand out between points a whole chunk apart.  Other time plots get three.
     """
     dims = cfg.map_dimensions_for_plots
-    return bool(cfg.time_average_duration) and len(dims) >= 2 and 'i' in (dims[1] or '')
+    chunked = bool(cfg.time_average_duration) and len(dims) >= 2 and 'i' in (dims[1] or '')
+    return 1 if chunked else 3
 
 
 def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int, int] | None:
@@ -808,10 +809,11 @@ def prepare_plot_data(
             df_fm = df_fm * cfg.multiply_by
 
         # Insert NaN rows at timeline breaks for visual gaps
-        if chart_type == 'time' and has_timeline_breaks(break_times) and not time_chunked(cfg):
+        if chart_type == 'time' and has_timeline_breaks(break_times):
             file_level_names = [df_processed.columns.names[i] for i in file_levels]
             df_fm = insert_timeline_breaks(
-                df_fm, break_times, period=file_member_period(file_member, file_level_names))
+                df_fm, break_times, gap_rows=timeline_gap_rows(cfg),
+                period=file_member_period(file_member, file_level_names))
 
         # Determine max items
         default_max_items = 10

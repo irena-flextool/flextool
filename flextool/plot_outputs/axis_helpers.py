@@ -162,7 +162,9 @@ def _set_calendar_xticks(ax, time_index, plot_width_inches: float) -> None:
     if not tick_positions:
         tick_positions = [0]
     ax.set_xticks(tick_positions)
-    ax.set_xticklabels([time_index[i] for i in tick_positions], rotation=0, ha='left')
+    # A timeline-gap row repeats the label of the row before it: its tick stays unlabelled.
+    ax.set_xticklabels([time_index[i] if i == 0 or time_index[i] != time_index[i - 1] else ''
+                        for i in tick_positions], rotation=0, ha='left')
 
 
 def _set_datetime_xticks(ax, time_index, plot_width_inches: float) -> None:

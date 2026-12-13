@@ -1523,7 +1523,7 @@ def compute_plot_plans_for_result(
     """
     from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config
     from flextool.plot_outputs.orchestrator import (
-        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member, time_chunked,
+        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member, timeline_gap_rows,
         reattach_file_level_for_color,
     )
     from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
@@ -1666,10 +1666,10 @@ def compute_plot_plans_for_result(
             if cfg.multiply_by is not None:
                 df_fm = df_fm * cfg.multiply_by
 
-            if chart_type == 'time' and has_timeline_breaks(break_times) and not time_chunked(cfg):
+            if chart_type == 'time' and has_timeline_breaks(break_times):
                 file_level_names = [df_processed.columns.names[i] for i in file_levels]
                 df_fm = insert_timeline_breaks(
-                    df_fm, break_times, period=file_member_period(file_member, file_level_names))
+                    df_fm, break_times, gap_rows=timeline_gap_rows(cfg), period=file_member_period(file_member, file_level_names))
 
             fm_labeler = (labeler.for_file_member(
                 file_member, [df_processed.columns.names[i] for i in file_levels])
@@ -1739,7 +1739,7 @@ def compute_live_plan(
     (see :func:`compute_plot_plans_for_result`).
     """
     from flextool.plot_outputs.orchestrator import (
-        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member, time_chunked,
+        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member, timeline_gap_rows,
         reattach_file_level_for_color,
     )
     from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
@@ -1811,10 +1811,10 @@ def compute_live_plan(
     if cfg.multiply_by is not None:
         df_fm = df_fm * cfg.multiply_by
 
-    if chart_type == 'time' and has_timeline_breaks(break_times) and not time_chunked(cfg):
+    if chart_type == 'time' and has_timeline_breaks(break_times):
         file_level_names = [df_processed.columns.names[i] for i in file_levels]
         df_fm = insert_timeline_breaks(
-            df_fm, break_times, period=file_member_period(file_member, file_level_names))
+            df_fm, break_times, gap_rows=timeline_gap_rows(cfg), period=file_member_period(file_member, file_level_names))
 
     fm_labeler = (labeler.for_file_member(
         file_member, [df_processed.columns.names[i] for i in file_levels])

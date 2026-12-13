@@ -413,7 +413,7 @@ def _build_lines_figure(
         if isinstance(df_sub, pd.Series):
             label = str(eff_title)
             color = shared_color_map.get(label) if shared_color_map else None
-            ax.plot(x_positions, df_sub.values, label=label, color=color)
+            plot_line(ax, x_positions, df_sub.values, label=label, color=color)
         else:
             is_multiindex = isinstance(df_sub.columns, pd.MultiIndex)
 
@@ -467,7 +467,7 @@ def _build_lines_figure(
 
                 label = str(line)
                 color = shared_color_map.get(label) if shared_color_map else None
-                ax.plot(x_positions, y_data.values, label=label, color=color)
+                plot_line(ax, x_positions, y_data.values, label=label, color=color)
             if summed:
                 summed_subplots[idx] = _summed_lines_frame(df_sub, drawn, line_level_names)
 
@@ -677,6 +677,38 @@ def build_line_figures(
     return result, total_file_count
 
 
+
+
+# ---------------------------------------------------------------------------
+#  Lines
+# ---------------------------------------------------------------------------
+
+#: Size of the marker drawn on an isolated point of a line (points), comparable to the line width.
+ISOLATED_POINT_MARKERSIZE = 4
+
+
+def isolated_points(y) -> np.ndarray:
+    """Positions of the values in *y* whose neighbours on both sides are empty (NaN) or absent.
+
+    A line draws no segment at such a point, so it would not be seen without a marker: a time block of one step,
+    or of one chunk in a chunk-averaged (weekly) plot, between timeline gaps.
+    """
+    y = np.asarray(y, dtype=float)
+    have = ~np.isnan(y)
+    prev = np.concatenate(([False], have[:-1]))
+    nxt = np.concatenate((have[1:], [False]))
+    return np.flatnonzero(have & ~prev & ~nxt)
+
+
+def plot_line(ax, x, y, **kwargs):
+    """``ax.plot(x, y, **kwargs)`` with a marker, in the line's colour, on each isolated point
+    (:func:`isolated_points`) so that it shows; the other points stay unmarked."""
+    alone = isolated_points(y)
+    if len(alone):
+        kwargs.setdefault('marker', 'o')
+        kwargs.setdefault('markersize', ISOLATED_POINT_MARKERSIZE)
+        kwargs['markevery'] = alone.tolist()
+    return ax.plot(x, y, **kwargs)
 
 
 # ---------------------------------------------------------------------------
