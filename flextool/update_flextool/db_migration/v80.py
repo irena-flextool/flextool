@@ -7,6 +7,7 @@ from flextool.update_flextool.db_migration.common import (
     _detach_list_defaults,
     _pdef_or_none,
     _rename_or_drop_parameter_definition,
+    is_laid_out,
 )
 
 
@@ -64,7 +65,9 @@ def _v80_suffixes() -> dict[tuple[str, str], tuple[str, ...]]:
 
 def _v80_append_sentences(description: str, sentences: tuple[str, ...]) -> str:
     """``description`` ending with all of ``sentences``: a description that already ends with the first ``k`` of them
-    gets only the rest (so a rerun appends nothing)."""
+    gets only the rest (so a rerun appends nothing).  A laid-out text (:func:`~.common.is_laid_out`) has them."""
+    if is_laid_out(description):
+        return description
     description = description.rstrip()
     for k in range(len(sentences), 0, -1):
         if description.endswith("".join(sentences[:k])):

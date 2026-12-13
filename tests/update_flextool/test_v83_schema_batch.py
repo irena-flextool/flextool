@@ -32,7 +32,7 @@ from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.fixture_schema import unpack_value
 
-from tests.db_utils import as_node_storage_data, name_at_v85
+from tests.db_utils import as_node_storage_data, as_written_now, name_at_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._value_list_cases import add_commit, make_lost_defaults, repair_part_b, sql
 from tests.update_flextool.test_v83_startup_method import NEW, OLD_UNIT_STARTUP
@@ -144,7 +144,8 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
         assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "deterministic"
         assert _definition(db, "unit", "startup_method")["parsed_value"] == "no_startup"
         for key, text in NEW.items():
-            assert _definition(db, *key)["description"] == text, key
+            # Migrated to the current version: the text as the later steps write it (v87 lays it out in lines).
+            assert _definition(db, *key)["description"] == as_written_now(key, text), key
     assert runner._current_version_ro(_path(url), None) == FLEXTOOL_DB_VERSION
 
 
@@ -167,7 +168,7 @@ def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path
     _migrate(url)
     with open_database_mapping(url) as db:
         pdef = _definition(db, "unit", "startup_method")
-        assert pdef["description"] == NEW[("unit", "startup_method")]
+        assert pdef["description"] == as_written_now(("unit", "startup_method"), NEW[("unit", "startup_method")])
         assert pdef["parsed_value"] == (None if default == "null" else "integer_fix_in_uc")
 
 
@@ -230,7 +231,8 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     shipped = _shipped_texts()
     with open_database_mapping(url) as db:
         unit = _definition(db, "unit", "startup_method")
-        assert unit["description"] == NEW[("unit", "startup_method")] and unit["parsed_value"] is None
+        assert (unit["description"] == as_written_now(("unit", "startup_method"), NEW[("unit", "startup_method")])
+                and unit["parsed_value"] is None)
         assert (_definition(db, "model", "discount_offset_operations")["description"]
                 == shipped[("model", "discount_offset_operations")] != DEV_V82_OPERATIONS_TEXT)
         assert _definition(db, "connection", "startup_method")["description"] == "my own text"

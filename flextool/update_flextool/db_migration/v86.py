@@ -263,10 +263,12 @@ V86_RENAMES: tuple[tuple[str, str, str], ...] = (
 _SHORTFALL_TEXT = ("[CUR/MWh] Penalty for each MWh the storage ends a horizon of a lower solve below the planned level "
                    "under storage_nested_method follow_quantity. Empty: half the penalty_up of the storage's node. "
                    "Constant or period.")
-_PLANS_TEXT = ("[name] Periods for which this solve hands its plans to the solves it contains: the planned storage "
-               "levels of the storages with a storage_nested_method, and the planned CO2 of the groups with "
-               "co2_max_nested_method cap_from_upper_level. In a stochastic solve its steps in these periods are "
-               "shared by all forecasts. Array, or a 2-D map that splits the solve like realized_periods.")
+_PLANS_TEXT = ("[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of "
+               "the storages with a storage_nested_method, and the planned CO2 of the groups with co2_max_nested_method "
+               "cap_from_upper_level.\n"
+               "\n"
+               "In a stochastic solve its steps in these periods are shared by all forecasts. Array, or a 2-D map that "
+               "splits the solve like realized_periods.")
 _V86_STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("storage", "storage_nested_method"): (
         ("makes this storage a long-term storage whose planned level the upper-level solve hands to the lower-level "
@@ -410,13 +412,16 @@ V86_CO2_LIST = "co2_max_nested_methods"
 V86_CO2_MEMBERS: tuple[str, ...] = ("evenly_over_time", "cap_from_upper_level")
 V86_CO2_DEFAULT = "evenly_over_time"
 _CO2_METHOD_TEXT = (
-    "[choice] How a rolling solve splits the group's co2_max_period and co2_max_total over its rolls. "
-    "evenly_over_time (default): each roll may use the part of the limit its horizon reaches by hours, minus what "
-    "earlier rolls emitted; nothing is taken from an upper solve. This is also what any rolling solve without a plan "
-    "uses. cap_from_upper_level: each roll may use the CO2 that the solve containing it planned up to the roll's "
+    "[choice] How a rolling solve splits the group's co2_max_period and co2_max_total over its rolls.\n"
+    "\n"
+    "- evenly_over_time (default): each roll may use the part of the limit its horizon reaches by hours, minus "
+    "what earlier rolls emitted; nothing is taken from an upper solve. This is also what any rolling solve "
+    "without a plan uses.\n"
+    "- cap_from_upper_level: each roll may use the CO2 that the solve containing it planned up to the roll's "
     "horizon end, plus that solve's unused allowance spread by hours, minus what earlier rolls emitted; for the "
-    "periods of that solve's plans_to_lower_solve_periods. A solve with representative periods cannot hand such a "
-    "plan.")
+    "periods of that solve's plans_to_lower_solve_periods.\n"
+    "\n"
+    "A solve with representative periods cannot hand such a plan.")
 _V86_CO2_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("group", "co2_max_period"): (
         ("minus what earlier rolls already emitted in that period.",

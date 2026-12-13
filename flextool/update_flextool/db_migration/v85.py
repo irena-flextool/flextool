@@ -77,8 +77,9 @@ V85_FORMER_CLASS_TEXTS: dict[str, tuple[str, ...]] = {
     "storage__profile": ("A profile limit on the state of a storage.",)}
 
 _UNIT_SIZE_TEXT = (
-    "[MWh] Energy capacity of one unit of the storage (in the storage's unit_of_measure, else its node's). The "
-    "existing capacity is number_of_existing_storages x unit_size_energy; investments and retirements are "
+    "[MWh] Energy capacity of one unit of the storage (in the storage's unit_of_measure, else its node's).\n"
+    "\n"
+    "The existing capacity is number_of_existing_storages x unit_size_energy; investments and retirements are "
     "continuous and their limits are in MWh. Required, above 0. Constant.")
 _COUNT_TEXT = (
     "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x "
@@ -86,24 +87,33 @@ _COUNT_TEXT = (
 #: The parameter of the representative-period storage bounds (RP-1).
 RP_STORAGE_WINDOW = "representative_period_storage_window"
 _RP_STORAGE_WINDOW_TEXT = (
-    "[hours] Optional. With representative periods, a *_blended_weights storage stays within its capacity at every "
-    "step of every base period through each representative block's highest and lowest level. Without this value "
-    "they are taken over the whole block; with it, over consecutive windows of this duration from the block start "
-    "(the last one may be shorter), aligned by their position in the block. The whole-block bound over-restricts a "
-    "blend of blocks whose levels peak at different hours (e.g. daily-cycling batteries); a shorter window comes "
-    "closer to the real level at the cost of a larger model, and one time step per window is exact.")
+    "[hours] Optional. With representative periods, a *_blended_weights storage stays within its capacity at "
+    "every step of every base period through each representative block's highest and lowest level.\n"
+    "\n"
+    "Without this value they are taken over the whole block; with it, over consecutive windows of this duration "
+    "from the block start (the last one may be shorter), aligned by their position in the block.\n"
+    "\n"
+    "The whole-block bound over-restricts a blend of blocks whose levels peak at different hours (e.g. "
+    "daily-cycling batteries); a shorter window comes closer to the real level at the cost of a larger model, and "
+    "one time step per window is exact.")
 _METHOD_TEXT = (
-    "[choice] How the storage is modelled. The built-in methods charge and discharge the storage from its node "
-    "(storage__node) through one flow capacity (unit_size_flow): round_trip_combined_limit (default): charge + "
-    "discharge at most the available flow capacity (availability x the flow capacity) in each step, with the square root of efficiency lost on the way in and "
-    "the square root on the way out. round_trip_simultaneous_allowed: the same losses, charge and discharge each up "
-    "to the available flow capacity (charging and discharging at once can burn energy through the losses). "
-    "round_trip_exclusive_mip: the same losses, never charging and discharging in one step (an integer variable per "
-    "step). charge_only: the storage only charges (e.g. a demand that must be stored first), losing efficiency on "
-    "the way in. discharge_only: the storage only discharges (e.g. a reservoir with an inflow), losing efficiency on "
-    "the way out. node_is_the_storage: the node of storage__node holds the storage state; the units and "
-    "connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases "
-    "from FlexTool 4.7 and earlier use it).")
+    "[choice] How the storage is modelled. The built-in methods (all but node_is_the_storage) charge and "
+    "discharge the storage from its node (storage__node) through one flow capacity (unit_size_flow).\n"
+    "\n"
+    "- round_trip_combined_limit (default): charge + discharge at most the available flow capacity (availability "
+    "x the flow capacity) in each step; the square root of efficiency is lost on the way in and the square root "
+    "on the way out.\n"
+    "- round_trip_simultaneous_allowed: the same losses; charge and discharge each up to the available flow "
+    "capacity (charging and discharging at once can burn energy through the losses).\n"
+    "- round_trip_exclusive_mip: the same losses; never charging and discharging in one step (an integer variable "
+    "per step).\n"
+    "- charge_only: the storage only charges (e.g. a demand that must be stored first), losing efficiency on the "
+    "way in.\n"
+    "- discharge_only: the storage only discharges (e.g. a reservoir with an inflow), losing efficiency on the "
+    "way out.\n"
+    "- node_is_the_storage: the node of storage__node holds the storage state; the units and connections attached "
+    "to that node charge and discharge it, and their efficiencies carry the losses (databases from FlexTool 4.7 "
+    "and earlier use it).")
 #: The sentence of the flow invest-cost texts that names the method that overrides the cost rule.
 _TIE_UNLESS = " (unless tie_energy_power_ratio_method says otherwise)"
 #: The user-constraint coefficients of a built-in storage's flow capacity, as the energy's (in service, coming
@@ -111,28 +121,36 @@ _TIE_UNLESS = " (unless tie_energy_power_ratio_method says otherwise)"
 _FLOW_CAPACITY_COEFFS: tuple[tuple, ...] = tuple(
     (f"constraint_flow{kind}_capacity_coeff", ("1d_map",), "constraint", None, None,
      f"[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the "
-     f"storage's flow capacity {when} on the left side of the user constraint (built-in: unit_size_flow per unit, "
-     f"the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the "
-     f"storage's unit per hour when it has its own unit_of_measure).{extra}")
-    for kind, when, extra in (
-        ("", "in service in each period (existing plus investments still in service minus retirements)",
-         " With the energy's constraint_energy_capacity_coeff it can bound the duration: energy coefficient 1 and this one "
-         "-8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity."),
-        ("_invested", "that comes online in each period", ""),
-        ("_retired", "retired in each period", "")))
+     f"storage's flow capacity {when} on the left side of the user constraint.\n"
+     f"\n"
+     f"{detail}Built-in: unit_size_flow per unit, the largest charge into the storage and the largest discharge into "
+     f"the node. Coefficient per MW (the storage's unit per hour when it has its own unit_of_measure).{extra}")
+    for kind, when, detail, extra in (
+        ("", "in service in each period", "In service: existing plus investments still in service minus retirements. ",
+         "\n\nWith the energy's constraint_energy_capacity_coeff it can bound the duration: energy coefficient 1 and "
+         "this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity."),
+        ("_invested", "that comes online in each period", "", ""),
+        ("_retired", "retired in each period", "", "")))
 #: ``(name, types, group, default, value list, description)`` of the built-in storage parameters.
 _V85_BUILT_IN: tuple[tuple, ...] = (
     ("efficiency", ("float", "1d_map", "2d_map"), "basics", 1.0, None,
-     "[-] e.g. 0.81. The losses of a built-in storage. For the round_trip methods, the round-trip efficiency: the "
-     "share of the energy charged from the node that comes back to the node, the square root of it lost on the way "
-     "in and the square root on the way out (0.81: 0.9 each way). For charge_only and discharge_only, the one-way "
-     "efficiency, applied in full on that one direction (discharge_only 0.9: 100 MWh taken from the storage give "
-     "90 MWh at the node). Above 0, at most 1. Constant, period, time or period+time."),
+     "[-] e.g. 0.81. The losses of a built-in storage.\n"
+     "\n"
+     "- round_trip methods: the round-trip efficiency, the share of the energy charged from the node that comes "
+     "back to the node; the square root of it is lost on the way in and the square root on the way out (0.81: 0.9 "
+     "each way).\n"
+     "- charge_only and discharge_only: the one-way efficiency, applied in full on that one direction "
+     "(discharge_only 0.9: 100 MWh taken from the storage give 90 MWh at the node).\n"
+     "\n"
+     "Above 0, at most 1. Constant, period, time or period+time."),
     ("unit_size_flow", ("float",), "basics", None, None,
      "[MW] Flow capacity of one unit of the storage (built-in), measured at the output of each direction: the "
-     "largest charge into the storage and the largest discharge into the node. Charging at full power draws "
-     "unit_size_flow / sqrt(efficiency) from the node, discharging takes as much more from the storage (a one-way "
-     "storage: / efficiency). Required for the built-in methods, above 0. Constant."),
+     "largest charge into the storage and the largest discharge into the node.\n"
+     "\n"
+     "Charging at full power draws unit_size_flow / sqrt(efficiency) from the node, discharging takes as much more "
+     "from the storage (a one-way storage: / efficiency). Required for the built-in methods, above 0.\n"
+     "\n"
+     "Constant."),
     ("invest_cost_flow", ("float", "1d_map"), "investment", None, None,
      "[CUR/kW] Overnight investment cost of new flow capacity (built-in), on top of invest_cost_energy. With "
      f"only one of the two invest costs, energy and flow are invested together; with both, separately{_TIE_UNLESS}. "
@@ -146,9 +164,12 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
      "[choice] Which flows pay other_operational_cost (built-in): discharge_only (default), charge_only, "
      "both_directions or none."),
     ("inflow", ("float", "1d_map", "3d_map"), "basics", None, None,
-     "[MWh] per time step. Energy flowing into the storage itself in each time step (built-in; e.g. natural "
-     "inflow to a reservoir; negative is outflow). A storage with positive inflow can spill it (penalty_down), "
-     "one with negative inflow can leave it unserved (penalty_up); a storage without inflow has neither. "
+     "[MWh] per time step. Energy flowing into the storage itself in each time step (built-in; e.g. natural inflow "
+     "to a reservoir; negative is outflow).\n"
+     "\n"
+     "A storage with positive inflow can spill it (penalty_down), one with negative inflow can leave it unserved "
+     "(penalty_up); a storage without inflow has neither.\n"
+     "\n"
      "Constant, time or stochastic time."),
     ("penalty_up", ("float", "1d_map", "2d_map", "3d_map"), "basics", 10000.0, None,
      "[CUR/MWh] Cost of the storage's negative inflow left unserved (built-in). Constant, period, time, "
@@ -160,36 +181,48 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
      "[yes/no] Whether the discharge counts as non-synchronous in the non-synchronous limit of the groups of the "
      "storage's node (built-in). Default no."),
     ("unit_of_measure", ("str",), "basics", None, None,
-     "[text] Unit of measure of the storage's amounts, e.g. kg (default: its node's). A label: the built-in storage's "
-     "energy size, state, inflow and limits are in this unit, its flows into the storage in this unit per hour, "
-     "its prices and penalties per this unit (per-kWh costs per 0.001 of it); unit_conversion converts to the "
-     "node's unit. A node_is_the_storage storage is in its node's unit: a different unit is an error."),
+     "[text] Unit of measure of the storage's amounts, e.g. kg (default: its node's). A label; unit_conversion "
+     "converts to the node's unit.\n"
+     "\n"
+     "- The built-in storage's energy size, state, inflow and limits are in this unit, its flows into the storage "
+     "in this unit per hour, its prices and penalties per this unit (per-kWh costs per 0.001 of it).\n"
+     "- A node_is_the_storage storage is in its node's unit: a different unit is an error."),
     ("constraint_charge_coeff", ("1d_map",), "constraint", None, None,
-     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent "
-     "the participation of the charge (built-in; measured into the storage, in the storage's unit per hour) in "
-     "user-defined constraints. [charge x coefficient] will be on the left side of the equation."),
-    ("constraint_discharge_coeff", ("1d_map",), "constraint", None, None,
-     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent "
-     "the participation of the discharge (built-in; measured at the node) in user-defined constraints. [discharge x "
+     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to "
+     "represent the participation of the charge in user-defined constraints.\n"
+     "\n"
+     "The charge is built-in; it is measured into the storage, in the storage's unit per hour. [charge x "
      "coefficient] will be on the left side of the equation."),
+    ("constraint_discharge_coeff", ("1d_map",), "constraint", None, None,
+     "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) for the "
+     "participation of the discharge (built-in; measured at the node) in user-defined constraints.\n"
+     "\n"
+     "[discharge x coefficient] will be on the left side of the equation."),
     *_FLOW_CAPACITY_COEFFS,
     ("tie_energy_power_ratio_method", ("str",), "investment", None, "tie_energy_power_ratio_methods",
-     "[choice] Whether a built-in storage's energy and flow capacities are invested and retired together. "
-     "tie_by_unit_size: together, in the ratio of the unit sizes (one storage unit is unit_size_energy with "
+     "[choice] Whether a built-in storage's energy and flow capacities are invested and retired together.\n"
+     "\n"
+     "- tie_by_unit_size: together, in the ratio of the unit sizes (one storage unit is unit_size_energy with "
      "unit_size_flow), also when each part has its own invest cost (each cost then applies to its part of the tied "
-     "unit). not_tied: each part on its own (a part without an invest cost is then built at no investment cost). No "
-     "value: the invest costs decide: without invest_cost_energy both parts are tied (one plant); with it, the flow "
-     "is invested on its own only when it has its own invest_cost_flow. Retirement follows the tie. Note W-0314 "
-     "says which applies."),
+     "unit).\n"
+     "- not_tied: each part on its own (a part without an invest cost is then built at no investment cost).\n"
+     "- No value: the invest costs decide: without invest_cost_energy both parts are tied (one plant); with it, "
+     "the flow is invested on its own only when it has its own invest_cost_flow.\n"
+     "\n"
+     "Retirement follows the tie. Note W-0314 says which applies."),
     ("unit_conversion", ("float",), "basics", None, None,
      "[node unit per storage unit] e.g. 0.0333 MWh/kg for a hydrogen storage on an electricity node (built-in). "
-     "Lossless: one storage unit is this many node units; the efficiency stays a dimensionless loss. Needed only "
-     "when unit_of_measure differs from the node's. Default 1. Above 0. Constant."),
+     "Lossless: one storage unit is this many node units.\n"
+     "\n"
+     "The efficiency stays a dimensionless loss. Needed only when unit_of_measure differs from the node's. Default "
+     "1. Above 0. Constant."),
 )
 _PROFILE_TARGET_TEXT = (
-    "[choice] What the profile limits. state (default): the storage state, as a share of the energy capacity. charge "
-    "(built-in): the charge, measured into the storage, as a share of the flow capacity x availability. discharge "
-    "(built-in): the discharge, measured at the node, as a share of the flow capacity x availability.")
+    "[choice] What the profile limits.\n"
+    "\n"
+    "- state (default): the storage state, as a share of the energy capacity.\n"
+    "- charge (built-in): the charge, measured into the storage, as a share of the flow capacity x availability.\n"
+    "- discharge (built-in): the discharge, measured at the node, as a share of the flow capacity x availability.")
 #: ``(name, types, default, value list, description)`` of the ``reserve__upDown__storage__node`` parameters (group
 #: reserve), as the unit version's.
 _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
@@ -210,10 +243,12 @@ _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
      "trusted). Constant."),
 )
 _NODE_TYPE_TEXT = (
-    "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint "
-    "(e.g. fuel imports); 'balance' = energy balance maintained every timestep (default; a storage is linked to a "
-    "balance node with storage__node); 'balance_within_period' = balance aggregated over the whole period (e.g. "
-    "an annual gas budget).")
+    "[choice] Role of this node in the LP.\n"
+    "\n"
+    "- commodity: price-exposed source/sink with no balance constraint (e.g. fuel imports).\n"
+    "- balance (default): energy balance maintained every timestep; a storage is linked to a balance node with "
+    "storage__node.\n"
+    "- balance_within_period: balance aggregated over the whole period (e.g. an annual gas budget).")
 _OLD_NODE_TYPE_TEXT = (
     "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint (e.g. "
     "fuel imports, no storage); 'balance' = energy balance maintained every timestep (default); 'storage' = balance "
@@ -698,10 +733,11 @@ _STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
          "retirement and 2) investment limits per period, all periods (total) or no_limits.",
          "[choice] Whether the storage may invest and retire: not_allowed, or a combination of 1) investment, "
          "retirement or both and 2) limits per period, over all periods (total), both, none (no_limit) or "
-         "cumulative_limits. The limits (invest_max_period ... cumulative_max_capacity) count the energy capacity. "
-         "A built-in storage's flow capacity invests and retires under the same method and has no limits of its own: "
-         "tied to the energy it follows the energy's limits (tie_energy_power_ratio_method, else the invest "
-         "costs)."),),
+         "cumulative_limits.\n"
+         "\n"
+         "The limits (invest_max_period ... cumulative_max_capacity) count the energy capacity. A built-in storage's "
+         "flow capacity invests and retires under the same method and has no limits of its own: tied to the energy it "
+         "follows the energy's limits (tie_energy_power_ratio_method, else the invest costs)."),),
     ("storage", "storage_state_reference_value"): (
         ("Requires 'use_reference_value' in 'storage_solve_horizon_method'.",
          "Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note "

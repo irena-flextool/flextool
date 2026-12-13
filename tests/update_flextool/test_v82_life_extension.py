@@ -8,7 +8,7 @@ nothing else of it changes.  Both end in the same state, each definition a const
 The step is checked where it ends (``up_to=82``).  The refresh that completes such a database is, since 85, the
 4.7.0 refresh of a database stamped 84 (``head._refresh_v84_release``, before step 85): that database starts at 84
 and is migrated to the current version, where the node definitions are ``storage`` ones
-(``tests.db_utils.name_at_v85``, a moved text as v85 writes it).
+(``tests.db_utils.name_at_v85``, a text as the steps from 85 on write it: ``tests.db_utils.as_written_now``).
 
 Databases: v75b (``_rerun.build_v75b``: the v2 template migrated to 75 plus the v75 seed data), migrated
 (never a checked-in ``.sqlite``).
@@ -27,7 +27,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head as dm_head, runner, v82
 from flextool.update_flextool.db_migration import migrate_database
 
-from tests.db_utils import as_v85_writes, name_at_v85
+from tests.db_utils import as_v85_writes, as_written_now, name_at_v85
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
@@ -115,9 +115,9 @@ def migrated(tmp_path_factory) -> dict:
 
 
 def _at_current(defs: dict) -> dict:
-    """The six definitions of *defs* (a database at 82) under their names at the current version, a moved
-    description as v85 writes it."""
-    return {name_at_v85(k): (as_v85_writes(k, defs[k][0]), *defs[k][1:]) for k in SIX}
+    """The six definitions of *defs* (a database at 82) under their names at the current version, each description
+    as the steps from 85 on write it (moved by v85, laid out by v87)."""
+    return {name_at_v85(k): (as_written_now(k, defs[k][0]), *defs[k][1:]) for k in SIX}
 
 
 def test_the_step_adds_the_six_definitions(migrated) -> None:
@@ -127,9 +127,10 @@ def test_the_step_adds_the_six_definitions(migrated) -> None:
         text, types, group, value_list, default, default_type = after[key]
         assert (types, group, value_list, default, default_type) == (("float", "1d_map"), "investment", None, None,
                                                                      None), key
-        # The shipped schema is at the current version: a node definition is a storage one, its text as v85 writes it.
+        # The shipped schema is at the current version: a node definition is a storage one, its text as the steps
+        # from 85 on write it.
         assert text.startswith(unit) and text == v82._v82_texts()[key], key
-        assert shipped[name_at_v85(key)][0] == as_v85_writes(key, text), key
+        assert shipped[name_at_v85(key)][0] == as_written_now(key, text), key
         assert shipped[name_at_v85(key)][1:] == ((("float", 0), ("map", 1)), "investment", None, None), key
     # Both ends of the migration agree: from 81, and at 84 completed by the refresh (compared at the current version,
     # where the database from 81 has the six as at 82 and the rest of it is a different database).

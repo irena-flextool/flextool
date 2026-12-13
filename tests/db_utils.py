@@ -104,16 +104,21 @@ def as_v85_writes(key: tuple[str, str], text: str | None) -> str | None:
 
 def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its name before v85) as the steps from 85 on write it: :func:`as_v85_writes`,
-    then the v86 text edits of its current name (:func:`name_now`; ``common.edited_text``, which keeps the rest of an
-    edited text)."""
-    from flextool.update_flextool.db_migration import v86
+    then the v86 and v87 text edits of its current name (:func:`name_now`; ``common.edited_text``, which keeps the rest
+    of an edited text), then the v87 layout (``v87_layout.V87_DESCRIPTION_LAYOUT``: the laid-out text in place of
+    exactly its old one)."""
+    from flextool.update_flextool.db_migration import v86, v87
     from flextool.update_flextool.db_migration.common import edited_text
+    from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
 
     text = as_v85_writes(key, text)
     if text is None:
         return None
     edits = {**v86._v86_lifetime_text_edits(), **v86._V86_STORAGE_TEXT_EDITS, **v86._V86_CO2_TEXT_EDITS}
-    return edited_text(edits.get(name_now(key), ()), text)
+    text = edited_text(edits.get(name_now(key), ()), text)
+    text = edited_text(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(name_now(key), ()), text)
+    old, laid_out = V87_DESCRIPTION_LAYOUT.get(name_now(key), (None, None))
+    return laid_out if text == old else text
 
 
 def without_built_in_storages(data: dict) -> dict:
@@ -150,15 +155,19 @@ def before_v86_text(key: tuple[str, str], text: str | None) -> str | None:
 
 
 def before_v87_text(key: tuple[str, str], text: str | None) -> str | None:
-    """*text* of the definition *key* (its class and name now) with the v87 text edits undone (the commodity price,
-    the window user constraints and the max-holding baseline): the description a database at 86 holds, where the
-    shipped schema has the one of data version 87."""
+    """*text* of the definition *key* (its class and name now) with the v87 changes undone: the layout
+    (``v87_layout.V87_DESCRIPTION_LAYOUT``, which also names the window user constraints and the max-holding
+    baseline), then the commodity price text edits: the description a database at 86 holds, where the shipped schema
+    has the one of data version 87."""
     from flextool.update_flextool.db_migration import v87
+    from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
 
     if text is None:
         return None
-    edits = {**v87._V87_COMMODITY_PRICE_TEXT_EDITS, **v87._V87_WINDOW_TEXT_EDITS, **v87._V87_HOLDING_TEXT_EDITS}
-    for old, new in reversed(edits.get(key, ())):
+    old_text, laid_out = V87_DESCRIPTION_LAYOUT.get(key, (None, None))
+    if text == laid_out:
+        text = old_text
+    for old, new in reversed(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(key, ())):
         text = text.replace(new, old)  # an insertion's new part holds its old part: no guard on the old one
     return text
 

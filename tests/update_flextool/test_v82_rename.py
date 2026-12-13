@@ -40,7 +40,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner, v81, v82
 from flextool.update_flextool.db_migration import migrate_database
 
-from tests.db_utils import as_v85_writes, as_written_now, name_at_v85, name_now
+from tests.db_utils import as_written_now, before_v87_text, name_at_v85, name_now
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
@@ -146,7 +146,9 @@ def test_definitions_keep_their_defaults_and_get_the_shipped_fields(renamed) -> 
     for old, new in v82.V82_PARAMETER_RENAMES.items():
         assert ("model", old) not in after
         assert after[("model", new)][4:] == before[("model", old)][4:], new
-        assert after[("model", new)][:4] == (shipped[("model", new)], ("float",), "model", None), new
+        # At 82: the shipped text before data version 87 laid it out in lines.
+        assert after[("model", new)][:4] == (before_v87_text(("model", new), shipped[("model", new)]), ("float",),
+                                             "model", None), new
     for name, default in (("discount_offset_operations", USER_DEFAULT), ("discount_offset_investment", 0.0)):
         val, typ = to_database(default)
         assert after[("model", name)][4:] == (bytes(val), typ), name
@@ -282,8 +284,8 @@ def test_old_definition_back_beside_the_new_one(tmp_path_factory, capsys, monkey
     with open_database_mapping(url) as db:
         after = _values(db)
         assert not [d for d in db.get_items("parameter_definition", entity_class_name="model") if d["name"] in OLD]
-        assert _defs(db)[("model", "social_discount_rate")][:3] == (_shipped()[("model", "social_discount_rate")],
-                                                                    ("float",), "model")
+        rate_key = ("model", "social_discount_rate")
+        assert _defs(db)[rate_key][:3] == (before_v87_text(rate_key, _shipped()[rate_key]), ("float",), "model")
     rate = ("model", (entity,), "social_discount_rate")
     assert after[(*rate, alts[0])] == before[(*rate, alts[0])]
     assert after[(*rate, alts[1])] == before[("model", (entity,), "inflation_rate", alts[1])]
@@ -340,7 +342,7 @@ def test_head_refresh_writes_the_v82_text_for_a_superseded_pair(tmp_path_factory
         texts = _payback_texts(db)
     for cls, text in texts.items():
         key = (cls, "payback_time")
-        assert text == as_v85_writes(key, v82._v82_texts()[key]) == _shipped()[name_at_v85(key)]
+        assert text == as_written_now(key, v82._v82_texts()[key]) == _shipped()[name_at_v85(key)]
         assert "inflation_rate" not in text
     assert not head._head_defaults_stale_ro(path)
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION

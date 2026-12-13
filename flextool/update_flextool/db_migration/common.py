@@ -585,9 +585,21 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
                               {k: new for k, (_old, new) in texts.items()})
 
 
+def is_laid_out(text: str) -> bool:
+    """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`):
+    the text edits of the earlier steps leave it alone, so an earlier step run again on a database at 87 (a stamp
+    below its content) changes nothing that the walk on to 87 would not restore."""
+    from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
+
+    return text in LAID_OUT_TEXTS
+
+
 def edited_text(edits, text: str) -> str:
     """*text* with each ``(old part, new part)`` of *edits* replaced where it has the old part and not yet the new
-    one (a description the user edited keeps its other text; a second run changes nothing)."""
+    one (a description the user edited keeps its other text; a second run changes nothing).  A laid-out text
+    (:func:`is_laid_out`) is returned as it is."""
+    if is_laid_out(text):
+        return text
     for old, replacement in edits:
         if old in text and replacement not in text:
             text = text.replace(old, replacement)
