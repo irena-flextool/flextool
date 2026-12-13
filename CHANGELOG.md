@@ -531,6 +531,9 @@ Behaviour changes).
 
 ### Improvements
 
+- **The Project drop-down in the main window shows as many projects as fit on the monitor** (it showed ten and
+  scrolled). It is sized each time it opens, so it follows the monitor, the window position and the font size;
+  at least ten rows when the screen is short.
 - **Result viewer plots fit the plot area's height.** The configured heights are maximums in the viewer, as the
   widths already were: the subplot height of a line or area plot and the value axis of a vertical bar plot
   (`base_length`), and the drawing area of the dispatch and ramp envelope plots, shrink until the plot fits without

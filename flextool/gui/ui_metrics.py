@@ -417,7 +417,7 @@ def _work_area_x11(
     return _intersect(area, monitor)  # type: ignore[arg-type]
 
 
-def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
+def monitor_work_area(window: tk.Misc, *, probe: bool = True) -> tuple[int, int, int, int] | None:
     """The work area ``(x, y, w, h)`` of the monitor showing *window*: the
     rectangle a window's *frame* may cover, taskbars, panels and docks
     excluded.
@@ -428,7 +428,9 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
     the maximise probe gives it, converted from the client to the frame
     rectangle; the last resort is the ``screeninfo`` monitor with the
     taskbar margin the Execution window uses (four lines) taken off the
-    bottom. ``None`` when nothing is known.
+    bottom. ``None`` when nothing is known.  *probe* False skips the
+    maximise probe (it moves *window*), for callers that run while the
+    user works in the window, such as a dropdown opening.
     """
     monitor = _monitor_bounds_screeninfo(window)
     if sys.platform.startswith("win"):
@@ -444,7 +446,7 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
             area = _work_area_x11(monitor)
             if area is not None:
                 return area
-        elif system == "aqua":
+        elif system == "aqua" and probe:
             area = _maximise_probe(window, frame=True)
             if area is not None:
                 return area
@@ -456,6 +458,56 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
             margin = 80
         return (x, y, w, max(1, h - margin))
     return None
+
+
+COMBOBOX_MIN_ROWS = 10
+"""The fewest rows a fitted combobox dropdown asks for: Tk's default ``-height``, kept when the monitor is short."""
+
+
+def dropdown_rows(n_values: int, room_px: int, row_px: int, minimum: int = COMBOBOX_MIN_ROWS) -> int:
+    """The rows of a dropdown list of *n_values* items: as many as fit in *room_px* at *row_px* a row, never fewer
+    than *minimum* and never more than *n_values* (at least one)."""
+    fit = room_px // row_px if row_px > 0 else 0
+    return max(1, min(n_values, max(minimum, fit)))
+
+
+def fit_combobox_height(combo: tk.Misc, minimum: int = COMBOBOX_MIN_ROWS) -> int:
+    """Set the dropdown height (``-height``) of the ttk combobox *combo* to as many rows of its values as fit on
+    its monitor, and return it.
+
+    The room is the larger of the space from the combobox's bottom to the work area's bottom and from the work
+    area's top to the combobox's top: Tk posts the list upward when it does not fit below.  The row height and
+    the list's frame are measured on the combobox's own popdown listbox, so the font, DPI and theme in use count.
+    Meant as the combobox's ``postcommand``, which Tk runs before it sizes the list, so the height follows
+    window moves, monitor changes, the number of values and the font size.  Without a known work area the
+    height is *minimum*.
+    """
+    n_values = len(combo.tk.splitlist(combo.cget("values")))
+    area = monitor_work_area(combo.winfo_toplevel(), probe=False)
+    room = row = 0
+    if area is not None:
+        _ax, ay, _aw, ah = area
+        top = combo.winfo_rooty()
+        bottom = top + combo.winfo_height()
+        popdown = str(combo.tk.call("ttk::combobox::PopdownWindow", combo))
+        listbox = popdown + ".f.l"
+        saved = combo.tk.call(listbox, "cget", "-height")
+        try:
+            # Ten rows: a shorter list would leave the popdown as tall as its scrollbar's minimum.
+            combo.tk.call(listbox, "configure", "-height", 1)
+            one = int(combo.tk.call("winfo", "reqheight", listbox))
+            combo.tk.call(listbox, "configure", "-height", 10)
+            ten = int(combo.tk.call("winfo", "reqheight", listbox))
+            combo.tk.call("update", "idletasks")
+            chrome = int(combo.tk.call("winfo", "reqheight", popdown)) - ten
+        finally:
+            combo.tk.call(listbox, "configure", "-height", saved)
+        row = (ten - one) // 9
+        frame = one - row + max(0, chrome)
+        room = max(ay + ah - bottom, top - ay) - frame
+    rows = dropdown_rows(n_values, room, row, minimum)
+    combo.configure(height=rows)
+    return rows
 
 
 def resolve_saved_geometry(

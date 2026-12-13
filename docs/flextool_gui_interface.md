@@ -42,7 +42,7 @@ Each project lives in `projects/<name>/` and owns its own input sources, executi
 - **UI font size** — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
 - **Reset window layout** — clears saved window sizes and sash positions for the result viewer and execution window. Any open viewer or execution window is closed; their defaults apply the next time they open.
 
-F2 or double-click on the drop-down renames the current project. The most recently used project is reopened on the next launch.
+The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. The most recently used project is reopened on the next launch.
 
 ## Messages
 

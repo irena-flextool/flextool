@@ -551,7 +551,9 @@ class MainWindow(tk.Tk):
         project_label.grid(row=row, column=0, sticky="w", padx=(0, 5))
 
         # The combo shares column 0 with the label, so it starts after the label's text at any DPI and font size.
+        # The list shows as many projects as fit on the monitor (at least ten), sized each time it opens.
         self.project_combo = ttk.Combobox(outer, state="readonly", width=30)
+        self.project_combo.configure(postcommand=self._fit_project_combo_height)
         self.project_combo.grid(row=row, column=0, sticky="w",
                                 padx=(max(60, project_label.winfo_reqwidth() + 5), 5))
         self.project_combo.bind("<<ComboboxSelected>>", self._on_project_combo_selected)
@@ -1631,6 +1633,11 @@ class MainWindow(tk.Tk):
             self.project_combo.set(self.current_project)
         elif not self.current_project:
             self.project_combo.set("")
+
+    def _fit_project_combo_height(self) -> None:
+        """The project dropdown's ``postcommand``: as many rows as fit on the monitor (``fit_combobox_height``)."""
+        from flextool.gui.ui_metrics import fit_combobox_height
+        fit_combobox_height(self.project_combo)
 
     def _on_project_combo_selected(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         selected = self.project_combo.get()
