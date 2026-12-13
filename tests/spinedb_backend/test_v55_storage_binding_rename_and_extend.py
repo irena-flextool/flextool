@@ -59,7 +59,7 @@ _TESTS_ROOT = Path(__file__).resolve().parent.parent
 if str(_TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(_TESTS_ROOT))
 
-from db_utils import as_node_storage_data, json_to_db  # noqa: E402
+from db_utils import as_node_storage_data, as_written_now, json_to_db  # noqa: E402
 
 from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
@@ -301,8 +301,6 @@ def test_v55_post_migration_description_matches_canonical(tmp_path: Path) -> Non
     that the canonical text is, in fact, what shipped fixtures
     expose; that's what this test checks now.
     """
-    from flextool.update_flextool.db_migration.v50_v55 import _STORAGE_BINDING_METHOD_DESCRIPTION_V55
-
     url = _stage_v54_db_with_planted_rows(
         tmp_path / "v55_description.sqlite",
         rows=[],
@@ -317,12 +315,16 @@ def test_v55_post_migration_description_matches_canonical(tmp_path: Path) -> Non
         description = item["description"]
     # Database version 77 appends one sentence to the v55 text; version 78
     # puts the [choice] marker in front of it; version 82 rewrites it (the
-    # rolling storage carry), so the shipped fixture carries the v82 text.
+    # rolling storage carry) and version 87 lays it out (summary line,
+    # bullets, paragraphs), so the shipped fixture carries the v82 text as
+    # the steps from 85 on write it.
     from flextool.update_flextool.db_migration.v82 import _v82_storage_texts
-    assert description == _v82_storage_texts()[("node", "storage_binding_method")], (
+    key = ("node", "storage_binding_method")
+    expected = as_written_now(key, _v82_storage_texts()[key])
+    assert description == expected, (
         "node.storage_binding_method description does not match the "
-        "canonical (v82) text.\n"
-        f"  expected (first 80 chars): {_STORAGE_BINDING_METHOD_DESCRIPTION_V55[:80]!r}\n"
+        "canonical (v82 text, v87 layout) text.\n"
+        f"  expected (first 80 chars): {expected[:80]!r}\n"
         f"  got      (first 80 chars): {description[:80]!r}"
     )
 
