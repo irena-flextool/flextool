@@ -3,8 +3,8 @@ a resize that changes the paging or the fit replots, keeping the first subplot o
 
 Fixture: a line plot of three nodes (one subplot each, titled), ``subplots_per_row`` 1, ``base_length`` (subplot
 height) 4 in, no x-label.  Heights (plot_lines.py: TITLE_PAD 0.3, BOTTOM_PAD 0.6, SUBPLOT_VPAD 0.25, INTER_ROW_GAP
-0.5): height(r, h) = 0.9 + r (h + 0.25) + 0.5 (r - 1).  Three rows need 3 · 2.5 + 2.65 = 10.15 in at the 2.5-in
-minimum: an 8-in area holds two rows (3.25 r + 0.4 <= 8), so pages [node0, node1] and [node2]; a 20-in area holds
+0.5): height(r, h) = 0.9 + r (h + 0.25) + 0.5 (r - 1).  Three rows need 3 · 2 + 2.65 = 8.65 in at the 2-in
+minimum: an 8-in area holds two rows (2.75 r + 0.4 <= 8), so pages [node0, node1] and [node2]; a 20-in area holds
 the three rows at the full 4 in (14.65 in).  No Tk window is opened.
 """
 from __future__ import annotations

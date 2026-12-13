@@ -38,7 +38,7 @@ PLOT_FIELD_NAMES = {
     'time_average_duration', 'xlabel', 'ylabel', 'value_label', 'axis_bounds',
     'axis_scale_min_max',  # backward compat alias for axis_bounds
     'axis_tick_format', 'always_include_zero_in_axis', 'skip_data_with_only_zeroes',
-    'multiply_by', 'full_timeline', 'subplots_by_magnitudes',
+    'multiply_by', 'full_timeline', 'subplots_by_magnitudes', 'fixed_layout',
     'variant',  # used by plot_config_reader to override variant letter derivation
     'color_category', 'color_entity_class',  # color-template hints (chunk D)
     'scenario_rule', 'comparison_overrides',  # comparison-mode add-ons
@@ -72,6 +72,9 @@ class PlotConfig:
     multiply_by: float | None = None
     full_timeline: bool = False
     subplots_by_magnitudes: bool = False
+    # The result viewer keeps the configured subplot columns and all rows of a file on one page: the drawing
+    # width and the free vertical length still shrink to fit the plot area, then it scrolls.
+    fixed_layout: bool = False
     # Hints for the color-template resolver (see flextool.plot_outputs.color_template).
     # Default None means "no hint" — fall back to the tab10/tab20 palette as today.
     color_category: str | None = None

@@ -22,7 +22,7 @@ MIN_DRAWING_WIDTH_IN = 3.0
 #: The shortest free vertical length, in inches, a figure is shrunk to on screen (:func:`fit_to_area`): the
 #: subplot height of a line / stack figure, the value axis of a vertical-bar figure.  Below it a file is shown as
 #: pages of fewer subplot rows (:func:`page_to_area`), and a single row taller than the area scrolls.
-MIN_FREE_LENGTH_IN = 2.5
+MIN_FREE_LENGTH_IN = 2.0
 
 
 class AreaFit(NamedTuple):
@@ -103,6 +103,8 @@ def fit_to_area(
     split, the per-column item limit); horizontal bars shrink their bar length to the width and keep their height
     (bars × a text-sized slot), vertical bars (whose width comes from the number of bars) shrink their value axis to
     the height.  A size ``None`` (a file written to disk: both ``None``) changes nothing in that direction.
+
+    A plan with ``fixed_layout`` keeps its columns (the drawing width still shrinks, then the area scrolls).
     """
     spr = max(plan.subplots_per_row, 1)
     if (max_width_in is None and max_height_in is None) or not 0 <= file_index < len(plan.file_batches):
@@ -122,7 +124,8 @@ def fit_to_area(
 
         n_cols = max(min(spr, n_subs), 1)
         if max_width_in is not None:
-            while n_cols > 1 and width(n_cols, layout.base_width) > max_width_in:
+            while n_cols > 1 and not getattr(plan, 'fixed_layout', False) and \
+                    width(n_cols, layout.base_width) > max_width_in:
                 n_cols -= 1
             width_fit = fitted_length(layout.base_width, MIN_DRAWING_WIDTH_IN, lambda d: width(n_cols, d),
                                       max_width_in)
@@ -158,11 +161,12 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
     rows as fit (at least one: a row taller than the area scrolls).  The columns are those that fit
     *max_width_in* (:func:`fit_to_area`).
 
-    Returns *plan* itself when nothing is split, else a copy whose ``file_batches`` are the pages (with their
+    A plan with ``fixed_layout`` keeps all rows of a file on one page (the free length shrinks to its minimum, then
+    the area scrolls).  Returns *plan* itself when nothing is split, else a copy whose ``file_batches`` are the pages (with their
     ``batch_xlabels`` / ``batch_ylabels``) and whose ``page_offsets`` hold each page's first subplot position in the
     file it came from (per-subplot ``axis_bounds`` keep their subplots).
     """
-    if max_height_in is None:
+    if max_height_in is None or getattr(plan, 'fixed_layout', False):
         return plan
     pages: list[list[int]] = []
     offsets: list[int] = []
@@ -194,6 +198,8 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
     paged.total_file_count = len(pages)
     paged.batch_xlabels = [_file_xlabel(plan, f) for f in sources] if plan.batch_xlabels else None
     paged.batch_ylabels = [_file_ylabel(plan, f) for f in sources] if plan.batch_ylabels else None
+    titles = getattr(plan, 'batch_titles', None)
+    paged.batch_titles = [titles[f] for f in sources] if titles else None
     paged.page_offsets = offsets
     return paged
 

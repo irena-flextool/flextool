@@ -290,6 +290,11 @@ Behaviour changes).
   most 6 inches long, so a plot of one row fits a 1366×768 screen: the comparison plots of *Costs*, *Costs total*
   and *Costs discounted* (were 8 or 10 inches), *NodeGroup inflow* (8) and the horizon total of *NodeGroup
   dispatch* (12). Their PNG files are shorter; a project's own copy of the plot settings keeps its values.
+- **NodeGroup indicators: one page per node group, two columns of four.** The time-series *NodeGroup indicators*
+  plots (hourly and weekly) draw each node group in its own file, named and titled with the node group, its eight
+  indicators in two columns of four rows without a legend (a comparison keeps one line and a legend entry per
+  scenario). They had three columns and the node groups as lines of one file. In the Result viewer the page stays
+  in one piece (`fixed_layout`): it shrinks to fit, then scrolls.
 
 ### New features
 
@@ -531,12 +536,18 @@ Behaviour changes).
 - **Result viewer plots fit the plot area's height.** The configured heights are maximums in the viewer, as the
   widths already were: the subplot height of a line or area plot and the value axis of a vertical bar plot
   (`base_length`), and the drawing area of the dispatch and ramp envelope plots, shrink until the plot fits without
-  a vertical scroll bar, to at least 2.5 inches; titles, labels, legends and bar thickness keep their size (the
-  plot text follows the GUI font as before). When a file's subplot rows do not fit even at 2.5 inches, the viewer
-  shows it as pages of fewer rows (the File buttons step through them), and a single row taller than the plot area
-  scrolls. A plot never grows beyond its configured size, and it is redrawn when a resize changes what fits.
-  Horizontal bar plots keep their height (it comes from the number of bars). The PNG files keep the configured
-  sizes.
+  a vertical scroll bar, to at least 2 inches; titles, labels, legends and bar thickness keep their size. When a
+  file's subplot rows do not fit even at 2 inches, the viewer shows it as pages of fewer rows (the File buttons step
+  through them), and a single row taller than the plot area scrolls. A plot never grows beyond its configured size,
+  and it is redrawn when a resize changes what fits. Horizontal bar plots keep their height (it comes from the
+  number of bars). A plot with the new setting `fixed_layout: true` keeps its `subplots_per_row` and all its rows on
+  one page (its subplots shrink to 2 inches, then the plot area scrolls). The PNG files keep the configured sizes.
+- **Result viewer plot text is the size of the GUI text** (it was a tenth larger), so the plots take about 10 %
+  less of the screen. The plots had grown with the GUI on Linux when the GUI text started to follow the desktop's
+  text scaling (Xft.dpi; 1.5 times larger at 144 DPI); their sizes in inches did not change.
+- **The Result viewer shows every file of a plot split into files** (`f` in `map_dimensions_for_plots`): each
+  member's pages follow the previous member's, titled with the member. It showed only the first member (e.g. the
+  first node group of *NodeGroup indicators* bars).
 - **Main window keys work wherever the focus is.** **A** selects all available scenarios (and focuses that list),
   **Space** checks / unchecks the selected available scenarios, **E**, **V** and **X** work as before, from any
   widget of the main window, not only from a list; a text field still gets the keys typed into it, a focused button

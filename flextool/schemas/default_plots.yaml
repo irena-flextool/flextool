@@ -30,6 +30,7 @@
 # - bar_orientation: Orientation for bar charts only (default 'horizontal', also 'vertical')
 # - base_length: "Length" of each subplot in the orientation of the bars or height for time plots (in inches, default 4);
 #   in the result viewer a vertical length (time plots, vertical bars) is the maximum: it shrinks to fit the plot area
+#   (to at least 2 inches)
 # - max_subplots_per_file: Maximum subplots per file before splitting (default 6). When exceeded, creates multiple files with _1, _2, etc. suffixes
 # - max_items_per_plot: Maximum items (bars, lines, or stacks) per plot/subplot (default 10).
 #     With subplots: splits each subplot and appends _1, _2, etc. to subplot names. Without subplots: creates multiple files
@@ -56,6 +57,9 @@
 #     When enabled, the axis is extended by 10% to make room for labels within the plot area.
 # - always_include_zero_in_axis: true/false (default true). Zero will always be within the axis bounds (preventing automatic behaviour where it can be hard to see the scale of the plot)
 # - skip_data_with_only_zeroes: true/false (default false). Drops all-zero columns (and all-zero rows for bar charts) before plotting
+# - fixed_layout: true/false (default false). In the result viewer the plot keeps subplots_per_row and all subplot rows
+#   of a file on one page: the drawing width and the subplot height shrink to fit the plot area (to 3 and 2 inches),
+#   then the plot area scrolls. Without it a narrow viewer drops subplot columns and a short one pages the rows.
 #
 # --- Comparison-mode add-ons -------------------------------------------------
 # These two optional fields drive the comparison view (multiple scenarios shown
@@ -1622,21 +1626,23 @@ plots:
     nodeGroup_gdt_p:
       debug:
         variant: h
-        map_dimensions_for_plots: [gdt_p, ltt_u]
+        map_dimensions_for_plots: [gdt_p, ftt_u]
         max_items_per_plot: 10
-        subplots_per_row: 3
-        max_subplots_per_file: 9
+        subplots_per_row: 2
+        max_subplots_per_file: 8
+        fixed_layout: true
         axis_bounds: [[], [], [], [], [], [0, 1], [], [0, 1]]
         axis_tick_format: ['1,.0f', '1,.0f', '1,.0f', '1,.0f', '1,.0f', '.0%', '1,.0f', '.0%']
         ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A}', percent]
         scenario_rule: l
       chunks:
         variant: w
-        map_dimensions_for_plots: [gdt_p, lti_u]
+        map_dimensions_for_plots: [gdt_p, fti_u]
         time_average_duration: 168
         max_items_per_plot: 10
-        subplots_per_row: 3
-        max_subplots_per_file: 9
+        subplots_per_row: 2
+        max_subplots_per_file: 8
+        fixed_layout: true
         axis_bounds: [[], [], [], [], [], [0, 1], [], [0, 1]]
         axis_tick_format: ['1,.0f', '1,.0f', '1,.0f', '1,.0f', '1,.0f', '.0%', '1,.0f', '.0%']
         ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A}', percent]

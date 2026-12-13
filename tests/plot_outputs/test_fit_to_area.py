@@ -1,7 +1,8 @@
 """On screen the configured sizes are maximums: a figure drops subplot columns, then narrows its drawing area (down to
 3 in), until it fits the plot area's width; the free vertical lengths (line / stack subplot height, the value axis of
-vertical bars) shrink, down to 2.5 in, until it fits the height, then a file is shown as pages of fewer subplot rows
-(``fit_area.fit_to_area`` / ``fit_area.page_to_area``).
+vertical bars) shrink, down to 2 in, until it fits the height, then a file is shown as pages of fewer subplot rows
+(``fit_area.fit_to_area`` / ``fit_area.page_to_area``), unless the plot has ``fixed_layout``: then it keeps its
+columns and rows and scrolls.
 
 Hand-derived widths.  Line / stack (plot_lines.py: LEFT_PAD 0.1, YLABEL_WIDTH 0.4, INTER_COL_GAP 0.2, RIGHT_PAD
 0.2, LEGEND_GAP 0.15), value labels 0.5 in, drawing area d (6 in), a 1-in legend on the right and a y-label:
@@ -48,7 +49,7 @@ def _plan(chart_type: str = "lines", spr: int = 3, n_subs: int = 4, orientation:
 
 
 def test_minimum_free_length():
-    assert MIN_FREE_LENGTH_IN == 2.5
+    assert MIN_FREE_LENGTH_IN == 2.0
 
 
 @pytest.mark.parametrize(
@@ -56,7 +57,7 @@ def test_minimum_free_length():
     [
         (6.0, 9.0, None),       # the preferred length fits: unchanged
         (6.0, 7.0, 4.8),        # 7 - 2.15 = 4.85 -> 4.8 (whole tenths, down)
-        (6.0, 4.0, 2.5),        # never below the minimum
+        (6.0, 4.0, 2.0),        # 4 - 2.15 = 1.85: never below the minimum
         (2.0, 1.0, None),       # not longer than the minimum: as configured, never grown
     ],
 )
@@ -151,7 +152,7 @@ def test_vertical_bar_figure_height(n_rows, b, height):
         (8.15, (1, None, None)),       # exactly fits
         (7.0, (1, None, 4.8)),         # 7 - 2.15 = 4.85 -> 4.8
         (5.0, (1, None, 2.8)),
-        (4.0, (1, None, 2.5)),         # never below 2.5 in: the plot area scrolls
+        (4.0, (1, None, 2.0)),         # 1.85: never below 2 in, the plot area scrolls
     ],
 )
 def test_vertical_bar_value_axis_fits_the_height(max_height_in, fit):
@@ -165,12 +166,15 @@ def test_two_rows_of_vertical_bars_share_the_height():
 
 
 def test_vertical_bar_rows_that_do_not_fit_go_to_pages():
-    # 2b + 4.05 <= 9 needs b <= 2.475, below 2.5: one row per page, each at its preferred 6 (9 - 2.15 >= 6).
-    paged = page_to_area(_vbar(n_subs=2), None, 9.0)
+    # 9 in: 2b + 4.05 <= 9 at b = 2.475 -> 2.4, not below 2 in: one page.
+    assert page_to_area(_vbar(n_subs=2), None, 9.0).file_batches == [[0, 1]]
+    assert fit_to_area(_vbar(n_subs=2), 0, None, 9.0) == (1, None, 2.4)
+    # 8 in: 2b + 4.05 <= 8 needs b <= 1.975, below 2: one row per page, each 8 - 2.15 = 5.85 -> 5.8.
+    paged = page_to_area(_vbar(n_subs=2), None, 8.0)
     assert paged.file_batches == [[0], [1]]
     assert paged.total_file_count == 2
     assert paged.page_offsets == [0, 1]
-    assert fit_to_area(paged, 1, None, 9.0) == (1, None, None)
+    assert fit_to_area(paged, 1, None, 8.0) == (1, None, 5.8)
 
 
 @pytest.mark.parametrize(("n_rows", "h", "titles", "xlabel", "height"),
@@ -191,7 +195,7 @@ def test_line_subplot_height_fits_the_height(chart_type):
 
 @pytest.mark.parametrize("chart_type", ["lines", "stack"])
 def test_line_rows_that_do_not_fit_go_to_pages(chart_type):
-    # Three rows at 2.5 in: 3 * 2.5 + 2.65 = 10.15 > 8.  Rows at 2.5 in: 3.25 r + 0.4 <= 8 -> 2 rows per page.
+    # Three rows at 2 in: 3 * 2 + 2.65 = 8.65 > 8.  Rows at 2 in: 2.75 r + 0.4 <= 8 -> 2 rows per page.
     plan = _plan(chart_type, spr=1, n_subs=3, layout=dict(LINE, subplot_height=4.0))
     paged = page_to_area(plan, None, 8.0)
     assert paged.file_batches == [[0, 1], [2]]
@@ -204,9 +208,24 @@ def test_dropped_columns_add_rows_before_the_height_is_fitted():
     # Width 9 fits one column of the 3-column line plan (8.35): four rows of h, 4h + 0.9 + 1.0 + 1.5 = 4h + 3.4.
     plan = _plan("lines", spr=3, n_subs=4, layout=dict(LINE, subplot_height=4.0))
     assert fit_to_area(plan, 0, 9.0, 16.0) == (1, None, 3.1)       # (16 - 3.4) / 4 = 3.15 -> 3.1
-    paged = page_to_area(plan, 9.0, 12.0)                           # 3.25 r + 0.4 <= 12 -> 3 rows per page
+    paged = page_to_area(plan, 9.0, 11.0)                           # 4 rows: 11.4 > 11; 2.75 r + 0.4 -> 3 rows
     assert paged.file_batches == [[0, 1, 2], [3]]
 
+
+def test_fixed_layout_keeps_columns_and_rows_and_scrolls():
+    # Eight subplots in two columns (four rows), drawing width 6, subplot height 4 (a NodeGroup indicators page).
+    # Width: 0.1 + 0.4 + (0.5 + d) 2 + 0.2 + 0.2 + 1.15 = 3.05 + 2d; height: 4h + 3.4 (as above).
+    plan = _plan("lines", spr=2, n_subs=8, layout=dict(LINE, base_width=6.0, subplot_height=4.0))
+    plan.fixed_layout = True
+    # 10 x 9 in: two columns kept, d = 3.475 -> 3.4; h = 1.4 -> 2 (the minimum); all four rows on one page.
+    assert fit_to_area(plan, 0, 10.0, 9.0) == (2, 3.4, 2.0)
+    assert page_to_area(plan, 10.0, 9.0) is plan
+    # 17 x 12.6 in (a 4K screen): d = 6 fits (15.05), h = (12.6 - 3.4) / 4 = 2.3.
+    assert fit_to_area(plan, 0, 17.0, 12.6) == (2, None, 2.3)
+    # Without it: one column (8.35 in fits 10), eight rows, three per page (2.75 r + 0.4 <= 9).
+    plan.fixed_layout = False
+    assert fit_to_area(plan, 0, 10.0, 9.0).columns == 1
+    assert page_to_area(plan, 10.0, 9.0).file_batches == [[0, 1, 2], [3, 4, 5], [6, 7]]
 
 @pytest.mark.parametrize("builder_name", ["_build_lines_figure", "_build_stack_figure"])
 @pytest.mark.parametrize(("spr", "max_width_in", "max_height_in"),
@@ -251,7 +270,7 @@ def test_built_line_figure_is_the_size_of_the_fit(builder_name, spr, max_width_i
     assert fig_height == pytest.approx(_line_figure_height(layout, -(-3 // n_cols), True, False))
     assert width <= max_width_in + 1e-9 or layout.base_width == pytest.approx(3.0)
     if max_height_in is not None:
-        assert fig_height <= max_height_in + 1e-9 or layout.subplot_height == pytest.approx(2.5)
+        assert fig_height <= max_height_in + 1e-9 or layout.subplot_height == pytest.approx(2.0)
 
 
 def _vertical_bar_plan(n_periods: int, base_length: float = 6.0):
@@ -272,7 +291,7 @@ def _vertical_bar_plan(n_periods: int, base_length: float = 6.0):
     return compute_live_plan(df, cfg, "Costs")
 
 
-@pytest.mark.parametrize(("n_periods", "max_height_in"), [(1, None), (1, 7.0), (1, 4.0), (2, 12.0), (2, 9.0)])
+@pytest.mark.parametrize(("n_periods", "max_height_in"), [(1, None), (1, 7.0), (1, 4.0), (2, 12.0), (2, 9.0), (2, 7.0)])
 def test_built_vertical_bar_figure_is_the_height_of_the_fit(n_periods, max_height_in):
     """A real vertical-bar plan (one subplot per period) drawn in a plot area *max_height_in* tall: the value axis
     is the fitted length and the figure is _vertical_bar_figure_height tall."""
@@ -290,14 +309,15 @@ def test_built_vertical_bar_figure_is_the_height_of_the_fit(n_periods, max_heigh
         assert fig.get_size_inches()[1] == pytest.approx(expected)
         assert fig.axes[0].get_position().height * fig.get_size_inches()[1] == pytest.approx(b)
         if max_height_in is not None:
-            assert expected <= max_height_in + 1e-9 or b == pytest.approx(2.5)
+            assert expected <= max_height_in + 1e-9 or b == pytest.approx(2.0)
 
 
 # ── Dispatch and ramp envelope ──────────────────────────────────────────────────────────────────────────────────
 # A 2.8-in drawing area with 0.8 in below (step labels) and 0.4 in above (title): 4 in in all.
 
 @pytest.mark.parametrize(("max_height_in", "fig_height", "drawing"),
-                         [(None, 4.0, 2.8), (10.0, 4.0, 2.8), (4.0, 4.0, 2.8), (3.9, 3.9, 2.7), (3.5, 3.7, 2.5)])
+                         [(None, 4.0, 2.8), (10.0, 4.0, 2.8), (4.0, 4.0, 2.8), (3.9, 3.9, 2.7), (3.5, 3.5, 2.3),
+                          (3.0, 3.2, 2.0)])
 def test_dispatch_and_ramp_envelope_drawing_height_fits(max_height_in, fig_height, drawing):
     import numpy as np
     import pandas as pd
