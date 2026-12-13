@@ -334,9 +334,9 @@ Behaviour changes).
   output of each direction (charge into the storage, discharge into the node), so a time-varying efficiency changes
   only the draw. A 400 MWh battery with `unit_size_flow` 100 and `efficiency` 0.9025 delivers 100 MW to its node
   while taking ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW.
-  The storage's `availability` is the availability of its flow (power) capacity: charge and discharge are each at
-  most `availability` × the flow capacity. It does not limit the energy capacity: stored energy stays stored while
-  the storage cannot charge or discharge (availability 0.5 on a 50 MW, 100 MWh storage: at most 25 MW each way, and
+  The storage's `availability` is the availability of its flow (power) capacity: the limits of `storage_method` use
+  `availability` × the flow capacity. It does not limit the energy capacity: stored energy stays stored while the
+  storage cannot charge or discharge (availability 0.5 on a 50 MW, 100 MWh storage: at most 25 MW in a step, and
   the whole 100 MWh usable). New storage parameters: `efficiency`, `unit_size_flow`, `invest_cost_flow`,
   `fixed_cost_flow`, `other_operational_cost` with `other_operational_cost_method` (which directions pay it), `inflow`
   with `penalty_down` (spill, default 0) and `penalty_up` (default 10000) — a storage has a slack only on the side its

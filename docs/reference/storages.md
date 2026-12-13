@@ -126,10 +126,11 @@ The time a full storage lasts at full power is `unit_size_energy` × √`efficie
 **Parameters of the built-in methods** (also see the state methods below):
 
 - `storage_method` - how charging and discharging share the flow capacity:
-    - *round_trip_combined_limit* (default): charge + discharge ≤ the flow capacity in each step, so the storage
-      cannot burn energy by charging and discharging at full power at once;
-    - *round_trip_simultaneous_allowed*: each up to the flow capacity (as a *regular* connection). When surplus
-      energy has a negative value, the model may charge and discharge at once to burn it through the losses;
+    - *round_trip_combined_limit* (default): charge + discharge ≤ the available flow capacity (`availability` × the
+      flow capacity) in each step, so the storage cannot burn energy by charging and discharging at full power at
+      once;
+    - *round_trip_simultaneous_allowed*: each up to the available flow capacity (as a *regular* connection). When
+      surplus energy has a negative value, the model may charge and discharge at once to burn it through the losses;
     - *round_trip_exclusive_mip*: never both in one step (one integer variable per step, as a connection's
       *exclusive_mip* method; `reduce_unit_detail_method` *integers* relaxes it);
     - *charge_only*: no discharge (e.g. an EV fleet without vehicle-to-grid);
@@ -147,10 +148,11 @@ The time a full storage lasts at full power is `unit_size_energy` × √`efficie
   (*discharge_only* 0.9: 100 MWh taken from the storage give 90 MWh at the node). Above 0, at most 1. Default 1.
   Constant, period, time or period+time.
 - `availability` - [-] availability of the flow (power) capacity in each step (e.g. the connected share of an EV
-  fleet, or a plant out of service): charge and discharge are each at most `availability` × the flow capacity, and
-  the charge and discharge profiles are shares of that. It does not limit the energy capacity: stored energy stays
+  fleet, or a plant out of service): the limits of `storage_method` use `availability` × the flow capacity
+  (*round_trip_combined_limit*: charge + discharge together at most that; the other methods: each direction), and
+  the charge and discharge profiles are shares of it. It does not limit the energy capacity: stored energy stays
   stored while the storage cannot charge or discharge. For example, with `availability` 0.5, `unit_size_flow` 50 MW
-  and `unit_size_energy` 100 MWh, the storage charges and discharges at most 25 MW in each step, and the whole
+  and `unit_size_energy` 100 MWh, the storage charges and discharges at most 25 MW in each step (together, with *round_trip_combined_limit*), and the whole
   100 MWh can still be filled and used. `availability` also scales the state profiles (see `storage__profile`).
   Default 1. Constant, period, time or period+time (a stochastic time map only on a *node_is_the_storage* storage,
   where it scales only the state profiles: its flows are its units' and connections', with their own availability).
@@ -313,7 +315,7 @@ model. One scenario that cannot be written this way keeps the storage as it is, 
 | `constraint_flow_coeff` | `constraint_charge_coeff` / `constraint_discharge_coeff` |
 | the connection's or the units' `constraint_capacity_coeff`, `constraint_invested_capacity_coeff`, `constraint_retired_capacity_coeff` | `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff`, `constraint_flow_retired_capacity_coeff` (two units: summed); a tie constraint's entry goes with the tie (below) |
 | a one-way connection's or a unit's output profile | `storage__profile` with `profile_target` *charge* / *discharge* |
-| reserve of the connection or of both units at Y | `reserve__upDown__storage__node` |
+| reserve of the connection at Y (a unit's reserve stops the conversion, below) | `reserve__upDown__storage__node` |
 | X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed; no `inflow` under `inflow_method` *no_inflow*) |
 | X in a group | the same structural group as Y (stochastics, `new_stepduration`, decomposition); `group__storage` for investment limits; output-only groups (their outputs change) |
 
