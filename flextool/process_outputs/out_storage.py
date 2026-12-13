@@ -3,9 +3,8 @@
 A built-in storage in its own unit of measure (``unit_conversion`` c, node units per storage unit) reports each
 quantity in the unit where it is measured (D57): the state, the energy capacity, the slacks, the charge and the
 self discharge in the storage's unit; the discharge into its node in the node's unit; each loss in the unit of what
-was drawn (the charge loss in the node's, the discharge loss in the storage's).  A ``round_trip`` storage's state node
-is in its node's unit in the model (D49), so its state-side results are divided back by c
-(:func:`state_conversions`).
+was drawn (the charge loss in the node's, the discharge loss in the storage's).  A built-in storage's state node is
+in its node's unit in the model (D49), so its state-side results are divided back by c (:func:`unit_conversions`).
 
 The engine models a storage through the node that holds its state (``nodeState``; for ``node_is_the_storage`` the
 storage's own node), so the calculations stay in the node vocabulary and the tables are re-keyed once, here, from
@@ -38,47 +37,30 @@ def storage_of_node(s) -> dict[str, str]:
 
 
 def storage_flows(s) -> pd.MultiIndex:
-    """``(storage, process)`` of the built-in storages' internal connection (``round_trip``) or units
-    (``separate``) (empty without one)."""
+    """``(storage, process)`` of the built-in storages' internal connections (empty without one)."""
     flows = getattr(s, "storage_flow", None)
     return flows if flows is not None else pd.MultiIndex.from_arrays([[], []], names=["storage", "process"])
 
 
 def storage_of_entity(s) -> dict[str, str]:
-    """``{state node or internal process: storage}``: the engine entities whose results a storage reports."""
+    """``{state node or internal connection: storage}``: the engine entities whose results a storage reports."""
     flows = storage_flows(s)
     return {**storage_of_node(s), **dict(zip(flows.get_level_values("process"), flows.get_level_values("storage")))}
 
 
-def flow_parts(s) -> dict[str, str]:
-    """``{internal process: part}`` of the built-in storages' flow parts: ``flow`` for a ``round_trip`` storage's
-    connection, ``charge`` for a ``separate`` storage's unit into its state node, ``discharge`` for the other."""
-    state = {storage: node for node, storage in storage_of_node(s).items()}
-    connections = set(s.process_connection)
-    into = set(zip(s.process_sink.get_level_values(0), s.process_sink.get_level_values(1)))
-    return {p: "flow" if p in connections else "charge" if (p, state[storage]) in into else "discharge"
-            for storage, p in storage_flows(s)}
-
-
 def unit_conversions(s) -> dict[str, float]:
-    """``{storage: unit_conversion}`` (node units per storage unit; 1 for a storage without one)."""
+    """``{storage: unit_conversion}`` (node units per storage unit; 1 for a storage without one, and for every
+    ``node_is_the_storage`` storage, which is in its node's unit): the model's state-side amounts of a storage are
+    this many times its own units (a built-in storage's state node is in its node's unit)."""
     given = getattr(s, "storage_conversion", None) or {}
     return {storage: float(given.get(storage, 1.0)) for storage in storage_of_node(s).values()}
 
 
-def state_conversions(s) -> dict[str, float]:
-    """``{storage: k}``: the model's state-side amounts of the storage are k times its own units (its
-    ``unit_conversion`` for a ``round_trip`` storage, whose state node is in its node's unit; 1 otherwise)."""
-    parts = flow_parts(s)
-    round_trip = {storage for storage, p in storage_flows(s) if parts[p] == "flow"}
-    return {storage: (c if storage in round_trip else 1.0) for storage, c in unit_conversions(s).items()}
-
-
 def to_storage_unit(frame, s, *, axis: str = "columns", level: str = "storage", inverse: bool = False):
     """*frame* with each storage's values (its *level* on the *axis*, ``columns`` or ``index``) in the storage's
-    unit: divided by its :func:`state_conversions` factor (multiplied with *inverse*: a value per state-side unit).
+    unit: divided by its :func:`unit_conversions` factor (multiplied with *inverse*: a value per state-side unit).
     Unchanged when no storage converts."""
-    factors = {storage: k for storage, k in state_conversions(s).items() if k != 1.0}
+    factors = {storage: k for storage, k in unit_conversions(s).items() if k != 1.0}
     if not factors:
         return frame
     index = frame.columns if axis == "columns" else frame.index
@@ -103,8 +85,7 @@ def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
 
 
 def processes_by_storage(frame: pd.DataFrame, s, level: str = "process") -> pd.DataFrame:
-    """*frame* with the internal processes of its column *level* (a built-in storage's connection or units) re-keyed
-    to their storage, the columns that then repeat summed (a ``separate`` storage's two units); the level keeps its
+    """*frame* with the internal connections of its column *level* re-keyed to their storage; the level keeps its
     name, so the storage is one provider among the units and connections (the process reserve tables, D59).
     *frame* itself when it has no internal process."""
     names = {p: storage for storage, p in storage_flows(s)}
@@ -179,7 +160,7 @@ def _ends(s) -> tuple[dict[str, str], dict[str, str]]:
 
 def built_in_storage_nodes(s) -> dict[str, str]:
     """``{storage: the node it charges from and discharges to}`` of the built-in storages (the other end of its
-    internal connection or units than its state node)."""
+    internal connection than its state node)."""
     state = {storage: node for node, storage in storage_of_node(s).items()}
     first, second = _ends(s)
     return {storage: second[p] if first[p] == state[storage] else first[p] for storage, p in storage_flows(s)}
@@ -192,8 +173,8 @@ def _arc(flow: pd.DataFrame, key: tuple) -> pd.Series:
 
 def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
     """``{storage: {into_storage, into_node, from_node, from_storage: MW per realised step}}`` of the built-in
-    storages, from the flows of their internal connection or units (``r.flow_dt``; a unit's arcs are its input
-    ``(p, node, p)`` and its output ``(p, p, node)``, as a connection's).  A process is measured where it delivers
+    storages, from the flows of their internal connection (``r.flow_dt``: its arcs ``(p, node, p)`` and
+    ``(p, p, node)``).  A connection is measured where it delivers
     (D46), so *into_storage* is the charge and *into_node* the discharge; the draws are the flows at the sending
     end.  A signed-flow connection (``method_2way_1var_off``) carries both directions in one value, positive from
     its first node to its second; it has no losses."""
@@ -215,9 +196,6 @@ def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
                      "into_node": _arc(flow, (p, p, node)).clip(lower=0.0),
                      "from_node": _arc(flow, (p, node, p)).clip(lower=0.0),
                      "from_storage": _arc(flow, (p, n, p)).clip(lower=0.0)}
-        if storage in out:
-            # A separate storage: its charging and discharging units add up.
-            parts = {key: out[storage][key].add(series, fill_value=0.0) for key, series in parts.items()}
         out[storage] = parts
     return out
 
@@ -232,24 +210,22 @@ def storage_flow(par, s, v, r, debug):
     if not parts:
         return []
     state = {storage: node for node, storage in storage_of_node(s).items()}
-    conversion, k_of = unit_conversions(s), state_conversions(s)
+    conversion = unit_conversions(s)
     columns = {}
-    # The size of each storage's flows for the noise rule: the capacity of its flow processes (_solver_noise).
-    processes: dict[str, list] = {}
-    for storage, p in storage_flows(s):
-        processes.setdefault(storage, []).append(p)
+    # The size of each storage's flows for the noise rule: the capacity of its connection (_solver_noise).
+    connection = {storage: p for storage, p in storage_flows(s)}
     for storage, f in parts.items():
-        node, c, k = state[storage], conversion[storage], k_of[storage]
-        size = capacity_by_step(r.entity_all_capacity, r.flow_dt.index, processes.get(storage, [])).sum(axis=1)
+        node, c = state[storage], conversion[storage]
+        size = capacity_by_step(r.entity_all_capacity, r.flow_dt.index, [connection[storage]]).sum(axis=1)
         self_discharge = (r.self_discharge_loss_dt[node] if node in r.self_discharge_loss_dt.columns
                           else pd.Series(0.0, index=r.flow_dt.index))
-        # The state side is in k × the storage's units, the node side in the node's (D57: each where measured).
-        charge = f["into_storage"] / k
+        # The state side is in c × the storage's units, the node side in the node's (D57: each where measured).
+        charge = f["into_storage"] / c
         values = {"charge": charge, "discharge": f["into_node"],
                   # The losses are differences of flows: 0 within solver precision of the flow capacity.
                   "charge_loss": snap_difference(f["from_node"], charge * c, scale=size),
-                  "discharge_loss": snap_difference(f["from_storage"] / k, f["into_node"] / c, scale=size),
-                  "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0) / k}
+                  "discharge_loss": snap_difference(f["from_storage"] / c, f["into_node"] / c, scale=size),
+                  "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0) / c}
         for parameter in FLOW_PARAMETERS:
             columns[(storage, parameter)] = values[parameter]
     dt = pd.DataFrame(columns, index=r.flow_dt.index)
@@ -295,13 +271,13 @@ def storage_slack(par, s, v, r, debug):
     return results
 
 
-#: ``nodeGroup_flows`` types of a connection's or unit's flows (the flow into a group node, the draw from it).
-GROUP_PROCESS_TYPES = ("from_connection", "to_connection", "from_unit", "to_unit")
+#: ``nodeGroup_flows`` types of a connection's flows (the flow into a group node, the draw from it).
+GROUP_PROCESS_TYPES = ("from_connection", "to_connection")
 
 
 def storage_group_flows(frame: pd.DataFrame, s, r, step_duration) -> pd.DataFrame:
     """``nodeGroup_flows_dt_gpe`` (*frame*, MWh per step, columns ``(group, type, item)``) with each built-in
-    storage's internal connection or units shown as the storage: their columns replaced by ``from_storage`` (the
+    storage's internal connection shown as the storage: its columns replaced by ``from_storage`` (the
     discharge into the group's node) and ``to_storage`` (the charging draw from it, negative), item the storage's
     name, from :func:`built_in_flows_dt` (a signed-flow connection has one column for both directions)."""
     flows = storage_flows(s)

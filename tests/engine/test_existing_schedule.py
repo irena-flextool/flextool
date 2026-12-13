@@ -195,7 +195,7 @@ def test_without_lifetime_the_capacity_never_ends(tmp_path_factory) -> None:
 def test_storage_schedule_follows_the_count(tmp_path_factory, coded_log) -> None:
     coded_log()
     entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
-    raw = {"storage_method": "round_trip", "round_trip_efficiency": 0.81, "unit_size_energy": 10.0,
+    raw = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
            "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0})}
     values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
     step = _step(tmp_path_factory, "sched_k", values + _life(entity="S", cls="storage"), entities=entities)
@@ -231,7 +231,7 @@ def test_life_extension_of_a_schedule_is_named(tmp_path_factory, coded_log) -> N
 def test_life_extension_of_a_storage_schedule_names_the_storage(tmp_path_factory, coded_log) -> None:
     coded_log()
     entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
-    raw = {"storage_method": "round_trip", "round_trip_efficiency": 0.81, "unit_size_energy": 10.0,
+    raw = {"storage_method": "round_trip_combined_limit", "efficiency": 0.81, "unit_size_energy": 10.0,
            "unit_size_flow": 5.0, "number_of_existing_storages": _map({"p2020": 2.0, "p2025": 1.0, "p2030": 1.0}),
            **EXTENSION}
     values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]

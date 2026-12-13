@@ -16,6 +16,7 @@ from spinedb_api import to_database
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_view import (
     CONNECTION_PROFILE_SINK,
+    CONNECTION_RESERVE_CLASS,
     EXPLICIT_ONLY,
     GROUP_FOLLOW_NODE,
     GROUP_STORAGE_NODE,
@@ -198,7 +199,7 @@ class StorageViewMapping:
                     parameter_definition_id=defs[("node", "node_type")]["id"],
                     alternative_name=alternatives.get(node), value=raw, type=typ, parsed_value="storage",
                     id=("storage_view", "node_type", node)))
-        # A charge or discharge profile on the internal unit or connection with its resolved profile_method, and the
+        # A charge or discharge profile on the internal connection with its resolved profile_method, and the
         # arc it is kept to (connection__profile_sink).
         for link in profiles:
             cls, byname, method, sink = view.profile_links.get(link, (PROFILE_CLASS[1], None, None, None))
@@ -209,7 +210,7 @@ class StorageViewMapping:
             self._values.append(self._new_value(defs, cls, byname, "profile_method", method,
                                                 ("storage_view", cls, byname)))
             part = view.built_in.get(link[0])
-            # A round_trip storage's charge arc ends in its state node, which is in the node's unit.
+            # A built-in storage's charge arc ends in its state node, which is in the node's unit.
             conversion = part.state_conversion if part is not None and sink == part.state else 1.0
             for name in PROFILE_FEES:
                 for pv in values(PROFILE_CLASS[0], name):
@@ -222,18 +223,18 @@ class StorageViewMapping:
                 self._entities.append(_Item(id=("storage_view", CONNECTION_PROFILE_SINK, sunk), name="__".join(sunk),
                                             entity_class_name=CONNECTION_PROFILE_SINK, entity_byname=sunk,
                                             element_name_list=sunk))
-        # The reserve links, on the internal connection or units (the storage's explicit values; the classes'
-        # defaults are the same).
-        for link, targets_of in view.reserve_links.items():
-            for cls, byname, _excluded in targets_of:
-                self._entities.append(_Item(id=("storage_view", cls, byname), name="__".join(byname),
-                                            entity_class_name=cls, entity_byname=byname, element_name_list=byname))
+        # The reserve links, on the internal connection (the storage's explicit values; the classes' defaults are
+        # the same).
+        target = CONNECTION_RESERVE_CLASS
+        for byname in view.reserve_links.values():
+            self._entities.append(_Item(id=("storage_view", target, byname), name="__".join(byname),
+                                        entity_class_name=target, entity_byname=byname, element_name_list=byname))
         for (cls, name) in [key for key in defs if key[0] == STORAGE_RESERVE_CLASS]:
             for pv in values(cls, name):
-                for target, byname, excluded in view.reserve_links.get(tuple(pv["entity_byname"]), ()):
-                    if name not in excluded:
-                        self._values.append(self._new_value(defs, target, byname, name, pv["parsed_value"],
-                                                            ("storage_view", target, byname)))
+                byname = view.reserve_links.get(tuple(pv["entity_byname"]))
+                if byname is not None:
+                    self._values.append(self._new_value(defs, target, byname, name, pv["parsed_value"],
+                                                        ("storage_view", target, byname)))
         # The state profile links and the group memberships, as classes of their own.
         for src, dst in (PROFILE_CLASS, ("group__storage", GROUP_STORAGE_NODE)):
             if not db.find_entity_classes(name=src):
@@ -266,7 +267,7 @@ class StorageViewMapping:
                     item = self._value(dst, byname, name, pv, ("storage_view", dst, byname))
                     part = view.built_in.get(pv["entity_byname"][0]) if name in PROFILE_FEES else None
                     if part is not None and part.state_conversion != 1.0:
-                        # A round_trip storage's state is in the node's unit (fee_to_state_unit).
+                        # A built-in storage's state is in the node's unit (fee_to_state_unit).
                         parsed = fee_to_state_unit(pv["parsed_value"], part.state_conversion)
                         raw, typ = to_database(parsed)
                         item.update(value=raw, type=typ, parsed_value=parsed)

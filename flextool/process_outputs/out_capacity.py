@@ -4,7 +4,6 @@ from flextool.process_outputs._solver_noise import snap_difference_expr
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
 from flextool.process_outputs.out_storage import (
     by_storage,
-    flow_parts,
     storage_flows,
     storage_of_node,
     to_storage_unit,
@@ -85,21 +84,14 @@ def connection_capacity(par, s, v, r, debug):
 
 
 def storage_flow_capacity(par, s, v, r, debug):
-    """Flow capacity of each built-in storage by period (MW): the capacity of its internal connection (part
-    ``flow``) or of its charging and discharging units (parts ``charge`` and ``discharge``), keyed by the storage
-    (:func:`flextool.process_outputs.out_storage.by_storage`)."""
+    """Flow capacity of each built-in storage by period (MW): the capacity of its internal connection, keyed by the
+    storage (:func:`flextool.process_outputs.out_storage.by_storage`)."""
     flows = storage_flows(s)
     if len(flows) == 0:
         return []
-    processes = list(flows.get_level_values("process"))
-    results = _process_capacity(par, s, v, r, processes, 'process')
-    parts = flow_parts(s)
-    index = results.index
-    results.index = pd.MultiIndex.from_arrays(
-        [by_storage(index, s, level=0).get_level_values(0),
-         pd.Index([parts[p] for p in index.get_level_values(0)], dtype=object),
-         index.get_level_values(1)], names=['storage', 'part', 'period'])
-    # A round_trip storage's flow part is in its node's unit in the model; unit_size_flow is in the storage's.
+    results = _process_capacity(par, s, v, r, list(flows.get_level_values("process")), 'process')
+    results.index = by_storage(results.index, s, level=0)
+    # The connection is in its node's unit in the model; unit_size_flow is in the storage's.
     return [(to_storage_unit(results, s, axis="index").sort_index(), 'storage_flow_capacity_ed_p')]
 
 

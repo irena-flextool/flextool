@@ -1,11 +1,11 @@
-"""Built-in storage ``storage_method = round_trip`` (data version 85): the hand-derived cases of
+"""Built-in storages (``storage_method`` ``round_trip_*``, ``charge_only``, ``discharge_only``; data version 85): the hand-derived cases of
 ``specs/release_4.8.0/st3/spec.md`` and the twins against ``node_is_the_storage`` + a connection.
 
 Every model is ``tests/fixtures/tests.json`` alternative ``init`` (one period p2020, solve
 ``y2020_2day_dispatch``) plus an override alternative, built from JSON in the pytest tmp dir and migrated.  The
 timeset ``2day`` is cut to the first ``steps`` 1-h steps.  Node ``elec`` is a balance node (penalties 10 000
 CUR/MWh); unit ``cheap`` (10 CUR/MWh) and unit ``peak`` (100 CUR/MWh) have no input.  The storage ``S`` sits on
-``elec`` with ``round_trip_efficiency`` 0.81, so the efficiency each way is eta = 0.9.  Its state starts fixed
+``elec`` with ``efficiency`` 0.81, so the efficiency each way is eta = 0.9 (a one-way storage: ``efficiency`` 0.9).  Its state starts fixed
 (``fix_start``).
 
 Sizes (D46): ``unit_size_energy`` E and ``unit_size_flow`` F; F is measured at the output of each direction: the
@@ -73,11 +73,17 @@ def _base(steps: int, inflow: list[float], *, cheap_avail: list[float] | None = 
     return entities, values
 
 
+#: The built-in storage methods that charge or discharge only: their efficiency is the one-way loss.
+ONE_WAY = ("charge_only", "discharge_only")
+
+
 def _round_trip(**parameters):
-    """``(entities, values)`` of the built-in storage ``S`` on ``elec``."""
+    """``(entities, values)`` of the built-in storage ``S`` on ``elec``: efficiency eta each way (the round trip eta²,
+    a one-way storage's eta)."""
     entities = [["storage", "S", None], ["storage__node", ["S", "elec"], None]]
-    raw = {"storage_method": "round_trip", "round_trip_efficiency": ETA * ETA, "storage_start_end_method": "fix_start",
-           "storage_state_start": 0.0, **parameters}
+    method = parameters.get("storage_method", "round_trip_combined_limit")
+    raw = {"storage_method": method, "efficiency": ETA if method in ONE_WAY else ETA * ETA,
+           "storage_start_end_method": "fix_start", "storage_state_start": 0.0, **parameters}
     values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items() if v is not None]
     return entities, values
 
@@ -148,7 +154,7 @@ def _obj(step) -> float:
 
 R1_BASE = dict(steps=2, inflow=[0.0, -80.0], cheap_avail=[1.0, 0.0])
 R1_SIZES = dict(unit_size_energy=100.0, unit_size_flow=22.5)
-METHODS = ("combined_limit", "simultaneous_allowed", "exclusive_mip")
+METHODS = ("round_trip_combined_limit", "round_trip_simultaneous_allowed", "round_trip_exclusive_mip")
 
 
 def _r1(tmp_path_factory, name: str, **storage):
@@ -159,7 +165,7 @@ def _r1(tmp_path_factory, name: str, **storage):
 @pytest.mark.solver
 @pytest.mark.parametrize("method", METHODS)
 def test_r1_arbitrage(tmp_path_factory, method) -> None:
-    step = _r1(tmp_path_factory, f"r1_{method}", charge_discharge_method=method)
+    step = _r1(tmp_path_factory, f"r1_{method}", storage_method=method)
     flows = _flows(step)
     assert flows[("S|flow", "elec", "S|state")][:2] == pytest.approx([22.5, 0.0], abs=1e-6)
     assert flows[("S|flow", "S|state", "elec")][:2] == pytest.approx([0.0, 20.25], abs=1e-6)
@@ -173,12 +179,12 @@ def test_r1_time_varying_efficiency(tmp_path_factory) -> None:
     t1: charge 22.5, draw 25.  t2: discharge at elec d <= 22.5 (the flow size), but the storage holds 22.5 MWh and
     gives d / 0.8 of it, so d = 18; peak 62; cost 250 + 6200 = 6450.  The stored energy binds here, not the flow size:
     test_r1_time_varying_efficiency_keeps_the_flow_size separates the flow size from a cap scaled by eta."""
-    step = _r1(tmp_path_factory, "r1_tv", round_trip_efficiency=_short_map([0.81, 0.64]))
+    step = _r1(tmp_path_factory, "r1_tv", efficiency=_short_map([0.81, 0.64]))
     flows = _flows(step)
     assert flows[("S|flow", "elec", "S|state")][:2] == pytest.approx([22.5, 0.0], abs=1e-6)
     assert flows[("S|flow", "S|state", "elec")][:2] == pytest.approx([0.0, 18.0], abs=1e-6)
     assert flows[("peak", "peak", "elec")][:2] == pytest.approx([0.0, 62.0], abs=1e-6)
-    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")) / 6225.0
+    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", storage_method="round_trip_combined_limit")) / 6225.0
     assert _obj(step) == pytest.approx(k * 6450.0, rel=1e-9)
 
 
@@ -187,7 +193,7 @@ def test_r1_time_varying_efficiency_keeps_the_flow_size(tmp_path_factory) -> Non
     """rte [0.81, 0.64], full at the start (100 MWh).  t2: the flow size 22.5 reaches elec (D46), drawing
     22.5 / 0.8 = 28.125 MWh from the storage; peak 80 - 22.5 = 57.5.  A flow size scaled by eta (22.5 * 0.8 / 0.9
     = 20) would give 20 and 60."""
-    step = _r1(tmp_path_factory, "r1_tv_full", round_trip_efficiency=_short_map([0.81, 0.64]), storage_state_start=1.0)
+    step = _r1(tmp_path_factory, "r1_tv_full", efficiency=_short_map([0.81, 0.64]), storage_state_start=1.0)
     flows = _flows(step)
     assert flows[("S|flow", "S|state", "elec")][1] == pytest.approx(22.5, abs=1e-6)
     assert flows[("peak", "peak", "elec")][:2] == pytest.approx([0.0, 57.5], abs=1e-6)
@@ -202,14 +208,14 @@ def test_r1_time_varying_efficiency_keeps_the_flow_size(tmp_path_factory) -> Non
 #   combined_limit: c + d <= 22.5 -> c = 22.5 / 1.9, d = 0.9 c: spill 10 - (22.5 / 1.9)(1 / 0.9 - 0.9) = 7.5.
 #   exclusive_mip, charge_only, discharge_only: no burning, spill 10.
 
-R2_SPILL = {"simultaneous_allowed": 5.25, "combined_limit": 7.5, "exclusive_mip": 10.0, "charge_only": 10.0,
-            "discharge_only": 10.0}
+R2_SPILL = {"round_trip_simultaneous_allowed": 5.25, "round_trip_combined_limit": 7.5,
+            "round_trip_exclusive_mip": 10.0, "charge_only": 10.0, "discharge_only": 10.0}
 
 
 def _r2(tmp_path_factory, method: str):
     return _run(tmp_path_factory, _base(1, [10.0], peak=False),
                 _round_trip(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                            storage_state_start=1.0, charge_discharge_method=method), f"r2_{method}")
+                            storage_state_start=1.0, storage_method=method), f"r2_{method}")
 
 
 @pytest.mark.solver
@@ -304,7 +310,7 @@ def test_r4_retirement(tmp_path_factory, case) -> None:
 
 # ── R7: the sizing example of the Storages reference (D46) ──────────────────────────────────────────────────────
 #
-# E 400 MWh, F 100 MW, round_trip_efficiency 0.9025 (eta 0.95).  F is measured at the output of each direction.
+# E 400 MWh, F 100 MW, efficiency 0.9025 (eta 0.95).  F is measured at the output of each direction.
 #   Discharge: full at the start, elec -200 per step, peak 200 MW at 105, 104, 103, 102, 101 CUR/MWh (falling, so
 #   discharging earlier is strictly better and the optimum is unique).  100 MW reaches elec and 100 / 0.95 =
 #   105.263 MWh leaves the storage per step; after three steps 400 - 315.789 = 84.211 MWh are left, giving 80 at
@@ -314,7 +320,7 @@ def test_r4_retirement(tmp_path_factory, case) -> None:
 
 DOC_ETA = 0.95
 DOC_SIZES = dict(unit_size_energy=400.0, unit_size_flow=100.0, number_of_existing_storages=1.0,
-                 round_trip_efficiency=DOC_ETA * DOC_ETA)
+                 efficiency=DOC_ETA * DOC_ETA)
 
 
 @pytest.mark.solver
@@ -351,7 +357,7 @@ def test_r7_docs_example_charge(tmp_path_factory) -> None:
 def _r5(tmp_path_factory):
     return _run(tmp_path_factory, _base(2, [-20.0, -20.0]),
                 _round_trip(unit_size_energy=100.0, unit_size_flow=5.0, number_of_existing_storages=1.0,
-                            storage_state_start=1.0, charge_discharge_method="discharge_only",
+                            storage_state_start=1.0, storage_method="discharge_only",
                             inflow=_tmap([10.0, 10.0]), penalty_down=1.0), "r5")
 
 
@@ -365,7 +371,7 @@ def test_r5_inflow_spills_on_the_down_slack_only(tmp_path_factory) -> None:
 
 @pytest.mark.solver
 def test_r1_storage_without_inflow_has_no_slack(tmp_path_factory) -> None:
-    step = _r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")
+    step = _r1(tmp_path_factory, "r1_combined_limit", storage_method="round_trip_combined_limit")
     assert _value(step, "vq_state_up", n="S|state") == [] and _value(step, "vq_state_down", n="S|state") == []
 
 
@@ -380,7 +386,7 @@ R6_EXTRA = {"discharge_only": 40.5, "charge_only": 45.0, "both_directions": 85.5
 @pytest.mark.solver
 @pytest.mark.parametrize("method", list(R6_EXTRA))
 def test_r6_cost_direction(tmp_path_factory, method) -> None:
-    base = _r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")
+    base = _r1(tmp_path_factory, "r1_combined_limit", storage_method="round_trip_combined_limit")
     k = _obj(base) / 6225.0
     step = _r1(tmp_path_factory, f"r6_{method}", other_operational_cost=2.0, other_operational_cost_method=method)
     assert _obj(step) == pytest.approx(k * (6225.0 + R6_EXTRA[method]), rel=1e-9)
@@ -412,40 +418,40 @@ def test_r6_cost_table_equals_the_objective_term(tmp_path_factory, method) -> No
 
 TWINS = {
     "r1_simultaneous": (_base(**R1_BASE), dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                                               charge_discharge_method="simultaneous_allowed"),
+                                               storage_method="round_trip_simultaneous_allowed"),
                         dict(energy=100.0, flow=22.5, storage_state_start=0.0)),
     "r1_exclusive": (_base(**R1_BASE), dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                                            charge_discharge_method="exclusive_mip"),
+                                            storage_method="round_trip_exclusive_mip"),
                      dict(energy=100.0, flow=22.5, transfer="exclusive_mip", storage_state_start=0.0)),
     "r2_charge_only": (_base(1, [10.0], peak=False),
                        dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                            storage_state_start=1.0, charge_discharge_method="charge_only"),
+                            storage_state_start=1.0, storage_method="charge_only"),
                        dict(energy=100.0, flow=22.5, transfer="unidirectional", storage_state_start=1.0)),
     "r1_discharge_only": (_base(**R1_BASE), dict(unit_size_energy=100.0, unit_size_flow=22.5,
                                                  number_of_existing_storages=1.0, storage_state_start=0.5,
-                                                 charge_discharge_method="discharge_only"),
+                                                 storage_method="discharge_only"),
                           dict(energy=100.0, flow=22.5, transfer="unidirectional", swap=True,
                                storage_state_start=0.5)),
     "r3_separate": (_base(**R3_BASE), dict(unit_size_energy=100.0, unit_size_flow=100.0, invest_cost_energy=1.0,
                                            invest_cost_flow=1.0, invest_method="invest_no_limit",
                                            lifetime_technical=20.0,
                                            lifetime_method="reinvest_automatic",
-                                           charge_discharge_method="simultaneous_allowed"),
+                                           storage_method="round_trip_simultaneous_allowed"),
                     dict(energy=100.0, flow=100.0, count=None, invest_cost_energy=1.0, invest_method="invest_no_limit",
                          lifetime_technical=20.0, lifetime_method="reinvest_automatic", storage_state_start=0.0,
                          connection=dict(invest_cost=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
                                          lifetime_method="reinvest_automatic"))),
     "r2_simultaneous": (_base(1, [10.0], peak=False),
                         dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                             storage_state_start=1.0, charge_discharge_method="simultaneous_allowed"),
+                             storage_state_start=1.0, storage_method="round_trip_simultaneous_allowed"),
                         dict(energy=100.0, flow=22.5, storage_state_start=1.0)),
     "r2_exclusive": (_base(1, [10.0], peak=False),
                      dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                          storage_state_start=1.0, charge_discharge_method="exclusive_mip"),
+                          storage_state_start=1.0, storage_method="round_trip_exclusive_mip"),
                      dict(energy=100.0, flow=22.5, transfer="exclusive_mip", storage_state_start=1.0)),
     "r2_discharge_only": (_base(1, [10.0], peak=False),
                           dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                               storage_state_start=1.0, charge_discharge_method="discharge_only"),
+                               storage_state_start=1.0, storage_method="discharge_only"),
                           dict(energy=100.0, flow=22.5, transfer="unidirectional", swap=True,
                                storage_state_start=1.0)),
     "r4_separate": (_base(**R3_BASE),
@@ -453,7 +459,7 @@ TWINS = {
                          invest_method="retire_no_limit", fixed_cost_energy=1.0, fixed_cost_flow=1.0,
                          invest_cost_energy=1.0, invest_cost_flow=1.0, lifetime_technical=20.0,
                          lifetime_method="reinvest_automatic",
-                         charge_discharge_method="simultaneous_allowed"),
+                         storage_method="round_trip_simultaneous_allowed"),
                     dict(energy=100.0, flow=100.0, invest_method="retire_no_limit", fixed_cost_energy=1.0,
                          invest_cost_energy=1.0, lifetime_technical=20.0,
                          lifetime_method="reinvest_automatic", storage_state_start=0.0,
@@ -461,12 +467,12 @@ TWINS = {
                                          lifetime_technical=20.0, lifetime_method="reinvest_automatic"))),
     "r5": (_base(2, [-20.0, -20.0]),
            dict(unit_size_energy=100.0, unit_size_flow=5.0, number_of_existing_storages=1.0, storage_state_start=1.0,
-                charge_discharge_method="discharge_only", inflow=_tmap([10.0, 10.0]), penalty_down=1.0),
+                storage_method="discharge_only", inflow=_tmap([10.0, 10.0]), penalty_down=1.0),
            dict(energy=100.0, flow=5.0, transfer="unidirectional", swap=True, storage_state_start=1.0,
                 # A user's node has no down_only penalty_method: regular, whose up slack (10 000) is never used.
                 node=dict(inflow=_tmap([10.0, 10.0]), penalty_down=1.0, penalty_method="regular"))),
     "r6_both": (_base(**R1_BASE), dict(unit_size_energy=100.0, unit_size_flow=22.5, number_of_existing_storages=1.0,
-                                       charge_discharge_method="simultaneous_allowed", other_operational_cost=2.0,
+                                       storage_method="round_trip_simultaneous_allowed", other_operational_cost=2.0,
                                        other_operational_cost_method="both_directions"),
                 dict(energy=100.0, flow=22.5, storage_state_start=0.0, connection=dict(other_operational_cost=2.0))),
 }
@@ -511,7 +517,7 @@ def _spine_time_map(values: list[float]):
 def _view(build, **params):
     params = {"unit_size_energy": 100.0, **params}
     values = {name: {"S": v} for name, v in params.items() if v is not None}
-    return build(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip"},
+    return build(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip_combined_limit"},
                  node_types={"elec": "balance"}, unit_sizes=values.get("unit_size_energy", {}),
                  values=values, defaults={}, entity_names=set(), warn=False)
 
@@ -520,7 +526,7 @@ def _view(build, **params):
     (dict(unit_size_flow=None), "no unit_size_flow above 0"),
     (dict(unit_size_energy=None, unit_size_flow=10.0), "no unit_size_energy above 0"),
     (dict(unit_size_flow=-1.0), "no unit_size_flow above 0"),
-    (dict(unit_size_flow=10.0, round_trip_efficiency=1.2), r"round_trip_efficiency .* \(0, 1\]"),
+    (dict(unit_size_flow=10.0, efficiency=1.2), r"efficiency .* \(0, 1\]"),
 ])
 def test_guards(params, match) -> None:
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -545,18 +551,18 @@ def test_an_internal_name_taken_by_a_user_entity_is_an_error() -> None:
     from flextool.engine.input._storage_view import build_storage_view
 
     with pytest.raises(FlexToolConfigError, match=r"S\|state"):
-        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip"},
+        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip_combined_limit"},
                            node_types={"elec": "balance"}, unit_sizes={"S": 100.0},
                            values={"unit_size_flow": {"S": 22.5}}, defaults={}, entity_names={"S|state"}, warn=False)
 
 
 def test_sizes_and_availability_of_a_time_varying_efficiency() -> None:
     """E 100, F 22.5, rte [0.81, 0.64]: the connection's unit size is F (D46: the flow size is measured at the output
-    and does not vary), its efficiency eta = [0.9, 0.8], its availability availability_flow 0.5 as given."""
+    and does not vary), its efficiency eta = [0.9, 0.8], its availability availability 0.5 as given."""
     from flextool.engine.input._storage_view import build_storage_view
 
-    part = _view(build_storage_view, unit_size_flow=22.5, round_trip_efficiency=_spine_time_map([0.81, 0.64]),
-                 availability_flow=0.5).built_in["S"]
+    part = _view(build_storage_view, unit_size_flow=22.5, efficiency=_spine_time_map([0.81, 0.64]),
+                 availability=0.5).built_in["S"]
     conn = {name: v for cls, byname, name, v in part.values if (cls, byname) == ("connection", ("S|flow",))}
     assert conn["virtual_unitsize"] == pytest.approx(22.5)
     eff = conn["efficiency"]
@@ -595,7 +601,7 @@ def test_w0314_says_how_the_storage_invests(params, how) -> None:
 
     params = {"unit_size_energy": 100.0, "unit_size_flow": 22.5, **params}
     with capture_coded() as got:
-        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip"},
+        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip_combined_limit"},
                            node_types={"elec": "balance"}, unit_sizes={"S": 100.0},
                            values={k: {"S": v} for k, v in params.items()}, defaults={}, entity_names=set(),
                            warn=True)
@@ -606,16 +612,16 @@ def test_w0314_says_how_the_storage_invests(params, how) -> None:
 @pytest.mark.parametrize(("method", "cost_method", "warned"), [
     ("charge_only", "discharge_only", True), ("discharge_only", "charge_only", True),
     ("charge_only", "charge_only", False), ("discharge_only", "both_directions", False),
-    ("combined_limit", "charge_only", False),
+    ("round_trip_combined_limit", "charge_only", False),
 ])
 def test_w0315_a_cost_on_a_missing_direction(method, cost_method, warned) -> None:
     from flextool.engine.input._storage_view import build_storage_view
     from tests._support.coded_warnings import capture_coded
 
-    params = {"unit_size_energy": 100.0, "unit_size_flow": 22.5, "charge_discharge_method": method,
+    params = {"unit_size_energy": 100.0, "unit_size_flow": 22.5,
               "other_operational_cost": 2.0, "other_operational_cost_method": cost_method}
     with capture_coded() as got:
-        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": "round_trip"},
+        build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": method},
                            node_types={"elec": "balance"}, unit_sizes={"S": 100.0},
                            values={k: {"S": v} for k, v in params.items()}, defaults={}, entity_names=set(),
                            warn=True)
@@ -645,7 +651,7 @@ def _multi_period(tmp_path_factory, alt: str, **params):
     from tests.engine.test_user_constraint_capacity_terms import SINGLE
 
     entities = [["storage", "S", None], ["storage__node", ["S", "west"], None]]
-    raw = {"storage_method": "round_trip", "unit_size_energy": 100.0, "unit_size_flow": 50.0,
+    raw = {"storage_method": "round_trip_combined_limit", "unit_size_energy": 100.0, "unit_size_flow": 50.0,
            "invest_cost_energy": 1.0, "lifetime_method": "reinvest_choice", **params}
     values = [["storage", "S", k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=_no_battery_invest(SINGLE),
@@ -685,7 +691,7 @@ def test_a_tied_life_extension_extends_energy_and_flow_together(tmp_path_factory
 
 # ── R8: the signed-flow shortcut ─────────────────────────────────────────────────────────────────────────────────
 #
-# R1 with round_trip_efficiency 1 and no variable cost: a simultaneous_allowed storage's internal connection is one
+# R1 with efficiency 1 and no variable cost: a simultaneous_allowed storage's internal connection is one
 # signed flow (no_losses_no_variable_cost; no combined-limit row).  combined_limit and exclusive_mip keep two flows
 # (they limit the directions together, which a row counting each direction would see).  In each case t1: charge
 # 22.5 (cheap 22.5); t2: discharge 22.5, peak 80 - 22.5 = 57.5.  Cost 22.5 * 10 + 57.5 * 100 = 5975.  With
@@ -707,19 +713,19 @@ def _one_var(step) -> bool:
 @pytest.mark.solver
 @pytest.mark.parametrize("method", METHODS)
 def test_r8_a_loss_free_storage_without_variable_cost_has_one_signed_flow(tmp_path_factory, method) -> None:
-    step = _r1(tmp_path_factory, f"r8_{method}", round_trip_efficiency=1.0, charge_discharge_method=method)
-    assert _one_var(step) == (method == "simultaneous_allowed")
+    step = _r1(tmp_path_factory, f"r8_{method}", efficiency=1.0, storage_method=method)
+    assert _one_var(step) == (method == "round_trip_simultaneous_allowed")
     combined = step.flex_data.storage_combined_limit
-    assert (combined is not None and combined.height > 0) == (method == "combined_limit")
+    assert (combined is not None and combined.height > 0) == (method == "round_trip_combined_limit")
     assert _net(step) == pytest.approx([22.5, -22.5], abs=1e-6)
     assert _flows(step)[("peak", "peak", "elec")][:2] == pytest.approx([0.0, 57.5], abs=1e-6)
-    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")) / 6225.0
+    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", storage_method="round_trip_combined_limit")) / 6225.0
     assert _obj(step) == pytest.approx(k * 5975.0, rel=1e-9)
 
 
 @pytest.mark.solver
 def test_r8_a_variable_cost_keeps_two_flows(tmp_path_factory) -> None:
-    step = _r1(tmp_path_factory, "r8_cost", round_trip_efficiency=1.0, other_operational_cost=2.0)
+    step = _r1(tmp_path_factory, "r8_cost", efficiency=1.0, other_operational_cost=2.0)
     assert not _one_var(step)
-    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", charge_discharge_method="combined_limit")) / 6225.0
+    k = _obj(_r1(tmp_path_factory, "r1_combined_limit", storage_method="round_trip_combined_limit")) / 6225.0
     assert _obj(step) == pytest.approx(k * (5975.0 + 45.0), rel=1e-9)

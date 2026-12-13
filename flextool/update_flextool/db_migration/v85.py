@@ -44,16 +44,15 @@ V85_MOVED: dict[str, str] = {old: new for version, old_cls, old, _cls, new in _D
 V85_UNITSIZE_FALLBACK = 1000.0
 
 V85_METHOD_LIST = "storage_methods"
-#: The storage methods; the default is the built-in ``round_trip``.  The migration writes
+#: The storage methods; the default is the built-in ``round_trip_combined_limit``.  The migration writes
 #: :data:`V85_MIGRATED_METHOD` explicitly on every storage it creates, so no migrated storage takes the default.
-V85_METHODS: tuple[str, ...] = ("node_is_the_storage", "round_trip", "separate")
-V85_DEFAULT_METHOD = "round_trip"
+V85_METHODS: tuple[str, ...] = ("node_is_the_storage", "round_trip_combined_limit", "round_trip_simultaneous_allowed",
+                                "round_trip_exclusive_mip", "charge_only", "discharge_only")
+V85_DEFAULT_METHOD = "round_trip_combined_limit"
 V85_MIGRATED_METHOD = "node_is_the_storage"
 #: ``{value list: members}`` of the lists v85 adds (the first member of each other list is its default).
 V85_LISTS: dict[str, tuple[str, ...]] = {
     V85_METHOD_LIST: V85_METHODS,
-    "charge_discharge_methods": ("combined_limit", "simultaneous_allowed", "exclusive_mip", "charge_only",
-                                 "discharge_only"),
     "other_operational_cost_methods": ("discharge_only", "charge_only", "both_directions", "none"),
     "profile_targets": ("state", "charge", "discharge"),
     "tie_energy_power_ratio_methods": ("tie_by_unit_size", "not_tied"),
@@ -94,95 +93,52 @@ _RP_STORAGE_WINDOW_TEXT = (
     "blend of blocks whose levels peak at different hours (e.g. daily-cycling batteries); a shorter window comes "
     "closer to the real level at the cost of a larger model, and one time step per window is exact.")
 _METHOD_TEXT = (
-    "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage "
-    "from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own "
-    "flow capacity unit_size_flow. separate: FlexTool charges the storage through a charging unit "
-    "(unit_size_charge, charge_efficiency) and discharges it through a discharging unit (unit_size_discharge, "
-    "discharge_efficiency), each with its own costs. node_is_the_storage: the node of storage__node holds the "
-    "storage state; the units and connections attached to that node charge and discharge it, and their "
-    "efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).")
-_CHARGE_DISCHARGE_TEXT = (
-    "[choice] How charging and discharging share the flow capacity (built-in). combined_limit (default): for "
-    "round_trip, charge + discharge at most the flow capacity; for separate, charge / charging capacity + discharge / "
-    "discharging capacity at most 1 (left out when a unit is invested on its own, note W-0316). "
-    "simultaneous_allowed: charge and discharge each up to its own capacity (round_trip: each up to the flow "
-    "capacity), so charging and discharging at once can burn energy through the losses. exclusive_mip: never both "
-    "in one step (an integer variable per step). charge_only; discharge_only.")
+    "[choice] How the storage is modelled. The built-in methods charge and discharge the storage from its node "
+    "(storage__node) through one flow capacity (unit_size_flow): round_trip_combined_limit (default): charge + "
+    "discharge at most the flow capacity in each step, with the square root of efficiency lost on the way in and "
+    "the square root on the way out. round_trip_simultaneous_allowed: the same losses, charge and discharge each up "
+    "to the flow capacity (charging and discharging at once can burn energy through the losses). "
+    "round_trip_exclusive_mip: the same losses, never charging and discharging in one step (an integer variable per "
+    "step). charge_only: the storage only charges (e.g. a demand that must be stored first), losing efficiency on "
+    "the way in. discharge_only: the storage only discharges (e.g. a reservoir with an inflow), losing efficiency on "
+    "the way out. node_is_the_storage: the node of storage__node holds the storage state; the units and "
+    "connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases "
+    "from FlexTool 4.7 and earlier use it).")
 #: The sentence of the flow invest-cost texts that names the method that overrides the cost rule.
 _TIE_UNLESS = " (unless tie_energy_power_ratio_method says otherwise)"
-_FLOW_PART_TEXT = {
-    "flow": ("flow capacity", "round_trip: unit_size_flow per unit, the largest charge into the storage and the "
-                              "largest discharge into the node", "the storage's unit per hour"),
-    "charge": ("charging capacity", "separate: unit_size_charge per unit, measured into the storage",
-               "the storage's unit per hour"),
-    "discharge": ("discharging capacity", "separate: unit_size_discharge per unit, measured into the node",
-                  "the node's unit per hour")}
-#: The user-constraint coefficients of a built-in storage's flow capacities, as the energy's
-#: ``constraint_capacity_coeff`` / ``_invested_`` / ``_retired_`` (in service, coming online, retired).
+#: The user-constraint coefficients of a built-in storage's flow capacity, as the energy's (in service, coming
+#: online, retired).
 _FLOW_CAPACITY_COEFFS: tuple[tuple, ...] = tuple(
-    (f"constraint_{part}{kind}_capacity_coeff", ("1d_map",), "constraint", None, None,
+    (f"constraint_flow{kind}_capacity_coeff", ("1d_map",), "constraint", None, None,
      f"[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the "
-     f"storage's {what} {when} on the left side of the user constraint ({how}). Coefficient per MW ({unit} when "
-     f"the storage has its own unit_of_measure).{extra}")
-    for part, (what, how, unit) in _FLOW_PART_TEXT.items()
+     f"storage's flow capacity {when} on the left side of the user constraint (built-in: unit_size_flow per unit, "
+     f"the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the "
+     f"storage's unit per hour when it has its own unit_of_measure).{extra}")
     for kind, when, extra in (
         ("", "in service in each period (existing plus investments still in service minus retirements)",
-         " With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one "
+         " With the energy's constraint_energy_capacity_coeff it can bound the duration: energy coefficient 1 and this one "
          "-8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity."),
         ("_invested", "that comes online in each period", ""),
         ("_retired", "retired in each period", "")))
-#: ``(name, types, group, default, value list, description)`` of the built-in storage parameters (round_trip and
-#: separate).
+#: ``(name, types, group, default, value list, description)`` of the built-in storage parameters.
 _V85_BUILT_IN: tuple[tuple, ...] = (
-    ("round_trip_efficiency", ("float", "1d_map", "2d_map"), "basics", 1.0, None,
-     "[-] e.g. 0.81. Share of the energy charged from the node that comes back to the node (built-in): the "
-     "square root of it is lost on the way in and the square root on the way out. With separate, give it or "
-     "charge_efficiency and discharge_efficiency, not both. Above 0, at most 1. Constant, period, time or "
-     "period+time."),
+    ("efficiency", ("float", "1d_map", "2d_map"), "basics", 1.0, None,
+     "[-] e.g. 0.81. The losses of a built-in storage. For the round_trip methods, the round-trip efficiency: the "
+     "share of the energy charged from the node that comes back to the node, the square root of it lost on the way "
+     "in and the square root on the way out (0.81: 0.9 each way). For charge_only and discharge_only, the one-way "
+     "efficiency, applied in full on that one direction (discharge_only 0.9: 100 MWh taken from the storage give "
+     "90 MWh at the node). Above 0, at most 1. Constant, period, time or period+time."),
     ("unit_size_flow", ("float",), "basics", None, None,
-     "[MW] Flow capacity of one unit of the storage (round_trip), measured at the output of each direction: the "
+     "[MW] Flow capacity of one unit of the storage (built-in), measured at the output of each direction: the "
      "largest charge into the storage and the largest discharge into the node. Charging at full power draws "
-     "unit_size_flow / sqrt(round_trip_efficiency) from the node, discharging takes as much more from the storage. "
-     "Required for round_trip, above 0. Constant."),
-    ("charge_efficiency", ("float", "1d_map", "2d_map"), "basics", None, None,
-     "[-] e.g. 0.8. Share of the energy drawn from the node that reaches the storage when charging (separate). "
-     "Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or "
-     "period+time."),
-    ("discharge_efficiency", ("float", "1d_map", "2d_map"), "basics", None, None,
-     "[-] e.g. 0.75. Share of the energy taken from the storage that reaches the node when discharging (separate). "
-     "Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or "
-     "period+time."),
-    ("unit_size_charge", ("float",), "basics", None, None,
-     "[MW] Charging capacity of one unit of the storage (separate), measured into the storage: charging at full "
-     "power draws unit_size_charge / charge_efficiency from the node. Required for separate unless "
-     "charge_discharge_method is discharge_only, above 0. Constant."),
-    ("unit_size_discharge", ("float",), "basics", None, None,
-     "[MW] Discharging capacity of one unit of the storage (separate), measured into the node: discharging at full "
-     "power takes unit_size_discharge / discharge_efficiency from the storage. Required for separate unless "
-     "charge_discharge_method is charge_only, above 0. Constant."),
-    ("charge_discharge_method", ("str",), "storage", "combined_limit", "charge_discharge_methods",
-     _CHARGE_DISCHARGE_TEXT),
-    ("availability_flow", ("float", "1d_map", "2d_map"), "basics", 1.0, None,
-     "[-] e.g. 0.9 means 90%. Share of the flow capacity usable for charging and discharging (built-in). "
-     "Constant, period, time or period+time."),
+     "unit_size_flow / sqrt(efficiency) from the node, discharging takes as much more from the storage (a one-way "
+     "storage: / efficiency). Required for the built-in methods, above 0. Constant."),
     ("invest_cost_flow", ("float", "1d_map"), "investment", None, None,
-     "[CUR/kW] Overnight investment cost of new flow capacity (round_trip), on top of invest_cost_energy. With "
+     "[CUR/kW] Overnight investment cost of new flow capacity (built-in), on top of invest_cost_energy. With "
      f"only one of the two invest costs, energy and flow are invested together; with both, separately{_TIE_UNLESS}. "
      "Constant or period."),
     ("fixed_cost_flow", ("float", "1d_map"), "investment", None, None,
-     "[CUR/kW/a] Annual fixed cost of the flow capacity (round_trip). Constant or period."),
-    ("invest_cost_charge", ("float", "1d_map"), "investment", None, None,
-     "[CUR/kW] Overnight investment cost of new charging capacity (separate), per kW into the storage. With "
-     "invest_cost_energy, the charging capacity is invested on its own; without invest_cost_energy, the storage "
-     f"is one plant{_TIE_UNLESS}. Constant or period."),
-    ("invest_cost_discharge", ("float", "1d_map"), "investment", None, None,
-     "[CUR/kW] Overnight investment cost of new discharging capacity (separate), per kW into the node. With "
-     "invest_cost_energy, the discharging capacity is invested on its own; without invest_cost_energy, the "
-     f"storage is one plant{_TIE_UNLESS}. Constant or period."),
-    ("fixed_cost_charge", ("float", "1d_map"), "investment", None, None,
-     "[CUR/kW/a] Annual fixed cost of the charging capacity (separate). Constant or period."),
-    ("fixed_cost_discharge", ("float", "1d_map"), "investment", None, None,
-     "[CUR/kW/a] Annual fixed cost of the discharging capacity (separate). Constant or period."),
+     "[CUR/kW/a] Annual fixed cost of the flow capacity (built-in). Constant or period."),
     ("other_operational_cost", ("float", "1d_map", "2d_map"), "basics", None, None,
      "[CUR/MWh] Variable cost of the flows other_operational_cost_method names (built-in): charge measured into "
      "the storage, discharge at the node. Constant, period, time or period+time."),
@@ -220,21 +176,20 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
     ("tie_energy_power_ratio_method", ("str",), "investment", None, "tie_energy_power_ratio_methods",
      "[choice] Whether a built-in storage's energy and flow capacities are invested and retired together. "
      "tie_by_unit_size: together, in the ratio of the unit sizes (one storage unit is unit_size_energy with "
-     "unit_size_flow, or with unit_size_charge and unit_size_discharge), also when each part has its own invest cost "
-     "(each cost then applies to its part of the tied unit). not_tied: each part on its own (a part without an "
-     "invest cost is then built at no investment cost). No value: the invest costs decide: without "
-     "invest_cost_energy every part is tied (one plant); with it, a flow part is invested on its own only when it "
-     "has its own invest cost. Retirement follows the tie. Note W-0314 says which applies."),
+     "unit_size_flow), also when each part has its own invest cost (each cost then applies to its part of the tied "
+     "unit). not_tied: each part on its own (a part without an invest cost is then built at no investment cost). No "
+     "value: the invest costs decide: without invest_cost_energy both parts are tied (one plant); with it, the flow "
+     "is invested on its own only when it has its own invest_cost_flow. Retirement follows the tie. Note W-0314 "
+     "says which applies."),
     ("unit_conversion", ("float",), "basics", None, None,
      "[node unit per storage unit] e.g. 0.0333 MWh/kg for a hydrogen storage on an electricity node (built-in). "
-     "Lossless: one storage unit is this many node units; the efficiencies stay dimensionless losses. Needed only "
+     "Lossless: one storage unit is this many node units; the efficiency stays a dimensionless loss. Needed only "
      "when unit_of_measure differs from the node's. Default 1. Above 0. Constant."),
 )
 _PROFILE_TARGET_TEXT = (
     "[choice] What the profile limits. state (default): the storage state, as a share of the energy capacity. charge "
-    "(built-in): the charge, measured into the storage, as a share of the charging capacity x availability_flow. "
-    "discharge (built-in): the discharge, measured at the node, as a share of the discharging capacity x "
-    "availability_flow.")
+    "(built-in): the charge, measured into the storage, as a share of the flow capacity x availability. discharge "
+    "(built-in): the discharge, measured at the node, as a share of the flow capacity x availability.")
 #: ``(name, types, default, value list, description)`` of the ``reserve__upDown__storage__node`` parameters (group
 #: reserve), as the unit version's.
 _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
@@ -245,12 +200,11 @@ _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
      "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant."),
     ("large_failure_ratio", ("float",), None, None,
      "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node "
-     "(upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count "
-     "(for separate, that of the failing unit). Constant."),
+     "(upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. "
+     "Constant."),
     ("max_share", ("float",), None, None,
-     "[-] Largest share of the storage's flow capacity at the node that can be held as this reserve: of "
-     "unit_size_flow (round_trip), or of each unit (separate: the discharging capacity and the charging unit's "
-     "full-load draw). Without a value the storage offers no reserve. Constant."),
+     "[-] Largest share of the storage's flow capacity (unit_size_flow per unit) at the node that can be held as "
+     "this reserve. Without a value the storage offers no reserve. Constant."),
     ("reliability", ("float",), 1.0, None,
      "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully "
      "trusted). Constant."),
@@ -700,9 +654,9 @@ V85_TRANSFER_LISTS: dict[str, tuple[str, str]] = {"transfer_methods": ("connecti
 V85_TRANSFER_RENAME: dict[str, str] = {"exact": "exclusive_mip"}
 
 
-#: The storage texts that came from the node (or the unit) and named ``invest_cost`` or the generic investment
-#: methods, and the flow invest-cost texts without the tie method (FlexTool 4.8.0 testers).
-_INVEST_COSTS = "the invest costs (invest_cost_energy and a built-in storage's flow invest costs)"
+#: The storage texts that came from the node and named ``invest_cost``, the generic investment methods or the node's
+#: availability.
+_INVEST_COSTS = "the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow)"
 _STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("storage", "invest_cost_energy"): (
         ("Overnight investment cost of new storage capacity.",
@@ -710,9 +664,17 @@ _STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ("each replacement at the invest_cost of the period", "each replacement at the invest_cost_energy of the "
                                                               "period"),
         ("comes online) is used.", "comes online) is used. A built-in storage's flow capacity has its own invest cost "
-                                   "(invest_cost_flow, or invest_cost_charge and invest_cost_discharge); "
-                                   "tie_energy_power_ratio_method, else the invest costs given, decides whether the "
-                                   "parts are invested together.")),
+                                   "(invest_cost_flow); tie_energy_power_ratio_method, else the invest costs given, "
+                                   "decides whether the parts are invested together.")),
+    ("storage", "availability"): (
+        ("Fraction of capacity available for storage. Constant, period, time, period+time or stochastic time.",
+         "Availability of the flow (power) capacity in each step. A built-in storage charges and discharges each "
+         "at most availability x the flow capacity (and its charge and discharge profiles are shares of that); "
+         "node_is_the_storage flows through its units and connections, which have their own availability. It does "
+         "not limit the energy capacity: stored energy stays stored while the storage cannot charge or discharge. "
+         "It also scales the state profiles (storage__profile with profile_target state: a share of the energy "
+         "capacity x availability). Constant, period, time or period+time; stochastic time for node_is_the_storage "
+         "only (a built-in storage's flow capacity takes none)."),),
     ("storage", "lifetime_technical"): (
         ("Without payback_time, invest_cost is annualized over it.",
          f"Without payback_time, {_INVEST_COSTS} are annualized over it."),
@@ -743,15 +705,12 @@ _STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ("Requires 'use_reference_value' in 'storage_solve_horizon_method'.",
          "Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note "
          "W-0319)."),),
-    **{("storage", f"invest_cost_{part}"): ((old, old + _TIE_UNLESS),) for part, old in (
-        ("flow", "with both, separately"), ("charge", "the storage is one plant"),
-        ("discharge", "the storage is one plant"))},
 }
 
 
 #: ``{(class, parameter): ((old text, new text), ...)}``: the parts of the shipped descriptions that name ``exact``,
-#: of the built-in storage texts that named only ``round_trip`` before ``separate``, and of the unit ``availability``
-#: text that described the derating of the units online (FlexTool 4.7.3 derates the built capacity instead).
+#: of the unit ``availability`` text that described the derating of the units online (FlexTool 4.7.3 derates the
+#: built capacity instead) and of the storage texts that came from the node (:data:`_STORAGE_TEXT_EDITS`).
 V85_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("unit", "availability"): (
         ("For online units, the online variable is multiplied by the availability.",
@@ -765,27 +724,6 @@ V85_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("group", "transfer_method"): (("regular, exact, variable_cost_only", "regular, exclusive_mip, variable_cost_only"),),
     ("solve", "reduce_unit_detail_method"): (("and exact connections behave as regular",
                                               "and exclusive_mip connections behave as regular"),),
-    ("storage", "storage_method"): (
-        ("flow capacity unit_size_flow. node_is_the_storage",
-         "flow capacity unit_size_flow. separate: FlexTool charges the storage through a charging unit "
-         "(unit_size_charge, charge_efficiency) and discharges it through a discharging unit (unit_size_discharge, "
-         "discharge_efficiency), each with its own costs. node_is_the_storage"),),
-    ("storage", "round_trip_efficiency"): (
-        ("back to the node (round_trip): the", "back to the node (built-in): the"),
-        ("on the way out. Above 0", "on the way out. With separate, give it or charge_efficiency and "
-                                    "discharge_efficiency, not both. Above 0")),
-    ("storage", "charge_discharge_method"): (
-        ("the flow capacity (round_trip). combined_limit (default): charge + discharge at most the flow capacity; "
-         "simultaneous_allowed: each up to the flow capacity",
-         "the flow capacity (built-in). combined_limit (default): charge / its capacity + discharge / its capacity "
-         "at most 1; simultaneous_allowed: each up to its capacity"),
-        ("combined_limit (default): charge / its capacity + discharge / its capacity at most 1; simultaneous_allowed: "
-         "each up to its capacity (charging and discharging at once can burn energy through the losses); "
-         "exclusive_mip: never both in one step (an integer variable per step); charge_only; discharge_only.",
-         _CHARGE_DISCHARGE_TEXT.split("(built-in). ", 1)[1])),
-    **{("storage", name): ((" (round_trip)", " (built-in)"), ("(round_trip;", "(built-in;"))
-       for name in ("availability_flow", "other_operational_cost", "other_operational_cost_method", "inflow",
-                    "penalty_up", "penalty_down", "is_non_synchronous")},
     **_STORAGE_TEXT_EDITS,
 }
 
@@ -803,7 +741,7 @@ def _v85_text_edits(db) -> None:
 
 def _v85_transfer_method_rename(db) -> None:
     """The connection and group ``transfer_method`` member ``exact`` becomes ``exclusive_mip``, the name the built-in
-    storages' ``charge_discharge_method`` uses: the authored values first (while the old member exists), then the
+    ``storage_method`` ``round_trip_exclusive_mip`` uses: the authored values first (while the old member exists), then the
     list member in place (by id), the list defaults detached and re-attached around it.  Idempotent."""
     old, new = next(iter(V85_TRANSFER_RENAME.items()))
     new_raw, new_type = to_database(new)

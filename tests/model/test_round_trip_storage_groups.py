@@ -11,7 +11,7 @@ primal feasibility tolerance), as in ST-3a.  The Benders twins are compared afte
 to the incumbent), at the toy's ``benders_tolerance`` 1e-6 relative for the objective and 1e-5 for the flows: the
 two runs may stop at different incumbents within the gap.
 
-Storage S: ``round_trip_efficiency`` 0.81 (eta 0.9), E 100 MWh, F 22.5 MW, one existing, start 0 (``fix_start``).
+Storage S: ``efficiency`` 0.81 (eta 0.9), E 100 MWh, F 22.5 MW, one existing, start 0 (``fix_start``).
 """
 from __future__ import annotations
 

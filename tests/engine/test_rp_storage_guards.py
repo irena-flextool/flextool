@@ -176,8 +176,8 @@ def _run_nested(tmp_path, *, tank: dict, bat: dict, timeset: str = "rp", plans: 
                      load=LOAD_B, gen=GEN_A, timesets={"rp": {"t01": 4.0, "t09": 4.0}})
     rpw = api.Map(list(WEIGHTS), [api.Map([rep], [w], index_name="representative_period")
                                   for rep, w in WEIGHTS.values()], index_name="base_period")
-    bat_values = {"storage_method": "round_trip", "unit_size_energy": 20.0, "unit_size_flow": 10.0,
-                  "number_of_existing_storages": 1.0, "round_trip_efficiency": 1.0,
+    bat_values = {"storage_method": "round_trip_combined_limit", "unit_size_energy": 20.0, "unit_size_flow": 10.0,
+                  "number_of_existing_storages": 1.0, "efficiency": 1.0,
                   "storage_start_end_method": "fix_nothing", **bat}
     entities = [("storage", "bat"), ("storage__node", ("bat", "load"))]
     values = [("timeset", "rp", "representative_period_weights", rpw, T.ALT)]

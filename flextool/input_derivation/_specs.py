@@ -47,7 +47,7 @@ _ENTITY_SPECS: list[EntitySpec] = [
     EntitySpec(["group__follow_node"], "group,node", "input/group__follow_node.csv"),
     # The node that holds each storage's state (messages name a built-in storage's internal node by its storage).
     EntitySpec(["storage__state_node"], "storage,node", "input/storage__state_node.csv"),
-    # A round_trip storage's charge or discharge profile: its connection profile acts on the arcs into that node only.
+    # A built-in storage's charge or discharge profile: its connection profile acts on the arcs into that node only.
     EntitySpec(["connection__profile_sink"], "process,node,profile", "input/connection__profile_sink.csv"),
     EntitySpec(["group__unit", "group__connection"], "group,process", "input/group__process.csv"),
     EntitySpec(["flowGroup__unit__node", "flowGroup__connection__node"], "flowGroup,process,node",

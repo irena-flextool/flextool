@@ -18,20 +18,15 @@ from flextool.engine.input._param_shapes import (
 # The ``storage`` parameters (data version 85) take the shapes of the node parameter the storage view writes
 # (``_storage_view.NODE_PARAMETERS``, for the node keys in the registry), plus the unit size (a constant) and the
 # existing count (a constant or a period map).  Split by hand from the node shapes:
-# The built-in storages' own parameters (round_trip, separate) take the shapes of the connection, unit or node
-# parameter they become (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``), those without a registry entry none; the
-# unit sizes are constants and the fixed costs constants or period maps.  Split by hand from those shapes:
-# connection / unit efficiency, availability and other_operational_cost and node penalty_up / penalty_down are
-# dual 2-D; connection / unit invest_cost and the fixed costs period-only; the unit sizes excluded (constants).
-# charge_discharge_method (transfer_method), is_non_synchronous (is_DC) and inflow have no registry entry.
-_BUILT_IN_DUAL_2D = {("storage", p) for p in (
-    "round_trip_efficiency", "availability_flow", "other_operational_cost", "penalty_up", "penalty_down",
-    "charge_efficiency", "discharge_efficiency")}
-_BUILT_IN_PERIOD_ONLY = {("storage", p) for p in (
-    "invest_cost_flow", "invest_cost_charge", "invest_cost_discharge",
-    "fixed_cost_flow", "fixed_cost_charge", "fixed_cost_discharge")}
-_BUILT_IN_EXCLUDED = {("storage", p) for p in ("unit_size_flow", "unit_size_charge", "unit_size_discharge",
-                                                  "unit_conversion")}
+# The built-in storages' own parameters take the shapes of the connection or node parameter they become
+# (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``), those without a registry entry none; the unit size is a constant and
+# the fixed cost a constant or a period map.  Split by hand from those shapes: connection efficiency and
+# other_operational_cost and node penalty_up / penalty_down are dual 2-D (availability is a node parameter of every
+# storage); connection invest_cost and the fixed cost period-only; the unit size excluded (a constant).
+# is_non_synchronous (is_DC) and inflow have no registry entry.
+_BUILT_IN_DUAL_2D = {("storage", p) for p in ("efficiency", "other_operational_cost", "penalty_up", "penalty_down")}
+_BUILT_IN_PERIOD_ONLY = {("storage", p) for p in ("invest_cost_flow", "fixed_cost_flow")}
+_BUILT_IN_EXCLUDED = {("storage", p) for p in ("unit_size_flow", "unit_conversion")}
 _STORAGE_DUAL_2D = {("storage", p) for p in (
     "availability", "self_discharge_loss", "storage_state_reference_value")} | _BUILT_IN_DUAL_2D
 _STORAGE_PERIOD_ONLY = {("storage", p) for p in (
@@ -56,17 +51,17 @@ def test_derivation_rule_matches_registry():
     assert set(PERIOD_TIME_PARAMS) == expected
 
 
-def test_count_is_141_split_47_dual_1_time_only_89_period_only_3_period_ladder_1_period_map_only():
-    assert len(PERIOD_TIME_PARAMS) == 141
-    # 47 dual-axis: 46 with the full 2-D shape (36 of the other classes, incl. node.energy_margin_adder, which has no
+def test_count_is_134_split_44_dual_1_time_only_85_period_only_3_period_ladder_1_period_map_only():
+    assert len(PERIOD_TIME_PARAMS) == 134
+    # 44 dual-axis: 43 with the full 2-D shape (36 of the other classes, incl. node.energy_margin_adder, which has no
     # time-only map, the user-constraint fee_above / fee_below and constant (time shapes on window_total), the
     # flow-group max_window_flow / min_window_flow, fee_above_max_instant_flow / fee_below_min_instant_flow and the
     # profile fees of unit__node__profile, connection__profile, storage__profile and
-    # the storage view's node__profile, which also take a fee ladder, + the 3 + 7 storage ones) + commodity.price (two
+    # the storage view's node__profile, which also take a fee ladder, + the 3 + 4 storage ones) + commodity.price (two
     # 1-D).
     dual_2d = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                if Shape.MAP_PERIOD_TIME in v}
-    assert len(dual_2d) == 46
+    assert len(dual_2d) == 43
     assert {("constraint", "constant"), ("flowGroup", "max_window_flow"), ("flowGroup", "min_window_flow")} <= dual_2d
     assert {("constraint", "fee_above"), ("constraint", "fee_below"), ("flowGroup", "fee_above_max_instant_flow"),
             ("flowGroup", "fee_below_min_instant_flow")} <= dual_2d
@@ -82,14 +77,14 @@ def test_count_is_141_split_47_dual_1_time_only_89_period_only_3_period_ladder_1
     # 1 time-only: the per-timestep weight map of a timeset.
     time_only = {k for k, v in PARAM_ALLOWED_SHAPES.items() if set(v) == {Shape.MAP_TIME}}
     assert time_only == {("timeset", "timeset_weights")}
-    # 89 period-only: 65 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative,
+    # 85 period-only: 65 of the other classes (incl. group cumulative_{max,min}_capacity, capacity_margin_relative,
     # unit__inputNode.startup_energy, node.storage_nested_shortfall_penalty, node / group storage_balance_window,
     # storage_max_advance_time and storage_max_delay_time, flowGroup.flow_window, constraint.constraint_window and the
     # entities' lifetime_technical / payback_time / discount_rate / life_extension_cost / life_extension_years) + the
-    # 18 + 6 storage ones: exactly {SCALAR, MAP_PERIOD}.
+    # 18 + 2 storage ones: exactly {SCALAR, MAP_PERIOD}.
     period_only = {k for k, v in PARAM_ALLOWED_SHAPES.items()
                    if set(v) == {Shape.SCALAR, Shape.MAP_PERIOD}}
-    assert len(period_only) == 89
+    assert len(period_only) == 85
     assert {(c, p) for c in ("node", "group") for p in ("storage_balance_window", "storage_max_advance_time",
                                                        "storage_max_delay_time")} <= period_only
     assert {("flowGroup", "flow_window"), ("constraint", "constraint_window")} <= period_only

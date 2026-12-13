@@ -8,7 +8,8 @@ the planned level of that instant (``node_balance_fix_quantity_eq_lower``).  Bef
 matched to the dispatch by compressed time.
 
 Toy U (tiny model from the schema JSON): 96 h of 1 h steps, one period p1; demand 10 MW; PV 15 MW; gas 20 MW at
-100 CUR/MWh; a round_trip storage S of 120 MWh / 20 MW, efficiency 1, ``bind_within_period_blended_weights``.
+100 CUR/MWh; a built-in storage S (round_trip_combined_limit) of 120 MWh / 20 MW, efficiency 1,
+``bind_within_period_blended_weights``.
 RP blocks of 24 h: t0001 stands for base periods t0001 and t0025, t0049 for t0049 and t0073.  PV availability 1.0 in
 t1-12 and t25-36 (surplus 5 MW), 2/3 in t13-24 and t37-48 (PV = demand), 0.5 in t49-96 (deficit 2.5 MW): the data of
 each base period is its block.  Each surplus block stores 60 MWh, each deficit block needs 60 MWh, and with 120 MWh the
@@ -103,9 +104,9 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
                                              if cloudy else {}),
                                           **(_pv_availability("u", swapped=True) if second_period else {})},
                                          "time")),
-        ("storage", "S", "storage_method", "round_trip"),
+        ("storage", "S", "storage_method", "round_trip_combined_limit"),
         ("storage", "S", "unit_size_energy", 120.0), ("storage", "S", "unit_size_flow", flow),
-        ("storage", "S", "round_trip_efficiency", 1.0),
+        ("storage", "S", "efficiency", 1.0),
         ("storage", "S", "storage_binding_method", "bind_within_period_blended_weights"),
         ("storage", "S", "storage_nested_method", method),
         ("storage", "S", "penalty_up", 10000.0),
@@ -138,7 +139,7 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
     if node_storage_off:
         # The storage is its node e (node_is_the_storage), and e has no balance slack.
         values = [v for v in values if not (v[0] == "storage" and v[2] in (
-            "storage_method", "unit_size_flow", "round_trip_efficiency", "penalty_up"))]
+            "storage_method", "unit_size_flow", "efficiency", "penalty_up"))]
         values += [("storage", "S", "storage_method", "node_is_the_storage"), ("node", "e", "penalty_method", "off")]
     if second_period:
         # p2 on its own timeline (steps u0001-u0096) with the data of toy V: its chain starts full.

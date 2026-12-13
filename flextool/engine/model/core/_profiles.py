@@ -17,7 +17,7 @@ from flextool.engine.model.core._context import _Build
 
 
 def _storage_connections(d) -> list[str]:
-    """The internal connections of the ``round_trip`` storages: their charge or discharge profile is kept to one arc
+    """The internal connections of the built-in storages: their charge or discharge profile is kept to one arc
     (``connection__profile_sink``), and their reserve at the node is a net position over both arcs."""
     internal = getattr(d, "storage_internal_entity", None)
     conns = _connection_procs(d)
@@ -105,13 +105,13 @@ def _eq_profiles(b: _Build) -> None:
     #   ≤ / ≥ / =  profile[f,d,t] · av[p,d,t] · existing_count[p,d]
     #   ∀ (p,s,k,f) ∈ process_profile_{upper,lower,fixed}, (d,t) ∈ dt
     # Bounds a flow by a profile times the built capacity, in units of unitsize.  A connection profile is on every arc
-    # of the connection, except a round_trip storage's charge or discharge profile: only the arc into S|state or into
+    # of the connection, except a built-in storage's charge or discharge profile: only the arc into S|state or into
     # its node (connection__profile_sink).  av = availability, 1 for
     # processes without availability data.  The upper limit adds the reserve that raises the arc's flow
     # (up at the sink; down at a unit's source), the lower limit subtracts the reserve that lowers it (down
     # at the sink; up at a unit's source); a source-side reserve is converted to the arc's flow by φ (1
     # where v_flow is the input, 1/slope on a direct unit's input→output arc).  The fixed profile has no
-    # reserve term.  The invest/divest terms are restricted to the (p,f) pairs of the method's set.  A round_trip
+    # reserve term.  The invest/divest terms are restricted to the (p,f) pairs of the method's set.  A built-in
     # storage's connection holds no reserve term here: its net reserve is in profile_flow_*_limit_reserve.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
@@ -125,7 +125,7 @@ def _eq_profiles(b: _Build) -> None:
     up_to_sink, down_to_sink = b.reserve_up_to_sink, b.reserve_down_to_sink
     if storage_conns and any(_has_rows(idx) and _of(idx, storage_conns, True).height > 0
                              for idx in (d.process_profile_upper, d.process_profile_lower)):
-        # A round_trip storage's profile rows hold no reserve: its net reserve gets rows of its own below.
+        # A built-in storage's profile rows hold no reserve: its net reserve gets rows of its own below.
         up_to_sink = _node_reserve(b, "up", "sink", storage_conns, False)
         down_to_sink = _node_reserve(b, "down", "sink", storage_conns, False)
     reserve_down = -down_to_sink if down_to_sink is not None else None
@@ -159,7 +159,7 @@ def _eq_profiles(b: _Build) -> None:
 
 
 def _eq_storage_profile_reserve(b: _Build, names: list[str], invested, divested) -> None:
-    """profile_flow_{upper,lower}_limit_reserve: a round_trip storage's net reserve within its charge or discharge
+    """profile_flow_{upper,lower}_limit_reserve: a built-in storage's net reserve within its charge or discharge
     profile (see the EQ. header)."""
     d = b.d
     state = getattr(d, "storage_state_node", None)
@@ -169,7 +169,7 @@ def _eq_storage_profile_reserve(b: _Build, names: list[str], invested, divested)
 
     # ─── EQ. ─── profile_flow_{upper,lower}_limit_reserve ────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # A round_trip storage's connection p with a charge or discharge profile f on one arc (connection__profile_sink):
+    # A built-in storage's connection p with a charge or discharge profile f on one arc (connection__profile_sink):
     # the discharge arc (p,S,X) carries d, the charge arc (p,X,S) carries c (measured into S|state, drawing s·c at
     # X; s = slope[p,d,t] on an efficiency arc, else 1); its reserve r is held at its node X (net position).
     # K·P = profile[f,d,t]·av[p,d,t]·(existing_count[p,d] + invested[p,d] − retired[p,d]) as in profile_flow_*.
@@ -177,7 +177,7 @@ def _eq_storage_profile_reserve(b: _Build, names: list[str], invested, divested)
     #   charge upper:     c − d/s + r_down/s             ≤ K·P
     #   discharge lower:  d − s·c − r_down               ≥ K·P − s·K
     #   charge lower:     c − d/s − r_up/s               ≥ K·P − K/s
-    #   ∀ (p,source,sink,f) ∈ process_profile_{upper,lower} with p a round_trip storage's connection that holds
+    #   ∀ (p,source,sink,f) ∈ process_profile_{upper,lower} with p a built-in storage's connection that holds
     #   that reserve at X, (d,t) ∈ dt;  K = av·(existing_count + invested − retired)
     #   a compliance fee on the hard side adds − Σ_tier vq_profile_flow_above (upper) / + Σ_tier vq_profile_flow_below
     #   (lower) to the row, as to the profile row itself (_profile_fees)

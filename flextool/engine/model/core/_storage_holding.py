@@ -314,8 +314,8 @@ def _check_group_paths(d, h: Holding, hpath: pl.DataFrame, base: pl.DataFrame) -
 
 def _warn_simultaneous(b: _Build, h: Holding) -> None:
     """W-0667: holding-time storages whose charge and discharge may flow in the same step (shifted energy may then
-    stay longer than the holding time).  Not for the one process of an ``exclusive_mip`` connection, nor for the
-    process(es) of one built-in storage with ``combined_limit`` or ``exclusive_mip``.  Also the holding-time groups
+    stay longer than the holding time).  Not for the one process of an ``exclusive_mip`` connection (a built-in
+    storage's ``exclusive_mip`` too), nor for the connection of one built-in storage with ``combined_limit``.  Also the holding-time groups
     whose storages exchange energy (a process from one of them to another): the transfer leaves one and enters the
     other, which renews the group's windows the same way."""
     d = b.d
@@ -338,11 +338,10 @@ def _warn_simultaneous(b: _Build, h: Holding) -> None:
     into, out = (pl.concat(sides[s], how="vertical").join(held, on="n", how="semi").unique() for s in ("in", "out"))
     both = sorted(set(into["n"].to_list()) & set(out["n"].to_list()))
     paired: dict[str, set[str]] = {}
-    for field in ("storage_combined_limit", "storage_exclusive"):
-        frame = getattr(d, field, None)
-        if _has_rows(frame):
-            for storage, p in _utf8(frame.select("storage", "p")).iter_rows():
-                paired.setdefault(storage, set()).add(p)
+    frame = getattr(d, "storage_combined_limit", None)
+    if _has_rows(frame):
+        for storage, p in _utf8(frame.select("storage", "p")).iter_rows():
+            paired.setdefault(storage, set()).add(p)
     exact = set(_utf8(d.process_exact.select("p"))["p"].to_list()) if _has_rows(getattr(d, "process_exact", None)) \
         else set()
     procs = pl.concat([into, out], how="vertical").unique()

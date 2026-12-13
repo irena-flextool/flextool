@@ -14,8 +14,8 @@ cumulative inflow runs 10, 0, −10, 0: a range of 20 MWh in a 10 MWh store, so 
 (over t0002-t0003) and, the cycle closing, 10 MWh go to the downward slack.  Before, block 2 started full from its
 own free start while the chain level was 0: no slack at all.
   1b: storage investment at 1 per MWh (slack 10000): the solve builds the missing 10 MWh, no slack (before: none).
-  1c: a ``round_trip`` storage (efficiency 1, flow 20 MW), and a ``separate`` one (charge / discharge 20 MW), on
-      balance node ``e`` that carries the inflow: the rows act on its state node; 10 MWh up and 10 down slack on ``e``.
+  1c: a built-in storage (efficiency 1, flow 20 MW) on balance node ``e`` that carries the inflow: the rows act on its
+      state node; 10 MWh up and 10 down slack on ``e``.
   1d: 5 of the 10 MWh retired in the period: the capacity in service is 5, so 15 up and 15 down.
   Also with ``bind_within_period_blended_weights`` (one period: the same cycle).
 
@@ -179,21 +179,10 @@ def test_consecutive_blocks_on_retired_capacity(tmp_path_factory):
 
 
 def test_consecutive_blocks_bound_a_round_trip_storage(tmp_path_factory):
-    """The same on a built-in round_trip storage (10 MWh, 20 MW, efficiency 1): the slack is on its node e."""
-    step = _run(tmp_path_factory, **CASE1, built_in="round_trip",
+    """The same on a built-in storage (10 MWh, 20 MW, efficiency 1): the slack is on its node e."""
+    step = _run(tmp_path_factory, **CASE1, built_in="round_trip_combined_limit",
                 storage={"unit_size_energy": 10.0, "unit_size_flow": 20.0, "number_of_existing_storages": 1.0,
-                         "round_trip_efficiency": 1.0, "storage_binding_method": WS_B})
-    assert _slack(step, "vq_state_up", "e") == pytest.approx(10.0, abs=TOL)
-    assert _slack(step, "vq_state_down", "e") == pytest.approx(10.0, abs=TOL)
-
-
-def test_consecutive_blocks_bound_a_separate_storage(tmp_path_factory):
-    """The same on a built-in separate storage (10 MWh, charge and discharge 20 MW, efficiencies 1): the rows act on
-    its state node S|state; 10 MWh up and 10 down slack on e."""
-    step = _run(tmp_path_factory, **CASE1, built_in="separate",
-                storage={"unit_size_energy": 10.0, "unit_size_charge": 20.0, "unit_size_discharge": 20.0,
-                         "charge_efficiency": 1.0, "discharge_efficiency": 1.0, "number_of_existing_storages": 1.0,
-                         "storage_binding_method": WS_B})
+                         "efficiency": 1.0, "storage_binding_method": WS_B})
     assert _slack(step, "vq_state_up", "e") == pytest.approx(10.0, abs=TOL)
     assert _slack(step, "vq_state_down", "e") == pytest.approx(10.0, abs=TOL)
 

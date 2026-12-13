@@ -98,7 +98,7 @@ def investment_duals(par, s, v, r, debug):
         if nodes:
             storages = _with_tied_flows(combined, nodes, par, s)
             storages.columns = by_storage(storages.columns, s, level=storages.columns.name)
-            # Per unit of the storage's capacity (a round_trip storage's state node is in its node's unit).
+            # Per unit of the storage's capacity (a built-in storage's state node is in its node's unit).
             storages = to_storage_unit(storages, s, inverse=True)
             results.append((storages, 'dual_invest_effective_storage_d_e'))
 

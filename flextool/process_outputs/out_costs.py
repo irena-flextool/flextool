@@ -222,12 +222,12 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
     # invest/fixed frames (already per-entity) are sliced the same way.
     # The node table holds the node-balance slack penalties only; the costs of a storage (its state node's
     # investment, retirement and fixed-cost lines) are in the storage table, under the storage's name.
-    # A built-in storage's internal connection or units (its flow parts) report in the storage table, summed with
+    # A built-in storage's internal connection (its flow part) reports in the storage table, summed with
     # its state node in each line.
     storage_processes = list(storage_flows(s).get_level_values('process'))
     internal = set(storage_processes)
     entity_specs = (
-        ('unit', [u for u in s.process_unit if u not in internal], 'unit'),
+        ('unit', list(s.process_unit), 'unit'),
         ('connection', [c for c in s.process_connection if c not in internal], 'connection'),
         ('node', [], 'node'),
         ('storage', list(s.node_state) + storage_processes, 'storage'),

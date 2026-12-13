@@ -381,39 +381,25 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "where its node is."),
     _w("W-0314", "storage energy and flow capacity: {how}",
        "How a built-in storage invests", _NODES,
-       "A built-in storage that may invest or retire has an energy capacity and flow capacities: one flow capacity "
-       "for `round_trip`, a charging and a discharging capacity for `separate` (the note names each). "
-       "`tie_energy_power_ratio_method` decides when it is given: *tie_by_unit_size* invests and retires every part "
+       "A built-in storage that may invest or retire has an energy capacity and a flow capacity. "
+       "`tie_energy_power_ratio_method` decides when it is given: *tie_by_unit_size* invests and retires both parts "
        "together in the ratio of the unit sizes, also when each part has its own invest cost (each cost then applies "
        "to its part of the tied unit); *not_tied* invests each part on its own. Without it the invest costs decide. "
        "Without `invest_cost_energy` the parts are one plant, invested and retired together in the ratio of the unit "
-       "sizes and priced by the flow costs. With `invest_cost_energy`, a flow capacity is invested on its own only "
-       "when it has its own invest cost (`invest_cost_flow`, `invest_cost_charge`, `invest_cost_discharge`); without "
-       "it, it follows the energy. Parts invested on their own are also retired on their own. Fixed costs do not "
-       "decide: each part pays its own on its own capacity. The investment and retirement limits count the energy "
-       "capacity (MWh).\n\n"
+       "sizes and priced by `invest_cost_flow`. With `invest_cost_energy`, the flow capacity is invested on its own "
+       "only when it has its own `invest_cost_flow`; without it, it follows the energy. Parts invested on their own "
+       "are also retired on their own. Fixed costs do not decide: each part pays its own on its own capacity. The "
+       "investment and retirement limits count the energy capacity (MWh).\n\n"
        "**How to fix:** nothing if that is what you want; otherwise set `tie_energy_power_ratio_method`, or give or "
        "remove one of the invest costs.",
        severity=NOTE),
     _w("W-0315", "storage pays other_operational_cost on a flow it does not have",
        "Operational cost on a missing direction", _NODES,
        "A built-in storage has `other_operational_cost`, but `other_operational_cost_method` puts it only on a "
-       "direction its `charge_discharge_method` (`charge_only` or `discharge_only`) leaves out, so the cost is "
+       "direction its `storage_method` (`charge_only` or `discharge_only`) leaves out, so the cost is "
        "never paid.\n\n"
        "**How to fix:** set `other_operational_cost_method` to the direction the storage has, or remove the "
        "cost."),
-    _w("W-0316", "combined_limit left out: a machine is invested on its own",
-       "Combined limit left out", _NODES,
-       "A `separate` storage has `charge_discharge_method` *combined_limit*, which limits charge / charging capacity "
-       "+ discharge / discharging capacity to the larger of the two machines' unit counts. That is linear only "
-       "while the counts are fixed relative to each other: no investment or retirement, or both machines invested "
-       "together with the energy. Here the charging or discharging machine is invested on its own (its own "
-       "`invest_cost_charge` or `invest_cost_discharge` beside `invest_cost_energy`), so the limit is left out and "
-       "the storage charges and discharges as *simultaneous_allowed*: each machine up to its own capacity. "
-       "Charging and discharging at once only loses energy, so the model rarely does it.\n\n"
-       "**How to fix:** nothing if that is what you want; use *exclusive_mip* to forbid charging and discharging "
-       "in one step, or remove the machine's own invest cost to invest it with the energy.",
-       severity=NOTE),
     _w("W-0317", "storage unit_of_measure and unit_conversion do not go together",
        "Storage unit without a conversion, or a conversion without a unit", _NODES,
        "A built-in storage has a `unit_of_measure` different from its node's, but no `unit_conversion`, so one unit "

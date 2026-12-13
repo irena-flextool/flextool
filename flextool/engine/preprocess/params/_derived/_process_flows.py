@@ -100,7 +100,7 @@ def p_flow_constraint_coef_from_source(source: "InputSource",
          connection__node.constraint_flow_coeff.  Each row carries
          ``(process, node, constraint, coef)``.
       2. Inner-join with pss on (p, n=source) → source-leg rows, except for
-         the connections of ``connection__coeff_sink`` (a round_trip
+         the connections of ``connection__coeff_sink`` (a built-in
          storage's: each coefficient counts only the flow into its node).
       3. Inner-join with pss on (p, n=sink) → sink-leg rows.
       4. Concat + group_by(p, source, sink, cn).sum.
@@ -627,7 +627,7 @@ def apply_derived_b(
         idx = getattr(flex_data, "flow_constraint_idx", None)
         if (idx is not None and flex_data.p_flow_constraint_coef is not None
                 and _try_entities(source, "connection__coeff_sink") is not None):
-            # The index read from the input CSV puts a connection's coefficient on both its arcs; a round_trip
+            # The index read from the input CSV puts a connection's coefficient on both its arcs; a built-in
             # storage's connection keeps only the arcs into each coefficient's node (the Param's rows).
             keys = ["p", "source", "sink", "cn"]
             rows = flex_data.p_flow_constraint_coef.frame.lazy().select(

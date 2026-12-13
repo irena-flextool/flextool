@@ -95,7 +95,7 @@ def _unitsize(d, axis: str) -> Param | None:
 
 
 def _group_unitsize(d, axis: str) -> Param | None:
-    """:func:`_unitsize` as a group's investment, retirement and cumulative limits count it: a ``round_trip``
+    """:func:`_unitsize` as a group's investment, retirement and cumulative limits count it: a built-in
     storage's state node in the storage's own unit (``group_scaled``, D60)."""
     unitsize = _unitsize(d, axis)
     if unitsize is None or axis == "p" or not group_scale(d):
@@ -771,7 +771,7 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     #   − Σ_{n : (g,n) ∈ group_entity} retired[n,d] · state_unitsize[n] · σ[n]
     #   ≤ cumulative_max_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d] · σ[e]   (max…)
     #   ≥ cumulative_min_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d] · σ[e]   (min…)
-    #   σ[e] = 1 / unit_conversion for the state node of a round_trip storage in its own unit of measure
+    #   σ[e] = 1 / unit_conversion for the state node of a built-in storage in its own unit of measure
     #     (storage_group_scale: its state node is in its node's unit, a group counts each storage in its own
     #     unit, D60), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
     #     and carried capacity take it

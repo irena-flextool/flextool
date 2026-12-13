@@ -4,7 +4,7 @@ Every model is ``tests/fixtures/tests.json`` alternative ``init`` (period p2020,
 hourly steps ``t0001``…) plus an override alternative built from JSON (the builders of
 ``tests/model/test_round_trip_storage.py``).  Node ``elec`` is a balance node (penalties 10 000 CUR/MWh); unit
 ``cheap`` (10 CUR/MWh, 1000 MW) runs only where its availability is 1; unit ``peak`` (100 CUR/MWh, 200 MW) always.
-A storage ``S`` on ``elec``: ``round_trip`` with ``round_trip_efficiency`` 0.81 (0.9 each way), E 100 MWh, F 22.5 MW,
+A storage ``S`` on ``elec``: ``round_trip`` with ``efficiency`` 0.81 (0.9 each way), E 100 MWh, F 22.5 MW,
 ``storage_binding_method`` bind_forward_only, ``fix_start`` at 0.
 
 The objective counts each operating cost times one factor k (the share of the year the solve stands for); the
@@ -83,7 +83,7 @@ def test_a1_window_returns_the_state_each_day(tmp_path_factory) -> None:
 
 # ── A2: a storage group ──────────────────────────────────────────────────────────────────────────────────────────
 #
-# 24 h; elec inflow -20 at t0012; cheap only in t0020.  Two lossless storages on elec (round_trip_efficiency 1,
+# 24 h; elec inflow -20 at t0012; cheap only in t0020.  Two lossless storages on elec (efficiency 1,
 # E 100, F 22.5): S1 discharge_only, starting full (100 MWh); S2 starting empty.  Group g (group__storage S1, S2)
 # with storage_balance_window 24: one window t0001-t0024, the summed state at 24:00 equals the sum at the start (100).
 # S1 gives the 20 MWh at t0012 (free) and S2 refills the sum with 20 MWh from cheap at t0020: S1 ends at 80, S2 at
@@ -101,10 +101,10 @@ def _named(name: str, part: tuple) -> tuple:
 
 def _a2(tmp_path_factory, where: str):
     base = _base(**A2_BASE)
-    s1 = _named("S1", _round_trip(**SIZES, round_trip_efficiency=1.0, charge_discharge_method="discharge_only",
+    s1 = _named("S1", _round_trip(**SIZES, efficiency=1.0, storage_method="discharge_only",
                                   storage_state_start=1.0,
                                   storage_balance_window=24.0 if where == "storage" else None))
-    s2 = _named("S2", _round_trip(**SIZES, round_trip_efficiency=1.0))
+    s2 = _named("S2", _round_trip(**SIZES, efficiency=1.0))
     entities = base[0] + s1[0] + s2[0]
     values = base[1] + s1[1] + s2[1]
     if where == "group":

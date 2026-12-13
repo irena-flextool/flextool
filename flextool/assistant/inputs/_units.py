@@ -216,11 +216,6 @@ class _Source:
         return self.unit or uom.units_of(self.nodes, node_units)
 
 
-#: The storage parameters measured at the storage's node, in the node's unit (D46, D57): the discharging machine's
-#: size and costs.  The others of a storage with its own ``unit_of_measure`` are in the storage's unit.
-_STORAGE_NODE_SIDE = frozenset({"unit_size_discharge", "invest_cost_discharge", "fixed_cost_discharge"})
-
-
 def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
                  nodes: NodeTopology) -> "tuple[_Source, _Source] | None":
     """``(amount source, rate source)`` of a parameter: which nodes its MWh / kWh and its MW / kW are of, or
@@ -233,7 +228,9 @@ def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
         return src, src
     if entity_class == "storage":
         own = nodes.storage_units.get(name)
-        if own is not None and parameter not in _STORAGE_NODE_SIDE and parameter != "unit_conversion":
+        # A storage with its own unit_of_measure has its amounts in that unit (D57); unit_conversion is node units
+        # per storage unit.
+        if own is not None and parameter != "unit_conversion":
             src = _Source((), f"storage {name}", unit=own)
         else:
             src = _Source(nodes.storage_nodes.get(name, ()), f"the node of storage {name}")

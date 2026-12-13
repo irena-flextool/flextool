@@ -3,7 +3,7 @@
 Every model is ``tests/fixtures/tests.json`` alternative ``init`` (period p2020, solve ``y2020_2day_dispatch``,
 hourly steps ``t0001``…) plus an override alternative built from JSON.  Node ``elec`` is a balance node with a demand
 of 100 MW in every step (inflow −100) unless a case says otherwise; unit ``gen`` (200 MW) has a variable cost given
-per step (the "price").  A load-shifting storage ``S`` on ``elec``: ``round_trip`` with ``round_trip_efficiency`` 1,
+per step (the "price").  A load-shifting storage ``S`` on ``elec``: ``round_trip`` with ``efficiency`` 1,
 bind_forward_only, fix_nothing; E (``unit_size_energy``), F (``unit_size_flow``) and the baseline share b
 (``storage_state_reference_value``) per case.  The storage starts at b·E and ends at it.
 
@@ -51,7 +51,7 @@ def _model(steps: int, units: dict, *, demand: "float | list[float]" = 100.0, ex
 
 def _storage(name: str = "S", **parameters) -> tuple:
     """A lossless round_trip storage ``name`` on elec, starting free (the holding time puts it at its baseline)."""
-    raw = {"round_trip_efficiency": 1.0, "number_of_existing_storages": 1.0,
+    raw = {"efficiency": 1.0, "number_of_existing_storages": 1.0,
            "storage_binding_method": "bind_forward_only", "storage_start_end_method": "fix_nothing",
            "storage_state_start": None, **parameters}
     ents, vals = _round_trip(**raw)
@@ -96,7 +96,7 @@ def _h1(tmp_path_factory, n: float):
     return _last(tmp_path_factory, f"twb_h1_{n:g}", _model(24, {"gen": (200, H1_PRICE)}),
                  _storage(unit_size_energy=100.0, unit_size_flow=30.0, storage_state_reference_value=0.5,
                           storage_max_advance_time=n, storage_max_delay_time=n,
-                          charge_discharge_method="exclusive_mip"))
+                          storage_method="round_trip_exclusive_mip"))
 
 
 def test_h1_one_hour_shift_sits_next_to_the_peak(tmp_path_factory) -> None:
@@ -127,7 +127,7 @@ def _h2(tmp_path_factory, method: str):
     return _last(tmp_path_factory, f"twb_h2_{method}", _model(30, {"cheap": (100, 10.0), "peak": (20, 50.0)},
                                                                 demand=H2_DEMAND),
                  _storage(unit_size_energy=200.0, unit_size_flow=10.0, storage_state_reference_value=0.5,
-                          storage_max_advance_time=3.0, storage_max_delay_time=3.0, charge_discharge_method=method))
+                          storage_max_advance_time=3.0, storage_max_delay_time=3.0, storage_method=f"round_trip_{method}"))
 
 
 def test_h2_trough_twelve_hours_later(tmp_path_factory, caplog) -> None:
@@ -167,7 +167,7 @@ def _h3(tmp_path_factory, n: float, rolling: bool = False, horizon: float = 8.0)
     return _solve(tmp_path_factory, f"twb_h3_{n:g}_{rolling}_{horizon:g}", _model(24, {"gen": (200, H3_PRICE)}),
                   _storage(unit_size_energy=200.0, unit_size_flow=30.0, storage_state_reference_value=0.5,
                            storage_max_advance_time=n, storage_max_delay_time=n,
-                           charge_discharge_method="exclusive_mip", **COST), extra_values=roll)
+                           storage_method="round_trip_exclusive_mip", **COST), extra_values=roll)
 
 
 def test_h3_deficit_repaid_then_surplus(tmp_path_factory) -> None:
@@ -222,7 +222,7 @@ def _h5(tmp_path_factory, n: float):
     coarse = [["solve", "y2020_2day_dispatch", "new_stepduration", b64(3.0, "float")]]
     return _last(tmp_path_factory, f"twb_h5_{n:g}", _model(24, {"gen": (200, H5_PRICE)}),
                  _storage(unit_size_energy=1000.0, unit_size_flow=30.0, storage_state_reference_value=0.0,
-                          storage_max_advance_time=n, charge_discharge_method="exclusive_mip"),
+                          storage_max_advance_time=n, storage_method="round_trip_exclusive_mip"),
                  extra_values=coarse)
 
 

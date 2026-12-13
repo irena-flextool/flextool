@@ -339,7 +339,7 @@ def test_storage_kw_per_kwh_link_follows_ft2(tmp_path: Path) -> None:
     coeff = _values(url, "unit", "constraint_invested_capacity_coeff")
     discharger = coeff[(("bat4h_nodeA_discharger",), "base")]
     assert dict(zip(discharger.indexes, discharger.values))[link] == 1.0
-    storage = _values(url, "storage", "constraint_invested_capacity_coeff")[(("bat4h_nodeA_storage",), "base")]
+    storage = _values(url, "storage", "constraint_energy_invested_capacity_coeff")[(("bat4h_nodeA_storage",), "base")]
     assert dict(zip(storage.indexes, storage.values)) == {link: -0.25}
 
 

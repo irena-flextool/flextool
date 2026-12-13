@@ -115,11 +115,12 @@ def _leaves(value) -> list[float]:
 
 
 def _internal_sets():
-    """A made-up built-in storage ``S`` with three internal entities: its state node ``S|state``, its charging
-    unit ``S|charge`` and its connection ``S|link`` (reserved names, ``|`` is not allowed in user names)."""
+    """A made-up built-in storage ``S`` with its internal entities: its state node ``S|state`` and its connection
+    ``S|flow`` (reserved names, ``|`` is not allowed in user names).  The hiding goes by name in every entity level,
+    so the tables below also put ``S|flow`` in unit levels."""
     return SimpleNamespace(
         storage_state_node=pd.MultiIndex.from_tuples([("S", "S|state")], names=["storage", "node"]),
-        storage_internal=pd.Index(["S|state", "S|charge", "S|link"], name="entity"))
+        storage_internal=pd.Index(["S|state", "S|flow"], name="entity"))
 
 
 def test_internal_entities_are_hidden_and_reported_under_the_storage() -> None:
@@ -132,15 +133,15 @@ def test_internal_entities_are_hidden_and_reported_under_the_storage() -> None:
     dt = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
     node_table = pd.DataFrame([[1.0, 2.0]] * 2, index=dt, columns=pd.Index(["n1", "S|state"], name="node"))
     flows = pd.DataFrame([[1.0, 2.0, 3.0]] * 2, index=dt, columns=pd.MultiIndex.from_tuples(
-        [("u1", "n1"), ("S|charge", "n1"), ("u1", "S|state")], names=["unit", "node"]))
+        [("u1", "n1"), ("S|flow", "n1"), ("u1", "S|state")], names=["unit", "node"]))
     capacity = pd.DataFrame([[10.0], [20.0]], columns=pd.Index(["total"], name="parameter"),
-                            index=pd.MultiIndex.from_tuples([("c1", "p1"), ("S|link", "p1")],
+                            index=pd.MultiIndex.from_tuples([("c1", "p1"), ("S|flow", "p1")],
                                                             names=["connection", "period"]))
     series = pd.Series([1.0, 2.0], index=pd.Index(["n1", "S|state"], name="node"))
     group_node = pd.MultiIndex.from_tuples([("g", "n1"), ("g", "S|state")], names=["group", "node"])
-    dispatch = pd.MultiIndex.from_tuples([("g", "u1", "u1", "n1"), ("g", "S|charge", "S|charge", "n1")],
+    dispatch = pd.MultiIndex.from_tuples([("g", "u1", "u1", "n1"), ("g", "S|flow", "S|flow", "n1")],
                                          names=["group", "process", "unit", "node"])
-    dc_connections = pd.Index(["c1", "S|link"], name="connection")
+    dc_connections = pd.Index(["c1", "S|flow"], name="connection")
     state = pd.DataFrame([[5.0]] * 2, index=dt, columns=pd.Index(["S|state"], name="node"))
     state.columns = by_storage(state.columns, s)
     results = {"node_prices_dt_e": node_table, "unit_outputNode_dt_ee": flows, "connection_capacity_ed_p": capacity,
@@ -167,11 +168,11 @@ def test_the_debug_annuity_table_keeps_the_engine_names() -> None:
 
     s = _internal_sets()
     rows = pd.MultiIndex.from_tuples([("solve1", "p1")], names=["solve", "period"])
-    annuity = pd.DataFrame([[1.0, 2.0]], index=rows, columns=pd.Index(["u1", "S|charge"], name="entity"))
-    flow = pd.DataFrame([[3.0]], index=rows, columns=pd.MultiIndex.from_tuples([("S", "S|charge")],
+    annuity = pd.DataFrame([[1.0, 2.0]], index=rows, columns=pd.Index(["u1", "S|flow"], name="entity"))
+    flow = pd.DataFrame([[3.0]], index=rows, columns=pd.MultiIndex.from_tuples([("S", "S|flow")],
                                                                                 names=["storage", "unit"]))
     results = {"entity_annuity_d_p": annuity, "storage_flow_dt_ep": flow}
     hide_internal_entities(results, s)
-    assert list(results["entity_annuity_d_p"].columns) == ["u1", "S|charge"]
-    assert list(results["storage_flow_dt_ep"].columns) == [("S", "S|charge")]
+    assert list(results["entity_annuity_d_p"].columns) == ["u1", "S|flow"]
+    assert list(results["storage_flow_dt_ep"].columns) == [("S", "S|flow")]
 

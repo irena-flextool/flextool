@@ -1409,9 +1409,9 @@ plots:
     storage_flow_capacity_ed_p:
       default:
         variant: p
-        # A bar per storage and part (flow of a round_trip storage, charge and discharge of a separate one), a
-        # panel per period, the capacity components side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [eed_p, bbu_g]
+        # A bar per storage, a panel per period, the capacity components side by side, coloured by
+        # categories.capacity.
+        map_dimensions_for_plots: [ed_p, bu_g]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
@@ -1421,7 +1421,7 @@ plots:
         value_label: dynamic
         color_category: capacity
         comparison_overrides:
-          map_dimensions_for_plots: [eed_sp, eeb_gu]
+          map_dimensions_for_plots: [ed_sp, eb_gu]
           legend: shared
           max_subplots_per_file: 2
           base_length: 4

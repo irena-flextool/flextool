@@ -6,7 +6,7 @@ from flextool.process_outputs.out_storage import built_in_flows_dt, built_in_sto
 
 # Storage node is surfaced in the node balance/price outputs only if it is
 # wired to more than this many distinct processes.  A battery (one inverter,
-# or separate charge + discharge units ⇒ ≤2 processes) stays hidden to avoid
+# or a charging and a discharging unit ⇒ ≤2 processes) stays hidden to avoid
 # cluttering the outputs; a multi-use hub (e.g. a hydrogen node feeding an
 # electrolyser, a turbine and several conversion routes ⇒ many processes) is
 # surfaced automatically.
@@ -42,10 +42,9 @@ def node_summary(par, s, v, r, debug):
 
     categories = ['From units', 'From connections', 'Loss of load', 'To units', 'To connections', 'Self discharge', 'Excess load', 'Inflow']
     # A built-in storage's flows at its node are its own categories (present only in a run with one); its internal
-    # connection or units are not among the connections and units.
+    # connection is not among the connections.
     storage_processes = pd.Index(storage_flows(s).get_level_values("process"), name="process")
     connections = s.process_connection.difference(storage_processes)
-    units = s.process_unit.difference(storage_processes)
     if len(storage_processes):
         categories = ['From units', 'From connections', 'From storages', 'Loss of load', 'To units',
                       'To connections', 'To storages', 'Self discharge', 'Excess load', 'Inflow']
@@ -66,7 +65,7 @@ def node_summary(par, s, v, r, debug):
     node_dt = pd.DataFrame(index=s.dt_realize_dispatch, columns=pd.MultiIndex.from_product([nodes, categories], names=['node', 'category']), dtype=float)
 
     # From units
-    from_units = r.flow_dt[units.join(r.flow_dt.columns).join(nodes_sink, how='inner')].T.groupby('sink').sum().T
+    from_units = r.flow_dt[s.process_unit.join(r.flow_dt.columns).join(nodes_sink, how='inner')].T.groupby('sink').sum().T
     from_units_cols = node_dt.columns[
                         node_dt.columns.get_level_values('node').isin(from_units.columns)
                         & node_dt.columns.get_level_values('category').isin(['From units'])]
@@ -90,7 +89,7 @@ def node_summary(par, s, v, r, debug):
     node_dt[upward_slack_cols] = upward_slack_data[upward_slack_cols.get_level_values('node')]
 
     # To units (negative)
-    to_units = -r.flow_dt[units.join(r.flow_dt.columns).join(nodes_source, how='inner')].T.groupby('source').sum().T
+    to_units = -r.flow_dt[s.process_unit.join(r.flow_dt.columns).join(nodes_source, how='inner')].T.groupby('source').sum().T
     # The start-up input that units take from the node (startup_input_method), as in nodeBalance_eq.
     draw = startup_draw_by_node(r)
     draw = draw[draw.columns.intersection(nodes)] if len(draw.columns) else draw

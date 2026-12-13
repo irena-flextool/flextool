@@ -63,13 +63,14 @@ def _run(tmp_path_factory, fixture: str):
 
 def test_the_storage_fixtures_are_in_the_corpus() -> None:
     names = {f.name for f in _lp_snapshot().FIXTURES}
-    assert {"st_round_trip_invest", "st_separate_invest_tv", "st_separate_kg", "st_flatten_battery"} <= names
+    assert {"st_round_trip_invest", "st_round_trip_exclusive_tv", "st_round_trip_kg_avail",
+            "st_flatten_battery"} <= names
 
 
 # ── st_round_trip_invest ─────────────────────────────────────────────────────────────────────────────────────────
 #
 # 8 steps; cheap available in t1-t4 only; elec -10 in t5-t8; no peak unit, so only the storage can serve t5-t8.  No
-# existing storage, invest_no_limit, E 100, F 100, rte 0.81 (0.9 each way), invest cost 1 on the energy and on the
+# existing storage, invest_no_limit, E 100, F 100, efficiency 0.81 (0.9 each way), invest cost 1 on the energy and on the
 # flow: each part is invested on its own (D48).  Discharging 10 into elec takes 10 / 0.9 from the storage in each of
 # t5-t8: 400 / 9 = 44.44 MWh.  Charged evenly over t1-t4: 100 / 9 = 11.11 MW into the storage (the flow size binds
 # on the charge, above the 10 MW discharge), drawing 11.11 / 0.9 = 12.35 MW from elec.
@@ -86,43 +87,43 @@ def test_st_round_trip_invest(tmp_path_factory) -> None:
     assert flows[("cheap", "cheap", "elec")] == pytest.approx([100.0 / 8.1] * 4 + [0.0] * 4, abs=1e-6)
 
 
-# ── st_separate_invest_tv ────────────────────────────────────────────────────────────────────────────────────────
+# ── st_round_trip_exclusive_tv ───────────────────────────────────────────────────────────────────────────────────
 #
-# The same load.  separate, E / C / D unit sizes 100, invest cost 1 on the energy, the charging and the discharging
-# unit: each part on its own (D48).  charge_efficiency 0.8; discharge_efficiency 0.75 in t1-t4, 0.5 in t5-t6, 0.625 in
-# t7-t8.  Discharging 10 into elec takes 20, 20, 16, 16 from the storage: 72 MWh.  Charged evenly over t1-t4: 18 MW
-# into the storage, drawing 18 / 0.8 = 22.5 MW from elec.  Invested: E 72, C 18, D 10 (the discharge size is at elec
-# and does not follow the efficiency).
+# The same load.  round_trip_exclusive_mip, E / F unit sizes 100, invest cost 1 on the energy and on the flow (each
+# part on its own, D48).  efficiency 0.64 in t1-t4 and t7-t8 (0.8 each way), 0.25 in t5-t6 (0.5 each way).
+# Discharging 10 into elec takes 20, 20, 12.5, 12.5 from the storage: 65 MWh.  Charged evenly over t1-t4: 65 / 4 =
+# 16.25 MW into the storage (the flow size binds on the charge, above the 10 MW discharge), drawing 16.25 / 0.8 =
+# 20.3125 MW from elec.  The storage never charges and discharges in one step (exclusive_mip), which this load never
+# asks for.
 
 
 @pytest.mark.solver
-def test_st_separate_invest_tv(tmp_path_factory) -> None:
-    step = _run(tmp_path_factory, "st_separate_invest_tv")
-    assert _capacity(step, "v_invest_n", "n", "S|state", 100.0) == pytest.approx(72.0, rel=1e-6)
-    assert _capacity(step, "v_invest_p", "p", "S|charge", 100.0) == pytest.approx(18.0, rel=1e-6)
-    assert _capacity(step, "v_invest_p", "p", "S|discharge", 100.0) == pytest.approx(10.0, rel=1e-6)
+def test_st_round_trip_exclusive_tv(tmp_path_factory) -> None:
+    step = _run(tmp_path_factory, "st_round_trip_exclusive_tv")
+    assert _capacity(step, "v_invest_n", "n", "S|state", 100.0) == pytest.approx(65.0, rel=1e-6)
+    assert _capacity(step, "v_invest_p", "p", "S|flow", 100.0) == pytest.approx(16.25, rel=1e-6)
     flows = _flows(step)
-    assert flows[("S|charge", "elec", "S|state")] == pytest.approx([18.0] * 4 + [0.0] * 4, abs=1e-6)
-    assert flows[("S|discharge", "S|state", "elec")] == pytest.approx([0.0] * 4 + [10.0] * 4, abs=1e-6)
-    assert flows[("cheap", "cheap", "elec")] == pytest.approx([22.5] * 4 + [0.0] * 4, abs=1e-6)
+    assert flows[("S|flow", "elec", "S|state")] == pytest.approx([16.25] * 4 + [0.0] * 4, abs=1e-6)
+    assert flows[("S|flow", "S|state", "elec")] == pytest.approx([0.0] * 4 + [10.0] * 4, abs=1e-6)
+    assert flows[("cheap", "cheap", "elec")] == pytest.approx([20.3125] * 4 + [0.0] * 4, abs=1e-6)
 
 
-# ── st_separate_kg ───────────────────────────────────────────────────────────────────────────────────────────────
+# ── st_round_trip_kg_avail ───────────────────────────────────────────────────────────────────────────────────────
 #
-# 2 steps; cheap in t1 only; elec [0, -1].  A hydrogen tank in kg, c = 1/30 MWh/kg: E 10 kg, C 1 kg/h, D 1/60 MW,
-# charge_efficiency 0.7, discharge_efficiency 0.5, one existing.  A kg costs 10 / 30 / 0.7 = 0.48 CUR and gives
-# 100 * 0.5 / 30 = 1.67 CUR at elec, so the tank is used to its sizes.  t1: 1 kg into the tank (C binds), drawing
-# (1/30) / 0.7 = 0.047619 MWh from elec.  t2: 1/60 MWh into elec (D binds), taking (1/60) / (0.5 / 30) = 1 kg.
-# Peak 1 - 1/60.
+# 2 steps; cheap in t1 only; elec [0, -1].  A hydrogen tank in kg, c = 1/30 MWh/kg: E 10 kg, F 1 kg/h, efficiency 0.81, one
+# existing, availability 0.5.  The state node is in MWh (E = 1/3 MWh) and the connection's capacity is F x c = 1/30
+# MW, of which availability leaves 1/60 MW.  A stored MWh costs 10 / 0.9 and gives 0.9 * 100 at elec.  t1: 1/60 MWh
+# into the tank (the available flow binds), drawing (1/60) / 0.9 = 1/54 MWh from elec.  t2: 0.9 / 60 = 0.015 MWh
+# into elec (the stored energy binds); peak 1 - 0.015.
 
 
 @pytest.mark.solver
-def test_st_separate_kg(tmp_path_factory) -> None:
-    flows = _flows(_run(tmp_path_factory, "st_separate_kg"))
-    assert flows[("S|charge", "elec", "S|state")] == pytest.approx([1.0, 0.0], abs=1e-9)
-    assert flows[("S|discharge", "S|state", "elec")] == pytest.approx([0.0, 1.0 / 60.0], abs=1e-9)
-    assert flows[("cheap", "cheap", "elec")] == pytest.approx([1.0 / 30.0 / 0.7, 0.0], abs=1e-9)
-    assert flows[("peak", "peak", "elec")] == pytest.approx([0.0, 1.0 - 1.0 / 60.0], abs=1e-9)
+def test_st_round_trip_kg_avail(tmp_path_factory) -> None:
+    flows = _flows(_run(tmp_path_factory, "st_round_trip_kg_avail"))
+    assert flows[("S|flow", "elec", "S|state")] == pytest.approx([1.0 / 60.0, 0.0], abs=1e-9)
+    assert flows[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 0.015], abs=1e-9)
+    assert flows[("cheap", "cheap", "elec")] == pytest.approx([1.0 / 54.0, 0.0], abs=1e-9)
+    assert flows[("peak", "peak", "elec")] == pytest.approx([0.0, 0.985], abs=1e-9)
 
 
 # ── st_flatten_battery ───────────────────────────────────────────────────────────────────────────────────────────
@@ -130,8 +131,8 @@ def test_st_separate_kg(tmp_path_factory) -> None:
 # 2 steps; cheap in t1 only; elec [0, -80].  node_is_the_storage battery on node bat (E 100 MWh, no slack) and a
 # regular connection link elec - bat, efficiency 0.9, 22.5 MW.  A stored MWh costs 10 / 0.9 and gives 0.9 * 100 at
 # elec.  t1: 22.5 into bat (the connection binds), drawing 25 (cheap 25).  t2: bat holds 22.5 and gives 22.5 * 0.9 =
-# 20.25 at elec; peak 59.75.  flextool-flatten-storages converts it into a round_trip storage bat on elec (rte 0.81,
-# simultaneous_allowed, F 22.5), which gives the same flows on bat|flow and the same objective.
+# 20.25 at elec; peak 59.75.  flextool-flatten-storages converts it into a built-in storage bat on elec (efficiency 0.81,
+# round_trip_simultaneous_allowed, F 22.5), which gives the same flows on bat|flow and the same objective.
 
 
 @pytest.mark.solver
@@ -150,7 +151,7 @@ def test_st_flatten_battery(tmp_path_factory) -> None:
     result = flatten_database(db, flat, storages=["bat"])
     assert result.written and "bat" not in result.refused, result.report_text()
     converted = result.converted["bat"]
-    assert (converted.method, converted.node) == ("round_trip", "elec")
+    assert (converted.method, converted.node) == ("round_trip_simultaneous_allowed", "elec")
     new = _solve(flat, "st_flatten_battery")
     fn = _flows(new)
     assert fn[("bat|flow", "elec", "bat|state")] == pytest.approx([22.5, 0.0], abs=1e-6)

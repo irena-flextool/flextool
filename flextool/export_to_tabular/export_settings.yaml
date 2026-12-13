@@ -63,14 +63,11 @@ unpack_map_params:
     index_column: "constraint"
   storage_constraint:
     source_classes: ["storage"]
-    params: ["constraint_invested_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
-             "constraint_capacity_coeff", "constraint_retired_capacity_coeff",
-             "constraint_in_construction_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff",
+    params: ["constraint_energy_invested_capacity_coeff", "constraint_energy_cumulative_pre_built_capacity_coeff",
+             "constraint_energy_capacity_coeff", "constraint_energy_retired_capacity_coeff",
+             "constraint_energy_in_construction_capacity_coeff", "constraint_state_coeff", "constraint_charge_coeff",
              "constraint_discharge_coeff", "constraint_flow_capacity_coeff", "constraint_flow_invested_capacity_coeff",
-             "constraint_flow_retired_capacity_coeff", "constraint_charge_capacity_coeff",
-             "constraint_charge_invested_capacity_coeff", "constraint_charge_retired_capacity_coeff",
-             "constraint_discharge_capacity_coeff", "constraint_discharge_invested_capacity_coeff",
-             "constraint_discharge_retired_capacity_coeff"]
+             "constraint_flow_retired_capacity_coeff"]
     index_column: "constraint"
   unit_constraint:
     source_classes: ["unit"]
@@ -387,21 +384,15 @@ period_only_params:
     - annual_flow
     - peak_inflow
   storage:
-    - constraint_invested_capacity_coeff
-    - constraint_cumulative_pre_built_capacity_coeff
-    - constraint_capacity_coeff
-    - constraint_retired_capacity_coeff
-    - constraint_in_construction_capacity_coeff
+    - constraint_energy_invested_capacity_coeff
+    - constraint_energy_cumulative_pre_built_capacity_coeff
+    - constraint_energy_capacity_coeff
+    - constraint_energy_retired_capacity_coeff
+    - constraint_energy_in_construction_capacity_coeff
     - constraint_state_coeff
     - constraint_flow_capacity_coeff
     - constraint_flow_invested_capacity_coeff
     - constraint_flow_retired_capacity_coeff
-    - constraint_charge_capacity_coeff
-    - constraint_charge_invested_capacity_coeff
-    - constraint_charge_retired_capacity_coeff
-    - constraint_discharge_capacity_coeff
-    - constraint_discharge_invested_capacity_coeff
-    - constraint_discharge_retired_capacity_coeff
     - cumulative_max_capacity
     - cumulative_min_capacity
     - number_of_existing_storages

@@ -1,30 +1,26 @@
 """Reserve results of a built-in storage (ST-5c, D59): the storage's reserve is in the process reserve tables under the
-storage's name (a ``separate`` storage's two units summed) and in ``results.sqlite`` (``storage__reserve__upDown__node``).
+storage's name and in ``results.sqlite`` (``storage__reserve__upDown__node``).
 
-Model: ``tests/model/test_storage_reserves.py``'s R1 (elec -50 met by cheap; S half full; reservation 30 for separate,
-20 for round_trip; max_share 1), over two steps.  In the first step, separate: the discharging unit holds 15 and the charging
-unit 15 (its whole draw), so S holds 30.  Round_trip: its connection holds 20.  Reliability 1, so the counted reserve is
-the same.  The period average is the steps' mean (1-h steps of equal weight).
+Model: ``tests/model/test_storage_reserves.py``'s R1 (elec -50 met by cheap; S half full; reservation 20; max_share 1),
+over two steps.  In the first step its connection holds 20.  Reliability 1, so the counted reserve is the same.  The
+period average is the steps' mean (1-h steps of equal weight).
 """
 from __future__ import annotations
 
 import pytest
 
 from tests.model.test_round_trip_storage import R1_SIZES, _base, _round_trip
-from tests.model.test_separate_storage import SIZES, _separate
 from tests.model.test_storage_reserves import STORAGE, _group, _join, _provider
 from tests.process_outputs.test_round_trip_tables import _OUT, _RUNS, _outputs, _table
 
 pytestmark = pytest.mark.solver
 
 CASES = {
-    "separate": (lambda: _separate(**SIZES, charge_discharge_method="simultaneous_allowed", storage_state_start=0.5,
-                                   other_operational_cost=1.0), 30.0),
     "round_trip": (lambda: _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
-                                       other_operational_cost=1.0, charge_discharge_method="simultaneous_allowed"),
+                                       other_operational_cost=1.0, storage_method="round_trip_simultaneous_allowed"),
                    20.0),
 }
-INTERNAL = ("S|charge", "S|discharge", "S|flow", "S|state")
+INTERNAL = ("S|flow", "S|state")
 BASE = dict(steps=2, inflow=[-50.0, -50.0], cheap_avail=[1.0, 1.0], peak=False)
 
 

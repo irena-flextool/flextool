@@ -1,6 +1,6 @@
 """Built-in storages in the representative-period selection.
 
-A built-in storage (``round_trip``) keeps its state on an internal node (the storage view,
+A built-in storage keeps its state on an internal node (the storage view,
 :mod:`flextool.engine.input._storage_view`) and carries its own ``inflow``.  The selection counts that inflow
 exactly as it counts the inflow of the equivalent ``node_is_the_storage`` node: as the series of the internal state
 node, which is its own aggregation unit and is in every group of the storage's node.  Messages name the storage,

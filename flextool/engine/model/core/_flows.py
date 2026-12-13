@@ -1,10 +1,10 @@
 """Capacity limits on process flows (maxFlow, maxOutputSum) and the maxFlow capacity terms."""
 
 import polars as pl
-from polar_high import Sum, Var, Where, Param
+from polar_high import Sum, Where, Param
 from flextool.engine.model import _coarse_flows
 from flextool.engine.model import _online
-from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _utf8_keys
+from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _utf8_keys, _var_view
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model.core._context import _Build
 
@@ -35,111 +35,20 @@ def _without_no_limit_rows(over: pl.DataFrame, rhs: "Param | None") -> pl.DataFr
             .select(over.columns).collect())
 
 
-def _combined_processes(b: _Build) -> pl.DataFrame | None:
-    """``[__p, __k]`` (text): each ``combined_limit`` process of a built-in storage (``storage_combined_limit``: its
-    internal connection, or its two units) and the storage's state node (``storage_state_node``); None without."""
+def _combined_limit_arcs(b: _Build, over: pl.DataFrame) -> pl.DataFrame | None:
+    """The rows of *over* (maxFlow's) on the charge arcs of the ``combined_limit`` connections of built-in storages
+    (``storage_combined_limit``): the arc of each such connection into its own storage's state node
+    (``storage_state_node``); None without."""
     combined = getattr(b.d, "storage_combined_limit", None)
     state = getattr(b.d, "storage_state_node", None)
-    if not _has_rows(combined) or not _has_rows(state):
+    if not _has_rows(combined) or not _has_rows(state) or over.height == 0:
         return None
-    return (combined.select(pl.col("storage").cast(pl.Utf8), pl.col("p").cast(pl.Utf8).alias("__p"))
-            .join(state.select(pl.col("storage").cast(pl.Utf8), pl.col("n").cast(pl.Utf8).alias("__k")),
-                  on="storage", how="inner").unique())
-
-
-def _combined_limit_arcs(b: _Build, over: pl.DataFrame) -> pl.DataFrame | None:
-    """The rows of *over* (maxFlow's) on the charge arcs of the ``combined_limit`` processes of built-in storages:
-    the arc of each such process into its own storage's state node; None without."""
-    pairs = _combined_processes(b)
-    if pairs is None or over.height == 0:
-        return None
+    pairs = (combined.select(pl.col("storage").cast(pl.Utf8), pl.col("p").cast(pl.Utf8).alias("__p"))
+             .join(state.select(pl.col("storage").cast(pl.Utf8), pl.col("n").cast(pl.Utf8).alias("__k")),
+                   on="storage", how="inner").select("__p", "__k").unique())
     rows = (over.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("sink").cast(pl.Utf8).alias("__k"))
-            .join(pairs.select("__p", "__k"), on=["__p", "__k"], how="semi").drop("__p", "__k"))
+            .join(pairs, on=["__p", "__k"], how="semi").drop("__p", "__k"))
     return rows if rows.height > 0 else None
-
-
-def _combined_limit_discharge(b: _Build, charge_rows: pl.DataFrame) -> Var:
-    """``v_flow`` of the discharge arcs of the ``combined_limit`` storages (out of the state node: the connection's
-    reverse arc, or the discharging unit's arc), indexed as the charge arc of the same storage: ``(p, source, sink)``
-    = (the charging process, the node, the state node).  For a ``round_trip`` connection this is ``v_flow`` with
-    ``source`` and ``sink`` swapped."""
-    pairs = _combined_processes(b)
-    charge = (charge_rows.select(pl.col("p").cast(pl.Utf8).alias("__c"), pl.col("sink").cast(pl.Utf8).alias("__k"))
-              .unique().join(pairs.select("storage", "__k").unique(), on="__k", how="inner"))
-    target = pairs.join(charge.select("storage", "__c"), on="storage", how="inner").select("__p", "__k", "__c")
-    v = b.v_flow
-    dtype = v.frame.schema["p"]
-    frame = (v.frame.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("source").cast(pl.Utf8).alias("__k"))
-             .join(target, on=["__p", "__k"], how="inner")
-             .with_columns(pl.col("__c").cast(dtype).alias("p"))
-             .select(v.frame.columns)
-             .rename({"source": "sink", "sink": "source"})
-             .select(v.frame.columns))
-    return Var(name=v.name + "__reverse", dims=v.dims, frame=frame)
-
-
-def _discharge_reserve(b: _Build, charge_rows: pl.DataFrame, ud: str):
-    """``(rows, term)``: the charge rows of the ``separate`` ``combined_limit`` storages whose units hold reserve
-    *ud*, and ``Σ_r v_reserve[p',r,ud,X,d,t]`` of their discharging units p' at the storage's node X indexed by the
-    charging unit (``(p, d, t)``); ``(None, None)`` without."""
-    v = b.v_reserve
-    prundt = getattr(b.d, "prundt", None)
-    pairs = _combined_processes(b)
-    if v is None or not _has_rows(prundt) or pairs is None:
-        return None, None
-    charge = (charge_rows.select(pl.col("p").cast(pl.Utf8).alias("__c"), pl.col("sink").cast(pl.Utf8).alias("__k"))
-              .unique().join(pairs.select("storage", "__k").unique(), on="__k", how="inner"))
-    target = (pairs.join(charge.select("storage", "__c"), on="storage", how="inner")
-              .filter(pl.col("__p") != pl.col("__c")).select("__p", "__c"))
-    holders = set(prundt.filter(pl.col("ud").cast(pl.Utf8) == ud)["p"].cast(pl.Utf8).to_list())
-    target = target.filter(pl.col("__p").is_in(holders) | pl.col("__c").is_in(holders))
-    if target.height == 0:
-        return None, None
-    rows = (charge_rows.with_columns(pl.col("p").cast(pl.Utf8).alias("__c"))
-            .join(target.select("__c").unique(), on="__c", how="semi").drop("__c"))
-    dtype = v.frame.schema["p"]
-    frame = (v.frame.filter(pl.col("ud").cast(pl.Utf8) == ud)
-             .with_columns(pl.col("p").cast(pl.Utf8).alias("__p"))
-             .join(target, on="__p", how="inner")
-             .with_columns(pl.col("__c").cast(dtype).alias("p"))
-             .drop("__p", "__c", "n"))
-    if frame.height == 0:
-        return rows, None
-    dims = tuple(c for c in v.dims if c != "n")
-    return rows, Sum(Var(name=f"{v.name}__net_{ud}", dims=dims, frame=frame), over=("r", "ud"))
-
-
-def _eq_storage_reserve_net(b: _Build, combined: pl.DataFrame, lhs_c: dict) -> None:
-    """storage_reserve_net_{up,down}: a separate storage's charge + discharge stay within combinedFlowLimit after
-    its reserves are activated (D22)."""
-    # ─── EQ. ─── storage_reserve_net_up / storage_reserve_net_down ───────────
-    # ─────────────────────────────────────────────────────────────────────────
-    # v_flow[p,s,k,d,t] ∓ Σ_r φ[p,s,k,d,t] · v_reserve[p,r,ud,s,d,t] + v_flow[p',k,s,d,t] ± Σ_r v_reserve[p',r,ud,s,d,t]
-    #   − M·invested[p,d] + M·retired[p,d]  ≤  M · existing_count[p,d]          (upper signs: up; lower: down)
-    #   ∀ (p,s,k,d,t) the combinedFlowLimit rows of a separate storage S (p = S|charge, p' = S|discharge, s its node,
-    #     k = S|state) whose units hold reserve ud (prundt)
-    #   φ = 1/slope[p,d,t]: the charging unit's reserve at its input node s (MW drawn) converted to its output, the
-    #   charge into the storage;  M, invested, retired, existing_count as in combinedFlowLimit (p's)
-    # The two units each hold their reserve within their own capacity (maxFlow, the unit reserve floors); this row
-    # keeps the activated position within the shared capacity: upward reserve stops the charging and raises the
-    # discharge, downward reserve raises the charging and cuts the discharge (D22: free discharge capacity plus the
-    # current charging).  A round_trip storage's connection holds one reserve by its net position
-    # (connection_reserve_*), so it has no such row.
-    for ud, own, other_sign in (("up", b.reserve_up_at_source, 1.0), ("down", b.reserve_down_at_source, -1.0)):
-        rows, other = _discharge_reserve(b, combined, ud)
-        if rows is None or rows.height == 0:
-            continue
-        lhs = dict(lhs_c)
-        lhs.update({f"{k}_own": (-term if ud == "up" else term) for k, term in own.items()})
-        if other is not None:
-            lhs["reserve_discharge"] = other if other_sign > 0 else -other
-        _coarse_flows.add_cstr(
-            b, f"storage_reserve_net_{ud}",
-            over      = rows,
-            sense     = "<=",
-            lhs_terms = lhs,
-            rhs_terms = {"upper": b.flow_upper_rhs},
-        )
 
 
 def _eq_max_flow(b: _Build) -> None:
@@ -208,23 +117,16 @@ def _eq_max_flow(b: _Build) -> None:
 
     # ─── EQ. ─── combinedFlowLimit ───────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_flow[p,s,k,d,t] + v_flow[p',k,s,d,t]
+    # v_flow[p,s,k,d,t] + v_flow[p,k,s,d,t]
     #   − M·invested[p,d] + M·retired[p,d]  ≤  M · existing_count[p,d]
-    #   ∀ (p,s,k,d,t) ∈ pss_dt, (S,p) ∈ storage_combined_limit, (S,k) ∈ storage_state_node (the charge arc),
-    #     p' the process of S's discharge arc (k → s): p itself for a round_trip connection, S|discharge for a
-    #     separate storage (S|charge, S|discharge) ∈ storage_combined_limit
-    #   M, invested, retired, existing_count as in maxFlow (p's)
-    # A built-in storage with charge_discharge_method combined_limit: charge (measured into the storage) plus
+    #   ∀ (p,s,k,d,t) ∈ pss_dt, (S,p) ∈ storage_combined_limit, (S,k) ∈ storage_state_node (the charge arc)
+    #   M, invested, retired, existing_count as in maxFlow
+    # A built-in storage with storage_method round_trip_combined_limit: charge (measured into the storage) plus
     # discharge (measured at the node) share the flow capacity, so the storage cannot charge and discharge at once
-    # at full power to burn energy through its losses.  v_flow is in units of each process's own unit size, so for
-    # separate the row is charge / unit_size_charge + discharge / unit_size_discharge ≤ the larger of the two unit
-    # counts (D54).  The storage view writes the row only while the counts are fixed relative to each other: both
-    # units hold number_of_existing_storages and either neither invests nor retires or both are tied to the energy,
-    # so the two counts are equal and p's count is the larger (storage_view.combined_limit_applies; otherwise the
-    # row is left out, note W-0316).  The arcs' own maxFlow rows stay (implied).
+    # at full power to burn energy through its losses.  The arcs' own maxFlow rows stay (implied).
     combined = _combined_limit_arcs(b, over)
     if combined is not None:
-        reverse = _combined_limit_discharge(b, combined)
+        reverse = _var_view(b.v_flow, "__reverse", {"source": "sink", "sink": "source"})
         lhs_c: dict = {"flow": b.v_flow, "flow_reverse": reverse}
         for key in ("divest", "invest_neg"):
             if key in lhs:
@@ -236,7 +138,6 @@ def _eq_max_flow(b: _Build) -> None:
             lhs_terms = lhs_c,
             rhs_terms = {"upper": b.flow_upper_rhs},
         )
-        _eq_storage_reserve_net(b, combined, lhs_c)
 
     # ─── EQ. ─── maxFlow_negCap ──────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────

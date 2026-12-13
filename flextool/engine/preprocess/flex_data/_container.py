@@ -518,16 +518,14 @@ class FlexData:
     storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
     # The storages' explicit unit_conversion (node units per storage unit), for the outputs (D57).
     storage_unit_conversion: pl.DataFrame | None = None  # (storage, value)
-    # 1 / unit_conversion of a round_trip storage's state node: a group's capacity limits count it in the storage's
+    # 1 / unit_conversion of a built-in storage's state node: a group's capacity limits count it in the storage's
     # unit (model/_common.group_scale, D60).
     storage_group_scale: pl.DataFrame | None = None      # (n, value)
-    # The built-in storages' internal processes p (connection or units) and state node n invested and retired
-    # together, their combined_limit processes, the two units of an exclusive_mip separate storage and the arcs that
-    # pay a connection's variable cost (model/_storage_ties.py, core/_flows.py, model/_exact.py,
-    # params/_direct.apply_varcost_params).  Text columns.
+    # The built-in storages' internal connection p and state node n invested and retired together, their
+    # combined_limit connections and the arcs that pay a connection's variable cost (model/_storage_ties.py,
+    # core/_flows.py, params/_direct.apply_varcost_params).  Text columns.
     storage_tie: pl.DataFrame | None = None             # (p, n)
     storage_combined_limit: pl.DataFrame | None = None  # (storage, p)
-    storage_exclusive: pl.DataFrame | None = None       # (storage, p)
     connection_cost_sink: pl.DataFrame | None = None    # (p, n)
     storage_bind_within_timeblock: pl.DataFrame | None = None
     storage_bind_forward_only: pl.DataFrame | None = None    # set: (n,)

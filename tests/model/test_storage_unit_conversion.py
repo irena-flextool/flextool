@@ -6,11 +6,8 @@ The base is ST-3a's (``tests/model/test_round_trip_storage.py``): ``tests.json``
 ``elec`` (MWh), unit ``cheap`` (10 CUR/MWh) and unit ``peak`` (100 CUR/MWh, 200 MW), 1-h steps.  The storage ``S`` is a
 hydrogen tank in kg on ``elec``: c = 1/30 MWh/kg (0.0333).
 
-- ``separate`` keeps its state in kg and carries c in its units' efficiencies (D49): the charging unit makes
-  eta_c / c kg per MWh drawn, the discharging unit eta_d * c MWh per kg taken.  ``unit_size_charge`` is in kg/h (into
-  the tank), ``unit_size_discharge`` in MW (into elec) (D46).
-- ``round_trip`` keeps its internal state node in elec's unit (D49): the amounts of the storage times c, its prices
-  per kg divided by c; the connection's efficiency stays sqrt(rte).
+A built-in storage keeps its internal state node in elec's unit (D49): the amounts of the storage times c, its prices
+per kg divided by c; the connection's efficiency stays sqrt(efficiency).
 """
 from __future__ import annotations
 
@@ -43,57 +40,19 @@ def _run(tmp_path_factory, base, part, name: str):
     return list(steps.values())[-1]
 
 
-# ── U1: separate, the hydrogen example ───────────────────────────────────────────────────────────────────────────
-#
-# 2 steps; cheap in t1 only; elec [0, -1].  E 10 kg, C 1 kg/h, D 1/60 MW, eta_c 0.7, eta_d 0.5, empty at the start.
-# A kg costs 10 * (1/30) / 0.7 = 0.476 CUR and is worth 100 * 0.5 / 30 = 1.667 CUR at elec.
-# t1: charge 1 kg (C binds), drawing (1/30) / 0.7 = 0.047619 MWh (47.6 kW).  t2: discharge 1/60 MWh (16.7 kW, D binds),
-# drawing (1/60) / (0.5 / 30) = 1 kg: the tank is empty again.  Peak 1 - 1/60.
-# The units: S|charge efficiency 0.7 / (1/30) = 21 kg/MWh, S|discharge 0.5 / 30 = 1/60 MWh/kg.
-
-U1_BASE = dict(steps=2, inflow=[0.0, -1.0], cheap_avail=[1.0, 0.0])
-U1 = dict(unit_size_energy=10.0, unit_size_charge=1.0, unit_size_discharge=1.0 / 60.0, number_of_existing_storages=1.0,
-          charge_efficiency=0.7, discharge_efficiency=0.5)
-
-
-@pytest.mark.solver
-def test_u1_separate_hydrogen_tank(tmp_path_factory) -> None:
-    step = _run(tmp_path_factory, _base(**U1_BASE), _storage("separate", **U1, **KG), "u1")
-    flows = _flows(step)
-    assert flows[("S|charge", "elec", "S|state")] == pytest.approx([1.0, 0.0], abs=1e-9)
-    assert flows[("S|discharge", "S|state", "elec")] == pytest.approx([0.0, 1.0 / 60.0], abs=1e-9)
-    assert flows[("cheap", "cheap", "elec")] == pytest.approx([C / 0.7, 0.0], abs=1e-9)
-    assert flows[("peak", "peak", "elec")] == pytest.approx([0.0, 1.0 - 1.0 / 60.0], abs=1e-9)
-
-
-@pytest.mark.solver
-def test_u1_twin_node_is_the_storage_in_kg(tmp_path_factory) -> None:
-    """The twin: node_is_the_storage ``bat`` (kg) with unit ``chg`` (elec -> bat, efficiency 21 kg/MWh, size 1 kg/h)
-    and unit ``dis`` (bat -> elec, efficiency 1/60 MWh/kg, size 1/60 MW)."""
-    from tests.model.test_separate_storage import _twin
-
-    a = _run(tmp_path_factory, _base(**U1_BASE), _storage("separate", **U1, **KG), "u1")
-    b = _run(tmp_path_factory, _base(**U1_BASE),
-             _twin(energy=10.0, charge=1.0, discharge=1.0 / 60.0, eta_c=0.7 / C, eta_d=0.5 * C, node={
-                 "unit_of_measure": "kg"}, storage_state_start=0.0), "u1_twin")
-    assert _obj(a) == pytest.approx(_obj(b), rel=1e-9)
-    fa, fb = _flows(a), _flows(b)
-    assert fa[("S|charge", "elec", "S|state")] == pytest.approx(fb[("chg", "elec", "bat")], abs=1e-7)
-    assert fa[("S|discharge", "S|state", "elec")] == pytest.approx(fb[("dis", "bat", "elec")], abs=1e-7)
-
-
 # ── U2: round_trip ───────────────────────────────────────────────────────────────────────────────────────────────
 #
-# U1's base; E 10 kg, F 1 kg/h, rte 0.81.  The state node holds 10 / 30 = 1/3 MWh, the connection is 1/30 MW.
+# 2 steps; cheap in t1 only; elec [0, -1].  E 10 kg, F 1 kg/h, efficiency 0.81.  The state node holds 10 / 30 = 1/3 MWh, the connection is 1/30 MW.
 # t1: charge 1 kg = 1/30 MWh into the tank, drawing (1/30) / 0.9 = 0.037037 MWh.  t2: discharge d with d / 0.9 <= 1/30:
 # d = 0.03 MWh at elec.  Peak 1 - 0.03.
 
-U2 = dict(unit_size_energy=10.0, unit_size_flow=1.0, number_of_existing_storages=1.0, round_trip_efficiency=0.81)
+U1_BASE = dict(steps=2, inflow=[0.0, -1.0], cheap_avail=[1.0, 0.0])
+U2 = dict(unit_size_energy=10.0, unit_size_flow=1.0, number_of_existing_storages=1.0, efficiency=0.81)
 
 
 @pytest.mark.solver
 def test_u2_round_trip_hydrogen_tank(tmp_path_factory) -> None:
-    step = _run(tmp_path_factory, _base(**U1_BASE), _storage("round_trip", **U2, **KG), "u2")
+    step = _run(tmp_path_factory, _base(**U1_BASE), _storage("round_trip_combined_limit", **U2, **KG), "u2")
     flows = _flows(step)
     assert flows[("S|flow", "elec", "S|state")] == pytest.approx([C, 0.0], abs=1e-9)
     assert flows[("S|flow", "S|state", "elec")] == pytest.approx([0.0, 0.03], abs=1e-9)
@@ -106,11 +65,11 @@ C4 = 0.25
 # lifetime_method reinvest_automatic: the default before data version 86, which these cases were written for.
 TWIN_KG = dict(unit_size_energy=400.0, unit_size_flow=100.0, invest_cost_energy=4.0, invest_cost_flow=8.0,
                fixed_cost_energy=0.4, fixed_cost_flow=0.8, invest_max_total=200.0, other_operational_cost=2.0,
-               penalty_down=40.0, inflow=0.4, round_trip_efficiency=0.81, invest_method="invest_total",
+               penalty_down=40.0, inflow=0.4, efficiency=0.81, invest_method="invest_total",
                lifetime_technical=20.0, lifetime_method="reinvest_automatic", unit_of_measure="kg", unit_conversion=C4)
 TWIN_MWH = dict(unit_size_energy=100.0, unit_size_flow=25.0, invest_cost_energy=16.0, invest_cost_flow=32.0,
                 fixed_cost_energy=1.6, fixed_cost_flow=3.2, invest_max_total=50.0, other_operational_cost=8.0,
-                penalty_down=160.0, inflow=0.1, round_trip_efficiency=0.81, invest_method="invest_total",
+                penalty_down=160.0, inflow=0.1, efficiency=0.81, invest_method="invest_total",
                 lifetime_technical=20.0, lifetime_method="reinvest_automatic")
 
 
@@ -119,8 +78,8 @@ def test_u2_twin_round_trip_with_the_amounts_converted_by_hand(tmp_path_factory)
     """R3's load (8 steps; cheap in t1-t4; elec -10 in t5-t8; investment), the storage invested on its own energy and
     flow costs, with an invest limit, a variable cost, an inflow it may spill and fixed costs: in kg with c = 0.25
     the same LP solution as the storage in MWh with every amount × 0.25 and every price ÷ 0.25."""
-    a = _run(tmp_path_factory, _base(**R3_BASE), _storage("round_trip", **TWIN_KG), "u2_kg")
-    b = _run(tmp_path_factory, _base(**R3_BASE), _storage("round_trip", **TWIN_MWH), "u2_mwh")
+    a = _run(tmp_path_factory, _base(**R3_BASE), _storage("round_trip_combined_limit", **TWIN_KG), "u2_kg")
+    b = _run(tmp_path_factory, _base(**R3_BASE), _storage("round_trip_combined_limit", **TWIN_MWH), "u2_mwh")
     assert _obj(a) == pytest.approx(_obj(b), rel=1e-9)
     assert _capacity(a, "v_invest_n", "n", "S|state", 100.0) == pytest.approx(
         _capacity(b, "v_invest_n", "n", "S|state", 100.0), rel=1e-7)
@@ -137,11 +96,11 @@ def test_u2_twin_round_trip_with_the_amounts_converted_by_hand(tmp_path_factory)
 # ── U3: guards ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def _view(method: str = "round_trip", node_units=None, warn: bool = False, **params):
+def _view(method: str = "round_trip_combined_limit", node_units=None, warn: bool = False, **params):
     from flextool.engine.input._storage_view import build_storage_view
 
-    params = {"unit_size_energy": 10.0, **({"unit_size_flow": 1.0} if method == "round_trip" else {}),
-              **({"unit_size_charge": 1.0, "unit_size_discharge": 1.0} if method == "separate" else {}), **params}
+    params = {"unit_size_energy": 10.0, **({"unit_size_flow": 1.0} if method != "node_is_the_storage" else {}),
+              **params}
     values = {name: {"S": v} for name, v in params.items() if v is not None}
     return build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": method},
                               node_types={"elec": "balance"}, unit_sizes=values.get("unit_size_energy", {}),
@@ -175,7 +134,7 @@ def test_node_is_the_storage_unit_is_its_nodes() -> None:
     assert _view("node_is_the_storage", unit_of_measure="MWh").node_of == {"S": "elec"}
 
 
-@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("method", ["round_trip_combined_limit", "discharge_only"])
 def test_units_differ_without_a_conversion_warns(method) -> None:
     from tests._support.coded_warnings import capture_coded
 
@@ -188,16 +147,8 @@ def test_units_differ_without_a_conversion_warns(method) -> None:
     assert not got.names("W-0317")
 
 
-def test_separate_units_carry_the_conversion() -> None:
-    """The charging unit's efficiency eta_c / c and the discharging unit's eta_d * c (a time map keeps its keys)."""
-    view = _view("separate", charge_efficiency=0.7, discharge_efficiency=0.5, **KG)
-    values = {(byname[0], name): v for _cls, byname, name, v in view.built_in["S"].values if name == "efficiency"}
-    assert values[("S|charge", "efficiency")] == pytest.approx(21.0)
-    assert values[("S|discharge", "efficiency")] == pytest.approx(0.5 / 30.0)
-
-
 def test_round_trip_connection_takes_the_converted_size_and_prices() -> None:
-    view = _view("round_trip", unit_size_flow=4.0, invest_cost_flow=8.0, other_operational_cost=2.0, inflow=0.4,
+    view = _view(unit_size_flow=4.0, invest_cost_flow=8.0, other_operational_cost=2.0, inflow=0.4,
                  penalty_up=40.0, unit_of_measure="kg", unit_conversion=C4)
     part = view.built_in["S"]
     conn = {name: v for _cls, _b, name, v in part.values}
@@ -212,7 +163,7 @@ def test_round_trip_connection_takes_the_converted_size_and_prices() -> None:
 # ── Review fixes (D60) ───────────────────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("method", ["round_trip_combined_limit", "discharge_only"])
 def test_a_conversion_without_a_unit_of_measure_warns(method) -> None:
     """A unit_conversion other than 1 without unit_of_measure: the converted results would carry the node's label."""
     from tests._support.coded_warnings import capture_coded
@@ -225,23 +176,13 @@ def test_a_conversion_without_a_unit_of_measure_warns(method) -> None:
     assert not got.names("W-0317")
 
 
-def test_separate_discharge_cost_is_per_storage_unit() -> None:
-    """other_operational_cost is per storage unit for both methods: on the charging unit's output (kg into the tank)
-    as given, on the discharging unit's output (MWh into elec) divided by c: 2 CUR/kg is 2 · 30 = 60 CUR/MWh."""
-    view = _view("separate", other_operational_cost=2.0, other_operational_cost_method="both_directions", **KG)
-    costs = {byname[0]: v for cls, byname, name, v in view.built_in["S"].values if name == "other_operational_cost"}
-    assert costs == {"S|charge": pytest.approx(2.0), "S|discharge": pytest.approx(60.0)}
-
-
-@pytest.mark.parametrize("method, node_units, own, expected", [
-    ("round_trip", {"elec": "m3"}, KG, "m3"),            # the state node is in the node's unit (D49)
-    ("round_trip", {}, KG, None),                        # the node has no unit of its own: none written
-    ("separate", {"elec": "m3"}, KG, "kg"),              # the state node is in the storage's unit
-    ("separate", {"elec": "m3"}, {}, "m3"),              # no unit of the storage: the node's
-    ("separate", {}, {}, None),
+@pytest.mark.parametrize("node_units, own, expected", [
+    ({"elec": "m3"}, KG, "m3"),            # the state node is in the node's unit (D49)
+    ({}, KG, None),                        # the node has no unit of its own: none written
+    ({"elec": "m3"}, {}, "m3"),
 ])
-def test_the_state_node_carries_its_unit(method, node_units, own, expected) -> None:
-    part = _view(method, node_units=node_units, **own).built_in["S"]
+def test_the_state_node_carries_its_unit(node_units, own, expected) -> None:
+    part = _view(node_units=node_units, **own).built_in["S"]
     assert part.node_values.get("unit_of_measure") == expected
 
 
@@ -264,9 +205,9 @@ CONVERTED = {
     "other_operational_cost": ("connection", _FLOW, "other_operational_cost", 8.0),
     **{name: ("node", _STATE, name, 8.0) for name in (
         "life_extension_cost", "net_salvage_value", "penalty_up", "penalty_down", "storage_state_reference_price",
-        "constraint_capacity_coeff", "constraint_cumulative_pre_built_capacity_coeff",
-        "constraint_in_construction_capacity_coeff", "constraint_invested_capacity_coeff",
-        "constraint_retired_capacity_coeff", "constraint_state_coeff")},
+        "constraint_state_coeff")},
+    **{f"constraint_energy{kind}_capacity_coeff": ("node", _STATE, f"constraint{kind}_capacity_coeff", 8.0)
+       for kind in ("", "_cumulative_pre_built", "_in_construction", "_invested", "_retired")},
     "constraint_charge_coeff": ("connection__node", ("S|flow", "S|state"), "constraint_flow_coeff", 8.0),
     "constraint_discharge_coeff": ("connection__node", ("S|flow", "elec"), "constraint_flow_coeff", 2.0),
 }
@@ -287,7 +228,7 @@ def _routes(tmp_path_factory, alt: str, parameters: dict) -> list[dict[tuple[str
     coeff = b64({"index_type": "str", "index_name": "constraint", "data": [["c1", 2.0]]}, "map")
     raw = {"unit_size_energy": 10.0, "unit_size_flow": 1.0, "unit_of_measure": "kg", "unit_conversion": C4,
            **parameters}
-    entities, values = _storage("round_trip", **{k: (coeff if k in _COEFFS else v) for k, v in raw.items()})
+    entities, values = _storage("round_trip_combined_limit", **{k: (coeff if k in _COEFFS else v) for k, v in raw.items()})
     base = _base(**U1_BASE)
     url, scenario = make_db(tmp_path_factory, alt=alt, values=base[1] + values, base_chain=["init"],
                             entities=base[0] + entities + [["constraint", "c1", None]])
@@ -343,28 +284,23 @@ def test_the_default_penalty_is_per_storage_unit(tmp_path_factory) -> None:
 # ── G: a group's investment limit counts each storage in its own unit (D60) ─────────────────────────────────────
 #
 # R3's load (8 steps; cheap in t1-t4; elec -10 MW in t5-t8; no peak, so unserved energy costs the penalty).  S in kg,
-# c = 0.25 MWh/kg, rte 0.81 (0.9 each way), invested with its energy (invest_cost_energy 1 CUR/kWh-of-kg; the flow
-# follows the energy).  Alone S would invest 40 / 0.9 = 44.4 MWh = 177.8 kg.  Group G (invest_total) caps it at
-# invest_max_total 80, in S's unit: 80 kg = 20 MWh, for round_trip (state node in MWh) as for separate (in kg).
-
-G_SIZES = {"round_trip": dict(unit_size_flow=100.0),
-           "separate": dict(unit_size_charge=100.0, unit_size_discharge=25.0)}
+# c = 0.25 MWh/kg, efficiency 0.81 (0.9 each way), invested with its energy (invest_cost_energy 1 CUR/kWh-of-kg; the
+# flow follows the energy).  Alone S would invest 40 / 0.9 = 44.4 MWh = 177.8 kg.  Group G (invest_total) caps it at
+# invest_max_total 80, in S's unit: 80 kg = 20 MWh (the state node is in MWh).
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("method", ["round_trip", "separate"])
-def test_group_invest_limit_in_the_storage_unit(tmp_path_factory, method) -> None:
+def test_group_invest_limit_in_the_storage_unit(tmp_path_factory) -> None:
     from tests.engine._unit_db import b64_auto
     from tests.model.test_round_trip_storage import _capacity
 
-    ents, vals = _storage(method, unit_size_energy=400.0, **G_SIZES[method], round_trip_efficiency=0.81,
+    ents, vals = _storage("round_trip_combined_limit", unit_size_energy=400.0, unit_size_flow=100.0, efficiency=0.81,
                           invest_cost_energy=1.0, invest_method="invest_no_limit", lifetime_technical=20.0,
                           lifetime_method="reinvest_automatic",
                           unit_of_measure="kg", unit_conversion=C4)
     ents += [["group", "G", None], ["group__storage", ["G", "S"], None]]
     vals += [["group", "G", "invest_method", b64_auto("invest_total")],
              ["group", "G", "invest_max_total", b64_auto(80.0)]]
-    step = _run(tmp_path_factory, _base(**R3_BASE), (ents, vals), f"g_{method}")
-    size = 400.0 * (C4 if method == "round_trip" else 1.0)     # the state node's unit size (MWh, or kg)
-    in_kg = _capacity(step, "v_invest_n", "n", "S|state", size) / (C4 if method == "round_trip" else 1.0)
-    assert in_kg == pytest.approx(80.0, rel=1e-6)
+    step = _run(tmp_path_factory, _base(**R3_BASE), (ents, vals), "g_round_trip")
+    # The state node's unit size is 400 kg = 100 MWh.
+    assert _capacity(step, "v_invest_n", "n", "S|state", 400.0 * C4) / C4 == pytest.approx(80.0, rel=1e-6)

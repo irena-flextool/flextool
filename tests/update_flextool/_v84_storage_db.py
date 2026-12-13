@@ -3,8 +3,8 @@ window (``flatten_storages.flatten_in_place``).
 
 Alternative ``A``, scenario ``S``: balance node ``elec``; storage nodes ``bat`` and ``res`` (``existing`` 100 each);
 connection ``link`` elec–bat, and ``r1`` and ``r2`` both elec–res (``existing`` 10, ``efficiency`` 0.9 each).  After
-the v85 upgrade both are ``node_is_the_storage`` storages.  ``bat`` converts to a *round_trip* storage on ``elec``
-(``round_trip_efficiency`` 0.9² = 0.81, ``unit_size_flow`` 10 / 1 storage = 10); ``res`` does not: its node has more
+the v85 upgrade both are ``node_is_the_storage`` storages.  ``bat`` converts to a built-in storage on ``elec``
+(``efficiency`` 0.9² = 0.81, ``unit_size_flow`` 10 / 1 storage = 10); ``res`` does not: its node has more
 than one connection.
 """
 from __future__ import annotations

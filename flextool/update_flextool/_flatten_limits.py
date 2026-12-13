@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from spinedb_api import Map
 
-from flextool.engine.input._storage_view import _apply, _leaves
+from flextool.engine.input._storage_view import _apply, _leaves, map_depth
 from flextool.engine.preprocess.params._existing import LIMIT_METHODS
 from flextool.update_flextool.db_migration.common import _same
 from flextool.update_flextool.db_migration.v85 import _fmt
@@ -31,10 +31,6 @@ PART_LIMITS: dict[str, frozenset[str]] = LIMIT_METHODS
 #: tied storage cannot retire (``_Plan.tie_sizes``), so the retirement and cumulative limits never act on one.
 TIED_LIMITS: frozenset[str] = frozenset({"invest_max_period", "invest_min_period", "invest_max_total",
                                          "invest_min_total"})
-
-
-def _depth(x) -> int:
-    return 1 + max((_depth(v) for v in x.values), default=0) if isinstance(x, Map) else 0
 
 
 def _limit_acts(param: str, value) -> bool:
@@ -81,7 +77,7 @@ def carry_limits(plan: "_Plan", conv: "Converted") -> None:
         own = d.by_alt(*st, limit)
         for alt in sorted(set().union(*sources.values())):
             given = {p: src[alt] for p, src in sources.items() if alt in src}
-            if any(_depth(v) > 1 for v in (own.get(alt), *given.values())):
+            if any(map_depth(v) > 1 for v in (own.get(alt), *given.values())):
                 plan.refuse(f"its {limit} or a part's is neither a constant nor a period map ({alt})")
                 continue
             scaled = [_apply(v, lambda x, r=plan.ratios[p]: x / r) for p, v in given.items()]

@@ -354,8 +354,8 @@ def _node_types(flex_data: "FlexData") -> dict[str, str]:
 def _storage_sets(flex_data: "FlexData", node_state: pd.Index,
                   processes: pd.Index) -> tuple[pd.MultiIndex, pd.Index, pd.MultiIndex]:
     """``(storage, node)`` of the node that holds each storage's state, cut to the state nodes of the solve, the
-    internal entities of the built-in storages and ``(storage, process)`` of their internal connection or units
-    (among *processes*) (``FlexData.storage_state_node`` / ``storage_internal_entity``, the storage view's
+    internal entities of the built-in storages and ``(storage, process)`` of their internal connections (among
+    *processes*) (``FlexData.storage_state_node`` / ``storage_internal_entity``, the storage view's
     classes).
 
     A state node that no storage claims reports under its own name: only a source below the storage view (the
@@ -1020,7 +1020,7 @@ def read_sets(
         [n for n, t in node_types.items() if t == "storage"], name="node",
     )
     s.storage_state_node, s.storage_internal, s.storage_flow = _storage_sets(
-        flex_data, s.node_state, s.process_unit.union(s.process_connection))
+        flex_data, s.node_state, s.process_connection)
     tie = getattr(flex_data, "storage_tie", None)
     # (process, node) of the flow processes invested together with a built-in storage's state node.
     s.storage_tie = (pd.MultiIndex.from_tuples(sorted((str(p), str(n)) for p, n in tie.select("p", "n").iter_rows()),

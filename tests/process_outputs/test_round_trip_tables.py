@@ -3,7 +3,7 @@ storage's name, and its flows in the node and group tables; its internal entitie
 
 Models (``tests/model/test_round_trip_storage.py``'s builders, on ``tests/fixtures/tests.json`` alternative
 ``init``): node ``elec``, unit ``cheap`` (10 CUR/MWh, available in t1 only), unit ``peak`` (100 CUR/MWh); storage
-``S`` on ``elec``, ``round_trip_efficiency`` 0.81 (0.9 each way), E 100 MWh, F 22.5 MW, one existing unit, empty
+``S`` on ``elec``, ``efficiency`` 0.81 (0.9 each way), E 100 MWh, F 22.5 MW, one existing unit, empty
 at the start.
 
 R1 (two 1-h steps, elec [0, -80]) with ``fixed_cost_energy`` 2 CUR/kWh/a, ``fixed_cost_flow`` 1 CUR/kW/a and
@@ -118,7 +118,7 @@ def test_storage_flows_at_the_node(tmp_path_factory) -> None:
 def test_storage_flows_are_plotted(tmp_path_factory) -> None:
     """The storages' flows at their node are plotted as the unit flows are: the storages stacked in a subplot per
     node, discharge up and charge down (S: −25 at t1, 20.25 at t2), no losses; per period bars of the storage's
-    charge and discharge; the flow capacity a bar of S's part flow (1 × 22.5 MW existing and in total)."""
+    charge and discharge; the flow capacity a bar of S (1 × 22.5 MW existing and in total)."""
     from flextool.plot_outputs.plan import load_plot_plan
 
     plans = _r1(tmp_path_factory) / "plot_plans"
@@ -136,7 +136,7 @@ def test_storage_flows_are_plotted(tmp_path_factory) -> None:
     assert not any("loss" in k for k in values)
     capacity = load_plot_plan(plans, "storage_flow_capacity_ed_p", "default")
     assert capacity is not None and capacity.chart_type == "bar"
-    row = capacity.processed_df.loc[("S", "flow")]
+    row = capacity.processed_df.loc["S"]
     by_column = {key[0] if isinstance(key, tuple) else key: float(v) for key, v in row.items()}
     assert by_column == pytest.approx({"existing": 22.5, "total": 22.5})
 
@@ -170,7 +170,7 @@ def test_no_internal_entity_in_any_table(tmp_path_factory) -> None:
 def test_storage_slack_tables(tmp_path_factory) -> None:
     folder = _outputs(tmp_path_factory, "rt_r5", _base(2, [-20.0, -20.0]),
                       _round_trip(unit_size_energy=100.0, unit_size_flow=5.0, number_of_existing_storages=1.0,
-                                  storage_state_start=1.0, charge_discharge_method="discharge_only",
+                                  storage_state_start=1.0, storage_method="discharge_only",
                                   inflow=_tmap([10.0, 10.0]), penalty_down=1.0))
     down = _table(folder, "storage_slack_down_dt_e")
     assert list(down.columns) == ["S"]
@@ -194,21 +194,20 @@ def test_results_database_has_the_storage_flows(tmp_path_factory) -> None:
         for name in ("flow_t", "flow_capacity"):
             values = db.find_parameter_values(entity_class_name="storage", parameter_definition_name=name)
             assert [v["entity_byname"] for v in values] == [("S",)], name
-        # The flow capacity's row level ``part`` goes into the category: ``<part>__<column>``.
         capacity = from_database(values[0]["value"], values[0]["type"])
-        assert sorted(capacity.indexes) == ["flow__existing", "flow__total"]
+        assert sorted(capacity.indexes) == ["existing", "total"]
         names = {e["name"] for cls in ("node", "connection") for e in db.find_entities(entity_class_name=cls)}
         assert not {n for n in names if n.startswith("S|")}
 
 
 @pytest.mark.solver
 def test_signed_flow_storage_tables(tmp_path_factory) -> None:
-    """R1 with round_trip_efficiency 1, simultaneous_allowed, no variable cost (one signed flow): t1 charge 22.5
+    """R1 with efficiency 1, simultaneous_allowed, no variable cost (one signed flow): t1 charge 22.5
     drawn from elec, t2 discharge 22.5 into elec, no losses; group g shows them as to_storage / from_storage."""
     group = [["group", "g", None], ["group__node", ["g", "elec"], None]]
     folder = _outputs(tmp_path_factory, "rt_signed", _base(**R1_BASE),
-                      _round_trip(number_of_existing_storages=1.0, **R1_SIZES, round_trip_efficiency=1.0,
-                                  charge_discharge_method="simultaneous_allowed"),
+                      _round_trip(number_of_existing_storages=1.0, **R1_SIZES, efficiency=1.0,
+                                  storage_method="round_trip_simultaneous_allowed"),
                       group, [["group", "g", "print_dispatch", b64("yes", "str")]])
     flows = _table(folder, "storage_flow_dt_ep")
     expected = {"charge": [22.5, 0.0], "discharge": [0.0, 22.5], "charge_loss": [0.0, 0.0],

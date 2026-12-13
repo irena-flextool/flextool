@@ -302,7 +302,7 @@ def derive_process_source_sink_profile_method_connection(
 ) -> pl.DataFrame:
     """``process_source_sink × profile × profile_method`` filtered by
     ``(p, profile, method) in process__profile__profile_method``; a
-    ``(p, profile)`` of ``connection__profile_sink`` (a round_trip storage's
+    ``(p, profile)`` of ``connection__profile_sink`` (a built-in storage's
     charge or discharge profile) keeps only the arcs into its node.
     """
     triples = _read_n_col_rows(

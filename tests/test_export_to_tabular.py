@@ -145,11 +145,9 @@ class TestBuildSheetSpecs:
         # Database version 85: the storage class adds storage_c, storage_p, storage_t, storage_s_availability,
         # storage_node, storage_profile_c, group_storage and storage_constraint_c; node_s_availability, node_profile_c
         # and node_constraint_c go (69 + 8 - 3 = 74).  The built-in storage's inflow and penalties take stochastic maps
-        # as the node's do: storage_s_inflow, storage_s_penalty_up and storage_s_penalty_down (77).  The separate
-        # storage's charge_efficiency and discharge_efficiency take stochastic maps as the unit efficiency does:
-        # storage_s_charge_efficiency and storage_s_discharge_efficiency (79).  Database version 87: commodity.price
-        # takes a stochastic-time map (float, 1d_map, 3d_map), so the commodity also gets commodity_t and commodity_s
-        # (81); constraint.fee_above / fee_below add their ladder sheets constraint_fee_above and
+        # as the node's do: storage_s_inflow, storage_s_penalty_up and storage_s_penalty_down (77; with sheets added
+        # since then, 79).  Database version 87: commodity.price takes a stochastic-time map (float, 1d_map, 3d_map),
+        # so the commodity also gets commodity_t and commodity_s (81); constraint.fee_above / fee_below add their ladder sheets constraint_fee_above and
         # constraint_fee_below and, as they take a time map, constraint_sense_t (84); their constants and period maps
         # go to constraint_sense_c / constraint_sense_p.  The four flowGroup fees add their ladder sheets
         # fg_fee_above_max_cumul, fg_fee_below_min_cumul, fg_fee_above_max_inst and fg_fee_below_min_inst and, as the

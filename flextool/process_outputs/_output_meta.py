@@ -1005,8 +1005,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "unit_capacity_ed_p": OutputDims(("unit", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "connection_capacity_ed_p": OutputDims(("connection", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     "storage_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
-    "storage_flow_capacity_ed_p": OutputDims(("storage", "part", "period"), ("parameter",),
-                                             kinds=(("part", "part"), *_PARAMETER_QUANTITY)),
+    "storage_flow_capacity_ed_p": OutputDims(("storage", "period"), ("parameter",), kinds=_PARAMETER_QUANTITY),
     **{f"{c}_cohort_capacity_ed_p": OutputDims((c, *_COHORT_PARTS, "period"), ("parameter",),
                                                kinds=_COHORT_KINDS + _PARAMETER_QUANTITY)
        for c in ("unit", "connection", "storage")},
@@ -1572,7 +1571,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
     "unit_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
     "storage_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
-    "storage_flow_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True, side="part"),
+    "storage_flow_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),
     "unit_cohort_capacity_ed_p": UnitSource("unit", _U.CAPACITY_SIDE, row=True),
     "connection_cohort_capacity_ed_p": UnitSource("connection", _U.CONNECTION_ENDS, row=True),
     "storage_cohort_capacity_ed_p": UnitSource("storage", _U.STORAGE, row=True),

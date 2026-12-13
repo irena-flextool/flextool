@@ -126,14 +126,10 @@ def test_explicit_none_and_profiles_with_data_are_silent(tmp_path_factory) -> No
 
 
 # A built-in storage's profile links are named as entered, whatever internal part the view puts them on (D16).
-BUILT_IN_SIZES = {"round_trip": {"unit_size_flow": 1.0},
-                  "separate": {"unit_size_charge": 1.0, "unit_size_discharge": 1.0}}
-
-
 def _built_in(method: str, target: str, profile_method: str | None) -> tuple[list, list]:
     from tests.engine._unit_db import b64_auto
 
-    raw = {"storage_method": method, "unit_size_energy": 10.0, **BUILT_IN_SIZES[method]}
+    raw = {"storage_method": method, "unit_size_energy": 10.0, "unit_size_flow": 1.0}
     values = [["storage", "S", k, b64_auto(v)] for k, v in raw.items()]
     values.append(["storage__profile", ["S", "ghost"], "profile_target", b64_auto(target)])
     if profile_method is not None:
@@ -143,7 +139,7 @@ def _built_in(method: str, target: str, profile_method: str | None) -> tuple[lis
     return entities, values
 
 
-@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("method", ["round_trip_combined_limit", "round_trip_exclusive_mip"])
 @pytest.mark.parametrize("target", ["state", "charge", "discharge"])
 def test_built_in_storage_profile_without_method_warns_as_entered(tmp_path_factory, method, target) -> None:
     entities, values = _built_in(method, target, None)
@@ -153,7 +149,7 @@ def test_built_in_storage_profile_without_method_warns_as_entered(tmp_path_facto
     assert got.names("W-0306", cls="storage__profile") == ["S, ghost"]
 
 
-@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("method", ["round_trip_combined_limit", "round_trip_exclusive_mip"])
 @pytest.mark.parametrize("target", ["state", "charge", "discharge"])
 def test_built_in_storage_profile_without_data_names_the_storage(tmp_path_factory, method, target) -> None:
     entities, values = _built_in(method, target, "upper_limit")

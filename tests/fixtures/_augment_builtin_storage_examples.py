@@ -1,10 +1,10 @@
 """Add the built-in storage example scenarios to ``tests/fixtures/tests.json`` (data version 85).
 
 - ``wind_battery_round_trip`` = ``init → west → wind → battery_round_trip``: storage ``battery_built_in`` on ``west``,
-  ``round_trip``, 400 MWh, ``unit_size_flow`` 100 MW (after the losses), ``round_trip_efficiency`` 0.9025.
-- ``wind_hydrogen_separate`` = ``init → west → wind → hydrogen_separate``: storage ``hydrogen_tank`` on ``west``,
-  ``separate`` in kg (``unit_conversion`` 0.0333 MWh/kg), 300 000 kg, an electrolyser of 3000 kg/h into the tank
-  (``charge_efficiency`` 0.7) and a 50 MW fuel cell (``discharge_efficiency`` 0.5).
+  ``round_trip_combined_limit``, 400 MWh, ``unit_size_flow`` 100 MW (after the losses), ``efficiency`` 0.9025.
+- ``wind_hydrogen_round_trip`` = ``init → west → wind → hydrogen_round_trip``: storage ``hydrogen_tank`` on ``west``,
+  ``round_trip_combined_limit`` in kg (``unit_conversion`` 0.0333 MWh/kg), 300 000 kg, ``unit_size_flow`` 1500 kg/h,
+  ``efficiency`` 0.35.
 
 Both storages bind their state within the timeblock and are active only in their own alternative.  They are the
 examples of ``docs/how_to/storage_hydro.md`` and protected by ``tools/lp_snapshot.py`` (plain fixtures of the same
@@ -36,20 +36,19 @@ EXAMPLES = {
     "wind_battery_round_trip": (
         "battery_round_trip",
         "A built-in round_trip battery on west: 400 MWh, 100 MW (measured after the losses), "
-        "round_trip_efficiency 0.9025.",
+        "efficiency 0.9025.",
         "battery_built_in",
-        {"storage_method": "round_trip", "unit_size_energy": 400.0, "unit_size_flow": 100.0,
-         "round_trip_efficiency": 0.9025, "number_of_existing_storages": 1.0,
+        {"storage_method": "round_trip_combined_limit", "unit_size_energy": 400.0, "unit_size_flow": 100.0,
+         "efficiency": 0.9025, "number_of_existing_storages": 1.0,
          "storage_binding_method": "bind_within_timeblock"}),
-    "wind_hydrogen_separate": (
-        "hydrogen_separate",
-        "A built-in separate hydrogen storage on west in kg (unit_conversion 0.0333 MWh/kg): an electrolyser of "
-        "3000 kg/h (charge_efficiency 0.7), a 300 000 kg tank and a 50 MW fuel cell (discharge_efficiency 0.5).",
+    "wind_hydrogen_round_trip": (
+        "hydrogen_round_trip",
+        "A built-in round_trip hydrogen storage on west in kg (unit_conversion 0.0333 MWh/kg): a 300 000 kg tank "
+        "charged and discharged up to 1500 kg/h, efficiency 0.35.",
         "hydrogen_tank",
-        {"storage_method": "separate", "unit_of_measure": "kg", "unit_conversion": 0.0333,
-         "unit_size_energy": 300000.0, "unit_size_charge": 3000.0, "unit_size_discharge": 50.0,
-         "charge_efficiency": 0.7, "discharge_efficiency": 0.5, "number_of_existing_storages": 1.0,
-         "storage_binding_method": "bind_within_timeblock"}),
+        {"storage_method": "round_trip_combined_limit", "unit_of_measure": "kg", "unit_conversion": 0.0333,
+         "unit_size_energy": 300000.0, "unit_size_flow": 1500.0, "efficiency": 0.35,
+         "number_of_existing_storages": 1.0, "storage_binding_method": "bind_within_timeblock"}),
 }
 BASE_CHAIN = ["init", "west", "wind"]
 

@@ -214,7 +214,7 @@ def check_group_retirement_minimums(*,
     ``min_total`` / ``min_period`` the group Params ``[g, value]`` / ``[g, d, value]``.  Model-built capacity that
     can be retired adds ``built_total[e]`` to the total and ``built_alive[(e, d)]`` (the bounds of its cohorts with
     a retirement option in d) to the period capacity (module docstring).  ``scale[e]`` counts a member in the
-    group's unit (a ``round_trip`` storage's state node in its storage's unit; 1 for every other member)."""
+    group's unit (a built-in storage's state node in its storage's unit; 1 for every other member)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
     if group_entity is None or group_entity.height == 0:
         return

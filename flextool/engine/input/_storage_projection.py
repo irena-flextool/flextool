@@ -15,21 +15,20 @@ def apply_storage_view(reader) -> None:
     The node that holds each storage's state (its node for ``node_is_the_storage``, the internal state node of a
     built-in storage) gets ``node_type`` storage and, under its node names (:data:`~._storage_view.NODE_PARAMETERS`),
     the storage's parameter definitions (their defaults; :data:`~._storage_view.EXPLICIT_ONLY` without one) and
-    value rows; a built-in storage's internal node, connection or units are added as entities with their own values;
-    a state ``storage__profile`` becomes the class ``node__profile`` and a charge or discharge one the internal unit's
-    or connection's profile (with ``connection__profile_sink``), ``group__storage`` the class
+    value rows; a built-in storage's internal node and connection are added as entities with their own values;
+    a state ``storage__profile`` becomes the class ``node__profile`` and a charge or discharge one the internal
+    connection's profile (with ``connection__profile_sink``), ``group__storage`` the class
     ``group__storage_node``; each storage's state node is the class ``storage__state_node``, its internal entities
     ``storage__internal_entity`` (read by the outputs), a built-in storage's state node in the groups of its node
-    the class ``group__follow_node`` (read by the structural group roles), and a built-in storage's investment tie, combined limit,
-    exclusive units, cost arcs and coefficient arcs the classes ``storage__tie``, ``storage__combined_limit``,
-    ``storage__exclusive``, ``connection__cost_sink`` and ``connection__coeff_sink`` (read by the model).  The view is kept as :attr:`storage_view`.  A database without the class (no storages) gets an
-    empty view.
+    the class ``group__follow_node`` (read by the structural group roles), and a built-in storage's investment tie,
+    combined limit, cost arcs and coefficient arcs the classes ``storage__tie``, ``storage__combined_limit``,
+    ``connection__cost_sink`` and ``connection__coeff_sink`` (read by the model).  The view is kept as
+    :attr:`storage_view`.  A database without the class (no storages) gets an empty view.
     """
     from flextool.engine.input._storage_view import (
-        CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_PROFILE_SINK, EXPLICIT_ONLY, GROUP_FOLLOW_NODE,
-        GROUP_STORAGE_NODE, HOLDING_PARAMETERS, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES, PROFILE_TARGET, STORAGE_COMBINED_LIMIT,
-        STORAGE_EXCLUSIVE,
-        STORAGE_INTERNAL_ENTITY, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE, STORAGE_TIE,
+        CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_PROFILE_SINK, CONNECTION_RESERVE_CLASS, EXPLICIT_ONLY,
+        GROUP_FOLLOW_NODE, GROUP_STORAGE_NODE, HOLDING_PARAMETERS, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES,
+        PROFILE_TARGET, STORAGE_COMBINED_LIMIT, STORAGE_INTERNAL_ENTITY, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE, STORAGE_TIE,
         StorageView,
         build_storage_view,
         fee_to_state_unit,
@@ -132,7 +131,7 @@ def apply_storage_view(reader) -> None:
         held=held_storages([tuple(el) for _e, _n, el in rows_of("group__storage") if el], holding_groups),
         warn=False)
     reader.storage_view = view
-    # The internal entities of the built-in storages (connection or units, with their arcs), with their own values.
+    # The internal entities of the built-in storages (the connection and its arcs), with their own values.
     for part in view.built_in.values():
         node_eid[part.state] = add_entity(nid, (part.state,))
         eids: dict[tuple[str, tuple[str, ...]], tuple[int, int]] = {}
@@ -175,7 +174,7 @@ def apply_storage_view(reader) -> None:
                                   if eid not in storage_eids]
                                  + [(eid, "storage") for eid in sorted(storage_eids)])
     # The profile links: a state profile as node__profile (the storage__profile values, defaults included); a charge
-    # or discharge profile on the internal unit or connection with its resolved profile_method, and the arc it is kept
+    # or discharge profile on the internal connection with its resolved profile_method, and the arc it is kept
     # to (connection__profile_sink).
     node_profile_id = add_class(PROFILE_CLASS[1], ["node", "profile"])
     sink_id = add_class(CONNECTION_PROFILE_SINK, ["connection", "node", "profile"])
@@ -196,7 +195,7 @@ def apply_storage_view(reader) -> None:
         target = add_entity(cid, elements)
         add_value(cid, "profile_method", target, method)
         part = view.built_in.get(el[0])
-        # A round_trip storage's charge arc ends in its state node, which is in the node's unit.
+        # A built-in storage's charge arc ends in its state node, which is in the node's unit.
         conversion = part.state_conversion if part is not None and sink == part.state else 1.0
         for name, rows in fees.items():
             if eid in rows:
@@ -215,21 +214,22 @@ def apply_storage_view(reader) -> None:
                     for eid, v in reader._param_rows.get((profile_id, spdef["id"]), []) if eid in state_links]
             if rows:
                 reader._param_rows[(node_profile_id, npdef_id)] = rows
-    # The reserve links, on the internal connection or units (the storage's explicit values; the classes' defaults are
-    # the same).
+    # The reserve links, on the internal connection (the storage's explicit values; the classes' defaults are the
+    # same).
     reserve_id = reader._class_name_to_id.get(STORAGE_RESERVE_CLASS)
     if reserve_id is not None:
         reserve_rows = {eid: tuple(el) for eid, _n, el in rows_of(STORAGE_RESERVE_CLASS) if el}
         given = {name: explicit(reserve_id, name) for (cls_key, name) in reader._pdef_by_class_name
                  if cls_key == reserve_id}
+        cid = reader._class_name_to_id.get(CONNECTION_RESERVE_CLASS)
         for eid, el in reserve_rows.items():
-            for cls, elements, excluded in view.reserve_links.get(el, ()):
-                cid = reader._class_name_to_id.get(cls)
+            elements = view.reserve_links.get(el)
+            if elements is not None:
                 if cid is None:
-                    raise KeyError(f"a built-in storage's reserve needs the class {cls}")
+                    raise KeyError(f"a built-in storage's reserve needs the class {CONNECTION_RESERVE_CLASS}")
                 target = add_entity(cid, elements)
                 for name, rows in given.items():
-                    if eid in rows and name not in excluded:
+                    if eid in rows:
                         add_value(cid, name, target, rows[eid])
     # The group memberships, as a class of its own.
     src_id = reader._class_name_to_id.get("group__storage")
@@ -262,11 +262,10 @@ def apply_storage_view(reader) -> None:
             (STORAGE_STATE_NODE, ["storage", "node"], sorted(state_of.items())),
             (STORAGE_INTERNAL_ENTITY, ["storage", "entity"],
              [(name, e) for name, parts in sorted(view.internal_of.items()) for e in parts]),
-            (STORAGE_TIE, ["process", "node"], [(p, b.state) for b in built for p in b.tied]),
-            (STORAGE_COMBINED_LIMIT, ["storage", "process"], [(b.storage, p) for b in built for p in b.combined]),
-            (STORAGE_EXCLUSIVE, ["storage", "process"], [(b.storage, p) for b in built for p in b.exclusive]),
+            (STORAGE_TIE, ["process", "node"], [(b.flow, b.state) for b in built if b.tied]),
+            (STORAGE_COMBINED_LIMIT, ["storage", "process"], [(b.storage, b.flow) for b in built if b.combined]),
             (CONNECTION_COST_SINK, ["connection", "node"], [pair for b in built for pair in b.cost_sinks]),
-            (CONNECTION_COEFF_SINK, ["connection"], [(b.processes[0],) for b in built if b.coeff_sink])):
+            (CONNECTION_COEFF_SINK, ["connection"], [(b.flow,) for b in built if b.coeff_sink])):
         cid = add_class(cls, dims)
         for elements in pairs:
             add_entity(cid, tuple(elements))

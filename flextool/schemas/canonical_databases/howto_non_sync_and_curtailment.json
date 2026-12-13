@@ -1917,7 +1917,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count (for separate, that of the failing unit). Constant.",
+      "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. Constant.",
       "reserve"
     ],
     [
@@ -1925,7 +1925,7 @@
       "max_share",
       null,
       null,
-      "[-] Largest share of the storage's flow capacity at the node that can be held as this reserve: of unit_size_flow (round_trip), or of each unit (separate: the discharging capacity and the charging unit's full-load draw). Without a value the storage offers no reserve. Constant.",
+      "[-] Largest share of the storage's flow capacity (unit_size_flow per unit) at the node that can be held as this reserve. Without a value the storage offers no reserve. Constant.",
       "reserve"
     ],
     [
@@ -2261,18 +2261,7 @@
         "float"
       ],
       null,
-      "[-] e.g. 0.9 means 90%. Fraction of capacity available for storage. Constant, period, time, period+time or stochastic time.",
-      "basics"
-    ],
-    [
-      "storage",
-      "availability_flow",
-      [
-        "1.0",
-        "float"
-      ],
-      null,
-      "[-] e.g. 0.9 means 90%. Share of the flow capacity usable for charging and discharging (built-in). Constant, period, time or period+time.",
+      "[-] e.g. 0.9 means 90%. Availability of the flow (power) capacity in each step. A built-in storage charges and discharges each at most availability x the flow capacity (and its charge and discharge profiles are shares of that); node_is_the_storage flows through its units and connections, which have their own availability. It does not limit the energy capacity: stored energy stays stored while the storage cannot charge or discharge. It also scales the state profiles (storage__profile with profile_target state: a share of the energy capacity x availability). Constant, period, time or period+time; stochastic time for node_is_the_storage only (a built-in storage's flow capacity takes none).",
       "basics"
     ],
     [
@@ -2285,77 +2274,10 @@
     ],
     [
       "storage",
-      "charge_discharge_method",
-      [
-        "\"combined_limit\"",
-        "str"
-      ],
-      "charge_discharge_methods",
-      "[choice] How charging and discharging share the flow capacity (built-in). combined_limit (default): for round_trip, charge + discharge at most the flow capacity; for separate, charge / charging capacity + discharge / discharging capacity at most 1 (left out when a unit is invested on its own, note W-0316). simultaneous_allowed: charge and discharge each up to its own capacity (round_trip: each up to the flow capacity), so charging and discharging at once can burn energy through the losses. exclusive_mip: never both in one step (an integer variable per step). charge_only; discharge_only.",
-      "storage"
-    ],
-    [
-      "storage",
-      "charge_efficiency",
-      null,
-      null,
-      "[-] e.g. 0.8. Share of the energy drawn from the node that reaches the storage when charging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or period+time.",
-      "basics"
-    ],
-    [
-      "storage",
-      "constraint_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service in each period on the left side of the user constraint (existing plus investments still in service minus retirements). Coefficient per MWh. Capacity in construction is not included.",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_charge_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure). With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
-      "constraint"
-    ],
-    [
-      "storage",
       "constraint_charge_coeff",
       null,
       null,
       "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the charge (built-in; measured into the storage, in the storage's unit per hour) in user-defined constraints. [charge x coefficient] will be on the left side of the equation.",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_charge_invested_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_charge_retired_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's charging capacity retired in each period on the left side of the user constraint (separate: unit_size_charge per unit, measured into the storage). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_cumulative_pre_built_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in service at the start of each period on the left side of the user constraint. This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Coefficient per MWh.",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_discharge_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW (the node's unit per hour when the storage has its own unit_of_measure). With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
       "constraint"
     ],
     [
@@ -2368,47 +2290,23 @@
     ],
     [
       "storage",
-      "constraint_discharge_invested_capacity_coeff",
+      "constraint_energy_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity that comes online in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW (the node's unit per hour when the storage has its own unit_of_measure).",
+      "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service in each period on the left side of the user constraint (existing plus investments still in service minus retirements). Coefficient per MWh. Capacity in construction is not included.",
       "constraint"
     ],
     [
       "storage",
-      "constraint_discharge_retired_capacity_coeff",
+      "constraint_energy_cumulative_pre_built_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's discharging capacity retired in each period on the left side of the user constraint (separate: unit_size_discharge per unit, measured into the node). Coefficient per MW (the node's unit per hour when the storage has its own unit_of_measure).",
+      "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in service at the start of each period on the left side of the user constraint. This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Coefficient per MWh.",
       "constraint"
     ],
     [
       "storage",
-      "constraint_flow_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure). With the energy's constraint_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_flow_invested_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity that comes online in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_flow_retired_capacity_coeff",
-      null,
-      null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity retired in each period on the left side of the user constraint (round_trip: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when the storage has its own unit_of_measure).",
-      "constraint"
-    ],
-    [
-      "storage",
-      "constraint_in_construction_capacity_coeff",
+      "constraint_energy_in_construction_capacity_coeff",
       null,
       null,
       "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in construction in each period on the left side of the user constraint. Capacity is in construction from the period of the investment decision until it comes online. It is zero without a construction lead time. Coefficient per MWh.",
@@ -2416,7 +2314,7 @@
     ],
     [
       "storage",
-      "constraint_invested_capacity_coeff",
+      "constraint_energy_invested_capacity_coeff",
       null,
       null,
       "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity that comes online in each period on the left side of the user constraint. Without a construction lead time, this is the capacity invested in that period. Coefficient per MWh.",
@@ -2424,10 +2322,34 @@
     ],
     [
       "storage",
-      "constraint_retired_capacity_coeff",
+      "constraint_energy_retired_capacity_coeff",
       null,
       null,
       "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity retired in each period on the left side of the user constraint. Coefficient per MWh.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_flow_capacity_coeff",
+      null,
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity in service in each period (existing plus investments still in service minus retirements) on the left side of the user constraint (built-in: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when it has its own unit_of_measure). With the energy's constraint_energy_capacity_coeff it can bound the duration: energy coefficient 1 and this one -8 in a less_than constraint with constant 0 keep the energy at most 8 times this capacity.",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_flow_invested_capacity_coeff",
+      null,
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity that comes online in each period on the left side of the user constraint (built-in: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when it has its own unit_of_measure).",
+      "constraint"
+    ],
+    [
+      "storage",
+      "constraint_flow_retired_capacity_coeff",
+      null,
+      null,
+      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage's flow capacity retired in each period on the left side of the user constraint (built-in: unit_size_flow per unit, the largest charge into the storage and the largest discharge into the node). Coefficient per MW (the storage's unit per hour when it has its own unit_of_measure).",
       "constraint"
     ],
     [
@@ -2472,14 +2394,6 @@
     ],
     [
       "storage",
-      "discharge_efficiency",
-      null,
-      null,
-      "[-] e.g. 0.75. Share of the energy taken from the storage that reaches the node when discharging (separate). Without it, the square root of round_trip_efficiency, else 1. Above 0, at most 1. Constant, period, time or period+time.",
-      "basics"
-    ],
-    [
-      "storage",
       "discount_rate",
       [
         "0.05",
@@ -2488,6 +2402,17 @@
       null,
       "[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and risk premium for this technology. In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's social_discount_rate, which weighs costs over time. Used to annualize investment costs over the payback time, sized so that the yearly payments are worth the invest cost at this rate when the capacity starts to operate: annuity = invest cost x r / (1 - (1 + r)^-payback_time) x (1 + r)^(discount_offset_investment - 1). 0 gives the straight-line annuity invest cost / payback_time. No value means 0.05. Must be 0 or above. Constant or period.",
       "investment"
+    ],
+    [
+      "storage",
+      "efficiency",
+      [
+        "1.0",
+        "float"
+      ],
+      null,
+      "[-] e.g. 0.81. The losses of a built-in storage. For the round_trip methods, the round-trip efficiency: the share of the energy charged from the node that comes back to the node, the square root of it lost on the way in and the square root on the way out (0.81: 0.9 each way). For charge_only and discharge_only, the one-way efficiency, applied in full on that one direction (discharge_only 0.9: 100 MWh taken from the storage give 90 MWh at the node). Above 0, at most 1. Constant, period, time or period+time.",
+      "basics"
     ],
     [
       "storage",
@@ -2502,22 +2427,6 @@
     ],
     [
       "storage",
-      "fixed_cost_charge",
-      null,
-      null,
-      "[CUR/kW/a] Annual fixed cost of the charging capacity (separate). Constant or period.",
-      "investment"
-    ],
-    [
-      "storage",
-      "fixed_cost_discharge",
-      null,
-      null,
-      "[CUR/kW/a] Annual fixed cost of the discharging capacity (separate). Constant or period.",
-      "investment"
-    ],
-    [
-      "storage",
       "fixed_cost_energy",
       null,
       null,
@@ -2529,7 +2438,7 @@
       "fixed_cost_flow",
       null,
       null,
-      "[CUR/kW/a] Annual fixed cost of the flow capacity (round_trip). Constant or period.",
+      "[CUR/kW/a] Annual fixed cost of the flow capacity (built-in). Constant or period.",
       "investment"
     ],
     [
@@ -2542,26 +2451,10 @@
     ],
     [
       "storage",
-      "invest_cost_charge",
-      null,
-      null,
-      "[CUR/kW] Overnight investment cost of new charging capacity (separate), per kW into the storage. With invest_cost_energy, the charging capacity is invested on its own; without invest_cost_energy, the storage is one plant (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
-      "investment"
-    ],
-    [
-      "storage",
-      "invest_cost_discharge",
-      null,
-      null,
-      "[CUR/kW] Overnight investment cost of new discharging capacity (separate), per kW into the node. With invest_cost_energy, the discharging capacity is invested on its own; without invest_cost_energy, the storage is one plant (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
-      "investment"
-    ],
-    [
-      "storage",
       "invest_cost_energy",
       null,
       null,
-      "[CUR/kWh] Overnight investment cost of new energy capacity of the storage. It is annualized over payback_time with discount_rate; with lifetime_method reinvest_choice or no_reinvestment that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service (with reinvest_automatic: each replacement at the invest_cost_energy of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used. A built-in storage's flow capacity has its own invest cost (invest_cost_flow, or invest_cost_charge and invest_cost_discharge); tie_energy_power_ratio_method, else the invest costs given, decides whether the parts are invested together.",
+      "[CUR/kWh] Overnight investment cost of new energy capacity of the storage. It is annualized over payback_time with discount_rate; with lifetime_method reinvest_choice or no_reinvestment that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service (with reinvest_automatic: each replacement at the invest_cost_energy of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used. A built-in storage's flow capacity has its own invest cost (invest_cost_flow); tie_energy_power_ratio_method, else the invest costs given, decides whether the parts are invested together.",
       "investment"
     ],
     [
@@ -2569,7 +2462,7 @@
       "invest_cost_flow",
       null,
       null,
-      "[CUR/kW] Overnight investment cost of new flow capacity (round_trip), on top of invest_cost_energy. With only one of the two invest costs, energy and flow are invested together; with both, separately (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
+      "[CUR/kW] Overnight investment cost of new flow capacity (built-in), on top of invest_cost_energy. With only one of the two invest costs, energy and flow are invested together; with both, separately (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
       "investment"
     ],
     [
@@ -2658,7 +2551,7 @@
         "str"
       ],
       "lifetime_methods",
-      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's flow invest costs), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant number_of_existing_storages too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service. Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period number_of_existing_storages is a schedule that no method ends or replaces: the method applies to the rest.",
+      "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant number_of_existing_storages too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service. Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period number_of_existing_storages is a schedule that no method ends or replaces: the method applies to the rest.",
       "investment"
     ],
     [
@@ -2666,7 +2559,7 @@
       "lifetime_technical",
       null,
       null,
-      "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for a constant number_of_existing_storages it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period number_of_existing_storages is a schedule that it never ends. What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, the invest costs (invest_cost_energy and a built-in storage's flow invest costs) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).",
+      "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for a constant number_of_existing_storages it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period number_of_existing_storages is a schedule that it never ends. What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).",
       "investment"
     ],
     [
@@ -2712,7 +2605,7 @@
       "payback_time",
       null,
       null,
-      "[years] Years over which the invest costs (invest_cost_energy and a built-in storage's flow invest costs) are annualized with discount_rate (the annuity factor): with discount_rate it sets the size of the yearly investment cost. With lifetime_method reinvest_choice or no_reinvestment the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service: with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more. With reinvest_automatic each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online. No value: lifetime_technical. Must be above 0. Constant or period: the value of the period when the storage capacity comes online is used.",
+      "[years] Years over which the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow) are annualized with discount_rate (the annuity factor): with discount_rate it sets the size of the yearly investment cost. With lifetime_method reinvest_choice or no_reinvestment the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service: with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more. With reinvest_automatic each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online. No value: lifetime_technical. Must be above 0. Constant or period: the value of the period when the storage capacity comes online is used.",
       "investment"
     ],
     [
@@ -2771,17 +2664,6 @@
     ],
     [
       "storage",
-      "round_trip_efficiency",
-      [
-        "1.0",
-        "float"
-      ],
-      null,
-      "[-] e.g. 0.81. Share of the energy charged from the node that comes back to the node (built-in): the square root of it is lost on the way in and the square root on the way out. With separate, give it or charge_efficiency and discharge_efficiency, not both. Above 0, at most 1. Constant, period, time or period+time.",
-      "basics"
-    ],
-    [
-      "storage",
       "self_discharge_loss",
       null,
       null,
@@ -2827,11 +2709,11 @@
       "storage",
       "storage_method",
       [
-        "\"round_trip\"",
+        "\"round_trip_combined_limit\"",
         "str"
       ],
       "storage_methods",
-      "[choice] How the storage is modelled. round_trip (default): FlexTool charges and discharges the storage from its node (storage__node) with round_trip_efficiency (the square root of it each way) and its own flow capacity unit_size_flow. separate: FlexTool charges the storage through a charging unit (unit_size_charge, charge_efficiency) and discharges it through a discharging unit (unit_size_discharge, discharge_efficiency), each with its own costs. node_is_the_storage: the node of storage__node holds the storage state; the units and connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).",
+      "[choice] How the storage is modelled. The built-in methods charge and discharge the storage from its node (storage__node) through one flow capacity (unit_size_flow): round_trip_combined_limit (default): charge + discharge at most the flow capacity in each step, with the square root of efficiency lost on the way in and the square root on the way out. round_trip_simultaneous_allowed: the same losses, charge and discharge each up to the flow capacity (charging and discharging at once can burn energy through the losses). round_trip_exclusive_mip: the same losses, never charging and discharging in one step (an integer variable per step). charge_only: the storage only charges (e.g. a demand that must be stored first), losing efficiency on the way in. discharge_only: the storage only discharges (e.g. a reservoir with an inflow), losing efficiency on the way out. node_is_the_storage: the node of storage__node holds the storage state; the units and connections attached to that node charge and discharge it, and their efficiencies carry the losses (databases from FlexTool 4.7 and earlier use it).",
       "basics"
     ],
     [
@@ -2912,7 +2794,7 @@
       "tie_energy_power_ratio_method",
       null,
       "tie_energy_power_ratio_methods",
-      "[choice] Whether a built-in storage's energy and flow capacities are invested and retired together. tie_by_unit_size: together, in the ratio of the unit sizes (one storage unit is unit_size_energy with unit_size_flow, or with unit_size_charge and unit_size_discharge), also when each part has its own invest cost (each cost then applies to its part of the tied unit). not_tied: each part on its own (a part without an invest cost is then built at no investment cost). No value: the invest costs decide: without invest_cost_energy every part is tied (one plant); with it, a flow part is invested on its own only when it has its own invest cost. Retirement follows the tie. Note W-0314 says which applies.",
+      "[choice] Whether a built-in storage's energy and flow capacities are invested and retired together. tie_by_unit_size: together, in the ratio of the unit sizes (one storage unit is unit_size_energy with unit_size_flow), also when each part has its own invest cost (each cost then applies to its part of the tied unit). not_tied: each part on its own (a part without an invest cost is then built at no investment cost). No value: the invest costs decide: without invest_cost_energy both parts are tied (one plant); with it, the flow is invested on its own only when it has its own invest_cost_flow. Retirement follows the tie. Note W-0314 says which applies.",
       "investment"
     ],
     [
@@ -2920,7 +2802,7 @@
       "unit_conversion",
       null,
       null,
-      "[node unit per storage unit] e.g. 0.0333 MWh/kg for a hydrogen storage on an electricity node (built-in). Lossless: one storage unit is this many node units; the efficiencies stay dimensionless losses. Needed only when unit_of_measure differs from the node's. Default 1. Above 0. Constant.",
+      "[node unit per storage unit] e.g. 0.0333 MWh/kg for a hydrogen storage on an electricity node (built-in). Lossless: one storage unit is this many node units; the efficiency stays a dimensionless loss. Needed only when unit_of_measure differs from the node's. Default 1. Above 0. Constant.",
       "basics"
     ],
     [
@@ -2929,22 +2811,6 @@
       null,
       null,
       "[text] Unit of measure of the storage's amounts, e.g. kg (default: its node's). A label: the built-in storage's energy size, state, inflow and limits are in this unit, its flows into the storage in this unit per hour, its prices and penalties per this unit (per-kWh costs per 0.001 of it); unit_conversion converts to the node's unit. A node_is_the_storage storage is in its node's unit: a different unit is an error.",
-      "basics"
-    ],
-    [
-      "storage",
-      "unit_size_charge",
-      null,
-      null,
-      "[MW] Charging capacity of one unit of the storage (separate), measured into the storage: charging at full power draws unit_size_charge / charge_efficiency from the node. Required for separate unless charge_discharge_method is discharge_only, above 0. Constant.",
-      "basics"
-    ],
-    [
-      "storage",
-      "unit_size_discharge",
-      null,
-      null,
-      "[MW] Discharging capacity of one unit of the storage (separate), measured into the node: discharging at full power takes unit_size_discharge / discharge_efficiency from the storage. Required for separate unless charge_discharge_method is charge_only, above 0. Constant.",
       "basics"
     ],
     [
@@ -2960,7 +2826,7 @@
       "unit_size_flow",
       null,
       null,
-      "[MW] Flow capacity of one unit of the storage (round_trip), measured at the output of each direction: the largest charge into the storage and the largest discharge into the node. Charging at full power draws unit_size_flow / sqrt(round_trip_efficiency) from the node, discharging takes as much more from the storage. Required for round_trip, above 0. Constant.",
+      "[MW] Flow capacity of one unit of the storage (built-in), measured at the output of each direction: the largest charge into the storage and the largest discharge into the node. Charging at full power draws unit_size_flow / sqrt(efficiency) from the node, discharging takes as much more from the storage (a one-way storage: / efficiency). Required for the built-in methods, above 0. Constant.",
       "basics"
     ],
     [
@@ -2998,7 +2864,7 @@
         "str"
       ],
       "profile_targets",
-      "[choice] What the profile limits. state (default): the storage state, as a share of the energy capacity. charge (built-in): the charge, measured into the storage, as a share of the charging capacity x availability_flow. discharge (built-in): the discharge, measured at the node, as a share of the discharging capacity x availability_flow.",
+      "[choice] What the profile limits. state (default): the storage state, as a share of the energy capacity. charge (built-in): the charge, measured into the storage, as a share of the flow capacity x availability. discharge (built-in): the discharge, measured at the node, as a share of the flow capacity x availability.",
       "basics"
     ],
     [
@@ -5570,91 +5436,13 @@
     ],
     [
       "storage",
-      "availability_flow",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "availability_flow",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "availability_flow",
-      "map",
-      2
-    ],
-    [
-      "storage",
       "build_year",
       "float",
       0
     ],
     [
       "storage",
-      "charge_discharge_method",
-      "str",
-      0
-    ],
-    [
-      "storage",
-      "charge_efficiency",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "charge_efficiency",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "charge_efficiency",
-      "map",
-      2
-    ],
-    [
-      "storage",
-      "constraint_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_charge_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
       "constraint_charge_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_charge_invested_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_charge_retired_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_cumulative_pre_built_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_discharge_capacity_coeff",
       "map",
       1
     ],
@@ -5666,13 +5454,31 @@
     ],
     [
       "storage",
-      "constraint_discharge_invested_capacity_coeff",
+      "constraint_energy_capacity_coeff",
       "map",
       1
     ],
     [
       "storage",
-      "constraint_discharge_retired_capacity_coeff",
+      "constraint_energy_cumulative_pre_built_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_energy_in_construction_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_energy_invested_capacity_coeff",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "constraint_energy_retired_capacity_coeff",
       "map",
       1
     ],
@@ -5691,24 +5497,6 @@
     [
       "storage",
       "constraint_flow_retired_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_in_construction_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_invested_capacity_coeff",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "constraint_retired_capacity_coeff",
       "map",
       1
     ],
@@ -5762,63 +5550,39 @@
     ],
     [
       "storage",
-      "discharge_efficiency",
+      "discount_rate",
       "float",
       0
     ],
     [
       "storage",
-      "discharge_efficiency",
+      "discount_rate",
       "map",
       1
     ],
     [
       "storage",
-      "discharge_efficiency",
+      "efficiency",
+      "float",
+      0
+    ],
+    [
+      "storage",
+      "efficiency",
+      "map",
+      1
+    ],
+    [
+      "storage",
+      "efficiency",
       "map",
       2
-    ],
-    [
-      "storage",
-      "discount_rate",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "discount_rate",
-      "map",
-      1
     ],
     [
       "storage",
       "end_of_life_method",
       "str",
       0
-    ],
-    [
-      "storage",
-      "fixed_cost_charge",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "fixed_cost_charge",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "fixed_cost_discharge",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "fixed_cost_discharge",
-      "map",
-      1
     ],
     [
       "storage",
@@ -5861,30 +5625,6 @@
       "inflow",
       "map",
       3
-    ],
-    [
-      "storage",
-      "invest_cost_charge",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "invest_cost_charge",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "invest_cost_discharge",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "invest_cost_discharge",
-      "map",
-      1
     ],
     [
       "storage",
@@ -6158,24 +5898,6 @@
     ],
     [
       "storage",
-      "round_trip_efficiency",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "round_trip_efficiency",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "round_trip_efficiency",
-      "map",
-      2
-    ],
-    [
-      "storage",
       "self_discharge_loss",
       "float",
       0
@@ -6328,18 +6050,6 @@
       "storage",
       "unit_of_measure",
       "str",
-      0
-    ],
-    [
-      "storage",
-      "unit_size_charge",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "unit_size_discharge",
-      "float",
       0
     ],
     [
@@ -7154,41 +6864,6 @@
       "capacity_margin_methods",
       [
         "\"relative_of_peak_demand\"",
-        "str"
-      ]
-    ],
-    [
-      "charge_discharge_methods",
-      [
-        "\"combined_limit\"",
-        "str"
-      ]
-    ],
-    [
-      "charge_discharge_methods",
-      [
-        "\"simultaneous_allowed\"",
-        "str"
-      ]
-    ],
-    [
-      "charge_discharge_methods",
-      [
-        "\"exclusive_mip\"",
-        "str"
-      ]
-    ],
-    [
-      "charge_discharge_methods",
-      [
-        "\"charge_only\"",
-        "str"
-      ]
-    ],
-    [
-      "charge_discharge_methods",
-      [
-        "\"discharge_only\"",
         "str"
       ]
     ],
@@ -8385,14 +8060,35 @@
     [
       "storage_methods",
       [
-        "\"round_trip\"",
+        "\"round_trip_combined_limit\"",
         "str"
       ]
     ],
     [
       "storage_methods",
       [
-        "\"separate\"",
+        "\"round_trip_simultaneous_allowed\"",
+        "str"
+      ]
+    ],
+    [
+      "storage_methods",
+      [
+        "\"round_trip_exclusive_mip\"",
+        "str"
+      ]
+    ],
+    [
+      "storage_methods",
+      [
+        "\"charge_only\"",
+        "str"
+      ]
+    ],
+    [
+      "storage_methods",
+      [
+        "\"discharge_only\"",
         "str"
       ]
     ],

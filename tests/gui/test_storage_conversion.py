@@ -2,8 +2,8 @@
 ``flextool.gui.storage_conversion``).
 
 The database is ``tests/update_flextool/_v84_storage_db.py`` (FlexTool 4.7, data version 84): after the upgrade
-``bat`` converts to a *round_trip* storage on ``elec`` and ``res`` does not (its node has two connections).  The
-upgrade goes through the window's own steps: ``InputSourceManager.plan_db_migrations``, ``main_window.upgrade_one``,
+``bat`` converts to a built-in storage (*round_trip_simultaneous_allowed*) on ``elec`` and ``res`` does not (its node
+has two connections).  The upgrade goes through the window's own steps: ``InputSourceManager.plan_db_migrations``, ``main_window.upgrade_one``,
 ``storage_conversion.after_upgrade`` and, in a test build, ``pending_test_copies`` / ``convert_test_copy``, as the
 migration worker calls them.
 
@@ -83,7 +83,7 @@ def _upgrade_all(project: Path) -> tuple[list, list[str]]:
     return offers, emitted
 
 
-SUMMARY = ["converted: storage bat (round_trip) on node elec, from node bat",
+SUMMARY = ["converted: storage bat (round_trip_simultaneous_allowed) on node elec, from node bat",
            f"not converted: storage res: {v84.RES_REASON}"]
 
 
@@ -99,14 +99,14 @@ def test_a_test_build_converts_its_copy_once(tmp_path, v84_template, test_build,
         offers, emitted = _upgrade_all(project)
     copy = src / "a.v85test.sqlite"
     assert offers == []
-    assert v84.storages(copy) == {"bat": "round_trip", "res": "node_is_the_storage"}
+    assert v84.storages(copy) == {"bat": "round_trip_simultaneous_allowed", "res": "node_is_the_storage"}
     assert "bat" not in v84.nodes(copy)
     assert [line.strip() for line in emitted[1:]] == SUMMARY
     logged = "\n".join(r.getMessage() for r in caplog.records)
     assert all(line in logged for line in SUMMARY)
     report = src / "a.v85test.flatten_storages.txt"
     assert str(report) in emitted[0]
-    assert "bat -> storage bat (round_trip) on node elec" in report.read_text(encoding="utf-8")
+    assert "bat -> storage bat (round_trip_simultaneous_allowed) on node elec" in report.read_text(encoding="utf-8")
     assert _fingerprint(original) == before
     assert sorted(p.name for p in src.iterdir()) == [
         "a.sqlite", "a.v85test.flatten_storages.json", "a.v85test.flatten_storages.txt", "a.v85test.sqlite"]
@@ -151,7 +151,7 @@ def test_a_busy_test_copy_is_converted_at_the_next_refresh(tmp_path, v84_templat
     monkeypatch.setattr(sc, "convert_test_copy", real_convert)
     _offers, emitted = _upgrade_all(project)
     assert [line.strip() for line in emitted[1:]] == SUMMARY
-    assert v84.storages(copy)["bat"] == "round_trip"
+    assert v84.storages(copy)["bat"] == "round_trip_simultaneous_allowed"
     assert _upgrade_all(project) == ([], [])
 
 
@@ -234,11 +234,11 @@ def test_convert(root, offered):
     converted, texts = _offer(root, found, ["convert", "close"])
     assert converted
     assert texts[0].startswith("1 storage can be converted to a built-in storage")
-    assert "bat: round_trip on node elec" in texts[0]
+    assert "bat: round_trip_simultaneous_allowed on node elec" in texts[0]
     assert "The copy of the database from before the upgrade, a.sqlite.v84.bak, stays as it is." in texts[0]
     assert "1 other storage stays as it is" in texts[0]
     assert texts[1].startswith("Storages converted") and SUMMARY[0] in texts[1]
-    assert v84.storages(found.path) == {"bat": "round_trip", "res": "node_is_the_storage"}
+    assert v84.storages(found.path) == {"bat": "round_trip_simultaneous_allowed", "res": "node_is_the_storage"}
     assert (found.path.parent / "a.flatten_storages.txt").is_file()
     assert bak.read_bytes() == bak_bytes
 
@@ -262,10 +262,10 @@ def test_show_report_then_convert(root, offered):
     converted, texts = _offer(root, found, ["report", "close", "convert", "close"])
     assert converted
     assert texts[1].startswith("Storage conversion report: a.sqlite")
-    assert "round_trip_efficiency = 0.81 (A) <- connection link efficiency 0.9" in texts[1]
+    assert "efficiency = 0.81 (A) <- connection link efficiency 0.9" in texts[1]
     assert v84.RES_REASON in texts[1]
     assert texts[2] == texts[0]                 # the same question again
-    assert v84.storages(found.path)["bat"] == "round_trip"
+    assert v84.storages(found.path)["bat"] == "round_trip_simultaneous_allowed"
 
 
 @pytest.mark.gui

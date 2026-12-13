@@ -1,10 +1,11 @@
-"""The storage flattening tool (``flextool-flatten-storages``, ``specs/release_4.8.0/st6/spec.md``): an old
-``node_is_the_storage`` storage on node ``bat`` with a connection or units to ``elec`` becomes a built-in storage on
-``elec``, and the model stays the same.
+"""The storage flattening tool (``flextool-flatten-storages``, ``specs/release_4.8.0/st6/spec.md``,
+``specs/release_4.8.0/storage_flow_only/spec.md``): an old ``node_is_the_storage`` storage on node ``bat`` with a
+connection, or with a charging and / or a discharging unit of one flow capacity, to ``elec`` becomes a built-in
+storage on ``elec``, and the model stays the same.
 
-Every case is a twin of ``tests/model/test_round_trip_storage.py`` or ``test_separate_storage.py``: the old pattern
-is that module's twin builder, and the values the tool must write are the parameters that module gives its built-in
-storage for the same hand-derived case (the hand values are in those modules).  The tool runs with
+The connection cases are twins of ``tests/model/test_round_trip_storage.py``: the old pattern is that module's twin
+builder, and the values the tool must write are the parameters that module gives its built-in storage for the same
+hand-derived case (the hand values are in that module).  The unit cases are derived here.  The tool runs with
 ``storages=["bat"]``, so the storages of ``tests.json`` itself are left alone.  Both databases are solved: the
 objectives agree to 1e-9 relative and the flows to 1e-7 (the old part's arcs against the internal ones).
 """
@@ -20,13 +21,41 @@ from spinedb_api import Map, from_database
 
 from tests.engine._unit_db import BASE_FIXTURE_JSON, add_override_alternative, b64, b64_auto
 from tests.model import test_round_trip_storage as rt
-from tests.model import test_separate_storage as sp
-from tests.model.test_round_trip_storage import ETA, R1_BASE, _base, _flows, _obj, _tmap
+from tests.model.test_round_trip_storage import ETA, ONE_WAY, R1_BASE, _base, _flows, _obj, _tmap
 
 pytestmark = pytest.mark.solver
 
 RT_NAMES = {"bat|flow": "link", "bat|state": "bat"}
-SP_NAMES = {"bat|charge": "chg", "bat|discharge": "dis", "bat|state": "bat"}
+#: The arcs of the converted storage's connection as the old units' (the charge into bat, the discharge into elec).
+UNIT_ARCS = {("bat|flow", "elec", "bat|state"): ("chg", "elec", "bat"),
+             ("bat|flow", "bat|state", "elec"): ("dis", "bat", "elec")}
+
+
+def _units(*, energy: float = 100.0, size: float = 22.5, count: float | None = 1.0, eta=ETA, eta_d=None,
+           size_d: float | None = None, charge: bool = True, discharge: bool = True, unit: dict | None = None,
+           node: dict | None = None, **storage):
+    """``(entities, values)`` of an old storage: a ``node_is_the_storage`` storage on node ``bat``, unit ``chg``
+    (elec -> bat) and unit ``dis`` (bat -> elec), each with efficiency *eta* (``dis`` *eta_d* when given) and unit size
+    *size* (``dis`` *size_d* when given); *charge* / *discharge* False leaves the unit out.  *unit* values go on both
+    units; *count* None: no existing."""
+    from tests.db_utils import storage_rows
+
+    ents, vals = storage_rows("bat", unit_size_energy=energy, number_of_existing_storages=count, pack=b64_auto,
+                              described=True, storage_start_end_method="fix_start", **storage)
+    entities = [["node", "bat", None], *ents]
+    node_raw = {"node_type": "balance", "penalty_method": "off", **(node or {})}
+    values = [*(["node", "bat", k, v if isinstance(v, list) else b64_auto(v)] for k, v in node_raw.items()), *vals]
+    for name, given, efficiency, unit_size, source, sink in (
+            ("chg", charge, eta, size, "elec", "bat"),
+            ("dis", discharge, eta if eta_d is None else eta_d, size if size_d is None else size_d, "bat", "elec")):
+        if not given:
+            continue
+        entities += [["unit", name, None], ["unit__inputNode", [name, source], None],
+                     ["unit__outputNode", [name, sink], None]]
+        raw = {"efficiency": efficiency, "virtual_unitsize": unit_size,
+               **({"existing": count} if count is not None else {}), **(unit or {})}
+        values += [["unit", name, k, v if isinstance(v, list) else b64_auto(v)] for k, v in raw.items()]
+    return entities, values
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -96,12 +125,12 @@ def _entities(path: Path, cls: str) -> set[tuple]:
         return {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name=cls)}
 
 
-def _assert_same_model(a, b, names: dict[str, str]) -> None:
+def _assert_same_model(a, b, names: dict) -> None:
     """*a* (old) and *b* (converted) agree: objective 1e-9 relative, every flow 1e-7 after mapping *b*'s internal
-    names to the old ones."""
+    names to the old ones (*names*: entity names, or whole arcs as :data:`UNIT_ARCS`)."""
     assert _obj(b) == pytest.approx(_obj(a), rel=1e-9)
     fa, fb = _flows(a), _flows(b)
-    mapped = {tuple(names.get(x, x) for x in key): v for key, v in fb.items()}
+    mapped = {names.get(key, tuple(names.get(x, x) for x in key)): v for key, v in fb.items()}
     for key, values in fa.items():
         assert mapped.get(key, [0.0] * len(values)) == pytest.approx(values, abs=1e-7), key
     for key, values in mapped.items():
@@ -116,11 +145,10 @@ def _check_written(out: Path, name: str, expected: dict) -> None:
         assert got == (pytest.approx(want, rel=1e-15) if isinstance(want, float) else want), param
 
 
-def _twin_case(tmp_path_factory, module, case: str, name: str, expected: dict, names: dict, **kwargs):
-    base, _built_in, twin = module.TWINS[case]
-    part = rt._twin_parts(twin) if module is rt else sp._twin(**twin)
-    path, (scenario,) = _make(tmp_path_factory, name, base, part)
-    out, result = _flatten(path, **kwargs)
+def _twin_case(tmp_path_factory, case: str, name: str, expected: dict, names: dict):
+    base, _built_in, twin = rt.TWINS[case]
+    path, (scenario,) = _make(tmp_path_factory, name, base, rt._twin_parts(twin))
+    out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
     _check_written(out, name, expected)
     assert ("bat",) not in _entities(out, "node")
@@ -134,23 +162,25 @@ def _twin_case(tmp_path_factory, module, case: str, name: str, expected: dict, n
 
 
 def _rt_expected(case: str) -> dict:
-    """What the tool writes: the built-in case's parameters (``storage_method`` round_trip, ``round_trip_efficiency``
-    0.9² = 0.81, ``unit_size_flow`` the connection's unit size); the size and state values already on the storage
-    stay as they are."""
+    """What the tool writes: the built-in case's parameters (its ``storage_method``, ``efficiency`` 0.9² = 0.81 of a
+    round trip or 0.9 of a one-way storage, ``unit_size_flow`` the connection's unit size); the size and state values
+    already on the storage stay as they are."""
     built_in = dict(rt.TWINS[case][1])
     built_in.pop("storage_state_start", None)
-    return {"storage_method": "round_trip", "round_trip_efficiency": ETA * ETA, **built_in}
+    one_way = built_in.get("storage_method") in ONE_WAY
+    return {"storage_method": "round_trip_simultaneous_allowed", "efficiency": ETA if one_way else ETA * ETA,
+            **built_in}
 
 
 @pytest.mark.parametrize("case", list(rt.TWINS))
 def test_round_trip_twins_convert_to_the_same_model(tmp_path_factory, case) -> None:
-    _twin_case(tmp_path_factory, rt, case, f"f_{case}", _rt_expected(case), RT_NAMES)
+    _twin_case(tmp_path_factory, case, f"f_{case}", _rt_expected(case), RT_NAMES)
 
 
 def test_inflow_keeps_the_spill_and_reports_the_dropped_slack(tmp_path_factory) -> None:
     """R5's twin: bat has penalty_method regular, so it can also add energy at 10 000; the built-in storage with a
     positive inflow has only the spill (question 1: converted, the dropped side reported)."""
-    result, _old, _new = _twin_case(tmp_path_factory, rt, "r5", "f_r5_slack", _rt_expected("r5"), RT_NAMES)
+    result, _old, _new = _twin_case(tmp_path_factory, "r5", "f_r5_slack", _rt_expected("r5"), RT_NAMES)
     assert result.converted["bat"].dropped_slack == {"up"}
     assert "slack" in result.report_text() and "adds energy" in result.report_text()
 
@@ -160,9 +190,9 @@ def test_inflow_keeps_the_spill_and_reports_the_dropped_slack(tmp_path_factory) 
 # variable_cost_only with cost 2 at efficiency 0.9 is the regular connection with a cost (its internal method
 # differs only in name): R6 both_directions, 6225 + 22.5 * 2 + 20.25 * 2 = 6310.5.
 @pytest.mark.parametrize("transfer, extra, written, cost", [
-    ("no_losses_no_variable_cost", {}, {"round_trip_efficiency": 1.0}, 5975.0),
+    ("no_losses_no_variable_cost", {}, {"efficiency": 1.0}, 5975.0),
     ("variable_cost_only", {"other_operational_cost": 2.0},
-     {"round_trip_efficiency": ETA * ETA, "other_operational_cost": 2.0,
+     {"efficiency": ETA * ETA, "other_operational_cost": 2.0,
       "other_operational_cost_method": "both_directions"}, 6310.5),
 ])
 def test_transfer_methods_without_a_built_in_name(tmp_path_factory, transfer, extra, written, cost) -> None:
@@ -171,8 +201,7 @@ def test_transfer_methods_without_a_built_in_name(tmp_path_factory, transfer, ex
                               rt._twin(transfer=transfer, connection=extra, **sizes))
     out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
-    _check_written(out, f"f_{transfer}", {"storage_method": "round_trip",
-                                          "charge_discharge_method": "simultaneous_allowed", **written})
+    _check_written(out, f"f_{transfer}", {"storage_method": "round_trip_simultaneous_allowed", **written})
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
     _assert_same_model(old, new, RT_NAMES)
     ref_path, (ref_scenario,) = _make(tmp_path_factory, "f_k", _base(**R1_BASE), rt._twin(**sizes))
@@ -181,7 +210,7 @@ def test_transfer_methods_without_a_built_in_name(tmp_path_factory, transfer, ex
 
 
 def test_scenarios_keep_their_efficiency(tmp_path_factory) -> None:
-    """M1: efficiency 0.9 in f_m1, 0.8 in f_m1_low (stacked).  Written rte 0.81 and 0.64 in the same alternatives.
+    """M1: efficiency 0.9 in f_m1, 0.8 in f_m1_low (stacked).  Written 0.81 and 0.64 in the same alternatives.
     Low: t1 charge 22.5 drawing 22.5 / 0.8 = 28.125; t2 the 22.5 stored give 18 at elec, peak 62;
     28.125 * 10 + 62 * 100 = 6481.25."""
     sizes = dict(energy=100.0, flow=22.5, storage_state_start=0.0)
@@ -190,8 +219,8 @@ def test_scenarios_keep_their_efficiency(tmp_path_factory) -> None:
     out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
     written = _written(out)
-    assert written[("round_trip_efficiency", "f_m1")] == pytest.approx(0.81, rel=1e-15)
-    assert written[("round_trip_efficiency", "f_m1_low")] == pytest.approx(0.64, rel=1e-15)
+    assert written[("efficiency", "f_m1")] == pytest.approx(0.81, rel=1e-15)
+    assert written[("efficiency", "f_m1_low")] == pytest.approx(0.64, rel=1e-15)
     objectives = []
     for scenario in scenarios:
         old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
@@ -200,41 +229,60 @@ def test_scenarios_keep_their_efficiency(tmp_path_factory) -> None:
     assert objectives[1] / objectives[0] == pytest.approx(6481.25 / 6225.0, rel=1e-9)
 
 
-# ── separate from units (the twins of test_separate_storage) ─────────────────────────────────────────────────────
+# ── units of one flow capacity ───────────────────────────────────────────────────────────────────────────────────
+#
+# A charging and a discharging unit of the same size (22.5) and efficiency (0.9): one flow capacity with 0.9 each way,
+# a round trip of 0.81, both directions at once as the two units (round_trip_simultaneous_allowed).  R1's load:
+# t1 22.5 into bat (drawing 25), t2 the 22.5 stored give 20.25 at elec; peak 59.75.
+# One discharging unit (efficiency 0.9, 200 MW) from a full bat (100 MWh), elec -200 in one step: discharge_only with
+# efficiency 0.9 (one way): the 100 MWh give 90 at elec, peak 110.
 
 
-def _sp_expected(case: str) -> dict:
-    """What the tool writes: the built-in case's parameters (each unit's efficiency, ``unit_size_charge`` /
-    ``unit_size_discharge`` the units' sizes, the method)."""
-    built_in = dict(sp.TWINS[case][1])
-    built_in.pop("storage_state_start", None)
-    eff = {}
-    if "unit_size_charge" in built_in:
-        eff["charge_efficiency"] = sp.ETA_C
-    if "unit_size_discharge" in built_in:
-        eff["discharge_efficiency"] = sp.ETA_D
-    return {"storage_method": "separate", **eff, **built_in}
-
-
-@pytest.mark.parametrize("case", list(sp.TWINS))
-def test_separate_twins_convert_to_the_same_model(tmp_path_factory, case) -> None:
-    _twin_case(tmp_path_factory, sp, case, f"f_{case}", _sp_expected(case), SP_NAMES)
-
-
-def test_a_tank_in_kg_converts_with_the_given_conversion(tmp_path_factory) -> None:
-    """U1's twin: bat in kg, chg 21 kg/MWh (0.7 / c), dis 1/60 MWh/kg (0.5 c), c = 1/30.  With c given, the tool
-    writes charge_efficiency 21 c = 0.7 and discharge_efficiency (1/60) / c = 0.5."""
-    from tests.model.test_storage_unit_conversion import C, U1_BASE
-
-    twin = sp._twin(energy=10.0, charge=1.0, discharge=1.0 / 60.0, eta_c=0.7 / C, eta_d=0.5 * C,
-                    node={"unit_of_measure": "kg"}, storage_state_start=0.0)
-    path, (scenario,) = _make(tmp_path_factory, "f_u1", _base(**U1_BASE), twin)
-    out, result = _flatten(path, conversions={"bat": C})
+def test_a_charging_and_a_discharging_unit_of_one_size_become_a_round_trip(tmp_path_factory) -> None:
+    path, (scenario,) = _make(tmp_path_factory, "f_units", _base(**R1_BASE), _units(storage_state_start=0.0))
+    out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
-    _check_written(out, "f_u1", {"storage_method": "separate", "charge_efficiency": 0.7, "discharge_efficiency": 0.5,
-                                 "unit_conversion": C, "unit_of_measure": "kg"})
+    _check_written(out, "f_units", {"storage_method": "round_trip_simultaneous_allowed", "efficiency": ETA * ETA,
+                                    "unit_size_flow": 22.5})
+    assert not _entities(out, "unit") & {("chg",), ("dis",)}
+    assert result.converted["bat"].renames == {"bat": "bat|state", "chg": "bat|flow", "dis": "bat|flow"}
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
-    _assert_same_model(old, new, SP_NAMES)
+    _assert_same_model(old, new, UNIT_ARCS)
+    flows = _flows(new)
+    assert flows[("bat|flow", "elec", "bat|state")][:2] == pytest.approx([22.5, 0.0], abs=1e-6)
+    assert flows[("bat|flow", "bat|state", "elec")][:2] == pytest.approx([0.0, 20.25], abs=1e-6)
+
+
+def test_one_discharging_unit_becomes_discharge_only_with_its_efficiency(tmp_path_factory) -> None:
+    path, (scenario,) = _make(tmp_path_factory, "f_dis_only", _base(1, [-200.0]),
+                              _units(size=200.0, charge=False, storage_state_start=1.0))
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    _check_written(out, "f_dis_only", {"storage_method": "discharge_only", "efficiency": ETA, "unit_size_flow": 200.0})
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, UNIT_ARCS)
+    assert _flows(new)[("bat|flow", "bat|state", "elec")][0] == pytest.approx(90.0, abs=1e-6)
+    assert _flows(new)[("peak", "peak", "elec")][0] == pytest.approx(110.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("case, part, reason", [
+    ("efficiencies", lambda: _units(eta=0.8, eta_d=0.75, storage_state_start=0.0), "different efficiencies"),
+    ("sizes", lambda: _units(size_d=15.0, storage_state_start=0.0), "one flow capacity for both"),
+    ("invested_apart", lambda: _units(count=None, invest_method="invest_no_limit", invest_cost_energy=1.0,
+                                      lifetime_technical=20.0, storage_state_start=0.0,
+                                      unit=dict(invest_cost=1.0, invest_method="invest_no_limit",
+                                                lifetime_technical=20.0)), "invested on their own"),
+    ("availability", lambda: _units(unit={"availability": 0.5}, storage_state_start=0.0),
+     "another availability than the storage"),
+])
+def test_units_that_are_not_one_flow_capacity_stay_as_they_are(tmp_path_factory, case, part, reason) -> None:
+    """Efficiencies 0.8 and 0.75 (no square root of one round trip each way), sizes 22.5 and 15, two units each
+    invested on its own (two capacities) or an availability the storage does not have: left alone, with the
+    reason."""
+    path, _scenarios = _make(tmp_path_factory, f"x_units_{case}", _base(**R1_BASE), part())
+    _out, result = _flatten(path)
+    assert not result.converted
+    assert reason in " ".join(result.refused["bat"]), result.refused
 
 
 # ── refusals ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -257,7 +305,7 @@ REFUSALS = {
                                              ["connection__node__node", ["link2", "elec", "bat"], None]],
                                 [["connection", "link2", "existing", b64_auto(10.0)]]),
                           "connection link2"),
-    "min_load": (sp._twin(unit={"min_load": 0.2}, storage_state_start=0.0), "min_load"),
+    "min_load": (_units(unit={"min_load": 0.2}, storage_state_start=0.0), "min_load"),
     "lifetime": (_rt_twin(connection={"lifetime_technical": 30.0}), "lifetime_technical"),
     "part_limit": (_rt_twin(connection={"invest_method": "invest_total", "invest_max_total": 10.0}),
                    "limits its flow capacity with invest_max_total"),
@@ -271,14 +319,14 @@ REFUSALS = {
     "life_extension": (_rt_twin(connection={"life_extension_years": 5.0}), "life_extension_years"),
     "existing_flow_without_energy": (_drop(_rt_twin(connection={"existing": 2.0}), "storage", "bat",
                                            "number_of_existing_storages"), "existing"),
-    "kg_without_conversion": (sp._twin(eta_c=21.0, eta_d=1.0 / 60.0, node={"unit_of_measure": "kg"},
-                                       storage_state_start=0.0), "--unit-conversion"),
-    "reserve_on_one_unit": (_with(sp._twin(storage_state_start=0.0),
+    # bat in kg: the units' efficiencies carry the unit conversion, which one efficiency cannot
+    "kg_node": (_units(node={"unit_of_measure": "kg"}, storage_state_start=0.0), "another unit"),
+    "reserve_on_one_unit": (_with(_units(storage_state_start=0.0),
                                   [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], None]],
                                   [["reserve__upDown__unit__node", ["primary", "up", "dis", "elec"], "max_share",
                                     b64_auto(0.5)]]), "reserve"),
     # an efficiency above 1 between two nodes in the same unit is a unit conversion: no storage efficiency
-    "efficiency_above_one": (sp._twin(eta_c=21.0, eta_d=1.0 / 60.0, storage_state_start=0.0), "outside (0, 1]"),
+    "efficiency_above_one": (_units(eta=1.2, storage_state_start=0.0), "outside (0, 1]"),
     "storage_life_extension": (_rt_twin(life_extension_years=5.0), "life_extension_years"),
     # a reserve requirement on a group of bat's (the group's demand counts bat's inflow)
     "reserve_group": (_with(_rt_twin(), [["group", "g_res", None], ["group__node", ["g_res", "bat"], None],
@@ -305,15 +353,6 @@ def test_a_storage_that_cannot_be_carried_exactly_is_left_alone(tmp_path_factory
     assert reason in " ".join(result.refused["bat"]), result.refused
     assert not out.exists()                     # nothing converted: no copy
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
-
-
-def test_a_conversion_factor_out_of_range_is_refused(tmp_path_factory) -> None:
-    """e_c 21 kg/MWh with c = 0.1 gives charge_efficiency 2.1 > 1: valid c is [e_d, 1/e_c] = [1/60, 1/21]."""
-    part = sp._twin(eta_c=21.0, eta_d=1.0 / 60.0, node={"unit_of_measure": "kg"}, storage_state_start=0.0)
-    path, _scenarios = _make(tmp_path_factory, "x_kg_range", _base(**R1_BASE), part)
-    _out, result = _flatten(path, conversions={"bat": 0.1})
-    assert not result.converted
-    assert "0.0167" in " ".join(result.refused["bat"]) and "0.0476" in " ".join(result.refused["bat"])
 
 
 def test_a_scenario_whose_values_cannot_be_written_per_alternative_is_named(tmp_path_factory) -> None:
@@ -346,7 +385,8 @@ def test_command_line_writes_the_report_and_never_overwrites(tmp_path_factory) -
     assert main([str(path), "--storages", "bat", "--dry-run"]) == 0
     assert not out.exists()
     report = path.with_name(path.stem + "_flattened.flatten_storages.txt").read_text(encoding="utf-8")
-    assert "converted: storage bat: round_trip on node elec (from node bat and connection link)" in report
+    assert ("converted: storage bat: round_trip_simultaneous_allowed on node elec (from node bat and connection link)"
+            in report)
     out.write_bytes(b"")
     assert main([str(path), "--storages", "bat"]) == 1
     assert out.read_bytes() == b""
@@ -361,7 +401,7 @@ def test_values_the_old_model_ignores_or_defaults(tmp_path_factory, case) -> Non
     part = {"signed_with_cost": rt._twin(transfer="no_losses_no_variable_cost",
                                          connection={"other_operational_cost": 2.0}, **sizes),
             "no_inflow": rt._twin(node={"inflow": _tmap([10.0, 10.0]), "inflow_method": "no_inflow"}, **sizes),
-            "units_without_efficiency": _drop(_drop(sp._twin(storage_state_start=0.0), "unit", "chg", "efficiency"),
+            "units_without_efficiency": _drop(_drop(_units(storage_state_start=0.0), "unit", "chg", "efficiency"),
                                               "unit", "dis", "efficiency")}[case]
     path, (scenario,) = _make(tmp_path_factory, f"f_{case}", _base(**R1_BASE), part)
     out, result = _flatten(path)
@@ -369,10 +409,10 @@ def test_values_the_old_model_ignores_or_defaults(tmp_path_factory, case) -> Non
     written = {param for param, _alt in _written(out)}
     unwanted = {"signed_with_cost": {"other_operational_cost", "other_operational_cost_method"},
                 "no_inflow": {"inflow"},
-                "units_without_efficiency": {"charge_efficiency", "discharge_efficiency"}}[case]
+                "units_without_efficiency": {"efficiency"}}[case]
     assert not written & unwanted
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
-    _assert_same_model(old, new, SP_NAMES if case == "units_without_efficiency" else RT_NAMES)
+    _assert_same_model(old, new, UNIT_ARCS if case == "units_without_efficiency" else RT_NAMES)
 
 
 # A built-in storage B2 on elec, active only in the stacked alternative <name>_b2.  Where bat is active in that
@@ -381,7 +421,7 @@ B2_ENTITIES = (["storage", "B2", None], ["storage__node", ["B2", "elec"], None])
 
 
 def _b2_values() -> list:
-    return [["storage", "B2", k, b64_auto(v)] for k, v in (("storage_method", "round_trip"),
+    return [["storage", "B2", k, b64_auto(v)] for k, v in (("storage_method", "round_trip_combined_limit"),
                                                            ("unit_size_energy", 10.0), ("unit_size_flow", 1.0))]
 
 
@@ -406,12 +446,14 @@ def test_another_storage_on_the_node_blocks_only_where_both_are_active(tmp_path_
 #
 # A 4.7 battery that ties invested power to invested energy with a user constraint (equal, constant 0), as the
 # FlexTool 2 importer writes it: the connection's (or the discharging unit's) constraint_invested_capacity_coeff 1 and
-# the storage's -h.  Converted: tie_by_unit_size with unit_size_<part> = h x unit_size_energy (no existing capacity),
-# the constraint and the storage's entry for it removed, the invest costs as they were (no zero fill).
-#   round_trip, R3 load (cheap t1-t4, elec -10 in t5-t8; E >= 44.44, F >= 11.11 on their own), h 0.5, invest costs
-#   1 on both parts: F = 0.5 E, so E 44.44, F 22.22 in both models; unit_size_flow 50.
-#   separate, H3 load (E >= 53.33, C >= 13.33, D >= 10), the importer's two rows: storage_link (dis 1, storage -0.5)
-#   and charger_link (dis 1, chg -1): D = 0.5 E, C = D, so E 53.33, C = D 26.67; unit sizes 50.
+# the storage's -h (its constraint_energy_invested_capacity_coeff since data version 85).  Converted: tie_by_unit_size
+# with unit_size_flow = h x unit_size_energy (no existing capacity), the constraint and the storage's entry for it
+# removed, the invest costs as they were (no zero fill).  R3's load (cheap t1-t4, elec -10 in t5-t8; E >= 44.44,
+# F >= 11.11 on their own), h 0.5, invest costs 1 on each part:
+#   connection: F = 0.5 E, so E 44.44, F 22.22 in both models; unit_size_flow 50.
+#   units (efficiency 0.9 each), the importer's two rows: storage_link (dis 1, storage -0.5) and charger_link (dis 1,
+#   chg -1): D = 0.5 E, C = D, one flow capacity F = C = D, so E 44.44, F 22.22; unit_size_flow 50 and
+#   invest_cost_flow 1 + 1 = 2 (each unit was paid per kW of the same capacity).
 
 
 def _tie_map(**coeffs: float) -> list:
@@ -430,17 +472,17 @@ TIE_INVEST = dict(invest_method="invest_no_limit", lifetime_technical=20.0, life
 
 def _rt_tied(h: float = 0.5, count=None, **extra):
     part = rt._twin_parts(dict(energy=100.0, flow=100.0, count=count, invest_cost_energy=1.0, storage_state_start=0.0,
-                               constraint_invested_capacity_coeff=_tie_map(tie=-h), **TIE_INVEST, **extra,
+                               constraint_energy_invested_capacity_coeff=_tie_map(tie=-h), **TIE_INVEST, **extra,
                                connection=dict(invest_cost=1.0, constraint_invested_capacity_coeff=_tie_map(tie=1.0),
                                                **TIE_INVEST)))
     cons = _tie_constraints("tie")
     return part[0] + cons[0], part[1] + cons[1]
 
 
-def _sp_tied():
-    part = sp._twin(charge=100.0, discharge=100.0, count=None, storage_state_start=0.0, invest_cost_energy=1.0,
-                    constraint_invested_capacity_coeff=_tie_map(storage_link=-0.5), **TIE_INVEST,
-                    unit=dict(invest_cost=1.0, **TIE_INVEST))
+def _units_tied():
+    part = _units(size=100.0, count=None, storage_state_start=0.0, invest_cost_energy=1.0,
+                  constraint_energy_invested_capacity_coeff=_tie_map(storage_link=-0.5), **TIE_INVEST,
+                  unit=dict(invest_cost=1.0, **TIE_INVEST))
     values = part[1] + [["unit", "dis", "constraint_invested_capacity_coeff",
                          _tie_map(charger_link=1.0, storage_link=1.0)],
                         ["unit", "chg", "constraint_invested_capacity_coeff", _tie_map(charger_link=-1.0)]]
@@ -448,21 +490,19 @@ def _sp_tied():
     return part[0] + cons[0], values + cons[1]
 
 
-@pytest.mark.parametrize("method", ["round_trip", "separate"])
+@pytest.mark.parametrize("method", ["connection", "units"])
 def test_a_tie_constraint_becomes_tie_by_unit_size(tmp_path_factory, method) -> None:
     from tests.model.test_round_trip_storage import R3_BASE, _capacity
 
-    part, names, parts = ((_rt_tied(), RT_NAMES, {"bat|flow": 200.0 / 9.0}) if method == "round_trip" else
-                          (_sp_tied(), SP_NAMES, {"bat|charge": 80.0 / 3.0, "bat|discharge": 80.0 / 3.0}))
-    energy = 400.0 / 9.0 if method == "round_trip" else 160.0 / 3.0
+    part, names, cost = ((_rt_tied(), RT_NAMES, 1.0) if method == "connection" else (_units_tied(), UNIT_ARCS, 2.0))
+    energy, parts = 400.0 / 9.0, {"bat|flow": 200.0 / 9.0}
     path, (scenario,) = _make(tmp_path_factory, f"f_tie_{method}", _base(**R3_BASE), part)
     out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
-    sizes = {"unit_size_flow": 50.0} if method == "round_trip" else {"unit_size_charge": 50.0,
-                                                                      "unit_size_discharge": 50.0}
-    _check_written(out, f"f_tie_{method}", {"tie_energy_power_ratio_method": "tie_by_unit_size", **sizes})
+    _check_written(out, f"f_tie_{method}", {"tie_energy_power_ratio_method": "tie_by_unit_size",
+                                            "unit_size_flow": 50.0, "invest_cost_flow": cost})
     written = {param for param, _alt in _written(out)}
-    assert "constraint_invested_capacity_coeff" not in written
+    assert "constraint_energy_invested_capacity_coeff" not in written
     assert not _entities(out, "constraint") & {("tie",), ("storage_link",), ("charger_link",)}
     assert "tie_energy_power_ratio_method" in result.report_text()
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
@@ -515,9 +555,9 @@ def test_rename_gives_the_converted_storage_its_new_name(tmp_path_factory) -> No
     with open_database_mapping(f"sqlite:///{out.as_posix()}") as db:
         assert [e["name"] for e in db.get_items("entity", entity_class_name="storage__node")
                 if tuple(e["entity_byname"]) == ("bat_new", "elec")] == ["bat_new__elec"]
-    assert "bat -> storage bat_new (round_trip) on node elec" in result.report_text()
+    assert "bat -> storage bat_new (round_trip_simultaneous_allowed) on node elec" in result.report_text()
     assert result.converted["bat"].renames == {"bat": "bat_new|state", "link": "bat_new|flow"}
-    assert _written(out, byname=("bat_new",))[("storage_method", "f_rename")] == "round_trip"
+    assert _written(out, byname=("bat_new",))[("storage_method", "f_rename")] == "round_trip_simultaneous_allowed"
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
     _assert_same_model(old, new, {"bat_new|flow": "link", "bat_new|state": "bat"})
 
@@ -547,7 +587,7 @@ def test_a_rename_that_is_not_valid_is_an_error(tmp_path_factory, case, renames,
 def test_report_notes_penalties_carried_over_from_the_node(tmp_path_factory) -> None:
     """R5's twin: bat has inflow and the node's penalty_up default 10 000 is written on the storage (whose default is
     10 000 too: no note), and its penalty_down 1 (the storage default 0): a note names it."""
-    result, _old, _new = _twin_case(tmp_path_factory, rt, "r5", "f_r5_penalty", _rt_expected("r5"), RT_NAMES)
+    result, _old, _new = _twin_case(tmp_path_factory, "r5", "f_r5_penalty", _rt_expected("r5"), RT_NAMES)
     notes = " ".join(result.converted["bat"].notes)
     assert "penalty_down 1 carried over from node bat" in notes
     assert "penalty_up" not in notes
@@ -620,22 +660,24 @@ def test_connection_capacity_coefficients_become_the_flow_coefficients(tmp_path_
     _assert_same_model(old, new, RT_NAMES)
 
 
-def test_unit_capacity_coefficients_become_the_charge_and_discharge_coefficients(tmp_path_factory) -> None:
-    """H-twin with chg's constraint_capacity_coeff {cap: 2} (cap less_than 100: 2 x 20 = 40 <= 100) and dis's
-    constraint_retired_capacity_coeff {ret: 1} (ret less_than 0: nothing retires): written as
-    constraint_charge_capacity_coeff {cap: 2} and constraint_discharge_retired_capacity_coeff {ret: 1}."""
-    part = _plus(sp._twin(storage_state_start=0.0),
-                 ([], [["unit", "chg", "constraint_capacity_coeff", _tie_map(cap=2.0)],
+def test_unit_capacity_coefficients_add_up_to_the_flow_coefficients(tmp_path_factory) -> None:
+    """The units of one size with constraint_capacity_coeff {cap: 1} on each (cap less_than 100: 22.5 + 22.5 = 45 <=
+    100) and dis's constraint_retired_capacity_coeff {ret: 1} (ret less_than 0: nothing retires): one flow capacity
+    counts both, so the storage gets constraint_flow_capacity_coeff {cap: 2} (2 x 22.5 = 45, the same row) and
+    constraint_flow_retired_capacity_coeff {ret: 1}."""
+    part = _plus(_units(storage_state_start=0.0),
+                 ([], [["unit", "chg", "constraint_capacity_coeff", _tie_map(cap=1.0)],
+                       ["unit", "dis", "constraint_capacity_coeff", _tie_map(cap=1.0)],
                        ["unit", "dis", "constraint_retired_capacity_coeff", _tie_map(ret=1.0)]]),
                  _constraint("cap", "less_than", 100.0), _constraint("ret", "less_than", 0.0))
     path, (scenario,) = _make(tmp_path_factory, "f_unit_coeff", _base(**R1_BASE), part)
     out, result = _flatten(path)
     assert list(result.converted) == ["bat"], result.report_text()
     written = _written(out)
-    assert written[("constraint_charge_capacity_coeff", "f_unit_coeff")] == [["cap", 2.0]]
-    assert written[("constraint_discharge_retired_capacity_coeff", "f_unit_coeff")] == [["ret", 1.0]]
+    assert written[("constraint_flow_capacity_coeff", "f_unit_coeff")] == [["cap", 2.0]]
+    assert written[("constraint_flow_retired_capacity_coeff", "f_unit_coeff")] == [["ret", 1.0]]
     old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
-    _assert_same_model(old, new, SP_NAMES)
+    _assert_same_model(old, new, UNIT_ARCS)
 
 
 def test_a_tied_connection_keeps_its_other_invested_coefficients(tmp_path_factory) -> None:

@@ -422,9 +422,7 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     # v85: the storage parameters move from node to storage (v85.V85_MOVED; existing and virtual_unitsize become
     # the count and the unit size).
     *((85, "node", name, "storage", name) for name in (
-        "age_at_model_start", "availability", "build_year", "constraint_capacity_coeff",
-        "constraint_cumulative_pre_built_capacity_coeff", "constraint_in_construction_capacity_coeff",
-        "constraint_invested_capacity_coeff", "constraint_retired_capacity_coeff", "constraint_state_coeff",
+        "age_at_model_start", "availability", "build_year", "constraint_state_coeff",
         "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity",
         "cumulative_min_capacity", "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period",
         "invest_max_total", "invest_method", "invest_min_period", "invest_min_total", "life_extension_cost",
@@ -433,6 +431,9 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
         "storage_binding_method", "storage_nested_fix_method", "storage_solve_horizon_method",
         "storage_start_end_method", "storage_state_end", "storage_state_reference_price",
         "storage_state_reference_value", "storage_state_start")),
+    # The energy capacity coefficients are named for the energy beside the flow's (constraint_flow_*_coeff).
+    *((85, "node", f"constraint{kind}_capacity_coeff", "storage", f"constraint_energy{kind}_capacity_coeff")
+      for kind in ("", "_cumulative_pre_built", "_in_construction", "_invested", "_retired")),
     (85, "node", "invest_cost", "storage", "invest_cost_energy"),
     (85, "node", "fixed_cost", "storage", "fixed_cost_energy"),
     (85, "node", "existing", "storage", "number_of_existing_storages"),

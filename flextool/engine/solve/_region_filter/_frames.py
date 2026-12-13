@@ -70,7 +70,6 @@ STORAGE_VIEW_FIELDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ("storage_tie", (("p", "p"), ("n", "n"))),
     ("storage_group_scale", (("n", "n"),)),
     ("storage_combined_limit", (("p", "p"),)),
-    ("storage_exclusive", (("p", "p"),)),
     ("connection_cost_sink", (("p", "p"),)),
 )
 

@@ -3,10 +3,10 @@ discharge in user constraints (``constraint_charge_coeff`` / ``constraint_discha
 capacity margin (data version 85, ST-5a): the hand-derived cases of ``specs/release_4.8.0/st5/spec.md`` and their
 twins.
 
-The bases are ST-3a's and ST-4's (``tests/model/test_round_trip_storage.py``, ``test_separate_storage.py``): balance node
-``elec``, unit ``cheap`` (10 CUR/MWh), unit ``peak`` (100 CUR/MWh, 200 MW), 1-h steps, k the operating-cost factor read
-from a known cost.  The separate storage: E 100, C 20, D 15, eta_c 0.8, eta_d 0.75.  The round_trip storage: E 100,
-F 22.5, rte 0.81 (eta 0.9).  The H1 / R1 load: 2 steps, elec [0, -80], cheap available only in t1, empty at the start.
+The base is ST-3a's (``tests/model/test_round_trip_storage.py``): balance node ``elec``, unit ``cheap`` (10 CUR/MWh),
+unit ``peak`` (100 CUR/MWh, 200 MW), 1-h steps, k the operating-cost factor read from a known cost.  The storage:
+E 100, F 22.5, efficiency 0.81 (0.9 each way).  The R1 load: 2 steps, elec [0, -80], cheap available only in t1, empty
+at the start.
 
 A charge profile or coefficient acts on the charge measured into the storage, a discharge one on the discharge
 measured at the node (D46), as the sizes.
@@ -16,9 +16,8 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import RunCache, b64, b64_auto, utf8
+from tests.engine._unit_db import RunCache, b64, utf8
 from tests.model.test_round_trip_storage import R1_BASE, R1_SIZES, _base, _flows, _obj, _round_trip, _short_map
-from tests.model.test_separate_storage import H1_BASE, H1_COST, NAMES, SIZES, _separate, _twin
 
 _RUNS = RunCache()
 R1_COST = 6225.0
@@ -34,12 +33,6 @@ def _run(tmp_path_factory, base, part, name: str, extra: tuple[list, list] = ([]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=name, values=base[1] + part[1] + extra[1],
                                   base_chain=["init"], entities=base[0] + part[0] + extra[0])
     return list(steps.values())[-1]
-
-
-def _k_separate(tmp_path_factory) -> float:
-    step = _run(tmp_path_factory, _base(**H1_BASE), _separate(**SIZES, charge_discharge_method="combined_limit"),
-                "fl_h1")
-    return _obj(step) / H1_COST
 
 
 def _k_round_trip(tmp_path_factory) -> float:
@@ -71,58 +64,7 @@ def _join(*parts: tuple[list, list]) -> tuple[list, list]:
     return [e for p in parts for e in p[0]], [v for p in parts for v in p[1]]
 
 
-def _assert_twins(a, b) -> None:
-    assert _obj(a) == pytest.approx(_obj(b), rel=1e-9)
-    fa, fb = _flows(a), _flows(b)
-    mapped = {tuple(NAMES.get(x, x) for x in key): v for key, v in fa.items()}
-    for key, values in fb.items():
-        assert mapped.get(key, [0.0] * len(values)) == pytest.approx(values, abs=1e-7), key
-    for key, values in mapped.items():
-        assert fb.get(key, [0.0] * len(values)) == pytest.approx(values, abs=1e-7), key
-
-
-# ── P1, P2: profiles on a separate storage's units ───────────────────────────────────────────────────────────────
-#
-# P1, discharge upper_limit [1, 0.5]: the discharge in t2 is at most 0.5 * 15 = 7.5 at elec, drawing 10 from the
-# storage, so it charges 10 in t1 (drawing 12.5).  Peak 72.5.  Cost 12.5 * 10 + 72.5 * 100 = 7375.
-# P2, charge fixed [0.25, 0]: the charge in t1 is 0.25 * 20 = 5 into the storage (drawing 6.25); t2 discharges what is
-# stored: 5 * 0.75 = 3.75.  Peak 76.25.  Cost 62.5 + 7625 = 7687.5.
-# The twin carries the profile on unit__node__profile (dis, elec) / (chg, bat).
-
-SEPARATE_PROFILES = {
-    "p1": ("discharge", [1.0, 0.5], "upper_limit", ["dis", "elec", "f"], [10.0, 0.0], [0.0, 7.5], 7375.0),
-    "p2": ("charge", [0.25, 0.0], "fixed", ["chg", "bat", "f"], [5.0, 0.0], [0.0, 3.75], 7687.5),
-}
-
-
-def _separate_profile(tmp_path_factory, case: str):
-    target, values, method, _twin_link, *_ = SEPARATE_PROFILES[case]
-    return _run(tmp_path_factory, _base(**H1_BASE), _separate(**SIZES, charge_discharge_method="simultaneous_allowed"),
-                f"fl_{case}", _profile("storage__profile", ["S", "f"], values, method, target))
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("case", list(SEPARATE_PROFILES))
-def test_separate_profiles(tmp_path_factory, case) -> None:
-    *_, charge, discharge, cost = SEPARATE_PROFILES[case]
-    step = _separate_profile(tmp_path_factory, case)
-    flows = _flows(step)
-    assert flows[("S|charge", "elec", "S|state")][:2] == pytest.approx(charge, abs=1e-6)
-    assert flows[("S|discharge", "S|state", "elec")][:2] == pytest.approx(discharge, abs=1e-6)
-    assert _obj(step) == pytest.approx(_k_separate(tmp_path_factory) * cost, rel=1e-9)
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("case", list(SEPARATE_PROFILES))
-def test_separate_profile_twins(tmp_path_factory, case) -> None:
-    _target, values, method, link, *_ = SEPARATE_PROFILES[case]
-    a = _separate_profile(tmp_path_factory, case)
-    b = _run(tmp_path_factory, _base(**H1_BASE), _twin(storage_state_start=0.0), f"fl_{case}_twin",
-             _profile("unit__node__profile", link, values, method))
-    _assert_twins(a, b)
-
-
-# ── P3: profiles on a round_trip storage's one connection ───────────────────────────────────────────────────────
+# ── P3: profiles on a built-in storage's one connection ─────────────────────────────────────────────────────────
 #
 # No twin: a connection profile acts on both its arcs.
 #   discharge upper_limit [0.1, 0.4]: the discharge in t2 is at most 0.4 * 22.5 = 9 at elec, drawing 10 from the
@@ -138,7 +80,7 @@ ROUND_TRIP_PROFILES = {
     "discharge": ("discharge", [0.1, 0.4], [10.0, 0.0], [0.0, 9.0], 1000.0 / 9.0 + 7100.0, {}),
     "charge": ("charge", [1.0, 0.1], [22.5, 0.0], [0.0, 20.25], 6225.0, {}),
     "signed": ("discharge", [0.1, 0.4], [9.0, 0.0], [0.0, 9.0], 7190.0,
-               dict(round_trip_efficiency=1.0, charge_discharge_method="simultaneous_allowed")),
+               dict(efficiency=1.0, storage_method="round_trip_simultaneous_allowed")),
 }
 
 
@@ -176,46 +118,7 @@ def test_round_trip_profile_beside_a_unit_profile(tmp_path_factory) -> None:
     assert flows[("S|flow", "S|state", "elec")][:2] == pytest.approx([0.0, 9.0], abs=1e-6)
 
 
-# ── C1-C4: the charge and the discharge in user constraints ─────────────────────────────────────────────────────
-#
-# C1 separate, discharge 1 <= 6 in every step: d2 6 (drawing 8), c1 8 (drawing 10), peak 74, cost 100 + 7400 = 7500.
-# C2 separate, charge 1 + discharge 1 <= 12: c1 12 (drawing 15), d2 9, peak 71, cost 150 + 7100 = 7250.
-# C1 and C2 have twins: constraint_flow_coeff on the output arcs of dis and chg.
-
-SEPARATE_COEFFS = {
-    "c1": (6.0, dict(constraint_discharge_coeff=_coeff(1.0)), [8.0, 0.0], [0.0, 6.0], 7500.0),
-    "c2": (12.0, dict(constraint_charge_coeff=_coeff(1.0), constraint_discharge_coeff=_coeff(1.0)), [12.0, 0.0],
-           [0.0, 9.0], 7250.0),
-}
-
-
-def _separate_coeff(tmp_path_factory, case: str):
-    constant, coeffs, *_ = SEPARATE_COEFFS[case]
-    return _run(tmp_path_factory, _base(**H1_BASE),
-                _separate(**SIZES, charge_discharge_method="simultaneous_allowed", **coeffs), f"fl_{case}",
-                _constraint(constant))
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("case", list(SEPARATE_COEFFS))
-def test_separate_constraint_coefficients(tmp_path_factory, case) -> None:
-    *_, charge, discharge, cost = SEPARATE_COEFFS[case]
-    step = _separate_coeff(tmp_path_factory, case)
-    flows = _flows(step)
-    assert flows[("S|charge", "elec", "S|state")][:2] == pytest.approx(charge, abs=1e-6)
-    assert flows[("S|discharge", "S|state", "elec")][:2] == pytest.approx(discharge, abs=1e-6)
-    assert _obj(step) == pytest.approx(_k_separate(tmp_path_factory) * cost, rel=1e-9)
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("case", list(SEPARATE_COEFFS))
-def test_separate_constraint_coefficient_twins(tmp_path_factory, case) -> None:
-    constant, coeffs, *_ = SEPARATE_COEFFS[case]
-    arcs = {"constraint_charge_coeff": ["chg", "bat"], "constraint_discharge_coeff": ["dis", "elec"]}
-    values = [["unit__outputNode", arcs[name], "constraint_flow_coeff", v] for name, v in coeffs.items()]
-    b = _run(tmp_path_factory, _base(**H1_BASE), _twin(storage_state_start=0.0), f"fl_{case}_twin",
-             _join(_constraint(constant), ([], values)))
-    _assert_twins(_separate_coeff(tmp_path_factory, case), b)
+# ── C3, C4: the charge in user constraints ──────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.solver
@@ -255,9 +158,9 @@ def test_round_trip_charge_coefficient_in_the_storage_unit(tmp_path_factory) -> 
 # absolute margin of 20 MW.  The row: 60 - cheap + (discharge - charging draw at elec) >= 20 with cheap = 50 + draw -
 # discharge, i.e. discharge - draw >= 10.
 #   CM1: S full, discharge costs 20 CUR/MWh (more than cheap): it discharges exactly 10 (without the margin: 0).
-#   CM2 (separate): S half full, simultaneous_allowed, the charge fixed by a profile at 0.5 (10 into the storage, drawing
+#   CM2: S half full, simultaneous_allowed, the charge fixed by a profile at 0.5 (11.25 into the storage, drawing
 #   12.5); the margin is 10 and elec -40: 60 - (40 + 12.5 - d) >= 10, so d = 2.5 (the charging draw counts as demand).
-# Twins: node_is_the_storage + connection / units (the same LP up to names).
+# Twin: node_is_the_storage + a connection.
 
 
 def _cm_base(inflow: float, margin: float) -> tuple[list, list]:
@@ -273,27 +176,24 @@ def _cm_base(inflow: float, margin: float) -> tuple[list, list]:
 CM_STORAGE = dict(storage_state_start=1.0, other_operational_cost=20.0)
 
 
+def _cm1(tmp_path_factory):
+    return _run(tmp_path_factory, _cm_base(-50.0, 20.0),
+                _round_trip(number_of_existing_storages=1.0, **R1_SIZES, **CM_STORAGE), "fl_cm1_round_trip")
+
+
 @pytest.mark.solver
-@pytest.mark.parametrize("method", ["separate", "round_trip"])
-def test_cm1_discharge_counts_by_flow(tmp_path_factory, method) -> None:
-    part = (_separate(**SIZES, charge_discharge_method="simultaneous_allowed", **CM_STORAGE) if method == "separate"
-            else _round_trip(number_of_existing_storages=1.0, **R1_SIZES, **CM_STORAGE))
-    step = _run(tmp_path_factory, _cm_base(-50.0, 20.0), part, f"fl_cm1_{method}")
-    discharge = ("S|discharge", "S|state", "elec") if method == "separate" else ("S|flow", "S|state", "elec")
-    assert _flows(step)[discharge][0] == pytest.approx(10.0, abs=1e-6)
+def test_cm1_discharge_counts_by_flow(tmp_path_factory) -> None:
+    step = _cm1(tmp_path_factory)
+    assert _flows(step)[("S|flow", "S|state", "elec")][0] == pytest.approx(10.0, abs=1e-6)
     assert step.solution.value("vq_capacity_margin")["value"].sum() == pytest.approx(0.0, abs=1e-9)
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("method", ["separate", "round_trip"])
-def test_cm1_cost(tmp_path_factory, method) -> None:
+def test_cm1_cost(tmp_path_factory) -> None:
     """CM1's cost: cheap 40 * 10 + the discharge 10 * 20 = 600, against the base's 50 * 10 = 500 without storage and
     margin (the same op factor)."""
     k = _obj(_run(tmp_path_factory, _cm_base(-50.0, 0.0), ([], []), "fl_cm_k")) / 500.0
-    part = (_separate(**SIZES, charge_discharge_method="simultaneous_allowed", **CM_STORAGE) if method == "separate"
-            else _round_trip(number_of_existing_storages=1.0, **R1_SIZES, **CM_STORAGE))
-    step = _run(tmp_path_factory, _cm_base(-50.0, 20.0), part, f"fl_cm1_{method}")
-    assert _obj(step) == pytest.approx(600.0 * k, rel=1e-9)
+    assert _obj(_cm1(tmp_path_factory)) == pytest.approx(600.0 * k, rel=1e-9)
 
 
 @pytest.mark.solver
@@ -301,7 +201,7 @@ def test_cm2_round_trip_charging_counts_as_demand(tmp_path_factory) -> None:
     """CM2 for round_trip: the charge fixed at 0.5 * 22.5 = 11.25 into the storage draws 12.5, so d = 2.5 again."""
     step = _run(tmp_path_factory, _cm_base(-40.0, 10.0),
                 _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
-                            other_operational_cost=20.0, charge_discharge_method="simultaneous_allowed"),
+                            other_operational_cost=20.0, storage_method="round_trip_simultaneous_allowed"),
                 "fl_cm2_round_trip", _profile("storage__profile", ["S", "f"], [0.5], "fixed", "charge"))
     flows = _flows(step)
     assert flows[("S|flow", "elec", "S|state")][0] == pytest.approx(11.25, abs=1e-6)
@@ -309,55 +209,23 @@ def test_cm2_round_trip_charging_counts_as_demand(tmp_path_factory) -> None:
 
 
 @pytest.mark.solver
-def test_cm2_charging_counts_as_demand(tmp_path_factory) -> None:
-    step = _run(tmp_path_factory, _cm_base(-40.0, 10.0),
-                _separate(**SIZES, charge_discharge_method="simultaneous_allowed", storage_state_start=0.5,
-                          other_operational_cost=20.0), "fl_cm2",
-                _profile("storage__profile", ["S", "f"], [0.5], "fixed", "charge"))
-    flows = _flows(step)
-    assert flows[("S|charge", "elec", "S|state")][0] == pytest.approx(10.0, abs=1e-6)
-    assert flows[("S|discharge", "S|state", "elec")][0] == pytest.approx(2.5, abs=1e-6)
-
-
-@pytest.mark.solver
-@pytest.mark.parametrize("case", ["cm1_separate", "cm1_round_trip", "cm2"])
-def test_capacity_margin_twins(tmp_path_factory, case) -> None:
+def test_capacity_margin_twin(tmp_path_factory) -> None:
     from tests.model.test_round_trip_storage import _twin as _connection_twin
 
-    if case == "cm1_round_trip":
-        a = _run(tmp_path_factory, _cm_base(-50.0, 20.0),
-                 _round_trip(number_of_existing_storages=1.0, **R1_SIZES, **CM_STORAGE), "fl_cm1_round_trip")
-        b = _run(tmp_path_factory, _cm_base(-50.0, 20.0),
-                 _connection_twin(energy=100.0, flow=22.5, storage_state_start=1.0,
-                                  connection=dict(other_operational_cost=20.0)), "fl_cm1_round_trip_twin")
-        # The twin's connection pays its cost on both arcs; the storage discharges only (no charge here).
-        assert _obj(a) == pytest.approx(_obj(b), rel=1e-9)
-        return
-    if case == "cm1_separate":
-        a = _run(tmp_path_factory, _cm_base(-50.0, 20.0),
-                 _separate(**SIZES, charge_discharge_method="simultaneous_allowed", **CM_STORAGE), "fl_cm1_separate")
-        b = _run(tmp_path_factory, _cm_base(-50.0, 20.0),
-                 _twin(storage_state_start=1.0, arc=None, unit=None), "fl_cm1_separate_twin",
-                 ([], [["unit__outputNode", ["dis", "elec"], "other_operational_cost", b64_auto(20.0)]]))
-    else:
-        a = _run(tmp_path_factory, _cm_base(-40.0, 10.0),
-                 _separate(**SIZES, charge_discharge_method="simultaneous_allowed", storage_state_start=0.5,
-                           other_operational_cost=20.0), "fl_cm2",
-                 _profile("storage__profile", ["S", "f"], [0.5], "fixed", "charge"))
-        b = _run(tmp_path_factory, _cm_base(-40.0, 10.0), _twin(storage_state_start=0.5), "fl_cm2_twin",
-                 _join(([], [["unit__outputNode", ["dis", "elec"], "other_operational_cost", b64_auto(20.0)]]),
-                       _profile("unit__node__profile", ["chg", "bat", "f"], [0.5], "fixed")))
-    _assert_twins(a, b)
+    b = _run(tmp_path_factory, _cm_base(-50.0, 20.0),
+             _connection_twin(energy=100.0, flow=22.5, storage_state_start=1.0,
+                              connection=dict(other_operational_cost=20.0)), "fl_cm1_round_trip_twin")
+    # The twin's connection pays its cost on both arcs; the storage discharges only (no charge here).
+    assert _obj(_cm1(tmp_path_factory)) == pytest.approx(_obj(b), rel=1e-9)
 
 
 # ── guards (the view, a pure function) ──────────────────────────────────────────────────────────────────────────
 
 
-def _view(method: str = "separate", profiles=None, **params):
+def _view(method: str = "round_trip_combined_limit", profiles=None, **params):
     from flextool.engine.input._storage_view import build_storage_view
 
-    sizes = (dict(unit_size_flow=22.5) if method == "round_trip" else
-             dict(unit_size_charge=20.0, unit_size_discharge=15.0) if method == "separate" else {})
+    sizes = dict(unit_size_flow=22.5) if method != "node_is_the_storage" else {}
     params = {"unit_size_energy": 100.0, **sizes, **params}
     values = {name: {"S": v} for name, v in params.items() if v is not None}
     return build_storage_view(storages=["S"], links=[("S", "elec")], methods={"S": method},
@@ -368,10 +236,8 @@ def _view(method: str = "separate", profiles=None, **params):
 @pytest.mark.parametrize(("method", "params", "target", "match"), [
     ("node_is_the_storage", {}, "charge", r"storage__profile \(S, f\).*charge.*node_is_the_storage"),
     ("node_is_the_storage", {}, "discharge", r"storage__profile \(S, f\).*discharge.*node_is_the_storage"),
-    ("separate", dict(unit_size_charge=None, charge_discharge_method="discharge_only"), "charge",
-     r"storage__profile \(S, f\).*charge.*discharge_only"),
-    ("round_trip", dict(charge_discharge_method="charge_only"), "discharge",
-     r"storage__profile \(S, f\).*discharge.*charge_only"),
+    ("discharge_only", {}, "charge", r"storage__profile \(S, f\).*charge.*discharge_only"),
+    ("charge_only", {}, "discharge", r"storage__profile \(S, f\).*discharge.*charge_only"),
 ])
 def test_a_profile_on_a_flow_the_storage_lacks_is_an_error(method, params, target, match) -> None:
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -382,10 +248,8 @@ def test_a_profile_on_a_flow_the_storage_lacks_is_an_error(method, params, targe
 
 @pytest.mark.parametrize(("method", "params", "match"), [
     ("node_is_the_storage", dict(constraint_charge_coeff={"cap": 1.0}), "node_is_the_storage.*constraint_charge_coeff"),
-    ("separate", dict(unit_size_charge=None, charge_discharge_method="discharge_only",
-                      constraint_charge_coeff={"cap": 1.0}), "discharge_only.*constraint_charge_coeff"),
-    ("round_trip", dict(charge_discharge_method="charge_only", constraint_discharge_coeff={"cap": 1.0}),
-     "charge_only.*constraint_discharge_coeff"),
+    ("discharge_only", dict(constraint_charge_coeff={"cap": 1.0}), "discharge_only.*constraint_charge_coeff"),
+    ("charge_only", dict(constraint_discharge_coeff={"cap": 1.0}), "charge_only.*constraint_discharge_coeff"),
 ])
 def test_a_coefficient_on_a_flow_the_storage_lacks_is_an_error(method, params, match) -> None:
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -395,14 +259,11 @@ def test_a_coefficient_on_a_flow_the_storage_lacks_is_an_error(method, params, m
 
 
 def test_the_profile_links() -> None:
-    """Where each target lands: state on the state node; separate on its units (charge measured into the storage, at
-    S|state; discharge at elec); round_trip on its connection, kept to the arc into that node."""
-    sep = _view("separate", profiles={("S", "a"): ("state", "upper_limit"), ("S", "b"): ("charge", "fixed"),
-                                      ("S", "c"): ("discharge", "lower_limit")})
-    assert sep.profile_links[("S", "a")] == ("node__profile", ("S|state", "a"), "upper_limit", None)
-    assert sep.profile_links[("S", "b")] == ("unit__node__profile", ("S|charge", "S|state", "b"), "fixed", None)
-    assert sep.profile_links[("S", "c")] == ("unit__node__profile", ("S|discharge", "elec", "c"), "lower_limit", None)
-    rt = _view("round_trip", profiles={("S", "b"): ("charge", "fixed"), ("S", "c"): ("discharge", "upper_limit")})
+    """Where each target lands: state on the state node; charge and discharge on the built-in storage's connection,
+    kept to the arc into that node (charge measured into the storage, at S|state; discharge at elec)."""
+    rt = _view(profiles={("S", "a"): ("state", "upper_limit"), ("S", "b"): ("charge", "fixed"),
+                         ("S", "c"): ("discharge", "upper_limit")})
+    assert rt.profile_links[("S", "a")] == ("node__profile", ("S|state", "a"), "upper_limit", None)
     assert rt.profile_links[("S", "b")] == ("connection__profile", ("S|flow", "b"), "fixed", "S|state")
     assert rt.profile_links[("S", "c")] == ("connection__profile", ("S|flow", "c"), "upper_limit", "elec")
     nis = _view("node_is_the_storage", profiles={("S", "a"): ("state", "upper_limit")})

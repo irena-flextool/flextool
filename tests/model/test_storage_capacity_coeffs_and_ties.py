@@ -1,11 +1,11 @@
-"""A built-in storage's flow capacities in user constraints (``constraint_flow_capacity_coeff`` and the charge /
-discharge versions, in service / invested / retired) and ``tie_energy_power_ratio_method`` (data version 85, ST-8,
-``specs/release_4.8.0/st8/spec.md``): the hand-derived cases and their twins, the view's mapping and the notes.
+"""A built-in storage's energy and flow capacities in user constraints (``constraint_energy_capacity_coeff`` and
+``constraint_flow_capacity_coeff``, in service / invested / retired) and ``tie_energy_power_ratio_method`` (data
+version 85, ST-8, ``specs/release_4.8.0/st8/spec.md``): the hand-derived cases and their twins, the view's mapping
+and the notes.
 
-The bases are ST-3a's R3 and ST-4's H3 (``tests/model/test_round_trip_storage.py``, ``test_separate_storage.py``):
-node ``elec``, unit ``cheap`` (available where given), no ``peak`` unit (unserved energy costs the node's
-penalty 10 000), one investment period, invest costs 1 per kW(h), unit sizes 100.  round_trip rte 0.81 (0.9 each
-way); separate eta_c 0.8, eta_d 0.75.
+The base is ST-3a's R3 (``tests/model/test_round_trip_storage.py``): node ``elec``, unit ``cheap`` (available where
+given), no ``peak`` unit (unserved energy costs the node's penalty 10 000), one investment period, invest costs 1 per
+kW(h), unit sizes 100, efficiency 0.81 (0.9 each way).
 """
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 from tests.engine._unit_db import RunCache, b64
 from tests.model.test_round_trip_storage import R3_BASE, _base, _capacity, _obj, _round_trip
 from tests.model.test_round_trip_storage import _twin_parts as _rt_twin
-from tests.model.test_separate_storage import _separate
 from flextool.update_flextool.db_handle import open_database_mapping
 
 _RUNS = RunCache()
@@ -50,14 +49,14 @@ def _constraints(**senses: tuple[str, float]) -> tuple[list, list]:
 # ── D: a duration range (2-8 h) on a round_trip storage invested part by part ───────────────────────────────────
 #
 # Both invest costs (each part on its own).  dur_max: E - 8 F <= 0; dur_min: E - 2 F >= 0, on the capacities in
-# service (constraint_capacity_coeff on the energy, constraint_flow_capacity_coeff on the flow).
+# service (constraint_energy_capacity_coeff on the energy, constraint_flow_capacity_coeff on the flow).
 #   upper: 18 steps; cheap in t1-t9; elec -1 in t10-t18.  The storage gives 9 MWh at elec, 9 / 0.9 = 10 from the
 #   storage, so E 10; it charges 10 into the storage in 9 h, so F 10/9 (above the 1 MW discharge): 9 h.  dur_max
 #   gives F >= 10 / 8 = 1.25.  E 10, F 1.25.
 #   lower: 2 steps; cheap in t1; elec -10 in t2.  E 11.11 and F 11.11 (charge 11.11 in t1, discharge 10 at elec in
 #   t2): 1 h.  dur_min gives E >= 2 F = 22.22.  E 22.22, F 11.11.
 DURATION = _constraints(dur_max=("less_than", 0.0), dur_min=("greater_than", 0.0))
-D_COEFFS = dict(constraint_capacity_coeff=_coeffs(dur_max=1.0, dur_min=1.0),
+D_COEFFS = dict(constraint_energy_capacity_coeff=_coeffs(dur_max=1.0, dur_min=1.0),
                 constraint_flow_capacity_coeff=_coeffs(dur_max=-8.0, dur_min=-2.0))
 D_STORAGE = dict(unit_size_energy=100.0, unit_size_flow=100.0, invest_cost_energy=1.0, invest_cost_flow=1.0, **INVEST)
 D_CASES = {
@@ -85,7 +84,7 @@ def test_duration_range_twin(tmp_path_factory) -> None:
     base = _base(**D_CASES["lower"][0])
     a = _run(tmp_path_factory, base, _round_trip(**D_STORAGE, **D_COEFFS), "d_lower", DURATION)
     twin = _rt_twin(dict(energy=100.0, flow=100.0, count=None, invest_cost_energy=1.0, storage_state_start=0.0,
-                         constraint_capacity_coeff=D_COEFFS["constraint_capacity_coeff"], **INVEST,
+                         constraint_energy_capacity_coeff=D_COEFFS["constraint_energy_capacity_coeff"], **INVEST,
                          connection=dict(invest_cost=1.0, constraint_capacity_coeff=D_COEFFS[
                              "constraint_flow_capacity_coeff"], **INVEST)))
     b = _run(tmp_path_factory, base, twin, "d_lower_twin", DURATION)
@@ -93,38 +92,16 @@ def test_duration_range_twin(tmp_path_factory) -> None:
     assert _capacity(b, "v_invest_p", "p", "link", 100.0) == pytest.approx(100.0 / 9.0, rel=1e-6)
 
 
-# ── M: a MW cap on a separate storage's charging capacity ───────────────────────────────────────────────────────
-#
-# H3 with every part on its own (E 53.33, C 13.33, D 10 without the cap).  cap: charging capacity <= 10.  The storage
-# stores 4 x 10 = 40 in t1-t4 (E 40) and gives 40 x 0.75 = 30 at elec over t5-t8: D 7.5, 2.5 unserved per step.
-@pytest.mark.solver
-def test_mw_cap_on_the_charging_capacity(tmp_path_factory) -> None:
-    storage = dict(unit_size_energy=100.0, unit_size_charge=100.0, unit_size_discharge=100.0, invest_cost_energy=1.0,
-                   invest_cost_charge=1.0, invest_cost_discharge=1.0, charge_discharge_method="simultaneous_allowed",
-                   **INVEST)
-    step = _run(tmp_path_factory, _base(**R3_BASE),
-                _separate(**storage, constraint_charge_capacity_coeff=_coeffs(cap=1.0)), "m_cap",
-                _constraints(cap=("less_than", 10.0)))
-    assert _capacity(step, "v_invest_n", "n", "S|state", 100.0) == pytest.approx(40.0, rel=1e-6)
-    assert _capacity(step, "v_invest_p", "p", "S|charge", 100.0) == pytest.approx(10.0, rel=1e-6)
-    assert _capacity(step, "v_invest_p", "p", "S|discharge", 100.0) == pytest.approx(7.5, rel=1e-6)
-
-
 # ── T: tie_energy_power_ratio_method ─────────────────────────────────────────────────────────────────────────────
 #
 #   T1 round_trip, both invest costs (R3: E 44.44, F 11.11 on their own) + tie_by_unit_size: one count
 #      max(0.4444, 0.1111): E 44.44, F 44.44.
-#   T2 separate, all three invest costs (H3: E 53.33, C 13.33, D 10) + tie_by_unit_size: count 0.5333, each 53.33.
 #   T3 round_trip, fixed costs only (tied by the cost rule: 44.44 each) + not_tied: E 44.44, F 11.11 (no invest cost:
 #      each part is built at its fixed cost only, so as little as needed).
 T_CASES = {
-    "t1": ("round_trip", dict(unit_size_flow=100.0, invest_cost_energy=1.0, invest_cost_flow=1.0),
+    "t1": (dict(unit_size_flow=100.0, invest_cost_energy=1.0, invest_cost_flow=1.0),
            "tie_by_unit_size", 400.0 / 9.0, {"S|flow": 400.0 / 9.0}),
-    "t2": ("separate", dict(unit_size_charge=100.0, unit_size_discharge=100.0, invest_cost_energy=1.0,
-                            invest_cost_charge=1.0, invest_cost_discharge=1.0,
-                            charge_discharge_method="simultaneous_allowed"),
-           "tie_by_unit_size", 160.0 / 3.0, {"S|charge": 160.0 / 3.0, "S|discharge": 160.0 / 3.0}),
-    "t3": ("round_trip", dict(unit_size_flow=100.0, fixed_cost_energy=1.0, fixed_cost_flow=1.0),
+    "t3": (dict(unit_size_flow=100.0, fixed_cost_energy=1.0, fixed_cost_flow=1.0),
            "not_tied", 400.0 / 9.0, {"S|flow": 100.0 / 9.0}),
 }
 
@@ -132,10 +109,10 @@ T_CASES = {
 @pytest.mark.solver
 @pytest.mark.parametrize("case", list(T_CASES))
 def test_tie_method(tmp_path_factory, case) -> None:
-    method, params, tie, energy, flows = T_CASES[case]
-    build = _round_trip if method == "round_trip" else _separate
+    params, tie, energy, flows = T_CASES[case]
     step = _run(tmp_path_factory, _base(**R3_BASE),
-                build(unit_size_energy=100.0, tie_energy_power_ratio_method=tie, **params, **INVEST), f"t_{case}")
+                _round_trip(unit_size_energy=100.0, tie_energy_power_ratio_method=tie, **params, **INVEST),
+                f"t_{case}")
     assert _capacity(step, "v_invest_n", "n", "S|state", 100.0) == pytest.approx(energy, rel=1e-6)
     for process, value in flows.items():
         assert _capacity(step, "v_invest_p", "p", process, 100.0) == pytest.approx(value, rel=1e-6), process
@@ -159,7 +136,7 @@ def test_tied_units_pay_both_invest_costs(tmp_path_factory) -> None:
 # ── the view: the coefficients' engine parameters, guards, notes (pure functions) ──────────────────────────────
 
 
-def _view(method: str, warn: bool = False, **params):
+def _view(method: str = "round_trip_combined_limit", warn: bool = False, **params):
     from flextool.engine.input._storage_view import build_storage_view
 
     params = {"unit_size_energy": 100.0, **params}
@@ -178,37 +155,22 @@ def test_round_trip_coefficients_land_on_the_connection() -> None:
     (unit_size_flow x c), so a coefficient per storage unit is / c."""
     coeffs = {"constraint_flow_capacity_coeff": 2.0, "constraint_flow_invested_capacity_coeff": 3.0,
               "constraint_flow_retired_capacity_coeff": 4.0}
-    plain = _values(_view("round_trip", unit_size_flow=10.0, **coeffs).built_in["S"])
+    plain = _values(_view(unit_size_flow=10.0, **coeffs).built_in["S"])
     assert plain[("connection", ("S|flow",), "constraint_capacity_coeff")] == 2.0
     assert plain[("connection", ("S|flow",), "constraint_invested_capacity_coeff")] == 3.0
     assert plain[("connection", ("S|flow",), "constraint_retired_capacity_coeff")] == 4.0
-    converted = _values(_view("round_trip", unit_size_flow=10.0, unit_conversion=0.5, **coeffs).built_in["S"])
+    converted = _values(_view(unit_size_flow=10.0, unit_conversion=0.5, **coeffs).built_in["S"])
     assert converted[("connection", ("S|flow",), "constraint_capacity_coeff")] == 4.0
     assert converted[("connection", ("S|flow",), "virtual_unitsize")] == 5.0
 
 
-def test_separate_coefficients_land_on_each_unit() -> None:
-    names = {f"constraint_{p}{k}_capacity_coeff": (p, k) for p in ("charge", "discharge")
-             for k in ("", "_invested", "_retired")}
-    params = {name: float(i + 1) for i, name in enumerate(names)}
-    values = _values(_view("separate", unit_size_charge=20.0, unit_size_discharge=15.0, unit_conversion=0.5,
-                           **params).built_in["S"])
-    for name, (p, k) in names.items():
-        assert values[("unit", (f"S|{p}",), f"constraint{k}_capacity_coeff")] == params[name], name
-
-
 @pytest.mark.parametrize(("method", "params", "match"), [
-    ("separate", dict(unit_size_charge=20.0, unit_size_discharge=15.0, constraint_flow_capacity_coeff=1.0),
-     "separate.*constraint_flow_capacity_coeff"),
-    ("round_trip", dict(unit_size_flow=10.0, constraint_charge_invested_capacity_coeff=1.0),
-     "round_trip.*constraint_charge_invested_capacity_coeff"),
-    ("separate", dict(unit_size_charge=20.0, charge_discharge_method="charge_only",
-                      constraint_discharge_capacity_coeff=1.0), "charge_only.*constraint_discharge_capacity_coeff"),
+    ("node_is_the_storage", dict(constraint_flow_capacity_coeff=1.0), "node_is_the_storage.*constraint_flow_capacity_coeff"),
     ("node_is_the_storage", dict(tie_energy_power_ratio_method="not_tied"),
      "node_is_the_storage.*tie_energy_power_ratio_method"),
-    ("round_trip", dict(unit_size_flow=10.0, invest_cost_energy=1.0, tie_energy_power_ratio_method="not_tied",
+    ("round_trip_combined_limit", dict(unit_size_flow=10.0, invest_cost_energy=1.0, tie_energy_power_ratio_method="not_tied",
                         life_extension_years=5.0), "life_extension_years.*tie_by_unit_size instead of not_tied"),
-    ("round_trip", dict(unit_size_flow=10.0, tie_energy_power_ratio_method="tie_by_size", life_extension_years=5.0),
+    ("round_trip_combined_limit", dict(unit_size_flow=10.0, tie_energy_power_ratio_method="tie_by_size", life_extension_years=5.0),
      "tie_by_size, which this FlexTool does not know"),
 ])
 def test_guards(method, params, match) -> None:
@@ -219,15 +181,11 @@ def test_guards(method, params, match) -> None:
 
 
 @pytest.mark.parametrize(("method", "params", "how"), [
-    ("round_trip", dict(unit_size_flow=10.0, invest_cost_energy=1.0, invest_cost_flow=1.0,
+    ("round_trip_combined_limit", dict(unit_size_flow=10.0, invest_cost_energy=1.0, invest_cost_flow=1.0,
                         tie_energy_power_ratio_method="tie_by_unit_size"),
      "invested together (tie_energy_power_ratio_method tie_by_unit_size: in the ratio of the unit sizes)"),
-    ("round_trip", dict(unit_size_flow=10.0, tie_energy_power_ratio_method="not_tied"),
+    ("round_trip_combined_limit", dict(unit_size_flow=10.0, tie_energy_power_ratio_method="not_tied"),
      "invested separately (tie_energy_power_ratio_method not_tied: each part on its own)"),
-    ("separate", dict(unit_size_charge=20.0, unit_size_discharge=15.0, invest_cost_charge=1.0,
-                      tie_energy_power_ratio_method="not_tied", charge_discharge_method="simultaneous_allowed"),
-     "charge invested separately (tie_energy_power_ratio_method not_tied: each part on its own); discharge invested "
-     "separately (tie_energy_power_ratio_method not_tied: each part on its own)"),
 ])
 def test_w0314_names_the_tie_method(method, params, how) -> None:
     from tests._support.coded_warnings import capture_coded

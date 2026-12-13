@@ -2,8 +2,8 @@
 conversion; ``specs/release_4.8.0/fl1/spec.md``).
 
 The database is ``tests/update_flextool/_v84_storage_db.py`` upgraded to the current version: ``bat`` converts to a
-*round_trip* storage on ``elec`` (``round_trip_efficiency`` 0.9² = 0.81), ``res`` does not (two connections).  The
-rules are those of ``flextool-flatten-storages`` (``tests/model/test_flatten_storages.py``); here only the in-place
+built-in storage (*round_trip_simultaneous_allowed*) on ``elec`` (``efficiency`` 0.9² = 0.81), ``res`` does not (two
+connections).  The rules are those of ``flextool-flatten-storages`` (``tests/model/test_flatten_storages.py``); here only the in-place
 handling is checked: the conversion and its marker are one transaction in the database itself (whole or not at all,
 also against another writer or a crash), the reports land beside it, a dry run changes nothing.
 """
@@ -44,15 +44,15 @@ def test_converts_in_place_and_reports_beside_it(db: Path) -> None:
     result = fs.flatten_in_place(db)
     assert list(result.converted) == ["bat"] and result.written
     assert result.refused == {"res": [v84.RES_REASON]}
-    assert v84.storages(db) == {"bat": "round_trip", "res": "node_is_the_storage"}
+    assert v84.storages(db) == {"bat": "round_trip_simultaneous_allowed", "res": "node_is_the_storage"}
     assert "bat" not in v84.nodes(db) and "res" in v84.nodes(db)
     text = (db.parent / "model.flatten_storages.txt").read_text(encoding="utf-8")
-    assert "bat -> storage bat (round_trip) on node elec" in text
-    assert "round_trip_efficiency = 0.81 (A) <- connection link efficiency 0.9" in text
+    assert "bat -> storage bat (round_trip_simultaneous_allowed) on node elec" in text
+    assert "efficiency = 0.81 (A) <- connection link efficiency 0.9" in text
     assert (db.parent / "model.flatten_storages.json").is_file()
     assert fs.converted_marker(db).endswith("|bat")
     assert fs.summary_lines(result) == [
-        "converted: storage bat (round_trip) on node elec, from node bat",
+        "converted: storage bat (round_trip_simultaneous_allowed) on node elec, from node bat",
         f"not converted: storage res: {v84.RES_REASON}",
     ]
     # Nothing else is left beside it: no temporary copy, no lock file.
@@ -95,7 +95,7 @@ def test_nothing_left_to_convert_still_marks_the_database(db: Path) -> None:
     fs.flatten_in_place(db)                     # bat converted; res stays
     result = fs.flatten_in_place(db)
     assert result.converted == {} and not result.written
-    assert v84.storages(db) == {"bat": "round_trip", "res": "node_is_the_storage"}
+    assert v84.storages(db) == {"bat": "round_trip_simultaneous_allowed", "res": "node_is_the_storage"}
     assert fs.converted_marker(db).endswith("|none")
     assert "not converted: storage res" in (db.parent / "model.flatten_storages.txt").read_text(encoding="utf-8")
 
@@ -128,7 +128,7 @@ def test_a_commit_of_another_program_meanwhile_survives(db: Path, monkeypatch: p
     assert v84.storages(db)["bat"] == "node_is_the_storage" and fs.converted_marker(db) is None
     monkeypatch.setattr(fs, "apply_flattening", real_apply)
     fs.flatten_in_place(db)
-    assert v84.storages(db)["bat"] == "round_trip" and "added_by_editor" in _entities(db)
+    assert v84.storages(db)["bat"] == "round_trip_simultaneous_allowed" and "added_by_editor" in _entities(db)
 
 
 def test_a_crash_inside_the_commit_rolls_back(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
