@@ -531,6 +531,14 @@ Behaviour changes).
 
 ### Improvements
 
+- **Long parameter descriptions are laid out in lines.** A description now starts with a one-line summary (its unit
+  first, as before), followed by one bullet line per option, method or case and short paragraphs, instead of many
+  sentences in one paragraph: all storage parameters (`storage_method` has one bullet per method) and the long
+  descriptions of units, connections, nodes, groups, solves and the other classes. Nothing is left out. The
+  database migration updates these descriptions in your database (data version 87); a description you edited
+  yourself is kept. The parameter catalogue shows the lines, the Excel input workbooks keep them in the
+  description row and the note on each parameter name, and the AI assistant's list of a class's parameters shows
+  each summary line. Spine Toolbox shows the text as one paragraph in its tooltips for now.
 - **The Project drop-down in the main window shows as many projects as fit on the monitor** (it showed ten and
   scrolled). It is sized each time it opens, so it follows the monitor, the window position and the font size;
   at least ten rows when the screen is short.

@@ -238,6 +238,14 @@ def test_describe_parameter_uses_the_shipped_schema(ctx) -> None:
     assert out["schema_note"] == "This is the parameter as this FlexTool defines it."
     listing = _call(ctx, "describe_parameter", entity_class="node")
     assert "penalty_up" in {p["parameter"] for p in listing["parameters"]}
+    # A class listing gives each description's summary (its first line); one parameter gives the whole text.
+    storage = {p["parameter"]: p for p in _call(ctx, "describe_parameter", entity_class="storage")["parameters"]}
+    summary = storage["storage_method"]["description"]
+    method = _call(ctx, "describe_parameter", entity_class="storage", parameter="storage_method")
+    assert "\n\n- round_trip_combined_limit (default): " in method["description"]
+    first_line = method["description"].split("\n")[0]
+    assert summary.startswith("[choice] How the storage is modelled.") and "\n" not in summary
+    assert first_line.startswith(summary.removesuffix("…"))
 
 
 def test_unknown_names_answer_with_similar_ones(ctx) -> None:

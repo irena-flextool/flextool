@@ -150,6 +150,8 @@ def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> 
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="unit", name="conversion_method")["description"]
+    # A description laid out in lines (a summary, then one bullet per method): the cell and the note keep the lines.
+    assert "\n\n- constant_efficiency (default): " in description
     ws = wb["unit_c"]
     col = _column_of(ws, 4, "conversion_method")
     assert ws.row_dimensions[1].height == 60

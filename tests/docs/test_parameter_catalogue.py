@@ -16,7 +16,7 @@ import pytest
 from flextool.assistant import docs_store
 from flextool.docs_build import render_pages, scope
 from flextool.docs_build.__main__ import main as docs_build_main
-from flextool.docs_build.parameters import STOCHASTIC_TIME_WORDS, escape_cell, parameter_record
+from flextool.docs_build.parameters import STOCHASTIC_TIME_WORDS, description_cell, escape_cell, parameter_record
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 REPO = Path(__file__).resolve().parents[2]
@@ -47,6 +47,16 @@ def test_the_page_has_every_parameter_once_and_is_web_only() -> None:
 
 def test_cells_are_escaped() -> None:
     assert escape_cell("a | b\nc\r\n d") == r"a \| b c d"
+
+
+def test_a_laid_out_description_keeps_its_lines_in_its_cell() -> None:
+    """A table cell holds no Markdown list: the lines are joined by <br>, a bullet is a • item, the blank lines
+    between blocks go."""
+    assert description_cell("What it is.\n\n- a: x | y.\n- b:  z.\n\nNote.") == r"What it is.<br>• a: x \| y.<br>• b: z.<br>Note."
+    page = render_pages(DOCS)[scope.PARAMETER_CATALOGUE_PAGE]
+    row = next(line for line in page.splitlines() if line.startswith("| `storage_method` |"))
+    assert "through one flow capacity (unit_size_flow).<br>• round_trip_combined_limit (default): charge" in row
+    assert "\n" not in row and "<br><br>" not in row
 
 
 @pytest.mark.parametrize(("entity_class", "parameter"), [

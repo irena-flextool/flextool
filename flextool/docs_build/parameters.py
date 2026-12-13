@@ -146,9 +146,11 @@ def class_description(entity_class: str) -> str:
 
 
 def _definition(description: str) -> str:
+    """The description without its unit bracket, its lines kept (a summary line, then bullet lines and paragraphs
+    separated by blank lines; ``tests/docs/test_description_layout.py``), the spaces within each line collapsed."""
     mark = bracket(description)
     text = description[len(mark):] if mark else description
-    return " ".join(text.split())
+    return "\n".join(" ".join(line.split()) for line in text.strip().split("\n"))
 
 
 def _exact_rank_words(value_types: tuple[tuple[str, int], ...]) -> bool:
@@ -291,6 +293,14 @@ def escape_cell(text: str) -> str:
     return " ".join(text.split()).replace("|", r"\|")
 
 
+def description_cell(text: str) -> str:
+    """A description (:func:`_definition`) for one Markdown table cell: each line escaped (:func:`escape_cell`), a
+    bullet line (``- ``) as a ``•`` item, the lines joined by ``<br>`` (a table cell holds no Markdown list); the
+    blank lines between blocks are dropped."""
+    lines = [escape_cell(line) for line in text.split("\n") if line.strip()]
+    return "<br>".join(f"• {line[2:]}" if line.startswith("- ") else line for line in lines)
+
+
 def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
     """The parameter catalogue page (Markdown).  *markdown_root* is not read: the page comes from the code."""
     del markdown_root
@@ -331,7 +341,7 @@ def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
         for r in rows:
             cells = [f"`{r.parameter}`", r.unit or "", r.allowed_shapes, default_text(r.default),
                      ", ".join(r.value_list or ()), r.group or "", r.definition]
-            out.append("| " + " | ".join(escape_cell(c) for c in cells) + " |")
+            out.append("| " + " | ".join([*(escape_cell(c) for c in cells[:-1]), description_cell(cells[-1])]) + " |")
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
 

@@ -703,7 +703,9 @@ def describe_parameter(ctx: AssistantContext, args: dict) -> Fit | dict:
         rows = []
         for p in sorted(schema.class_parameters(entity_class), key=lambda p: p.name):
             unit, _ = unit_of(None, entity_class, p.name, None)
-            rows.append({"parameter": p.name, "unit": unit, "group": p.group, "description": cap_text(p.description, 160)})
+            # The summary: the first line of the description (the details follow on its next lines).
+            summary = p.description.split("\n", 1)[0]
+            rows.append({"parameter": p.name, "unit": unit, "group": p.group, "description": cap_text(summary, 160)})
         payload = {"entity_class": entity_class, "description": cls.description,
                    "dimensions": list(cls.dimensions) or [entity_class], "parameters": rows,
                    "schema_note": "These are the parameters as this FlexTool defines them."}
