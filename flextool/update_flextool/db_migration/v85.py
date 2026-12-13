@@ -95,9 +95,9 @@ _RP_STORAGE_WINDOW_TEXT = (
 _METHOD_TEXT = (
     "[choice] How the storage is modelled. The built-in methods charge and discharge the storage from its node "
     "(storage__node) through one flow capacity (unit_size_flow): round_trip_combined_limit (default): charge + "
-    "discharge at most the flow capacity in each step, with the square root of efficiency lost on the way in and "
+    "discharge at most the available flow capacity (availability x the flow capacity) in each step, with the square root of efficiency lost on the way in and "
     "the square root on the way out. round_trip_simultaneous_allowed: the same losses, charge and discharge each up "
-    "to the flow capacity (charging and discharging at once can burn energy through the losses). "
+    "to the available flow capacity (charging and discharging at once can burn energy through the losses). "
     "round_trip_exclusive_mip: the same losses, never charging and discharging in one step (an integer variable per "
     "step). charge_only: the storage only charges (e.g. a demand that must be stored first), losing efficiency on "
     "the way in. discharge_only: the storage only discharges (e.g. a reservoir with an inflow), losing efficiency on "
@@ -668,8 +668,9 @@ _STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
                                    "decides whether the parts are invested together.")),
     ("storage", "availability"): (
         ("Fraction of capacity available for storage. Constant, period, time, period+time or stochastic time.",
-         "Availability of the flow (power) capacity in each step. A built-in storage charges and discharges each "
-         "at most availability x the flow capacity (and its charge and discharge profiles are shares of that); "
+         "Availability of the flow (power) capacity in each step. A built-in storage's flow limits use availability "
+         "x the flow capacity (round_trip_combined_limit: charge + discharge together at most that; the other "
+         "methods: each direction), and its charge and discharge profiles are shares of it; "
          "node_is_the_storage flows through its units and connections, which have their own availability. It does "
          "not limit the energy capacity: stored energy stays stored while the storage cannot charge or discharge. "
          "It also scales the state profiles (storage__profile with profile_target state: a share of the energy "

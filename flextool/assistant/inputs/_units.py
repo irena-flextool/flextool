@@ -10,7 +10,8 @@ A node can set ``unit_of_measure`` (m3, t, MWh_th; default MWh). With *nodes* (a
 scenario) the MWh / MW / kWh / kW of a bracket are rewritten for the nodes the parameter is about
 (:func:`node_sources`): the amount tokens (MWh, kWh) to the node's unit A, the rate tokens (MW, kW) to its rate R
 (m3 -> m3/h) or the kilo forms. A storage's amounts are in its own ``unit_of_measure``, else its node's
-(``storage__node``); its discharging machine's size and costs in its node's (D57). Each token has
+(``storage__node``); its ``unit_conversion`` (node units per storage unit) and ``constraint_discharge_coeff`` (the
+discharge measured at the node) follow its node (D57). Each token has
 its own source (critique M8): ``unit__inputNode.startup_energy`` ``[MWh per MW started]`` takes MWh from the input
 node and MW from the unit's capacity side. Nodes of different units give ``Mixed units of measure!`` and the reason
 names them. The power features (reserves, inertia, non-synchronous share, capacity margin, ``MWs``, ``MVA``) are
@@ -216,6 +217,10 @@ class _Source:
         return self.unit or uom.units_of(self.nodes, node_units)
 
 
+#: Storage parameters measured at the storage's node even when the storage has its own ``unit_of_measure``.
+_STORAGE_AT_THE_NODE = frozenset({"unit_conversion", "constraint_discharge_coeff"})
+
+
 def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
                  nodes: NodeTopology) -> "tuple[_Source, _Source] | None":
     """``(amount source, rate source)`` of a parameter: which nodes its MWh / kWh and its MW / kW are of, or
@@ -229,8 +234,8 @@ def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
     if entity_class == "storage":
         own = nodes.storage_units.get(name)
         # A storage with its own unit_of_measure has its amounts in that unit (D57); unit_conversion is node units
-        # per storage unit.
-        if own is not None and parameter != "unit_conversion":
+        # per storage unit, and the discharge coefficient counts the discharge at the node.
+        if own is not None and parameter not in _STORAGE_AT_THE_NODE:
             src = _Source((), f"storage {name}", unit=own)
         else:
             src = _Source(nodes.storage_nodes.get(name, ()), f"the node of storage {name}")

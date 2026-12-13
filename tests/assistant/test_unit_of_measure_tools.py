@@ -65,6 +65,7 @@ def _unit(cls: str, parameter: str, byname: tuple[str, ...]) -> tuple[str | None
     ("storage", "invest_cost_energy", ("h2",), "CUR/(0.001 kg)"),
     ("storage", "unit_size_flow", ("h2",), "kg/h"),
     ("storage", "penalty_up", ("h2",), "CUR/kg"),
+    ("storage", "constraint_charge_coeff", ("h2",), "unit of the constraint per kg/h"),
     ("unit", "invest_cost", ("pump",), "CUR/(0.001 m3/h)"),
     ("unit", "startup_cost", ("pump",), "CUR/(m3/h)"),
     ("unit", "fixed_cost", ("chp",), "CUR/(kW + kW_th)/a"),
@@ -92,6 +93,8 @@ def test_input_units_follow_the_nodes(cls, parameter, byname, expected) -> None:
     ("group", "capacity_margin_absolute", ("g_water",), "MW"),
     # unit_conversion is node units per storage unit (MWh per kg), not one of the storage's amounts.
     ("storage", "unit_conversion", ("h2",), "node unit per storage unit"),
+    # The discharge coefficient counts the discharge at the node (MW of elec), not in the storage's kg/h.
+    ("storage", "constraint_discharge_coeff", ("h2",), "unit of the constraint per MW"),
     ("reserve__upDown__group", "reservation", ("r", "up", "g_water"), "MW"),
 ])
 def test_mwh_nodes_and_power_features_keep_the_default(cls, parameter, byname, expected) -> None:
