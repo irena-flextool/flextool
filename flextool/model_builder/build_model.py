@@ -391,7 +391,7 @@ class ModelBuilder:
 
                         # Storage coefficient: +1 per MWh of storage
                         storage_coeff = make_map([constraint_name], [1.0], index_name="constraint")
-                        self._add_param("storage", storage_node_name, "constraint_invested_capacity_coeff",
+                        self._add_param("storage", storage_node_name, "constraint_energy_invested_capacity_coeff",
                                         storage_coeff)
 
                         # Connection coefficient: -ratio per MW of connection

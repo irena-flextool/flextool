@@ -44,11 +44,13 @@ def _constraint(name: str, sense: str = "greater_than", constant: float | None =
 
 
 def _twin_values(cls: str, entity: str) -> list:
-    """``c_cap``: capacity coefficient 1; ``c_twin``: pre-built 1, invested 1, retired −1."""
-    return [[cls, entity, "constraint_capacity_coeff", _map({"c_cap": 1.0})],
-            [cls, entity, "constraint_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, "constraint_retired_capacity_coeff", _map({"c_twin": -1.0})]]
+    """``c_cap``: capacity coefficient 1; ``c_twin``: pre-built 1, invested 1, retired −1.  A storage's terms are
+    on its energy capacity (``constraint_energy_*``)."""
+    c = "constraint_energy" if cls == "storage" else "constraint"
+    return [[cls, entity, f"{c}_capacity_coeff", _map({"c_cap": 1.0})],
+            [cls, entity, f"{c}_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
+            [cls, entity, f"{c}_invested_capacity_coeff", _map({"c_twin": 1.0})],
+            [cls, entity, f"{c}_retired_capacity_coeff", _map({"c_twin": -1.0})]]
 
 
 TWIN_ENTITIES = [["constraint", "c_cap", None], ["constraint", "c_twin", None]]
