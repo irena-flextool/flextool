@@ -1154,13 +1154,12 @@ class TestResolveSharedAxisBounds:
 
 
 # ---------------------------------------------------------------------------
-# Issue B: x-axis pinned to requested duration regardless of data length
+# The time axis spans the rows drawn, not the requested duration
 # ---------------------------------------------------------------------------
 
-class TestXLimPinnedToDuration:
-    """Renderer keeps the x-axis at the requested duration even when the
-    underlying data is shorter — switching scenarios with different model
-    horizons should not change the visible time window.
+class TestXLimFollowsData:
+    """The time axis spans the rows that are drawn: a requested duration longer than the data does not squeeze
+    the data into the left part of the axis.
     """
 
     def _make_short_time_df(self, n_rows: int = 50) -> pd.DataFrame:
@@ -1174,19 +1173,17 @@ class TestXLimPinnedToDuration:
             rng.random((n_rows, 2)) * 10.0, index=index, columns=columns,
         )
 
-    def test_build_lines_figure_pins_xlim_to_expected_length(self):
-        """Direct call to _build_lines_figure with expected_x_length=100."""
+    def test_build_lines_figure_spans_its_rows(self):
         from flextool.plot_outputs.plot_lines import (
             _build_lines_figure, _compute_line_layout,
         )
         df = self._make_short_time_df(50)
-        time_index = df.index.astype(str)
         effective_plots = [(None, df)]
         layout = _compute_line_layout(
             effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
         )
         fig = _build_lines_figure(
-            effective_plots, "test", [], ["node"], time_index,
+            effective_plots, "test", [], ["node"], df.index.astype(str),
             subplots_per_row=1, legend_position="right",
             xlabel=None, ylabel=None,
             axis_bounds=None, axis_tick_format="1,.0f",
@@ -1194,69 +1191,32 @@ class TestXLimPinnedToDuration:
             layout=layout,
             shared_color_map=None,
             period_labels=None,
-            expected_x_length=100,
         )
-        ax = fig.axes[0]
-        lo, hi = ax.get_xlim()
-        # Half-step pad on either side of integer positions 0..99.
-        assert abs(lo - (-0.5)) < 1e-6, f"xlim lower={lo}"
-        assert abs(hi - 99.5) < 1e-6, f"xlim upper={hi}"
+        # Half a step of room on either side of the positions 0..49.
+        assert fig.axes[0].get_xlim() == pytest.approx((-0.5, 49.5))
         import matplotlib.pyplot as plt
         plt.close(fig)
 
-    def test_build_lines_figure_no_pin_when_expected_length_none(self):
-        """Without expected_x_length, matplotlib's default auto-scale wins."""
-        from flextool.plot_outputs.plot_lines import (
-            _build_lines_figure, _compute_line_layout,
-        )
-        df = self._make_short_time_df(50)
-        time_index = df.index.astype(str)
-        effective_plots = [(None, df)]
-        layout = _compute_line_layout(
-            effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
-        )
-        fig = _build_lines_figure(
-            effective_plots, "test", [], ["node"], time_index,
-            subplots_per_row=1, legend_position="right",
-            xlabel=None, ylabel=None,
-            axis_bounds=None, axis_tick_format="1,.0f",
-            always_include_zero_in_axis=True,
-            layout=layout,
-            shared_color_map=None,
-            period_labels=None,
-            expected_x_length=None,
-        )
-        ax = fig.axes[0]
-        lo, hi = ax.get_xlim()
-        # Auto-scale: stretches to data length 50 with matplotlib's small pad.
-        # Specifically, hi should not approach 100 (the duration we'd pass when
-        # the pin is active).
-        assert hi < 60, f"unexpectedly wide xlim hi={hi}"
-        import matplotlib.pyplot as plt
-        plt.close(fig)
-
-    def test_build_figure_from_plan_pins_xlim_via_plot_rows(self):
-        """Plan-based render path: passing plot_rows=(0, 100) against 50-row
-        data sets xlim to (-0.5, 99.5) — the renderer-side fix for the
-        viewer's duration setting.
-        """
+    @pytest.mark.parametrize("plot_rows, expected_hi", [
+        ((0, 100), 49.5),   # a window past the data's end: the 50 data rows
+        ((10, 30), 19.5),   # a window inside the data: its 20 rows
+        ((40, 100), 9.5),   # a window reaching past the end: rows 40..49
+    ])
+    def test_build_figure_from_plan_spans_the_rows_in_the_window(self, plot_rows, expected_hi):
         from flextool.plot_outputs.plan import (
             compute_live_plan, build_figure_from_plan,
         )
         df = self._make_short_time_df(50)
         cfg = PlotConfig(
-            plot_name="duration-pin",
+            plot_name="window",
             map_dimensions_for_plots=["t_e", "t_l"],
             legend="right",
         )
-        plan = compute_live_plan(df, cfg, "duration-pin")
+        plan = compute_live_plan(df, cfg, "window")
         assert plan is not None
-        # Request a duration much wider than the 50-row data we built.
-        fig = build_figure_from_plan(plan, file_index=0, plot_rows=(0, 100))
+        fig = build_figure_from_plan(plan, file_index=0, plot_rows=plot_rows)
         assert fig is not None
-        ax = fig.axes[0]
-        lo, hi = ax.get_xlim()
-        assert abs(hi - 99.5) < 1e-6, f"xlim hi={hi} not pinned to duration"
+        assert fig.axes[0].get_xlim() == pytest.approx((-0.5, expected_hi))
         import matplotlib.pyplot as plt
         plt.close(fig)
 

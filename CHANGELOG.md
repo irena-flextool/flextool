@@ -657,14 +657,16 @@ Behaviour changes).
 
 ### Fixes
 
-- **Weekly-average plots show single weeks.** The chunk-averaged time plots (`time_average_duration`, the weekly
-  "w" variants such as NodeGroup indicators, unit flows, node balance and costs) put three empty gap rows between
-  the chunks of different time blocks, so a block of one week was a lone point between gaps and was not drawn; the
-  saved plots also kept the hourly plots' time-axis width, squeezing the weeks into the left edge. The chunks now
-  restart at each time block (no chunk averages steps of two blocks), one empty row separates two blocks, and the
-  time axis spans the chunks. In every line plot (also the scenario comparison's dispatch lines) a point with no
-  neighbour on either side, such as a time block of one week or of one step, is drawn with a marker in its line's
-  colour; the other points stay unmarked. A gap row's time tick is not labelled a second time.
+- **Weekly-average plots show every week, fitted to the data.** The chunk-averaged time plots
+  (`time_average_duration`, the weekly "w" variants such as NodeGroup indicators, unit flows, node balance and
+  costs) drew nothing for a time block of one week: three empty gap rows surrounded a lone point, or a stacked area
+  of no width. Their stacks are now stacked bars, one per chunk, that touch within a time block and leave a gap
+  between blocks and periods (no edge lines). In every line plot (also the scenario comparison's dispatch lines) a
+  point with no neighbour on either side, such as a block of one week or of one step, gets a marker in its line's
+  colour. The chunks restart at each time block (no chunk averages steps of two blocks); each is the mean of the
+  steps it has, so a 3-day block is one point averaged over its 72 hours. Time plots now span the rows drawn: a
+  duration longer than the data (e.g. a weekly duration kept from a full-year run) no longer squeezes a few weeks
+  into the left edge, and a saved hourly plot whose window holds a timeline break no longer cuts off its last steps.
 - **Converting existing storages no longer refuses values a built-in storage carries.** The capacity coefficients
   of the connection or units in user constraints (`constraint_capacity_coeff`, `constraint_invested_capacity_coeff`,
   `constraint_retired_capacity_coeff`) become the storage's flow, charge or discharge capacity coefficients. An

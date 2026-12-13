@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 # stale plans get recomputed instead of silently mis-applied. Old JSONs
 # without a schema_version (or with a lower one) are ignored by
 # load_plot_plan and the GUI's compute_live_plan path takes over.
-PLAN_SCHEMA_VERSION = 3
+PLAN_SCHEMA_VERSION = 4
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +174,8 @@ class PlotPlan:
     value_label: str | None = None
     base_bar_length: float = 4.0
     skip_data_with_only_zeroes: bool = False
+    # A 'stack' plan of chunk averages (the weekly variants) draws one stacked bar per row instead of areas.
+    time_bars: bool = False
 
     # Per-subplot global y-axis range across full time series.
     # List of (min, max) tuples, one per effective_plot_spec entry.
@@ -257,6 +259,7 @@ def save_plot_plan(
         'value_label': plan.value_label,
         'base_bar_length': plan.base_bar_length,
         'skip_data_with_only_zeroes': plan.skip_data_with_only_zeroes,
+        'time_bars': plan.time_bars,
         'stack_levels': plan.stack_levels,
         'stack_level_names': plan.stack_level_names,
         'expand_axis_levels': plan.expand_axis_levels,
@@ -380,6 +383,7 @@ def load_plot_plan(
             value_label=meta.get('value_label'),
             base_bar_length=meta.get('base_bar_length', 4.0),
             skip_data_with_only_zeroes=meta.get('skip_data_with_only_zeroes', False),
+            time_bars=meta.get('time_bars', False),
             stack_levels=meta.get('stack_levels', []),
             stack_level_names=meta.get('stack_level_names', []),
             expand_axis_levels=meta.get('expand_axis_levels', []),
@@ -513,14 +517,10 @@ def build_figure_from_plan(
     time_vals = plan.time_index_values
     period_labels = plan.period_labels
     use_global_y_ranges = False
-    # *expected_x_length* pins the time-axis xlim to (start, end) regardless
-    # of how short the underlying data turns out to be — keeps the time
-    # axis stable when scenarios with different model horizons are compared
-    # side by side.  Only meaningful for time-series charts.
-    expected_x_length: int | None = None
+    # The time axis spans the rows of the window that hold data (a window reaching past the data's end does not
+    # widen it).
     if plot_rows is not None and plan.chart_type != 'bar':
         start, end = plot_rows
-        expected_x_length = max(0, end - start)
         actually_slicing = start > 0 or end < len(processed_df)
         if actually_slicing:
             processed_df = processed_df.iloc[start:end]
@@ -609,7 +609,6 @@ def build_figure_from_plan(
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             period_labels=period_labels,
-            expected_x_length=expected_x_length,
         )
     elif plan.chart_type == 'stack':
         from flextool.plot_outputs.plot_lines import _build_stack_figure
@@ -622,7 +621,7 @@ def build_figure_from_plan(
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             period_labels=period_labels,
-            expected_x_length=expected_x_length,
+            bars=plan.time_bars,
         )
     elif plan.chart_type == 'bar':
         from flextool.plot_outputs.plot_bars import _build_bar_figure
@@ -756,6 +755,7 @@ def _compute_time_plan(
     Replicates the planning steps of build_line_figures() and
     build_stack_figures() without actually creating matplotlib Figures.
     """
+    from flextool.plot_outputs.orchestrator import time_chunked
     from flextool.plot_outputs.plot_lines import (
         _build_effective_plots, _compute_line_layout, _make_file_batches,
         _get_column_items,
@@ -960,6 +960,7 @@ def _compute_time_plan(
         axis_tick_format=cfg.axis_tick_format,
         always_include_zero_in_axis=cfg.always_include_zero_in_axis,
         subplot_y_ranges=subplot_y_ranges,
+        time_bars=is_stack and time_chunked(cfg),
     )
 
 

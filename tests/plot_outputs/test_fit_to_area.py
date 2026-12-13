@@ -243,7 +243,7 @@ def test_built_line_figure_is_the_size_of_the_fit(builder_name, spr, max_width_i
         frames, "test", [], [], pd.Index(times),
         subplots_per_row=cols, legend_position="right", xlabel=None, ylabel="MW",
         axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True,
-        layout=layout, shared_color_map=None, period_labels=None, expected_x_length=None,
+        layout=layout, shared_color_map=None, period_labels=None,
     )
     width, fig_height = fig.get_size_inches()
     n_cols = min(cols, 3)

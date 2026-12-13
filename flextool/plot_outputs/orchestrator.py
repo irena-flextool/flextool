@@ -143,23 +143,29 @@ def _sum_period_weights(period_weights, periods) -> float:
     return float(w.reindex(periods).sum())
 
 
+def time_chunked(cfg: PlotConfig) -> bool:
+    """True when the plot averages its time rows ('i') over chunks of ``time_average_duration`` steps (the
+    weekly 'w' variants).  Their stacks are drawn as bars, one per chunk (an area over a block of one chunk would
+    have no width)."""
+    dims = cfg.map_dimensions_for_plots
+    return bool(cfg.time_average_duration) and len(dims) >= 2 and 'i' in (dims[1] or '')
+
+
 def timeline_gap_rows(cfg: PlotConfig) -> int:
     """The number of empty rows put before each timeline break of the plot (:func:`insert_timeline_breaks`).
 
-    A plot that averages its time rows ('i') over chunks of ``time_average_duration`` steps gets one: its chunks
-    restart at every break, so one empty row keeps the line from joining two time blocks, and a wider gap would
-    stand out between points a whole chunk apart.  Other time plots get three.
+    A chunk-averaged plot (:func:`time_chunked`) gets one: its chunks restart at every break, so one empty row
+    keeps a line from joining two time blocks and leaves one bar's width between their bars.  Other time plots
+    get three.
     """
-    dims = cfg.map_dimensions_for_plots
-    chunked = bool(cfg.time_average_duration) and len(dims) >= 2 and 'i' in (dims[1] or '')
-    return 1 if chunked else 3
+    return 1 if time_chunked(cfg) else 3
 
 
 def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int, int] | None:
     """*plot_rows* when the plot's time rows are cut to that window, else ``None``.
 
     Only a time chart without 'i' rows and without ``full_timeline`` is cut; the others draw all their rows
-    (chunk averages, the full timeline), so the window must not pin their time axis.
+    (chunk averages, the full timeline).
     """
     dims = cfg.map_dimensions_for_plots
     rules = (dims[1] or '') if len(dims) >= 2 else ''
@@ -728,7 +734,6 @@ def prepare_plot_data(
 
     dim_result = _apply_dimension_rules(df, cfg, plot_rows, period_weights=period_weights,
                                         break_times=break_times)
-    x_rows = rows_window(cfg, plot_rows)
     if dim_result is None:
         return [], 0
     df_processed, rules, chart_type, summed_dimensions, averaged_dimensions = dim_result
@@ -852,7 +857,7 @@ def prepare_plot_data(
                 figs, count = build_stack_figures(
                     df_fm, effective_plot_name, '',
                     fm_stack_levels, fm_subplot_levels,
-                    rows=x_rows, subplots_per_row=cfg.subplots_per_row,
+                    subplots_per_row=cfg.subplots_per_row,
                     legend_position=cfg.legend,
                     xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                     base_width_per_col=6, subplot_height=cfg.base_length,
@@ -867,12 +872,13 @@ def prepare_plot_data(
                     entity_class=color_entity_class,
                     keep_plot_data=keep_plot_data,
                     axis_units=fm_labeler,
+                    bars=time_chunked(cfg),
                 )
             else:
                 figs, count = build_line_figures(
                     df_fm, effective_plot_name, '',
                     fm_subplot_levels, fm_line_levels,
-                    rows=x_rows, subplots_per_row=cfg.subplots_per_row,
+                    subplots_per_row=cfg.subplots_per_row,
                     legend_position=cfg.legend,
                     xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                     base_width_per_col=6, subplot_height=cfg.base_length,
@@ -942,7 +948,7 @@ def prepare_plot_data(
                     chunk_figs, _count = build_stack_figures(
                         df_chunk, effective_plot_name, '',
                         fm_stack_levels, fm_subplot_levels,
-                        rows=x_rows, legend_position=cfg.legend,
+                        legend_position=cfg.legend,
                         xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                         base_width_per_col=6, subplot_height=cfg.base_length,
                         axis_bounds=axis_bounds,
@@ -953,12 +959,13 @@ def prepare_plot_data(
                         entity_class=color_entity_class,
                         keep_plot_data=keep_plot_data,
                         axis_units=fm_labeler,
+                        bars=time_chunked(cfg),
                     )
                 else:
                     chunk_figs, _count = build_line_figures(
                         df_chunk, effective_plot_name, '',
                         fm_subplot_levels, fm_line_levels,
-                        rows=x_rows, legend_position=cfg.legend,
+                        legend_position=cfg.legend,
                         xlabel=xlabel_cfg, ylabel=ylabel_cfg,
                         base_width_per_col=6, subplot_height=cfg.base_length,
                         axis_bounds=axis_bounds,

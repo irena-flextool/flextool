@@ -38,7 +38,7 @@ def test_png_and_plan_order_the_stack_alike() -> None:
     from flextool.plot_outputs.plot_lines import build_stack_figures
 
     expected = ["From units", "From storages", "To storages", "To units"]
-    figs, _ = build_stack_figures(_frame(), "Node", "", [1], [0], rows=(0, 2), color_template=load_color_template(),
+    figs, _ = build_stack_figures(_frame(), "Node", "", [1], [0], color_template=load_color_template(),
                                   category="node_flows")
     assert _legend(figs[0][1]) == expected
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], color_category="node_flows", legend="all")

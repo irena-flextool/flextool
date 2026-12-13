@@ -358,17 +358,10 @@ def _build_lines_figure(
     layout: LineLayoutParams,
     shared_color_map: dict[str, tuple] | None = None,
     period_labels: list[str] | None = None,
-    expected_x_length: int | None = None,
 ) -> plt.Figure:
     """Build a line-plot Figure and return it (without saving or closing).
 
-    *expected_x_length* — when set, overrides the matplotlib auto-scaling
-    of the time axis so the visible x range spans exactly that many
-    integer x-positions regardless of how short ``time_index`` is.  This
-    keeps the time axis stable across scenarios with different model
-    horizons (Issue B): if the user picks duration=8760 and the current
-    scenario only has 168 hours of data, the x-axis still spans 0..8760
-    and the line simply stops drawing where data stops.
+    The time axis spans the rows of ``time_index`` (the rows drawn), whatever window was asked for.
     """
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
@@ -503,12 +496,7 @@ def _build_lines_figure(
         ax_width_inches = layout.base_width
         set_smart_xticks(ax, time_index, ax_width_inches, period_labels=period_labels)
 
-        # Pin x-axis to the requested duration so switching between
-        # scenarios with different data lengths doesn't change the
-        # visible time window.  Half-step pad on either side matches
-        # matplotlib's default categorical/integer axis convention.
-        if expected_x_length is not None and expected_x_length > 0:
-            ax.set_xlim(-0.5, expected_x_length - 0.5)
+        set_time_xlim(ax, len(time_index))
 
     # ── Shared legend (one per file, anchored to top-right subplot) ──
     if legend_position == 'shared' and shared_color_map:
@@ -559,7 +547,6 @@ def build_line_figures(
     plot_dir: str,
     sub_levels: list[int],
     line_levels: list[int],
-    rows: tuple[int, int] = (0, 167),
     subplots_per_row: int = 2,
     legend_position: str = 'right',
     xlabel: str | None = None,
@@ -651,10 +638,6 @@ def build_line_figures(
     total_file_count = len(file_batches)
     batches_to_build = file_batches[:1] if only_first_file else file_batches
     n_total = len(file_batches)
-    # Time-axis length the user requested (== rows[1] - rows[0]); pinned
-    # via _build_lines_figure's expected_x_length so the visible window
-    # stays stable when data is shorter than the requested duration.
-    expected_x_length = max(0, rows[1] - rows[0]) if rows else None
     result: list[tuple[str, plt.Figure]] = []
     for batch_idx, (batch, _batch_filepath) in enumerate(batches_to_build, start=1):
         if only_file_index is not None and (batch_idx - 1) != only_file_index:
@@ -669,7 +652,6 @@ def build_line_figures(
             axis_bounds, axis_tick_format, always_include_zero_in_axis,
             layout, shared_color_map,
             period_labels=period_labels,
-            expected_x_length=expected_x_length,
         )
         if keep_plot_data:
             fig.flextool_plot_batch = _batch_as_drawn(batch, fig)
@@ -715,9 +697,20 @@ def plot_line(ax, x, y, **kwargs):
 #  Stacked area
 # ---------------------------------------------------------------------------
 
-def draw_stacked_area(ax, df: pd.DataFrame, colors) -> None:
+def set_time_xlim(ax, n_rows: int) -> None:
+    """Fit a time axis to its *n_rows* rows at x = 0 .. n_rows - 1, with half a step of room on either side (a
+    bar of width 1 then fills its step exactly)."""
+    if n_rows > 0:
+        ax.set_xlim(-0.5, n_rows - 0.5)
+
+
+def draw_stacked_area(ax, df: pd.DataFrame, colors, bars: bool = False) -> None:
     """Draw *df*'s columns as stacked areas at x = 0, 1, ...: positive columns upward from zero, negative ones
     downward, in column order (as pandas' stacked ``plot.area``).
+
+    With *bars*, each row is a stacked bar one step wide and without edge lines instead, so the bars of
+    consecutive rows touch and a gap row leaves a gap: the chunk-averaged (weekly) plots, whose blocks of one
+    chunk would be areas of no width.
 
     A row whose cells are all empty (an empty result row or a timeline-gap row) is a gap: nothing is drawn there.
     pandas' ``plot.area`` would draw it as 0.  An empty cell in a row that has other values adds nothing to the
@@ -742,7 +735,11 @@ def draw_stacked_area(ax, df: pd.DataFrame, colors) -> None:
         else:
             base, neg = neg, neg + y
             top = neg
-        ax.fill_between(x, base, top, where=drawn, color=color, alpha=1.0, linewidth=0, label=str(col))
+        if bars:
+            ax.bar(x[drawn], (top - base)[drawn], width=1.0, bottom=base[drawn], color=color, linewidth=0,
+                   label=str(col))
+        else:
+            ax.fill_between(x, base, top, where=drawn, color=color, alpha=1.0, linewidth=0, label=str(col))
     if n:
         # Keep the whole time axis (and zero) in view also when the first or last rows are gaps.
         ax.update_datalim(np.column_stack([x, np.zeros(n)]))
@@ -757,11 +754,12 @@ def _build_stack_figure(
     layout: LineLayoutParams,
     shared_color_map: dict[str, tuple] | None = None,
     period_labels: list[str] | None = None,
-    expected_x_length: int | None = None,
+    bars: bool = False,
 ) -> plt.Figure:
     """Build a stacked-area Figure and return it (without saving or closing).
 
-    *expected_x_length* — see :func:`_build_lines_figure` for semantics.
+    With *bars*, each row is a stacked bar instead (see :func:`draw_stacked_area`).  The time axis spans the
+    rows of ``time_index``.
     """
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
@@ -894,7 +892,7 @@ def _build_stack_figure(
             colors = plt.colormaps['tab10'].colors[:n_columns]
             if n_columns > 10:
                 colors = plt.colormaps['tab20'].colors[:n_columns]
-        draw_stacked_area(ax, df_to_plot, colors)
+        draw_stacked_area(ax, df_to_plot, colors, bars=bars)
 
         # Subplot formatting
         if eff_title is not None:
@@ -948,12 +946,7 @@ def _build_stack_figure(
         ax_width_inches = layout.base_width
         set_smart_xticks(ax, time_index, ax_width_inches, period_labels=period_labels)
 
-        # Pin x-axis to the requested duration (see _build_lines_figure
-        # for rationale).  Stack plots use the categorical-style index
-        # via df.plot.area which already places points at integer
-        # positions 0..N-1; the half-step pad on either side matches.
-        if expected_x_length is not None and expected_x_length > 0:
-            ax.set_xlim(-0.5, expected_x_length - 0.5)
+        set_time_xlim(ax, len(time_index))
 
     # ── Shared legend (one per file, anchored to top-right subplot) ──
     # shared_color_map keys are in plot_settings file order; the positive
@@ -1008,7 +1001,6 @@ def build_stack_figures(
     plot_dir: str,
     stack_levels: list[int],
     sub_levels: list[int],
-    rows: tuple[int, int] = (0, 167),
     subplots_per_row: int = 2,
     legend_position: str = 'right',
     xlabel: str | None = None,
@@ -1028,6 +1020,7 @@ def build_stack_figures(
     entity_class: str | None = None,
     keep_plot_data: bool = False,
     axis_units=None,
+    bars: bool = False,
 ) -> tuple[list[tuple[str, 'plt.Figure']], int]:
     """Build stacked-area Figures and return them without saving or closing.
 
@@ -1035,7 +1028,8 @@ def build_stack_figures(
     (batch_title, Figure) pairs -- one per file batch.
     When only_file_index is set, only that batch is built.
     With *keep_plot_data*, each Figure carries the drawn ``(subplot_title, frame)``
-    list as ``flextool_plot_batch`` (a reference, no copy) for its CSV.
+    list as ``flextool_plot_batch`` (a reference, no copy) for its CSV.  With *bars*, each row is a stacked bar
+    (:func:`draw_stacked_area`).
     """
     # Convert level indices to level names
     if isinstance(df_plot.columns, pd.MultiIndex):
@@ -1098,8 +1092,6 @@ def build_stack_figures(
     total_file_count = len(file_batches)
     batches_to_build = file_batches[:1] if only_first_file else file_batches
     n_total = len(file_batches)
-    # See build_line_figures for rationale.
-    expected_x_length = max(0, rows[1] - rows[0]) if rows else None
     result: list[tuple[str, plt.Figure]] = []
     for batch_idx, (batch, _batch_filepath) in enumerate(batches_to_build, start=1):
         if only_file_index is not None and (batch_idx - 1) != only_file_index:
@@ -1114,7 +1106,7 @@ def build_stack_figures(
             axis_bounds, axis_tick_format, always_include_zero_in_axis,
             layout, shared_color_map,
             period_labels=period_labels,
-            expected_x_length=expected_x_length,
+            bars=bars,
         )
         if keep_plot_data:
             fig.flextool_plot_batch = _batch_as_drawn(batch, fig)
