@@ -237,14 +237,14 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- both: both of the above."),
     ("flowGroup", "max_instant_flow"): (
         "[MW] Maximum instantenous flow for the aggregated flow of all group members. Constant, period, time or period+time. inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).",
-        "[MW] Maximum instantenous flow for the aggregated flow of all group members.\n"
+        "[MW] Maximum instantaneous flow for the aggregated flow of all group members.\n"
         "\n"
         "inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n"
         "\n"
         "Constant, period, time or period+time."),
     ("flowGroup", "min_instant_flow"): (
         "[MW] Minimum instantenous flow for the aggregated flow of all group members. Constant, period, time or period+time. -inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).",
-        "[MW] Minimum instantenous flow for the aggregated flow of all group members.\n"
+        "[MW] Minimum instantaneous flow for the aggregated flow of all group members.\n"
         "\n"
         "With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n"
         "\n"
@@ -399,7 +399,7 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- use_original (default when empty): does not scale the time series.\n"
         "- no_inflow: ignores the inflow time series.\n"
         "- scale_to_annual_flow: scales the inflow time series by a single factor (shape preserved) so its annual energy equals annual_flow.\n"
-        "- scale_in_proprotion: calculates a scaling factor by dividing annual_flow with the sum of time series inflow (after it has been annualized using timeline_duration_in_years); with a representative timeset, the annual-energy match uses timeset_weights as below.\n"
+        "- scale_in_proportion: calculates a scaling factor by dividing annual_flow with the sum of time series inflow (after it has been annualized using timeline_duration_in_years); with a representative timeset, the annual-energy match uses timeset_weights as below.\n"
         "- scale_to_annual_and_peak_flow: scales the time series to match the annual_flow target while transforming the time series to match the highest load with the peak_inflow; with a representative timeset, the annual-energy match uses timeset_weights as below, and the peak match stays unweighted.\n"
         "\n"
         "The annualisation uses each timestep's share of the year: for a full or evenly sampled timeline this is 8760/hours_in_solve (every step weighted equally); for a representative timeset with timeset_weights, each timestep is weighted by its declared share of the year, so a biased sample of timesteps still annualises correctly. The same weighting is used for energy reporting and operating-cost accounting, so the energy the model is scaled to serve, reports, and costs all coincide.\n"
