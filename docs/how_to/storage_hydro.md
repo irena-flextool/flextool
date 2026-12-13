@@ -12,7 +12,7 @@ A storage is an entity of its own (class `storage`), linked to the node it serve
 example uses the method *node_is_the_storage*: the node *battery* holds the storage state, and the connection
 *battery_inverter* (below) charges and discharges it from *west*. The two sections after this one show the built-in
 methods, where FlexTool makes the charging and discharging itself (scenarios *wind_battery_round_trip* and
-*wind_hydrogen_separate* in the same database). An older database with storage nodes like this one can be converted
+*wind_hydrogen_round_trip* in the same database). An older database with storage nodes like this one can be converted
 to the built-in methods with `flextool-flatten-storages` (see
 [Storages](../reference/storages.md#converting-existing-storages)).
 
@@ -91,8 +91,8 @@ Finally `connection__node__node` is needed between inverter, the battery and the
 
 In the example, the storage is called *battery_built_in* and has the numbers used below.
 
-A `storage` with `storage_method` *round_trip* (the default for a new storage) charges and discharges from its node
-by itself: no storage node, unit or connection of your own is needed.
+A `storage` with a built-in `storage_method` (*round_trip_combined_limit* is the default for a new storage) charges
+and discharges from its node by itself: no storage node, unit or connection of your own is needed.
 
 1. Add a `storage` *battery_built_in*, link it to its node with `storage__node` (*battery_built_in*, *west*) and add it to an
    alternative in the **Entity alternative** table.
@@ -100,57 +100,55 @@ by itself: no storage node, unit or connection of your own is needed.
     - `unit_size_energy` - how much energy one battery holds, e.g. 400 [MWh];
     - `unit_size_flow` - how much power one battery puts into the node when discharging, and into the storage
       when charging, e.g. 100 [MW]. This is the power after the efficiency, as a unit's capacity is its output.
-3. Give `round_trip_efficiency`, e.g. 0.9025: 0.95 is lost on the way in and 0.95 on the way out.
+3. Give `efficiency`, the round trip, e.g. 0.9025: 0.95 is lost on the way in and 0.95 on the way out.
 4. Give `number_of_existing_storages` (e.g. 1) for a battery that exists, or an `invest_method` and the invest
    costs for one the model may build.
 
 With these numbers, the battery discharging at full power delivers 100 MW to *west* and takes 100 / 0.95 ≈ 105.3 MW
 from the storage, so a full battery lasts about 3.8 hours (400 / 105.3), not 4. Charging at full power puts 100 MW
 into the storage and draws ≈ 105.3 MW from *west*; an empty battery is full after 4 hours. If you know the
-power the inverter takes from the battery instead, multiply it by √`round_trip_efficiency` to get
-`unit_size_flow`. A `round_trip_efficiency` that varies in time changes only the power drawn (the 105.3 MW), not
+power the inverter takes from the battery instead, multiply it by √`efficiency` to get
+`unit_size_flow`. An `efficiency` that varies in time changes only the power drawn (the 105.3 MW), not
 the 100 MW.
+
+`storage_method` says how charging and discharging share the flow capacity: *round_trip_combined_limit* (the
+default) keeps charge + discharge within the 100 MW in each step; *round_trip_simultaneous_allowed* lets each go up
+to 100 MW; *round_trip_exclusive_mip* never charges and discharges in one step (an integer variable per step).
+*charge_only* and *discharge_only* make a storage that only charges or only discharges; their `efficiency` is the
+one-way loss. `availability` (e.g. 0.5 while half of the inverters are out) limits the charge and the discharge to
+that share of the 100 MW; the 400 MWh stay usable.
 
 For investment, `invest_cost_energy` [CUR/kWh] prices the storage and `invest_cost_flow` [CUR/kW] the power.
 Give only one of them and the model invests in whole batteries (energy and power in the 400:100 ratio); give both
-and it sizes energy and power on their own. See [Storages](../reference/storages.md#built-in-storage-round_trip).
+and it sizes energy and power on their own. See [Storages](../reference/storages.md#built-in-storages).
 
-## How to add a built-in storage with its own charging and discharging machines (separate)
+## How to add a built-in hydrogen storage in its own unit (kg)
 
-**(examples.sqlite, scenario: wind_hydrogen_separate)**
-***init - west - wind - hydrogen_separate***
+**(examples.sqlite, scenario: wind_hydrogen_round_trip)**
+***init - west - wind - hydrogen_round_trip***
 
-A `storage` with `storage_method` *separate* charges through one machine and discharges through another, each with
-its own size, efficiency and costs: a pumped hydro plant with a pump and a turbine, or an electrolyser, a tank and a
-fuel cell. FlexTool builds both machines internally. The example *hydrogen_tank* is a hydrogen storage on the
-electricity node *west*, measured in kg.
+A built-in storage may be measured in another unit than its node. The example *hydrogen_tank* is a hydrogen storage
+on the electricity node *west*, measured in kg, that one reversible machine charges and discharges.
 
-1. Add a `storage` *hydrogen_tank*, link it to its node with `storage__node` (*hydrogen_tank*, *west*), add it to an
-   alternative in the **Entity alternative** table (here *hydrogen_separate*) and set `storage_method` *separate*.
+1. Add a `storage` *hydrogen_tank*, link it to its node with `storage__node` (*hydrogen_tank*, *west*) and add it to
+   an alternative in the **Entity alternative** table (here *hydrogen_round_trip*). It keeps the default
+   `storage_method` *round_trip_combined_limit*.
 2. A storage in its own unit of measure gives `unit_of_measure` (*kg*) and `unit_conversion`, how many node units one
    storage unit is: 0.0333 MWh per kg. Without them the storage is measured in its node's unit (here MWh).
-3. Give its three sizes, each measured after its losses:
+3. Give its two sizes in the storage's unit, measured after the losses:
     - `unit_size_energy` - how much one tank holds, 300 000 [kg];
-    - `unit_size_charge` - how much the electrolyser puts into the tank, 3000 [kg/h];
-    - `unit_size_discharge` - how much power the fuel cell puts into the node, 50 [MW].
-4. Give `charge_efficiency` (0.7) and `discharge_efficiency` (0.5).
-5. Choose `charge_discharge_method`: *combined_limit* (the default, which the example keeps) for one reversible
-   machine, which can split its capacity between charging and discharging; *simultaneous_allowed* for two machines
-   that may run at the same time; *exclusive_mip* for two machines that never run at the same time.
-6. Give `number_of_existing_storages` for a storage that exists (1 in the example), or an `invest_method` and invest
+    - `unit_size_flow` - how much the machine puts into the tank when charging, and gives to the node when
+      discharging, 1500 [kg/h] (1500 × 0.0333 ≈ 50 MW at *west*).
+4. Give `efficiency`, the round trip: 0.35 (√0.35 ≈ 0.59 lost each way).
+5. Give `number_of_existing_storages` for a storage that exists (1 in the example), or an `invest_method` and invest
    costs for one the model may build.
 
-With these numbers, the electrolyser at full power puts 3000 kg/h into the tank and draws 3000 × 0.0333 / 0.7 ≈
-143 MW from *west*; the fuel cell at full power gives 50 MW to *west* and takes 50 / (0.5 × 0.0333) ≈ 3000 kg/h from
-the tank, so a full tank lasts about 100 hours. A time-varying efficiency changes only what is drawn (from *west* when
-charging, from the tank when discharging), not the 3000 kg/h and 50 MW. The sizes of the charge are in the storage's unit and those of the discharge in the node's: see
+With these numbers, charging at full power puts 1500 kg/h into the tank and draws 1500 × 0.0333 / 0.59 ≈ 84.4 MW
+from *west*; discharging at full power gives ≈ 50 MW to *west* and takes 1500 / 0.59 ≈ 2535 kg/h from the tank, so a
+full tank lasts about 118 hours. A built-in storage has one flow capacity and one efficiency: an electrolyser and a
+fuel cell of different sizes or efficiencies are modelled as a *node_is_the_storage* storage with a unit for each
+machine (as the hydro reservoir below). See
 [Unit of measure of a built-in storage](../reference/storages.md#unit-of-measure-of-a-built-in-storage).
-
-For investment, `invest_cost_energy` [CUR/kWh] prices the storage, `invest_cost_charge` and
-`invest_cost_discharge` [CUR/kW] the machines. Without `invest_cost_energy` the model invests in whole storages (in
-the ratio of the three sizes). With it, a machine with its own invest cost is sized on its own; *combined_limit* then
-does not apply (note W-0316), so the storage behaves as *simultaneous_allowed*. See
-[Storages](../reference/storages.md#built-in-storage-separate).
 
 ## How to create a hydro reservoir
 **(hydro_reservoir.sqlite)**

@@ -72,7 +72,7 @@ sum_i(`constraint_invested_capacity_coeff` * `v_invest`) = `constant`
       where i is any unit, connection or storage that is part of the constraint
 ```
 
-When the `constraint_invested_capacity_coeff` for *battery* is set at 1 and for the *battery_inverter* at -8, then the equation will force *battery_inverter* `v_invest` to be 8 times smaller than the *battery* `v_invest`. The negative term can be arranged to the right side of the equation, which yields:
+On a storage the parameter is `constraint_energy_invested_capacity_coeff` (it counts the energy capacity). When it is set at 1 for *battery* and `constraint_invested_capacity_coeff` at -8 for the *battery_inverter*, then the equation will force *battery_inverter* `v_invest` to be 8 times smaller than the *battery* `v_invest`. The negative term can be arranged to the right side of the equation, which yields:
 
 ```1 x *battery* = 8 x *battery_inverter*, which can be true only if *battery_inverter* is 1/8 of *battery*```
 
@@ -291,10 +291,10 @@ A solve can also carry solver options in its `solver_arguments` map (the solver'
 |---|---|---|
 | `constraint` *csp_solar_multiple*, *csp_storage_hours* | `sense`, `constant` | *equal*, 0 |
 | `unit` *csp_field* | `constraint_capacity_coeff` | (*csp_solar_multiple* \| 1) |
-| `storage` *csp_heat* | `constraint_capacity_coeff` | (*csp_storage_hours* \| 1) |
+| `storage` *csp_heat* | `constraint_energy_capacity_coeff` | (*csp_storage_hours* \| 1) |
 | `unit` *csp_turbine* | `constraint_capacity_coeff` | (*csp_solar_multiple* \| −5), (*csp_storage_hours* \| −25) |
 
-**Use the capacity, not the investment.** `constraint_capacity_coeff` ties the capacity in service: existing + invested − retired. `constraint_invested_capacity_coeff` ties only the new build of a period, so it breaks the ratio when there is existing capacity or when the parts are built in different periods. The rows have only capacity terms, so they are written once per period (see [user constraints](../reference/user_constraints.md#example-storage-size-tied-to-turbine-capacity)).
+**Use the capacity, not the investment.** `constraint_capacity_coeff` (on a storage `constraint_energy_capacity_coeff`) ties the capacity in service: existing + invested − retired. `constraint_invested_capacity_coeff` ties only the new build of a period, so it breaks the ratio when there is existing capacity or when the parts are built in different periods. The rows have only capacity terms, so they are written once per period (see [user constraints](../reference/user_constraints.md#example-storage-size-tied-to-turbine-capacity)).
 
 **Use the design efficiency.** η_d in the coefficients is a constant, the turbine's efficiency at its design point, even when the turbine's `efficiency` is a time series (for example lower on hot days with dry cooling). For a solar multiple in a range instead of a fixed value, use two rows: *greater_than* with SM_min and *less_than* with SM_max.
 

@@ -78,37 +78,33 @@ A unit with ramp limits (`ramp_method` `ramp_limit` or `both`) can hold upward r
 
 ## Reserve provision by storages
 
-A built-in storage (`storage_method` *round_trip* or *separate*) provides reserve at its node with
+A built-in storage (any `storage_method` but *node_is_the_storage*) provides reserve at its node with
 `reserve__upDown__storage__node` entities (reserve, upDown, storage, node). The node must be the storage's own node
 (`storage__node`), else the run stops with an error. A *node_is_the_storage* storage provides no reserve of its own:
 give the reserve to the units and connections of its node (a `reserve__upDown__storage__node` on it is an error).
 
-- `max_share` - [factor] Largest share of the storage's flow capacity at the node that can be held as this reserve. *round_trip*: of its flow capacity (`unit_size_flow` × number of units). *separate*: of each of its two machines, the discharging capacity and the charging machine's full-load draw at the node, each on its own (stopping 25 MW of charging and adding 15 MW of discharge is 40 MW of upward reserve). Without a value the storage offers no reserve. Constant.
+- `max_share` - [factor] Largest share of the storage's flow capacity at the node that can be held as this reserve. That is of its flow capacity (`unit_size_flow` × number of units). Without a value the storage offers no reserve. Constant.
 - `reliability` - [factor] The share of the reservation that is counted to reserves. Constant.
 - `increase_reserve_ratio` - [factor] The reserve requirement grows by this ratio times the storage's flows at the node: its discharge and its charging draw. Constant.
-- `large_failure_ratio` - [factor] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count; for *separate* only that of the failing machine (the discharging machine for upward, the charging machine for downward reserve), so the other machine's reserve counts while the storage charges and discharges at once. Constant.
+- `large_failure_ratio` - [factor] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. Constant.
 - `is_enabled` - [yes/no] As for units. Constant.
 
 A storage's upward reserve is its free discharge capacity plus the charging it can stop, and its downward reserve
 the discharge it can stop plus its free charging capacity. After the reserve is used, charge and discharge stay
-within the storage's flow capacity: with *combined_limit* they keep sharing it (not when that limit is left out
-for a *separate* storage whose machines are invested on their own, note W-0316: then each machine stays within its
-own capacity), and with *exclusive_mip* the storage
-holds reserve only in the direction it is set to in the step (while it charges, its upward reserve is the charging it
-can stop). A *round_trip* storage provides as a connection to its node does (its net position); a *separate*
-storage as its two machines (the charging machine at its input, the discharging machine at its output). A charge or
-discharge profile of a *round_trip* storage holds after the reserve is used: with a discharge `upper_limit` its
+within the storage's flow capacity: with *round_trip_combined_limit* they keep sharing it, and with
+*round_trip_exclusive_mip* the storage holds reserve only in the direction it is set to in the step (while it
+charges, its upward reserve is the charging it can stop). A built-in storage provides as a connection to its node
+does (its net position). A charge or discharge profile of a built-in storage holds after the reserve is used: with a discharge `upper_limit` its
 upward reserve is the charging it can stop plus the discharge the profile leaves free, with a charge `upper_limit`
 its downward reserve is the discharge it can stop plus the charging the profile leaves free; a `lower_limit` keeps
 the profiled flow from dropping below it, and the reserve then comes from the other direction.
 `reserve_duration` works as for a storage node: the storage holds the energy for its upward reserve (divided by the
-discharge efficiency) and the room for its downward reserve. For a *round_trip* storage the charging it can stop
-also counts as discharged energy there (as for any connection); for *separate* only the discharging machine draws
-on the stored energy.
+discharge efficiency) and the room for its downward reserve. The charging it can stop also counts as discharged
+energy there (as for any connection).
 
 In the results, a storage's reserve is under the storage's name in the process reserve tables
 (`process__reserve__upDown__node__dt`, `process__reserve__upDown__node__d_average` and the group providers in
-`reserve__group__provider__dt`; a *separate* storage's two machines summed), and in `results.sqlite` as
+`reserve__group__provider__dt`), and in `results.sqlite` as
 `storage__reserve__upDown__node` (`reservation_t`, `reservation_average`).
 
 ## Reserve transfer by connections

@@ -57,7 +57,11 @@ Behaviour changes).
   storage, and `node` keeps only the balance (inflow, penalties, `unit_of_measure`, energy margin). `node_type` no
   longer has `storage`. `invest_cost` and `fixed_cost` of a storage are `invest_cost_energy` and
   `fixed_cost_energy`; `existing` and `virtual_unitsize` are replaced by `unit_size_energy` (the energy capacity
-  of one unit, required) and `number_of_existing_storages` (default 0). `storage_method` `node_is_the_storage` is
+  of one unit, required) and `number_of_existing_storages` (default 0); the capacity coefficients of user constraints
+  (`constraint_capacity_coeff`, `constraint_invested_capacity_coeff`, `constraint_retired_capacity_coeff`,
+  `constraint_cumulative_pre_built_capacity_coeff`, `constraint_in_construction_capacity_coeff`) are
+  `constraint_energy_capacity_coeff` and its `constraint_energy_…` siblings on a storage (they count the energy
+  capacity; units and connections keep their names). `storage_method` `node_is_the_storage` is
   today's storage node: the units and connections attached to the node charge and discharge it. State profiles
   are `storage__profile`; `group__storage` puts a storage in a group's investment, retirement and cumulative
   capacity limits (a `group__node` membership of its node still counts there, once). In the Spine database
@@ -128,10 +132,10 @@ Behaviour changes).
   assistant reads from them.
 
 - **Connection `transfer_method` *exact* is now *exclusive_mip*** (also in a group's `transfer_method`), the name the
-  built-in storages use for the same rule (never both directions in one step). Databases are converted when they
+  built-in storage method *round_trip_exclusive_mip* uses for the same rule (never both directions in one step). Databases are converted when they
   are opened; results do not change.
-- **New storages default to the built-in `round_trip` method.** A storage without a `storage_method` value is now a
-  `round_trip` storage (see below). Migrated databases are not affected: the migration writes
+- **New storages default to the built-in method *round_trip_combined_limit*.** A storage without a `storage_method`
+  value is now a built-in storage (see below). Migrated databases are not affected: the migration writes
   `node_is_the_storage` on every storage it creates. A storage you add yourself and that should be charged by your
   own units or connections needs `storage_method` `node_is_the_storage`.
 - **A connection profile now holds in a model that also has unit profiles.** A `connection__profile` limit was
@@ -300,12 +304,13 @@ Behaviour changes).
 
 - **Converting existing storages: `flextool-flatten-storages`.** The upgrade keeps every old storage as a
   *node_is_the_storage* storage. The new command converts the ones a built-in storage can carry exactly: a
-  storage node with one connection becomes a *round_trip* storage on the other node, and one with a charging and / or
-  a discharging unit becomes a *separate* storage. It writes a converted copy, never the database you give, and a
+  storage node with one connection becomes a built-in storage on the other node, and so does one with a charging and
+  / or a discharging unit when the two units are one flow capacity (the same size, efficiency e each way: `efficiency`
+  e², and one unit's `efficiency` in full for *charge_only* / *discharge_only*). It writes a converted copy, never the database you give, and a
   report of what it converted and why each other storage was not. Each scenario is checked, so the objective and
   the dispatch stay the same. The report names any balance slack of the storage node that the built-in storage does
-  not have, and any penalty carried over from the node that differs from the storage's default. A storage in another
-  unit than its node converts only with `--unit-conversion`. A user constraint that ties invested power to invested
+  not have, and any penalty carried over from the node that differs from the storage's default. A storage node in
+  another unit than its node is not converted (the old efficiencies carry the unit conversion). A user constraint that ties invested power to invested
   energy (as the FlexTool 2 importer and many 4.7 models write it) becomes `tie_energy_power_ratio_method`
   *tie_by_unit_size* when that is the same model. `--rename OLD=NEW` gives a converted storage a new name (after the
   upgrade it has its old storage node's name). In the copy, the converted storages report in the storage tables
@@ -319,64 +324,57 @@ Behaviour changes).
   does not come back (the command still converts it later). A test version of FlexTool converts its database test
   copies itself, once, right after it upgrades them (a copy another program keeps busy at the next refresh), and
   writes the summary to the log and the full report beside the copy; Excel test copies are not converted.
-- **Built-in storage `round_trip`.** A storage can now charge and discharge from its node by itself, with one
-  `round_trip_efficiency` (√ of it each way), instead of a storage node plus a unit or a connection. Its sizes are
-  `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the output of each
-  direction (charge into the storage, discharge into the node), so a time-varying efficiency changes only the draw. A
-  400 MWh battery with `unit_size_flow` 100 and `round_trip_efficiency` 0.9025 delivers 100 MW to its node while taking
-  ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW. New storage
-  parameters: `round_trip_efficiency`, `unit_size_flow`, `charge_discharge_method` (*combined_limit*, the default:
-  charge + discharge share the flow capacity; *simultaneous_allowed*; *exclusive_mip*; *charge_only*; *discharge_only*),
-  `availability_flow`, `invest_cost_flow`, `fixed_cost_flow`, `other_operational_cost` with
-  `other_operational_cost_method` (which directions pay it), `inflow` with `penalty_down` (spill, default 0) and
-  `penalty_up` (default 10000) — a storage has a slack only on the side its inflow needs — and `is_non_synchronous`.
-  Without `invest_cost_energy` energy and flow are one plant, invested and retired together and priced by the flow
-  costs; with it, the flow is invested and retired on its own only when it has its own `invest_cost_flow` (note W-0314
-  says which; fixed costs do not decide). On a node in a group with stochastics, `new_stepduration` or a decomposition
-  region the storage goes with its node (tied across forecasts, the coarse step, the node's region); the group's other
-  roles see only the node. Its `inflow` counts in the representative-period selection as a storage node's would. See the
-  Storages reference page.
-- **Built-in storage `separate`.** A storage can charge through its own charging machine and discharge through its
-  own discharging machine (an electrolyser and a fuel cell, a pump and a turbine), each with its own size,
-  efficiency and costs: `unit_size_charge` (into the storage) and `unit_size_discharge` (into the node), both
-  measured after the efficiency, `charge_efficiency` and `discharge_efficiency` (or √`round_trip_efficiency` each
-  way; a time-varying efficiency changes only the draw), `invest_cost_charge`, `invest_cost_discharge`,
-  `fixed_cost_charge` and `fixed_cost_discharge`. A 100 MWh storage with `unit_size_discharge` 15 MW and
-  `discharge_efficiency` 0.75 gives 15 MW to its node while taking 20 MW from the storage. The other built-in
-  parameters work as for `round_trip`; *combined_limit* limits charge / charging unit size + discharge /
-  discharging unit size to the number of units, *exclusive_mip* never runs both machines in one step. Without
-  `invest_cost_energy` the storage is one plant; with it, a machine with its own invest cost is invested and retired
-  on its own (note W-0314 names each part), and *combined_limit* is then left out (note W-0316: the storage behaves
-  as *simultaneous_allowed*). See the Storages reference page.
+- **Built-in storages.** A storage can now charge and discharge from its node by itself, through one flow capacity
+  and with one `efficiency`, instead of a storage node plus a unit or a connection. `storage_method` chooses how:
+  *round_trip_combined_limit* (the default: charge + discharge share the flow capacity in each step),
+  *round_trip_simultaneous_allowed* (each up to the flow capacity), *round_trip_exclusive_mip* (never both in one
+  step; an integer variable per step), *charge_only* or *discharge_only*. For the *round_trip_…* methods `efficiency`
+  is the round trip, √ of it lost each way; for *charge_only* / *discharge_only* it is lost in full on the one way.
+  Its sizes are `unit_size_energy` and `unit_size_flow`; the flow size is measured after the efficiency, at the
+  output of each direction (charge into the storage, discharge into the node), so a time-varying efficiency changes
+  only the draw. A 400 MWh battery with `unit_size_flow` 100 and `efficiency` 0.9025 delivers 100 MW to its node
+  while taking ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW.
+  The storage's `availability` is the availability of its flow (power) capacity: charge and discharge are each at
+  most `availability` × the flow capacity. It does not limit the energy capacity: stored energy stays stored while
+  the storage cannot charge or discharge (availability 0.5 on a 50 MW, 100 MWh storage: at most 25 MW each way, and
+  the whole 100 MWh usable). New storage parameters: `efficiency`, `unit_size_flow`, `invest_cost_flow`,
+  `fixed_cost_flow`, `other_operational_cost` with `other_operational_cost_method` (which directions pay it), `inflow`
+  with `penalty_down` (spill, default 0) and `penalty_up` (default 10000) — a storage has a slack only on the side its
+  inflow needs — and `is_non_synchronous`. Without `invest_cost_energy` energy and flow are one plant, invested and
+  retired together and priced by the flow costs; with it, the flow is invested and retired on its own only when it
+  has its own `invest_cost_flow` (note W-0314 says which; fixed costs do not decide). On a node in a group with
+  stochastics, `new_stepduration` or a decomposition region the storage goes with its node (tied across forecasts,
+  the coarse step, the node's region); the group's other roles see only the node. Its `inflow` counts in the
+  representative-period selection as a storage node's would. Charging and discharging machines of their own sizes,
+  efficiencies or costs (a pump and a turbine, an electrolyser and a fuel cell) stay a *node_is_the_storage*
+  storage with a unit for each. See the Storages reference page.
 - **Built-in storages: the energy / power tie and the flow capacities in user constraints.** New storage parameter
   `tie_energy_power_ratio_method`: *tie_by_unit_size* invests and retires energy and flow together in the ratio of
   the unit sizes even when both parts have an invest cost (each cost applies to its part of the tied unit);
   *not_tied* invests each part on its own. Without it the invest costs decide as before (note W-0314 says which
   applies). The flow capacities of a built-in storage take user-constraint coefficients like the energy capacity:
-  `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff`, `constraint_flow_retired_capacity_coeff`
-  (*round_trip*) and the `constraint_charge_…` / `constraint_discharge_…` versions (*separate*), for in-service,
-  invested and retired capacity. Two constraints with energy − 8 × flow ≤ 0 and energy − 2 × flow ≥ 0 keep a
+  `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff` and
+  `constraint_flow_retired_capacity_coeff`, for in-service, invested and retired capacity. Two constraints with energy − 8 × flow ≤ 0 and energy − 2 × flow ≥ 0 keep a
   storage invested part by part between 2 and 8 hours; one with the flow coefficient alone caps it in MW.
-- **A built-in storage in its own unit of measure.** A *round_trip* or *separate* storage takes its own
+- **A built-in storage in its own unit of measure.** A built-in storage takes its own
   `unit_of_measure` (e.g. kg of hydrogen on an electricity node in MWh) and `unit_conversion` (node units per storage
   unit, e.g. 0.0333 MWh/kg; lossless, default 1). Its energy size, inflow, limits and per-unit prices are in the
-  storage's unit; the efficiencies stay dimensionless losses. *separate*: `unit_size_charge` is in the storage's unit,
-  `unit_size_discharge` in the node's (a 1 kg/h electrolyser with `charge_efficiency` 0.7 draws 47.6 kW; a 16.7 kW fuel
-  cell with `discharge_efficiency` 0.5 takes 1 kg/h). `other_operational_cost` is per storage unit for both methods, and
+  storage's unit, and so is `unit_size_flow` per hour; the efficiency stays a dimensionless loss.
+  `other_operational_cost` is per storage unit, and
   a group's investment, retirement and cumulative limits count each storage in its own unit (warning W-0107 when the
   members' units differ). A different unit without `unit_conversion`, or a `unit_conversion` without `unit_of_measure`,
   is warning W-0317; on a *node_is_the_storage* storage `unit_conversion`, or a `unit_of_measure` other than its node's,
-  is an error. Its results are in the unit where each is measured (state, charge, capacities at the storage in the
-  storage's unit; discharge, discharging capacity and charge loss in the node's), labelled per column; `results.sqlite`
+  is an error. Its results are in the unit where each is measured (state, charge, capacities in the storage's unit;
+  discharge and charge loss in the node's), labelled per column; `results.sqlite`
   gets the storage's `unit_of_measure`. See the Storages reference page.
 - **Results of a built-in storage.** New tables `storage_flow__dt` / `storage_flow__d` (charge, discharge, the
   losses each way, self discharge), `storage_flow_capacity__d` and `slack__upward__storage__dt` /
   `slack__downward__storage__dt` (and `__d`); its flow-side costs are in `cost_storage_*`. Its node's balance
   (`node__dt`) shows it as *From storages* / *To storages*, a node group's dispatch as *from_storage* /
   *to_storage* under the storage's name; `results.sqlite` has the storage parameters `flow_t`, `flow_capacity`,
-  `slack_up_t` and `slack_down_t`. Its reserve is under its name in the process reserve tables (a *separate*
-  storage's two machines summed) and in `results.sqlite` as `storage__reserve__upDown__node`. A
-  *simultaneous_allowed* storage with `round_trip_efficiency` 1 and no variable
+  `slack_up_t` and `slack_down_t`. Its reserve is under its name in the process reserve tables and in
+  `results.sqlite` as `storage__reserve__upDown__node`. A
+  *round_trip_simultaneous_allowed* storage with `efficiency` 1 and no variable
   cost uses one signed flow variable internally (a smaller model, the same results). The result viewer plots the
   flows at the node with the other flows (*Storage flows*, as the unit flows: the storages stacked, discharge above
   zero and the charging draw below it, from the new tables `storage_node_flow__dt` / `storage_node_flow__d`) and the
@@ -386,7 +384,7 @@ Behaviour changes).
 
 - **Profiles and user constraints on a built-in storage's charge and discharge.** `storage__profile` gets
   `profile_target`: *state* (the default, as before), *charge* (measured into the storage) or *discharge* (measured
-  at the node), each a share of that flow capacity × `availability_flow`. New storage parameters
+  at the node), each a share of the flow capacity × `availability`. New storage parameters
   `constraint_charge_coeff` and `constraint_discharge_coeff` put the charge and the discharge in user constraints
   (the charge in the storage's unit of measure per hour). In the capacity margin a built-in storage counts by its
   flows, as a storage node behind a unit or a connection: its discharge helps cover the demand, its charging adds to
@@ -394,16 +392,16 @@ Behaviour changes).
 - **Reserves from a built-in storage.** New class `reserve__upDown__storage__node` (reserve, upDown, storage, node)
   with `max_share`, `reliability`, `increase_reserve_ratio`, `large_failure_ratio` and `is_enabled`, as for units.
   Upward reserve is the free discharge capacity plus the charging the storage can stop; after the reserve is used,
-  charge and discharge stay within the storage's flow capacity (*combined_limit*, unless W-0316 left it out) or
-  in one direction (*exclusive_mip*); a *round_trip* storage's charge or discharge profile limits what its reserve
-  may add to that flow. A *separate* storage holds reserve on each of its machines, each up to `max_share` of its own
-  capacity. The node must be the storage's own; a *node_is_the_storage* storage takes its reserves from its node's
+  charge and discharge stay within the storage's flow capacity (*round_trip_combined_limit*) or in one direction
+  (*round_trip_exclusive_mip*); its charge or discharge profile limits what its reserve may add to that flow. The
+  node must be the storage's own; a *node_is_the_storage* storage takes its reserves from its node's
   units and connections (an error otherwise). `reserve_duration` applies through the stored energy. See the
   Reserves reference page.
 
 - **Example scenarios with built-in storages.** The example database (`examples.sqlite` and its Excel template) has
-  *wind_battery_round_trip* (a 400 MWh, 100 MW *round_trip* battery with `round_trip_efficiency` 0.9025) and
-  *wind_hydrogen_separate* (a *separate* hydrogen tank in kg with an electrolyser and a fuel cell); the storage
+  *wind_battery_round_trip* (a 400 MWh, 100 MW built-in battery with `efficiency` 0.9025) and
+  *wind_hydrogen_round_trip* (a built-in hydrogen tank in kg, charged and discharged up to 1500 kg/h, `efficiency`
+  0.35); the storage
   how-to describes both. The other examples keep their *node_is_the_storage* storages, so their results stay as in
   4.7.
 - **`storage_nested_method` *follow_quantity*.** The lower solve's storage level at each horizon end is at least the
@@ -521,8 +519,8 @@ Behaviour changes).
   cycle of its `storage_binding_method`; rolling solves and chains of solves hand on the recent history, stochastic
   forecasts hold their own windows, a step partly inside the hours counts with its share and `self_discharge_loss`
   is accounted for. On a `group` the limits act on the summed states of its storages (`group__storage`). A storage
-  that can charge and discharge in the same step is warned about (W-0667): *combined_limit* (the default) or
-  *exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
+  that can charge and discharge in the same step is warned about (W-0667): *round_trip_combined_limit* (the default)
+  or *round_trip_exclusive_mip* keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
   end, *bind_intraperiod_blocks* and the *_blended_weights* methods, a holding time shorter than a time step, a
   storage balanced per coarse step or used as a start-up input, and a roll whose horizon ends less than the holding
   time after its last realised step (with no return to the baseline in between). Where the state runs from one
@@ -606,7 +604,7 @@ Behaviour changes).
   the cyclic *_blended_weights* methods and *bind_intraperiod_blocks*). The database
   descriptions of `invest_cost_energy`, `lifetime_technical`, `payback_time`, `discount_rate`, `lifetime_method` and
   `invest_method` of a storage name the storage's invest costs and limits (they still named a unit's or a node's),
-  and `charge_discharge_method` describes the limits of both built-in methods.
+  and `storage_method` describes the limits of the built-in methods.
 - **The how-tos, the tutorial, the guides and the developer docs describe the storage class.** Storage parameters
   are given on the storage (`unit_size_energy`, `number_of_existing_storages`, `invest_cost_energy`,
   `storage_binding_method` ...), not on the node; old parameter and value names in the solve-sequence and
@@ -680,7 +678,7 @@ Behaviour changes).
   into the left edge, and a saved hourly plot whose window holds a timeline break no longer cuts off its last steps.
 - **Converting existing storages no longer refuses values a built-in storage carries.** The capacity coefficients
   of the connection or units in user constraints (`constraint_capacity_coeff`, `constraint_invested_capacity_coeff`,
-  `constraint_retired_capacity_coeff`) become the storage's flow, charge or discharge capacity coefficients. An
+  `constraint_retired_capacity_coeff`) become the storage's flow capacity coefficients (two units: summed). An
   investment, retirement or cumulative limit of the connection or units that the old model did not use (its
   `invest_method` does not read it, e.g. `invest_max_period` without a *period* method) no longer stops the
   conversion; the report names it. When a tie constraint ties the part's investment to the energy's (power = r ×
@@ -708,8 +706,8 @@ Behaviour changes).
 - **The description of unit `availability` in the database describes the 4.7.3 behaviour.** It said the online
   variable is multiplied by the availability; the migration to data version 85 replaces that sentence: for a unit
   with online variables availability derates its capacity, not the units online, and a unit online keeps its full
-  capacity and `min_load`. A built-in storage's `availability_flow` derates its flow capacity in the same way (its
-  connection and units have no online variables).
+  capacity and `min_load`. A built-in storage's `availability` derates its flow capacity in the same way (its
+  flow has no online variables), and never its energy capacity.
 - **Re-plotting results from their parquet files keeps one-row tables as the run wrote them.** A re-plot (the
   window's re-plot, `flextool-write-outputs`) squeezed every one-column table: a set with one member (for example
   one group with `print_indicators`) came out with rows and columns swapped in its CSV and plots, and a one-row

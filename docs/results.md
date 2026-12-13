@@ -314,7 +314,7 @@ These are period-level tables only — there are no per-timestep per-entity cost
 ## Energy balance in nodes
 
 - `node` entity `balance` parameter — [MWh] annualized period sum of all balance contributions: *From units*, *From connections*, *To units*, *To connections*, *Self discharge*, *Loss of load* (upward slack), *Excess load* (downward slack), *Inflow*
-- In a run with a built-in storage (`storage_method` *round_trip* or *separate*) the node it charges from and discharges to has two
+- In a run with a built-in storage (any `storage_method` but *node_is_the_storage*) the node it charges from and discharges to has two
   more categories: *From storages* (the discharge into the node) and *To storages* (the charging draw from the
   node, negative). Its flows are not among *From / To connections* or *From / To units*.
 - `node` entity `balance_t` parameter — [MW] same categories per timestep. *Self discharge* is the energy the storage lost in the step (the loss the optimisation used) divided by the step length; the loss of a coarse step (`new_stepduration` group) or of a `bind_intraperiod_blocks` block is spread evenly over its time steps.
@@ -351,15 +351,14 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
   unit, as the node balance's *From storages* / *To storages*: per step the net flow (the discharge into the node
   less the charging draw from it, negative while charging), per period *discharge* (positive) and *charge*
   (negative) apart.
-- `storage` entity `flow_capacity` parameter — [MW] the flow capacity of a built-in storage by part and period
-  (`storage_flow_capacity__d`): *existing*, *invested*, *in_construction*, *divested*, *total* of part *flow* (a
-  *round_trip* storage) or of parts *charge* and *discharge* (the two machines of a *separate* storage); in the
-  results database the category is `<part>__<column>`, e.g. `charge__total`.
+- `storage` entity `flow_capacity` parameter — [MW] the flow capacity of a built-in storage by period
+  (`storage_flow_capacity__d`; the largest charge into the storage and the largest discharge into its node):
+  *existing*, *invested*, *in_construction*, *divested*, *total*.
 - `slack__upward__storage__dt` / `slack__downward__storage__dt` (and `__d`, MWh scaled to a full year; tables
   `storage_slack_{up,down}_{dt,d}_e`) — [MW] negative `inflow` of a built-in storage left unserved and positive
   `inflow` spilled. A *node_is_the_storage* storage's slack is its node's (`slack__upward__node_state__dt`, …).
-- The costs of a built-in storage's flow parts (`invest_cost_flow`, `fixed_cost_flow`, the charge and discharge
-  costs of a *separate* storage, `other_operational_cost`) are in its rows of `cost_storage_*`, added to the energy
+- The costs of a built-in storage's flow capacity and flows (`invest_cost_flow`, `fixed_cost_flow`,
+  `other_operational_cost`) are in its rows of `cost_storage_*`, added to the energy
   part's in each category.
 - `storage_state_rp__dt.csv` (table `storage_state_rp_dt_e`, not in the results database) — [MWh] with representative
   periods, the stored energy of each `*_blended_weights` storage on the time steps of its base periods (the original
@@ -576,7 +575,7 @@ The bands (the down bands are stored as negative numbers):
   in both steps: the output of a unit that starts at t⁺, and the drop of a unit that stops at t⁺, is forced
   movement and in no band.
 - *storage_up* / *storage_down* — the same for the units and connections between a storage node and the node, and for
-  a built-in storage's (*round_trip*, *separate*) charge and discharge at its node, also
+  a built-in storage's charge and discharge at its node, also
   limited by what the storage holds at the end of t (and the room left in it) over the duration of t⁺. The
   storage's inflow, self-discharge and state profiles are not considered.
 - *vre_up* ("curtailment release") / *vre_down* ("extra curtailment") — the VRE units' room measured against their

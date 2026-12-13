@@ -191,31 +191,27 @@ entities of a built-in storage; none for `node_is_the_storage`).  The projection
 `s.storage_state_node` and `s.storage_internal`: the `storage_*` writers re-key their node-keyed calculations to the
 storage through the first (`out_storage.by_storage`), and `out_storage.hide_internal_entities` drops the second
 from every other result table.  The LP reads neither.
-A `round_trip` storage S on node X (`_round_trip` in the view; `input/_storage_projection.py` writes it into the
-reader, `StorageViewMapping` into the input derivation) becomes an internal node `S|state` (node_type storage, S's
-parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` / `regular` / `off` from
-the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for `discharge_only`):
-efficiency √`round_trip_efficiency`, `virtual_unitsize` `unit_size_flow` (measured at the output of each arc,
-D46), `transfer_method` from `charge_discharge_method` (`no_losses_no_variable_cost`, one signed flow, for a
-`simultaneous_allowed` storage with `round_trip_efficiency` 1 and no variable cost: `_signed_flow`), the `*_flow`
-costs, the lifecycle and an `invest_method` without limits.  The outputs report the connection under S
-(`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow part of `cost_storage_*`, *From / To
-storages* in `node_dt_ep`, `from_storage` / `to_storage` in `nodeGroup_flows_*`) and the state node's slack as
-`storage_slack_*`.
-A `separate` storage (`_separate` in the view) gets the same state node and, in place of the connection, an internal
-unit `S|charge` (input X, output `S|state`; `charge_efficiency`, `virtual_unitsize` `unit_size_charge`, the
-`*_charge` costs) and an internal unit `S|discharge` (input `S|state`, output X; `discharge_efficiency`,
-`unit_size_discharge`, the `*_discharge` costs), each a direct one-input one-output unit measured at its output
-(D46); `other_operational_cost` goes on the output arc of each paying unit and `is_non_synchronous` on the discharge's.
+A built-in storage S on node X (`storage_method` `round_trip_combined_limit`, `round_trip_simultaneous_allowed`,
+`round_trip_exclusive_mip`, `charge_only` or `discharge_only`; `_built_in` in the view; `input/_storage_projection.py`
+writes it into the reader, `StorageViewMapping` into the input derivation) becomes an internal node `S|state`
+(node_type storage, S's parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` /
+`regular` / `off` from the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for
+`discharge_only`): efficiency √`efficiency` for the `round_trip_*` methods and `efficiency` for the one-way ones,
+`virtual_unitsize` `unit_size_flow` (measured at the output of each arc, D46), the storage's `availability` (the
+same share as the state node's), `transfer_method` from the method (`_storage_view.TRANSFER_METHOD`;
+`no_losses_no_variable_cost`, one signed flow, for a `round_trip_simultaneous_allowed` storage with `efficiency` 1
+and no variable cost: `_signed_flow`), the `*_flow` costs, the lifecycle and an `invest_method` without limits.  The
+outputs report the connection under S (`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow
+part of `cost_storage_*`, *From / To storages* in `node_dt_ep`, `from_storage` / `to_storage` in
+`nodeGroup_flows_*`) and the state node's slack as `storage_slack_*`.
 `BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so both
-input routes write either method the same way.  Four more internal classes reach the model through
+input routes write every method the same way.  Three more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
-and each tied flow process, D24 / D48 per part), `storage__combined_limit` (`storage_combined_limit`:
-`combinedFlowLimit` in `core/_flows.py`, over the connection or both units), `storage__exclusive`
-(`storage_exclusive`: one `v_exact_forward` binary per `exclusive_mip` `separate` storage on its charging unit,
-`model/_exact.py`; cleared with `process_exact` by `reduce_unit_detail_method` *integers*) and
+and the tied flow connection, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
+`combinedFlowLimit` in `core/_flows.py`, over the connection's two arcs) and
 `connection__cost_sink` (`connection_cost_sink`: the arcs `apply_varcost_params` keeps for
-`other_operational_cost_method`).  The one-sided slack reaches
+`other_operational_cost_method`).  A `round_trip_exclusive_mip` storage's connection has `transfer_method`
+`exclusive_mip` (one `v_exact_forward` binary per step, `model/_exact.py`).  The one-sided slack reaches
 `_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `group__follow_node` (`group_follow_node`)
 puts a built-in storage's state node in every group of its node; only the structural group roles read it, through
 `flex_data.structural_group_node` (stochastic nodes: `_non_anticipativity`, `coarse_tie_straddles`; region nodes:
@@ -223,22 +219,18 @@ puts a built-in storage's state node in every group of its node; only the struct
 in `emit/_blocks` / `params/_block_layout`, the stochastic members of `_pdt_lookup.stochastic_members`, the
 directory region filter).  Every other role reads `group_node` and sees only the storage's node.
 A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is converted in the view only
-(`to_state_unit`, `ROUND_TRIP_CONVERTED`; `separate` carries c in its units' efficiencies), and its state node takes
-the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a `round_trip` storage's state node)
+(`to_state_unit`, `ROUND_TRIP_CONVERTED`), and its state node takes
+the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a built-in storage's state node)
 scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`, D60).  The outputs
 divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
 A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
-parts (ST-5).  A `round_trip` storage's one connection needs two internal classes to keep a profile or a coefficient
+parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
 to one arc: `connection__profile_sink` (connection, node, profile; read on the emit route by `emit/_arc_unions` and in
 the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
 `p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
-`flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage__node` on the connection
-(`round_trip`) or on both units (`separate`; `large_failure_ratio` on the discharging unit for upward reserve, the
-charging unit for downward reserve).  The model adds `storage_reserve_net_{up,down}` (`core/_flows.py`, after
-`combinedFlowLimit`: a `separate` storage's charge and discharge stay within the shared capacity after activation),
-the reserve terms of `maxFlow_exact_forward` / `_reverse` (`model/_exact.py`, an `exclusive_mip` `separate` storage)
-and `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a `round_trip` storage's net reserve within its
-charge or discharge profile; its profile rows carry no reserve).
+`flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage__node` on the
+connection.  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
+reserve within its charge or discharge profile; its profile rows carry no reserve).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's

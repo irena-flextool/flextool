@@ -53,7 +53,7 @@ The demand is the real demand of the group's nodes (the negative inflow, without
 | **Lossy unit inside the group**: a unit whose inputs all come from the group's nodes and whose outputs all go to them, with an efficiency (at full load) below 1 at some step (an electric boiler, an electrolyser into a hydrogen node of the group) | left out: the demand it serves counts one to one |
 | **Connection inside the group**: both ends in the group | left out: the demand at its far end counts one to one, without its losses |
 | **Other connection** (imports, exports, a battery behind an inverter connection) | its actual flow, into the group positive, out of it negative |
-| **Built-in storage** (*round_trip* or *separate*) on a node of the group | its actual flows: the discharge into the node positive, the charging draw negative (as a storage node behind a connection or units) |
+| **Built-in storage** (any `storage_method` but *node_is_the_storage*) on a node of the group | its actual flows: the discharge into the node positive, the charging draw negative (as a storage node behind a connection) |
 | **Consumption** by the units fed from the group's nodes that are not inside the group (electrolysers into a node outside the group, pumps, chargers) | its actual flow, negative |
 
 Inputs and outputs with `conversion_flow_coeff` 0 carry no energy limit: such an output counts by its flow, and such an input is left out of the storage and inside-the-group rules.
