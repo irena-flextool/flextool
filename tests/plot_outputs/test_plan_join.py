@@ -95,3 +95,19 @@ def test_bar_members_are_pages_with_their_own_bars():
         assert fig._suptitle.get_text().startswith(f"Shares — {group}")
         widths = sorted(p.get_width() for p in fig.axes[0].patches if p.get_width())
         assert widths == pytest.approx([10.0 * g + 1, 10.0 * g + 2])
+
+
+def test_joined_pages_keep_the_timeline_break_gap():
+    # A timeline break at t12 (a new time block starts there): every page's lines have a gap (NaN rows) between
+    # t11 and t12, so the line does not run straight across the break.
+    breaks = pd.MultiIndex.from_tuples([("p1", "t12")], names=["period", "time"])
+    plan = compute_live_plan(_frame(), _cfg(), "NodeGroup indicators", breaks)
+    assert plan.joined_members
+    times = [str(t) for t in plan.time_index_values]
+    before, after = times.index("t11"), times.index("t12")
+    assert after > before + 1                              # gap rows between the blocks
+    for page in range(plan.total_file_count):
+        fig = build_figure_from_plan(plan, page, (0, len(times)), area=(17.0, 12.6))
+        for ax in fig.axes:
+            y = ax.lines[0].get_ydata()
+            assert np.isnan(y[before + 1:after]).all() and np.isfinite(y[before]) and np.isfinite(y[after])
