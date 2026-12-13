@@ -186,8 +186,9 @@ class PlotCanvas(ttk.Frame):
         self._scroll_canvas.unbind_all("<Button-4>")
         self._scroll_canvas.unbind_all("<Button-5>")
 
-    # Plot text is drawn this much bigger than the plot tree's text ("one size bigger").
-    _TEXT_TO_TREE_RATIO = 1.1
+    # Plot text is drawn this size relative to the plot tree's text: the same size.  (1.1 made the plots a tenth
+    # larger when the GUI text on Linux stayed at its 96-DPI size; now it follows the desktop's text scaling.)
+    _TEXT_TO_TREE_RATIO = 1.0
     # The plot tree's style; its font is the reference the plot text is sized to.
     _REFERENCE_STYLE = "PlotTree.Treeview"
 
