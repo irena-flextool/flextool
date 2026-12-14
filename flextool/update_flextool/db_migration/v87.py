@@ -10,8 +10,8 @@ holding time (``storage_max_advance_time``, ``storage_max_delay_time`` on storag
 descriptions laid out as a summary line with bullet lines and paragraphs (:mod:`.v87_layout`); last, the removal of
 ``solve.timeline_hole_multiplier`` (read but applied nowhere), of ``is_enabled`` (its values become entity
 alternatives, the one on/off switch), of ``unit__inputNode.is_non_synchronous`` (read nowhere) and of
-``group.share_loss_of_load`` with its value list ``load_share_type`` (read nowhere; loss of load is now shared in
-proportion to demand without a parameter).  The step is run by ``db_migration``."""
+``group.share_loss_of_load`` with its value list ``load_share_type`` (read nowhere: each node keeps its own loss
+of load).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -439,9 +439,8 @@ def _v87_remove_input_non_synchronous(db) -> None:
 
 def _v87_remove_share_loss_of_load(db) -> None:
     """Remove ``group.share_loss_of_load`` with its values, and its value list ``load_share_type`` when no other
-    definition uses it: no code read it (each node kept its own loss of load), so no result changes.  The model now
-    shares equally priced loss of load in proportion to demand without a parameter; the groups that asked for
-    *equal* or *inflow_weighted* sharing are named.  Idempotent."""
+    definition uses it: no code read it (each node kept its own loss of load), so no result changes.  The groups that
+    asked for *equal* or *inflow_weighted* sharing are named.  Idempotent."""
     pdef = _pdef_or_none(db, "group", "share_loss_of_load")
     if pdef is not None:
         asked = sorted({(pv["entity_byname"][0], pv["alternative_name"], str(pv["parsed_value"]))
@@ -449,9 +448,10 @@ def _v87_remove_share_loss_of_load(db) -> None:
                                                            parameter_definition_name="share_loss_of_load")
                         if pv["parsed_value"] not in (None, "no")})
         if asked:
-            print("v87: group.share_loss_of_load is removed; it had no effect. Equally priced loss of load is now "
-                  "shared in proportion to demand without a parameter (equal sharing is not available). Groups "
-                  "that had a value: " + ", ".join(f"{g} [{alt}] {value}" for g, alt, value in asked))
+            print("v87: group.share_loss_of_load is removed; it had no effect. Where nodes have the same "
+                  "penalty_up, the solver may place loss of load on any of them; give them different penalty_up "
+                  "values to steer it. Groups that had a value: "
+                  + ", ".join(f"{g} [{alt}] {value}" for g, alt, value in asked))
         _remove_items_bounded(db, "parameter_definition", [pdef["id"]], "v87: removed group.share_loss_of_load")
     vlist = db.get_item("parameter_value_list", name="load_share_type")
     if vlist and not any(pd["parameter_value_list_name"] == "load_share_type"

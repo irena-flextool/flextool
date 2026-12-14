@@ -12,13 +12,18 @@ Behaviour changes below say so: the default `lifetime_method`, a per-period `exi
 upper solve hands to the solves it contains.
 
 Data version 87 adds parameters and the `constraint_period_method` value *window_total*, removes the unused
-`solve.timeline_hole_multiplier` and `unit__inputNode.is_non_synchronous`, replaces `is_enabled` by entity
-alternatives, and widens the allowed value types of `commodity.price`: a database migrated from 86 solves the same
-model, and a model without the new values solves the same LP as with data version 86, except a chain of solves that
-splits a period between its solves (see Behaviour changes).
+`solve.timeline_hole_multiplier`, `unit__inputNode.is_non_synchronous` and `group.share_loss_of_load`, replaces
+`is_enabled` by entity alternatives, and widens the allowed value types of `commodity.price`: a database migrated
+from 86 solves the same model, and a model without the new values solves the same LP as with data version 86, except
+a chain of solves that splits a period between its solves (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
+- **`group.share_loss_of_load` is removed.** It had no effect in FlexTool 4: each node keeps its own loss of load.
+  When several nodes have the same `penalty_up` and the grid can move energy between them freely, where the loss of
+  load lands among them is not determined (the solver may pick any of them). To steer it, give the nodes different
+  `penalty_up` values. The upgrade to data version 87 deletes the parameter, its values and its value list, and
+  names the groups that had *equal* or *inflow_weighted*.
 - **`is_enabled` is gone: entity alternatives switch user constraints and reserve links on and off.** User
   constraints (`constraint`) and the reserve links of units, connections and storages had two switches: the entity
   alternatives every class has, and the parameter `is_enabled`. The upgrade to data version 87 turns each
