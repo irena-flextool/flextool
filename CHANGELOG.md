@@ -12,10 +12,10 @@ Behaviour changes below say so: the default `lifetime_method`, a per-period `exi
 upper solve hands to the solves it contains.
 
 Data version 87 adds parameters and the `constraint_period_method` value *window_total*, removes the unused
-`solve.timeline_hole_multiplier` and `is_enabled` (its values become entity alternatives), and widens the allowed
-value types of `commodity.price`: a database migrated from 86 solves the same model, and a model without the new
-values solves the same LP as with data version 86, except a chain of solves that splits a period between its solves
-(see Behaviour changes).
+`solve.timeline_hole_multiplier` and `unit__inputNode.is_non_synchronous`, replaces `is_enabled` by entity
+alternatives, and widens the allowed value types of `commodity.price`: a database migrated from 86 solves the same
+model, and a model without the new values solves the same LP as with data version 86, except a chain of solves that
+splits a period between its solves (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
@@ -29,6 +29,10 @@ values solves the same LP as with data version 86, except a chain of solves that
   scenario, make it inactive in one of its alternatives. A model solves the same LP as before, with one exception for
   testers: a storage reserve link (`reserve__upDown__storage__node`) with `is_enabled` *no* still provided reserve;
   after the upgrade it is inactive and provides none.
+- **`unit__inputNode.is_non_synchronous` is removed.** It had no effect: a unit's input always counts as demand in
+  a group's non-synchronous limit, whatever the kind of load. A synchronous load, e.g. a pump with a synchronous
+  motor, supports the system through `inertia_constant` on its `unit__inputNode`, in the inertia limit. The upgrade
+  to data version 87 deletes the parameter and its values; no result changes.
 - **`solve.timeline_hole_multiplier` is removed.** FlexTool read it but applied it nowhere, so no result depended
   on it. The upgrade to data version 87 deletes the parameter and its values.
 - **A user constraint without its own `sense` is an `equal` constraint everywhere.** `sense` defaults to `equal`,
