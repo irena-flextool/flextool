@@ -367,7 +367,7 @@ unit's capacity follows its output nodes (its input nodes when it has no output)
 different units, the label shows how the capacity is used: `MW + MW_th` when the outputs share the capacity (a unit
 with several outputs or inputs, which FlexTool models with a sum of its outputs), `MW; MW_th` when each output is
 only capped on its own. A connection's flow to each of its nodes takes that node's unit (`connection__leftward` /
-`__rightward`). A storage's annuity and investment cost are per its amount unit (CUR/MWh, CUR/m3): its
+`__rightward`). A connection's capacity takes the unit of its two nodes, and is labelled `Mixed units of measure!` when they differ. A storage's annuity and investment cost are per its amount unit (CUR/MWh, CUR/m3): its
 capacity is an amount, how much it holds. A unit's or connection's are per its rate unit (CUR/MW, CUR/(m3/h)): its
 capacity is a rate.
 

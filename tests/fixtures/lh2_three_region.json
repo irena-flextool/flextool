@@ -5640,7 +5640,7 @@
         null
       ],
       null,
-      "[MWh/a] Annual flow in energy units (always positive, the sign of inflow defines in/out). Inflow time series can be scaled to match annual flow. By default, there is no scaling of inflow. Constant or period.",
+      "[MWh/a] Annual energy of the node's inflow, always positive.\n- `inflow_method` **scales** the inflow time series to it.\n- The sign of `inflow` says whether it is a demand or a supply.\n- Constant or period.",
       "basics"
     ],
     [
@@ -5651,7 +5651,7 @@
         "float"
       ],
       null,
-      "[MWh] per time step of the timeline. Extra demand (negative inflow) added to every time step of the investment solve, when energy_margin_method = inflow_adder. 0 = off.\n\nThe value is not a total that is divided over the steps: each time step gets the full value. On a timeline of 24 h time steps, a margin of 10 MW needs a value of 240. When the investment solve uses new_stepduration, a solve step gets the sum of the values of the time steps it combines (a constant or period value counts once per time step). Dispatch solves are not affected.\n\nConstant, period or period+time.",
+      "[MWh] per time step of the timeline. Extra demand added to every time step of the investment solve.\n- **Works only** with `energy_margin_method` `inflow_adder`.\n- Each time step gets the **full value**: 10 MW on 24 h time steps is 240.\n- Dispatch solves are **not affected**.\n- Constant, period or period+time.",
       "investment"
     ],
     [
@@ -5662,7 +5662,7 @@
         "str"
       ],
       "energy_margin_methods",
-      "[choice] How the node's investment-stage energy margin is applied.\n\n- none (default): off, no scaling.\n- inflow_multiplier: multiplies this node's inflow by energy_margin_multiplier in the solve that carries investment periods only (dispatch solves are unaffected).\n- inflow_adder: instead adds energy_margin_adder MWh of extra demand (negative inflow) to each time step of that same investment solve.\n\nBoth offset representative-period VRE optimism that would otherwise cause underinvestment.",
+      "[choice] How the investment solve adds an energy margin to the node's demand.\n- `none` (default): the solve adds **no margin**.\n- `inflow_multiplier`: the solve **multiplies** the inflow by `energy_margin_multiplier`.\n- `inflow_adder`: the solve **adds** `energy_margin_adder` of demand to each time step.\n- The margin offsets **optimistic** wind and solar on representative periods. Dispatch solves ignore it.",
       "investment"
     ],
     [
@@ -5673,7 +5673,7 @@
         "float"
       ],
       null,
-      "[-] e.g. 1.1 means 10% more demand. Multiplier applied to this node's inflow in the investment solve only, when energy_margin_method = 'inflow_multiplier'. 1 = off.\n\nOffsets representative-period VRE optimism (rep-period average VRE availability exceeds the annual average). e.g. 1.1 builds ~10% more capacity to serve the true annual demand under the true (lower) annual VRE.\n\nConstant.",
+      "[-] Multiplier of the node's inflow in the investment solve, e.g. 1.1 for 10% more demand.\n- **Works only** with `energy_margin_method` `inflow_multiplier`.\n- Dispatch solves are **not affected**.\n- Constant.",
       "investment"
     ],
     [
@@ -5684,7 +5684,7 @@
         null
       ],
       null,
-      "[MWh] per time step. Energy flowing into the node in each time step (negative is outflow, e.g. demand).\n\nThe value is the energy of the whole step, not a rate: on 1 h steps it equals the average MW, and on 3 h steps it is 3 \u00d7 the average MW. A constant value is used as the same energy in every step.\n\nWhen the step length of your data changes, rescale the values yourself, e.g. sum hourly values to get 3 h steps, or halve MW values for 0.5 h steps. FlexTool does not convert them, and time-series values whose time names are not on the timeline are ignored.\n\nFlexTool sums the values for you only when a solve's new_stepduration coarsens the timeline, and when a group's new_stepduration balances the node per coarse step.\n\nConstant, time or stochastic time.",
+      "[MWh] per time step. Energy flowing into the node.\n- A **negative** value is a demand.\n- The value is the **energy of the step**, not a rate: on 3 h steps it is 3 times the average MW.\n- `inflow_method` can **scale** it to `annual_flow` and `peak_inflow`.\n- Constant, time or stochastic time.",
       "basics"
     ],
     [
@@ -5695,7 +5695,7 @@
         "str"
       ],
       "inflow_methods",
-      "[choice] Choice how to treat inflow time series. Empty defaults to use_original.\n\n- use_original (default when empty): does not scale the time series.\n- no_inflow: ignores the inflow time series.\n- scale_to_annual_flow: scales the inflow time series by a single factor (shape preserved) so its annual energy equals annual_flow.\n- scale_in_proportion: calculates a scaling factor by dividing annual_flow with the sum of time series inflow (after it has been annualized using timeline_duration_in_years); with a representative timeset, the annual-energy match uses timeset_weights as below.\n- scale_to_annual_and_peak_flow: scales the time series to match the annual_flow target while transforming the time series to match the highest load with the peak_inflow; with a representative timeset, the annual-energy match uses timeset_weights as below, and the peak match stays unweighted.\n\nThe annualisation uses each timestep's share of the year: for a full or evenly sampled timeline this is 8760/hours_in_solve (every step weighted equally); for a representative timeset with timeset_weights, each timestep is weighted by its declared share of the year, so a biased sample of timesteps still annualises correctly. The same weighting is used for energy reporting and operating-cost accounting, so the energy the model is scaled to serve, reports, and costs all coincide.\n\nIf timeset_weights do not reflect the true representativeness of your selected timesteps, the scaling factor (and therefore the absolute demand level) shifts accordingly; see the per-node 'f' diagnostic (inflow_scaling_diagnostics.csv).",
+      "[choice] How the inflow time series is scaled.\n- `use_original` (default): the inflow is used **as it is**.\n- `no_inflow`: the inflow is **ignored**.\n- `scale_to_annual_flow`: one factor scales the inflow to **`annual_flow`**.\n- `scale_in_proportion`: the inflow is scaled by `annual_flow` divided by its **annualised sum**.\n- `scale_to_annual_and_peak_flow`: the inflow is reshaped to match **`annual_flow` and `peak_inflow`**.\n- With `timeset_weights`, the annual match **weights** each time step by its share of the year.",
       "basics"
     ],
     [
@@ -5706,7 +5706,7 @@
         "str"
       ],
       "node_type",
-      "[choice] Role of this node in the LP.\n\n- commodity: price-exposed source/sink with no balance constraint (e.g. fuel imports).\n- balance (default): energy balance maintained every timestep; a storage is linked to a balance node with storage__node.\n- balance_within_period: balance aggregated over the whole period (e.g. an annual gas budget).",
+      "[choice] Role of the node.\n- `balance` (default): the node **balances** in every time step, and storages link to it.\n- `balance_within_period`: the node balances **over each period**, e.g. an annual gas budget.\n- `commodity`: the node is a **priced source or sink** without a balance, e.g. fuel imports.",
       "basics"
     ],
     [
@@ -5717,7 +5717,7 @@
         null
       ],
       null,
-      "[MWh] per time step. The highest inflow of a time step that the scaled inflow should reach. Used only with inflow_method = scale_to_annual_and_peak_flow.\n\nUse the same scale and sign as inflow (negative for a demand). If you change the step length, rescale it as you rescale inflow. Each period reaches its own peak_inflow; with a solve's new_stepduration, peak_inflow is matched per original time step.\n\nConstant or period.",
+      "[MWh] per time step. Highest inflow of a time step that the scaled inflow reaches.\n- **Works only** with `inflow_method` `scale_to_annual_and_peak_flow`.\n- Use the **same scale and sign** as `inflow` (negative for a demand).\n- Constant or period.",
       "basics"
     ],
     [
@@ -5728,7 +5728,7 @@
         "float"
       ],
       null,
-      "[CUR/MWh] Penalty cost for increasing consumption in the node (excess energy). Constant, period, time, period+time, or stochastic time.",
+      "[CUR/MWh] Cost of excess energy in the node (consumption increased to balance it).\n- Constant, period, time, period+time, or stochastic time.",
       "basics"
     ],
     [
@@ -5739,7 +5739,7 @@
         "str"
       ],
       "penalty_methods",
-      "[choice] Whether this node has balance penalty (unserved-energy / over-supply slack) variables.\n\n- regular (default): keeps the penalty_up / penalty_down slack variables that let the node balance be violated at a cost.\n- off: removes those slack variables entirely, making the node balance a hard equality (the solve becomes infeasible if the node cannot balance).\n\nUse off only if certain that it will not make the model infeasible (a real solution exists); infeasible models can be very difficult to debug. At the same time, off will reduce variables and can direct infeasibilities to other, more desirable, nodes.",
+      "[choice] Whether the node balance can be broken at the cost of `penalty_up` and `penalty_down`.\n- `regular` (default): the node **can** leave demand unserved or take excess energy, at a penalty.\n- `off`: the node balance is a **hard equality**, and the solve fails if it cannot balance.\n- Use `off` **only** when you are sure a solution exists: infeasible models are hard to debug.",
       "basics"
     ],
     [
@@ -5750,7 +5750,7 @@
         "float"
       ],
       null,
-      "[CUR/MWh] Penalty cost for decreasing consumption in the node (energy not served). Constant, period, time, period+time, or stochastic time.",
+      "[CUR/MWh] Cost of energy not served in the node.\n- Constant, period, time, period+time, or stochastic time.",
       "basics"
     ],
     [
@@ -5761,7 +5761,7 @@
         "str"
       ],
       null,
-      "[text] Unit of measure of this node's amounts, e.g. m3, t, MWh_th (default MWh). A label only: FlexTool converts nothing.\n\n- Flows into and out of the node, and the capacity of a unit whose output is this node (of a connection when both of its nodes have this unit), are rates in this unit per hour (MWh \u2192 MW, m3 \u2192 m3/h).\n- Storage state, storage capacity and inflow per time step are amounts (m3).\n- Annual results are per year (m3/a).\n- Prices and penalty_up/down are CUR per this unit.\n- The per-kW costs (invest_cost, fixed_cost, net_salvage_value) of a unit whose capacity is in this unit, and the per-kWh costs of this node's storage, are per 0.001 of the rate or amount: 500 CUR per m3/h of capacity is entered as 0.5, and 20 CUR per m3 of storage as 0.02.\n- An efficiency into or out of this node is output units per input unit (e.g. m3/MWh).",
+      "[text] Unit of the node's amounts, e.g. m3, t or MWh_th.\n- It is **a label**: FlexTool converts nothing.\n- Flows and capacities at the node are **rates** in this unit per hour (MWh to MW, m3 to m3/h).\n- Prices, penalties and **per-kW costs** follow it, as the docs explain.",
       "basics"
     ],
     [
@@ -6564,7 +6564,7 @@
         null
       ],
       null,
-      "[MWh] Energy flowing into the storage in each time step, such as natural inflow to a reservoir.\n- A **negative** value is an outflow.\n- **Spilled** inflow costs `penalty_down`, and **unserved** outflow costs `penalty_up`.\n- Constant, time or stochastic time.",
+      "[MWh] per time step. Energy flowing into the storage, such as natural inflow to a reservoir.\n- A **negative** value is an outflow.\n- **Spilled** inflow costs `penalty_down`, and **unserved** outflow costs `penalty_up`.\n- Constant, time or stochastic time.",
       "basics"
     ],
     [

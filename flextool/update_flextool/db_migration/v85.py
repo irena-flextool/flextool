@@ -150,7 +150,7 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
      "- `both_directions`: **both** the charge and the discharge pay.\n"
      "- `none`: **no flow** pays."),
     ("inflow", ("float", "1d_map", "3d_map"), "basics", None, None,
-     "[MWh] Energy flowing into the storage in each time step, such as natural inflow to a reservoir.\n"
+     "[MWh] per time step. Energy flowing into the storage, such as natural inflow to a reservoir.\n"
      "- A **negative** value is an outflow.\n"
      "- **Spilled** inflow costs `penalty_down`, and **unserved** outflow costs `penalty_up`.\n"
      "- Constant, time or stochastic time."),
@@ -214,12 +214,10 @@ _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
      "trusted). Constant."),
 )
 _NODE_TYPE_TEXT = (
-    "[choice] Role of this node in the LP.\n"
-    "\n"
-    "- commodity: price-exposed source/sink with no balance constraint (e.g. fuel imports).\n"
-    "- balance (default): energy balance maintained every timestep; a storage is linked to a balance node with "
-    "storage__node.\n"
-    "- balance_within_period: balance aggregated over the whole period (e.g. an annual gas budget).")
+    "[choice] Role of the node.\n"
+    "- `balance` (default): the node **balances** in every time step, and storages link to it.\n"
+    "- `balance_within_period`: the node balances **over each period**, e.g. an annual gas budget.\n"
+    "- `commodity`: the node is a **priced source or sink** without a balance, e.g. fuel imports.")
 _OLD_NODE_TYPE_TEXT = (
     "[choice] Role of this node in the LP.  'commodity' = price-exposed source/sink with no balance constraint (e.g. "
     "fuel imports, no storage); 'balance' = energy balance maintained every timestep (default); 'storage' = balance "
