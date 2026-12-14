@@ -272,6 +272,89 @@ _NODEGROUP_TYPE_ORDER: tuple[str, ...] = (
     "to_unitGroup",
 )
 
+# Legend text of an entity-routed ``nodegroup_flows`` type; ``{item}`` is the
+# entity name.  The group-property types (inflow / internal_losses / slack)
+# are worded in :func:`composite_display_label`.
+_NODEGROUP_TYPE_TEXT: dict[str, str] = {
+    "from_unitGroup": "{item}",
+    "from_unit": "{item}",
+    "to_unitGroup": "{item} consumption",
+    "to_unit": "{item} consumption",
+    "from_connectionGroup": "{item} import",
+    "from_connection": "{item} import",
+    "to_connectionGroup": "{item} export",
+    "to_connection": "{item} export",
+    "from_storage": "{item} discharge",
+    "to_storage": "{item} charge",
+}
+_NODEGROUP_SLACK_TEXT: dict[str, str] = {"upward": "Loss of load", "downward": "Excess load"}
+
+
+def is_composite_category(category: str | None) -> bool:
+    """Whether the legend labels of *category* are composite ``(type, item)`` labels (``nodegroup_flows``)."""
+    return bool(category) and category in _COMPOSITE_CATEGORIES
+
+
+def composite_display_label(label: str, negative: bool = False) -> str:
+    """The legend text of a ``nodegroup_flows`` label (``"('from_storage', 'b1')"`` or ``"from_storage | b1"``).
+
+    Flows of an entity read as the entity's name with the direction where it is not supply: ``b1 discharge`` /
+    ``b1 charge`` (a storage), ``c1 import`` / ``c1 export`` (a connection), ``PV`` / ``desalination
+    consumption`` (a unit or a unit flow group).  The group's own terms: its inflow reads ``Demand`` on the
+    *negative* side and ``Inflow`` otherwise, the slacks ``Loss of load`` / ``Excess load`` and the losses
+    ``Internal losses, <connections|units|storages>``.  A label of another shape is returned as is.
+    """
+    parts = _split_composite_label(label)
+    if parts is None:
+        return label
+    type_key, item = parts
+    text = _NODEGROUP_TYPE_TEXT.get(type_key)
+    if text is not None:
+        return text.format(item=item)
+    if type_key == "inflow":
+        return "Demand" if negative else "Inflow"
+    if type_key == "internal_losses":
+        return f"Internal losses, {item}"
+    if type_key == "slack" and item in _NODEGROUP_SLACK_TEXT:
+        return _NODEGROUP_SLACK_TEXT[item]
+    return label
+
+
+def composite_color_keys(labels: list[str], template: dict, category: str) -> list[tuple[object, object, bool]]:
+    """``(key, preferred color, fixed)`` of each composite label of *category*, for a distinct-color assignment.
+
+    Labels with one *key* share one color: the flows of one entity (``from_storage`` and ``to_storage`` of a
+    storage — opposite sides of zero) and the inflows of all groups (one per panel).  The *preferred* color is the
+    plot settings' color (:func:`resolve_label_color`; an entity's ``neg_color`` gives its draw side a key of its
+    own) or ``None``.  *fixed* marks a group-property color (``categories.<category>``: inflow, losses, slacks),
+    which keeps its color before any entity color does.
+    """
+    cat_map = category_section(template, category)
+    out: list[tuple[object, object, bool]] = []
+    for label in labels:
+        preferred = resolve_label_color(label, template, category=category)
+        parts = _split_composite_label(label)
+        if parts is None:
+            out.append((("label", label), preferred, False))
+            continue
+        type_key, item = parts
+        entity_cls = _NODEGROUP_TYPE_TO_ENTITY_CLASS.get(type_key)
+        if entity_cls is not None:
+            key: tuple = ("entity", entity_cls, item.lower())
+            if type_key.startswith("to_") and preferred is not None:
+                positive = _lookup_entity_color_in_class(template, entity_cls, item, negative=False)
+                if _parse_color_value(positive) != preferred:
+                    key = ("entity_neg", entity_cls, item.lower())
+            out.append((key, preferred, False))
+            continue
+        for cat_key in (f"{type_key}_{item}", type_key):
+            if cat_key in cat_map:
+                out.append((("category", cat_key), preferred, preferred is not None))
+                break
+        else:
+            out.append((("category", type_key if type_key == "inflow" else f"{type_key}_{item}"), preferred, False))
+    return out
+
 
 def _lookup_entity_color_in_class(
     template: dict, entity_class: str, name: str, negative: bool,
@@ -798,9 +881,9 @@ def resolve_dispatch_colors_and_order(
        ``flowGroup`` / ``unit`` / ``connection`` / ``node`` (and legacy
        ``group``).  Contributes both a color and a ``config_order`` position.
     3. **Fallback** — left out of ``colors`` and ``config_order`` so the
-       downstream ``_auto_assign_node_colors_with_existing`` palette (seeded
-       from the historical ``DEFAULT_SPECIAL_COLORS``) assigns it and
-       std-dev ordering places it, exactly as before.
+       palette of ``dispatch_plots.dispatch_column_colors`` colors it (a
+       color clearly different from the plot's other columns) and std-dev
+       ordering places it.
 
     For a project whose template has no dispatch entities (the common
     case — the bundled default ships ``entities`` empty), only the special
@@ -908,5 +991,8 @@ __all__ = [
     "order_labels_by_template",
     "resolve_dispatch_colors_and_order",
     "template_entity_names",
+    "composite_display_label",
+    "composite_color_keys",
+    "is_composite_category",
     "_clear_cache",
 ]

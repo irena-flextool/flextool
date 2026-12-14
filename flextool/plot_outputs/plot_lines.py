@@ -6,7 +6,9 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
 from flextool.safe_names import safe_file_component
-from flextool.plot_outputs.color_template import order_labels_by_template
+from flextool.plot_outputs.color_template import (
+    composite_display_label, is_composite_category, order_labels_by_template,
+)
 from flextool.plot_outputs.format_helpers import _get_value_formatter
 from flextool.plot_outputs.legend_helpers import (
     estimate_legend_width, _format_legend_labels, _should_show_legend,
@@ -755,12 +757,15 @@ def _build_stack_figure(
     shared_color_map: dict[str, tuple] | None = None,
     period_labels: list[str] | None = None,
     bars: bool = False,
+    category: str | None = None,
 ) -> plt.Figure:
     """Build a stacked-area Figure and return it (without saving or closing).
 
     With *bars*, each row is a stacked bar instead (see :func:`draw_stacked_area`).  The time axis spans the
-    rows of ``time_index``.
+    rows of ``time_index``.  The legend of a composite color *category* (``nodegroup_flows``) shows readable
+    names (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
     """
+    composite = is_composite_category(category)
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
 
@@ -914,11 +919,12 @@ def _build_stack_figure(
                 pos_pairs.reverse()
                 # A column with both signs is drawn in two parts of one colour: one legend entry, its own name.
                 ordered, shown = [], set()
-                for h, label in pos_pairs + neg_pairs:
-                    label = split_parts.get(label, label)
-                    if label not in shown:
-                        shown.add(label)
-                        ordered.append((h, label))
+                for side, pairs in ((False, pos_pairs), (True, neg_pairs)):
+                    for h, label in pairs:
+                        label = split_parts.get(label, label)
+                        if label not in shown:
+                            shown.add(label)
+                            ordered.append((h, composite_display_label(label, negative=side) if composite else label))
                 handles = [h for h, _ in ordered]
                 labels = [label for _, label in ordered]
                 legend_x = 1 + LEGEND_GAP / layout.base_width
@@ -960,7 +966,7 @@ def _build_stack_figure(
         keys = list(shared_color_map.keys())
         colors_list = list(shared_color_map.values())
         handles = [Patch(facecolor=c) for c in colors_list]
-        labels_all = list(keys)
+        labels_all = [composite_display_label(k) for k in keys] if composite else list(keys)
         legend_x = 1 + LEGEND_GAP / layout.base_width
         ax_legend.legend(handles, labels_all, bbox_to_anchor=(legend_x, 1),
                          loc='upper left', fontsize='small', borderaxespad=0)
@@ -1107,6 +1113,7 @@ def build_stack_figures(
             layout, shared_color_map,
             period_labels=period_labels,
             bars=bars,
+            category=category,
         )
         if keep_plot_data:
             fig.flextool_plot_batch = _batch_as_drawn(batch, fig)

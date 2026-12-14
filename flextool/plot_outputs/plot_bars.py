@@ -9,7 +9,9 @@ from flextool.plot_outputs.legend_helpers import (
     _format_legend_labels, _should_show_legend,
     build_shared_color_map,
 )
-from flextool.plot_outputs.color_template import order_labels_by_template
+from flextool.plot_outputs.color_template import (
+    composite_display_label, is_composite_category, order_labels_by_template,
+)
 from flextool.plot_outputs.axis_helpers import (
     _subplot_axis_bounds, _apply_subplot_label, _estimate_value_nbins,
     _ylabel_axes_x,
@@ -100,6 +102,17 @@ def _reattach_constant_levels(df_sub, sub, sub_names: list[str], all_consumed: b
             {val: df_sub}, axis=1, names=[name] + list(df_sub.columns.names),
         )
     return df_sub
+
+
+def _negative_only_labels(df_sub: pd.DataFrame, stack_level_names: list) -> set[str]:
+    """The stack legend labels (``' | '``-joined, as the bar legend writes them) of *df_sub* whose values are all
+    zero or below."""
+    if not isinstance(df_sub.columns, pd.MultiIndex) or not stack_level_names:
+        return set()
+    stack = df_sub.columns.to_frame(index=False)[list(stack_level_names)]
+    labels = _format_legend_labels([tuple(row) if len(row) > 1 else row[0] for row in stack.itertuples(index=False)])
+    positive = {lbl for lbl, col in zip(labels, df_sub.columns) if (df_sub[col] > 0).any()}
+    return set(labels) - positive
 
 
 def _truncate_middle(text: str, cap: int = BAR_LABEL_MAX_CHARS) -> str:
@@ -403,8 +416,14 @@ def _build_bar_figure(
     shared_color_map: dict[str, tuple] | None = None,
     skip_data_with_only_zeroes: bool = False,
     color_bar_level: str | None = None,
+    category: str | None = None,
 ) -> plt.Figure | None:
-    """Build a bar-chart Figure and return it (without saving or closing)."""
+    """Build a bar-chart Figure and return it (without saving or closing).
+
+    The legend of a composite color *category* (``nodegroup_flows``) shows readable names without a title
+    (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
+    """
+    composite = is_composite_category(category)
     # Calculate subplot grid
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
@@ -992,6 +1011,10 @@ def _build_bar_figure(
                 legend_x = 1 + LEGEND_GAP / axes_width
                 # _plot_stacked_bars and _plot_grouped_bars build legend entries
                 # in the correct visual order — no reversal needed here.
+                if composite:
+                    negative = _negative_only_labels(df_sub, stack_level_names)
+                    labels_leg = [composite_display_label(lbl, negative=lbl in negative) for lbl in labels_leg]
+                    legend_title = None
                 ax.legend(handles, labels_leg, title=legend_title,
                         bbox_to_anchor=(legend_x, 1), loc='upper left', borderaxespad=0)
 
@@ -1145,6 +1168,9 @@ def _build_bar_figure(
         else:
             axes_width = bars_only_h if bars_only_h > 0 else 1.0
         legend_x = 1 + LEGEND_GAP / axes_width
+        if composite:
+            labels_all = [composite_display_label(lbl) for lbl in labels_all]
+            legend_title = None
         ax_legend.legend(handles, labels_all, title=legend_title,
                          bbox_to_anchor=(legend_x, 1), loc='upper left', borderaxespad=0)
 
@@ -1543,6 +1569,7 @@ def build_bar_figures(
             always_include_zero_in_axis,
             layout, shared_color_map, skip_data_with_only_zeroes,
             color_bar_level=color_bar_level,
+            category=category,
         )
         if fig is not None:
             if keep_plot_data:

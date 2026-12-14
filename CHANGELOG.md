@@ -887,6 +887,19 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   same way but keep their columns; vertical bar plots and the PNG files are unchanged.
 - **The execution window's settings take two rows:** their names on the first, the controls under them. The single
   row needed about 1650 pixels and was cut off on 1366-pixel screens.
+- **NodeGroup dispatch plots name their flows and give each flow its own color.** The legend of the *NodeGroup
+  dispatch* plots (time series, weekly averages and period bars, in the PNG files and the Result viewer) listed the
+  raw `(type, item)` pairs, e.g. `('to_storage', 'battery_2h')`; it now reads `PV`, `battery_2h discharge` /
+  `battery_2h charge`, `link import` / `link export`, `desalination consumption`, `Demand` (the group's inflow
+  below zero; `Inflow` above), `Internal losses, connections` and `Loss of load` / `Excess load`. Colors repeated
+  within a subplot: the plot settings color each entity class (flow groups, units, connections, storages) from the
+  start of the palette on its own, so a flow group, a connection and a storage could share a color, and the palette
+  fallback ignored the colors already used. Each flow of these plots now has a color clearly different from the
+  others (a plot settings color is kept unless an earlier flow of the plot has one too close to it, then the next
+  free palette color), the same in every subplot; a storage's charge and discharge, and a connection's import and
+  export, share their entity's color on the two sides of zero. The *dispatch* plots of the Result viewer and the
+  comparison run (`dispatch_nodeGroup_*`, `dispatch_node_*`) color their columns the same way. The group's demand
+  stays an area in *NodeGroup dispatch*, as it has been since FlexTool 4.0; the *dispatch* plots draw it as a line.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 

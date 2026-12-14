@@ -4,7 +4,6 @@ import logging
 
 import pandas as pd
 from pathlib import Path
-import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 import numpy as np
@@ -26,47 +25,45 @@ from flextool.safe_names import safe_file_component
 logger = logging.getLogger(__name__)
 
 
-def _auto_assign_node_colors_with_existing(
-    columns, existing: dict[str, str | None],
-) -> dict[str, str]:
-    """Auto-assign tab20 colors for columns not already in *existing*."""
-    cmap = plt.cm.tab20(np.linspace(0, 1, 20))
-    colors = dict(existing)
-    # Also include special colors as defaults
-    for col, color in DEFAULT_SPECIAL_COLORS.items():
-        if col not in colors:
-            colors[col] = color
-    color_idx = 0
-    for col in columns:
-        col_str = str(col)
-        if col_str in colors and colors[col_str] is not None:
-            continue
-        # Check base name (_in/_out suffix)
-        base = col_str
-        if col_str.endswith('_in'):
-            base = col_str[:-3]
-        elif col_str.endswith('_out'):
-            base = col_str[:-4]
-        if base in colors and colors[base] is not None:
-            colors[col_str] = colors[base]
-            continue
-        colors[col_str] = matplotlib.colors.rgb2hex(cmap[color_idx % 20])
-        color_idx += 1
-    return colors
+def _column_color(col: str, colors: dict) -> object:
+    """The color *colors* gives dispatch column *col* (directly, or through its unit / connection name without
+    the ``_in`` / ``_out`` suffix of a node's dispatch), else a special column's default color, else None."""
+    color = colors.get(col)
+    if color is None and (col.endswith('_in') or col.endswith('_out')):
+        color = colors.get(col[:-3] if col.endswith('_in') else col[:-4])
+    if color is None:
+        color = DEFAULT_SPECIAL_COLORS.get(col)
+    return color
 
 
-def get_color_for_column(col: str, colors_dict: dict[str, str | None]) -> str:
-    """Get color for a column, handling _in/_out suffixes."""
-    # Direct lookup
-    if col in colors_dict and colors_dict[col] is not None:
-        return colors_dict[col]
-    # Try base name without _in/_out suffix
-    if col.endswith('_in') or col.endswith('_out'):
-        base_name = col[:-3] if col.endswith('_in') else col[:-4]
-        if base_name in colors_dict and colors_dict[base_name] is not None:
-            return colors_dict[base_name]
-    # Default color
-    return 'lightgray'
+def dispatch_column_colors(columns, colors: dict | None) -> list:
+    """The colors of the dispatch *columns* of one plot, each clearly different from the others.
+
+    *colors* holds the plot settings' colors (:func:`~flextool.plot_outputs.color_template.resolve_dispatch_colors_and_order`).
+    The columns of one entity share its color: the two sides of a mixed column (``_pos`` / ``_neg``, unless the
+    entity has a ``neg_color``) and a unit's ``_in`` / ``_out``.  The special columns (``LossOfLoad``, ``Charge``,
+    …) keep their colors first; then the others, top of the stack first, keep theirs unless too close to one kept
+    already; the rest take palette colors (:func:`~flextool.plot_outputs.legend_helpers.assign_distinct_colors`).  The same columns in the
+    same order get the same colors, so a nodeGroup keeps its colors across scenarios.
+    """
+    from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
+    from flextool.plot_outputs.legend_helpers import assign_distinct_colors
+
+    colors = colors or {}
+    keyed = []
+    for col in (str(c) for c in columns):
+        color = _column_color(col, colors)
+        if col in DEFAULT_SPECIAL_COLORS:
+            keyed.append((('special', col), color, True))
+            continue
+        name = _extract_dispatch_entity_name(col) or col
+        base = col[:-4]
+        own_side = (col.endswith('_neg') and col in colors
+                    and colors[col] != (colors.get(base) or colors.get(f'{base}_pos')))
+        keyed.append((('neg' if own_side else 'entity', name), color, False))
+    # Priority in legend order (the reverse of the stacking order): the top of the stack keeps its color first.
+    by_key = assign_distinct_colors(keyed[::-1])
+    return [by_key[key] for key, _, _ in keyed]
 
 
 def _compute_ylim(
@@ -194,15 +191,9 @@ def _build_dispatch_figure(
     """
     from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
 
-    if colors is None:
-        colors = {}
-
-    # Auto-assign colors for columns not already in the colors dict
-    colors = _auto_assign_node_colors_with_existing(df_dispatch.columns, colors)
-
-    # Get plot colors for columns (excluding 'Curtailed' which is plotted as line)
+    # Colors of the stacked columns ('Curtailed' is drawn as a line)
     plot_cols = [col for col in df_dispatch.columns if col != 'Curtailed']
-    plot_colors = [get_color_for_column(col, colors) for col in plot_cols]
+    plot_colors = dispatch_column_colors(plot_cols, colors)
 
     # Slice to timeline
     df_plot = df_dispatch.iloc[timeline[0]:timeline[1]]
@@ -706,7 +697,7 @@ def create_dispatch_plots(
     # (nodeGroup + node, base + split parts) is known.  Special tokens map to
     # ``categories.dispatch`` (== the old DEFAULT_SPECIAL_COLORS); entity /
     # composite / node-level columns map to ``entities``; anything unresolved
-    # is left to ``_auto_assign_node_colors_with_existing``'s palette below.
+    # takes a palette color in ``dispatch_column_colors`` when the plot is drawn.
     union_columns: list[str] = []
     seen_cols: set[str] = set()
     for col_list in list(ng_columns.values()) + list(node_columns.values()):
@@ -801,17 +792,12 @@ def create_dispatch_plots(
                         )
                         df_node = pd.concat([df_node, zeros], axis=1)
                     df_node = df_node[node_columns[node]]
-                # Seed with template-resolved colors (entity / special
-                # tokens), then auto-assign palette colors for the rest.
-                node_colors = _auto_assign_node_colors_with_existing(
-                    df_node.columns, colors,
-                )
                 output_path = plot_dir / safe_file_component(f"dispatch_node_{node}_{scenario}.png")
                 plot_dispatch_area(
                     df_node, inflow_node, output_path,
                     title=f"{node} - {scenario}",
                     ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), node=node),
-                    colors=node_colors,
+                    colors=colors,
                     timeline=timeline,
                     show_plot=show_plot,
                     ylim=node_ylims.get((scenario, node)),

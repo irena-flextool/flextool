@@ -142,23 +142,28 @@ categories:
 
   # NodeGroup flow components emitted by
   # flextool/process_outputs/out_group.py::nodeGroup_flows().  The column
-  # index there has two levels, ``type`` and ``item``; legend labels arrive
-  # as either ``"<type> | <item>"`` (bar plans, via _format_legend_labels)
-  # or Python tuple repr ``"('<type>', '<item>')"`` (time-series stacks).
+  # index there has two levels, ``type`` and ``item``; the legend shows them
+  # as names (``PV``, ``battery discharge`` / ``battery charge``, ``link
+  # import`` / ``link export``, ``Demand``, ``Internal losses, connections``).
   #
   # Coloring is split by ``type``:
   #
   #   * The per-participant flow types — ``from_unitGroup`` / ``to_unitGroup``
   #     / ``from_unit`` / ``to_unit`` / ``from_connectionGroup`` /
-  #     ``to_connectionGroup`` / ``from_connection`` / ``to_connection`` —
-  #     are colored by their ``item`` (the participating entity), looked up
-  #     in the ``entities`` section below: ``*unit*`` items in ``entities.unit``,
-  #     ``*connection*`` items in ``entities.connection`` and the ``*Group``
-  #     aggregates in ``entities.group``.  The ``to_*`` (draw) side uses the
-  #     entity's ``neg_color`` when one is set, else its ``color``.  So a unit
-  #     keeps the same color here as in its node-flow / dispatch plots, and an
-  #     item with no ``entities`` entry falls back to the tab10/tab20 palette.
-  #     These types are therefore NOT listed here.
+  #     ``to_connectionGroup`` / ``from_connection`` / ``to_connection`` /
+  #     ``from_storage`` / ``to_storage`` — are colored by their ``item`` (the
+  #     participating entity), looked up in the ``entities`` section below:
+  #     ``*unit*`` items in ``entities.unit``, ``*connection*`` items in
+  #     ``entities.connection``, storages in ``entities.storage`` and the
+  #     ``*Group`` aggregates in ``entities.flowGroup``.  The ``to_*`` (draw)
+  #     side uses the entity's ``neg_color`` when one is set, else its
+  #     ``color``.  These types are therefore NOT listed here.
+  #   * Every flow of a plot gets a color clearly different from the others
+  #     (one color per flow in all subplots): a color listed here or under
+  #     ``entities`` is kept unless an earlier flow of the plot already has
+  #     one too close to it (the group's own terms below first, then the
+  #     flows in stacking order); such a flow, and a flow not listed, takes
+  #     the next free color of the tab10 / tab20 / tab20b / tab20c palette.
   #
   #   * The group-property aggregates below — ``inflow``, ``internal_losses``
   #     and ``slack`` — aren't entities, so they keep explicit category

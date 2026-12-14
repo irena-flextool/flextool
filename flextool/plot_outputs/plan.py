@@ -636,6 +636,7 @@ def build_figure_from_plan(
             layout, plan.shared_color_map,
             period_labels=period_labels,
             bars=plan.time_bars,
+            category=plan.color_category,
         )
     elif plan.chart_type == 'bar':
         from flextool.plot_outputs.plot_bars import _build_bar_figure
@@ -667,6 +668,7 @@ def build_figure_from_plan(
             layout, plan.shared_color_map,
             plan.skip_data_with_only_zeroes,
             color_bar_level=plan.color_bar_level,
+            category=plan.color_category,
         )
 
     return None

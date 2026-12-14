@@ -104,8 +104,21 @@ def build_shared_color_map(
     previous palette-only behaviour: the palette is picked based on the
     total label count — tab10 when ≤10, tab20 otherwise — and labels are
     assigned in input order, cycling if the palette is exhausted.
+
+    A composite category (``nodegroup_flows``) instead gives every flow a color clearly different from the others
+    in the plot (:func:`assign_distinct_colors`): the map spans all subplots of the plot, so a flow has one color
+    in every subplot.
     """
-    from flextool.plot_outputs.color_template import resolve_label_color
+    from flextool.plot_outputs.color_template import (
+        composite_color_keys, is_composite_category, resolve_label_color,
+    )
+
+    if not entity_class and not scenario and is_composite_category(category):
+        # Labels from several entity classes and the group's own terms share one plot: each class's colors were
+        # picked on their own, so they repeat across classes.  Every flow gets a color of its own.
+        keyed = composite_color_keys(labels, color_template or {}, category)
+        by_key = assign_distinct_colors(keyed)
+        return {label: by_key[key] for label, (key, _, _) in zip(labels, keyed)}
 
     n = len(labels)
 
@@ -140,4 +153,90 @@ def build_shared_color_map(
             continue
         result[label] = cmap_colors[palette_idx % len(cmap_colors)]
         palette_idx += 1
+    return result
+
+
+# Two colors closer than this (CIE76 colour difference in CIELAB) read as one in a stacked plot.  tab20's closest
+# pair is 16.6 apart; a light green inflow (#7dd87a) and tab20's light green (#98df8a) are 9 apart.
+MIN_COLOR_DIFFERENCE = 12.0
+
+
+def distinct_palette() -> list[tuple]:
+    """The candidate colors of :func:`assign_distinct_colors`, in the order they are tried: tab10 (tab20's strong
+    half), tab20's light half, tab20b, tab20c."""
+    tab20 = list(plt.colormaps['tab20'].colors)
+    return (tab20[0::2] + tab20[1::2] + list(plt.colormaps['tab20b'].colors)
+            + list(plt.colormaps['tab20c'].colors))
+
+
+def _lab(rgb) -> tuple[float, float, float]:
+    """CIELAB (D65) of an sRGB color given in 0..1."""
+    def lin(c: float) -> float:
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (lin(float(c)) for c in rgb[:3])
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
+
+    def f(t: float) -> float:
+        return t ** (1 / 3) if t > (6 / 29) ** 3 else t / (3 * (6 / 29) ** 2) + 4 / 29
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def color_difference(a, b) -> float:
+    """CIE76 difference of two colors (anything ``matplotlib.colors.to_rgb`` reads)."""
+    from matplotlib.colors import to_rgb
+
+    la, lb = _lab(to_rgb(a)), _lab(to_rgb(b))
+    return sum((p - q) ** 2 for p, q in zip(la, lb)) ** 0.5
+
+
+def assign_distinct_colors(keyed: list[tuple[object, object, bool]]) -> dict[object, tuple]:
+    """One color per key, no two keys within :data:`MIN_COLOR_DIFFERENCE` of each other while the palette lasts.
+
+    *keyed* lists ``(key, preferred color or None, fixed)`` in priority order (a key listed again adds nothing).
+    Preferred colors are kept in two passes — the *fixed* ones, then the others, each in list order — unless
+    too close to a color already kept; every remaining key takes the first color of :func:`distinct_palette` that is far enough
+    from all colors given so far (when none is, the one farthest from them).  The result depends only on *keyed*,
+    so the same keys in the same order always get the same colors.
+    """
+    from matplotlib.colors import to_rgb
+
+    order: list[object] = []
+    preferred: dict[object, object] = {}
+    fixed: dict[object, bool] = {}
+    for key, color, is_fixed in keyed:
+        if key in preferred:
+            continue
+        order.append(key)
+        preferred[key] = color
+        fixed[key] = is_fixed
+
+    result: dict[object, tuple] = {}
+    taken: list[tuple] = []
+
+    def far_enough(color) -> bool:
+        return all(color_difference(color, t) >= MIN_COLOR_DIFFERENCE for t in taken)
+
+    for want_fixed in (True, False):
+        for key in order:
+            color = preferred[key]
+            if key in result or color is None or fixed[key] != want_fixed:
+                continue
+            rgb = tuple(to_rgb(color))
+            if far_enough(rgb):
+                result[key] = rgb
+                taken.append(rgb)
+    palette = distinct_palette()
+    for key in order:
+        if key in result:
+            continue
+        pick = next((c for c in palette if far_enough(c)), None)
+        if pick is None:
+            pick = max(palette, key=lambda c: min(color_difference(c, t) for t in taken))
+        result[key] = tuple(pick)
+        taken.append(tuple(pick))
     return result
