@@ -890,7 +890,7 @@
  "tests/test_scenarios_basic.py": 415.9,
  "tests/test_scenarios_combined.py": 186.8,
  "tests/test_scenarios_multi_period.py": 523.4,
- "tests/test_self_describing_reader.py": 0.1,
+ "tests/test_self_describing_reader.py": 2.5,
  "tests/test_shared_axis_manifest.py": 0.3,
  "tests/test_simple_bar_entity_color.py": 0.3,
  "tests/test_solve_config.py": 0.1,

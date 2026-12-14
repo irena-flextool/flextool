@@ -1,10 +1,16 @@
-"""Tests for the self-describing Excel reader using the user's example sheets."""
+"""Tests for the self-describing Excel reader.
 
-import os
+The sheet-level tests read a workbook exported in ``tmp_path`` from the canonical examples
+(``flextool/schemas/canonical_databases/templates_examples.json``) by FlexTool's own v2 exporter; the expected values
+below come from that JSON.
+"""
 
 import pytest
 import openpyxl
 
+from flextool._resources import package_data_path
+from flextool.export_to_tabular.export_to_excel import export_to_excel
+from flextool.update_flextool.initialize_database import initialize_database
 from flextool.process_inputs.read_self_describing_excel import (
     find_crossing_point,
     parse_sheet_metadata,
@@ -17,18 +23,15 @@ from flextool.process_inputs.read_self_describing_excel import (
     ENTITY_EXISTENCE,
 )
 
-EXAMPLE_FILE = "projects/africa2/converted/example_input_template.xlsx"
-
 
 @pytest.fixture(scope="module")
-def workbook():
-    if not os.path.exists(EXAMPLE_FILE):
-        pytest.skip(
-            f"External example workbook {EXAMPLE_FILE!r} is not checked in; "
-            f"set the file at this path or convert to a committed synthetic "
-            f"fixture to exercise these tests."
-        )
-    wb = openpyxl.load_workbook(EXAMPLE_FILE, data_only=True)
+def workbook(tmp_path_factory: pytest.TempPathFactory):
+    work = tmp_path_factory.mktemp("self_describing_reader")
+    db = work / "canonical_examples.sqlite"
+    initialize_database(str(package_data_path("schemas/canonical_databases/templates_examples.json")), str(db))
+    xlsx = work / "examples.xlsx"
+    export_to_excel(f"sqlite:///{db}", str(xlsx), use_new_format=True)
+    wb = openpyxl.load_workbook(xlsx, data_only=True)
     yield wb
     wb.close()
 
@@ -78,17 +81,17 @@ class TestCrossingPoint:
     def test_node_c(self, workbook):
         ws = workbook["node_c"]
         def_row, def_col = find_crossing_point(ws)
-        # node_c: row 1 has "description" at col C (index 2)
-        # Scanning col C down: C1=description, C2=data type, C3=parameter, C4=empty
-        # → def_row = 2 (0-based, which is Excel row 3)
+        # node_c: columns A-B are alternative and entity, so row 1 has "description" at col C (index 2).
+        # Col C down: C1=description, C2=data type, C3=default, C4=parameter, C5=empty
+        # → def_row = 3 (0-based, which is Excel row 4)
         assert def_col == 2, f"Expected def_col=2, got {def_col}"
-        assert def_row == 2, f"Expected def_row=2, got {def_row}"
+        assert def_row == 3, f"Expected def_row=3, got {def_row}"
 
     def test_unit_node_constraint_c(self, workbook):
         ws = workbook["unit_node_constraint_c"]
         def_row, def_col = find_crossing_point(ws)
-        # Row 1 has "description" at col G (index 6)
-        # Col G: G1=description, G2=data type, G3=parameter, G4=empty
+        # Columns A-F: alternative, entity, unit, node, filter, index → "description" at col G (index 6).
+        # Col G: G1=description, G2=data type, G3=parameter, G4=empty (no default row: no defaults)
         assert def_col == 6, f"Expected def_col=6, got {def_col}"
         assert def_row == 2, f"Expected def_row=2, got {def_row}"
 
@@ -110,23 +113,19 @@ class TestParseMetadata:
         assert meta.entity_classes[0].class_name == "node"
         assert meta.entity_classes[0].dimensions == ["node"]
 
-        # Entity existence column (recognised from "Entity Alternative" alias)
         assert meta.entity_existence_col is not None
 
-        # Parameter columns should include node_type, inflow, etc.
+        # Constant node parameters of the schema
         param_names = set(meta.param_cols.values())
-        assert "node_type" in param_names
-        assert "inflow" in param_names
-        assert "existing" in param_names
-        # entity existence should be in params (mapped from Entity Alternative)
-        assert "entity existence" in param_names
+        assert {"node_type", "inflow", "annual_flow", "penalty_down", "entity existence"} <= param_names
 
-        # Data types
-        assert any(dt == "string" for dt in meta.data_types.values())
-        assert any(dt == "float" for dt in meta.data_types.values())
+        # node_type is a string, inflow a float
+        by_name = {name: meta.data_types[col] for col, name in meta.param_cols.items()}
+        assert by_name["node_type"] == "string"
+        assert by_name["inflow"] == "float"
 
-        # Data starts at row 3 (0-based)
-        assert meta.data_start_row == 3
+        # Data starts after the four header rows (0-based row 4)
+        assert meta.data_start_row == 4
 
     def test_unit_node_constraint_c_metadata(self, workbook):
         ws = workbook["unit_node_constraint_c"]
@@ -136,13 +135,12 @@ class TestParseMetadata:
         # Should have two entity classes
         assert len(meta.entity_classes) == 2
         class_names = {ec.class_name for ec in meta.entity_classes}
-        assert "unit__inputNode" in class_names
-        assert "unit__outputNode" in class_names
+        assert class_names == {"unit__inputNode", "unit__outputNode"}
 
         # Should have filter
         assert meta.filter_col is not None
-        assert "unit__inputNode" in meta.filter_map
         assert meta.filter_map["unit__inputNode"] == "^input$"
+        assert meta.filter_map["unit__outputNode"] == "^output$"
 
         # Should have index column
         assert meta.index_col is not None
@@ -166,11 +164,12 @@ class TestLinkSheet:
         ws = workbook["commodity_node"]
         meta, _is_scenario = detect_and_parse_sheet(ws)
         data = extract_sheet_data(ws, meta)
-        assert len(data.link_entities) >= 2
-        # Should contain Coal→Coal_node and Gas→Gas_node
-        entity_set = set(data.link_entities)
-        assert ("Coal", "Coal_node") in entity_set
-        assert ("Gas", "Gas_node") in entity_set
+        # The three commodity__node entities of the examples
+        assert set(data.link_entities) == {
+            ("anti_energy", "anti_energy_market"),
+            ("coal", "coal_market"),
+            ("natural_gas", "natural_gas_market"),
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -199,17 +198,25 @@ class TestTransposedSheet:
         ws = workbook["profile_t"]
         meta, _is_scenario = detect_and_parse_sheet(ws)
         data = extract_sheet_data(ws, meta)
-        assert len(data.records) > 0
 
-        # Check that we got records for different profiles
+        # The four profiles with a time-indexed `profile`; must_run_share is a constant (profile_c)
         entities = {r["entity_byname"] for r in data.records}
-        assert ("Wind1",) in entities
-        assert ("Battery_profile",) in entities
+        assert entities == {
+            ("csp_field_yield",), ("ev_connected_share",), ("ev_minimum_storage",), ("wind_profile",),
+        }
 
         # All records should have time index
         for r in data.records:
             assert r["index_value"] is not None
             assert r["index_name"] == "time"
+
+        # wind_profile in alternative wind starts [t0001: 0.38, t0002: 0.4]
+        wind = {
+            r["index_value"]: r["value"] for r in data.records
+            if r["entity_byname"] == ("wind_profile",) and r["alternative"] == "wind"
+        }
+        assert wind["t0001"] == 0.38
+        assert wind["t0002"] == 0.4
 
 
 # ---------------------------------------------------------------------------
@@ -222,39 +229,53 @@ class TestDataExtraction:
         ws = workbook["node_c"]
         meta, _is_scenario = detect_and_parse_sheet(ws)
         data = extract_sheet_data(ws, meta)
-        assert len(data.records) > 0
 
-        # Check we got some expected data
-        alternatives = {r["alternative"] for r in data.records}
-        assert "Base" in alternatives
+        # node west, inflow -300.0 in alternative co2_trajectory_system
+        inflow = [
+            r for r in data.records
+            if r["entity_byname"] == ("west",) and r["param_name"] == "inflow"
+            and r["alternative"] == "co2_trajectory_system"
+        ]
+        assert [r["value"] for r in inflow] == [-300.0]
 
-        entities = {r["entity_byname"] for r in data.records}
-        assert ("Coal_node",) in entities or ("NodeA",) in entities
-
-        # Check entity existence records
-        ee_records = [r for r in data.records if r["param_name"] == ENTITY_EXISTENCE]
-        assert len(ee_records) > 0
+        # node battery exists in alternative battery
+        ee_records = [
+            r for r in data.records
+            if r["param_name"] == ENTITY_EXISTENCE and r["entity_byname"] == ("battery",)
+            and r["alternative"] == "battery"
+        ]
+        assert [r["value"] for r in ee_records] == [True]
 
     def test_unit_node_constraint_c_data(self, workbook):
         ws = workbook["unit_node_constraint_c"]
         meta, _is_scenario = detect_and_parse_sheet(ws)
         data = extract_sheet_data(ws, meta)
-        assert len(data.records) > 0
 
-        # Should have records from both entity classes
+        # The filter column splits rows into both classes
         classes = {r["entity_class"] for r in data.records}
-        assert "unit__inputNode" in classes or "unit__outputNode" in classes
+        assert classes == {"unit__inputNode", "unit__outputNode"}
 
-        # Check index values (constraint names)
+        # Every constraint named in a constraint_flow_coeff of the examples
         index_vals = {r["index_value"] for r in data.records if r["index_value"]}
-        assert "c01" in index_vals or "gas_export" in index_vals
+        assert index_vals == {
+            "water_pump_fix", "bp_chp_ratio", "coal_chp_fix", "coal_plant_floor",
+            "ext_chp_backpressure_line", "ext_chp_max_heat", "steam_fleet_output_floor",
+        }
+
+        # unit__inputNode (water_pump, water_source): water_pump_fix = -1.0 in alternative water_pump
+        pump = [
+            r for r in data.records
+            if r["entity_class"] == "unit__inputNode" and r["entity_byname"] == ("water_pump", "water_source")
+        ]
+        assert [(r["alternative"], r["index_value"], r["value"]) for r in pump] == [
+            ("water_pump", "water_pump_fix", -1.0),
+        ]
 
 
 # ---------------------------------------------------------------------------
 # Strict-mode invariants — the v2 reader is a faithful inverse of the
 # exporter.  No fuzzy boolean coercion, no header aliases, no force-floats
-# in transposed sheets.  These tests pin those invariants without needing
-# the external example workbook.
+# in transposed sheets.
 # ---------------------------------------------------------------------------
 
 
