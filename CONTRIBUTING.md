@@ -360,8 +360,8 @@ it `""`.  With the tag set, the FlexTool window (and the runs it starts, through
 copy `<name>.<tag>.<ext>` of each input source, made once next to it, keeps its settings in `settings.<tag>.yaml`
 and writes its results to `output_*.<tag>/` and `results.<tag>.sqlite`; command-line runs use the names they are
 given.  Every build leaves `*.v<NN>test.*` files out of a project's input sources.  A copy that an earlier build of
-the candidate left at the current data version with another schema (`db_migration.head.schema_differs_ro`, last
-written before the installed `spinedb_schema.json`) is kept as `<copy>.v<version>.bak` and copied again; an original
+the candidate left at the current data version with another schema (`db_migration.head.schema_differs_ro`) is kept
+as `<copy>.v<version>.bak` and copied again; an original
 in that state gets a warning and a message instead (`project_paths.stale_original`).  The canonical example
 databases are rebuilt from their JSON in the same state, and when a newer FlexTool upgraded them
 (`canonical_databases.rebuild_if_stale`).

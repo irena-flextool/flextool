@@ -260,14 +260,9 @@ def test_migrate_and_edit_touch_only_the_copy(tmp_path, schema_db_url, active):
         con.close()
 
 
-def _age(path: Path) -> None:
-    """Last written long before this FlexTool's schema file: as by the code of an earlier test build."""
-    os.utime(path, (1_000_000_000, 1_000_000_000))
-
-
 def test_copy_migrated_by_an_older_test_build_is_copied_again(tmp_path, schema_db_url, active):
     """A copy at the current version with the storage class of an earlier build (``charge_efficiency``, no
-    ``efficiency``), last written before this FlexTool: kept as ``<copy>.v<current>.bak`` and copied again from its
+    ``efficiency``): kept as ``<copy>.v<current>.bak`` and copied again from its
     original (here one version older, which the GUI then migrates as a fresh copy); the original is not changed."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from tests.update_flextool.test_stale_generated_dbs import _old_storage_class
@@ -278,7 +273,6 @@ def test_copy_migrated_by_an_older_test_build_is_copied_again(tmp_path, schema_d
     _set_version(original, FLEXTOOL_DB_VERSION - 1)
     shutil.copy2(schema_db_url.removeprefix("sqlite:///"), copy)
     _old_storage_class(copy)
-    _age(copy)
     stale = copy.read_bytes()
     before = _fingerprint(original)
 
@@ -296,21 +290,6 @@ def test_copy_migrated_by_an_older_test_build_is_copied_again(tmp_path, schema_d
     assert _fingerprint(copy) == fresh
 
 
-def test_copy_whose_difference_this_flextool_made_is_kept(tmp_path, schema_db_url, active):
-    """A copy whose schema differs from the full schema but that was written after this FlexTool's schema file (a
-    migration by this code, an edit) is the user's: never copied again."""
-    from tests.update_flextool.test_stale_generated_dbs import _old_storage_class
-
-    project = _project(tmp_path, schema_db_url)
-    copy = project / "input_sources" / "a.v85test.sqlite"
-    shutil.copy2(schema_db_url.removeprefix("sqlite:///"), copy)
-    _old_storage_class(copy)
-    kept = _fingerprint(copy)
-    _mgr(project).refresh()
-    assert _fingerprint(copy) == kept
-    assert not list((project / "input_sources").glob("*.bak"))
-
-
 def test_original_migrated_by_an_older_test_build_is_reported(tmp_path, schema_db_url, active, caplog):
     """The original itself at the current version with the old storage class: nothing can be copied again, so the
     copy and the original stay as they are; the log and the migration plan's note name the original and the fix."""
@@ -321,7 +300,6 @@ def test_original_migrated_by_an_older_test_build_is_reported(tmp_path, schema_d
     src = project / "input_sources"
     original, copy = src / "a.sqlite", src / "a.v85test.sqlite"
     _old_storage_class(original)
-    _age(original)
     shutil.copy2(original, copy)
     before = {p: _fingerprint(p) for p in (original, copy)}
 

@@ -12,7 +12,7 @@ exactly what their arguments name.  While the mode is on:
 * an input source ``<name>.<ext>`` in a project is used through its copy ``<name>.<tag>.<ext>`` next to it, made
   once (:func:`input_files`, :func:`external_refs`); the original is only read, to copy it.  Deleting the copy makes
   the next refresh copy the original again, and so does a copy that an older test build upgraded (kept as
-  ``<copy>.v<version>.bak``; :func:`_written_by_older_build`);
+  ``<copy>.v<version>.bak``; :func:`_schema_stale`);
 * the project settings are ``settings.<tag>.yaml``, seeded once from ``settings.yaml`` (:func:`settings_file`);
 * result folders and the results database carry the tag (:func:`name`): ``output_parquet.<tag>/``,
   ``results.<tag>.sqlite``.
@@ -169,35 +169,27 @@ def original_path(copy: Path) -> Path | None:
     return copy.with_name(f"{copy.stem[:-len(mark)]}{copy.suffix}")
 
 
-def _written_by_older_build(path: Path) -> bool:
+def _schema_stale(path: Path) -> bool:
     """Whether the database *path* was left at the current data version by an older build of this release: a
     ``.sqlite`` at the current data version whose entity classes, definitions or list members differ from this
-    FlexTool's full schema (``db_migration.head.schema_differs_ro``), last written before this FlexTool's schema
-    file was.  A database this FlexTool migrated or edited is newer than that file, and is the user's even where it
-    differs from the full schema (an old database whose lists lack members, a definition of the user's own).
-    Read read-only; ``False`` when anything cannot be read."""
+    FlexTool's full schema (``db_migration.head.schema_differs_ro``).  Read read-only; ``False`` when it cannot be
+    read."""
     if path.suffix.lower() != ".sqlite":
         return False
-    from flextool._resources import package_data_path
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.db_migration.head import schema_differs_ro
     from flextool.update_flextool.frozen import read_db_version_ro
 
-    try:
-        if path.stat().st_mtime >= Path(package_data_path("schemas/spinedb_schema.json")).stat().st_mtime:
-            return False
-    except OSError:
-        return False
     return read_db_version_ro(path) == FLEXTOOL_DB_VERSION and schema_differs_ro(path) is True
 
 
 def stale_original(copy: Path) -> Path | None:
     """The original of the test copy *copy* when an older test build left both at the current data version
-    (:func:`_written_by_older_build`): the copy cannot be made again from it.  ``None`` otherwise."""
-    if not _written_by_older_build(copy):
+    (:func:`_schema_stale`): the copy cannot be made again from it.  ``None`` otherwise."""
+    if not _schema_stale(copy):
         return None
     original = original_path(copy)
-    if original is None or not original.is_file() or not _written_by_older_build(original):
+    if original is None or not original.is_file() or not _schema_stale(original):
         return None
     return original
 
@@ -211,14 +203,14 @@ def stale_original_text(original: Path) -> str:
 
 
 def _refresh_stale_copy(original: Path, copy: Path) -> None:
-    """Keep the copy *copy* that an older test build upgraded (:func:`_written_by_older_build`) as
+    """Keep the copy *copy* that an older test build upgraded (:func:`_schema_stale`) as
     ``<copy>.v<version>.bak`` so that it is copied from *original* again; when *original* is in the same state, only
     warn (once a session).  A frozen copy is left as it is."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.frozen import FrozenCheckError, read_frozen
     from flextool.update_flextool.migration_backup import kept_copy_path
 
-    if not _written_by_older_build(copy):
+    if not _schema_stale(copy):
         return
     try:
         if read_frozen(copy) is not None:

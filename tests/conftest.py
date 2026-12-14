@@ -201,17 +201,9 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Materialize canonical example/template SQLites (templates/examples.sqlite,
-    # how to example databases/*.sqlite, ...) from their JSON sources so tests
-    # that reference these paths directly work on a fresh clone.  Idempotent —
-    # skips files already present in the working tree at the current FlexTool
-    # version, and rebuilds an older one (the engine refuses it).  Tests that need a
-    # guaranteed-current SQLite (e.g. after a ``FLEXTOOL_DB_VERSION`` bump
-    # invalidates the on-disk copy) should build their own from the JSON
-    # source under ``tmp_path`` rather than mutating these user-facing files.
-    from flextool.update_flextool.canonical_databases import materialize
-    materialize(overwrite=False)
-
+    # The canonical example SQLites of the checkout (templates/examples.sqlite, how to example databases/*.sqlite)
+    # are the user's: the suite never materializes or rebuilds them.  A test builds its copy from the JSON source in
+    # tmp_path (``examples_db_path``).
     config.addinivalue_line(
         "markers", "smoke: fast Layer-1 scenarios for the per-commit gate"
     )
@@ -853,39 +845,19 @@ def case14_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 @pytest.fixture(scope="session")
 def examples_db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Session-scoped ISOLATED copy of ``templates/examples.sqlite``.
+    """Session-scoped ``examples.sqlite`` built from its canonical JSON (``templates_examples.json``) in tmp.
 
-    Several test files read the checked-in ``templates/examples.sqlite``
-    directly.  Under ``-n auto --dist loadfile`` those files run on
-    DIFFERENT xdist workers, so multiple worker PROCESSES open the SAME
-    sqlite file concurrently.  On Windows, sqlite lock contention on a
-    shared file can block indefinitely, and ``pytest-timeout`` (900s,
-    ``thread`` method) cannot interrupt a native lock wait — the job then
-    hangs until GitHub's 6h cap cancels it (observed:
-    ``test_parameter_group_coverage`` hung ~3h48m on windows-3.12).  It
-    also violates CLAUDE.md invariant #3 (tests must not read a
-    checked-in ``.sqlite``).
-
-    This fixture copies the materialized template to a per-worker temp
-    path so no two workers ever touch the same file.  Session scope +
-    ``tmp_path_factory`` yields exactly one copy per xdist worker (the
-    factory's basetemp is made unique per worker by pytest-xdist), which
-    removes all cross-worker contention while copying only once per
-    worker; a copy is byte-identical, so every reader's assertions are
-    unchanged.  Session scope also lets module-scoped consumer fixtures
-    depend on it without a ScopeMismatch.
+    One per xdist worker (``tmp_path_factory``'s basetemp is unique per worker), so no two workers open one SQLite
+    file (a Windows lock wait that ``pytest-timeout`` cannot interrupt hung a shard for hours), and the checkout's
+    ``templates/examples.sqlite`` is never read or written (invariant 3).  Session scope also lets module-scoped
+    consumer fixtures depend on it without a ScopeMismatch.
     """
-    src = REPO_ROOT / "templates" / "examples.sqlite"
-    if not src.is_file():
-        # pytest_configure normally materializes this from JSON; be
-        # defensive in case a caller invokes the fixture without that
-        # hook, or the file was removed mid-session.
-        from flextool.update_flextool.canonical_databases import materialize
-        materialize(overwrite=False)
-    if not src.is_file():
-        pytest.skip(f"templates/examples.sqlite not available at {src}")
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    src = package_data_path("schemas/canonical_databases/templates_examples.json")
     dest = tmp_path_factory.mktemp("examples_db_copy") / "examples.sqlite"
-    shutil.copy(src, dest)
+    initialize_database(str(src), str(dest))
     return dest
 
 

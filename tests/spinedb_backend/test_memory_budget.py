@@ -31,19 +31,7 @@ from __future__ import annotations
 import os
 import threading
 import time
-from pathlib import Path
 
-import pytest
-
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES_DB = REPO_ROOT / "templates" / "examples.sqlite"
-
-
-pytestmark = pytest.mark.skipif(
-    not EXAMPLES_DB.exists(),
-    reason=f"examples.sqlite not present at {EXAMPLES_DB}",
-)
 
 
 def _rss_mb() -> float:
@@ -106,10 +94,9 @@ def test_input_derivation_peak_rss_under_budget(tmp_path, examples_db_url) -> No
     provider = FlexDataProvider()
     with _PeakWatcher() as watcher:
         t0 = time.perf_counter()
-        # ``examples_db_url`` (tests/conftest.py) is a per-worker ISOLATED
-        # copy of ``templates/examples.sqlite`` (byte-identical, so the
-        # measured budget is unchanged) — reading the shared checked-in
-        # file could deadlock concurrent xdist workers on a sqlite lock.
+        # ``examples_db_url`` (tests/conftest.py) is a per-worker
+        # ``examples.sqlite`` built from its canonical JSON in tmp — a
+        # shared file could deadlock concurrent xdist workers on a lock.
         input_derivation_run(
             examples_db_url,
             provider,

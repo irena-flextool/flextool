@@ -16,21 +16,10 @@ depending on external paths.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 import pytest
 
 from flextool.spinedb_backend import SpineDBBackend
-
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-EXAMPLES_DB = REPO_ROOT / "templates" / "examples.sqlite"
-
-
-pytestmark = pytest.mark.skipif(
-    not EXAMPLES_DB.exists(),
-    reason=f"examples.sqlite not present at {EXAMPLES_DB}",
-)
 
 
 # ---------------------------------------------------------------------------
@@ -97,9 +86,9 @@ def backend_with_index(examples_db_path) -> SpineDBBackend:
     session binding that is orthogonal to Track A — the eviction logic
     fires regardless of scenario state.
 
-    ``examples_db_path`` (tests/conftest.py) is a per-worker ISOLATED copy
-    of ``templates/examples.sqlite`` (byte-identical) rather than the
-    shared checked-in file, so concurrent xdist workers cannot deadlock on
+    ``examples_db_path`` (tests/conftest.py) is a per-worker
+    ``examples.sqlite`` built from its canonical JSON in tmp, never the
+    checkout's file, so concurrent xdist workers cannot deadlock on
     a sqlite lock (CLAUDE.md invariant #3).  The session-scoped fixture is
     a valid dependency for this module-scoped one.
     """
