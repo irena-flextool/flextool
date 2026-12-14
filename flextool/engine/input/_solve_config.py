@@ -776,7 +776,8 @@ class SolveConfig:
             db=db, cl="solve", par="representative_period_storage_window", mode=DictMode.DICT,
         )
 
-        # rolling_times: assemble per-solve [jump, horizon, duration].
+        # rolling_times: assemble per-solve [jump, horizon, duration]; a missing jump / horizon is None, which
+        # _check_rolling_times refuses for a rolling_window solve.
         rolling_duration: dict = params_to_dict(
             db=db, cl="solve", par="rolling_duration", mode=DictMode.DICT
         )
@@ -795,8 +796,8 @@ class SolveConfig:
             list,
             {
                 key: [
-                    rolling_solve_jump.get(key, 0),
-                    rolling_solve_horizon.get(key, 0),
+                    rolling_solve_jump.get(key),
+                    rolling_solve_horizon.get(key),
                     rolling_duration.get(key, -1),
                 ]
                 for key in all_keys
@@ -897,6 +898,7 @@ class SolveConfig:
         )
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()
+        obj._check_rolling_times()
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()
@@ -1059,6 +1061,40 @@ class SolveConfig:
                     "period must also be an investment period: add it to "
                     "invest_periods, or remove it from realized_invest_periods"
                 )
+        if problems:
+            raise FlexToolConfigError("; ".join(problems))
+
+    def _check_rolling_times(self) -> None:
+        """Raise when a running ``rolling_window`` solve lacks a positive horizon or jump, or its horizon is shorter.
+
+        ``rolling_solve_horizon`` (how far a roll looks ahead) and ``rolling_solve_jump`` (the interval between
+        roll starts) must both be given and > 0, and the horizon must be at least the jump: a shorter horizon
+        leaves the hours between the end of one roll and the start of the next unsolved.
+        """
+        running = dict.fromkeys(
+            s for solves in list(self.model_solve.values()) + list(self.contains_solves.values()) for s in solves)
+        problems: list[str] = []
+        for s in running:
+            if self.solve_modes.get(s) != "rolling_window":
+                continue
+            jump, horizon = self.rolling_times[s][:2] if s in self.rolling_times else (None, None)
+            values: dict[str, float] = {}
+            for name, raw in (("rolling_solve_horizon", horizon), ("rolling_solve_jump", jump)):
+                try:
+                    value = float(raw) if raw is not None else None
+                except (TypeError, ValueError):
+                    value = None
+                if value is None or not value > 0.0:
+                    shown = "no value" if raw is None else f"{raw}"
+                    problems.append(f"solve '{s}' has solve_mode rolling_window but {name} is {shown}: "
+                                    f"give {name} a positive number of hours")
+                else:
+                    values[name] = value
+            if len(values) == 2 and values["rolling_solve_horizon"] < values["rolling_solve_jump"]:
+                problems.append(
+                    f"solve '{s}': rolling_solve_horizon ({values['rolling_solve_horizon']:g} h) is shorter than "
+                    f"rolling_solve_jump ({values['rolling_solve_jump']:g} h), so the hours between rolls are "
+                    "never solved: make the horizon at least as long as the jump")
         if problems:
             raise FlexToolConfigError("; ".join(problems))
 

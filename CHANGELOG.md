@@ -18,6 +18,11 @@ Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
+- **A rolling solve needs a positive `rolling_solve_horizon` and `rolling_solve_jump`, the horizon at least the
+  jump.** A `rolling_window` solve without one of them, with a value of 0 or less, or with a horizon shorter than the
+  jump now stops the run before the solve with an input error naming the solve and the parameter. Before, a missing
+  value counted as 0: a missing jump gave one-step rolls, a missing horizon a crash in the roll builder, and a
+  horizon shorter than the jump left the hours between the rolls unsolved.
 - **Results within solver precision of zero are exactly zero.** A result computed from two model quantities as
   their difference is 0 where the difference is at most 1e-6 of the larger one, or of the entity's capacity when
   that is larger (the solver meets its limits only to such a tolerance of the size it works at): VRE curtailment (potential − output) and its share, the curtailed VRE of node groups, the net

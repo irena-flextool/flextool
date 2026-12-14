@@ -501,6 +501,7 @@
  "tests/engine/test_rolling_stochastic_na.py": 35.6,
  "tests/engine/test_rolling_storage_anchor.py": 83.5,
  "tests/engine/test_rolling_storage_scopes.py": 225.9,
+ "tests/engine/test_rolling_times_check.py": 12.0,
  "tests/engine/test_rp_blended_weights_minimal.py": 0.1,
  "tests/engine/test_rp_blended_weights_unitsize.py": 0.2,
  "tests/engine/test_rp_invest_dispatch_chain.py": 15.2,
