@@ -155,6 +155,16 @@ def test_xlsx_catalogue_with_input_db(examples_db_url, examples_db_path, tmp_pat
     assert readme["Web version"].endswith("/parameter_catalogue/")
     classes = {r[0]: r[1] for r in book["classes"].iter_rows(min_row=2, values_only=True)}
     assert set(classes) >= {k[0] for k in rows} and classes["unit"]
+    # A definition's Markdown is rich text: names in a monospace font, key words bold, the bullets as "• ".
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+
+    rich = load_workbook(out, rich_text=True)["parameters"]
+    definition = next(r[2] for r in rich.iter_rows(min_row=2, values_only=True) if r[:2] == ("storage", "storage_method"))
+    assert isinstance(definition, CellRichText)
+    assert "\n• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in str(definition)
+    blocks = {b.text: (b.font.rFont, bool(b.font.b)) for b in definition if isinstance(b, TextBlock)}
+    assert blocks["round_trip_combined_limit"] == ("Consolas", False)
+    assert blocks["within the flow capacity"] == ("Calibri", True)
 
     scenario_out = tmp_path / "coal.xlsx"
     assert docs_build_main(["--xlsx", str(scenario_out), "--input-db", examples_db_url, "--scenario", "coal"]) == 0

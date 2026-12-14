@@ -10,10 +10,14 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Collection
+from typing import NamedTuple
 
+from openpyxl.cell.rich_text import CellRichText, TextBlock
+from openpyxl.cell.text import InlineFont
 from openpyxl.comments import Comment
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles.fonts import DEFAULT_FONT
 from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
@@ -630,15 +634,79 @@ _NOTE_CHARS_PER_LINE = 62
 _NOTE_LINE_PX = 18
 
 
-#: The Markdown markers of a parameter description (``tests/docs/test_description_layout.py``): names in backticks,
-#: key words in ``**bold**``.
-_DESCRIPTION_MARKERS = re.compile(r"`|\*\*")
+#: An inline span of a description line (``tests/docs/test_description_layout.py``): a name in backticks or key words
+#: in ``**bold**`` (which may hold names in backticks).  A marker without its pair on the line stays as it is.
+_DESCRIPTION_SPAN = re.compile(r"`([^`\n]+)`|\*\*(.+?)\*\*")
+#: The bullet a description's ``- `` lines get in the workbook.
+_BULLET = "\u2022 "
+#: The font of the ``code`` runs of a description cell (the size is the cell's).
+_CODE_FONT_NAME = "Consolas"
+
+
+class DescriptionRun(NamedTuple):
+    """A piece of a description as the workbook shows it: its text and whether it is bold or a name (code)."""
+
+    text: str
+    bold: bool
+    code: bool
+
+
+def _line_runs(line: str, bold: bool) -> list[DescriptionRun]:
+    runs: list[DescriptionRun] = []
+    pos = 0
+    for m in _DESCRIPTION_SPAN.finditer(line):
+        if m.start() > pos:
+            runs.append(DescriptionRun(line[pos:m.start()], bold, False))
+        if m.group(1) is not None:
+            runs.append(DescriptionRun(m.group(1), bold, True))
+        else:
+            runs += _line_runs(m.group(2), True)
+        pos = m.end()
+    if pos < len(line):
+        runs.append(DescriptionRun(line[pos:], bold, False))
+    return runs
+
+
+def description_runs(description: str) -> list[DescriptionRun]:
+    """*description* (the Markdown subset of ``CONTRIBUTING.md``) as runs of text: ``**bold**`` runs bold,
+    names in backticks as code, the markers left out; ``- `` bullet lines start with "• ", the line breaks
+    stay.  Neighbouring runs of the same kind are joined."""
+    runs: list[DescriptionRun] = []
+    for i, line in enumerate(description.split("\n")):
+        pieces = _line_runs(line, False)
+        if line.startswith("- "):
+            pieces[0] = pieces[0]._replace(text=_BULLET + pieces[0].text[2:])
+        if i:
+            pieces.insert(0, DescriptionRun("\n", False, False))
+        for run in pieces:
+            if runs and (runs[-1].bold, runs[-1].code) == (run.bold, run.code):
+                runs[-1] = runs[-1]._replace(text=runs[-1].text + run.text)
+            elif run.text:
+                runs.append(run)
+    return runs
 
 
 def plain_description(description: str) -> str:
-    """*description* as Excel shows it: without its backticks and ``**`` (a cell or a note shows text as it is);
-    the ``- `` bullet lines and the line breaks stay."""
-    return _DESCRIPTION_MARKERS.sub("", description)
+    """*description* as plain text (a note): without its backticks and ``**``, the bullets as "• "."""
+    return "".join(run.text for run in description_runs(description))
+
+
+def description_cell_value(description: str) -> str | CellRichText:
+    """*description* as the value of a cell (wrapped): rich text with the ``**bold**`` runs bold and the names in
+    a monospace font, or plain text (:func:`plain_description`) when it has neither.
+
+    Every run names its font: the workbook's default (the font of the description cells, which name none), bold
+    for the bold runs, :data:`_CODE_FONT_NAME` for the names, all of the default size.  A run without a font of its
+    own would show in a viewer's fallback font in those cells (LibreOffice shows a serif one).
+    """
+    runs = description_runs(description)
+    if not any(run.bold or run.code for run in runs):
+        return "".join(run.text for run in runs)
+    return CellRichText([
+        TextBlock(InlineFont(rFont=_CODE_FONT_NAME if run.code else DEFAULT_FONT.name, sz=DEFAULT_FONT.sz,
+                             b=run.bold or None), run.text)
+        for run in runs
+    ])
 
 
 def add_description_note(ws: Worksheet, row: int, col: int, name: str, description: str) -> None:

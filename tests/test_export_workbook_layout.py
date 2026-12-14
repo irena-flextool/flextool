@@ -12,11 +12,18 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.utils import get_column_letter, range_boundaries
 from spinedb_api import Array, Map, from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
+from flextool.export_to_tabular.formatting import (
+    DescriptionRun,
+    description_cell_value,
+    description_runs,
+    plain_description,
+)
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.initialize_database import initialize_database
@@ -146,41 +153,99 @@ def test_columns_never_narrower_than_their_names(wb: openpyxl.Workbook) -> None:
                 assert _width(ws, col) >= text_width(name) + 0.7, (sheet, name)
 
 
+def _shown(description: str) -> str:
+    """The text of *description* as the workbook shows it, worked out from the convention: the backticks and ``**``
+    left out, each ``- `` bullet line started with "• "."""
+    return "\n".join("• " + line[2:] if line.startswith("- ") else line
+                     for line in description.replace("`", "").replace("**", "").split("\n"))
+
+
 def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> None:
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="unit", name="conversion_method")["description"]
     # A description laid out in lines (a summary, then one bullet per method): the cell and the note keep the lines,
-    # without the Markdown markers.
+    # without the Markdown markers, the bullets as "• ".
     assert "\n- `constant_efficiency` (default): " in description
-    plain = description.replace("`", "").replace("**", "")
+    shown = _shown(description)
+    assert "\n• constant_efficiency (default): " in shown
     ws = wb["unit_c"]
     col = _column_of(ws, 4, "conversion_method")
     assert ws.row_dimensions[1].height == 60
-    assert ws.cell(row=1, column=col).value == plain
+    assert ws.cell(row=1, column=col).value == shown      # read back as text (load_workbook(rich_text=False))
     assert ws.cell(row=1, column=col).alignment.wrap_text
     assert ws.cell(row=1, column=col).fill.fgColor.rgb[-6:] == "FFF2CC"
     assert ws.cell(row=1, column=3).fill.fgColor.rgb[-6:] == "FFE699"
     assert ws.cell(row=2, column=col).fill.fgColor.type == "theme"  # data type row stays grey (theme colour)
     note = ws.cell(row=4, column=col).comment
-    assert note is not None and plain in note.text
+    assert note is not None and shown in note.text
 
 
-def test_description_markdown_is_stripped(wb: openpyxl.Workbook, examples_db: Path) -> None:
-    """A short description's Markdown markers (names in backticks, **bold**) are left out of the description cell
-    and the note; its bullet lines and line breaks stay."""
+def _blocks(value: object) -> dict[str, tuple[str | None, bool]]:
+    """The runs of a rich-text cell: text -> (font name, bold); every run names its font."""
+    assert isinstance(value, CellRichText), value
+    assert all(isinstance(b, TextBlock) for b in value), value
+    return {b.text: (b.font.rFont, bool(b.font.b)) for b in value}
+
+
+def test_description_markdown_is_rich_text(workbook_path: Path, examples_db: Path) -> None:
+    """A short description's Markdown in a cell: ``**bold**`` runs bold, names in backticks in a monospace font of
+    the cell's size, the markers left out, the ``- `` bullets as "• "; the note holds the same text, plain."""
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="storage", name="storage_method")["description"]
     assert "\n- `round_trip_combined_limit` (default): charge plus discharge stay **within the flow capacity**." in (
         description)
-    plain = description.replace("`", "").replace("**", "")
-    assert "\n- round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in plain
-    ws = wb["storage_c"]
-    col = _column_of(ws, 4, "storage_method")
-    assert ws.cell(row=1, column=col).value == plain
-    note = ws.cell(row=4, column=col).comment
-    assert note is not None and note.text == f"storage_method\n\n{plain}"
+    shown = _shown(description)
+    book = openpyxl.load_workbook(workbook_path, rich_text=True)
+    try:
+        ws = book["storage_c"]
+        col = _column_of(ws, 4, "storage_method")
+        value = ws.cell(row=1, column=col).value
+        assert str(value) == shown
+        assert "\n• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in (
+            str(value))
+        blocks = _blocks(value)
+        assert blocks["round_trip_combined_limit"] == ("Consolas", False)
+        assert blocks["within the flow capacity"] == ("Calibri", True)
+        # The runs between them in the workbook's font (Calibri 11, as the cell's), all of one size.
+        assert blocks[" (default): charge plus discharge stay "] == ("Calibri", False)
+        assert {b.font.sz for b in value} == {11}
+        assert ws.cell(row=1, column=col).alignment.wrap_text
+        note = ws.cell(row=4, column=col).comment
+        assert note is not None and note.text == f"storage_method\n\n{shown}"
+        # The reference section right of the data repeats the description, formatted the same way.
+        refs = [c.value for row in ws.iter_rows() for c in row
+                if isinstance(c.value, CellRichText) and str(c.value) == shown]
+        assert len(refs) >= 2
+    finally:
+        book.close()
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    # No markers: the plain text, the bullets as "• ".
+    ("[MW] Capacity.\n- Constant or period.", "[MW] Capacity.\n• Constant or period."),
+    ("Plain text.\n\nA paragraph.", "Plain text.\n\nA paragraph."),
+    # A marker without its pair on its line stays as it is.
+    ("[MW] Capacity of `unit.\n- It is ** here.", "[MW] Capacity of `unit.\n• It is ** here."),
+])
+def test_a_description_without_formatting_is_plain_text(description: str, expected: str) -> None:
+    value = description_cell_value(description)
+    assert type(value) is str and value == expected
+    assert plain_description(description) == expected
+
+
+def test_description_runs_split_bold_and_code() -> None:
+    runs = description_runs("[choice] How.\n- `a` (default): **only `b`**, a lone ` stays.")
+    assert runs == [
+        DescriptionRun("[choice] How.\n• ", False, False),
+        DescriptionRun("a", False, True),
+        DescriptionRun(" (default): ", False, False),
+        DescriptionRun("only ", True, False),
+        DescriptionRun("b", True, True),
+        DescriptionRun(", a lone ` stays.", False, False),
+    ]
+    assert plain_description("[choice] How.\n- `a` (default): **only `b`**.") == "[choice] How.\n• a (default): only b."
 
 
 def _plain(value: object) -> object:

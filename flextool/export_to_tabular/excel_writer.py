@@ -20,6 +20,7 @@ from spinedb_api import Map, Array
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
+    description_cell_value,
     plain_description,
     add_navigate_link,
     auto_column_width,
@@ -287,7 +288,7 @@ def write_constant_sheet(
         if hdr == "Entity Alternative":
             ws.cell(row=1, column=col_idx, value="Whether the entity is active in this alternative.")
         elif hdr in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=spec.descriptions[hdr])
+            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[hdr]))
 
     # --- Row 2: headers ---
     for col_idx, hdr in enumerate(all_headers, start=1):
@@ -533,7 +534,7 @@ def write_periodic_sheet(
     for i, pname in enumerate(spec.parameter_names):
         col_idx = n_fixed + 1 + i
         if pname in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=spec.descriptions[pname])
+            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[pname]))
 
     # --- Row 2: headers ---
     for col_idx, hdr in enumerate(all_headers, start=1):
@@ -725,7 +726,7 @@ def write_nested_periodic_sheet(
     for i, pname in enumerate(nested_params):
         col_idx = n_fixed + 1 + i
         if pname in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=spec.descriptions[pname])
+            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[pname]))
 
     # --- Row 2: headers ---
     for col_idx, hdr in enumerate(all_headers, start=1):
@@ -1309,7 +1310,7 @@ def write_array_transposed_sheet_v2(
     # Triplet row (parameter info)
     triplet = f"parameter: {pname} | data type: {dtype}"
     if desc:
-        triplet += f" | description: {desc}"
+        triplet += f" | description: {plain_description(desc)}"
     default_str = _get_param_default_string(pname, spec.entity_classes, db_contents)
     if default_str is not None:
         triplet += f" | default: {default_str}"
@@ -1535,7 +1536,7 @@ def write_stochastic_sheet_v2(
     # Row 1: navigate + triplet in def_col
     triplet = f"parameter: {pname} | data type: {dtype}"
     if desc:
-        triplet += f" | description: {desc}"
+        triplet += f" | description: {plain_description(desc)}"
     default_str = _get_param_default_string(pname, spec.entity_classes, db_contents)
     if default_str is not None:
         triplet += f" | default: {default_str}"
@@ -2065,7 +2066,7 @@ def _write_metadata_rows(
     row = 1
     ws.cell(row=row, column=def_col, value="unit" if _units_row else "description")
     for i, (desc, _dtype, _default) in enumerate(columns):
-        text = parameter_unit_text(desc) if _units_row else plain_description(desc or "")
+        text = parameter_unit_text(desc) if _units_row else description_cell_value(desc or "")
         if text:
             ws.cell(row=row, column=def_col + 1 + i, value=text)
     row += 1
@@ -2559,7 +2560,7 @@ def _write_param_reference(
                 if rtype == "description":
                     desc = pdef.get("description", "")
                     if desc:
-                        ws.cell(row=row_num, column=col, value=plain_description(desc))
+                        ws.cell(row=row_num, column=col, value=description_cell_value(desc))
                 elif rtype == "data_type":
                     dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout=layout)
                     ws.cell(row=row_num, column=col, value=dtype)
@@ -2594,7 +2595,7 @@ def _write_param_reference(
         max_dtype_len = max(max_dtype_len, text_width(dtype))
         desc = pdef.get("description")
         if desc:
-            ws.cell(row=row, column=ref_col + 2, value=plain_description(desc))
+            ws.cell(row=row, column=ref_col + 2, value=description_cell_value(desc))
 
     # Size the parameter name column and data type column
     from openpyxl.utils import get_column_letter
@@ -3407,7 +3408,7 @@ def write_timeseries_sheet_v2(
         desc = _get_param_description(default_param, spec.entity_classes, db_contents) or ""
         triplet = f"parameter: {default_param} | data type: {dtype}"
         if desc:
-            triplet += f" | description: {desc}"
+            triplet += f" | description: {plain_description(desc)}"
         default_str = _get_param_default_string(default_param, spec.entity_classes, db_contents)
         if default_str is not None:
             triplet += f" | default: {default_str}"

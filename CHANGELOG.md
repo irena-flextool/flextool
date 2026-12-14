@@ -548,8 +548,13 @@ Behaviour changes).
   (its unit first), followed by short bullets: how to use it, one bullet per option of a method, and the allowed
   shapes last ("Constant or period."). Parameter and option names are in backticks, and a few key words are in bold.
   The modelling details moved out of the descriptions into the reference pages of the documentation. The parameter
-  catalogue shows the formatting, and the Excel input workbooks show the text without the backticks and bold markers.
+  catalogue shows the formatting, and so do the Excel workbooks (next entry).
   The other classes will follow.
+- **Excel workbooks show the formatting of parameter descriptions.** In the description row, the parameter reference
+  next to the data and the data dictionary (`python -m flextool.docs_build --xlsx`), the key words of a description
+  are bold, parameter and option names are in a monospace font (Consolas) and each bullet line starts with "•". The
+  note on a parameter name holds the same text without formatting (a note cannot hold it). Reading a workbook back
+  is unchanged: only the cell values are read.
 - **The Project drop-down in the main window shows as many projects as fit on the monitor** (it showed ten and
   scrolled). It is sized each time it opens, so it follows the monitor, the window position and the font size;
   at least ten rows when the screen is short.
