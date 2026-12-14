@@ -242,9 +242,7 @@ def test_head_refresh_replaces_the_superseded_extension_text(tmp_path_factory, e
             got = db.get_item("parameter_definition", entity_class_name=key[0], name=key[1])["description"]
             want = as_v85_writes((cls, "life_extension_cost"), old[cls]) if edited else _shipped()[key][0]
             assert got == want, cls
-            # The shipped text excludes reinvest_automatic (in the short description layout for storage and unit).
-            rule = ("It does **not work** with `lifetime_method` `reinvest_automatic`." if key[0] in ("storage", "unit")
-                    else "Not with reinvest_automatic")
-            assert edited or rule in got
+            # The shipped text excludes reinvest_automatic.
+            assert edited or "It does **not work** with `lifetime_method` `reinvest_automatic`." in got
     assert not dm_head._head_defaults_stale_ro(path)
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION

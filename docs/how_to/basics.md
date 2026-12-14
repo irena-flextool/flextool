@@ -94,7 +94,7 @@ Typically the model does not want to produce extra energy as it usually has cost
 
 *exclusive_mip* does not allow flow in both directions at the same time: it uses one binary variable per connection and time step, so in each time step the whole connection transfers in one direction only. This is computationally heavier (especially if the model would otherwise be fully linear). 
 
-*Variable_cost_only* can be used when there are no losses associated with the flow. It allows costs related to the flow, but if losses are to be included, it should not be used.
+*variable_cost_only* works as *regular* in the model: the flow has its variable cost (`other_operational_cost`), and `efficiency` applies as well. For a connection without losses, leave `efficiency` at its default 1.
 
 The *no_losses_no_variable_cost* can be used when the connection has no losses and no variable costs associated with the flow. It is computationally the most efficient method, as it uses only one variable for the flow (the variable becomes negative for the other direction), so the flow cannot go both ways at the same time. One flow variable also cannot model losses or variable costs: its `other_operational_cost` is ignored (W-0590), and so is its `efficiency` (W-0591), unless the two nodes have different `unit_of_measure` values: then the `efficiency` is a conversion between the units that applies in both directions (e.g. MWh to t; W-0589).
 
