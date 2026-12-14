@@ -7262,17 +7262,6 @@
     ],
     [
       "unit__inputNode",
-      "is_non_synchronous",
-      [
-        "Im5vIg==",
-        "str"
-      ],
-      "yes_no",
-      "[yes/no] Has no effect on an input.\n- Set it on the unit's output (`unit__outputNode`) to count the flow as **non-synchronous**.",
-      "network"
-    ],
-    [
-      "unit__inputNode",
       "other_operational_cost",
       [
         null,
@@ -10484,12 +10473,6 @@
       "unit__inputNode",
       "input_share_min",
       "float",
-      0
-    ],
-    [
-      "unit__inputNode",
-      "is_non_synchronous",
-      "str",
       0
     ],
     [

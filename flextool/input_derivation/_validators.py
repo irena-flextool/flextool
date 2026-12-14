@@ -1922,7 +1922,7 @@ STARTUP_ROLES: tuple[str, ...] = ("startup_and_input", "startup_only")
 #: unit__inputNode parameters that only act on an arc's flow: no effect on a startup_only arc (W2).
 _FLOW_ONLY_ARC_PARAMETERS: tuple[str, ...] = (
     "conversion_flow_coeff", "input_share_min", "input_share_max", "ramp_method", "ramp_speed_up",
-    "ramp_speed_down", "ramp_cost", "other_operational_cost", "inertia_constant", "is_non_synchronous",
+    "ramp_speed_down", "ramp_cost", "other_operational_cost", "inertia_constant",
 )
 
 

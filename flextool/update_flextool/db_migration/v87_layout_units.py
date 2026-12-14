@@ -303,10 +303,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- The shares of a unit's inputs must **not sum above 1**, and 1 fixes the blend.\n"
         "- It must not be above the input's **`input_share_max`**.\n"
         "- Constant."),
-    ("unit__inputNode", "is_non_synchronous"): (
-        "[yes/no] Chooses whether the unit is synchronously connected to this node.",
-        "[yes/no] Has no effect on an input.\n"
-        "- Set it on the unit's output (`unit__outputNode`) to count the flow as **non-synchronous**."),
     ("unit__inputNode", "other_operational_cost"): (
         "[CUR/MWh] Other operational variable cost for energy flows. Constant, period, time, period+time or stochastic time.",
         "[CUR/MWh] Variable cost of the flow between the unit and the node.\n"

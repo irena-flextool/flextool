@@ -361,8 +361,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Array of periods where investments are allowed.
     ('is_DC', 'connection'): QuantityType.DIMENSIONLESS,
     # Whether the connection is DC. Its flow into a group with a non-synchronous limit counts as non-synchronous, in both directions. Default no.
-    ('is_non_synchronous', 'unit__inputNode'): QuantityType.DIMENSIONLESS,
-    # Chooses whether the unit is synchronously connected to this node.
     ('is_non_synchronous', 'unit__outputNode'): QuantityType.DIMENSIONLESS,
     # Chooses whether the unit is synchronously connected to this node.
     ('large_failure_ratio', 'reserve__upDown__connection__node'): QuantityType.FRACTION,

@@ -8,8 +8,9 @@ of one part per feature.  The parts: the compliance fees of the priced limits on
 ``min_window_flow``, ``constraint_period_method`` window_total with ``constraint.constraint_window``) and the max
 holding time (``storage_max_advance_time``, ``storage_max_delay_time`` on storage and group); the long
 descriptions laid out as a summary line with bullet lines and paragraphs (:mod:`.v87_layout`); last, the removal of
-``solve.timeline_hole_multiplier`` (read but applied nowhere) and of ``is_enabled`` (its values become entity
-alternatives, the one on/off switch).  The step is run by ``db_migration``."""
+``solve.timeline_hole_multiplier`` (read but applied nowhere), of ``is_enabled`` (its values become entity
+alternatives, the one on/off switch) and of ``unit__inputNode.is_non_synchronous`` (read nowhere).  The step is run
+by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -425,6 +426,16 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
             db.update_item("entity_class", id=ec["id"], active_by_default=True)
 
 
+def _v87_remove_input_non_synchronous(db) -> None:
+    """Remove ``unit__inputNode.is_non_synchronous`` with its values: no code read it (every unit input counts as
+    demand in the non-synchronous limit; a synchronous load gives ``unit__inputNode.inertia_constant``), so no
+    result changes.  Idempotent."""
+    pdef = _pdef_or_none(db, "unit__inputNode", "is_non_synchronous")
+    if pdef is not None:
+        _remove_items_bounded(db, "parameter_definition", [pdef["id"]],
+                              "v87: removed unit__inputNode.is_non_synchronous")
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
@@ -455,7 +466,7 @@ def _migrate_v87_schema_batch(db) -> None:
     ``commodity.price`` taking a stochastic-time map, the storage balance windows, the window flow limits, the
     window_total user constraints and the max holding time; the descriptions laid out (by text alone: a
     description the user edited is kept); last, ``solve.timeline_hole_multiplier`` removed, the ``is_enabled`` values
-    made entity alternatives and the definitions removed."""
+    made entity alternatives and the definitions removed, and ``unit__inputNode.is_non_synchronous`` removed."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
@@ -468,8 +479,9 @@ def _migrate_v87_schema_batch(db) -> None:
     repair_early_examples(db)
     _v87_remove_timeline_hole_multiplier(db)
     _v87_is_enabled_to_entity_alternatives(db)
+    _v87_remove_input_non_synchronous(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
                      "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; window flow "
                      "limits and window_total user constraints; storage_max_advance_time, storage_max_delay_time; "
                      "descriptions laid out in lines; solve.timeline_hole_multiplier removed; is_enabled values "
-                     "made entity alternatives and removed")
+                     "made entity alternatives and removed; unit__inputNode.is_non_synchronous removed")

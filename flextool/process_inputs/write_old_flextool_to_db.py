@@ -1376,12 +1376,9 @@ def _write_storage_units(
                            (charger_name, storage_node),
                            "ramp_speed_down", ramp_down, alt_name, counters)
 
-        # Charger non-synchronous / inertia on inputNode (the grid side)
+        # Charger inertia on inputNode (the grid side); an input always counts as demand in the non-synchronous
+        # limit, so only the discharger gets is_non_synchronous.
         non_sync = _get_unit_type_param(data, unit, "non synchronous")
-        if non_sync is not None and non_sync == 1:
-            _add_param(db, "unit__inputNode",
-                       (charger_name, output_node),
-                       "is_non_synchronous", "yes", alt_name, counters)
         inertia_const = _get_unit_type_param(data, unit, "inertia constant (mws/mw)")
         _add_param_if_set(db, "unit__inputNode",
                           (charger_name, output_node),

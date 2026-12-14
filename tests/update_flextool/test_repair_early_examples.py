@@ -6,8 +6,8 @@ Seeds (``data/early_examples``): the definitions-only cuts (no entities, values 
 at v4.1.1, written with ``git show <tag>:<path>`` and the data sections dropped.  Read from the seeds: v3.45.0 has
 ``transfer_methods_group`` with the one member ``unidirectional`` and ``group.transfer_method`` without a list;
 v4.0.0 has the same list gap, no ``none`` in ``profile_methods`` / ``ramp_methods`` and empty method defaults;
-v4.1.1 ``howto_demand`` has ``is_non_synchronous`` on unit flows without a list.  Expected: the entries of the
-repair's tables as ``spinedb_schema.json`` ships them.
+v4.1.1 ``howto_demand`` has ``is_non_synchronous`` on unit outputs without a list (v87 removes the input one).
+Expected: the entries of the repair's tables as ``spinedb_schema.json`` ships them.
 """
 from __future__ import annotations
 

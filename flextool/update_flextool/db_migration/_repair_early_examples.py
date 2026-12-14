@@ -3,7 +3,8 @@
 The example and how-to databases shipped in those releases (the canonical JSONs and ``templates/examples.sqlite``)
 were stamped past the steps that should have added some schema entries (v29 ``transfer_methods_group``, v56 the
 ``none`` members, their defaults and the ``yes_no`` list), so the migration never adds them.  (The v44
-``solve.timeline_hole_multiplier`` they also lacked is removed in v87.)  A user database copied from one keeps the gaps: ``ramp_method`` / ``profile_method``
+``solve.timeline_hole_multiplier`` they also lacked and ``unit__inputNode.is_non_synchronous`` are removed in
+v87.)  A user database copied from one keeps the gaps: ``ramp_method`` / ``profile_method``
 ``none`` is refused as not in its list, and ``group.transfer_method`` takes any text.  :func:`repair_early_examples`
 adds exactly the entries of the tables below where they are missing and nothing else: no generic schema copy.
 
@@ -28,7 +29,6 @@ MEMBERS: dict[str, tuple[str, ...]] = {
 #: ``{(class, definition): value list}`` attached to a definition without a list, when every value it has is a member.
 LISTS: dict[tuple[str, str], str] = {
     ("group", "transfer_method"): "transfer_methods_group",
-    ("unit__inputNode", "is_non_synchronous"): "yes_no",
     ("unit__outputNode", "is_non_synchronous"): "yes_no",
 }
 #: ``{(class, definition): default}`` set on a definition whose default is empty.
@@ -39,7 +39,6 @@ DEFAULTS: dict[tuple[str, str], str] = {
     ("storage__profile", "profile_method"): "none",
     ("unit__node__profile", "profile_method"): "upper_limit",
     ("group", "transfer_method"): "use_connection_transfer_methods",
-    ("unit__inputNode", "is_non_synchronous"): "no",
     ("unit__outputNode", "is_non_synchronous"): "no",
 }
 

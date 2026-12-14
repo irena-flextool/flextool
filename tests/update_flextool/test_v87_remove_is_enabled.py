@@ -1,4 +1,5 @@
-"""Data version 87 removes ``is_enabled`` (constraint and the three reserve link classes).
+"""Data version 87 removes ``is_enabled`` (constraint and the three reserve link classes) and
+``unit__inputNode.is_non_synchronous``.
 
 ``is_enabled`` values become ``entity_alternative`` rows of the same entity and alternative (yes → active, no →
 inactive).  A row already there that disagrees: inactive wins (before, an entity was in the model only when both
@@ -11,10 +12,12 @@ A database at 86 with, in alternatives B and A:
 * connection reserve link K (r/up/c/n): no in A → (K, A, inactive);
 * constraint C: no in A → (C, A, inactive);
 * constraint D: yes in A, with an inactive row in A already → (D, A, inactive) kept;
-* constraint E: no value → no row.
+* constraint E: no value → no row;
+* ``unit__inputNode`` (u, n0): ``is_non_synchronous`` yes and ``inertia_constant`` 2 in A → only the inertia value
+  is left.
 
-After the migration: exactly those rows, no ``is_enabled`` definition, and the four classes active by default.  The
-shipped schema has no ``is_enabled`` definition.
+After the migration: exactly those rows, no ``is_enabled`` or input-side ``is_non_synchronous`` definition, and the
+four classes active by default.  The shipped schema has none of the removed definitions.
 """
 from __future__ import annotations
 
@@ -45,12 +48,12 @@ def _build(path) -> None:
         db.add_item("alternative", name="A")
         db.add_item("alternative", name="B")
         for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
-                          ("connection", "c"), ("constraint", "C"), ("constraint", "D"),
+                          ("node", "n0"), ("connection", "c"), ("constraint", "C"), ("constraint", "D"),
                           ("constraint", "E")):
             if not db.get_item("entity", entity_class_name=cls, name=name):
                 db.add_item("entity", entity_class_name=cls, name=name)
         for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
-                            (_CONN_RES, ("r", "up", "c", "n"))):
+                            (_CONN_RES, ("r", "up", "c", "n")), ("unit__inputNode", ("u", "n0"))):
             db.add_item("entity", entity_class_name=cls, entity_byname=byname)
         _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "B", "no")
         _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "A", "yes")
@@ -62,6 +65,8 @@ def _build(path) -> None:
         _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
         db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
                     alternative_name="A", active=False)
+        _value(db, "unit__inputNode", ("u", "n0"), "is_non_synchronous", "A", "yes")
+        _value(db, "unit__inputNode", ("u", "n0"), "inertia_constant", "A", 2.0)
         db.commit_session("v86 test data")
 
 
@@ -71,6 +76,7 @@ def _migrated(v86_schema_db_url, tmp_path) -> str:
     with open_database_mapping(f"sqlite:///{path}") as db:
         for cls in _GATED:
             assert db.get_item("parameter_definition", entity_class_name=cls, name="is_enabled")
+        assert db.get_item("parameter_definition", entity_class_name="unit__inputNode", name="is_non_synchronous")
     _build(path)
     url = f"sqlite:///{path}"
     with contextlib.redirect_stdout(io.StringIO()):
@@ -97,8 +103,19 @@ def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_pat
     assert by_default == {cls: True for cls in _GATED}
 
 
+def test_input_is_non_synchronous_is_removed(v86_schema_db_url, tmp_path) -> None:
+    url = _migrated(v86_schema_db_url, tmp_path)
+    with open_database_mapping(url) as db:
+        assert not db.get_item("parameter_definition", entity_class_name="unit__inputNode",
+                               name="is_non_synchronous")
+        assert db.get_item("parameter_definition", entity_class_name="unit__outputNode", name="is_non_synchronous")
+        values = {pv["parameter_definition_name"] for pv in db.get_items("parameter_value")
+                  if pv["entity_class_name"] == "unit__inputNode"}
+    assert values == {"inertia_constant"}
+
+
 def test_the_schema_has_no_removed_definition() -> None:
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
-    removed = {(cls, "is_enabled") for cls in _GATED}
+    removed = {(cls, "is_enabled") for cls in _GATED} | {("unit__inputNode", "is_non_synchronous")}
     assert not removed & {(r[0], r[1]) for r in schema["parameter_definitions"]}
     assert not removed & {(r[0], r[1]) for r in schema["parameter_types"]}
