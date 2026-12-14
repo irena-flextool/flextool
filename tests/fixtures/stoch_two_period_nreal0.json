@@ -2697,7 +2697,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the net flow into the group going above its max_cumulative_flow: the realized excess of each period costs this fee per MWh, instead of the limit being hard.\n\nIn a rolling solve or a chain of solves the fee is settled once from the realized flow of the period.\n\nConstant, period or ladder (no time series). A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW of average flow over the period, and beyond a finite last tier the limit is hard.\n\n- Not set or inf: no fee (the limit stays hard).\n- 0: no limit (with a warning).\n- A negative fee is an error.",
+      "[CUR/MWh] Fee for each MWh of net flow into the group above `max_cumulative_flow`, instead of a hard limit.\n- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n- The fee is paid on the **realized** excess of each period.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.",
       "flow_limit"
     ],
     [
@@ -2708,7 +2708,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the net flow into the group going above its max_instant_flow: the excess costs this fee per MWh in each time step (e.g. a soft import cap), instead of the limit being hard.\n\nConstant, period, time, period + time or ladder. A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW, and beyond a finite last tier the limit is hard.\n\n- Not set or inf: no fee (the limit stays hard).\n- 0: no limit (with a warning).\n- A negative fee is an error.",
+      "[CUR/MWh] Fee for each MWh of net flow into the group above `max_instant_flow`, e.g. a soft import cap.\n- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n- The fee is paid on the excess **in each time step**.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, time, period+time, or a ladder over tier of price and quantity, optionally under period.",
       "flow_limit"
     ],
     [
@@ -2719,7 +2719,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the net flow into the group staying below its min_cumulative_flow: the realized shortfall of each period costs this fee per MWh (e.g. the payment of a take-or-pay contract), instead of the limit being hard.\n\nIn a rolling solve or a chain of solves the fee is settled once from the realized flow of the period.\n\nConstant, period or ladder (no time series). A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW of average flow over the period, and beyond a finite last tier the limit is hard.\n\n- Not set or inf: no fee (the limit stays hard).\n- 0: no limit (with a warning).\n- A negative fee is an error.",
+      "[CUR/MWh] Fee for each MWh of net flow into the group below `min_cumulative_flow`, e.g. a take-or-pay payment.\n- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n- The fee is paid on the **realized** shortfall of each period.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.",
       "flow_limit"
     ],
     [
@@ -2730,7 +2730,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the net flow into the group staying below its min_instant_flow: the shortfall costs this fee per MWh in each time step, instead of the limit being hard.\n\nConstant, period, time, period + time or ladder. A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not decrease from one tier to the next, each tier's quantity is in MW, and beyond a finite last tier the limit is hard.\n\n- Not set or inf: no fee (the limit stays hard).\n- 0: no limit (with a warning).\n- A negative fee is an error.",
+      "[CUR/MWh] Fee for each MWh of net flow into the group below `min_instant_flow`, instead of a hard limit.\n- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n- The fee is paid on the shortfall **in each time step**.\n- A **fee ladder** prices each tier, and its prices must not decrease.\n- Constant, period, time, period+time, or a ladder over tier of price and quantity, optionally under period.",
       "flow_limit"
     ],
     [
@@ -2741,7 +2741,7 @@
         "str"
       ],
       "flow_aggregator_methods",
-      "[choice] Choice of flow-aggregation method for this flowGroup.\n\n- none: used for flow limits only, no aggregated output.\n- dispatch_plots_only: used as an aggregated flowGroup within 'print_dispatch' group of nodes (do not include one flow in multiple flow aggregators to avoid double counting).\n- standalone_aggregator_only: just make time series available for manual output processing / simple plots.\n- both: both of the above.",
+      "[choice] Whether the flows of the flowGroup are aggregated for output.\n- `none` (default): the flowGroup only **limits flows**, without aggregated output.\n- `dispatch_plots_only`: the flows show **as one item** in the dispatch plots of `print_dispatch` groups.\n- `standalone_aggregator_only`: the aggregated flow is a **time series** of its own, for output processing.\n- `both`: the flowGroup gives **both** outputs.\n- Put each flow in **one** dispatch aggregator only, to avoid double counting.",
       "output"
     ],
     [
@@ -2752,7 +2752,7 @@
         null
       ],
       null,
-      "[hours] Window length of the group's max_window_flow and min_window_flow: the average net flow into the group over each window of this many hours is limited. Needs max_window_flow or min_window_flow.\n\n- Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h).\n- A gap in the timeline ends a window.\n- A window boundary inside a time step is an error.\n\nConstant or period. Not set: no window.",
+      "[hours] Length of the windows of `max_window_flow` and `min_window_flow`.\n- The average net flow into the group over **each window** is limited.\n- **Needs** `max_window_flow` or `min_window_flow`.\n- Windows run from the first step, or on a date-time timeline from **midnight** (24 h) or Monday (168 h multiples).\n- **No value** means no window.\n- Constant or period.",
       "flow_limit"
     ],
     [
@@ -2763,7 +2763,7 @@
         null
       ],
       null,
-      "[MW] Largest allowed average flow into the group. A constant gives one limit per solve; a period map gives one limit per period. Average flow times the weighted hours gives the energy limit. Constant or period. inf means no limit in that period.",
+      "[MW] Largest average net flow into the group over a solve or a period.\n- A **constant** limits each period and the whole model, a **period map** each period.\n- The energy limit is the average flow times the **weighted hours**.\n- `inf` means **no limit** in that period.\n- Constant or period.",
       "flow_limit"
     ],
     [
@@ -2774,7 +2774,7 @@
         null
       ],
       null,
-      "[MW] Maximum instantaneous flow for the aggregated flow of all group members.\n\ninf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n\nConstant, period, time or period+time.",
+      "[MW] Largest net flow into the group in each time step.\n- `inf` means **no limit** in that period or time step.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -2785,7 +2785,7 @@
         null
       ],
       null,
-      "[MW] Largest allowed average net flow into the group over each window of flow_window hours. Needs flow_window.\n\nThe energy limit is this times the window's hours (plain hours without time-step weights). Works together with max_cumulative_flow and max_instant_flow. The value at a window's first time step applies to the whole window (a time series gives each window its own value, e.g. weekdays only).\n\nConstant, period, time or period+time. inf means no limit for that window.",
+      "[MW] Largest average net flow into the group over each window of `flow_window` hours.\n- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n- It works **together with** `max_cumulative_flow` and `max_instant_flow`.\n- `inf` means **no limit** for that window.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -2796,7 +2796,7 @@
         null
       ],
       null,
-      "[MW] Smallest required average flow into the group. A constant gives one limit per solve; a period map gives one limit per period. Average flow times the weighted hours gives the energy limit. Constant or period. -inf means no limit in that period.",
+      "[MW] Smallest average net flow into the group over a solve or a period.\n- A **constant** limits each period and the whole model, a **period map** each period.\n- The energy limit is the average flow times the **weighted hours**.\n- `-inf` means **no limit** in that period.\n- Constant or period.",
       "flow_limit"
     ],
     [
@@ -2807,7 +2807,7 @@
         null
       ],
       null,
-      "[MW] Minimum instantaneous flow for the aggregated flow of all group members.\n\nWith a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n\nConstant, period, time or period+time. -inf means no limit in that period or time step.",
+      "[MW] Smallest net flow into the group in each time step.\n- `-inf` means **no limit** in that period or time step.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [
@@ -2818,7 +2818,7 @@
         null
       ],
       null,
-      "[MW] Smallest allowed average net flow into the group over each window of flow_window hours. Needs flow_window.\n\nThe energy limit is this times the window's hours (plain hours without time-step weights). Works together with min_cumulative_flow and min_instant_flow. The value at a window's first time step applies to the whole window (a time series gives each window its own value, e.g. weekdays only).\n\nConstant, period, time or period+time. -inf means no limit for that window.",
+      "[MW] Smallest average net flow into the group over each window of `flow_window` hours.\n- **Needs** `flow_window`.\n- The value at a window's **first time step** applies to the whole window.\n- It works **together with** `min_cumulative_flow` and `min_instant_flow`.\n- `-inf` means **no limit** for that window.\n- Constant, period, time or period+time.",
       "flow_limit"
     ],
     [

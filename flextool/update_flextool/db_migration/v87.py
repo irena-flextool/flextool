@@ -144,44 +144,37 @@ def _v87_plb_profile_fee_definitions(db) -> None:
 
 # --- compliance fees on flow-group limits ------------------------------------------------------------------------
 
-#: The end of the flow-group fee texts: the ladder, then the fee values.
-_FLOWGROUP_FEE_SHAPES = (
-    "A fee ladder is a map over 'tier' of price and quantity, optionally under 'period'; a ladder's prices must not "
-    "decrease from one tier to the next, each tier's quantity is in MW{quantity}, and beyond a finite last tier the "
-    "limit is hard.\n"
-    "\n"
-    "- Not set or inf: no fee (the limit stays hard).\n"
-    "- 0: no limit (with a warning).\n"
-    "- A negative fee is an error.")
-_FLOWGROUP_CUMULATIVE_TEXT = (
-    "[CUR/MWh] Compliance fee for the net flow into the group {going} its {limit}_cumulative_flow: the realized "
-    "{gap} of each period costs this fee per MWh{example}, instead of the limit being hard.\n"
-    "\n"
-    "In a rolling solve or a chain of solves the fee is settled once from the realized flow of the period.\n"
-    "\n"
-    "Constant, period or ladder (no time series). "
-    + _FLOWGROUP_FEE_SHAPES.format(quantity=" of average flow over the period"))
-_FLOWGROUP_INSTANT_TEXT = (
-    "[CUR/MWh] Compliance fee for the net flow into the group {going} its {limit}_instant_flow: the {gap} costs "
-    "this fee per MWh in each time step{example}, instead of the limit being hard.\n"
-    "\n"
-    "Constant, period, time, period + time or ladder. " + _FLOWGROUP_FEE_SHAPES.format(quantity=""))
+_FEE_MAX_CUMULATIVE_TEXT = (
+    "[CUR/MWh] Fee for each MWh of net flow into the group above `max_cumulative_flow`, instead of a hard limit.\n"
+    "- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n"
+    "- The fee is paid on the **realized** excess of each period.\n"
+    "- A **fee ladder** prices each tier, and its prices must not decrease.\n"
+    "- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.")
+_FEE_MIN_CUMULATIVE_TEXT = (
+    "[CUR/MWh] Fee for each MWh of net flow into the group below `min_cumulative_flow`, e.g. a take-or-pay payment.\n"
+    "- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n"
+    "- The fee is paid on the **realized** shortfall of each period.\n"
+    "- A **fee ladder** prices each tier, and its prices must not decrease.\n"
+    "- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.")
+_FEE_MAX_INSTANT_TEXT = (
+    "[CUR/MWh] Fee for each MWh of net flow into the group above `max_instant_flow`, e.g. a soft import cap.\n"
+    "- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n"
+    "- The fee is paid on the excess **in each time step**.\n"
+    "- A **fee ladder** prices each tier, and its prices must not decrease.\n"
+    "- Constant, period, time, period+time, or a ladder over tier of price and quantity, optionally under period.")
+_FEE_MIN_INSTANT_TEXT = (
+    "[CUR/MWh] Fee for each MWh of net flow into the group below `min_instant_flow`, instead of a hard limit.\n"
+    "- **No value** or `inf` keeps the limit hard, and 0 removes the limit.\n"
+    "- The fee is paid on the shortfall **in each time step**.\n"
+    "- A **fee ladder** prices each tier, and its prices must not decrease.\n"
+    "- Constant, period, time, period+time, or a ladder over tier of price and quantity, optionally under period.")
 
 #: ``(class, name, description, parameter group, group colour, group priority)`` of each flow-group fee definition.
 V87_FLOWGROUP_FEE_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
-    ("flowGroup", "fee_above_max_cumulative_flow",
-     _FLOWGROUP_CUMULATIVE_TEXT.format(going="going above", limit="max", gap="excess", example=""),
-     "flow_limit", "d9bf96", 55),
-    ("flowGroup", "fee_below_min_cumulative_flow",
-     _FLOWGROUP_CUMULATIVE_TEXT.format(going="staying below", limit="min", gap="shortfall",
-                                       example=" (e.g. the payment of a take-or-pay contract)"),
-     "flow_limit", "d9bf96", 55),
-    ("flowGroup", "fee_above_max_instant_flow",
-     _FLOWGROUP_INSTANT_TEXT.format(going="going above", limit="max", gap="excess", example=" (e.g. a soft import cap)"),
-     "flow_limit", "d9bf96", 55),
-    ("flowGroup", "fee_below_min_instant_flow",
-     _FLOWGROUP_INSTANT_TEXT.format(going="staying below", limit="min", gap="shortfall", example=""),
-     "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_above_max_cumulative_flow", _FEE_MAX_CUMULATIVE_TEXT, "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_below_min_cumulative_flow", _FEE_MIN_CUMULATIVE_TEXT, "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_above_max_instant_flow", _FEE_MAX_INSTANT_TEXT, "flow_limit", "d9bf96", 55),
+    ("flowGroup", "fee_below_min_instant_flow", _FEE_MIN_INSTANT_TEXT, "flow_limit", "d9bf96", 55),
 )
 
 
@@ -303,17 +296,27 @@ def _v87_twa_window_definitions(db) -> None:
 # --- time windows: window flow limits and window_total user constraints ------------------------------------------
 
 _FLOW_WINDOW_TEXT = (
-    "[hours] Window length of the group's max_window_flow and min_window_flow: the average net flow into the group "
-    "over each window of this many hours is limited. Needs max_window_flow or min_window_flow." + _WINDOW_RULES)
-_WINDOW_FLOW_TEXT = (
-    "[MW] {Largest} allowed average net flow into the group over each window of flow_window hours. Needs "
-    "flow_window.\n"
-    "\n"
-    "The energy limit is this times the window's hours (plain hours without time-step weights). Works together with "
-    "{limit}_cumulative_flow and {limit}_instant_flow. The value at a window's first time step applies to the whole "
-    "window (a time series gives each window its own value, e.g. weekdays only).\n"
-    "\n"
-    "Constant, period, time or period+time. {inf} means no limit for that window.")
+    "[hours] Length of the windows of `max_window_flow` and `min_window_flow`.\n"
+    "- The average net flow into the group over **each window** is limited.\n"
+    "- **Needs** `max_window_flow` or `min_window_flow`.\n"
+    "- Windows run from the first step, or on a date-time timeline from **midnight** (24 h) or Monday (168 h "
+    "multiples).\n"
+    "- **No value** means no window.\n"
+    "- Constant or period.")
+_MAX_WINDOW_FLOW_TEXT = (
+    "[MW] Largest average net flow into the group over each window of `flow_window` hours.\n"
+    "- **Needs** `flow_window`.\n"
+    "- The value at a window's **first time step** applies to the whole window.\n"
+    "- It works **together with** `max_cumulative_flow` and `max_instant_flow`.\n"
+    "- `inf` means **no limit** for that window.\n"
+    "- Constant, period, time or period+time.")
+_MIN_WINDOW_FLOW_TEXT = (
+    "[MW] Smallest average net flow into the group over each window of `flow_window` hours.\n"
+    "- **Needs** `flow_window`.\n"
+    "- The value at a window's **first time step** applies to the whole window.\n"
+    "- It works **together with** `min_cumulative_flow` and `min_instant_flow`.\n"
+    "- `-inf` means **no limit** for that window.\n"
+    "- Constant, period, time or period+time.")
 _CONSTRAINT_WINDOW_TEXT = (
     "[hours] Window length of a user constraint with constraint_period_method window_total: one row per window over "
     "the window's total." + _WINDOW_RULES)
@@ -322,9 +325,9 @@ _CONSTRAINT_WINDOW_TEXT = (
 #: constraint, which the schema has).
 V87_WINDOW_LIMIT_DEFINITIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("flowGroup", "flow_window", _FLOW_WINDOW_TEXT, ("float", "1d_map")),
-    ("flowGroup", "max_window_flow", _WINDOW_FLOW_TEXT.format(Largest="Largest", limit="max", inf="inf"),
+    ("flowGroup", "max_window_flow", _MAX_WINDOW_FLOW_TEXT,
      ("float", "1d_map", "2d_map")),
-    ("flowGroup", "min_window_flow", _WINDOW_FLOW_TEXT.format(Largest="Smallest", limit="min", inf="-inf"),
+    ("flowGroup", "min_window_flow", _MIN_WINDOW_FLOW_TEXT,
      ("float", "1d_map", "2d_map")),
     ("constraint", "constraint_window", _CONSTRAINT_WINDOW_TEXT, ("float", "1d_map")),
 )

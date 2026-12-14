@@ -308,26 +308,36 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "Constant."),
     ("flowGroup", "flow_aggregator"): (
         "[choice] Choice of flow-aggregation method for this flowGroup: 'none' (used for flow limits only, no aggregated output), 'dispatch_plots_only' (used as an aggregated flowGroup within 'print_dispatch' group of nodes - do not include one flow in multiple flow aggregators to avoid double counting), 'standalone_aggregator_only' (just make time series available for manual output processing / simple plots), 'both'.",
-        "[choice] Choice of flow-aggregation method for this flowGroup.\n"
-        "\n"
-        "- none: used for flow limits only, no aggregated output.\n"
-        "- dispatch_plots_only: used as an aggregated flowGroup within 'print_dispatch' group of nodes (do not include one flow in multiple flow aggregators to avoid double counting).\n"
-        "- standalone_aggregator_only: just make time series available for manual output processing / simple plots.\n"
-        "- both: both of the above."),
+        "[choice] Whether the flows of the flowGroup are aggregated for output.\n"
+        "- `none` (default): the flowGroup only **limits flows**, without aggregated output.\n"
+        "- `dispatch_plots_only`: the flows show **as one item** in the dispatch plots of `print_dispatch` groups.\n"
+        "- `standalone_aggregator_only`: the aggregated flow is a **time series** of its own, for output processing.\n"
+        "- `both`: the flowGroup gives **both** outputs.\n"
+        "- Put each flow in **one** dispatch aggregator only, to avoid double counting."),
+    ("flowGroup", "max_cumulative_flow"): (
+        "[MW] Largest allowed average flow into the group. A constant gives one limit per solve; a period map gives one limit per period. Average flow times the weighted hours gives the energy limit. Constant or period. inf means no limit in that period.",
+        "[MW] Largest average net flow into the group over a solve or a period.\n"
+        "- A **constant** limits each period and the whole model, a **period map** each period.\n"
+        "- The energy limit is the average flow times the **weighted hours**.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
     ("flowGroup", "max_instant_flow"): (
         "[MW] Maximum instantenous flow for the aggregated flow of all group members. Constant, period, time or period+time. inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).",
-        "[MW] Maximum instantaneous flow for the aggregated flow of all group members.\n"
-        "\n"
-        "inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n"
-        "\n"
-        "Constant, period, time or period+time."),
+        "[MW] Largest net flow into the group in each time step.\n"
+        "- `inf` means **no limit** in that period or time step.\n"
+        "- Constant, period, time or period+time."),
+    ("flowGroup", "min_cumulative_flow"): (
+        "[MW] Smallest required average flow into the group. A constant gives one limit per solve; a period map gives one limit per period. Average flow times the weighted hours gives the energy limit. Constant or period. -inf means no limit in that period.",
+        "[MW] Smallest average net flow into the group over a solve or a period.\n"
+        "- A **constant** limits each period and the whole model, a **period map** each period.\n"
+        "- The energy limit is the average flow times the **weighted hours**.\n"
+        "- `-inf` means **no limit** in that period.\n"
+        "- Constant or period."),
     ("flowGroup", "min_instant_flow"): (
         "[MW] Minimum instantenous flow for the aggregated flow of all group members. Constant, period, time or period+time. -inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).",
-        "[MW] Minimum instantaneous flow for the aggregated flow of all group members.\n"
-        "\n"
-        "With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n"
-        "\n"
-        "Constant, period, time or period+time. -inf means no limit in that period or time step."),
+        "[MW] Smallest net flow into the group in each time step.\n"
+        "- `-inf` means **no limit** in that period or time step.\n"
+        "- Constant, period, time or period+time."),
     ("group", "base_MVA"): (
         "[MVA] Base power for the per-unit system used in DC power flow. Default 100. susceptance = base_MVA / reactance_pu.",
         "[MVA] Base power of the per-unit system in DC power flow, e.g. 100.\n"
