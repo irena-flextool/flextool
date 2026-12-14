@@ -32,8 +32,10 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   stays inactive, since it was in the model only when both switches let it. The four classes stay active by default,
   so an entity without an entity alternative is in the model. To leave a constraint or a reserve link out of a
   scenario, make it inactive in one of its alternatives. A model that used only one of the two switches for an
-  entity solves the same LP as before. Check an entity that had both set in different alternatives (e.g. inactive
-  in Base and `is_enabled` *yes* in a later alternative: it was off, and is now on where that alternative wins).
+  entity solves the same LP as before. An entity that had both set in different alternatives may change (e.g.
+  inactive in Base and `is_enabled` *yes* in a later alternative: it was off, and is now on where that alternative
+  wins); the upgrade completes and prints a warning that names each such entity, both alternatives and the
+  scenarios where its on/off changes.
   Testers: a storage reserve link (`reserve__upDown__storage__node`) with `is_enabled` *no* still provided reserve;
   after the upgrade it is inactive and provides none.
 - **`unit__inputNode.is_non_synchronous` is removed.** It had no effect: a unit's input always counts as demand in

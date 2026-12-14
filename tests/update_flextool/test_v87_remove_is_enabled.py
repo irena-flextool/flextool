@@ -47,10 +47,18 @@ def _value(db, cls: str, byname: tuple, name: str, alt: str, value) -> None:
                 alternative_name=alt, value=raw, type=typ)
 
 
-def _build(path) -> None:
+def _build(path, conflict: bool) -> None:
     with open_database_mapping(f"sqlite:///{path}") as db:
         db.add_item("alternative", name="A")
         db.add_item("alternative", name="B")
+        db.add_item("scenario", name="s")
+        db.add_item("scenario_alternative", scenario_name="s", alternative_name="B", rank=1)
+        db.add_item("scenario_alternative", scenario_name="s", alternative_name="A", rank=2)
+        if conflict:
+            db.add_item("entity", entity_class_name="constraint", name="X")
+            db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("X",),
+                        alternative_name="B", active=False)
+            _value(db, "constraint", ("X",), "is_enabled", "A", "yes")
         for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
                           ("node", "n0"), ("connection", "c"), ("storage", "s"), ("constraint", "C"),
                           ("constraint", "D"), ("constraint", "E"), ("group", "G")):
@@ -78,7 +86,7 @@ def _build(path) -> None:
         db.commit_session("v86 test data")
 
 
-def _migrated(v86_schema_db_url, tmp_path, printed: io.StringIO | None = None) -> str:
+def _migrated(v86_schema_db_url, tmp_path, printed: io.StringIO | None = None, conflict: bool = False) -> str:
     path = tmp_path / "v86.sqlite"
     shutil.copy(v86_schema_db_url.removeprefix("sqlite:///"), path)
     with open_database_mapping(f"sqlite:///{path}") as db:
@@ -86,7 +94,7 @@ def _migrated(v86_schema_db_url, tmp_path, printed: io.StringIO | None = None) -
             assert db.get_item("parameter_definition", entity_class_name=cls, name="is_enabled")
         assert db.get_item("parameter_definition", entity_class_name="unit__inputNode", name="is_non_synchronous")
         assert db.get_item("parameter_definition", entity_class_name="group", name="share_loss_of_load")
-    _build(path)
+    _build(path, conflict)
     url = f"sqlite:///{path}"
     with contextlib.redirect_stdout(printed if printed is not None else io.StringIO()):
         migrate_database(url)
@@ -111,6 +119,44 @@ def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_pat
     }
     assert not {(cls, "is_enabled") for cls in _GATED} & definitions
     assert by_default == {cls: True for cls in _GATED}
+
+
+def _switch_warning(printed: io.StringIO) -> list[str]:
+    lines = printed.getvalue().splitlines()
+    """The warning's heading and its entity lines (indented)."""
+    start = [i for i, line in enumerate(lines) if line.startswith("v87: WARNING: is_enabled")]
+    if not start:
+        return []
+    out = [lines[start[0]]]
+    for line in lines[start[0] + 1:]:
+        if not line.startswith("  "):
+            break
+        out.append(line)
+    return out
+
+
+def test_switches_disagreeing_in_different_alternatives_warn(v86_schema_db_url, tmp_path) -> None:
+    """Constraint X: inactive in B by entity alternative, is_enabled yes in A; scenario s = [B, A] (A wins).
+    Before, X was off in s (B's entity alternative AND is_enabled yes); after, A's new active row wins: on.  The
+    migration completes (A gets X's active row) and prints one warning naming X, both alternatives and s.  The other
+    entities of the fixture (no switch disagreement in different alternatives, or one in the same alternative) are
+    not named."""
+    printed = io.StringIO()
+    url = _migrated(v86_schema_db_url, tmp_path, printed, conflict=True)
+    with open_database_mapping(url) as db:
+        rows = {ea["alternative_name"]: ea["active"] for ea in db.find_entity_alternatives(
+            entity_class_name="constraint") if ea["entity_byname"] == ("X",)}
+    assert rows == {"B": False, "A": True}
+    warning = _switch_warning(printed)
+    assert len(warning) == 2, printed.getvalue()
+    assert warning[1] == ("  constraint X: is_enabled yes in alternative A, inactive in alternative B; on/off changes "
+                          "in scenario(s) s")
+
+
+def test_no_disagreement_prints_no_warning(v86_schema_db_url, tmp_path) -> None:
+    printed = io.StringIO()
+    _migrated(v86_schema_db_url, tmp_path, printed)
+    assert _switch_warning(printed) == [], printed.getvalue()
 
 
 def test_input_is_non_synchronous_is_removed(v86_schema_db_url, tmp_path) -> None:

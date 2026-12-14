@@ -393,6 +393,44 @@ V87_IS_ENABLED_CLASSES: tuple[str, ...] = ("constraint", "reserve__upDown__unit_
                                            "reserve__upDown__connection__node", "reserve__upDown__storage__node")
 
 
+def _v87_scenario_ranks(db) -> dict[str, list[str]]:
+    """``{scenario: [alternative, ...]}`` lowest rank first (the last one wins)."""
+    ranks: dict[str, list[tuple[int, str]]] = {}
+    for sa in db.get_items("scenario_alternative"):
+        ranks.setdefault(sa["scenario_name"], []).append((sa["rank"], sa["alternative_name"]))
+    return {scen: [alt for _r, alt in sorted(rows)] for scen, rows in ranks.items()}
+
+
+def _v87_winner(alternatives: list[str], by_alt: dict[str, bool], default: bool) -> bool:
+    """The setting of the highest-ranked alternative of *alternatives* that has one, else *default*."""
+    for alt in reversed(alternatives):
+        if alt in by_alt:
+            return by_alt[alt]
+    return default
+
+
+def v87_switch_conflicts(enabled: dict[str, bool], rows: dict[str, bool], by_default: bool,
+                         scenarios: dict[str, list[str]]) -> list[tuple[str, str, list[str]]]:
+    """``[(is_enabled alternative, entity-alternative alternative, [scenario, ...])]`` of one entity whose on/off
+    changes in some scenario when its ``is_enabled`` values (*enabled*, ``{alternative: yes}``) merge into its
+    entity alternatives (*rows*, ``{alternative: active}``; the class default *by_default*).  Before, the entity was
+    on where both its entity alternatives and ``is_enabled`` (default yes) said so; after, the merged rows decide
+    (in a shared alternative inactive wins; the class active by default).  Each changed scenario is named under the
+    pair of alternatives that decided it before (an absent decider is ``-``)."""
+    merged = dict(rows)
+    for alt, on in enabled.items():
+        merged[alt] = on and merged.get(alt, True)
+    out: dict[tuple[str, str], list[str]] = {}
+    for scen, alts in sorted(scenarios.items()):
+        before = _v87_winner(alts, rows, by_default) and _v87_winner(alts, enabled, True)
+        if before == _v87_winner(alts, merged, True):
+            continue
+        ie = next((a for a in reversed(alts) if a in enabled), "-")
+        ea = next((a for a in reversed(alts) if a in rows), "-")
+        out.setdefault((ie, ea), []).append(scen)
+    return [(ie, ea, scens) for (ie, ea), scens in out.items()]
+
+
 def _v87_is_enabled_to_entity_alternatives(db) -> None:
     """Replace ``is_enabled`` by entity alternatives: each value becomes the ``entity_alternative`` row of its entity
     in its alternative (yes active, no inactive), then the definition goes with its values and the class stays
@@ -400,31 +438,51 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
 
     A row already in that alternative that disagrees: inactive wins.  Before, an entity was in the model only when
     both its entity alternatives and ``is_enabled`` let it, so the stricter of the two is what the alternative did.
-    Rerun-safe: a rerun finds the rows it wrote, and a value other than yes / no is dropped with the definition.
-    Results unchanged where only one of the two switches was used.  No commit."""
+    Where the two switches disagree in different alternatives, the entity's on/off can change in a scenario: the
+    step prints one warning naming each such entity, both alternatives and the scenarios
+    (:func:`v87_switch_conflicts`); the migration goes on.  Rerun-safe: a rerun finds the rows it wrote, and a value
+    other than yes / no is dropped with the definition.  No commit."""
+    scenarios = _v87_scenario_ranks(db)
+    conflicts: list[str] = []
     for cls in V87_IS_ENABLED_CLASSES:
         ec = db.get_item("entity_class", name=cls)
         if not ec:
             continue
-        if not ec["active_by_default"]:
+        by_default = bool(ec["active_by_default"])
+        if not by_default:
             db.update_entity_class(id=ec["id"], active_by_default=True)
         pdef = _pdef_or_none(db, cls, "is_enabled")
         if pdef is None:
             continue
         rows = {(tuple(ea["entity_byname"]), ea["alternative_name"]): ea
                 for ea in db.find_entity_alternatives(entity_class_name=cls)}
+        enabled: dict[tuple, dict[str, bool]] = {}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="is_enabled"):
-            if pv["parsed_value"] not in ("yes", "no"):
-                continue
-            active = pv["parsed_value"] == "yes"
-            key = (tuple(pv["entity_byname"]), pv["alternative_name"])
-            row = rows.get(key)
-            if row is None:
-                rows[key] = db.add_entity_alternative(entity_class_name=cls, entity_byname=key[0],
-                                                      alternative_name=key[1], active=active)
-            elif row["active"] and not active:
-                db.update_entity_alternative(id=row["id"], active=False)
+            if pv["parsed_value"] in ("yes", "no"):
+                enabled.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv["parsed_value"] == "yes"
+        for byname, by_alt in sorted(enabled.items()):
+            own_rows = {alt: bool(row["active"]) for (b, alt), row in rows.items() if b == byname}
+            for ie, ea, scens in v87_switch_conflicts(by_alt, own_rows, by_default, scenarios):
+                said = (f"is_enabled {'yes' if by_alt[ie] else 'no'} in alternative {ie}" if ie != "-"
+                        else "no is_enabled value")
+                row = (f"{'active' if own_rows[ea] else 'inactive'} in alternative {ea}" if ea != "-"
+                       else f"no entity alternative ({'active' if by_default else 'inactive'} by default)")
+                conflicts.append(f"  {cls} {'/'.join(byname)}: {said}, {row}; on/off changes in scenario(s) "
+                                 f"{', '.join(scens)}")
+            for alt, active in by_alt.items():
+                row = rows.get((byname, alt))
+                if row is None:
+                    rows[(byname, alt)] = db.add_entity_alternative(entity_class_name=cls, entity_byname=byname,
+                                                                    alternative_name=alt, active=active)
+                elif row["active"] and not active:
+                    db.update_entity_alternative(id=row["id"], active=False)
         _remove_items_bounded(db, "parameter_definition", [pdef["id"]], f"v87: removed {cls}.is_enabled")
+    if conflicts:
+        print("v87: WARNING: is_enabled is now an entity alternative. These entities had is_enabled and an entity "
+              "alternative set in different alternatives that disagree, so they are on in a scenario where they "
+              "were off, or off where they were on; check the entity alternatives of:")
+        for line in conflicts:
+            print(line)
 
 
 def _v87_remove_input_non_synchronous(db) -> None:
