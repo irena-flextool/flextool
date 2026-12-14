@@ -164,6 +164,23 @@ def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> 
     assert note is not None and description in note.text
 
 
+def test_description_markdown_is_stripped(wb: openpyxl.Workbook, examples_db: Path) -> None:
+    """A short description's Markdown markers (names in backticks, **bold**) are left out of the description cell
+    and the note; its bullet lines and line breaks stay."""
+    with open_database_mapping(f"sqlite:///{examples_db}") as db:
+        description = db.get_parameter_definition_item(
+            entity_class_name="storage", name="storage_method")["description"]
+    assert "\n- `round_trip_combined_limit` (default): charge plus discharge stay **within the flow capacity**." in (
+        description)
+    plain = description.replace("`", "").replace("**", "")
+    assert "\n- round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in plain
+    ws = wb["storage_c"]
+    col = _column_of(ws, 4, "storage_method")
+    assert ws.cell(row=1, column=col).value == plain
+    note = ws.cell(row=4, column=col).comment
+    assert note is not None and note.text == f"storage_method\n\n{plain}"
+
+
 def _plain(value: object) -> object:
     """Map / Array as nested tuples of indexes and values: the workbook does not carry index names (separate item)."""
     if isinstance(value, Map):

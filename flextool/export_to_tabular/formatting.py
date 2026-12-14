@@ -8,6 +8,7 @@ default colour theme shipped with openpyxl workbooks.
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Collection
 
 from openpyxl.comments import Comment
@@ -629,9 +630,20 @@ _NOTE_CHARS_PER_LINE = 62
 _NOTE_LINE_PX = 18
 
 
+#: The Markdown markers of a parameter description (``tests/docs/test_description_layout.py``): names in backticks,
+#: key words in ``**bold**``.
+_DESCRIPTION_MARKERS = re.compile(r"`|\*\*")
+
+
+def plain_description(description: str) -> str:
+    """*description* as Excel shows it: without its backticks and ``**`` (a cell or a note shows text as it is);
+    the ``- `` bullet lines and the line breaks stay."""
+    return _DESCRIPTION_MARKERS.sub("", description)
+
+
 def add_description_note(ws: Worksheet, row: int, col: int, name: str, description: str) -> None:
     """Attach a note (comment) with the parameter name and its full description, sized to the text."""
-    text = f"{name}\n\n{description}"
+    text = f"{name}\n\n{plain_description(description)}"
     lines = sum(max(1, -(-len(part) // _NOTE_CHARS_PER_LINE)) for part in text.split("\n"))
     height = max(40, min(520, _NOTE_LINE_PX * lines + 12))
     ws.cell(row=row, column=col).comment = Comment(text, "FlexTool", height=height, width=_NOTE_WIDTH_PX)

@@ -284,9 +284,10 @@ _WINDOW_RULES = (
     "\n"
     "Constant or period. Not set: no window.")
 _BALANCE_WINDOW_STORAGE_TEXT = (
-    "[hours] Storage balance window: the storage state at the end of each window of this many hours equals its state "
-    "at the start of the window (a cycle per window, on top of storage_binding_method). Not with "
-    "bind_intraperiod_blocks." + _WINDOW_RULES)
+    "[hours] Length of a storage balance window: the storage ends each window where it started.\n"
+    "- **No value** means no window.\n"
+    "- It does **not work** with `bind_intraperiod_blocks`.\n"
+    "- Constant or period.")
 _BALANCE_WINDOW_GROUP_TEXT = (
     "[hours] Storage balance window of the group: the summed state of the group's storages (group__storage) at the end "
     "of each window of this many hours equals the sum at the start of the window.\n"
@@ -388,15 +389,15 @@ _HOLDING_RULES = (
     "\n"
     "Constant or period.")
 _ADVANCE_STORAGE_TEXT = (
-    "[hours] Max holding time of load moved earlier: the storage state above its baseline is at most what entered the "
-    "storage in the last this many hours.\n"
-    "\n"
-    "Each unit of energy stored above the baseline is taken out within this time." + _HOLDING_RULES)
+    "[hours] Longest time energy can be stored above the baseline (load moved earlier).\n"
+    "- The **baseline** is `storage_state_reference_value` times the energy capacity.\n"
+    "- **No value** means no limit.\n"
+    "- Constant or period.")
 _DELAY_STORAGE_TEXT = (
-    "[hours] Max holding time of load moved later: the storage state below its baseline is at most what left the "
-    "storage in the last this many hours.\n"
-    "\n"
-    "Each unit of energy taken out below the baseline is put back within this time." + _HOLDING_RULES)
+    "[hours] Longest time energy can be taken out below the baseline (load moved later).\n"
+    "- The **baseline** is `storage_state_reference_value` times the energy capacity.\n"
+    "- **No value** means no limit.\n"
+    "- Constant or period.")
 _ADVANCE_GROUP_TEXT = (
     "[hours] Max holding time of load moved earlier, for the group's storages together (group__storage): their summed "
     "state above their summed baselines is at most what entered them in the last this many hours.\n"

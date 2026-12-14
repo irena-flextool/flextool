@@ -242,9 +242,10 @@ def test_describe_parameter_uses_the_shipped_schema(ctx) -> None:
     storage = {p["parameter"]: p for p in _call(ctx, "describe_parameter", entity_class="storage")["parameters"]}
     summary = storage["storage_method"]["description"]
     method = _call(ctx, "describe_parameter", entity_class="storage", parameter="storage_method")
-    assert "\n\n- round_trip_combined_limit (default): " in method["description"]
+    # The assistant gets the text as it is, with its Markdown (names in backticks, bold).
+    assert "\n- `round_trip_combined_limit` (default): " in method["description"]
     first_line = method["description"].split("\n")[0]
-    assert summary.startswith("[choice] How the storage is modelled.") and "\n" not in summary
+    assert summary.startswith("[choice] How the storage charges and discharges") and "\n" not in summary
     assert first_line.startswith(summary.removesuffix("…"))
 
 

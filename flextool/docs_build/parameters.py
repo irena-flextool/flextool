@@ -27,6 +27,7 @@ from pathlib import Path
 from flextool.assistant.inputs._schema import ranks_in_words, shipped_schema
 from flextool.units_of_measure import bracket
 from flextool.assistant.inputs._units import parameter_unit
+from flextool.export_to_tabular.formatting import plain_description
 from flextool.sqlite_url import read_only_sqlite_url_string, sqlite_file_path
 
 PAGE_TITLE = "Parameter catalogue"
@@ -479,7 +480,7 @@ def catalogue_rows(usage: DatabaseUsage | None = None) -> list[list[object]]:
     and the parameters the database has but this FlexTool does not define last."""
     rows: list[list[object]] = []
     for r in parameter_records():
-        row: list[object] = [r.entity_class, r.parameter, r.definition, r.unit or "", r.quantity_type or "",
+        row: list[object] = [r.entity_class, r.parameter, plain_description(r.definition), r.unit or "", r.quantity_type or "",
                              r.allowed_shapes, default_cell(r.default), ", ".join(r.value_list or ()), r.group or ""]
         if usage is not None:
             u = usage.used.get((r.entity_class, r.parameter))

@@ -55,7 +55,9 @@ def test_a_laid_out_description_keeps_its_lines_in_its_cell() -> None:
     assert description_cell("What it is.\n\n- a: x | y.\n- b:  z.\n\nNote.") == r"What it is.<br>• a: x \| y.<br>• b: z.<br>Note."
     page = render_pages(DOCS)[scope.PARAMETER_CATALOGUE_PAGE]
     row = next(line for line in page.splitlines() if line.startswith("| `storage_method` |"))
-    assert "through one flow capacity (unit_size_flow).<br>• round_trip_combined_limit (default): charge" in row
+    # The Markdown subset of a short description (names in backticks, bold) renders in the cell.
+    assert ("from its node.<br>• `round_trip_combined_limit` (default): charge plus discharge stay **within the flow "
+            "capacity**.<br>• `round_trip_simultaneous_allowed`") in row
     assert "\n" not in row and "<br><br>" not in row
 
 

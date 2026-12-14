@@ -1,5 +1,6 @@
-"""The descriptions that data version 87 lays out (FlexTool 4.8.0): a summary line, then bullet lines and paragraphs
-separated by blank lines (``tests/docs/test_description_layout.py``).  Each one replaces, at the end of the step, the
+"""The descriptions that data version 87 lays out (FlexTool 4.8.0), in the layout of
+``tests/docs/test_description_layout.py``: the short convention for the storage class (a summary line and bullet
+lines), else a summary line, then bullet lines and paragraphs separated by blank lines.  Each one replaces, at the end of the step, the
 text FlexTool 4.7 shipped as the steps 85 and 86 leave it, by text alone: a description the user edited is kept.  The
 texts that steps 85 to 87 write whole are laid out where they are written."""
 from __future__ import annotations
@@ -523,285 +524,260 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "Tunes how strongly state differences are penalised across discontinuities in the timeline. Default 1.0 mirrors the .mod default and matches pre-v44 Python-convention behaviour."),
     ("storage", "age_at_model_start"): (
         "[years] Age of the existing storage capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing storage capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages the age is not used (a warning). Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
-        "[years] Age of the existing storage capacity at the start of the model. No value: new at the model start.\n"
-        "\n"
-        "Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method.\n"
-        "\n"
-        "With lifetime_method reinvest_automatic the existing storage capacity reaches its end of life (its age less the replacements before the model start) and is then replaced.\n"
-        "\n"
-        "Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages the age is not used (a warning). Give age_at_model_start or build_year, not both.\n"
-        "\n"
-        "Constant, 0 or more."),
+        "[years] Age of the existing storage capacity at the start of the model.\n"
+        "- **No value** means the capacity is new at the model start.\n"
+        "- **Works only** if `number_of_existing_storages` is constant.\n"
+        "- Give this **or** `build_year`, not both.\n"
+        "- Constant, 0 or more."),
     ("storage", "availability"): (
         "[-] e.g. 0.9 means 90%. Availability of the flow (power) capacity in each step. A built-in storage's flow limits use availability x the flow capacity (round_trip_combined_limit: charge + discharge together at most that; the other methods: each direction), and its charge and discharge profiles are shares of it; node_is_the_storage flows through its units and connections, which have their own availability. It does not limit the energy capacity: stored energy stays stored while the storage cannot charge or discharge. It also scales the state profiles (storage__profile with profile_target state: a share of the energy capacity x availability). Constant, period, time or period+time; stochastic time for node_is_the_storage only (a built-in storage's flow capacity takes none).",
-        "[-] e.g. 0.9 means 90%. Availability of the flow (power) capacity in each step.\n"
-        "\n"
-        "- Built-in storage: its flow limits use availability x the flow capacity (round_trip_combined_limit: charge + discharge together at most that; the other methods: each direction), and its charge and discharge profiles are shares of it.\n"
-        "- node_is_the_storage: flows through its units and connections, which have their own availability.\n"
-        "- State profiles: it also scales them (storage__profile with profile_target state: a share of the energy capacity x availability).\n"
-        "\n"
-        "It does not limit the energy capacity: stored energy stays stored while the storage cannot charge or discharge.\n"
-        "\n"
-        "Constant, period, time or period+time; stochastic time for node_is_the_storage only (a built-in storage's flow capacity takes none)."),
+        "[-] Share of the flow capacity available in each time step, e.g. 0.9 for 90%.\n"
+        "- Stored energy **stays** in the storage while it cannot charge or discharge.\n"
+        "- It also **scales** the state profiles (`storage__profile`).\n"
+        "- Constant, period, time or period+time, and stochastic time only for `node_is_the_storage`."),
     ("storage", "build_year"): (
         "[year] Calendar year the existing storage capacity was built: its age at the model start is model.start_year minus build_year. Needs model.start_year and must not be after it. Not with age_at_model_start. Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages it is not used (a warning). Constant.",
-        "[year] Calendar year the existing storage capacity was built: its age at the model start is model.start_year minus build_year.\n"
-        "\n"
-        "- Needs model.start_year and must not be after it.\n"
-        "- Not with age_at_model_start.\n"
-        "- Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages it is not used (a warning).\n"
-        "\n"
-        "Constant."),
+        "[year] Year the existing storage capacity was built, e.g. 2015.\n"
+        "- **Needs** `model.start_year`, and must not be after it.\n"
+        "- **Works only** if `number_of_existing_storages` is constant.\n"
+        "- Give this **or** `age_at_model_start`, not both.\n"
+        "- Constant."),
     ("storage", "constraint_energy_capacity_coeff"): (
         "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service in each period on the left side of the user constraint (existing plus investments still in service minus retirements). Coefficient per MWh. Capacity in construction is not included.",
-        "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service in each period on the left side of the user constraint.\n"
-        "\n"
-        "The capacity in service is existing plus investments still in service minus retirements. Capacity in construction is not included. Coefficient per MWh."),
+        "[unit of the constraint per MWh] Coefficient of the energy capacity in service in user constraints.\n"
+        "- It **counts** existing plus invested minus retired capacity, not capacity in construction.\n"
+        "- Index: constraint name, value: coefficient."),
     ("storage", "constraint_energy_cumulative_pre_built_capacity_coeff"): (
         "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in service at the start of each period on the left side of the user constraint. This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Coefficient per MWh.",
-        "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity in service at the start of each period on the left side of the user constraint.\n"
-        "\n"
-        "This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Coefficient per MWh."),
+        "[unit of the constraint per MWh] Coefficient of the energy capacity in service at the start of each period.\n"
+        "- **Capacity coming online** in the period itself is in `constraint_energy_invested_capacity_coeff`.\n"
+        "- Index: constraint name, value: coefficient."),
     ("storage", "constraint_energy_in_construction_capacity_coeff"): (
         "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in construction in each period on the left side of the user constraint. Capacity is in construction from the period of the investment decision until it comes online. It is zero without a construction lead time. Coefficient per MWh.",
-        "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in construction in each period on the left side of the user constraint.\n"
-        "\n"
-        "Capacity is in construction from the period of the investment decision until it comes online. It is zero without a construction lead time. Coefficient per MWh."),
+        "[unit of the constraint per MWh] Coefficient of the energy capacity in construction in user constraints.\n"
+        "- It is **zero** without a `construction_lead_time`.\n"
+        "- Index: constraint name, value: coefficient."),
     ("storage", "constraint_energy_invested_capacity_coeff"): (
         "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity that comes online in each period on the left side of the user constraint. Without a construction lead time, this is the capacity invested in that period. Coefficient per MWh.",
-        "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the capacity that comes online in each period on the left side of the user constraint.\n"
-        "\n"
-        "Without a construction lead time, this is the capacity invested in that period. Coefficient per MWh."),
+        "[unit of the constraint per MWh] Coefficient of the energy capacity coming online in user constraints.\n"
+        "- Index: constraint name, value: coefficient."),
+    ("storage", "constraint_energy_retired_capacity_coeff"): (
+        "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity retired in each period on the left side of the user constraint. Coefficient per MWh.",
+        "[unit of the constraint per MWh] Coefficient of the energy capacity retired in user constraints.\n"
+        "- Index: constraint name, value: coefficient."),
     ("storage", "constraint_state_coeff"): (
         "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the storage state in user-defined constraints. [state x coefficient] will be on the left side of the equation.",
-        "[unit of the constraint per MWh] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the storage state in user-defined constraints.\n"
-        "\n"
-        "[state x coefficient] will be on the left side of the equation."),
+        "[unit of the constraint per MWh] Coefficient of the storage state in user constraints.\n"
+        "- Index: constraint name, value: coefficient."),
     ("storage", "construction_lead_time"): (
         "[years] Time from the investment decision until the storage capacity starts to operate. The start is rounded to the start of a period (see construction_lead_time_method). Investments whose rounded start is after the end of the solve or the model horizon are not offered, with a warning. Constant or period. Default 0.",
         "[years] Time from the investment decision until the storage capacity starts to operate.\n"
-        "\n"
-        "The start is rounded to the start of a period (see construction_lead_time_method). Investments whose rounded start is after the end of the solve or the model horizon are not offered, with a warning.\n"
-        "\n"
-        "Constant or period. Default 0."),
+        "- `construction_lead_time_method` **rounds** the start to a period start.\n"
+        "- Constant or period."),
     ("storage", "construction_lead_time_method"): (
         "[choice] How the start of operation (decision year plus construction_lead_time) is rounded to the start of a period. immediate: no lead time, the storage capacity operates from the decision period. closest_seam: the nearest period start; a tie goes to the later one. previous_seam: the period start before. next_seam: the period start after. Without a value: immediate when there is no lead time, else closest_seam.",
-        "[choice] How the start of operation (decision year plus construction_lead_time) is rounded to the start of a period.\n"
-        "\n"
-        "- immediate: no lead time, the storage capacity operates from the decision period.\n"
-        "- closest_seam: the nearest period start; a tie goes to the later one.\n"
-        "- previous_seam: the period start before.\n"
-        "- next_seam: the period start after.\n"
-        "\n"
-        "Without a value: immediate when there is no lead time, else closest_seam."),
+        "[choice] How the start of operation is rounded to the start of a period.\n"
+        "- `closest_seam`: rounds to the **nearest** period start, and a tie goes to the later one.\n"
+        "- `previous_seam`: rounds to the period start **before**.\n"
+        "- `next_seam`: rounds to the period start **after**.\n"
+        "- `immediate`: the capacity operates **from the decision period**, without a lead time.\n"
+        "- **No value** means `immediate` without a `construction_lead_time`, else `closest_seam`."),
+    ("storage", "cumulative_max_capacity"): (
+        "[MWh] Maximum cumulative capacity (considers existing, invested and retired capacity). Constant or period. inf means no limit in that period.",
+        "[MWh] Largest energy capacity in service (existing, invested and retired) in each period.\n"
+        "- **Works only** with `invest_method` `cumulative_limits`.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
     ("storage", "cumulative_min_capacity"): (
         "[MWh] Minimum cumulative capacity (considers existing, invested and retired capacity). Constant or period. 0 or -inf means no minimum in that period.",
-        "[MWh] Minimum cumulative capacity (considers existing, invested and retired capacity).\n"
-        "\n"
-        "0 or -inf means no minimum in that period. Constant or period."),
+        "[MWh] Smallest energy capacity in service (existing, invested and retired) in each period.\n"
+        "- **Works only** with `invest_method` `cumulative_limits`.\n"
+        "- 0 or `-inf` means **no minimum** in that period.\n"
+        "- Constant or period."),
     ("storage", "discount_rate"): (
         "[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and risk premium for this technology. In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's social_discount_rate, which weighs costs over time. Used to annualize investment costs over the payback time, sized so that the yearly payments are worth the invest cost at this rate when the capacity starts to operate: annuity = invest cost x r / (1 - (1 + r)^-payback_time) x (1 + r)^(discount_offset_investment - 1). 0 gives the straight-line annuity invest cost / payback_time. No value means 0.05. Must be 0 or above. Constant or period.",
-        "[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and risk premium for this technology.\n"
-        "\n"
-        "In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's social_discount_rate, which weighs costs over time.\n"
-        "\n"
-        "Used to annualize investment costs over the payback time, sized so that the yearly payments are worth the invest cost at this rate when the capacity starts to operate: annuity = invest cost x r / (1 - (1 + r)^-payback_time) x (1 + r)^(discount_offset_investment - 1). 0 gives the straight-line annuity invest cost / payback_time.\n"
-        "\n"
-        "No value means 0.05. Must be 0 or above. Constant or period."),
+        "[-] Interest rate (WACC) for annualising the investment costs, e.g. 0.05 for 5% per year.\n"
+        "- Use a **real** rate for inputs in real prices, a **nominal** rate for nominal inputs.\n"
+        "- It is **not** the model's `social_discount_rate`, which weighs costs over time.\n"
+        "- Constant or period."),
     ("storage", "end_of_life_method"): (
         "[choice] How the end of life of storage capacity (start of operation plus lifetime_technical; existing storage capacity: lifetime_technical minus its age, from the model start) is rounded to a period start. closest_seam (default): the nearer start, a tie goes to the later one. next_seam: the start at or after it (operates to the end of the period its life ends in; the rounding of FlexTool 4.5 and earlier). previous_seam: the start at or before it (gone for that whole period; for capacity-adequacy studies, which must not count capacity past its life). The yearly investment cost is paid for each year in service. An end of life after the model horizon keeps the storage capacity to the end. Used with every lifetime_method (with reinvest_automatic it sets when each plant is replaced).",
-        "[choice] How the end of life of storage capacity (start of operation plus lifetime_technical; existing storage capacity: lifetime_technical minus its age, from the model start) is rounded to a period start.\n"
-        "\n"
-        "- closest_seam (default): the nearer start, a tie goes to the later one.\n"
-        "- next_seam: the start at or after it (operates to the end of the period its life ends in; the rounding of FlexTool 4.5 and earlier).\n"
-        "- previous_seam: the start at or before it (gone for that whole period; for capacity-adequacy studies, which must not count capacity past its life).\n"
-        "\n"
-        "The yearly investment cost is paid for each year in service. An end of life after the model horizon keeps the storage capacity to the end. Used with every lifetime_method (with reinvest_automatic it sets when each plant is replaced)."),
+        "[choice] How the end of life of the storage capacity is rounded to the start of a period.\n"
+        "- `closest_seam` (default): rounds to the **nearest** period start, and a tie goes to the later one.\n"
+        "- `next_seam`: rounds to the period start **at or after** it, so the capacity serves to its end.\n"
+        "- `previous_seam`: rounds to the period start **at or before** it, e.g. for capacity-adequacy studies."),
+    ("storage", "fixed_cost_energy"): (
+        "[CUR/kWh/a] Annual fixed cost for storage. New storage capacity pays it only while it operates. Constant or period.",
+        "[CUR/kWh/a] Annual fixed cost of the energy capacity.\n"
+        "- New capacity **pays it only** while it operates.\n"
+        "- Constant or period."),
     ("storage", "invest_cost_energy"): (
         "[CUR/kWh] Overnight investment cost of new energy capacity of the storage. It is annualized over payback_time with discount_rate; with lifetime_method reinvest_choice or no_reinvestment that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service (with reinvest_automatic: each replacement at the invest_cost_energy of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used. A built-in storage's flow capacity has its own invest cost (invest_cost_flow); tie_energy_power_ratio_method, else the invest costs given, decides whether the parts are invested together.",
-        "[CUR/kWh] Overnight investment cost of new energy capacity of the storage. Construction time costs with their interest must be included here.\n"
-        "\n"
-        "It is annualized over payback_time with discount_rate.\n"
-        "\n"
-        "- lifetime_method reinvest_choice or no_reinvestment: that annuity is spread evenly over lifetime_technical and paid for each year the storage capacity is in service.\n"
-        "- reinvest_automatic: each replacement at the invest_cost_energy of the period it comes online, for its years in service.\n"
-        "\n"
-        "A built-in storage's flow capacity has its own invest cost (invest_cost_flow); tie_energy_power_ratio_method, else the invest costs given, decides whether the parts are invested together.\n"
-        "\n"
-        "Constant or period: the value of the period when the storage capacity is built (comes online) is used."),
+        "[CUR/kWh] Overnight investment cost of new energy capacity.\n"
+        "- **Include** the construction-time costs and their interest.\n"
+        "- It is **annualised** over `payback_time` with `discount_rate`.\n"
+        "- The flow capacity has **its own** cost, `invest_cost_flow`.\n"
+        "- Constant or period, and the value of the period when the capacity comes online is used."),
     ("storage", "invest_cost_flow"): (
         "[CUR/kW] Overnight investment cost of new flow capacity (built-in), on top of invest_cost_energy. With only one of the two invest costs, energy and flow are invested together; with both, separately (unless tie_energy_power_ratio_method says otherwise). Constant or period.",
-        "[CUR/kW] Overnight investment cost of new flow capacity (built-in), on top of invest_cost_energy.\n"
-        "\n"
-        "With only one of the two invest costs, energy and flow are invested together; with both, separately (unless tie_energy_power_ratio_method says otherwise).\n"
-        "\n"
-        "Constant or period."),
+        "[CUR/kW] Overnight investment cost of new flow capacity, on top of `invest_cost_energy`.\n"
+        "- With **one** of the two costs, energy and flow are invested together.\n"
+        "- With **both**, they are invested separately, unless `tie_energy_power_ratio_method` ties them.\n"
+        "- Constant or period."),
+    ("storage", "invest_forced"): (
+        "[MWh] Forces exactly this much new storage capacity to come online in the period, overriding the investment optimisation (as setting invest_min and invest_max equal). Constant or period.",
+        "[MWh] New energy capacity that must come online in the period.\n"
+        "- The model **must build** exactly this much instead of choosing.\n"
+        "- Constant or period."),
     ("storage", "invest_max_period"): (
         "[MWh] Largest allowed storage capacity coming online in each period. Existing capacity and retirements do not change it. With a construction lead time, the investment is decided earlier. Constant or period. inf means no limit in that period.",
-        "[MWh] Largest allowed storage capacity coming online in each period.\n"
-        "\n"
-        "Existing capacity and retirements do not change it. With a construction lead time, the investment is decided earlier. inf means no limit in that period.\n"
-        "\n"
-        "Constant or period."),
+        "[MWh] Largest new energy capacity coming online in each period.\n"
+        "- **Works only** with an `invest_method` that has period limits.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
     ("storage", "invest_max_total"): (
         "[MWh] Largest allowed total investment over all solves. Every investment decision counts, also reinvestments and investments that are no longer in service. Retirements and existing capacity do not reduce it. To limit the capacity in service, use cumulative_max_capacity. Constant.",
-        "[MWh] Largest allowed total investment over all solves.\n"
-        "\n"
-        "Every investment decision counts, also reinvestments and investments that are no longer in service. Retirements and existing capacity do not reduce it. To limit the capacity in service, use cumulative_max_capacity.\n"
-        "\n"
-        "Constant."),
+        "[MWh] Largest total investment over all solves.\n"
+        "- **Every decision counts**, also reinvestments and capacity no longer in service.\n"
+        "- **Works only** with an `invest_method` that has total limits.\n"
+        "- To limit the **capacity in service**, use `cumulative_max_capacity`.\n"
+        "- Constant."),
     ("storage", "invest_min_period"): (
         "[MWh] Smallest required storage capacity coming online in each period. Existing capacity and retirements do not change it. With a construction lead time, the investment is decided earlier. Constant or period. 0 or -inf means no minimum in that period.",
-        "[MWh] Smallest required storage capacity coming online in each period.\n"
-        "\n"
-        "Existing capacity and retirements do not change it. With a construction lead time, the investment is decided earlier.\n"
-        "\n"
-        "Constant or period. 0 or -inf means no minimum in that period."),
+        "[MWh] Smallest new energy capacity coming online in each period.\n"
+        "- **Works only** with an `invest_method` that has period limits.\n"
+        "- 0 or `-inf` means **no minimum** in that period.\n"
+        "- Constant or period."),
     ("storage", "invest_min_total"): (
         "[MWh] Smallest required total investment over all solves. Every investment decision counts, also reinvestments and investments that are no longer in service. Retirements and existing capacity do not reduce it. To limit the capacity in service, use cumulative_max_capacity. Constant.",
-        "[MWh] Smallest required total investment over all solves.\n"
-        "\n"
-        "Every investment decision counts, also reinvestments and investments that are no longer in service. Retirements and existing capacity do not reduce it. To limit the capacity in service, use cumulative_max_capacity.\n"
-        "\n"
-        "Constant."),
+        "[MWh] Smallest total investment over all solves.\n"
+        "- **Every decision counts**, also reinvestments and capacity no longer in service.\n"
+        "- **Works only** with an `invest_method` that has total limits.\n"
+        "- Constant."),
     ("storage", "life_extension_cost"): (
         "[CUR/kWh] One-off cost of keeping storage capacity in service for life_extension_years beyond the end of its lifetime_technical, paid when the extension starts: at the end of life (rounded by end_of_life_method). The model decides how much of the storage capacity still in service at its end of life to extend, at most all of it; no invest_method is needed, but the period the extension starts in must be an invest_period of the solve. The extension is priced as a plant of its own: life_extension_cost plus the net_salvage_value the capacity would have received at its end of life (given up: it stays in the plant), financed at discount_rate over life_extension_years, less the net_salvage_value received at the extended end of life, paid as a level yearly cost for each year in service, with the fixed_cost of each year. With lifetime_method reinvest_choice it competes with new capacity; with no_reinvestment it is the only way to keep the capacity after its end of life. Not with reinvest_automatic, whose capacity is replaced at its end of life (an input error). An extension is never extended again. Extended capacity can be retired when invest_method allows retirement, and counts as capacity, not as investment, in the investment limits. Give both life_extension_cost and life_extension_years, or neither. Constant or period: the value of the period the extension starts in is used.",
-        "[CUR/kWh] One-off cost of keeping storage capacity in service for life_extension_years beyond the end of its lifetime_technical, paid when the extension starts: at the end of life (rounded by end_of_life_method).\n"
-        "\n"
-        "The model decides how much of the storage capacity still in service at its end of life to extend, at most all of it; no invest_method is needed, but the period the extension starts in must be an invest_period of the solve.\n"
-        "\n"
-        "The extension is priced as a plant of its own: life_extension_cost plus the net_salvage_value the capacity would have received at its end of life (given up: it stays in the plant), financed at discount_rate over life_extension_years, less the net_salvage_value received at the extended end of life, paid as a level yearly cost for each year in service, with the fixed_cost of each year.\n"
-        "\n"
-        "- lifetime_method reinvest_choice: it competes with new capacity.\n"
-        "- no_reinvestment: it is the only way to keep the capacity after its end of life.\n"
-        "- Not with reinvest_automatic, whose capacity is replaced at its end of life (an input error).\n"
-        "\n"
-        "An extension is never extended again. Extended capacity can be retired when invest_method allows retirement, and counts as capacity, not as investment, in the investment limits. Give both life_extension_cost and life_extension_years, or neither.\n"
-        "\n"
-        "Constant or period: the value of the period the extension starts in is used."),
+        "[CUR/kWh] One-off cost of keeping storage capacity in service beyond its `lifetime_technical`.\n"
+        "- Give it **together with** `life_extension_years`.\n"
+        "- The model **decides** how much capacity to extend.\n"
+        "- The period the extension starts in must be an **invest period** of the solve.\n"
+        "- It does **not work** with `lifetime_method` `reinvest_automatic`.\n"
+        "- Constant or period."),
     ("storage", "life_extension_years"): (
         "[years] How long storage capacity can be kept in service beyond the end of its lifetime_technical for life_extension_cost (see there): the extended end of life is the end of life plus life_extension_years, rounded by end_of_life_method; the extension is financed over these years at discount_rate. Give both life_extension_cost and life_extension_years, or neither. Must be above 0. Constant or period: the value of the period the extension starts in is used.",
-        "[years] How long storage capacity can be kept in service beyond the end of its lifetime_technical for life_extension_cost (see there).\n"
-        "\n"
-        "The extended end of life is the end of life plus life_extension_years, rounded by end_of_life_method; the extension is financed over these years at discount_rate. Give both life_extension_cost and life_extension_years, or neither. Must be above 0.\n"
-        "\n"
-        "Constant or period: the value of the period the extension starts in is used."),
+        "[years] How long storage capacity can stay in service beyond its `lifetime_technical`.\n"
+        "- Give it **together with** `life_extension_cost`.\n"
+        "- The value must be **above 0**.\n"
+        "- Constant or period."),
     ("storage", "lifetime_method"): (
         "[choice] What happens when capacity reaches the end of its lifetime_technical. reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant number_of_existing_storages too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come. reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build. no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt. The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service. Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period number_of_existing_storages is a schedule that no method ends or replaces: the method applies to the rest.",
-        "[choice] What happens when capacity reaches the end of its lifetime_technical.\n"
-        "\n"
-        "- reinvest_automatic: the plant is replaced, without a model choice, by a plant at the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow), discount_rate, payback_time, lifetime_technical and net_salvage_value of the period the replacement comes online, and so on to the end of the model horizon (a constant number_of_existing_storages too, free without an invest cost); each plant pays its own level yearly cost for its years in service, and retiring the capacity avoids the replacements still to come.\n"
-        "- reinvest_choice (default): the capacity retires at the end of its lifetime_technical and the model decides how much new capacity to build.\n"
-        "- no_reinvestment: the capacity retires at the end of its lifetime_technical; investment is possible only during the first technical lifetime from the model start, and the capacity is not rebuilt.\n"
-        "\n"
-        "The investment cost of a plant is paid as a level yearly cost of its lifetime_technical (the annuity over payback_time spread over it, its net_salvage_value netted in) for each year it is in service.\n"
-        "\n"
-        "Without lifetime_technical the capacity never reaches an end of life, whatever the method. A per-period number_of_existing_storages is a schedule that no method ends or replaces: the method applies to the rest."),
+        "[choice] What happens when storage capacity reaches the end of its `lifetime_technical`.\n"
+        "- `reinvest_choice` (default): the capacity **retires**, and the model decides how much new capacity to build.\n"
+        "- `reinvest_automatic`: the capacity is **replaced** automatically, to the end of the model horizon.\n"
+        "- `no_reinvestment`: the capacity retires, and investment is possible only in the **first lifetime**."),
     ("storage", "lifetime_technical"): (
         "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction. Its end is rounded to a period start by end_of_life_method; for a constant number_of_existing_storages it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period number_of_existing_storages is a schedule that it never ends. What happens at its end depends on lifetime_method: reinvest_automatic replaces the storage capacity (to the end of the model horizon), reinvest_choice retires it, no_reinvestment retires it and allows investment only during the first technical lifetime from the model start. Without payback_time, the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).",
-        "[years] Technical lifetime: how long the storage capacity operates. It starts when the storage capacity starts to operate: with a construction lead time, after the construction.\n"
-        "\n"
-        "Its end is rounded to a period start by end_of_life_method; for a constant number_of_existing_storages it counts from the model start minus age_at_model_start (or model.start_year - build_year). A per-period number_of_existing_storages is a schedule that it never ends. What happens at its end depends on lifetime_method:\n"
-        "\n"
-        "- reinvest_automatic: replaces the storage capacity (to the end of the model horizon).\n"
-        "- reinvest_choice: retires it.\n"
-        "- no_reinvestment: retires it and allows investment only during the first technical lifetime from the model start.\n"
-        "\n"
-        "Without payback_time, the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow) are annualized over it. Required when the storage invests or retires with a cost (an invest cost, net_salvage_value) and has no payback_time. Without it the capacity never reaches an end of life, whatever lifetime_method. A built-in storage's flow capacity has the same lifetime (one lifecycle for the whole storage).\n"
-        "\n"
-        "Constant or period: the value of the period when the storage capacity comes online is used, for existing storage capacity that of the first period."),
+        "[years] How long the storage capacity operates.\n"
+        "- `lifetime_method` says what happens **at the end** of it.\n"
+        "- **No value** means the capacity never reaches an end of life.\n"
+        "- Without `payback_time`, the investment costs are **annualised** over it.\n"
+        "- Constant or period."),
     ("storage", "net_salvage_value"): (
         "[CUR/kWh] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth. A retirement of existing capacity receives it in full at the start of the retirement period (the investment in existing capacity is sunk); a per-period number_of_existing_storages is a schedule without a salvage value. The value at the end of life is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it): it lowers the yearly cost of new storage capacity, existing storage capacity holds it over its service years, and a retirement gives the credits back. Constant or period: the value of the period the salvage happens in, after the last period the last value.",
-        "[CUR/kWh] Net salvage value: scrap value minus decommissioning cost, negative when decommissioning costs more than the scrap is worth.\n"
-        "\n"
-        "- Retirement of existing capacity: receives it in full at the start of the retirement period (the investment in existing capacity is sunk).\n"
-        "- A per-period number_of_existing_storages is a schedule without a salvage value.\n"
-        "- End of life: the value is a level yearly credit over the lifetime at discount_rate (with reinvest_automatic for each plant of the chain; a replacement without an invest_cost keeps it); it lowers the yearly cost of new storage capacity, existing storage capacity holds it over its service years, and a retirement gives the credits back.\n"
-        "\n"
-        "Constant or period: the value of the period the salvage happens in, after the last period the last value."),
+        "[CUR/kWh] Scrap value minus decommissioning cost, received at retirement or at the end of life.\n"
+        "- It is **negative** when decommissioning costs more than the scrap is worth.\n"
+        "- Constant or period."),
     ("storage", "number_of_existing_storages"): (
         "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x unit_size_energy. Default 0. Constant or period. A constant is the count at the model start: the storage capacity ends at the end of its life (lifetime_technical minus its age, from age_at_model_start or build_year, rounded by end_of_life_method; with lifetime_method reinvest_automatic it is then replaced). A period map is the count of each period, a schedule: lifetime and age never end it, it is never replaced and has no salvage value, and it must give every period of each solve. A built-in storage's flow capacity follows the same count.",
-        "[count] Number of existing units of the storage: the existing capacity is number_of_existing_storages x unit_size_energy. Default 0.\n"
-        "\n"
-        "- A constant is the count at the model start: the storage capacity ends at the end of its life (lifetime_technical minus its age, from age_at_model_start or build_year, rounded by end_of_life_method; with lifetime_method reinvest_automatic it is then replaced).\n"
-        "- A period map is the count of each period, a schedule: lifetime and age never end it, it is never replaced and has no salvage value, and it must give every period of each solve.\n"
-        "\n"
-        "A built-in storage's flow capacity follows the same count.\n"
-        "\n"
-        "Constant or period."),
+        "[count] Number of existing units of the storage.\n"
+        "- The existing capacity is this number times **`unit_size_energy`** (and `unit_size_flow`).\n"
+        "- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n"
+        "- Constant or period."),
     ("storage", "payback_time"): (
         "[years] Years over which the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow) are annualized with discount_rate (the annuity factor): with discount_rate it sets the size of the yearly investment cost. With lifetime_method reinvest_choice or no_reinvestment the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service: with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more. With reinvest_automatic each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online. No value: lifetime_technical. Must be above 0. Constant or period: the value of the period when the storage capacity comes online is used.",
-        "[years] Years over which the invest costs (invest_cost_energy and a built-in storage's invest_cost_flow) are annualized with discount_rate (the annuity factor).\n"
-        "\n"
-        "With discount_rate it sets the size of the yearly investment cost. No value: lifetime_technical. Must be above 0.\n"
-        "\n"
-        "- lifetime_method reinvest_choice or no_reinvestment: the present value of the annuity (discounted at the model social_discount_rate) is spread evenly over lifetime_technical and paid for each year the capacity is in service; with discount_rate equal to social_discount_rate payback_time changes nothing (a whole number of years), below it a shorter payback_time costs more.\n"
-        "- reinvest_automatic: each plant (the first one and each replacement) is priced the same way, at the values of the period it comes online.\n"
-        "\n"
-        "Constant or period: the value of the period when the storage capacity comes online is used."),
+        "[years] Years over which the investment costs are annualised with `discount_rate`.\n"
+        "- **No value** means `lifetime_technical`.\n"
+        "- The value must be **above 0**.\n"
+        "- Constant or period."),
+    ("storage", "retire_max_period"): (
+        "[MWh] Largest allowed retirement of storage capacity in each period. Counts only what is retired in that period; existing capacity and investments do not change it. Constant or period. inf means no limit in that period.",
+        "[MWh] Largest energy capacity retired in each period.\n"
+        "- **Works only** with an `invest_method` that retires with period limits.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
+    ("storage", "retire_max_total"): (
+        "[MWh] Largest allowed total retirement over all solves. Investments and existing capacity do not change it. Constant.",
+        "[MWh] Largest total retirement over all solves.\n"
+        "- **Works only** with an `invest_method` that retires with total limits.\n"
+        "- Constant."),
     ("storage", "retire_min_period"): (
         "[MWh] Smallest required retirement of storage capacity in each period. Counts only what is retired in that period; existing capacity and investments do not change it. Constant or period. 0 or -inf means no minimum in that period.",
-        "[MWh] Smallest required retirement of storage capacity in each period.\n"
-        "\n"
-        "Counts only what is retired in that period; existing capacity and investments do not change it.\n"
-        "\n"
-        "Constant or period. 0 or -inf means no minimum in that period."),
+        "[MWh] Smallest energy capacity retired in each period.\n"
+        "- **Works only** with an `invest_method` that retires with period limits.\n"
+        "- 0 or `-inf` means **no minimum** in that period.\n"
+        "- Constant or period."),
+    ("storage", "retire_min_total"): (
+        "[MWh] Smallest required total retirement over all solves. Investments and existing capacity do not change it. Constant.",
+        "[MWh] Smallest total retirement over all solves.\n"
+        "- **Works only** with an `invest_method` that retires with total limits.\n"
+        "- Constant."),
     ("storage", "self_discharge_loss"): (
         "[-] e.g. 0.01 means 1% per hour. Loss of stored energy over time: the content shrinks by the factor 1/(1 + loss) every hour (with 0.01, by about 0.99% per hour), decaying continuously at ln(1 + loss) per hour. Constant, period, time or period+time.",
-        "[-] e.g. 0.01 means 1% per hour. Loss of stored energy over time.\n"
-        "\n"
-        "The content shrinks by the factor 1/(1 + loss) every hour (with 0.01, by about 0.99% per hour), decaying continuously at ln(1 + loss) per hour.\n"
-        "\n"
-        "Constant, period, time or period+time."),
+        "[-] Loss of stored energy per hour, e.g. 0.01 for 1% per hour.\n"
+        "- 0.01 **removes** about 1% of the stored energy every hour.\n"
+        "- Constant, period, time or period+time."),
     ("storage", "storage_binding_method"): (
         "[choice] How the storage state is kept over discontinuous timelines and from roll to roll. 'bind_within_timeblock' cycles the state within each timeblock; 'bind_within_period' cycles within each FlexTool period (blocks chain inside the period); 'bind_within_solve' cycles over the whole solve; 'bind_forward_only' (default) chains the state forward with no closure (where the solve chooses the start, the model ends at least at it). 'bind_within_solve_blended_weights', 'bind_within_period_blended_weights' and 'bind_forward_only_blended_weights' are the representative-period variants: the cycle or chain runs on the base-period chain of the chronological level, where storage_state_start, storage_state_end and use_reference_value act; in a solve whose timesets have no representative_period_weights a blended method is used as its plain variant. 'bind_intraperiod_blocks' is an aggregation method: the state is held constant within each block, the block-total flow is balanced and the blocks of a period loop. In a rolling_window solve without representative periods a cycle is closed over the rolls: a roll that starts inside the solve or period continues it from the level realised by the previous roll and ends its part at least at that level, and the roll(s) holding its end end it at the level it started from; such a solve uses bind_within_timeblock as bind_within_period and needs a continuous timeline (a period with several timeblocks is a configuration error). A rolling solve on representative periods is a configuration error, and so is bind_forward_only (also the default), bind_within_solve, bind_within_period or bind_intraperiod_blocks in a solve on representative periods (use a blended method or bind_within_timeblock). storage_start_end_method fixes the start and the end of the whole model.",
-        "[choice] How the storage state is kept over discontinuous timelines and from roll to roll.\n"
-        "\n"
-        "- bind_within_timeblock: cycles the state within each timeblock.\n"
-        "- bind_within_period: cycles within each FlexTool period (blocks chain inside the period).\n"
-        "- bind_within_solve: cycles over the whole solve.\n"
-        "- bind_forward_only (default): chains the state forward with no closure (where the solve chooses the start, the model ends at least at it).\n"
-        "- bind_within_solve_blended_weights, bind_within_period_blended_weights and bind_forward_only_blended_weights: the representative-period variants; the cycle or chain runs on the base-period chain of the chronological level, where storage_state_start, storage_state_end and use_reference_value act; in a solve whose timesets have no representative_period_weights a blended method is used as its plain variant.\n"
-        "- bind_intraperiod_blocks: an aggregation method; the state is held constant within each block, the block-total flow is balanced and the blocks of a period loop.\n"
-        "\n"
-        "In a rolling_window solve without representative periods a cycle is closed over the rolls: a roll that starts inside the solve or period continues it from the level realised by the previous roll and ends its part at least at that level, and the roll(s) holding its end end it at the level it started from; such a solve uses bind_within_timeblock as bind_within_period and needs a continuous timeline (a period with several timeblocks is a configuration error).\n"
-        "\n"
-        "A rolling solve on representative periods is a configuration error, and so is bind_forward_only (also the default), bind_within_solve, bind_within_period or bind_intraperiod_blocks in a solve on representative periods (use a blended method or bind_within_timeblock).\n"
-        "\n"
-        "storage_start_end_method fixes the start and the end of the whole model."),
+        "[choice] How the storage state is carried over the timeline and from roll to roll.\n"
+        "- `bind_forward_only` (default): the state is carried **forward**, without a cycle.\n"
+        "- `bind_within_timeblock`: the state **cycles** within each timeblock.\n"
+        "- `bind_within_period`: the state **cycles** within each period.\n"
+        "- `bind_within_solve`: the state **cycles** over the whole solve.\n"
+        "- `bind_forward_only_blended_weights`: works as `bind_forward_only` on **representative periods**.\n"
+        "- `bind_within_period_blended_weights`: works as `bind_within_period` on **representative periods**.\n"
+        "- `bind_within_solve_blended_weights`: works as `bind_within_solve` on **representative periods**.\n"
+        "- `bind_intraperiod_blocks`: the state is **constant** within each aggregated block."),
     ("storage", "storage_nested_method"): (
         "[choice] Used in nested solve sequences: how this storage follows the plan that the upper-level solve hands to the lower-level solves it contains (for the periods of its plans_to_lower_solve_periods). fix_nothing (default): not at all. fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step). follow_quantity: at least the planned level; each MWh below it at a horizon end costs storage_nested_shortfall_penalty, and the level is never below the plan at the end of the model (and at each period end for storages bound over periods). fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata). fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price. A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies, and also over a realised level where the upper solve's plan restarts (fix_quantity, follow_quantity, fix_usage): at the start of a period for bind_within_period, at the start of the upper solve for bind_within_solve in a rolling solve. From a solve with representative periods, fix_quantity and follow_quantity follow the plan of a storage with a *_blended_weights storage_binding_method.",
-        "[choice] Used in nested solve sequences: how this storage follows the plan that the upper-level solve hands to the lower-level solves it contains (for the periods of its plans_to_lower_solve_periods).\n"
-        "\n"
-        "- fix_nothing (default): not at all.\n"
-        "- fix_quantity: the lower solve's state at the end of its horizon is the upper level at that moment (interpolated inside an upper step).\n"
-        "- follow_quantity: at least the planned level; each MWh below it at a horizon end costs storage_nested_shortfall_penalty, and the level is never below the plan at the end of the model (and at each period end for storages bound over periods).\n"
-        "- fix_usage: the lower solve's net use of the storage is at most the upper solve's, counted from the start of the period (less what its earlier rolls used; an upper step that the horizon cuts counts pro rata).\n"
-        "- fix_price: the lower solve values its end state at the upper solve's price; requires storage_state_reference_price.\n"
-        "\n"
-        "A lower solve whose end is fixed this way starts from the upper solve's planned level where neither a realised level nor fix_start applies, and also over a realised level where the upper solve's plan restarts (fix_quantity, follow_quantity, fix_usage): at the start of a period for bind_within_period, at the start of the upper solve for bind_within_solve in a rolling solve.\n"
-        "\n"
-        "From a solve with representative periods, fix_quantity and follow_quantity follow the plan of a storage with a *_blended_weights storage_binding_method."),
+        "[choice] How the storage in a lower solve follows the plan of the upper solve (nested solves).\n"
+        "- `fix_nothing` (default): the storage does **not follow** the plan.\n"
+        "- `fix_quantity`: the storage ends each horizon **at the planned level**.\n"
+        "- `follow_quantity`: the storage ends **at least at** the plan, or pays `storage_nested_shortfall_penalty`.\n"
+        "- `fix_usage`: the storage **uses at most** what the upper solve used.\n"
+        "- `fix_price`: the end state gets the **upper solve's price** and needs `storage_state_reference_price`."),
     ("storage", "storage_solve_horizon_method"): (
         "[choice] Choice how to treat storage state at the end of time horizon of each solve. 'free' lets the model choose the end state. 'use_reference_value' forces the end state to the specific value set in 'storage_state_reference_value'. 'use_reference_price' gives the storage state a price in the objective function based on the 'storage_state_reference_price'. ",
-        "[choice] Choice how to treat storage state at the end of time horizon of each solve.\n"
-        "\n"
-        "- free: lets the model choose the end state.\n"
-        "- use_reference_value: forces the end state to the specific value set in storage_state_reference_value.\n"
-        "- use_reference_price: gives the storage state a price in the objective function based on the storage_state_reference_price."),
+        "[choice] How the storage state is treated at the end of each solve.\n"
+        "- `free` (default): the model **chooses** the end state.\n"
+        "- `use_reference_value`: the end state is **fixed** to `storage_state_reference_value`.\n"
+        "- `use_reference_price`: the end state is **priced** at `storage_state_reference_price`."),
     ("storage", "storage_start_end_method"): (
         "[choice] Whether the storage state is fixed at the start and/or end of the whole model. fix_nothing (default): not fixed. fix_start, fix_end and fix_start_end use storage_state_start and storage_state_end, which must then have a value.",
-        "[choice] Whether the storage state is fixed at the start and/or end of the whole model.\n"
-        "\n"
-        "- fix_nothing (default): not fixed.\n"
-        "- fix_start, fix_end and fix_start_end: use storage_state_start and storage_state_end, which must then have a value."),
+        "[choice] Whether the storage state is fixed at the start and the end of the whole model.\n"
+        "- `fix_nothing` (default): the state is **not fixed**.\n"
+        "- `fix_start`: the state **starts** at `storage_state_start`.\n"
+        "- `fix_end`: the state **ends** at `storage_state_end`.\n"
+        "- `fix_start_end`: the state starts and ends at **both** values."),
+    ("storage", "storage_state_end"): (
+        "[-] 0-1, share of the storage capacity. Storage state at the end of the last solve, as a share of the storage capacity. Needed by fix_end and fix_start_end. Constant.",
+        "[-] Storage state at the end of the last solve, as a share of the energy capacity, e.g. 0.5.\n"
+        "- **Works only** with `fix_end` or `fix_start_end`.\n"
+        "- Constant."),
+    ("storage", "storage_state_reference_price"): (
+        "[CUR/MWh] Price for the stored energy at the end of the solve horizon. Requires 'use_reference_price' in 'storage_solve_horizon_method'. Constant or period.",
+        "[CUR/MWh] Price of the stored energy at the end of each solve.\n"
+        "- **Works only** with `storage_solve_horizon_method` `use_reference_price`.\n"
+        "- Constant or period."),
     ("storage", "storage_state_reference_value"): (
         "[-] 0-1, share of the storage capacity. Relative state of storage at then end of each solve (can be overwritten in the next solve).  Requires 'use_reference_value' in 'storage_solve_horizon_method' (without it the value is not used, note W-0319). Constant, period, time or period+time.",
-        "[-] 0-1, share of the storage capacity. Relative state of storage at the end of each solve (can be overwritten in the next solve).\n"
-        "\n"
-        "Requires use_reference_value in storage_solve_horizon_method (without it the value is not used, note W-0319), except that it is also the baseline of storage_max_advance_time and storage_max_delay_time (constant or period there).\n"
-        "\n"
-        "Constant, period, time or period+time."),
+        "[-] Storage state at the end of each solve, as a share of the energy capacity, e.g. 0.5.\n"
+        "- **Works only** with `storage_solve_horizon_method` `use_reference_value`.\n"
+        "- It is also the **baseline** of `storage_max_advance_time` and `storage_max_delay_time`.\n"
+        "- Constant, period, time or period+time."),
+    ("storage", "storage_state_start"): (
+        "[-] 0-1, share of the storage capacity. Storage state at the start of the first solve, as a share of the storage capacity. Needed by fix_start and fix_start_end. Constant.",
+        "[-] Storage state at the start of the first solve, as a share of the energy capacity, e.g. 0.5.\n"
+        "- **Works only** with `fix_start` or `fix_start_end`.\n"
+        "- Constant."),
     ("storage__profile", "profile_method"): (
         "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.\n",
         "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible."),

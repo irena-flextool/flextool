@@ -20,6 +20,7 @@ from spinedb_api import Map, Array
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
+    plain_description,
     add_navigate_link,
     auto_column_width,
     format_constant_sheet,
@@ -2064,7 +2065,7 @@ def _write_metadata_rows(
     row = 1
     ws.cell(row=row, column=def_col, value="unit" if _units_row else "description")
     for i, (desc, _dtype, _default) in enumerate(columns):
-        text = parameter_unit_text(desc) if _units_row else desc
+        text = parameter_unit_text(desc) if _units_row else plain_description(desc or "")
         if text:
             ws.cell(row=row, column=def_col + 1 + i, value=text)
     row += 1
@@ -2558,7 +2559,7 @@ def _write_param_reference(
                 if rtype == "description":
                     desc = pdef.get("description", "")
                     if desc:
-                        ws.cell(row=row_num, column=col, value=desc)
+                        ws.cell(row=row_num, column=col, value=plain_description(desc))
                 elif rtype == "data_type":
                     dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout=layout)
                     ws.cell(row=row_num, column=col, value=dtype)
@@ -2593,7 +2594,7 @@ def _write_param_reference(
         max_dtype_len = max(max_dtype_len, text_width(dtype))
         desc = pdef.get("description")
         if desc:
-            ws.cell(row=row, column=ref_col + 2, value=desc)
+            ws.cell(row=row, column=ref_col + 2, value=plain_description(desc))
 
     # Size the parameter name column and data type column
     from openpyxl.utils import get_column_letter

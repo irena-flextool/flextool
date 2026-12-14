@@ -260,9 +260,11 @@ V86_RENAMES: tuple[tuple[str, str, str], ...] = (
     ("storage", "storage_nested_fix_method", "storage_nested_method"),
     ("solve", "fix_storage_periods", "plans_to_lower_solve_periods"),
 )
-_SHORTFALL_TEXT = ("[CUR/MWh] Penalty for each MWh the storage ends a horizon of a lower solve below the planned level "
-                   "under storage_nested_method follow_quantity. Empty: half the penalty_up of the storage's node. "
-                   "Constant or period.")
+_SHORTFALL_TEXT = (
+    "[CUR/MWh] Cost of each MWh below the planned level at the end of a lower solve.\n"
+    "- **Works only** with `storage_nested_method` `follow_quantity`.\n"
+    "- **No value** means half the `penalty_up` of the storage's node.\n"
+    "- Constant or period.")
 _PLANS_TEXT = ("[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of "
                "the storages with a storage_nested_method, and the planned CO2 of the groups with co2_max_nested_method "
                "cap_from_upper_level.\n"
