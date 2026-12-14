@@ -1,0 +1,104 @@
+"""Data version 87 removes ``is_enabled`` (constraint and the three reserve link classes).
+
+``is_enabled`` values become ``entity_alternative`` rows of the same entity and alternative (yes → active, no →
+inactive).  A row already there that disagrees: inactive wins (before, an entity was in the model only when both
+switches let it).  The four classes stay active by default, so an entity without a row is in the model.
+
+A database at 86 with, in alternatives B and A:
+
+* reserve link L (r/up/u/n): ``is_enabled`` no in B, yes in A → (L, B, inactive), (L, A, active);
+* reserve link M (r/up/u2/n): no in A, with an active row in A already → (M, A, inactive);
+* connection reserve link K (r/up/c/n): no in A → (K, A, inactive);
+* constraint C: no in A → (C, A, inactive);
+* constraint D: yes in A, with an inactive row in A already → (D, A, inactive) kept;
+* constraint E: no value → no row.
+
+After the migration: exactly those rows, no ``is_enabled`` definition, and the four classes active by default.  The
+shipped schema has no ``is_enabled`` definition.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+
+from spinedb_api import to_database
+
+from flextool._resources import package_data_path
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import migrate_database
+
+_UNIT_RES = "reserve__upDown__unit__node"
+_CONN_RES = "reserve__upDown__connection__node"
+_GATED = ("constraint", _UNIT_RES, _CONN_RES, "reserve__upDown__storage__node")
+
+
+def _value(db, cls: str, byname: tuple, name: str, alt: str, value) -> None:
+    raw, typ = to_database(value)
+    db.add_item("parameter_value", entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                alternative_name=alt, value=raw, type=typ)
+
+
+def _build(path) -> None:
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        db.add_item("alternative", name="A")
+        db.add_item("alternative", name="B")
+        for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
+                          ("connection", "c"), ("constraint", "C"), ("constraint", "D"),
+                          ("constraint", "E")):
+            if not db.get_item("entity", entity_class_name=cls, name=name):
+                db.add_item("entity", entity_class_name=cls, name=name)
+        for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
+                            (_CONN_RES, ("r", "up", "c", "n"))):
+            db.add_item("entity", entity_class_name=cls, entity_byname=byname)
+        _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "B", "no")
+        _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "A", "yes")
+        _value(db, _UNIT_RES, ("r", "up", "u2", "n"), "is_enabled", "A", "no")
+        db.add_item("entity_alternative", entity_class_name=_UNIT_RES, entity_byname=("r", "up", "u2", "n"),
+                    alternative_name="A", active=True)
+        _value(db, _CONN_RES, ("r", "up", "c", "n"), "is_enabled", "A", "no")
+        _value(db, "constraint", ("C",), "is_enabled", "A", "no")
+        _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
+        db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
+                    alternative_name="A", active=False)
+        db.commit_session("v86 test data")
+
+
+def _migrated(v86_schema_db_url, tmp_path) -> str:
+    path = tmp_path / "v86.sqlite"
+    shutil.copy(v86_schema_db_url.removeprefix("sqlite:///"), path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        for cls in _GATED:
+            assert db.get_item("parameter_definition", entity_class_name=cls, name="is_enabled")
+    _build(path)
+    url = f"sqlite:///{path}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url)
+    return url
+
+
+def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_path) -> None:
+    url = _migrated(v86_schema_db_url, tmp_path)
+    with open_database_mapping(url) as db:
+        rows = {(ea["entity_class_name"], tuple(ea["entity_byname"]), ea["alternative_name"]): ea["active"]
+                for ea in db.get_items("entity_alternative") if ea["entity_class_name"] in _GATED}
+        definitions = {(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")}
+        by_default = {cls: db.get_item("entity_class", name=cls)["active_by_default"] for cls in _GATED}
+    assert rows == {
+        (_UNIT_RES, ("r", "up", "u", "n"), "B"): False,
+        (_UNIT_RES, ("r", "up", "u", "n"), "A"): True,
+        (_UNIT_RES, ("r", "up", "u2", "n"), "A"): False,
+        (_CONN_RES, ("r", "up", "c", "n"), "A"): False,
+        ("constraint", ("C",), "A"): False,
+        ("constraint", ("D",), "A"): False,
+    }
+    assert not {(cls, "is_enabled") for cls in _GATED} & definitions
+    assert by_default == {cls: True for cls in _GATED}
+
+
+def test_the_schema_has_no_removed_definition() -> None:
+    schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+    removed = {(cls, "is_enabled") for cls in _GATED}
+    assert not removed & {(r[0], r[1]) for r in schema["parameter_definitions"]}
+    assert not removed & {(r[0], r[1]) for r in schema["parameter_types"]}

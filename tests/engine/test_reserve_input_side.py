@@ -22,7 +22,7 @@ import polars as pl
 import pytest
 
 from tests.engine._unit_db import (
-    CHP, COAL, PLANT, b64, build, flow, online, reserve, solve, unitsize, utf8,
+    CHP, COAL, PLANT, b64, build, flow, inactive, online, reserve, solve, unitsize, utf8,
 )
 
 pytestmark = pytest.mark.solver
@@ -51,8 +51,7 @@ def _reserve(r: str, ud: str, group: str, providers: list[tuple[str, str, float]
     for p, n, share in providers:
         key = [r, ud, p, n]
         ents.append([rel_cls, key, None])
-        vals += [[rel_cls, key, "is_enabled", b64("yes", "str")],
-                 [rel_cls, key, "max_share", b64(share, "float")],
+        vals += [[rel_cls, key, "max_share", b64(share, "float")],
                  [rel_cls, key, "reliability", b64(1.0, "float")]]
     return ents, vals
 
@@ -130,7 +129,7 @@ def input_side(tmp_path_factory):
     return solve(tmp_path_factory, alt="in_side", base_chain=BASE[:3] + ["coal_chp", "heat"],
                  entities=EB_ENTS + e1 + e2,
                  values=EB_VALS + v1 + v2 + [
-                     ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                     inactive("constraint", "coal_chp_fix"),
                      ["unit", EB, "startup_method", b64("linear", "str")],
                      ["unit", EB, "min_load", b64(0.2, "float")],
                      ["unit", CHP, "startup_method", b64("linear", "str")],
@@ -263,7 +262,7 @@ def test_indirect_input_arc_headroom_integer(tmp_path_factory) -> None:
     and fuel + reserve ≤ input_cap × online capacity at every step."""
     e2, v2 = _reserve("rf", "down", "fuel", [(CHP, COAL, 0.5)], 300.0)
     step = solve(tmp_path_factory, alt="in_side_int", base_chain=BASE[:3] + ["coal_chp", "heat"], entities=e2,
-                 values=v2 + [["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                 values=v2 + [inactive("constraint", "coal_chp_fix"),
                               ["node", "west", "inflow", b64(-250.0, "float")],
                               ["unit", CHP, "startup_method", b64("integer_fix_in_uc", "str")],
                               ["unit", CHP, "min_load", b64(0.4, "float")]])

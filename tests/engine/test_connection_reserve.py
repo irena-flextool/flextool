@@ -36,7 +36,7 @@ def _reserve(r: str, ud: str, group: str, providers: list, *, method: str = "tim
     for conn, node in providers:
         rel = [r, ud, conn, node]
         ents.append([REL, rel, None])
-        vals += [[REL, rel, "is_enabled", b64("yes", "str")], [REL, rel, "max_share", b64(1.0, "float")],
+        vals += [[REL, rel, "max_share", b64(1.0, "float")],
                  [REL, rel, "reliability", b64(1.0, "float")]]
         for k, v in (extra or {}).items():
             vals.append([REL, rel, k, b64(v, "float")])

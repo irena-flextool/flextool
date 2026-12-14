@@ -83,7 +83,7 @@ def _reserve(r: str, ud: str, unit: str, node: str, reservation: float) -> tuple
     ents = [[UD_GROUP, grp, None], [UD_UNIT, key, None]]
     vals = [[UD_GROUP, grp, "reserve_method", _s("timeseries_only")], [UD_GROUP, grp, "reservation", _f(reservation)],
             [UD_GROUP, grp, "penalty_reserve", _f(1000.0)],
-            [UD_UNIT, key, "is_enabled", _s("yes")], [UD_UNIT, key, "max_share", _f(1.0)],
+            [UD_UNIT, key, "max_share", _f(1.0)],
             [UD_UNIT, key, "reliability", _f(1.0)]]
     return ents, vals
 

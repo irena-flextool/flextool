@@ -160,8 +160,7 @@ def test_reserve_on_a_master_unit_is_refused(tmp_path_factory):
             ["reserve__upDown__group", ["upR", "up", "res_grp"], "reserve_method", b64("timeseries_only", "str")],
             ["reserve__upDown__group", ["upR", "up", "res_grp"], "penalty_reserve", b64(5000.0, "float")],
             ["reserve__upDown__unit__node", ["upR", "up", "dual", "rB"], "max_share", b64(1.0, "float")],
-            ["reserve__upDown__unit__node", ["upR", "up", "dual", "rB"], "reliability", b64(1.0, "float")],
-            ["reserve__upDown__unit__node", ["upR", "up", "dual", "rB"], "is_enabled", b64("yes", "str")]]
+            ["reserve__upDown__unit__node", ["upR", "up", "dual", "rB"], "reliability", b64(1.0, "float")]]
     data, regions = _benders_input(tmp_path_factory, "span_reserve", extra_entities=ents, extra_values=vals)
     with pytest.raises(FlexToolConfigError, match=r"dual.*reserve"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)

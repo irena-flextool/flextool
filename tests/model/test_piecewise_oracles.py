@@ -475,7 +475,6 @@ def _storage_reserve_case(e_params: dict, extra_solve: list | None = None) -> tu
             ["reserve__upDown__group", grp, "reservation", scalar(20.0)],
             ["reserve__upDown__group", grp, "penalty_reserve", scalar(1000.0)],
             ["reserve__upDown__group", grp, "reserve_duration", scalar(2.0)],
-            ["reserve__upDown__unit__node", key, "is_enabled", text("yes")],
             ["reserve__upDown__unit__node", key, "max_share", scalar(1.0)],
             ["reserve__upDown__unit__node", key, "reliability", scalar(1.0)]])
     return merge(time_settings(3, ["p2030"], extra_solve=extra_solve), st, balance_node("elec", -30.0), res,

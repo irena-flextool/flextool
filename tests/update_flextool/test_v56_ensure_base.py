@@ -1,9 +1,10 @@
 """The v56 backfills of a database without a ``Base`` alternative (item 292).
 
 v56 writes ``profile_method`` / ``ramp_method`` = ``none`` on the entities without a value and ``is_enabled = no`` on
-the reserve provisions that were inactive by default into ``Base``.  A database without ``Base`` (every one made from
-the pre-v26 templates: the v25 template has only a lower-case ``base``) gets a ``Base`` at the lowest rank of every
-scenario, so that the values keep the older behaviour in every scenario and any value of another alternative wins.
+the reserve provisions that were inactive by default into ``Base`` (v87 makes those inactive Base entity
+alternatives).  A database without ``Base`` (every one made from the pre-v26 templates: the v25 template has only a
+lower-case ``base``) gets a ``Base`` at the lowest rank of every scenario, so that the values keep the older
+behaviour in every scenario and any value of another alternative wins.
 
 The seed: the v25 template, alternative ``a1``, profiles on a node, a connection and a unit flow, two reserve
 provisions (one active in ``a1`` by an entity_alternative row, one without a row: inactive before v56), a node
@@ -97,15 +98,18 @@ def test_base_holds_the_v56_values(chain) -> None:
     with open_database_mapping(url_of(chain["end"])) as db:
         in_base = {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"]):
                    v["parsed_value"] for v in db.get_items("parameter_value") if v["alternative_name"] == "Base"}
+        inactive_in_base = {(ea["entity_class_name"], tuple(ea["entity_byname"])) for ea in
+                            db.get_items("entity_alternative") if ea["alternative_name"] == "Base" and not ea["active"]}
     # v85 drops the state profile of n_in (no storage node) with the class node__profile.
     assert in_base == {
         ("connection__profile", ("c1", "p1"), "profile_method"): "none",
         ("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none",
         ("unit__inputNode", ("u1", "n_in"), "ramp_method"): "none",
         ("unit__outputNode", ("u1", "n_out"), "ramp_method"): "none",
-        ("reserve__upDown__unit__node", PROVISION_ACTIVE, "is_enabled"): "no",
-        ("reserve__upDown__unit__node", PROVISION_INACTIVE, "is_enabled"): "no",
     }
+    # v87 turns v56's Base ``is_enabled = no`` into inactive Base entity alternatives.
+    assert inactive_in_base == {("reserve__upDown__unit__node", PROVISION_ACTIVE),
+                                ("reserve__upDown__unit__node", PROVISION_INACTIVE)}
 
 
 def _resolved(path: Path, scenario: str) -> tuple[set, dict]:

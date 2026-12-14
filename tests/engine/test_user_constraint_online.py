@@ -31,7 +31,7 @@ virtual_unitsize) — the same numbers as A (count semantics).  D: A with a 2-h 
 is one ``process_constraint_greater_than_coarse`` row for the 2-h step, the same objective.  G: B with
 startup_method unset and a ``minimum_time_method`` instead (promoted to linear online variables).  H: a connection
 ``c1`` (elec -> elec2, linear startup) carries the term; without online variables it is an error that names the
-connection, and a coefficient pointing to a constraint the solve does not write (``is_enabled`` no) is ignored.
+connection, and a coefficient pointing to a constraint the solve does not write (inactive in the scenario) is ignored.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ import polars as pl
 import pytest
 
 from tests.engine._lp_rows import row_terms
-from tests.engine._unit_db import RunCache, b64, build, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, build, inactive, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -288,12 +288,12 @@ def test_minimum_time_method_gives_online_variables(tmp_path_factory) -> None:
 
 def _with_connection(startup: str | None, coeff: dict[str, float]) -> tuple[list, list]:
     """A plus connection c1 elec -> elec2 (existing 100 MW, ``startup`` as its startup_method) with the
-    coefficients ``coeff``; ``c_free`` is a disabled constraint (``is_enabled`` no)."""
+    coefficients ``coeff``; ``c_free`` is a constraint inactive in the override alternative."""
     entities = _entities(constraints=("c_online", "c_free")) + [
         ["node", "elec2", None], ["group__node", ["electricity", "elec2"], None],
         ["connection", "c1", None], ["connection__node__node", ["c1", "elec", "elec2"], None]]
     values = _values(dict.fromkeys(UNITS, "integer_fix_in_uc"), constant=2.0) + [
-        ["node", "elec2", "node_type", _s("balance")], ["constraint", "c_free", "is_enabled", _s("no")],
+        ["node", "elec2", "node_type", _s("balance")], inactive("constraint", "c_free"),
         ["connection", "c1", "existing", _f(100.0)],
         ["connection", "c1", "constraint_online_coeff", _map(coeff)]]
     if startup is not None:

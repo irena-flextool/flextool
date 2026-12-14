@@ -52,7 +52,6 @@ def _reserves() -> tuple[list, list]:
                         ((["n1d", "down", DR, "west"]), {"large_failure_ratio": 1.0}),
                         ((["n1d", "down", PLANT, "west"]), {"max_share": 1.0, "reliability": 1.0})):
         ents.append([REL, key, None])
-        vals.append([REL, key, "is_enabled", b64("yes", "str")])
         vals += [[REL, key, k, b64(v, "float")] for k, v in params.items()]
     return ents, vals
 

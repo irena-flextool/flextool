@@ -875,9 +875,6 @@ class SolveConfig:
         period_method: dict = params_to_dict(
             db=db, cl="constraint", par="constraint_period_method", mode=DictMode.DICT
         )
-        disabled = {name for name, value in params_to_dict(
-            db=db, cl="constraint", par="is_enabled", mode=DictMode.DICT
-        ).items() if value == "no"}
         # Only a constraint with a sense has rows (flex_data builds cdt_* from the sense, the schema default for a
         # constraint without a stored one); one without would trigger a spurious rolling warning or the "no solve
         # enforces" error.
@@ -885,7 +882,7 @@ class SolveConfig:
         default_sense = parameter_definition_default(db, "constraint", "sense")
         obj.period_total_constraints = sorted(
             name for name, value in period_method.items()
-            if value == "period_total" and name not in disabled
+            if value == "period_total"
             and senses.get(name, default_sense) in ("equal", "less_than", "greater_than")
         )
         # Before the 2-D map split, so the message names the solve of the database.

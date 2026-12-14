@@ -13,11 +13,10 @@ and are parsed with ``spinedb_api.from_database`` when a tool needs them, so not
 
 **One unfiltered load per file** (P0-D10).  :class:`InputDB` holds every alternative's values; the scenario view
 (:class:`ScenarioView`) is computed here and kept in a small LRU per database (:data:`VIEW_LRU_SIZE` scenarios;
-a view costs about 40 bytes per stored value, and is rebuilt in well under a second per million): the alternatives in rank order, the active
-entities (the highest-ranked ``entity_alternative`` of the scenario decides, else the class's
-``active_by_default``; a multi-dimensional entity also needs every element active; FlexTool's ``is_enabled = no``
-drops an entity of the classes it gates) and the winning value of each (class, entity, parameter): the value of
-the highest-ranked alternative of the scenario.  spinedb-api's scenario filter is the oracle of these rules
+a view costs about 40 bytes per stored value, and is rebuilt in well under a second per million): the alternatives in
+rank order, the active entities (the highest-ranked ``entity_alternative`` of the scenario decides, else the class's
+``active_by_default``; a multi-dimensional entity also needs every element active) and the winning value of each
+(class, entity, parameter): the value of the highest-ranked alternative of the scenario.  spinedb-api's scenario filter is the oracle of these rules
 (``tests/assistant/test_input_scenario_view_matches_filter.py``).
 
 Loaded databases are cached by ``(path, mtime_ns, size)``: a database replaced or saved is loaded again.  At most
@@ -222,8 +221,6 @@ class ScenarioView:
     """The input data as one scenario sees it."""
 
     def __init__(self, db: InputDB, scenario: str) -> None:
-        from flextool.spinedb_backend._backend import _IS_ENABLED_CLASSES
-
         self.db = db
         self.scenario = scenario
         self.ranked: list[str] = list(db.scenarios[scenario])           # lowest rank first; the last wins
@@ -240,7 +237,6 @@ class ScenarioView:
                 self._winners[key] = best
         self._own: dict[tuple[str, Byname], tuple[bool, str | None]] = {}
         self._active: dict[tuple[str, Byname], tuple[bool, str | None]] = {}
-        self._gated = frozenset(_IS_ENABLED_CLASSES)
 
     # -- values --------------------------------------------------------------------------------------------
 
@@ -283,36 +279,27 @@ class ScenarioView:
         self._own[key] = out
         return out
 
-    def spine_active(self, entity_class: str, byname: Byname) -> tuple[bool, str | None]:
-        """Activity by the Spine rules only: the entity's own ``entity_alternative`` / class default, and every
-        element of a multi-dimensional entity active by the same rule."""
-        byname = tuple(byname)
-        active, reason = self._own_activity(entity_class, byname)
-        if not active:
-            return active, reason
-        entity = self.db.entity(entity_class, byname)
-        cls = self.db.classes.get(entity_class)
-        if entity is not None and cls is not None and len(cls.dimensions) > 1:
-            for dim_class, element in zip(cls.dimensions, entity.elements):
-                el = self.db.entity_by_name(dim_class, element)
-                if el is None:
-                    continue
-                el_active, _ = self._own_activity(dim_class, el.byname)
-                if not el_active:
-                    return False, f"its {dim_class} '{element}' is not active in the scenario"
-        return True, None
-
     def active(self, entity_class: str, byname: Byname) -> tuple[bool, str | None]:
-        """``(active, reason when not)`` of an entity in this scenario, FlexTool's ``is_enabled`` included."""
-        key = (entity_class, tuple(byname))
+        """``(active, reason when not)`` of an entity in this scenario by the Spine rules: the entity's own
+        ``entity_alternative`` / class default, and every element of a multi-dimensional entity active by the same
+        rule."""
+        byname = tuple(byname)
+        key = (entity_class, byname)
         hit = self._active.get(key)
         if hit is not None:
             return hit
-        out = self.spine_active(*key)
-        if out[0] and entity_class in self._gated:
-            item = self.value(entity_class, key[1], "is_enabled")
-            if item is not None and item.parsed() == "no":
-                out = (False, f"is_enabled is 'no' (from alternative '{item.alternative}')")
+        out = self._own_activity(entity_class, byname)
+        if out[0]:
+            entity = self.db.entity(entity_class, byname)
+            cls = self.db.classes.get(entity_class)
+            if entity is not None and cls is not None and len(cls.dimensions) > 1:
+                for dim_class, element in zip(cls.dimensions, entity.elements):
+                    el = self.db.entity_by_name(dim_class, element)
+                    if el is None:
+                        continue
+                    if not self._own_activity(dim_class, el.byname)[0]:
+                        out = (False, f"its {dim_class} '{element}' is not active in the scenario")
+                        break
         self._active[key] = out
         return out
 

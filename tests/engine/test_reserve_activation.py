@@ -56,7 +56,7 @@ def _group(r: str, ud: str, method: str, penalty: float = 1000.0) -> tuple[list,
 
 def _rel(r: str, ud: str, unit: str, **params: float) -> tuple[list, list]:
     key = [r, ud, unit, "west"]
-    vals = [[REL, key, "is_enabled", b64("yes", "str")]]
+    vals = []
     vals += [[REL, key, name, b64(v, "float")] for name, v in params.items()]
     return [[REL, key, None]], vals
 

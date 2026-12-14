@@ -85,7 +85,6 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
             ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
             ["reserve__upDown__group", grp, "reservation", _f(10.0)],
             ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "is_enabled", _s("yes")],
             ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
             ["reserve__upDown__unit__node", key, "reliability", _f(1.0)]]
     if inertia:

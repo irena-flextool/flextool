@@ -306,7 +306,7 @@ def _validate_online_constraint_coeff(d) -> None:
     Dropping the term instead could tighten the row (``flow − 100·online ≤ 0`` would become ``flow ≤ 0``), so
     it is a configuration error.  The online set holds the ``minimum_time_method`` promotion (units only).
     Coefficients on processes not in the solve, or pointing to constraints the solve does not write (for
-    example ``is_enabled`` no), are ignored, as for the other coefficients.
+    example one inactive in the scenario), are ignored, as for the other coefficients.
     """
     coef = d.p_process_constraint_online_coeff
     if coef is None or not _has_rows(d.process_source_sink):

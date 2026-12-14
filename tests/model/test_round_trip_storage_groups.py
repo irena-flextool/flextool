@@ -162,7 +162,6 @@ def test_g1_memberships(tmp_path_factory) -> None:
                  ["reserve__upDown__group", res_key, "reserve_method", b64("timeseries_only", "str")],
                  ["reserve__upDown__group", res_key, "reservation", b64(1.0, "float")],
                  ["reserve__upDown__group", res_key, "penalty_reserve", b64(1000.0, "float")],
-                 ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "is_enabled", b64("yes", "str")],
                  ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "max_share", b64(1.0, "float")],
                  ["reserve__upDown__unit__node", ["rs", "up", "peak", "elec"], "reliability", b64(1.0, "float")]])
     steps = _run(tmp_path_factory, "st3c_g1", entities, values, ["init"])

@@ -8,7 +8,8 @@ of one part per feature.  The parts: the compliance fees of the priced limits on
 ``min_window_flow``, ``constraint_period_method`` window_total with ``constraint.constraint_window``) and the max
 holding time (``storage_max_advance_time``, ``storage_max_delay_time`` on storage and group); the long
 descriptions laid out as a summary line with bullet lines and paragraphs (:mod:`.v87_layout`); last, the removal of
-``solve.timeline_hole_multiplier`` (read but applied nowhere).  The step is run by ``db_migration``."""
+``solve.timeline_hole_multiplier`` (read but applied nowhere) and of ``is_enabled`` (its values become entity
+alternatives, the one on/off switch).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -383,6 +384,47 @@ def _v87_remove_timeline_hole_multiplier(db) -> None:
         _remove_items_bounded(db, "parameter_definition", [pdef["id"]], "v87: removed solve.timeline_hole_multiplier")
 
 
+# --- one on/off switch: entity alternatives -----------------------------------------------------------------------
+
+#: The classes that carried ``is_enabled`` (v56; the storage class since v85): entity alternatives switch them now.
+V87_IS_ENABLED_CLASSES: tuple[str, ...] = ("constraint", "reserve__upDown__unit__node",
+                                           "reserve__upDown__connection__node", "reserve__upDown__storage__node")
+
+
+def _v87_is_enabled_to_entity_alternatives(db) -> None:
+    """Replace ``is_enabled`` by entity alternatives: each value becomes the ``entity_alternative`` row of its entity
+    in its alternative (yes active, no inactive), then the definition goes with its values and the class stays
+    active by default (an entity without a row is in the model, as with the default yes).
+
+    A row already in that alternative that disagrees: inactive wins.  Before, an entity was in the model only when
+    both its entity alternatives and ``is_enabled`` let it, so the stricter of the two is what the alternative did.
+    Rerun-safe: a rerun finds the rows it wrote, and a value other than yes / no is dropped with the definition.
+    Results unchanged.  No commit."""
+    for cls in V87_IS_ENABLED_CLASSES:
+        if not db.get_item("entity_class", name=cls):
+            continue
+        pdef = _pdef_or_none(db, cls, "is_enabled")
+        if pdef is None:
+            continue
+        rows = {(tuple(ea["entity_byname"]), ea["alternative_name"]): ea
+                for ea in db.find_entity_alternatives(entity_class_name=cls)}
+        for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="is_enabled"):
+            if pv["parsed_value"] not in ("yes", "no"):
+                continue
+            active = pv["parsed_value"] == "yes"
+            key = (tuple(pv["entity_byname"]), pv["alternative_name"])
+            row = rows.get(key)
+            if row is None:
+                rows[key] = db.add_item("entity_alternative", entity_class_name=cls, entity_byname=key[0],
+                                        alternative_name=key[1], active=active)
+            elif row["active"] and not active:
+                db.update_item("entity_alternative", id=row["id"], active=False)
+        _remove_items_bounded(db, "parameter_definition", [pdef["id"]], f"v87: removed {cls}.is_enabled")
+        ec = db.get_item("entity_class", name=cls)
+        if not ec["active_by_default"]:
+            db.update_item("entity_class", id=ec["id"], active_by_default=True)
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
@@ -412,7 +454,8 @@ def _migrate_v87_schema_batch(db) -> None:
     idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
     ``commodity.price`` taking a stochastic-time map, the storage balance windows, the window flow limits, the
     window_total user constraints and the max holding time; the descriptions laid out (by text alone: a
-    description the user edited is kept); last, ``solve.timeline_hole_multiplier`` removed."""
+    description the user edited is kept); last, ``solve.timeline_hole_multiplier`` removed, the ``is_enabled`` values
+    made entity alternatives and the definitions removed."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
@@ -424,7 +467,9 @@ def _migrate_v87_schema_batch(db) -> None:
     _replace_text_pairs(db, V87_DESCRIPTION_LAYOUT)
     repair_early_examples(db)
     _v87_remove_timeline_hole_multiplier(db)
+    _v87_is_enabled_to_entity_alternatives(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
                      "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; window flow "
                      "limits and window_total user constraints; storage_max_advance_time, storage_max_delay_time; "
-                     "descriptions laid out in lines; solve.timeline_hole_multiplier removed")
+                     "descriptions laid out in lines; solve.timeline_hole_multiplier removed; is_enabled values "
+                     "made entity alternatives and removed")

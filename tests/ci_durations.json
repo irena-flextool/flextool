@@ -989,6 +989,7 @@
  "tests/update_flextool/test_v85_storage.py": 31.0,
  "tests/update_flextool/test_v86_schema_batch.py": 48.0,
  "tests/update_flextool/test_v87_commodity_price.py": 25.0,
+ "tests/update_flextool/test_v87_remove_is_enabled.py": 20.0,
  "tests/update_flextool/test_v87_schema_batch.py": 25.0,
  "tests/update_flextool/test_v87_timeline_hole_multiplier.py": 15.0,
  "tests/update_flextool/test_value_list_history.py": 5.6,

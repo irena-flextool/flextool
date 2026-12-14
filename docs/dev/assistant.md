@@ -21,7 +21,7 @@ agent; and FlexTool's own chat with an AI service ("AI assistant chat" below). U
 - **Inputs** (`inputs/_db.py`). One read-only, percent-encoded SQLite URI open per file (`mode=ro` counts only
   with `uri=true`; a raw `#` or `%` makes SQLite create another file), `sqlite_timeout=5`; a fixed list of item
   types is fetched and the mapping closed, so no file handle stays open. The scenario view (rank order,
-  `entity_alternative`, `is_enabled`) is computed in our code; spinedb-api's scenario filter is only the oracle of
+  `entity_alternative`) is computed in our code; spinedb-api's scenario filter is only the oracle of
   its test. Input sources and their numbers come from `gui.input_sources` / `gui.settings_io` (Tk-free), read
   only; a spreadsheet is read through its conversion `intermediate/<stem>.sqlite`.
 - **Results** (`results/`). A run folder is offered only when `run_record.results_usable` says so (architecture.md [Run record](architecture.md#run-record)); the message comes from `unusable_code`. Tables are read and aggregated wide (`flextool/lean_parquet.py`

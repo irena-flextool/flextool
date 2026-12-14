@@ -807,7 +807,7 @@ def _reserve(r: str, ud: str, group: str, providers: list, *, reservation, penal
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, [r, ud, p, n], None])
-        vals += [[rel, [r, ud, p, n], "is_enabled", _s("yes")], [rel, [r, ud, p, n], "max_share", _f(1.0)],
+        vals += [[rel, [r, ud, p, n], "max_share", _f(1.0)],
                  [rel, [r, ud, p, n], "reliability", _f(1.0)]]
     return ents, vals
 

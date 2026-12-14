@@ -15,7 +15,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import RunCache, b64, utf8
+from tests.engine._unit_db import RunCache, b64, inactive, utf8
 from tests.model.test_round_trip_storage import ETA, R1_SIZES, _base, _flows, _obj, _round_trip
 
 _RUNS = RunCache()
@@ -122,6 +122,44 @@ def test_r1_round_trip_twin(tmp_path_factory) -> None:
                               connection=dict(other_operational_cost=1.0)), "rs_r1_rt_twin",
              _join(_group(reservation=20.0), _provider("reserve__upDown__connection__node", "link", max_share=1.0)))
     _assert_twins(_r1_round_trip(tmp_path_factory), b)
+
+
+# ── R1 with the reserve link inactive: an entity alternative switches a link off ───────────────────────────────
+#
+# R1 with its one provider's link inactive in the run's alternative (the classes are active by default): the link
+# is not in the model, so the provider holds no reserve and the whole reservation of 20 is short.  The storage link
+# also drops the connection link the storage view projects from it.  Same for a unit link (cheap, max_share 1: it
+# would hold the 20 if active) and for the twin's connection link.
+
+
+def _inactive_provider(cls: str, element: str, **params) -> tuple[list, list]:
+    entities, values = _provider(cls, element, **params)
+    return entities, values + [inactive(cls, ["rs", "up", element, "elec"])]
+
+
+@pytest.mark.solver
+@pytest.mark.parametrize(("cls", "element", "process"), [(STORAGE, "S", "S|flow"),
+                                                         ("reserve__upDown__unit__node", "cheap", "cheap")])
+def test_r1_inactive_link_provides_no_reserve(tmp_path_factory, cls, element, process) -> None:
+    part = _round_trip(number_of_existing_storages=1.0, **R1_SIZES, storage_state_start=0.5,
+                       other_operational_cost=1.0, storage_method="round_trip_simultaneous_allowed")
+    step = _run(tmp_path_factory, _base(**R1_BASE), part, f"rs_r1_off_{element}",
+                _join(_group(reservation=20.0), _inactive_provider(cls, element, max_share=1.0)))
+    assert _reserve(step, process) == 0.0
+    assert _shortfall(step) == pytest.approx(20.0, abs=1e-6)
+
+
+@pytest.mark.solver
+def test_r1_inactive_connection_link_provides_no_reserve(tmp_path_factory) -> None:
+    from tests.model.test_round_trip_storage import _twin as _connection_twin
+
+    step = _run(tmp_path_factory, _base(**R1_BASE),
+                _connection_twin(energy=100.0, flow=22.5, storage_state_start=0.5,
+                                 connection=dict(other_operational_cost=1.0)), "rs_r1_off_link",
+                _join(_group(reservation=20.0),
+                      _inactive_provider("reserve__upDown__connection__node", "link", max_share=1.0)))
+    assert _reserve(step, "link") == 0.0
+    assert _shortfall(step) == pytest.approx(20.0, abs=1e-6)
 
 
 # ── R2: exclusive_mip counts only the direction the storage is set to ──────────────────────────────────────────

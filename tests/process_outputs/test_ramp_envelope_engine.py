@@ -179,10 +179,8 @@ def _case9() -> tuple[list, list]:
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", _float(20.0)],
             ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reserve_method", _str("timeseries_only")],
             ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reservation", _series([0, 20, 20, 0])],
-            [rel, ["res_up", "up", "c", "n"], "is_enabled", _str("yes")],
             [rel, ["res_up", "up", "c", "n"], "max_share", _float(0.4)],
             [rel, ["res_up", "up", "c", "n"], "reliability", _float(1.0)],
-            [rel, ["res_dn", "down", "c", "n"], "is_enabled", _str("yes")],
             [rel, ["res_dn", "down", "c", "n"], "max_share", _float(1.0)],
             [rel, ["res_dn", "down", "c", "n"], "reliability", _float(1.0)]]
     return ents, vals
@@ -236,7 +234,6 @@ def _case7() -> tuple[list, list]:
             ["unit", "HP", "existing", _float(100.0)], ["unit", "HP", "efficiency", _float(2.0)],
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reserve_method", _str("timeseries_only")],
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", _series([10, 20, 15, 10])],
-            [rel, ["res_up", "up", "HP", "n"], "is_enabled", _str("yes")],
             [rel, ["res_up", "up", "HP", "n"], "max_share", _float(1.0)],
             [rel, ["res_up", "up", "HP", "n"], "reliability", _float(1.0)]]
     return ents, vals
@@ -279,7 +276,6 @@ def _case10() -> tuple[list, list]:
             ["reserve__upDown__group", ["res_up", "up", "g_e"], "reserve_method", _str("timeseries_only")],
             ["reserve__upDown__group", ["res_up", "up", "g_e"], "reservation", _float(10.0)],
             ["reserve__upDown__group", ["res_up", "up", "g_e"], "penalty_reserve", _float(1000.0)],
-            [rel, ["res_up", "up", "HP", "e"], "is_enabled", _str("yes")],
             [rel, ["res_up", "up", "HP", "e"], "max_share", _float(0.2)],
             [rel, ["res_up", "up", "HP", "e"], "reliability", _float(1.0)]]
     return ents, vals

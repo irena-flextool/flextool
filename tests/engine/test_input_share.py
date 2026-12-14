@@ -48,6 +48,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.engine._unit_db import append_override_rows, inactive
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
 BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
@@ -88,8 +90,7 @@ def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
         if ent[0] == "node":
             # ``node`` is not active by default: activate it in ``alt``.
             data["entity_alternatives"].append(["node", [ent[1]], alt, True])
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, val, alt])
+    append_override_rows(data, alt, values)
     scenario = f"{alt}_test"
     chain = list(base_chain or CHP_CHAIN) + [alt]
     data["scenarios"].append([scenario, False, ""])
@@ -141,7 +142,7 @@ def _demand(node: str, mw: float) -> list:
 
 
 def _no_ratio_constraint() -> list:
-    return [["constraint", "coal_chp_fix", "is_enabled", _b64("no", "str")]]
+    return [inactive("constraint", "coal_chp_fix")]
 
 
 def _gas(price: float, share: float | None = None) -> list:

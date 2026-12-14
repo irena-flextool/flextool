@@ -43,8 +43,7 @@ def _reserve(r: str, ud: str, providers: list[tuple[str, str]], reservation: flo
     for p, n in providers:
         key = [r, ud, p, n]
         ents.append(["reserve__upDown__unit__node", key, None])
-        vals += [["reserve__upDown__unit__node", key, "is_enabled", b64("yes", "str")],
-                 ["reserve__upDown__unit__node", key, "max_share", b64(1.0, "float")],
+        vals += [["reserve__upDown__unit__node", key, "max_share", b64(1.0, "float")],
                  ["reserve__upDown__unit__node", key, "reliability", b64(1.0, "float")]]
     return ents, vals
 

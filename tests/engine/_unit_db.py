@@ -41,6 +41,26 @@ def b64_auto(x) -> list:
     return b64(x, "str") if isinstance(x, str) else b64(float(x), "float")
 
 
+#: The "parameter" of an override row ``[class, entity, ENTITY_ACTIVE, bool]`` that sets the entity's activity in the
+#: override alternative (an ``entity_alternative`` row), e.g. :func:`no_ratio_constraint`.
+ENTITY_ACTIVE = "entity_alternative.active"
+
+
+def inactive(entity_class: str, entity) -> list:
+    """The override row that makes *entity* inactive in the override alternative."""
+    return [entity_class, entity, ENTITY_ACTIVE, False]
+
+
+def append_override_rows(data: dict, alt: str, values: list) -> None:
+    """Append the override *values* ``[class, entity, parameter, packed value]`` to the Spine import data *data* in
+    alternative *alt*; an :data:`ENTITY_ACTIVE` row becomes the entity's ``entity_alternative`` row there."""
+    for cls, ent, param, val in values:
+        if param == ENTITY_ACTIVE:
+            data["entity_alternatives"].append([cls, [ent] if isinstance(ent, str) else list(ent), alt, val])
+        else:
+            data["parameter_values"].append([cls, ent, param, val, alt])
+
+
 TIMESTEPS = [f"t{i:04d}" for i in range(1, 73)]
 
 
@@ -58,15 +78,15 @@ def add_override_alternative(data: dict, alt: str, values: list, base_chain: lis
     ``data`` (changed in place; no files): the alternative, ``entities``
     (new ``node`` / ``storage`` / ``unit`` / ``connection`` entities active in ``alt``),
     the parameter ``values`` ``[class, entity, parameter, packed value]`` in
-    ``alt``, and the scenario ``<alt>_test`` = ``base_chain`` + ``alt``.
-    Returns the scenario name."""
+    ``alt`` (:func:`append_override_rows`: an :data:`ENTITY_ACTIVE` row sets
+    an entity's activity), and the scenario ``<alt>_test`` = ``base_chain`` +
+    ``alt``.  Returns the scenario name."""
     data["alternatives"].append([alt, ""])
     for ent in entities or []:
         data["entities"].append(ent)
         if ent[0] in ("node", "storage", "unit", "connection"):
             data["entity_alternatives"].append([ent[0], [ent[1]], alt, True])
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, val, alt])
+    append_override_rows(data, alt, values)
     scenario = f"{alt}_test"
     chain = list(base_chain) + [alt]
     data["scenarios"].append([scenario, False, ""])
@@ -291,7 +311,8 @@ def demand(node: str, mw: float) -> list:
 
 
 def no_ratio_constraint() -> list:
-    return [["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")]]
+    """The ratio-fixing user constraint of coal_chp, inactive in the override alternative."""
+    return [inactive("constraint", "coal_chp_fix")]
 
 
 def gas(price: float) -> list:

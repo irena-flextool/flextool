@@ -51,7 +51,6 @@ def _dz(ratio: float = 0.1, method: str = "dynamic_only", max_share: float = 0.1
     ents = [["reserve", "dz", None], ["reserve__upDown__group", GRP, None], [REL, rel, None]]
     vals = [["reserve__upDown__group", GRP, "reserve_method", b64(method, "str")],
             ["reserve__upDown__group", GRP, "penalty_reserve", b64(penalty, "float")],
-            [REL, rel, "is_enabled", b64("yes", "str")],
             [REL, rel, "max_share", b64(max_share, "float")],
             [REL, rel, "reliability", b64(1.0, "float")]]
     if ratio:
@@ -213,7 +212,6 @@ def test_group_demand_per_branch(tmp_path_factory) -> None:
             ["reserve__upDown__group", grp, "reserve_method", b64("dynamic_only", "str")],
             ["reserve__upDown__group", grp, "increase_reserve_ratio", b64(0.1, "float")],
             ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0, "float")],
-            [REL, rel, "is_enabled", b64("yes", "str")],
             [REL, rel, "max_share", b64(0.1, "float")]]
     url, scen = make_db(tmp_path_factory, alt="gd_stoch", values=vals, base_chain=["base", "init", "system", "2day"],
                         entities=ents, fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stochastics.json")

@@ -31,6 +31,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.engine._unit_db import append_override_rows, inactive
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
 BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
@@ -69,8 +71,7 @@ def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
     data["alternatives"].append([alt, ""])
     for ent in entities or []:
         data["entities"].append(ent)
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, val, alt])
+    append_override_rows(data, alt, values)
     chain = list(base_chain) + [alt]
     data["scenarios"].append([scenario, False, ""])
     for a, before in zip(chain, chain[1:] + [None]):
@@ -105,7 +106,7 @@ def _demand(node: str, mw: float) -> list:
 
 def _free_chp() -> list:
     """Switch off the ratio-fixing user constraint of coal_chp."""
-    return [["constraint", "coal_chp_fix", "is_enabled", _b64("no", "str")]]
+    return [inactive("constraint", "coal_chp_fix")]
 
 
 def _greenfield(unit: str, method: str = "invest_total") -> list:

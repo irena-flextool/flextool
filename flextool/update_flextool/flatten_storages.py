@@ -468,10 +468,8 @@ class _Plan:
                     problems.setdefault(f"constraint {name} is inactive where the storage is active", []).append(scen)
                     continue
                 sense, constant = d.resolve(*c, "sense", alts), d.resolve(*c, "constant", alts)
-                if sense != "equal" or not isinstance(constant, (int, float)) or constant != 0.0 \
-                        or d.resolve(*c, "is_enabled", alts) == "no":
-                    problems.setdefault(f"constraint {name} is not an enabled equality with constant 0", []).append(
-                        scen)
+                if sense != "equal" or not isinstance(constant, (int, float)) or constant != 0.0:
+                    problems.setdefault(f"constraint {name} is not an equality with constant 0", []).append(scen)
                     continue
                 found = []
                 for (cls, b), role in roles.items():

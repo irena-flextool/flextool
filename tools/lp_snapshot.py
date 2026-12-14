@@ -239,11 +239,12 @@ def _storage(node: str, **kwargs) -> tuple[list, list]:
 
 def _overlay(data: dict, *, name: str, base: str | list[str],
              values: list, entities: list = (),
-             param_defs: list = ()) -> dict:
+             param_defs: list = (), inactive: list = ()) -> dict:
     """Append override alternative ``name`` (entities, values) on top of
     the alternative chain of scenario ``base`` (or an explicit chain) and
     register scenario ``name``.  New node/unit/connection/storage entities are
-    activated in the override alternative."""
+    activated in the override alternative; the ``inactive`` entities
+    ``[class, byname list]`` are made inactive in it."""
     chain = _chain(data, base) if isinstance(base, str) else list(base)
     data["alternatives"].append([name, ""])
     known = {(e[0], json.dumps(e[1])) for e in data["entities"]}
@@ -253,6 +254,8 @@ def _overlay(data: dict, *, name: str, base: str | list[str],
             known.add((cls, json.dumps(ent)))
         if cls in _ACTIVATED_CLASSES:
             data["entity_alternatives"].append([cls, [ent], name, True])
+    for cls, byname in inactive:
+        data["entity_alternatives"].append([cls, list(byname), name, False])
     for cls, pname, desc in param_defs:
         data["parameter_definitions"].append(
             [cls, pname, ["bnVsbA==", None], None, desc, None])
@@ -511,10 +514,13 @@ def _reserve(r: str, ud: str, group: str, providers: list,
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, [r, ud, p, n]])
-        vals += [[rel, [r, ud, p, n], "is_enabled", "yes"],
-                 [rel, [r, ud, p, n], "max_share", 1.0],
+        vals += [[rel, [r, ud, p, n], "max_share", 1.0],
                  [rel, [r, ud, p, n], "reliability", 1.0]]
     return ents, vals
+
+
+#: The ratio-fixing user constraint of coal_chp, switched off in a fixture's override alternative.
+_NO_CHP_FIX = [["constraint", ["coal_chp_fix"]]]
 
 
 def _patch_reserve_floors(data: dict) -> dict:
@@ -526,8 +532,8 @@ def _patch_reserve_floors(data: dict) -> dict:
     return _overlay(
         data, name="reserve_floors",
         base=["init", "west", "coal", "coal_chp", "heat"], entities=ents,
-        values=vals + [["constraint", "coal_chp_fix", "is_enabled", "no"],
-                       ["node", "west", "inflow", -300.0]])
+        inactive=_NO_CHP_FIX,
+        values=vals + [["node", "west", "inflow", -300.0]])
 
 
 def _patch_reserve_up_online(data: dict) -> dict:
@@ -540,8 +546,8 @@ def _patch_reserve_up_online(data: dict) -> dict:
     return _overlay(
         data, name="reserve_up_online",
         base=["init", "west", "coal", "coal_chp", "heat"], entities=ents,
-        values=vals + [["constraint", "coal_chp_fix", "is_enabled", "no"],
-                       ["node", "west", "inflow", -300.0],
+        inactive=_NO_CHP_FIX,
+        values=vals + [["node", "west", "inflow", -300.0],
                        ["node", "heat", "inflow", -500.0],
                        ["unit", "coal_plant", "startup_method", "linear"],
                        ["unit", "coal_plant", "min_load", 0.5],
@@ -554,8 +560,8 @@ def _chp_floor(data: dict, name: str, startup: str) -> dict:
                           [("unit", "coal_chp", "west")])
     return _overlay(
         data, name=name, base=_CHP_CHAIN, entities=_GAS_ENTITIES + ents,
+        inactive=_NO_CHP_FIX,
         values=vals + [
-            ["constraint", "coal_chp_fix", "is_enabled", "no"],
             ["node", "gas_market", "node_type", "commodity"],
             ["commodity", "gas", "price", 100.0],
             ["node", "west", "inflow", -300.0],
@@ -595,8 +601,6 @@ def _patch_reserve_dynamic_n1_down(data: dict) -> dict:
         ["reserve__upDown__group", dyn, "penalty_reserve", 1.0],
         [rel, ["dyn", "up", "wind_plant", "west"], "increase_reserve_ratio",
          0.5],
-        [rel, ["dyn", "up", "wind_plant", "west"], "is_enabled", "yes"],
-        [rel, ["dyn", "up", "coal_plant", "west"], "is_enabled", "yes"],
         [rel, ["dyn", "up", "coal_plant", "west"], "max_share", 0.01],
         [rel, ["dyn", "up", "coal_plant", "west"], "reliability", 1.0],
         ["reserve__upDown__group", n1d, "reserve_method",
@@ -604,9 +608,6 @@ def _patch_reserve_dynamic_n1_down(data: dict) -> dict:
         ["reserve__upDown__group", n1d, "penalty_reserve", 20000.0],
         [rel, ["n1d", "down", "dr_increase_demand", "west"],
          "large_failure_ratio", 1.0],
-        [rel, ["n1d", "down", "dr_increase_demand", "west"], "is_enabled",
-         "yes"],
-        [rel, ["n1d", "down", "coal_plant", "west"], "is_enabled", "yes"],
         [rel, ["n1d", "down", "coal_plant", "west"], "max_share", 1.0],
         [rel, ["n1d", "down", "coal_plant", "west"], "reliability", 1.0],
         ["unit", "dr_increase_demand", "min_load", 0.8],
@@ -658,10 +659,9 @@ def _patch_reserve_input_side(data: dict) -> dict:
     return _overlay(
         data, name="reserve_input_side",
         base=["init", "west", "coal", "coal_chp", "heat"],
-        entities=_E_BOILER + e1 + e2,
+        entities=_E_BOILER + e1 + e2, inactive=_NO_CHP_FIX,
         values=_E_BOILER_VALUES + v1 + v2 + [
             ["unit", "e_boiler", "conversion_method", "constant_efficiency"],
-            ["constraint", "coal_chp_fix", "is_enabled", "no"],
             ["node", "west", "inflow", -250.0],
             ["unit", "e_boiler", "startup_method", "linear"],
             ["unit", "e_boiler", "min_load", 0.2],
@@ -694,8 +694,7 @@ def _patch_reserve_dynamic_demand(data: dict) -> dict:
             (["nz", "down", "e_boiler", "west"],
              [("max_share", 0.0), ("large_failure_ratio", 1.0)])):
         ents.append([_REL_UNIT, rel])
-        vals += [[_REL_UNIT, rel, "is_enabled", "yes"],
-                 [_REL_UNIT, rel, "reliability", 1.0]]
+        vals += [[_REL_UNIT, rel, "reliability", 1.0]]
         vals += [[_REL_UNIT, rel, k, v] for k, v in extra]
     return _overlay(
         data, name="reserve_dynamic_demand",
@@ -1240,12 +1239,11 @@ def _patch_ramp_reserve_online(data: dict) -> dict:
                       penalty=5000.0, reservation=40.0)
     return _overlay(
         data, name="ramp_reserve_online", base=["init", "west", "coal", "coal_chp", "heat"],
-        entities=_E_BOILER + eu + ed,
+        entities=_E_BOILER + eu + ed, inactive=_NO_CHP_FIX,
         values=_E_BOILER_VALUES + vu + vd
         + _ramp_on("unit__outputNode", ["coal_plant", "west"], 0.005)
         + _ramp_on("unit__inputNode", ["e_boiler", "west"], 0.002) + [
             ["unit", "e_boiler", "conversion_method", "constant_efficiency"],
-            ["constraint", "coal_chp_fix", "is_enabled", "no"],
             ["node", "west", "inflow", -250.0],
             ["unit", "coal_plant", "startup_method", "linear"],
             ["unit", "coal_plant", "min_load", 0.3],
@@ -1759,14 +1757,14 @@ _MLE_CHP = [["unit", "coal_chp", "startup_method", "linear"],
             ["unit", "coal_chp", "min_load", 0.3],
             ["unit", "coal_chp", "conversion_method", "min_load_efficiency"],
             ["unit", "coal_chp", "efficiency_at_min_load", 0.6],
-            ["unit", "coal_chp", "availability", 0.8],
-            ["constraint", "coal_chp_fix", "is_enabled", "no"]]
+            ["unit", "coal_chp", "availability", 0.8]]
 
 
 def _patch_ramp_avail_section(data: dict) -> dict:
     """coal_chp (linear online, min_load_efficiency, availability 0.8, demand above capacity) with a ramp on
     its fuel input: the input-arc capacity rows must not cap the derated full output."""
     return _overlay(data, name="ramp_avail_section", base=["init", "west", "coal_chp", "heat"],
+                    inactive=_NO_CHP_FIX,
                     values=_MLE_CHP + _ramp_on("unit__inputNode", ["coal_chp", "coal_market"], 0.005) + [
                         ["node", "heat", "inflow", 0.0],
                         ["node", "west", "inflow", _tmap([-3000.0] * 48)]])

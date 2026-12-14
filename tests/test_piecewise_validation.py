@@ -393,15 +393,13 @@ def test_W7_one_input_unit_flowgroup_inertia_and_negative_values(tmp_path, schem
 
 def test_W7_not_for_items_that_cannot_pay(tmp_path, schema_db_url, caplog) -> None:
     """No W7: a single-line unit (its conversion is an equality) with an upward reserve on its input; a downward
-    reserve, a disabled upward reserve, a less_than constraint, an upper_limit profile and an inertia_constant at a
+    reserve, a less_than constraint, an upper_limit profile and an inertia_constant at a
     node of a group without has_inertia on a multi-line unit with two inputs; a commodity with positive values."""
     ents = [("reserve", ("r",)), ("profile", ("pr",)), ("constraint", ("c",)), ("group", ("g",)),
             ("group__node", ("g", "gas")), ("commodity", ("k",)), ("commodity__node", ("k", "gas")),
             ("reserve__upDown__unit__node", ("r", "up", "R", "fuel")),
-            ("reserve__upDown__unit__node", ("r", "down", "E", "fuel")),
-            ("reserve__upDown__unit__node", ("r", "up", "E", "gas")), ("unit__node__profile", ("E", "fuel", "pr"))]
-    vals = [("reserve__upDown__unit__node", ("r", "up", "E", "gas"), "is_enabled", "no"),
-            ("constraint", ("c",), "sense", "less_than"),
+            ("reserve__upDown__unit__node", ("r", "down", "E", "fuel")), ("unit__node__profile", ("E", "fuel", "pr"))]
+    vals = [("constraint", ("c",), "sense", "less_than"),
             ("unit__inputNode", ("E", "gas"), "constraint_flow_coeff", Map(["c"], [1.0], index_name="constraint")),
             ("unit__inputNode", ("E", "gas"), "inertia_constant", 2.0), ("commodity", ("k",), "price", 5.0),
             ("commodity", ("k",), "co2_content", 0.2), ("unit", ("R",), "min_load", 0.4)]

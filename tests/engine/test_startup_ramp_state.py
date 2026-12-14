@@ -21,7 +21,7 @@ import polars as pl
 import pytest
 
 from tests.engine._lp_rows import coef, row_bounds, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, make_db, no_ratio_constraint, run, utf8
+from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, inactive, make_db, no_ratio_constraint, run, utf8
 from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
@@ -69,8 +69,7 @@ def _reserve_entities_values(r: str, ud: str, group: str, providers: list,
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, [r, ud, p, n], None])
-        vals += [[rel, [r, ud, p, n], "is_enabled", b64("yes", "str")],
-                 [rel, [r, ud, p, n], "max_share", b64(1.0, "float")],
+        vals += [[rel, [r, ud, p, n], "max_share", b64(1.0, "float")],
                  [rel, [r, ud, p, n], "reliability", b64(1.0, "float")]]
     return ents, vals
 
@@ -113,7 +112,7 @@ def test_startups_equal_online_increases(tmp_path_factory) -> None:
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_up", b64(0.002, "float")],
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_down", b64(0.002, "float")],
                  ["unit", "e_boiler", "conversion_method", b64("constant_efficiency", "str")],
-                 ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                 inactive("constraint", "coal_chp_fix"),
                  ["node", "west", "inflow", b64(-250.0, "float")],
                  ["unit", "coal_plant", "startup_method", b64("linear", "str")],
                  ["unit", "coal_plant", "min_load", b64(0.3, "float")],
@@ -264,7 +263,7 @@ def test_single_integer_unit_has_no_start_stop_pair(tmp_path_factory) -> None:
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_up", b64(0.002, "float")],
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_down", b64(0.002, "float")],
                  ["unit", "e_boiler", "conversion_method", b64("constant_efficiency", "str")],
-                 ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                 inactive("constraint", "coal_chp_fix"),
                  ["node", "west", "inflow", b64(-250.0, "float")],
                  ["unit", "e_boiler", "startup_method", b64("integer_fix_in_uc", "str")],
                  ["unit", "e_boiler", "min_load", b64(0.2, "float")],
@@ -572,7 +571,6 @@ def test_reserve_only_row_on_online_capacity(tmp_path_factory) -> None:
         ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only", "str")],
         ["reserve__upDown__group", grp, "penalty_reserve", b64(5000.0, "float")],
         ["reserve__upDown__group", grp, "reservation", b64(40.0, "float")],
-        ["reserve__upDown__unit__node", ["ru", "up", PLANT, "west"], "is_enabled", b64("yes", "str")],
         ["reserve__upDown__unit__node", ["ru", "up", PLANT, "west"], "max_share", b64(1.0, "float")],
         ["reserve__upDown__unit__node", ["ru", "up", PLANT, "west"], "reliability", b64(1.0, "float")],
         ["node", "west", "inflow", b64(-200.0, "float")],

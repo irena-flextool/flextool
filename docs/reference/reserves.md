@@ -61,13 +61,14 @@ own level only.
 
 ## Reserve provision by units
 
-For `reserve__upDown__unit__node` entities:
+For `reserve__upDown__unit__node` entities (active by default; to leave a link out of a scenario without deleting
+it, make it inactive in an alternative of the scenario, as for any entity; the same holds for the storage and
+connection links below):
 
 - `max_share` - [factor] Maximum share of the unit's capacity at this node that can be held as this reserve: `max_share` × built capacity (existing + invested − retired), also for units with online variables (their online capacity limits the reserve separately, see below). At a node the unit consumes from, the capacity is the unit's full-load input there (for a unit with one input and one output: capacity / efficiency; for a unit with several inputs: `input_share_max` × full-load input). Without a value the unit offers no reserve. Constant.
 - `reliability` - [factor] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.
 - `increase_reserve_ratio` - [factor] The reserve requirement is increased by the flow between the unit and the node multiplied by this ratio, for upward and downward reserve alike. At a node the unit consumes from, the flow is what the unit draws there (output / efficiency, as in the node balance). Constant.
 - `large_failure_ratio` - [factor] Each unit using the N-1 failure method will have a separate constraint to require sufficient reserve to cover a failure of the unit generation (multiplied by this ratio); for downward reserve, the loss of the consumption the unit draws from the group's nodes (output / efficiency). The failing unit's own reserve does not count towards covering its own failure. With `virtual_unitsize`, the failure is the whole unit (all its units of `virtual_unitsize`), not one of them. Constant.
-- `is_enabled` - [yes/no] `no` leaves the entity out of the model without deleting it. Constant.
 
 A unit can only offer reserve that reduces its flow as far as its flow allows: downward reserve at a node the unit feeds, and upward reserve at a node the unit consumes from (a consumption cut), cannot exceed the flow, and for an online unit cannot take the sum of its outputs below `min_load` × online capacity, nor an output with `capacity_min_coeff` below its own floor. The effective limit is the smaller of this and `max_share` × capacity. An upward reserve at the input node of a unit with one input and one output is converted to output flow by the unit's efficiency. A unit with several outputs or inputs that offers upward reserve at an input node is only kept from cutting that input below zero; together with downward reserve on its outputs it can then end up below `min_load`.
 
@@ -88,7 +89,6 @@ give the reserve to the units and connections of its node (a `reserve__upDown__s
 - `reliability` - [factor] The share of the reservation that is counted to reserves. Constant.
 - `increase_reserve_ratio` - [factor] The reserve requirement grows by this ratio times the storage's flows at the node: its discharge and its charging draw. Constant.
 - `large_failure_ratio` - [factor] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. Constant.
-- `is_enabled` - [yes/no] As for units. Constant.
 
 A storage's upward reserve is its free discharge capacity plus the charging it can stop, and its downward reserve
 the discharge it can stop plus its free charging capacity. After the reserve is used, charge and discharge stay
@@ -116,4 +116,3 @@ For `reserve__upDown__connection__node` entities:
 - `reliability` - [factor] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.
 - `increase_reserve_ratio` - [factor] The reserve requirement is increased by the flow between the connection and the node, in either direction, multiplied by this ratio, for upward and downward reserve alike (at the node the connection takes from: the flow it draws there, including its losses; a *no_losses_no_variable_cost* or DC power-flow connection's reverse flow counts too). Constant.
 - `large_failure_ratio` - [factor] Each connection using the N-1 failure method will have a separate constraint to require sufficient reserve to cover a failure of the connection (multiplied by this ratio): for upward reserve the loss of its flow into the group's nodes, for downward reserve the loss of the flow it draws from them, in either direction (a *no_losses_no_variable_cost* or DC power-flow connection's reverse flow counts too). The failing connection's own reserve does not count towards covering its own failure. With `virtual_unitsize`, the failure is the whole connection (all its units of `virtual_unitsize`), not one of them. Constant.
-- `is_enabled` - [yes/no] As for units. Constant.

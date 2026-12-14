@@ -15,7 +15,9 @@ Expected values, by hand:
 * v56 (``_migrate_v56_reactivate_is_enabled_parameter``): an ``is_active`` value becomes ``is_enabled`` in its
   alternative; an entity of a class that v56 switches on gets ``Base`` ``is_enabled = no`` when it has no Base row;
   no ``entity_alternative`` row of the three classes is left; ``Base`` (made, the seed has none) is one rank below
-  the lowest of every scenario (``_v56_ensure_base``).
+  the lowest of every scenario (``_v56_ensure_base``);
+* v87 (``_v87_is_enabled_to_entity_alternatives``): each ``is_enabled`` value becomes the ``entity_alternative`` row
+  of its entity and alternative (``yes`` active, ``no`` inactive), and ``is_enabled`` is removed.
 """
 from __future__ import annotations
 
@@ -121,7 +123,7 @@ def test_the_classes_end_active_by_default_as_shipped(migrated, path_name) -> No
 
 @pytest.mark.parametrize("path_name", ["one_shot", "step"])
 def test_the_entities_without_is_active_stay_off(migrated, path_name) -> None:
-    """``*_on``: ``yes`` in ``reserve``, ``no`` in Base; ``*_off``: ``no`` in Base.  So in a scenario with
+    """``*_on``: active in ``reserve``, inactive in Base; ``*_off``: inactive in Base.  So in a scenario with
     ``reserve`` only the ``*_on`` entities are on; in one without it, none."""
     expected = {}
     for cls, prefix in (("constraint", "c"), ("reserve__upDown__unit__node", "ru"),
@@ -129,16 +131,15 @@ def test_the_entities_without_is_active_stay_off(migrated, path_name) -> None:
         for state in ("on", "off"):
             byname = (f"{prefix}_{state}",) if cls == "constraint" else (
                 R_UP[0], R_UP[1], "u1" if prefix == "ru" else "c1", "n1")
-            expected[(cls, byname, "Base")] = "no"
+            expected[(cls, byname, "Base")] = False
             if state == "on":
-                expected[(cls, byname, "reserve")] = "yes"
+                expected[(cls, byname, "reserve")] = True
     with open_database_mapping(url_of(migrated[path_name])) as db:
-        found = {(pv["entity_class_name"], tuple(pv["entity_byname"]), pv["alternative_name"]): pv["parsed_value"]
-                 for cls in SHIPPED for pv in db.find_parameter_values(entity_class_name=cls,
-                                                                        parameter_definition_name="is_enabled")}
+        found = {(ea["entity_class_name"], tuple(ea["entity_byname"]), ea["alternative_name"]): ea["active"]
+                 for cls in SHIPPED if cls in IS_ACTIVE for ea in db.find_entity_alternatives(entity_class_name=cls)}
         assert found == expected
-        assert [ea for cls in SHIPPED if cls in IS_ACTIVE for ea in db.find_entity_alternatives(
-            entity_class_name=cls)] == []
+        assert not [d for cls in IS_ACTIVE for d in db.find_parameter_definitions(entity_class_name=cls)
+                    if d["name"] == "is_enabled"]
         ranks: dict[str, list] = {}
         for sa in db.get_items("scenario_alternative"):
             ranks.setdefault(sa["scenario_name"], []).append((sa["rank"], sa["alternative_name"]))

@@ -1516,17 +1516,6 @@
     ],
     [
       "constraint",
-      "is_enabled",
-      [
-        "\"yes\"",
-        "str"
-      ],
-      "yes_no",
-      "[yes/no] Whether the user constraint is in the model.\n- `no` **leaves it out** without deleting the entity.",
-      "constraint"
-    ],
-    [
-      "constraint",
       "sense",
       [
         "\"equal\"",
@@ -2252,17 +2241,6 @@
     ],
     [
       "reserve__upDown__connection__node",
-      "is_enabled",
-      [
-        "\"yes\"",
-        "str"
-      ],
-      "yes_no",
-      "[yes/no] Whether the entity is in the model.\n- `no` **leaves it out** without deleting the entity.",
-      "reserve"
-    ],
-    [
-      "reserve__upDown__connection__node",
       "large_failure_ratio",
       null,
       null,
@@ -2344,17 +2322,6 @@
     ],
     [
       "reserve__upDown__storage__node",
-      "is_enabled",
-      [
-        "\"yes\"",
-        "str"
-      ],
-      "yes_no",
-      "[yes/no] Whether the entity is in the model.\n- `no` **leaves it out** without deleting the entity.",
-      "reserve"
-    ],
-    [
-      "reserve__upDown__storage__node",
       "large_failure_ratio",
       null,
       null,
@@ -2386,17 +2353,6 @@
       null,
       null,
       "[-] Share of the flow between the unit and the node added to the reserve requirement, e.g. 0.05.\n- At an input node, the flow is **what the unit draws**.\n- It counts for **upward and downward** reserve alike.\n- Constant.",
-      "reserve"
-    ],
-    [
-      "reserve__upDown__unit__node",
-      "is_enabled",
-      [
-        "\"yes\"",
-        "str"
-      ],
-      "yes_no",
-      "[yes/no] Whether the entity is in the model.\n- `no` **leaves it out** without deleting the entity.",
       "reserve"
     ],
     [
@@ -4648,12 +4604,6 @@
     ],
     [
       "constraint",
-      "is_enabled",
-      "str",
-      0
-    ],
-    [
-      "constraint",
       "sense",
       "str",
       0
@@ -5506,12 +5456,6 @@
     ],
     [
       "reserve__upDown__connection__node",
-      "is_enabled",
-      "str",
-      0
-    ],
-    [
-      "reserve__upDown__connection__node",
       "large_failure_ratio",
       "float",
       0
@@ -5584,12 +5528,6 @@
     ],
     [
       "reserve__upDown__storage__node",
-      "is_enabled",
-      "str",
-      0
-    ],
-    [
-      "reserve__upDown__storage__node",
       "large_failure_ratio",
       "float",
       0
@@ -5610,12 +5548,6 @@
       "reserve__upDown__unit__node",
       "increase_reserve_ratio",
       "float",
-      0
-    ],
-    [
-      "reserve__upDown__unit__node",
-      "is_enabled",
-      "str",
       0
     ],
     [

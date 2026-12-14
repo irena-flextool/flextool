@@ -12,12 +12,23 @@ Behaviour changes below say so: the default `lifetime_method`, a per-period `exi
 upper solve hands to the solves it contains.
 
 Data version 87 adds parameters and the `constraint_period_method` value *window_total*, removes the unused
-`solve.timeline_hole_multiplier`, and widens the allowed value types of `commodity.price`: a database migrated from
-86 solves the same model, and a model without the new values solves the same LP as with data version 86, except a
-chain of solves that splits a period between its solves (see Behaviour changes).
+`solve.timeline_hole_multiplier` and `is_enabled` (its values become entity alternatives), and widens the allowed
+value types of `commodity.price`: a database migrated from 86 solves the same model, and a model without the new
+values solves the same LP as with data version 86, except a chain of solves that splits a period between its solves
+(see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
+- **`is_enabled` is gone: entity alternatives switch user constraints and reserve links on and off.** User
+  constraints (`constraint`) and the reserve links of units, connections and storages had two switches: the entity
+  alternatives every class has, and the parameter `is_enabled`. The upgrade to data version 87 turns each
+  `is_enabled` value into an entity alternative of the same entity in the same alternative (*yes* active, *no*
+  inactive) and deletes the parameter. Where an entity alternative was already set there and disagreed, the entity
+  stays inactive, since it was in the model only when both switches let it. The four classes stay active by default,
+  so an entity without an entity alternative is in the model. To leave a constraint or a reserve link out of a
+  scenario, make it inactive in one of its alternatives. A model solves the same LP as before, with one exception for
+  testers: a storage reserve link (`reserve__upDown__storage__node`) with `is_enabled` *no* still provided reserve;
+  after the upgrade it is inactive and provides none.
 - **`solve.timeline_hole_multiplier` is removed.** FlexTool read it but applied it nowhere, so no result depended
   on it. The upgrade to data version 87 deletes the parameter and its values.
 - **A user constraint without its own `sense` is an `equal` constraint everywhere.** `sense` defaults to `equal`,
@@ -407,7 +418,7 @@ chain of solves that splits a period between its solves (see Behaviour changes).
   flows, as a storage node behind a unit or a connection: its discharge helps cover the demand, its charging adds to
   it. See the Storages reference page.
 - **Reserves from a built-in storage.** New class `reserve__upDown__storage__node` (reserve, upDown, storage, node)
-  with `max_share`, `reliability`, `increase_reserve_ratio`, `large_failure_ratio` and `is_enabled`, as for units.
+  with `max_share`, `reliability`, `increase_reserve_ratio` and `large_failure_ratio`, as for units.
   Upward reserve is the free discharge capacity plus the charging the storage can stop; after the reserve is used,
   charge and discharge stay within the storage's flow capacity (*round_trip_combined_limit*) or in one direction
   (*round_trip_exclusive_mip*); its charge or discharge profile limits what its reserve may add to that flow. The

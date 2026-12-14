@@ -39,8 +39,7 @@ def _up_reserve(providers: list, *, reservation: float, penalty: float) -> tuple
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, ["ru", "up", p, n], None])
-        vals += [[rel, ["ru", "up", p, n], "is_enabled", b64("yes", "str")],
-                 [rel, ["ru", "up", p, n], "max_share", b64(1.0, "float")],
+        vals += [[rel, ["ru", "up", p, n], "max_share", b64(1.0, "float")],
                  [rel, ["ru", "up", p, n], "reliability", b64(1.0, "float")]]
     return ents, vals
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from tests.engine._unit_db import (
-    CHP, PLANT, PLANT_CHAIN, b64, build, cstr_over, make_db, run, solve, utf8,
+    CHP, PLANT, PLANT_CHAIN, b64, build, cstr_over, inactive, make_db, run, solve, utf8,
 )
 
 OTHER_PERIOD = "p2030"
@@ -53,7 +53,7 @@ def test_unit_with_min_load_only_in_another_period_has_no_floor_rows(tmp_path_fa
 
     def case(alt, value):
         return solve(tmp_path_factory, alt=alt, base_chain=chain,
-                     values=[["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                     values=[inactive("constraint", "coal_chp_fix"),
                              ["unit", CHP, "startup_method", b64("linear", "str")],
                              ["unit", CHP, "min_load", b64(0.4, "float")],
                              ["unit", PLANT, "startup_method", b64("linear", "str")],

@@ -1044,7 +1044,7 @@ def _has_time_level(parsed, timesteps: set[str]) -> bool:
 def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
                         inertia_from_flow: bool = False) -> list[tuple[str, str]]:
     """``[(item, input node)]`` that a multi-line piecewise_linear unit's input can meet by burning above its curve
-    (W7): an enabled upward reserve at an input node, a flowGroup with a minimum flow through an input (flowGroup
+    (W7): an active upward reserve at an input node, a flowGroup with a minimum flow through an input (flowGroup
     membership stays on the input also for a one-input unit) and, when the unit's inertia counts from its flow
     (``inertia_from_flow``: no online variables in some solve), an ``inertia_constant`` on an input whose node is in
     a group with ``has_inertia`` yes; for a unit whose input items stay on its input (not a one-input, one-output
@@ -1052,10 +1052,9 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
     constraint with a coefficient on an input, an input-side ramp limit."""
     items: list[tuple[str, str]] = []
     on = set(inputs)
-    disabled = {k for k, v in _str_values(db, "reserve__upDown__unit__node", "is_enabled").items() if v == "no"}
     for ent in db.find_entities(entity_class_name="reserve__upDown__unit__node"):
         r, ud, u, n = ent["entity_byname"][:4]
-        if u == unit and ud == "up" and n in on and tuple(ent["entity_byname"]) not in disabled:
+        if u == unit and ud == "up" and n in on:
             items.append((f"upward reserve '{r}'", n))
     minimum = {pv["entity_byname"][0] for par in ("min_instant_flow", "min_cumulative_flow")
                for pv in db.find_parameter_values(entity_class_name="flowGroup", parameter_definition_name=par)
@@ -1835,18 +1834,17 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
 
 
 def validate_reserve_links_without_max_share(db) -> None:
-    """Warn once per enabled reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
+    """Warn once per active reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
     (``model._reserve``: the ``reserve_process_*`` rows cap it at 0).  ``db`` is scenario-filtered; an explicit 0 is
     a deliberate input and is not reported."""
     missing: list[tuple] = []
     for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
                 "reserve__upDown__storage__node"):
-        disabled = {k for k, v in _str_values(db, cls, "is_enabled").items() if v == "no"}
         given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
             entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
         for ent in db.find_entities(entity_class_name=cls):
             key = tuple(ent["entity_byname"])
-            if key not in given and key not in disabled:
+            if key not in given:
                 missing.append(key)
     run_warnings.warn_grouped("W-0110", sorted(missing))
 
@@ -1999,15 +1997,13 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
         errors.append("constraint_flow_coeff is set on startup_only arc(s), which have no flow: "
                       f"{', '.join(f'({u}, {n})' for u, n in flow_coeff_only)}. Remove it, or use "
                       "startup_input_method startup_and_input.")
-    disabled = {tuple(k) for k, v in _str_values(db, "reserve__upDown__unit__node", "is_enabled").items()
-                if v == "no"}
     named: list[str] = []
     for cls, unit_at, node_at in (("unit__node__profile", 0, 1), ("flowGroup__unit__node", 1, 2),
                                   ("reserve__upDown__unit__node", 2, 3)):
         for ent in db.find_entities(entity_class_name=cls):
             byname = tuple(ent["entity_byname"])
             arc = (byname[unit_at], byname[node_at])
-            if arc in only and arc not in outputs and byname not in disabled:
+            if arc in only and arc not in outputs:
                 named.append(f"{cls} ({', '.join(byname)})")
     if named:
         errors.append("these entities name a startup_only arc, which has no flow: "

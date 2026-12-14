@@ -54,10 +54,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- `period_total`: one row **per period** over the annualised sum of its time steps.\n"
         "- `window_total`: one row **per window** of `constraint_window` hours over the window's total.\n"
         "- `period_total` and `window_total` do **not allow** a state coefficient."),
-    ("constraint", "is_enabled"): (
-        "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
-        "[yes/no] Whether the user constraint is in the model.\n"
-        "- `no` **leaves it out** without deleting the entity."),
     ("constraint", "sense"): (
         "[choice] The sense of the constraint ('greater_than', 'less_than' or 'equal').",
         "[choice] How the left side of the user constraint compares with the constant.\n"
@@ -436,10 +432,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- The flow counts **in either direction**.\n"
         "- It counts for **upward and downward** reserve alike.\n"
         "- Constant."),
-    ("reserve__upDown__connection__node", "is_enabled"): (
-        "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
-        "[yes/no] Whether the entity is in the model.\n"
-        "- `no` **leaves it out** without deleting the entity."),
     ("reserve__upDown__connection__node", "large_failure_ratio"): (
         "[-] With a large_failure method, the reserve must cover the loss of this connection's flow times this ratio. Its own reserve does not count. Constant.",
         "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n"
@@ -493,10 +485,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- At an input node, the flow is **what the unit draws**.\n"
         "- It counts for **upward and downward** reserve alike.\n"
         "- Constant."),
-    ("reserve__upDown__unit__node", "is_enabled"): (
-        "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
-        "[yes/no] Whether the entity is in the model.\n"
-        "- `no` **leaves it out** without deleting the entity."),
     ("reserve__upDown__unit__node", "large_failure_ratio"): (
         "[-] With a large_failure method, the reserve must cover the loss of this unit's flow times this ratio. Its own reserve does not count. Constant.",
         "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n"
