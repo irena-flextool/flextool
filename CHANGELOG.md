@@ -694,6 +694,11 @@ Behaviour changes).
 
 ### Fixes
 
+- **A price-ladder commodity without its own `unitsize` buys at its ladder prices when another commodity has a
+  `unitsize`.** "No value means 1" held only while no commodity of the model had a `unitsize`; with one, a ladder
+  commodity without its own value lost its ladder purchases from its balance, its tier limits and the objective (its
+  fuel was free and unlimited). It now counts as 1 in every case; models where every ladder commodity has its own
+  `unitsize`, or none has one, do not change.
 - **Databases started from the examples of FlexTool 3.41 - 4.1 get the method choices they lacked.** The example and
   how-to databases of those releases missed some entries that the upgrade never added: `none` for `ramp_method` and
   `profile_method` (refused as "not in ramp_methods"), the choice list and default of a group's `transfer_method`

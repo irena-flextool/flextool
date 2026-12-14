@@ -21,6 +21,7 @@ from polar_high.engine import Expr
 from flextool.engine.model._common import (
     _has_rows, _period_branch_pairs, branch_periods_inherit, d_period_path, on_paths, path_rows,
 )
+from flextool.engine.input._axis_enums import align_join_dtypes
 from flextool.engine.preprocess.params._branch import branch_anchor_pairs, inherit_anchor_period
 
 if TYPE_CHECKING:
@@ -81,7 +82,8 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
     / ``sd_dir`` are accepted for the loaders' uniform call.  Tier labels ``i`` are Utf8 everywhere.
     The forecast branch periods of a stochastic solve get their annual ladder later, in
     inherit_branch_periods (called by load_flextool once every producer of the ladder Params has run).
-    p_commodity_unitsize is filled by the direct-parameter pass (default 1.0, _commodity_unitsize_param).
+    p_commodity_unitsize holds the authored values (direct-parameter pass); _commodity_unitsize_param fills 1.0
+    for each ladder commodity without one.
     """
     blank = dict(
         commodity_with_ladder=None,
@@ -308,11 +310,19 @@ def add_variables(b: _Build) -> None:
 
 
 def _commodity_unitsize_param(d) -> Param:
-    """commodity_unitsize[c]; 1.0 for every ladder commodity when the parameter is not set."""
+    """commodity_unitsize[c]: the authored value, else 1.0 ("no value means 1") for each ladder commodity.
+
+    The fill is per commodity: another commodity's authored unitsize must not leave a ladder commodity without
+    a row (a missing row drops its v_trade from the balance, the tier caps and the objective).
+    """
+    ladder = d.commodity_with_ladder.select("c").unique()
     p = getattr(d, "p_commodity_unitsize", None)
-    if p is not None:
-        return p
-    return Param(("c",), d.commodity_with_ladder.select("c").unique().with_columns(value=pl.lit(1.0)))
+    if p is None:
+        return Param(("c",), ladder.with_columns(value=pl.lit(1.0)))
+    authored = p.frame.select("c", pl.col("value").cast(pl.Float64))
+    ladder, authored = align_join_dtypes(ladder, authored, ["c"])
+    missing = ladder.join(authored.select("c"), on="c", how="anti").with_columns(value=pl.lit(1.0))
+    return Param(("c",), pl.concat([authored, missing], how="vertical"))
 
 
 def add_constraints(b: _Build) -> None:

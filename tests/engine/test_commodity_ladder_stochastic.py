@@ -194,6 +194,20 @@ def test_cumulative_ladder_at_flat_price_equals_flat_price_cost(tmp_path_factory
     assert _obj(steps) == pytest.approx(_obj(flat["skewed"]), rel=1e-9)
 
 
+@pytest.mark.parametrize("gas_unitsize", [1.0, 1000.0])
+def test_ladder_commodity_without_unitsize_counts_as_one_when_another_has_one(
+        tmp_path_factory, flat, gas_unitsize) -> None:
+    """coal (ladder, no ``unitsize``) next to gas (flat price, ``unitsize`` set): coal's missing unitsize is 1
+    ("no value means 1"), so the unlimited flat-price ladder still costs exactly the flat price, and each
+    period's Σ_i v_trade equals the coal MWh bought — gas's own unitsize has no bearing on coal."""
+    steps = _steps(tmp_path_factory, f"c5_flat_ladder_gas_us_{int(gas_unitsize)}",
+                   _annual("2d", _tiers(FLAT_PRICE, math.inf))
+                   + [["commodity", "gas", "unitsize", b64(gas_unitsize, "float")]])
+    assert _obj(steps) == pytest.approx(_obj(flat["uniform"]), rel=1e-9)
+    trade = _v_trade(_last(steps)).filter(pl.col("c") == "coal")
+    assert trade.height > 0 and float(trade["value"].sum()) > 0.0
+
+
 def test_ladder_objective_coefficient_carries_branch_weight(tmp_path_factory) -> None:
     """The objective coefficient of v_trade[c,n,d,i] is cu · price_i · inflation_op / period_share · bw[d]."""
     prices = {"1": 10.0, "2": 30.0}
