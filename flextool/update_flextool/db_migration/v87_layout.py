@@ -292,20 +292,27 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
     ("constraint", "constant"): (
         "[the constraint's own unit] Right-hand side of the user constraint. A period map gives each period its own value; it must cover every period of the solve. Constant or period. inf (sense less_than) or -inf (greater_than) means no constraint in that period.",
         "[the constraint's own unit] Right-hand side of the user constraint.\n"
-        "\n"
-        "- A period map gives each period its own value; it must cover every period of the solve.\n"
-        "- inf (sense less_than) or -inf (greater_than) means no constraint in that period (window).\n"
-        "\n"
-        "Constant or period; with constraint_period_method window_total also time or period+time (the value at each window's first step)."),
+        "- A **period map** must cover every period of the solve.\n"
+        "- `inf` (`less_than`) or `-inf` (`greater_than`) means **no constraint** in that period or window.\n"
+        "- Time maps work **only** with `window_total`, which takes the value at each window's first step.\n"
+        "- Constant, period, time or period+time."),
     ("constraint", "constraint_period_method"): (
         "[choice] How the user constraint is applied in time. per_timestep (default): a row for every time step (a constraint with only capacity terms has one row per period). period_total: one row per period over the sum of the time steps, each step's terms times its duration and weight, annualised (divided by the period's share of a year): flows count in MWh per year and units online in unit-hours per year; capacity terms and their existing capacity are multiplied by the hours of the year, and constant is per year. A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the whole period; otherwise the solve leaves it out with a warning. Constant.",
         "[choice] How the user constraint is applied in time.\n"
-        "\n"
-        "- per_timestep (default): a row for every time step (a constraint with only capacity terms has one row per period).\n"
-        "- period_total: one row per period over the sum of the time steps, each step's terms times its duration and weight, annualised (divided by the period's share of a year): flows count in MWh per year and units online in unit-hours per year; capacity terms and their existing capacity are multiplied by the hours of the year, and constant is per year. A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the whole period; otherwise the solve leaves it out with a warning.\n"
-        "- window_total: one row per window of constraint_window hours over the window's total, each step's terms times its duration (plain hours, not annualised): flows in MWh and units online in unit-hours; capacity terms and their existing capacity are multiplied by the window's hours, and constant is per window (a time series gives each window the value at its first step). A state coefficient is not allowed.\n"
-        "\n"
-        "Constant."),
+        "- `per_timestep` (default): one row **per time step**, or per period with only capacity terms.\n"
+        "- `period_total`: one row **per period** over the annualised sum of its time steps.\n"
+        "- `window_total`: one row **per window** of `constraint_window` hours over the window's total.\n"
+        "- `period_total` and `window_total` do **not allow** a state coefficient."),
+    ("constraint", "is_enabled"): (
+        "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
+        "[yes/no] Whether the user constraint is in the model.\n"
+        "- `no` **leaves it out** without deleting the entity."),
+    ("constraint", "sense"): (
+        "[choice] The sense of the constraint ('greater_than', 'less_than' or 'equal').",
+        "[choice] How the left side of the user constraint compares with the constant.\n"
+        "- `equal` (default): the left side **equals** the constant.\n"
+        "- `greater_than`: the left side is **at least** the constant.\n"
+        "- `less_than`: the left side is **at most** the constant."),
     ("flowGroup", "flow_aggregator"): (
         "[choice] Choice of flow-aggregation method for this flowGroup: 'none' (used for flow limits only, no aggregated output), 'dispatch_plots_only' (used as an aggregated flowGroup within 'print_dispatch' group of nodes - do not include one flow in multiple flow aggregators to avoid double counting), 'standalone_aggregator_only' (just make time series available for manual output processing / simple plots), 'both'.",
         "[choice] Whether the flows of the flowGroup are aggregated for output.\n"

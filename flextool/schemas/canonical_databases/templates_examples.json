@@ -3059,7 +3059,7 @@
         "float"
       ],
       null,
-      "[the constraint's own unit] Right-hand side of the user constraint.\n\n- A period map gives each period its own value; it must cover every period of the solve.\n- inf (sense less_than) or -inf (greater_than) means no constraint in that period (window).\n\nConstant or period; with constraint_period_method window_total also time or period+time (the value at each window's first step).",
+      "[the constraint's own unit] Right-hand side of the user constraint.\n- A **period map** must cover every period of the solve.\n- `inf` (`less_than`) or `-inf` (`greater_than`) means **no constraint** in that period or window.\n- Time maps work **only** with `window_total`, which takes the value at each window's first step.\n- Constant, period, time or period+time.",
       "constraint"
     ],
     [
@@ -3070,7 +3070,7 @@
         "str"
       ],
       "constraint_period_methods",
-      "[choice] How the user constraint is applied in time.\n\n- per_timestep (default): a row for every time step (a constraint with only capacity terms has one row per period).\n- period_total: one row per period over the sum of the time steps, each step's terms times its duration and weight, annualised (divided by the period's share of a year): flows count in MWh per year and units online in unit-hours per year; capacity terms and their existing capacity are multiplied by the hours of the year, and constant is per year. A state coefficient is not allowed. In a rolling solve the row is written only in a roll that realizes the whole period; otherwise the solve leaves it out with a warning.\n- window_total: one row per window of constraint_window hours over the window's total, each step's terms times its duration (plain hours, not annualised): flows in MWh and units online in unit-hours; capacity terms and their existing capacity are multiplied by the window's hours, and constant is per window (a time series gives each window the value at its first step). A state coefficient is not allowed.\n\nConstant.",
+      "[choice] How the user constraint is applied in time.\n- `per_timestep` (default): one row **per time step**, or per period with only capacity terms.\n- `period_total`: one row **per period** over the annualised sum of its time steps.\n- `window_total`: one row **per window** of `constraint_window` hours over the window's total.\n- `period_total` and `window_total` do **not allow** a state coefficient.",
       "constraint"
     ],
     [
@@ -3078,7 +3078,7 @@
       "constraint_window",
       null,
       null,
-      "[hours] Window length of a user constraint with constraint_period_method window_total: one row per window over the window's total.\n\n- Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h).\n- A gap in the timeline ends a window.\n- A window boundary inside a time step is an error.\n\nConstant or period. Not set: no window.",
+      "[hours] Length of the windows of a user constraint.\n- **Works only** with `constraint_period_method` `window_total`.\n- Windows run from the first step, or on a date-time timeline from **midnight** (24 h) or Monday (168 h multiples).\n- **No value** means no window.\n- Constant or period.",
       "constraint"
     ],
     [
@@ -3086,7 +3086,7 @@
       "fee_above",
       null,
       null,
-      "[CUR per unit of the constraint] Compliance fee for the left side of the user constraint going above its constant: the row may exceed the constant at this price per unit of excess.\n\nThe fee is per hour on a row per time step and per year on a period row.\n\n- less_than or equal constraint: it makes the limit soft.\n- greater_than constraint: it prices going above the target.\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time (time only on a constraint with a row per time step), or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; each tier's quantity is in the constraint's own unit (per year on a period row); beyond a finite last tier the side is hard.",
+      "[CUR per unit of the constraint] Fee per unit of the left side above the constant.\n- It **softens** a `less_than` or `equal` limit, and **prices** going above a `greater_than` one.\n- It is **per hour** on a time-step row, and per year on a period row.\n- **No value** or `inf` means no fee, and `window_total` takes **no** fees.\n- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.",
       "constraint"
     ],
     [
@@ -3094,7 +3094,7 @@
       "fee_below",
       null,
       null,
-      "[CUR per unit of the constraint] Compliance fee for the left side of the user constraint staying below its constant: the row may fall short of the constant at this price per unit of shortfall.\n\nThe fee is per hour on a row per time step and per year on a period row (e.g. an alternative compliance payment of a renewable portfolio standard).\n\n- greater_than or equal constraint: it makes the limit soft.\n- less_than constraint: it prices staying below the target.\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time (time only on a constraint with a row per time step), or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; each tier's quantity is in the constraint's own unit (per year on a period row); beyond a finite last tier the side is hard.",
+      "[CUR per unit of the constraint] Fee per unit of the left side below the constant.\n- It **softens** a `greater_than` or `equal` limit, and **prices** a shortfall on `less_than`.\n- It is **per hour** on a time-step row, and per year on a period row.\n- **No value** or `inf` means no fee, and `window_total` takes **no** fees.\n- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.",
       "constraint"
     ],
     [
@@ -3105,7 +3105,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
+      "[yes/no] Whether the user constraint is in the model.\n- `no` **leaves it out** without deleting the entity.",
       "constraint"
     ],
     [
@@ -3116,7 +3116,7 @@
         "str"
       ],
       "senses",
-      "[choice] The sense of the constraint ('greater_than', 'less_than' or 'equal').",
+      "[choice] How the left side of the user constraint compares with the constant.\n- `equal` (default): the left side **equals** the constant.\n- `greater_than`: the left side is **at least** the constant.\n- `less_than`: the left side is **at most** the constant.",
       "constraint"
     ],
     [

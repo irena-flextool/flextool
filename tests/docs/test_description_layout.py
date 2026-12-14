@@ -38,7 +38,7 @@ _OTHER_LIST_MARKER = re.compile(r"^(\*|•|\d+[.)]|#+)\s")
 #: The classes whose parameter descriptions follow the short convention (extended class by class).
 SHORT_CLASSES: frozenset[str] = frozenset({
     "storage", "node", "unit", "unit__inputNode", "unit__outputNode", "connection", "connection__node",
-    "group", "flowGroup",
+    "group", "flowGroup", "constraint",
 })
 #: The short convention's limits, in characters without the Markdown markers.
 SHORT_FIRST_LINE_MAX = 160

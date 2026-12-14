@@ -30,34 +30,18 @@ from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAY
 #: of price and quantity), a period + tier ladder.
 _FEE_TYPES: tuple[str, ...] = ("float", "1d_map", "2d_map", "3d_map")
 
-#: The end of the fee texts of the user constraints: the fee values, then the shapes (one paragraph).
-_FEE_SHAPES = (
-    "\n\n"
-    "- Not set or inf: no fee.\n"
-    "- 0: free (on a hard side, with a warning).\n"
-    "- A negative fee is an error.\n"
-    "\n"
-    "Constant, period, time or period + time (time only on a constraint with a row per time step), or a fee "
-    "ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not "
-    "decrease from one tier to the next; each tier's quantity is in the constraint's own unit (per year on a period "
-    "row); beyond a finite last tier the side is hard.")
 _FEE_ABOVE_TEXT = (
-    "[CUR per unit of the constraint] Compliance fee for the left side of the user constraint going above its "
-    "constant: the row may exceed the constant at this price per unit of excess.\n"
-    "\n"
-    "The fee is per hour on a row per time step and per year on a period row.\n"
-    "\n"
-    "- less_than or equal constraint: it makes the limit soft.\n"
-    "- greater_than constraint: it prices going above the target." + _FEE_SHAPES)
+    "[CUR per unit of the constraint] Fee per unit of the left side above the constant.\n"
+    "- It **softens** a `less_than` or `equal` limit, and **prices** going above a `greater_than` one.\n"
+    "- It is **per hour** on a time-step row, and per year on a period row.\n"
+    "- **No value** or `inf` means no fee, and `window_total` takes **no** fees.\n"
+    "- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.")
 _FEE_BELOW_TEXT = (
-    "[CUR per unit of the constraint] Compliance fee for the left side of the user constraint staying below its "
-    "constant: the row may fall short of the constant at this price per unit of shortfall.\n"
-    "\n"
-    "The fee is per hour on a row per time step and per year on a period row (e.g. an alternative compliance "
-    "payment of a renewable portfolio standard).\n"
-    "\n"
-    "- greater_than or equal constraint: it makes the limit soft.\n"
-    "- less_than constraint: it prices staying below the target." + _FEE_SHAPES)
+    "[CUR per unit of the constraint] Fee per unit of the left side below the constant.\n"
+    "- It **softens** a `greater_than` or `equal` limit, and **prices** a shortfall on `less_than`.\n"
+    "- It is **per hour** on a time-step row, and per year on a period row.\n"
+    "- **No value** or `inf` means no fee, and `window_total` takes **no** fees.\n"
+    "- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.")
 
 #: ``(class, name, description, parameter group, group colour, group priority)`` of each fee definition.
 V87_FEE_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
@@ -254,15 +238,6 @@ def _v87_scp_commodity_price(db) -> None:
 
 # --- time windows: storage balance window ------------------------------------------------------------------------
 
-#: The end of the window-length texts: where windows run, then the shapes.
-_WINDOW_RULES = (
-    "\n\n"
-    "- Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight (a "
-    "multiple of 24 h) or Monday 00:00 (a multiple of 168 h).\n"
-    "- A gap in the timeline ends a window.\n"
-    "- A window boundary inside a time step is an error.\n"
-    "\n"
-    "Constant or period. Not set: no window.")
 _BALANCE_WINDOW_STORAGE_TEXT = (
     "[hours] Length of a storage balance window: the storage ends each window where it started.\n"
     "- **No value** means no window.\n"
@@ -318,8 +293,12 @@ _MIN_WINDOW_FLOW_TEXT = (
     "- `-inf` means **no limit** for that window.\n"
     "- Constant, period, time or period+time.")
 _CONSTRAINT_WINDOW_TEXT = (
-    "[hours] Window length of a user constraint with constraint_period_method window_total: one row per window over "
-    "the window's total." + _WINDOW_RULES)
+    "[hours] Length of the windows of a user constraint.\n"
+    "- **Works only** with `constraint_period_method` `window_total`.\n"
+    "- Windows run from the first step, or on a date-time timeline from **midnight** (24 h) or Monday (168 h "
+    "multiples).\n"
+    "- **No value** means no window.\n"
+    "- Constant or period.")
 
 #: ``(class, name, description, type list)`` of the window-limit definitions (parameter groups: flow_limit and
 #: constraint, which the schema has).
