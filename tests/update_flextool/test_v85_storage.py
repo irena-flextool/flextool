@@ -193,7 +193,8 @@ def test_transfer_method_exact_is_exclusive_mip(migrated: dict) -> None:
 def test_unit_availability_text_describes_the_derated_capacity(v84_db: Path, migrated: dict) -> None:
     """The unit availability description of FlexTool 4.7 said the online variable is multiplied by the availability;
     since 4.7.3 availability derates the built capacity and a unit online keeps its full capacity.  v85 replaces that
-    sentence and keeps the rest of the text."""
+    sentence and keeps the rest of the text, the text that v87 lays out in the short form."""
+    from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
     def text(path: Path) -> str:
         with open_database_mapping(f"sqlite:///{path}") as db:
             return db.item(db.mapped_table("parameter_definition"), entity_class_name="unit",
@@ -203,7 +204,9 @@ def test_unit_availability_text_describes_the_derated_capacity(v84_db: Path, mig
            "keeps its full capacity and min_load.")
     before, after = text(v84_db), text(migrated["path"])
     assert old in before and new not in before
-    assert after == before.replace(old, new)
+    laid_from, laid_to = V87_DESCRIPTION_LAYOUT[("unit", "availability")]
+    assert laid_from == before.replace(old, new)
+    assert after == laid_to
 
 
 def test_rerun_changes_nothing(migrated: dict) -> None:

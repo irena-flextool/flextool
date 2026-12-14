@@ -36,7 +36,7 @@ _HTML_TAG = re.compile(r"</?(qt|br|p|b|i|u|ul|ol|li|a|span|div|em|strong|code|pr
 _OTHER_LIST_MARKER = re.compile(r"^(\*|•|\d+[.)]|#+)\s")
 
 #: The classes whose parameter descriptions follow the short convention (extended class by class).
-SHORT_CLASSES: frozenset[str] = frozenset({"storage", "node"})
+SHORT_CLASSES: frozenset[str] = frozenset({"storage", "node", "unit"})
 #: The short convention's limits, in characters without the Markdown markers.
 SHORT_FIRST_LINE_MAX = 160
 SHORT_BULLET_MAX = 120

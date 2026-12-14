@@ -150,18 +150,20 @@ def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> 
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="unit", name="conversion_method")["description"]
-    # A description laid out in lines (a summary, then one bullet per method): the cell and the note keep the lines.
-    assert "\n\n- constant_efficiency (default): " in description
+    # A description laid out in lines (a summary, then one bullet per method): the cell and the note keep the lines,
+    # without the Markdown markers.
+    assert "\n- `constant_efficiency` (default): " in description
+    plain = description.replace("`", "").replace("**", "")
     ws = wb["unit_c"]
     col = _column_of(ws, 4, "conversion_method")
     assert ws.row_dimensions[1].height == 60
-    assert ws.cell(row=1, column=col).value == description
+    assert ws.cell(row=1, column=col).value == plain
     assert ws.cell(row=1, column=col).alignment.wrap_text
     assert ws.cell(row=1, column=col).fill.fgColor.rgb[-6:] == "FFF2CC"
     assert ws.cell(row=1, column=3).fill.fgColor.rgb[-6:] == "FFE699"
     assert ws.cell(row=2, column=col).fill.fgColor.type == "theme"  # data type row stays grey (theme colour)
     note = ws.cell(row=4, column=col).comment
-    assert note is not None and description in note.text
+    assert note is not None and plain in note.text
 
 
 def test_description_markdown_is_stripped(wb: openpyxl.Workbook, examples_db: Path) -> None:

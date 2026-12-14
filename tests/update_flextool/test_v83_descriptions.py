@@ -9,6 +9,7 @@ before step 85): those tests start at 84 and migrate to the current version, whe
 shipped schema the plan names as the target), and two texts written out here from the plan: the ``group.co2_method``
 member list with ``none`` in place of ``no_method`` (the member name since the list rename), and the
 ``virtual_unitsize`` sentence naming the ``startup_method`` members that commit whole units (owner decision D5).
+Step 87 then lays these texts out where its table has them (``_at_current``).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from spinedb_api import to_database
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner
+from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
 
 from tests.db_utils import name_at_v85
 from tests.update_flextool.test_v83_schema_batch import (
@@ -34,6 +36,15 @@ NEW_UNIT_SIZE = ("[MW] Size of one unit. With it, existing is the number of unit
                  "continuous; their limits are in MW. No value: the existing capacity, or 1000 MW without it.")
 OLD_UNIT_SIZE = NEW_UNIT_SIZE.replace("Integer startups (startup_method integer or integer_fix_in_uc)",
                                       "Binary startups")
+
+
+def _at_current(key: tuple[str, str], text: str) -> str:
+    """The text a database holds at the current version when step 83 wrote ``text``: step 87's layout of it, where
+    its table lays out exactly that text, else ``text``."""
+    old, new = V87_DESCRIPTION_LAYOUT.get(key, (None, None))
+    return new if old == text else text
+
+
 OLD_NODE_AVAILABILITY = "[-] e.g. 0.9 means 90%. Fraction of capacity available for storage. Constant or time."
 
 
@@ -69,7 +80,8 @@ def test_v25_to_83_descriptions_are_the_shipped_ones(v82_schema_db_url: str, tmp
     diffs = {key for key, text in held.items() if key in shipped and text != (shipped[key] or "")}
     assert diffs == {("node", "penalty_up")}
     assert held[("node", "penalty_up")] == "my own text"
-    assert held[("unit", "virtual_unitsize")] == held[("connection", "virtual_unitsize")] == NEW_UNIT_SIZE
+    for cls in ("unit", "connection"):
+        assert held[(cls, "virtual_unitsize")] == _at_current((cls, "virtual_unitsize"), NEW_UNIT_SIZE), cls
     assert held[("group", "co2_method")] == NEW_CO2_METHOD
     assert "solver" not in lists and solver == "solvers"
     assert runner._current_version_ro(_path(url), None) == FLEXTOOL_DB_VERSION
@@ -118,7 +130,8 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     with open_database_mapping(url) as db:
         moved = name_at_v85(("node", "availability"))
         assert _definition(db, *moved)["description"] == shipped[moved]
-        assert _definition(db, "unit", "virtual_unitsize")["description"] == NEW_UNIT_SIZE
+        assert _definition(db, "unit", "virtual_unitsize")["description"] == _at_current(
+            ("unit", "virtual_unitsize"), NEW_UNIT_SIZE)
     assert not head._head_defaults_stale_ro(path)
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
 
