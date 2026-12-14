@@ -328,85 +328,215 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n"
         "\n"
         "Constant, period, time or period+time. -inf means no limit in that period or time step."),
+    ("group", "base_MVA"): (
+        "[MVA] Base power for the per-unit system used in DC power flow. Default 100. susceptance = base_MVA / reactance_pu.",
+        "[MVA] Base power of the per-unit system in DC power flow, e.g. 100.\n"
+        "- The susceptance of a line is this **divided by** its `reactance`.\n"
+        "- **No value** means 100.\n"
+        "- Constant."),
     ("group", "candidate_precapacity_to_avoid_big_m"): (
         "[MW] Small pre-existing capacity assigned to investment candidate connections in DC power flow groups that have zero existing capacity. This avoids the need for big-M / MIP constraints by ensuring the angle constraint is always active. Default 0.1 MW. The value should be small enough to not affect results but large enough for numerical stability.",
-        "[MW] Small pre-existing capacity assigned to investment candidate connections in DC power flow groups that have zero existing capacity. Default 0.1 MW.\n"
-        "\n"
-        "This avoids the need for big-M / MIP constraints by ensuring the angle constraint is always active. The value should be small enough to not affect results but large enough for numerical stability."),
+        "[MW] Not applied by the model: a DC line without existing capacity carries no flow until invested in.\n"
+        "- Give such a line a **small `existing`** yourself, e.g. 0.1 MW.\n"
+        "- Constant."),
+    ("group", "capacity_margin_absolute"): (
+        "[MW] Capacity the group needs above its demand at every time step of an investment period. Used only with capacity_margin_method absolute. No value means 0 (the demand must still be covered). Constant or period. -inf means no capacity-margin requirement in that period.",
+        "[MW] Capacity the group needs above its demand in each time step of an investment period.\n"
+        "- **Works only** with `capacity_margin_method` `absolute`.\n"
+        "- **No value** means 0: the demand must still be covered.\n"
+        "- `-inf` means **no requirement** in that period.\n"
+        "- Constant or period."),
     ("group", "capacity_margin_method"): (
         "[choice] Whether the group needs a capacity margin in investment solves, and how the margin is given. none (default): no margin. absolute: capacity_margin_absolute MW. relative_of_peak_demand: capacity_margin_relative times the group's peak demand in the period. At every time step of an investment period, the capacity of the group's firm units (capacity x availability x capacity_max_coeff) and VRE units (capacity x profile x availability) must cover the group's demand plus the margin. Units fed from a storage node, connections and the units consuming from the group count by their actual flow, so exports add to the requirement; connections and lossy units inside the group are left out (their losses are not required). Units fed from fuel or commodity nodes count at capacity: the fuel is assumed to last.",
-        "[choice] Whether the group needs a capacity margin in investment solves, and how the margin is given.\n"
-        "\n"
-        "- none (default): no margin.\n"
-        "- absolute: capacity_margin_absolute MW.\n"
-        "- relative_of_peak_demand: capacity_margin_relative times the group's peak demand in the period.\n"
-        "\n"
-        "At every time step of an investment period, the capacity of the group's firm units (capacity x availability x capacity_max_coeff) and VRE units (capacity x profile x availability) must cover the group's demand plus the margin.\n"
-        "\n"
-        "- Units fed from a storage node, connections and the units consuming from the group count by their actual flow, so exports add to the requirement.\n"
-        "- Connections and lossy units inside the group are left out (their losses are not required).\n"
-        "- Units fed from fuel or commodity nodes count at capacity: the fuel is assumed to last."),
+        "[choice] Whether the group needs a capacity margin in investment solves, and how it is given.\n"
+        "- `none` (default): the group needs **no margin**.\n"
+        "- `absolute`: the margin is **`capacity_margin_absolute`**.\n"
+        "- `relative_of_peak_demand`: the margin is **`capacity_margin_relative`** times the peak demand of the period.\n"
+        "- The group's **firm and VRE capacity** must cover its demand plus the margin in each time step."),
     ("group", "capacity_margin_relative"): (
         "[-] e.g. 0.15 means 15%. Capacity margin as a share of the group's peak demand: the largest sum of the demand of the group's nodes over the period's full time series (before representative periods and new_stepduration). Used only with capacity_margin_method relative_of_peak_demand. No value means 0. Constant or period. -inf means no capacity-margin requirement in that period.",
-        "[-] e.g. 0.15 means 15%. Capacity margin as a share of the group's peak demand.\n"
-        "\n"
-        "The peak demand is the largest sum of the demand of the group's nodes over the period's full time series (before representative periods and new_stepduration). Used only with capacity_margin_method relative_of_peak_demand. No value means 0.\n"
-        "\n"
-        "Constant or period. -inf means no capacity-margin requirement in that period."),
+        "[-] Capacity margin as a share of the group's peak demand, e.g. 0.15 for 15%.\n"
+        "- **Works only** with `capacity_margin_method` `relative_of_peak_demand`.\n"
+        "- The peak comes from the **full time series**, before representative periods.\n"
+        "- **No value** means 0, and `-inf` means no requirement in that period.\n"
+        "- Constant or period."),
+    ("group", "co2_max_period"): (
+        "[tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus what earlier rolls already emitted in that period (co2_max_nested_method). Constant or period. inf means no limit in that period.",
+        "[tCO2/a] Largest annual CO2 emissions of the group in each period.\n"
+        "- **Works only** with a `co2_method` that has `period`.\n"
+        "- A rolling solve **splits** it over its rolls by `co2_max_nested_method`.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
+    ("group", "co2_max_total"): (
+        "[tCO2] Largest CO2 emissions over the whole model horizon. Each period counts its annual emissions times its years_represented. Rolling solves and chains of solves pass the remaining budget on (co2_max_nested_method). Each stochastic forecast gets the whole remaining budget. Constant.",
+        "[tCO2] Largest CO2 emissions of the group over the whole model horizon.\n"
+        "- **Works only** with a `co2_method` that has `total`.\n"
+        "- Each period counts its annual emissions times its **`years_represented`**.\n"
+        "- Rolling solves and chains **pass the remaining budget** on (`co2_max_nested_method`).\n"
+        "- Constant."),
+    ("group", "co2_method"): (
+        "[choice] Choice of the CO2 method: none, price, period, total, price_period, price_total, period_total, price_period_total",
+        "[choice] Which CO2 price and limits apply to the group's emissions.\n"
+        "- `none` (default): the group has **no** CO2 price or limit.\n"
+        "- `price`: the emissions pay **`co2_price`**.\n"
+        "- `period`: the emissions stay within **`co2_max_period`**.\n"
+        "- `total`: the emissions stay within **`co2_max_total`**.\n"
+        "- `price_period`, `price_total`, `period_total`, `price_period_total`: the **combinations** of these."),
+    ("group", "co2_price"): (
+        "[CUR/tCO2] CO2 price for a group of nodes. Constant, period, time or period+time.",
+        "[CUR/tCO2] CO2 price of the group's emissions.\n"
+        "- **Works only** with a `co2_method` that has `price`.\n"
+        "- Constant, period, time or period+time."),
+    ("group", "cumulative_max_capacity"): (
+        "[MW or MWh] Maximum cumulative capacity for a group of entities (considers existing, invested and retired capacity). Constant or period. inf means no limit in that period.",
+        "[MW or MWh] Largest capacity in service of the group's members in each period.\n"
+        "- **Works only** with `invest_method` `cumulative_limits`.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
+    ("group", "cumulative_min_capacity"): (
+        "[MW or MWh] Minimum cumulative capacity for a group of entities (considers existing, invested and retired capacity). Constant or period. 0 or -inf means no minimum in that period.",
+        "[MW or MWh] Smallest capacity in service of the group's members in each period.\n"
+        "- **Works only** with `invest_method` `cumulative_limits`.\n"
+        "- 0 or `-inf` means **no minimum** in that period.\n"
+        "- Constant or period."),
+    ("group", "decomposition_method"): (
+        "[choice] Decomposition strategy to apply to this group. Currently supported: 'none' (no decomposition — default), 'benders_regional' (group is solved as an independent region in the Benders master/subproblem decomposition, with shared-commodity trade coupling handled by the master).",
+        "[choice] Decomposition of the model that this group takes part in.\n"
+        "- `none` (default): the group is **not decomposed**.\n"
+        "- `benders_regional`: the group is solved as an **independent region** of a Benders decomposition."),
+    ("group", "has_inertia"): (
+        "[yes/no] Whether the group has an inertia constraint. Without yes, inertia_limit is ignored.",
+        "[yes/no] Whether the group has an inertia limit.\n"
+        "- **Without** `yes`, `inertia_limit` is ignored."),
+    ("group", "has_non_synchronous"): (
+        "[yes/no] Whether the group has a non-synchronous share limit. Without yes, non_synchronous_limit is ignored.",
+        "[yes/no] Whether the group has a limit on the share of non-synchronous supply.\n"
+        "- **Without** `yes`, `non_synchronous_limit` is ignored."),
+    ("group", "include_stochastics"): (
+        "[yes/no] Includes the stochastic branches to be used for the nodes/units/connections in this group (a node of a commodity in the group also makes the commodity's stochastic-time price per forecast)",
+        "[yes/no] Whether the group's nodes, units and connections use the stochastic branches.\n"
+        "- A commodity of a node in the group also gets a **stochastic price** per forecast."),
     ("group", "inertia_limit"): (
         "[MWs] Minimum synchronous inertia in the group. Used only when has_inertia is yes. No value (or 0) means no requirement. Constant, period, time or period+time. A time map must give a value for every time step of the solve (a missing time step is an error). Over a coarse time step the row uses the step mean. -inf also means no requirement in that period or time step. With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no requirement for the whole solve step (a warning says so).",
-        "[MWs] Minimum synchronous inertia in the group. Used only when has_inertia is yes. No value (or 0) means no requirement.\n"
-        "\n"
-        "Constant, period, time or period+time. A time map must give a value for every time step of the solve (a missing time step is an error). Over a coarse time step the row uses the step mean.\n"
-        "\n"
-        "A -inf value also means no requirement in that period or time step. With a solve's new_stepduration, a solve step that combines -inf time steps with finite ones has no requirement for the whole solve step (a warning says so)."),
+        "[MWs] Smallest synchronous inertia in the group.\n"
+        "- **Works only** with `has_inertia` `yes`.\n"
+        "- **No value**, 0 or `-inf` means no requirement.\n"
+        "- A time map must give **every time step** of the solve.\n"
+        "- Constant, period, time or period+time."),
+    ("group", "invest_max_period"): (
+        "[MW or MWh] Largest allowed capacity coming online in each period, summed over the group's units and connections (MW) and storage nodes (MWh). With a construction lead time, the investment is decided earlier. Constant or period. inf means no limit in that period.",
+        "[MW or MWh] Largest new capacity of the group's members coming online in each period.\n"
+        "- It **sums** units and connections in MW, and storages in MWh.\n"
+        "- **Works only** with an `invest_method` that has period limits.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
+    ("group", "invest_max_total"): (
+        "[MW or MWh] Largest allowed total investment of the group over all solves. Every investment decision counts; retirements do not reduce it. Constant.",
+        "[MW or MWh] Largest total investment of the group's members over all solves.\n"
+        "- **Every decision counts**, and retirements do not reduce it.\n"
+        "- **Works only** with an `invest_method` that has total limits.\n"
+        "- Constant."),
     ("group", "invest_method"): (
         "[choice] How the group limits investment and retirement of its members. not_active: the group sets no limits. invest / retire / invest_retire: which decisions the limits apply to. _period uses the …_period limits, _total the …_total limits, _period_total both. no_limit: no limits even if values are set. cumulative_limits: uses the cumulative capacity limits.",
-        "[choice] How the group limits investment and retirement of its members.\n"
-        "\n"
-        "- not_active: the group sets no limits.\n"
-        "- invest / retire / invest_retire: which decisions the limits apply to; the suffix _period uses the …_period limits, _total the …_total limits, _period_total both.\n"
-        "- no_limit: no limits even if values are set.\n"
-        "- cumulative_limits: uses the cumulative capacity limits."),
+        "[choice] Whether the group limits the investments and retirements of its members.\n"
+        "- `not_active` (default): the group sets **no limits**.\n"
+        "- `invest_...`, `retire_...`, `invest_retire_...`: the limits apply to **investments**, **retirements** or both.\n"
+        "- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n"
+        "- `..._no_limit`: the group sets **no limits**, even where values are given.\n"
+        "- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service."),
+    ("group", "invest_min_period"): (
+        "[MW or MWh] Smallest required capacity coming online in each period, summed over the group's units and connections (MW) and storage nodes (MWh). With a construction lead time, the investment is decided earlier. Constant or period. 0 or -inf means no minimum in that period.",
+        "[MW or MWh] Smallest new capacity of the group's members coming online in each period.\n"
+        "- It **sums** units and connections in MW, and storages in MWh.\n"
+        "- **Works only** with an `invest_method` that has period limits.\n"
+        "- 0 or `-inf` means **no minimum** in that period.\n"
+        "- Constant or period."),
+    ("group", "invest_min_total"): (
+        "[MW or MWh] Smallest required total investment of the group over all solves. Every investment decision counts; retirements do not reduce it. Constant.",
+        "[MW or MWh] Smallest total investment of the group's members over all solves.\n"
+        "- **Every decision counts**, and retirements do not reduce it.\n"
+        "- **Works only** with an `invest_method` that has total limits.\n"
+        "- Constant."),
     ("group", "new_stepduration"): (
         "[hours] Balances the energy of the group's nodes once per step of this length instead of every time step, e.g. daily hydrogen next to hourly electricity. Within the step, energy can move freely between time steps, and a storage node has one state per step. A unit or connection whose nodes are all in such groups also uses the longer step: it has one flow, units online and reserve per step, so the model gets smaller. Its limits, and rows that combine only such units and connections, apply to their average over the step, and ramp limits apply between steps. Units and connections with a node outside these groups keep the solve's time step, and so do those with a delay (an info line names them). Listing units or connections has no effect. Must be a multiple of the solve's step.",
-        "[hours] Balances the energy of the group's nodes once per step of this length instead of every time step, e.g. daily hydrogen next to hourly electricity.\n"
-        "\n"
-        "Within the step, energy can move freely between time steps, and a storage node has one state per step.\n"
-        "\n"
-        "A unit or connection whose nodes are all in such groups also uses the longer step: it has one flow, units online and reserve per step, so the model gets smaller. Its limits, and rows that combine only such units and connections, apply to their average over the step, and ramp limits apply between steps.\n"
-        "\n"
-        "Units and connections with a node outside these groups keep the solve's time step, and so do those with a delay (an info line names them). Listing units or connections has no effect. Must be a multiple of the solve's step."),
+        "[hours] Length of the step over which the group's nodes balance, e.g. 24 for daily hydrogen.\n"
+        "- Energy can **move freely** between the time steps within the step.\n"
+        "- Units and connections with **all their nodes** in such groups use the longer step too.\n"
+        "- It must be a **multiple** of the solve's time step.\n"
+        "- Constant."),
     ("group", "non_synchronous_limit"): (
         "[-] e.g. 0.8 means 80%. Largest share of non-synchronous supply in the group, measured against the real demand. Flows between the group's nodes do not count. Used only when has_non_synchronous is yes; no value means 0. Constant, period, time or period+time. A time map must give a value for every time step of the solve (a missing time step is an error). Over a coarse time step the row uses the step mean. inf means no limit in that period or time step. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).",
-        "[-] e.g. 0.8 means 80%. Largest share of non-synchronous supply in the group, measured against the real demand. Flows between the group's nodes do not count.\n"
-        "\n"
-        "Used only when has_non_synchronous is yes; no value means 0. inf means no limit in that period or time step.\n"
-        "\n"
-        "A time map must give a value for every time step of the solve (a missing time step is an error). Over a coarse time step the row uses the step mean. With a solve's new_stepduration, a solve step that combines inf time steps with finite ones has no limit for the whole solve step (a warning says so).\n"
-        "\n"
-        "Constant, period, time or period+time."),
+        "[-] Largest share of non-synchronous supply in the group, e.g. 0.8 for 80%.\n"
+        "- **Works only** with `has_non_synchronous` `yes`.\n"
+        "- It is a share of the **real demand**: flows between the group's nodes do not count.\n"
+        "- **No value** means 0, and `inf` means no limit.\n"
+        "- Constant, period, time or period+time."),
+    ("group", "penalty_capacity_margin"): (
+        "[CUR/kW/a] Penalty for violating the capacity margin constraint. Uses operational discounting (not annualized over a payback time like investment costs), so the value is not directly comparable to annualized investment costs. Constant or period.",
+        "[CUR/kW/a] Penalty for capacity missing from the capacity margin.\n"
+        "- It is **discounted as an operational cost**, not annualised like investment costs.\n"
+        "- Constant or period."),
+    ("group", "penalty_inertia"): (
+        "[CUR/MWs per hour] Penalty for violating the inertia constraint. Cost scales with the duration of the violation. Constant or period.",
+        "[CUR/MWs per hour] Penalty for inertia missing from `inertia_limit`.\n"
+        "- The cost **scales** with the duration of the shortfall.\n"
+        "- Constant or period."),
+    ("group", "penalty_non_synchronous"): (
+        "[CUR/MWh] Penalty for violating the non synchronous constraint. Constant or period.",
+        "[CUR/MWh] Penalty for non-synchronous supply above `non_synchronous_limit`.\n"
+        "- Constant or period."),
     ("group", "print_dispatch"): (
         "[yes/no] Combines unit/connection flows, flowGroup aggregated flows, and other balance elements (slack, demand, internal_losses, etc.) into a set of timeseries and a preconfigured plot per group. Also gives the group's ramp envelope (ramp_envelope_t: how much the flows at its member nodes could still change toward the next step, next to the net-load ramp) and its Ramp envelope and Ramp frequency plots.",
-        "[yes/no] Combines unit/connection flows, flowGroup aggregated flows, and other balance elements (slack, demand, internal_losses, etc.) into a set of timeseries and a preconfigured plot per group.\n"
-        "\n"
-        "Also gives the group's ramp envelope (ramp_envelope_t: how much the flows at its member nodes could still change toward the next step, next to the net-load ramp) and its Ramp envelope and Ramp frequency plots."),
+        "[yes/no] Whether to output the dispatch time series and plot of the group.\n"
+        "- They **combine** the flows, flowGroup flows and other balance items of the group's nodes.\n"
+        "- The group also gets its **ramp envelope**, with the Ramp envelope and Ramp frequency plots."),
+    ("group", "print_indicators"): (
+        "[yes/no] Output indicators for the set of nodes in the group (Loss of Load, VRE generation, etc.).",
+        "[yes/no] Whether to output indicators of the group's nodes, such as loss of load and VRE generation."),
+    ("group", "reference_node"): (
+        "[name] Name of the reference bus node (angle fixed to zero) for DC power flow. Optional — if not specified, automatically selected as the node with the largest existing capacity in each connected component of the DC power flow network.",
+        "[name] Reference node of DC power flow, whose angle is fixed to zero.\n"
+        "- **No value** picks the node with the largest existing capacity in each connected part of the network.\n"
+        "- Constant."),
+    ("group", "retire_max_period"): (
+        "[MW or MWh] Largest allowed retirement in each period, summed over the group's members. Needs a retire …_period option in the group's invest_method. Constant or period. inf means no limit in that period.",
+        "[MW or MWh] Largest capacity of the group's members retired in each period.\n"
+        "- **Works only** with an `invest_method` that retires with period limits.\n"
+        "- `inf` means **no limit** in that period.\n"
+        "- Constant or period."),
+    ("group", "retire_max_total"): (
+        "[MW or MWh] Largest allowed total retirement of the group over all solves. Needs a retire …_total option in the group's invest_method. Constant.",
+        "[MW or MWh] Largest total retirement of the group's members over all solves.\n"
+        "- **Works only** with an `invest_method` that retires with total limits.\n"
+        "- Constant."),
+    ("group", "retire_min_period"): (
+        "[MW or MWh] Smallest required retirement in each period, summed over the group's members. Needs a retire …_period option in the group's invest_method. Constant or period. 0 or -inf means no minimum in that period.",
+        "[MW or MWh] Smallest capacity of the group's members retired in each period.\n"
+        "- **Works only** with an `invest_method` that retires with period limits.\n"
+        "- 0 or `-inf` means **no minimum** in that period.\n"
+        "- Constant or period."),
+    ("group", "retire_min_total"): (
+        "[MW or MWh] Smallest required total retirement of the group over all solves. Needs a retire …_total option in the group's invest_method. Constant.",
+        "[MW or MWh] Smallest total retirement of the group's members over all solves.\n"
+        "- **Works only** with an `invest_method` that retires with total limits.\n"
+        "- Constant."),
+    ("group", "share_loss_of_load"): (
+        "[choice] Force the upward slack of the nodes in this group to be equal or inflow (demand) weighted",
+        "[choice] Sharing of loss of load (upward slack) among the group's nodes, not applied by the model.\n"
+        "- The model **ignores** it: each node keeps its own loss of load.\n"
+        "- `no` (default), `equal` and `inflow_weighted` all give the **same** results."),
     ("group", "transfer_method"): (
         "[choice] Override transfer_method for all connections within this nodeGroup. Options: use_connection_transfer_methods (default, no override), no_losses_no_variable_cost, regular, exclusive_mip, variable_cost_only, unidirectional, dc_power_flow_with_angles. Setting 'unidirectional' gates every member connection to one-way flow (source → sink only). Setting 'dc_power_flow_with_angles' uses B-theta DC power flow (requires reactance on connections).",
-        "[choice] Override transfer_method for all connections within this nodeGroup.\n"
-        "\n"
-        "- use_connection_transfer_methods (default): no override.\n"
-        "- no_losses_no_variable_cost, regular, exclusive_mip, variable_cost_only: used by every member connection.\n"
-        "- unidirectional: gates every member connection to one-way flow (source → sink only).\n"
-        "- dc_power_flow_with_angles: uses B-theta DC power flow (requires reactance on connections)."),
+        "[choice] Transfer method of all connections between the group's nodes, over their own.\n"
+        "- `use_connection_transfer_methods` (default): the group sets **no override**.\n"
+        "- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n"
+        "- `unidirectional`: every member flows **one way**, from the first node to the second.\n"
+        "- `dc_power_flow_with_angles`: the members use **DC power flow**, and each needs a `reactance`."),
     ("group", "use_for_representative_periods"): (
         "[yes/no] A flag whether this group of nodes is an aggregation unit for net-load representative-period selection. When 'yes', the representative-periods preprocessor aggregates the member nodes' net load (demand minus available VRE) into a single regional signal used for clustering; when 'no' (default) the group is ignored by that selection. If no group carries the flag, the selection falls back to per-node net-load signals.",
-        "[yes/no] A flag whether this group of nodes is an aggregation unit for net-load representative-period selection.\n"
-        "\n"
-        "- yes: the representative-periods preprocessor aggregates the member nodes' net load (demand minus available VRE) into a single regional signal used for clustering.\n"
-        "- no (default): the group is ignored by that selection.\n"
-        "\n"
-        "If no group carries the flag, the selection falls back to per-node net-load signals."),
+        "[yes/no] Whether the group's net load is one signal in the selection of representative periods.\n"
+        "- `yes` **sums** the member nodes' net load (demand minus available VRE) into one regional signal.\n"
+        "- **Without** any such group, the selection uses the net load of each node."),
     ("model", "discount_offset_investment"): (
         "[years] Where in each year the yearly investment payments and the yearly salvage credits fall, counted from the start of the year, between 0 and 1: 0 (default) the start, 1 the end. The loan over payback_time is sized so that, at the entity's discount_rate, its payments are worth invest_cost when the capacity starts to operate, at any offset; the salvage credits are sized the same way. The offset moves the payments and credits that social_discount_rate weighs. No effect when both rates are 0. Constant.",
         "[years] Where in each year the yearly investment payments and the yearly salvage credits fall, counted from the start of the year, between 0 and 1.\n"

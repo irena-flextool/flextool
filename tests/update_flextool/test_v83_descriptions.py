@@ -82,7 +82,7 @@ def test_v25_to_83_descriptions_are_the_shipped_ones(v82_schema_db_url: str, tmp
     assert held[("node", "penalty_up")] == "my own text"
     for cls in ("unit", "connection"):
         assert held[(cls, "virtual_unitsize")] == _at_current((cls, "virtual_unitsize"), NEW_UNIT_SIZE), cls
-    assert held[("group", "co2_method")] == NEW_CO2_METHOD
+    assert held[("group", "co2_method")] == _at_current(("group", "co2_method"), NEW_CO2_METHOD)
     assert "solver" not in lists and solver == "solvers"
     assert runner._current_version_ro(_path(url), None) == FLEXTOOL_DB_VERSION
 
@@ -106,7 +106,7 @@ def test_co2_method_text_whatever_the_default(v82_schema_db_url: str, tmp_path: 
     _migrate(url)
     with open_database_mapping(url) as db:
         pdef = _definition(db, "group", "co2_method")
-        assert pdef["description"] == NEW_CO2_METHOD
+        assert pdef["description"] == _at_current(("group", "co2_method"), NEW_CO2_METHOD)
         assert pdef["parsed_value"] == (None if default == "null" else default)
 
 

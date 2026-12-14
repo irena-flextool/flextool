@@ -198,32 +198,18 @@ def _v87_flowgroup_fee_definitions(db) -> None:
 
 # --- compliance fees on the CO2 caps -----------------------------------------------------------------------------
 
-#: The end of the CO2-cap fee texts: the ladder (after "Constant, period or " / "Constant or "), the fee values and
-#: the CO2 price under a fee.
-_CO2_FEE_LADDER = (
-    "a fee ladder: a map over 'tier' of price and quantity{period}; a ladder's prices must not decrease from one tier "
-    "to the next, each tier's quantity is in {unit}, and beyond a finite last tier the cap is hard.{extra}\n"
-    "\n"
-    "- Not set or inf: no fee (the cap stays hard).\n"
-    "- 0: no cap (with a warning).\n"
-    "- A negative fee is an error.\n"
-    "\n"
-    "The CO2 price of the cap is then at most the fee.")
 _CO2_FEE_PERIOD_TEXT = (
-    "[CUR/tCO2] Compliance fee for the group's CO2 emissions going above co2_max_period: each tonne above the cap costs "
-    "this fee (e.g. the excess-emission penalty of an emission trading system), instead of the cap being hard.\n"
-    "\n"
-    "In a rolling solve or a chain of solves the fee is settled once from the realized emissions of the period.\n"
-    "\n"
-    "Constant, period or "
-    + _CO2_FEE_LADDER.format(period=", optionally under 'period'", unit="tCO2/a", extra=" No time series."))
+    "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_period`, instead of a hard cap.\n"
+    "- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n"
+    "- The CO2 price of the cap is **at most** the fee.\n"
+    "- A **fee ladder** prices each tier, and its prices must not decrease.\n"
+    "- Constant, period, or a ladder: a map over tier of price and quantity, optionally under period.")
 _CO2_FEE_TOTAL_TEXT = (
-    "[CUR/tCO2] Compliance fee for the group's CO2 emissions going above co2_max_total: each tonne above the cap over the "
-    "model horizon costs this fee, instead of the cap being hard.\n"
-    "\n"
-    "In a rolling solve or a chain of solves the fee is settled once from the realized emissions.\n"
-    "\n"
-    "Constant or " + _CO2_FEE_LADDER.format(period="", unit="tCO2", extra=""))
+    "[CUR/tCO2] Fee for each tonne of the group's CO2 above `co2_max_total`, instead of a hard cap.\n"
+    "- **No value** or `inf` keeps the cap hard, and 0 removes the cap.\n"
+    "- The CO2 price of the cap is **at most** the fee.\n"
+    "- A **fee ladder** prices each tier, and its prices must not decrease.\n"
+    "- Constant, or a ladder: a map over tier of price and quantity.")
 
 #: ``(class, name, description, type list)`` of each CO2-cap fee definition (in the group ``emission``).
 V87_CO2_FEE_DEFINITIONS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
@@ -290,10 +276,11 @@ _BALANCE_WINDOW_STORAGE_TEXT = (
     "- It does **not work** with `bind_intraperiod_blocks`.\n"
     "- Constant or period.")
 _BALANCE_WINDOW_GROUP_TEXT = (
-    "[hours] Storage balance window of the group: the summed state of the group's storages (group__storage) at the end "
-    "of each window of this many hours equals the sum at the start of the window.\n"
-    "\n"
-    "A storage may end a window lower and another higher. Not with bind_intraperiod_blocks." + _WINDOW_RULES)
+    "[hours] Length of a balance window of the group's storages together: their summed state ends where it started.\n"
+    "- One storage may end a window **lower** and another higher.\n"
+    "- **No value** means no window.\n"
+    "- It does **not work** with `bind_intraperiod_blocks`.\n"
+    "- Constant or period.")
 
 #: ``(class, name, description, parameter group, group colour, group priority)`` of the window definitions.
 V87_WINDOW_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
@@ -378,17 +365,6 @@ def _v87_window_limit_definitions(db) -> None:
 
 # --- time windows: max holding time -----------------------------------------------------------------------------
 
-#: The end of the holding-time texts: the baseline, the restrictions and the shapes.
-_HOLDING_RULES = (
-    "\n\n"
-    "The baseline is storage_state_reference_value x the energy capacity (constant or period, whatever the "
-    "storage_solve_horizon_method); the storage starts at the baseline and ends at it at the end of each cycle of its "
-    "storage_binding_method.\n"
-    "\n"
-    "Not with bind_intraperiod_blocks or the *_blended_weights methods, nor with a storage_start_end_method that "
-    "fixes the start or the end. At least one time step long. Not set: no limit in that direction.\n"
-    "\n"
-    "Constant or period.")
 _ADVANCE_STORAGE_TEXT = (
     "[hours] Longest time energy can be stored above the baseline (load moved earlier).\n"
     "- The **baseline** is `storage_state_reference_value` times the energy capacity.\n"
@@ -400,15 +376,17 @@ _DELAY_STORAGE_TEXT = (
     "- **No value** means no limit.\n"
     "- Constant or period.")
 _ADVANCE_GROUP_TEXT = (
-    "[hours] Max holding time of load moved earlier, for the group's storages together (group__storage): their summed "
-    "state above their summed baselines is at most what entered them in the last this many hours.\n"
-    "\n"
-    "The storages need the same storage_binding_method." + _HOLDING_RULES)
+    "[hours] Longest time the group's storages together can hold energy above their baselines (load moved earlier).\n"
+    "- The storages need the **same** `storage_binding_method`.\n"
+    "- The **baseline** is `storage_state_reference_value` times the energy capacity.\n"
+    "- **No value** means no limit.\n"
+    "- Constant or period.")
 _DELAY_GROUP_TEXT = (
-    "[hours] Max holding time of load moved later, for the group's storages together (group__storage): their summed "
-    "state below their summed baselines is at most what left them in the last this many hours.\n"
-    "\n"
-    "The storages need the same storage_binding_method." + _HOLDING_RULES)
+    "[hours] Longest time the group's storages together can stay below their baselines (load moved later).\n"
+    "- The storages need the **same** `storage_binding_method`.\n"
+    "- The **baseline** is `storage_state_reference_value` times the energy capacity.\n"
+    "- **No value** means no limit.\n"
+    "- Constant or period.")
 
 #: ``(class, name, description, parameter group, group colour, group priority)`` of the holding-time definitions.
 V87_HOLDING_DEFINITIONS: tuple[tuple[str, str, str, str, str, int], ...] = (
