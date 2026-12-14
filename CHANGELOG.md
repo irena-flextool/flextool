@@ -18,6 +18,13 @@ Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
+- **A user constraint without its own `sense` is an `equal` constraint everywhere.** `sense` defaults to `equal`,
+  but two places read only stored values: when no user constraint of the model had a stored `sense`, none of them
+  was applied; and a `period_total` constraint without one was not checked against the rolls of a rolling solve, so
+  a roll that held only part of a period wrote the whole period's row for that part. Such a constraint now holds as
+  `left side = constant`, and a rolling solve treats it as any other `period_total` constraint (left out of rolls
+  that split a period, with the warning, or an error when no solve enforces it). Models where every user constraint
+  has a stored `sense`, or where some constraint has one and no `period_total` constraint lacks one, do not change.
 - **A rolling solve needs a positive `rolling_solve_horizon` and `rolling_solve_jump`, the horizon at least the
   jump.** A `rolling_window` solve without one of them, with a value of 0 or less, or with a horizon shorter than the
   jump now stops the run before the solve with an input error naming the solve and the parameter. Before, a missing

@@ -52,6 +52,7 @@ from flextool.engine.input._lifetime_roles import (
     resolve_lifetime_method,
     role_sources,
 )
+from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS
 from flextool.engine.preprocess.params._existing import (
@@ -935,7 +936,7 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
         for g in sorted(flagged - set(values)):
             run_warnings.warn("W-0102", g, limit=limit,
                               details={g: f"{flag} = {on}: {_GROUP_LIMIT_ABSENT[limit]}"})
-    default = _definition_default(db, "group", "co2_method")
+    default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name="co2_method")
                if pv["type"] is not None}
@@ -1076,7 +1077,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
                     items.append((f"inertia for group '{g}'", n))
     if remapped:
         return items
-    default_pm = str(_definition_default(db, "unit__node__profile", "profile_method") or "upper_limit")
+    default_pm = str(parameter_definition_default(db, "unit__node__profile", "profile_method") or "upper_limit")
     pm = _str_values(db, "unit__node__profile", "profile_method")
     for ent in db.find_entities(entity_class_name="unit__node__profile"):
         byname = tuple(ent["entity_byname"])
@@ -1084,7 +1085,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
         method = pm.get(byname, default_pm)
         if u == unit and n in on and method in ("lower_limit", "fixed"):
             items.append((f"profile '{prof}' ({method})", n))
-    default_sense = str(_definition_default(db, "constraint", "sense") or "equal")
+    default_sense = str(parameter_definition_default(db, "constraint", "sense") or "equal")
     senses = {k[0]: v for k, v in _str_values(db, "constraint", "sense").items()}
     for pv in db.find_parameter_values(entity_class_name="unit__inputNode",
                                        parameter_definition_name="constraint_flow_coeff"):
@@ -1145,7 +1146,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     from flextool.engine.input._piecewise_curve import curves_by_unit, piecewise_unit_flags, rises_first, segment
     from flextool.input_derivation._piecewise import parse_piecewise_curves
 
-    default_ct = str(_definition_default(db, "unit", "conversion_method") or "constant_efficiency")
+    default_ct = str(parameter_definition_default(db, "unit", "conversion_method") or "constant_efficiency")
     cts = {k[0]: v for k, v in _str_values(db, "unit", "conversion_method").items()}
     units = _entity_names(db, "unit")
     pw = sorted(u for u in units if cts.get(u, default_ct) == "piecewise_linear")
@@ -1198,8 +1199,8 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     # W7 inertia: a unit without online variables (or a solve that leaves them out) counts inertia from its flow.
     startup = {k[0]: v for k, v in _str_values(db, "unit", "startup_method").items()}
     min_time = {k[0]: v for k, v in _str_values(db, "unit", "minimum_time_method").items()}
-    default_startup = str(_definition_default(db, "unit", "startup_method") or "no_startup")
-    default_min_time = str(_definition_default(db, "unit", "minimum_time_method") or "none")
+    default_startup = str(parameter_definition_default(db, "unit", "startup_method") or "no_startup")
+    default_min_time = str(parameter_definition_default(db, "unit", "minimum_time_method") or "none")
     # Only the solves the scenario runs (a solve that no model runs leaves nothing out).
     from flextool.engine.input._timeline_rules import time_structure_from_backend
     run = set(_used_solves(time_structure_from_backend(_RowsView(db))))
@@ -1464,7 +1465,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
                 if byname[0] in anti_energy:
                     supplied.add(byname[1])
                     drained.add(byname[1])
-    default_transfer = str(_definition_default(db, "connection", "transfer_method") or "regular")
+    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method") or "regular")
     transfer = {k[0]: v for k, v in _str_values(db, "connection", "transfer_method").items()}
     group_methods = {k[0]: v for k, v in _str_values(db, "group", "transfer_method").items()
                      if v != "use_connection_transfer_methods"}
@@ -1510,9 +1511,9 @@ def warn_node_connections(db) -> None:
       storage state is the other side).  When in doubt the check stays silent: a missed warning is better than a
       wrong one.
     """
-    default_type = str(_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_method = str(_definition_default(db, "node", "inflow_method") or "use_original")
+    default_method = str(parameter_definition_default(db, "node", "inflow_method") or "use_original")
     methods = {k[0]: v for k, v in _str_values(db, "node", "inflow_method").items()}
     inflow_alt: dict[str, str] = {}
     inflow_in: set[str] = set()   # a positive inflow somewhere: the inflow supplies the node
@@ -1670,7 +1671,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
             member_capacity.setdefault(ent["entity_byname"][0], []).append((cls[7:], ent["entity_byname"][1]))
     connection_ends = {ent["entity_byname"][0]: list(ent["entity_byname"][1:])
                        for ent in db.find_entities(entity_class_name="connection__node__node")}
-    default_node_type = str(_definition_default(db, "node", "node_type") or "balance")
+    default_node_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
@@ -1930,7 +1931,7 @@ _FLOW_ONLY_ARC_PARAMETERS: tuple[str, ...] = (
 def startup_input_methods(db) -> dict[tuple[str, str], str]:
     """``{(unit, node): startup_input_method}`` of every ``unit__inputNode`` arc of the scenario (the explicit value,
     else the definition's default ``just_input``)."""
-    default = _definition_default(db, "unit__inputNode", "startup_input_method") or "just_input"
+    default = parameter_definition_default(db, "unit__inputNode", "startup_input_method") or "just_input"
     explicit = {(k[0], k[1]): v for k, v in _str_values(db, "unit__inputNode", "startup_input_method").items()}
     return {(u, n): explicit.get((u, n), str(default))
             for u, nodes in _arcs(db, "unit__inputNode").items() for n in nodes}
@@ -2026,7 +2027,7 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
     for arc, params in sorted(flow_params.items()):
         run_warnings.warn("W-0207", arc, details={arc: ", ".join(params)})
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_type = str(_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     commodity_nodes = {ent["entity_byname"][1] for ent in db.find_entities(entity_class_name="commodity__node")}
     for u, n in sorted(roles):
         if node_types.get(n, default_type) == "commodity" and n not in commodity_nodes:
@@ -2226,18 +2227,6 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
 # code for the pass.
 
 
-def _definition_default(db, entity_class: str, parameter: str):
-    """The parsed default value of a parameter definition (None when unset or unreadable)."""
-    for item in db.find_parameter_definitions(entity_class_name=entity_class, name=parameter):
-        if item["default_type"] is None or item["default_value"] is None:
-            return None
-        try:
-            return api.from_database(item["default_value"], item["default_type"])
-        except Exception:  # noqa: BLE001 - an unreadable default is treated as unset
-            return None
-    return None
-
-
 def _entity_names(db, entity_class: str) -> set[str]:
     return {ent["entity_byname"][0] for ent in db.find_entities(entity_class_name=entity_class)}
 
@@ -2326,7 +2315,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     entered = ({(cls, tuple(elements)): key for key, (cls, elements, _method, _sink) in view.profile_links.items()}
                if view is not None else {})
     entered_method = _str_values(db, "storage__profile", "profile_method")
-    entered_default = _definition_default(db, "storage__profile", "profile_method")
+    entered_default = parameter_definition_default(db, "storage__profile", "profile_method")
     entered_default = str(entered_default) if entered_default is not None else "none"
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
@@ -2334,7 +2323,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
         if not links:
             continue
         authored = _str_values(db, link_class, "profile_method")
-        default = _definition_default(db, link_class, "profile_method")
+        default = parameter_definition_default(db, link_class, "profile_method")
         default = str(default) if default is not None else "none"
         owner = link_class.split("__")[0]
         for link in sorted(links):
@@ -2377,7 +2366,7 @@ def _max_flow_unconstrained(db) -> float:
         vals = _numeric_values(pv["parsed_value"]) if pv["type"] is not None else []
         if vals:
             return max(vals)
-    default = _definition_default(db, "model", "max_flow_for_unconstrained_variables")
+    default = parameter_definition_default(db, "model", "max_flow_for_unconstrained_variables")
     return float(default) if isinstance(default, (int, float)) else 1e6
 
 
@@ -2423,7 +2412,7 @@ def validate_zero_conversion_coeff(db) -> None:
         if group in limiting:
             tied.add((unit, node))
     authored = _str_values(db, "unit__node__profile", "profile_method")
-    default = _definition_default(db, "unit__node__profile", "profile_method")
+    default = parameter_definition_default(db, "unit__node__profile", "profile_method")
     for ent in db.find_entities(entity_class_name="unit__node__profile"):
         link = tuple(ent["entity_byname"])
         if authored.get(link, str(default)) in ("upper_limit", "fixed"):
@@ -2691,7 +2680,7 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
     cost, years = entities_with(LIFE_EXTENSION_COST), entities_with(LIFE_EXTENSION_YEARS)
     with_life = entities_with(LIFETIME_TECHNICAL)
     db = getattr(src, "_db", src)
-    default_method = str(_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
+    default_method = str(parameter_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
     methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
     automatic = sorted(e for e in (cost | years) & with_life
                        if resolve_lifetime_method(methods.get(e, default_method), e in with_life)
@@ -2890,7 +2879,7 @@ def warn_profiles_as_percent(src, provider) -> None:
 
     db = getattr(src, "_db", src)
     authored = _str_values(src, "unit__node__profile", "profile_method")
-    default = _definition_default(db, "unit__node__profile", "profile_method")
+    default = parameter_definition_default(db, "unit__node__profile", "profile_method")
     limiting = {ent["entity_byname"][2] for ent in db.find_entities(entity_class_name="unit__node__profile")
                 if authored.get(tuple(ent["entity_byname"]), str(default)) in ("upper_limit", "fixed")}
     if not limiting:

@@ -104,6 +104,18 @@ def _database_location(db: api.DatabaseMapping) -> str:
     return str(url)
 
 
+def parameter_definition_default(db, entity_class: str, parameter: str):
+    """The parsed schema default of a parameter definition (None when unset or unreadable)."""
+    for item in db.find_parameter_definitions(entity_class_name=entity_class, name=parameter):
+        if item["default_type"] is None or item["default_value"] is None:
+            return None
+        try:
+            return api.from_database(item["default_value"], item["default_type"])
+        except Exception:  # noqa: BLE001 - an unreadable default is treated as unset
+            return None
+    return None
+
+
 def get_single_entities(db: api.DatabaseMapping, entity_class_name: str) -> list[str]:
     """Return a list of entity names for a single-dimension entity class."""
     return [entity["entity_byname"][0] for entity in db.find_entities(entity_class_name=entity_class_name)]

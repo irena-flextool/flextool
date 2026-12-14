@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 import spinedb_api as api
 
+from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import sqlite_url_string
 
@@ -887,14 +888,15 @@ class SolveConfig:
         disabled = {name for name, value in params_to_dict(
             db=db, cl="constraint", par="is_enabled", mode=DictMode.DICT
         ).items() if value == "no"}
-        # Only a constraint with a sense has rows (flex_data builds cdt_* from the sense); one without would
-        # trigger a spurious rolling warning or the "no solve enforces" error.
-        with_sense = {name for name, value in params_to_dict(
-            db=db, cl="constraint", par="sense", mode=DictMode.DICT
-        ).items() if value in ("equal", "less_than", "greater_than")}
+        # Only a constraint with a sense has rows (flex_data builds cdt_* from the sense, the schema default for a
+        # constraint without a stored one); one without would trigger a spurious rolling warning or the "no solve
+        # enforces" error.
+        senses = params_to_dict(db=db, cl="constraint", par="sense", mode=DictMode.DICT)
+        default_sense = parameter_definition_default(db, "constraint", "sense")
         obj.period_total_constraints = sorted(
             name for name, value in period_method.items()
-            if value == "period_total" and name not in disabled and name in with_sense
+            if value == "period_total" and name not in disabled
+            and senses.get(name, default_sense) in ("equal", "less_than", "greater_than")
         )
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()

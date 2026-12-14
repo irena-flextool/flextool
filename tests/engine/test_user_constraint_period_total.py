@@ -436,14 +436,25 @@ def test_rolling_split_period_without_another_solve_is_an_error(tmp_path_factory
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("pt_roll_only_w"))
 
 
-def test_period_total_without_a_sense_is_not_checked(tmp_path_factory) -> None:
-    """A period_total constraint without a ``sense`` has no rows anywhere: the split rolls neither warn nor stop
-    the run."""
-    values = [v for v in _values(extra=_rolling(2.0, 4.0)) if not (v[0] == "constraint" and v[2] == "sense")]
-    steps = _roll_steps_values(tmp_path_factory, "pt_roll_nosense", values)
-    assert list(steps) == [f"{ROLL}_roll_0", f"{ROLL}_roll_1"]
-    for step in steps.values():
-        assert not step.flex_data.user_constraint_period_total_off
+def test_period_total_without_a_sense_is_checked_as_equal(tmp_path_factory, caplog) -> None:
+    """A period_total constraint without a stored ``sense`` takes the schema default ``equal`` — the LP gives it
+    rows — so split rolls treat it as one with ``sense = equal``: after the single solve of p2020 (which writes the
+    row), the 2-h rolls leave the row out with the same warning, and every step solves as with the stored sense."""
+    caplog.set_level(logging.WARNING, logger="flextool.engine.solve._recursive_solve")
+    extra = _rolling(2.0, 4.0, also_single=True)
+    without = [v for v in _values(extra=extra) if not (v[0] == "constraint" and v[2] == "sense")]
+    steps = _roll_steps_values(tmp_path_factory, "pt_roll_nosense", without)
+    warned = [r.getMessage() for r in caplog.records if "period_total" in r.getMessage()]
+    equal = _roll_steps_values(tmp_path_factory, "pt_roll_equal", _values(extra=extra, sense="equal"))
+    assert list(steps) == list(equal) == [SOLVE, f"{ROLL}_roll_0", f"{ROLL}_roll_1"]
+    eq_pt = "process_constraint_equal_period_total"
+    assert list(row_terms(build(steps[SOLVE].flex_data), eq_pt, "c,")) == [f"{eq_pt}[c,p2020]"]
+    for name in (f"{ROLL}_roll_0", f"{ROLL}_roll_1"):
+        assert steps[name].flex_data.user_constraint_period_total_off
+        assert equal[name].flex_data.user_constraint_period_total_off
+    for name in steps:
+        assert steps[name].solution.obj == pytest.approx(equal[name].solution.obj, rel=1e-12)
+    assert len(warned) == 1 and "'c'" in warned[0] and f"rolling solve '{ROLL}'" in warned[0], warned
 
 
 def _roll_steps_values(tmp_path_factory, alt: str, values: list) -> dict:

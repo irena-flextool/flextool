@@ -50,7 +50,7 @@ from flextool.engine.input._piecewise_curve import curves_by_unit, rises_first, 
 from flextool.input_derivation._method_constants import MIN_TIME_ENABLES, STARTUP_CLASSES, startup_class
 from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._specs import METHODS_MAPPING
-from flextool.input_derivation._validators import _definition_default
+from flextool.engine.input._db_reader import parameter_definition_default
 
 
 def write_startup_classes(provider) -> None:
@@ -131,7 +131,7 @@ def derive_process_method(
     # ``params/_derived._process_method._classify_process_method``); a process absent from the map reads ``no_startup`` ---
     startup_method_map: dict[str, str] = {}
     for cl in ["unit", "connection"]:
-        default_sm = _definition_default(backend, cl, "startup_method")
+        default_sm = parameter_definition_default(backend, cl, "startup_method")
         if default_sm is not None:
             for entity in backend.find_entities(entity_class_name=cl):
                 startup_method_map[entity["entity_byname"][0]] = str(default_sm)
@@ -147,7 +147,7 @@ def derive_process_method(
     # rule, ``params/_derived._scope._min_time_methods``) ---
     units = [entity["entity_byname"][0] for entity in backend.find_entities(entity_class_name="unit")]
     explicit_mtm = _explicit_values(backend, "minimum_time_method")
-    default_mtm = _definition_default(backend, "unit", "minimum_time_method")
+    default_mtm = parameter_definition_default(backend, "unit", "minimum_time_method")
     default_mtm = "none" if default_mtm is None else str(default_mtm)
     minimum_time_method_map = {u: str(explicit_mtm.get(u, default_mtm)) for u in units}
 
@@ -327,7 +327,7 @@ def _unit_times(backend, units: list[str], parameter: str) -> dict[str, float]:
     above 0, as the engine reads it (``params/_derived._lookbacks._process_min_time``).  A non-scalar explicit value (malformed:
     the schema type is float) reads 0 here, while the engine reads its map leaves."""
     explicit = _explicit_values(backend, parameter)
-    default = _definition_default(backend, "unit", parameter)
+    default = parameter_definition_default(backend, "unit", parameter)
     out = {u: _time_value(explicit.get(u, default)) for u in units}
     return {u: v for u, v in out.items() if v > 0}
 
