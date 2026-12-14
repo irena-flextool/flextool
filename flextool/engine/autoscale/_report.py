@@ -359,14 +359,21 @@ def format_console_summary(
     ]
 
     if layer2_plan is not None:
-        exps = ", ".join(
-            f"{t.value}:{e:+d}" for t, e in layer2_plan.type_exponents.items()
-        )
+        items = [f"{t.value}:{e:+d}" for t, e in layer2_plan.type_exponents.items()]
         skipped = len(layer2_plan.skipped_rows)
-        parts.append(
-            f"L2 exponents {{{exps}}}"
-            + (f" skipped_rows={skipped}" if skipped else "")
-        )
+        tokens = [f"L2 exponents {{{', '.join(items)}}}"] if len(items) < 2 else (
+            [f"L2 exponents {{{items[0]},"] + [f"{i}," for i in items[1:-1]] + [f"{items[-1]}}}"])
+        if skipped:
+            tokens.append(f"skipped_rows={skipped}")
+        # Greedy lines of at most 94 characters (a continuation line adds "  -> "): many quantity types wrap.
+        line = tokens[0]
+        for token in tokens[1:]:
+            if len(line) + 1 + len(token) > 94:
+                parts.append(line)
+                line = token
+            else:
+                line += " " + token
+        parts.append(line)
     else:
         parts.append("L2 skipped")
 

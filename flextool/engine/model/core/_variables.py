@@ -8,6 +8,7 @@ from flextool.engine.model import _commodity_ladder
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _exact
 from flextool.engine.model import _group_slack
+from flextool.engine.model import _loss_of_load_share
 from flextool.engine.model import _online
 from flextool.engine.model import _reserve
 from flextool.engine.model import _extend
@@ -159,6 +160,8 @@ def _declare_variables(b: _Build) -> None:
 
     # Group soft-floor slacks (vq_capacity_margin, vq_inertia, vq_non_synchronous): declared by _group_slack.
     _group_slack.add_variables(b)
+    # The largest relative shortage of each step (v_loss_of_load_share): declared by _loss_of_load_share.
+    _loss_of_load_share.add_variables(b)
 
 
 def _balance_slack_index(b: _Build) -> pl.DataFrame:

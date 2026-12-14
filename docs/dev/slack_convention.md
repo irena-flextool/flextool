@@ -72,6 +72,14 @@ dimension).
 | `vq_non_synchronous` | `(g, d, t)` for `g` in `groupNonSync` | `group_capacity_for_scaling[g, d]` | none |
 | `vq_capacity_margin` | `(g, d)` for `g` in `groupCapacityMargin` — no t | `group_capacity_for_scaling[g, d]` | none |
 
+## Loss of load shared by demand
+
+`vq_state_up` has one more row family, `lossOfLoadShare` (`model/_loss_of_load_share.py`):
+`vq_state_up[n,d,t]·Δt ≤ v_loss_of_load_share[d,t]·D[n,d,t]` for the cells whose node has demand
+(`D = −inflow > 0`) in a step with two or more of them, with `v_loss_of_load_share` priced at `1e-6 × penalty × ΣD` per step.  It is a
+tie-break, not a slack: `v_loss_of_load_share` has no upper bound and is not written to the outputs.
+Equally priced loss of load is spread in proportion to demand; totals and real costs do not change.
+
 ## Output CSV convention
 
 For every slack, the written value per row is the single-variable value

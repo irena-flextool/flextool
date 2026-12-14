@@ -5,6 +5,7 @@ from flextool.engine.model import _cumulative_invest
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _exact
 from flextool.engine.model import _group_slack
+from flextool.engine.model import _loss_of_load_share
 from flextool.engine.model import _non_anticipativity
 from flextool.engine.model import _online
 from flextool.engine.model import _period_rows
@@ -125,6 +126,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_node_balance,
         _eq_node_balance_coarse,
         _eq_node_balance_period,
+        _loss_of_load_share.add_constraints,
         _eq_node_balance_fix_quantity,
         _eq_storage_follow_quantity,
         _eq_storage_usage_fix,
@@ -166,6 +168,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _profile_fees.add_constraints,
         # ── core objective terms ──
         _obj_balance_slack,
+        _loss_of_load_share.objective_terms,
         _obj_commodity,
         _obj_co2_price,
         _obj_co2_price_noEff,

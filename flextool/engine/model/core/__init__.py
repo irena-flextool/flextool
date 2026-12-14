@@ -44,6 +44,7 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_trade[c,n,d,i]                     commodity bought in tier i; × commodity unitsize = MWh [_commodity_ladder]
   vq_capacity_margin[g,d], vq_inertia[g,d,t], vq_non_synchronous[g,d,t]
                                        group floor slacks, fraction of the group's scale      [_group_slack]
+  v_loss_of_load_share[d,t]            largest loss of load over demand of the step     [_loss_of_load_share]
 
 Equation families, in emit order (module of model/ in brackets when not this package):
   Balance & storage   rp_inter_period_{balance,cyclic,fan_start}; rp_block_{state_max,state_min,max_state},
@@ -51,7 +52,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       rp_inter_period_{start_fix,start_carry,end_fix,start_max_state,start_min_state,end_match,start_match,
                       reference_value} (the ends of the base-period chain); nodeBalance_eq;
                       nodeBalanceCoarse_eq, stateConstantCoarse_eq (coarse new_stepduration groups);
-                      nodeBalancePeriod_eq; node_balance_fix_quantity_eq_lower; storage_follow_quantity_{ge,floor};
+                      nodeBalancePeriod_eq; lossOfLoadShare [_loss_of_load_share]; node_balance_fix_quantity_eq_lower; storage_follow_quantity_{ge,floor};
                       node_storage_usage_fix_le;
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
   Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
@@ -82,7 +83,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       storage_state_end_match[_share] (forward chains whose start the solve decides);
                       storage_state_solve_horizon_reference_value
   Profiles            profile_flow_{upper_limit,lower_limit,fixed}
-  Objective           balance slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
+  Objective           balance slack penalty, loss_of_load_share tie-break [_loss_of_load_share], commodity cost and sales, CO2 price, variable cost, startup cost,
                       ramp cost, storage reference price, invest/divest annuities, existing fixed cost (optional
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]

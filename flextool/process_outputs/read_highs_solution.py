@@ -1317,6 +1317,7 @@ def write_v_obj(
     flex_data: "FlexData | None" = None,
     scale_the_objective: float | None = None,
     obj_offset: float = 0.0,
+    obj_tiebreak: float = 0.0,
 ) -> Path:
     """Write ``v_obj__{solve}.parquet`` — objective value for this solve.
 
@@ -1329,6 +1330,8 @@ def write_v_obj(
     objective leaves out (``Solution.obj_offset``: polar-high >= 3.14.0
     keeps it out of HiGHS, and an MPS file never carries it); it is added
     back.  The autoscale-stashed objective already includes it.
+    ``obj_tiebreak`` (currency): the loss-of-load sharing tie-break in the objective
+    (``model._loss_of_load_share.tiebreak_cost``), left out so that the objective written holds the costs alone.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -1345,7 +1348,7 @@ def write_v_obj(
     raw_obj = getattr(h, "_flextool_unscaled_objective", None)
     if raw_obj is None:
         raw_obj = float(h.getObjectiveValue()) + float(obj_offset)
-    obj = float(raw_obj) * inv_scale
+    obj = float(raw_obj) * inv_scale - float(obj_tiebreak)
     df = pd.DataFrame(
         {"objective": [obj]},
         index=pd.Index([solve_name], name="solve"),
@@ -2124,6 +2127,7 @@ def write_all_variables(
     scale_the_objective: float | None = None,
     provider: "object | None" = None,
     obj_offset: float = 0.0,
+    obj_tiebreak: float = 0.0,
     custom_writers: Collection[str] | None = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
@@ -2132,7 +2136,8 @@ def write_all_variables(
     is independent — failure on one is logged and does not abort the
     remaining ones, so one bad variable can't lose the whole run.
     ``obj_offset``: the objective constant ``h.getObjectiveValue()`` leaves
-    out (``Solution.obj_offset``; see :func:`write_v_obj`).
+    out (``Solution.obj_offset``; see :func:`write_v_obj`); ``obj_tiebreak``: the loss-of-load sharing
+    tie-break that :func:`write_v_obj` leaves out of the objective.
     ``custom_writers``: the labels of the custom writers to run (``"v_obj"``, ``"v_divest_built"``, ...); ``None``
     runs them all.  The investment-only results of a Benders solve run a few (``_benders_slice``).
     """
@@ -2202,6 +2207,7 @@ def write_all_variables(
             flex_data=flex_data,
             scale_the_objective=scale_the_objective,
             obj_offset=obj_offset,
+            obj_tiebreak=obj_tiebreak,
         )),
         ("v_dual_invest_{unit,connection,node}", lambda: write_v_dual_invest_by_class(
             h, solve_name=solve_name, output_dir=output_dir,
