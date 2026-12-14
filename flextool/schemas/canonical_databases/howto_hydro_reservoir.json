@@ -1962,7 +1962,7 @@
       "increase_reserve_ratio",
       null,
       null,
-      "[-] The reserve requirement grows by this ratio times the flow between the connection and the node, in either direction, for upward and downward reserve alike. Constant.",
+      "[-] Share of the flow between the connection and the node added to the reserve requirement, e.g. 0.05.\n- The flow counts **in either direction**.\n- It counts for **upward and downward** reserve alike.\n- Constant.",
       "reserve"
     ],
     [
@@ -1973,7 +1973,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
+      "[yes/no] Whether the entity is in the model.\n- `no` **leaves it out** without deleting the entity.",
       "reserve"
     ],
     [
@@ -1981,7 +1981,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] With a large_failure method, the reserve must cover the loss of this connection's flow times this ratio. Its own reserve does not count. Constant.",
+      "[-] Share of the connection's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Its **own reserve** does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -1989,7 +1989,7 @@
       "max_share",
       null,
       null,
-      "[-] Largest share of the connection's built capacity that can be held as this reserve at this node. Constant.",
+      "[-] Largest share of the connection's built capacity held as this reserve at this node, e.g. 0.1.\n- Constant.",
       "reserve"
     ],
     [
@@ -2000,7 +2000,7 @@
         "float"
       ],
       null,
-      "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.",
+      "[-] Share of the reserve that counts toward the requirement, e.g. 0.9.\n- Use it for reserve sources that are **not fully trusted**.\n- Constant.",
       "reserve"
     ],
     [
@@ -2008,7 +2008,7 @@
       "increase_reserve_ratio",
       null,
       null,
-      "[-] Only for dynamic reserve methods. The requirement grows by this ratio times the demand of the group's nodes in each step (MW, real demand). Constant.",
+      "[-] Share of the group's demand added to the reserve requirement, e.g. 0.05.\n- **Works only** with a `reserve_method` that has `dynamic`.\n- It counts the **real demand** of the group's nodes in each time step.\n- Constant.",
       "reserve"
     ],
     [
@@ -2019,7 +2019,7 @@
         "float"
       ],
       null,
-      "[CUR/MW per hour] Penalty for each MW of reserve shortfall (the reserve requirement of the group is soft). Constant. Default 5000 - applied to every reserve group that has no value of its own.",
+      "[CUR/MW per hour] Penalty for each MW of reserve shortfall.\n- The reserve requirement is **soft** at this price.\n- **No value** means 5000.\n- Constant.",
       "reserve"
     ],
     [
@@ -2027,7 +2027,7 @@
       "reservation",
       null,
       null,
-      "[MW] Amount of reserve to be reserved. Constant, period, time, period+time or stochastic time.",
+      "[MW] Reserve requirement of the group, e.g. 100.\n- **Works only** with a `reserve_method` that has `timeseries`.\n- Constant, period, time, period+time or stochastic time.",
       "reserve"
     ],
     [
@@ -2035,7 +2035,7 @@
       "reserve_duration",
       null,
       null,
-      "[hours] Time span over which committed reserve power must be sustainable from storage.\n\nEnergy obligation = reservation_MW × reserve_duration, corrected by the reserve provider's efficiency. Only affects reserve provided by units/connections that draw on (up) or charge (down) a storage node. Absent or 0 means no storage-energy coupling.\n\nConstant.",
+      "[hours] How long the reserve must be sustainable from storage.\n- The energy needed is the reserve times this duration, **corrected** by the provider's efficiency.\n- It affects only reserve of units and connections that **draw on or charge** a storage.\n- **No value** or 0 means no energy is needed.\n- Constant.",
       "reserve"
     ],
     [
@@ -2046,7 +2046,7 @@
         "str"
       ],
       "reserve_methods",
-      "[choice] Choice of reserve method: no_reserve, timeseries_only, dynamic_only, large_failure_only or their combinations. Dynamic and large_failure requirements need no separate reservation.",
+      "[choice] Which reserve requirements the group has.\n- `no_reserve` (default): the group has **no** reserve requirement.\n- `timeseries_only`: the requirement is **`reservation`**.\n- `dynamic_only`: the requirement **grows** with demand and flows, by the `increase_reserve_ratio` values.\n- `large_failure_only`: the requirement covers the **largest failure**, by the `large_failure_ratio` values.\n- `timeseries_and_dynamic`, `timeseries_and_large_failure`, `dynamic_and_large_failure`, `all`: the **combinations**.",
       "reserve"
     ],
     [
@@ -2054,7 +2054,7 @@
       "increase_reserve_ratio",
       null,
       null,
-      "[-] The reserve requirement grows by this ratio times the storage's flows at the node (its discharge and its charging draw), for upward and downward reserve alike. Constant.",
+      "[-] Share of the storage's flows at the node added to the reserve requirement, e.g. 0.05.\n- The flows are its **discharge** and its **charging draw**.\n- It counts for **upward and downward** reserve alike.\n- Constant.",
       "reserve"
     ],
     [
@@ -2065,7 +2065,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
+      "[yes/no] Whether the entity is in the model.\n- `no` **leaves it out** without deleting the entity.",
       "reserve"
     ],
     [
@@ -2073,7 +2073,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node (upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. Constant.",
+      "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n- Its **own reserve** does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -2081,7 +2081,7 @@
       "max_share",
       null,
       null,
-      "[-] Largest share of the storage's flow capacity (unit_size_flow per unit) at the node that can be held as this reserve. Without a value the storage offers no reserve. Constant.",
+      "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n- **No value** means the storage offers no reserve.\n- Constant.",
       "reserve"
     ],
     [
@@ -2092,7 +2092,7 @@
         "float"
       ],
       null,
-      "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.",
+      "[-] Share of the reserve that counts toward the requirement, e.g. 0.9.\n- Use it for reserve sources that are **not fully trusted**.\n- Constant.",
       "reserve"
     ],
     [
@@ -2100,7 +2100,7 @@
       "increase_reserve_ratio",
       null,
       null,
-      "[-] The reserve requirement grows by this ratio times the flow between the unit and the node, for upward and downward reserve alike. At an input node, the flow is what the unit draws. Constant.",
+      "[-] Share of the flow between the unit and the node added to the reserve requirement, e.g. 0.05.\n- At an input node, the flow is **what the unit draws**.\n- It counts for **upward and downward** reserve alike.\n- Constant.",
       "reserve"
     ],
     [
@@ -2111,7 +2111,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant.",
+      "[yes/no] Whether the entity is in the model.\n- `no` **leaves it out** without deleting the entity.",
       "reserve"
     ],
     [
@@ -2119,7 +2119,7 @@
       "large_failure_ratio",
       null,
       null,
-      "[-] With a large_failure method, the reserve must cover the loss of this unit's flow times this ratio. Its own reserve does not count. Constant.",
+      "[-] Share of the unit's flow whose loss the reserve must cover, e.g. 1.\n- **Works only** with a `reserve_method` that has `large_failure`.\n- Its **own reserve** does not count.\n- Constant.",
       "reserve"
     ],
     [
@@ -2127,7 +2127,7 @@
       "max_share",
       null,
       null,
-      "[-] Largest share of the unit's built capacity at this node that can be held as this reserve. At an input node, the capacity is the unit's full-load input there. Without a value the unit offers no reserve. Constant.",
+      "[-] Largest share of the unit's built capacity at this node held as this reserve, e.g. 0.1.\n- At an input node, the capacity is the unit's **full-load input** there.\n- **No value** means the unit offers no reserve.\n- Constant.",
       "reserve"
     ],
     [
@@ -2138,7 +2138,7 @@
         "float"
       ],
       null,
-      "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully trusted). Constant.",
+      "[-] Share of the reserve that counts toward the requirement, e.g. 0.9.\n- Use it for reserve sources that are **not fully trusted**.\n- Constant.",
       "reserve"
     ],
     [

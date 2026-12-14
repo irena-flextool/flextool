@@ -198,20 +198,27 @@ _PROFILE_TARGET_TEXT = (
 #: reserve), as the unit version's.
 _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
     ("increase_reserve_ratio", ("float",), None, None,
-     "[-] The reserve requirement grows by this ratio times the storage's flows at the node (its discharge and its "
-     "charging draw), for upward and downward reserve alike. Constant."),
+     "[-] Share of the storage's flows at the node added to the reserve requirement, e.g. 0.05.\n"
+     "- The flows are its **discharge** and its **charging draw**.\n"
+     "- It counts for **upward and downward** reserve alike.\n"
+     "- Constant."),
     ("is_enabled", ("str",), "yes", "yes_no",
-     "[yes/no] Whether the entity is enabled. Set to 'no' to disable without deleting the entity. Constant."),
+     "[yes/no] Whether the entity is in the model.\n"
+     "- `no` **leaves it out** without deleting the entity."),
     ("large_failure_ratio", ("float",), None, None,
-     "[-] With a large_failure method, the reserve must cover the loss of the storage's discharge into the node "
-     "(upward reserve) or of its charging draw (downward reserve) times this ratio. Its own reserve does not count. "
-     "Constant."),
+     "[-] Share of the storage's flow whose loss the reserve must cover, e.g. 1.\n"
+     "- **Works only** with a `reserve_method` that has `large_failure`.\n"
+     "- Upward reserve covers its **discharge**, downward reserve its **charging draw**.\n"
+     "- Its **own reserve** does not count.\n"
+     "- Constant."),
     ("max_share", ("float",), None, None,
-     "[-] Largest share of the storage's flow capacity (unit_size_flow per unit) at the node that can be held as "
-     "this reserve. Without a value the storage offers no reserve. Constant."),
+     "[-] Largest share of the storage's flow capacity at the node held as this reserve, e.g. 0.1.\n"
+     "- **No value** means the storage offers no reserve.\n"
+     "- Constant."),
     ("reliability", ("float",), 1.0, None,
-     "[-] The share of the reservation that is counted to reserves (sometimes reserve sources are not fully "
-     "trusted). Constant."),
+     "[-] Share of the reserve that counts toward the requirement, e.g. 0.9.\n"
+     "- Use it for reserve sources that are **not fully trusted**.\n"
+     "- Constant."),
 )
 _NODE_TYPE_TEXT = (
     "[choice] Role of the node.\n"

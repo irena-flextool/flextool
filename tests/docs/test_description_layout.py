@@ -39,6 +39,8 @@ _OTHER_LIST_MARKER = re.compile(r"^(\*|•|\d+[.)]|#+)\s")
 SHORT_CLASSES: frozenset[str] = frozenset({
     "storage", "node", "unit", "unit__inputNode", "unit__outputNode", "connection", "connection__node",
     "group", "flowGroup", "constraint", "profile", "unit__node__profile", "connection__profile", "storage__profile",
+    "reserve__upDown__group", "reserve__upDown__unit__node", "reserve__upDown__connection__node",
+    "reserve__upDown__storage__node",
 })
 #: The short convention's limits, in characters without the Markdown markers.
 SHORT_FIRST_LINE_MAX = 160
@@ -104,7 +106,7 @@ def short_layout_errors(text: str) -> list[str]:
             errors.append(f"a bullet has {len(_visible(line))} characters (at most {SHORT_BULLET_MAX}): {line[:40]!r}")
     if any(line != line.strip() or not line or line[-1] not in ".:?!" for line in lines):
         errors.append("a line that is empty, has whitespace at an end or does not end a sentence")
-    if ";" in text:
+    if ";" in text[len(mark):]:
         errors.append("a ';'-joined sentence")
     if any(line.count("`") % 2 or line.count("**") % 2 or "*" in _visible(line) for line in lines):
         errors.append("unbalanced backticks or ** (or a single *)")
