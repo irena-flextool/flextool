@@ -346,8 +346,9 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   of a fuel count in the groups of the node the fuel leaves, as before, so a group without such a node has none. A
   new table `CO2_d`
   (`co2__d.csv`, the `model` entity's `CO2_annualized`) and the plot "Emissions CO2 whole model per period" give the
-  annual CO2 of the whole model in each period. The model and the CO2 costs do not change: only groups with a CO2
-  price or cap have a CO2 cost.
+  annual CO2 of the whole model in each period. Both plots draw one bar per period (the group plot a subplot per
+  group) instead of stacking the periods' annual values into one bar. The model and the CO2 costs do not change: only
+  groups with a CO2 price or cap have a CO2 cost.
 
 ### New features
 
