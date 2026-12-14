@@ -677,6 +677,20 @@ Behaviour changes).
 
 ### Fixes
 
+- **Example databases left by a test build, or upgraded by a newer FlexTool, are rebuilt.** `templates/examples.sqlite`,
+  the time-settings template, the how-to example databases and `templates/input_data_template.sqlite` were rebuilt
+  only when older than this FlexTool, so one at the current data version made by a test build of this release (with
+  an earlier form of the storage class) was kept, and one a newer FlexTool had upgraded was never touched. Such a
+  file is now rebuilt from its source too: at the current data version when its entity classes, parameters or value
+  list members differ from this FlexTool's, and at a newer data version always (this FlexTool cannot run it). The
+  old file, with any edits, is kept as `<name>.v<version>.bak`; a frozen database is still never rebuilt.
+- **A test build copies an input source again when an earlier test build upgraded its copy.** A test build works on
+  a copy `<name>.<tag>.sqlite` of each input source; a copy that an earlier test build left at the current data
+  version with parameters that differ from this build's (it stopped the storage conversion with "no
+  parameter_definition matching storage/efficiency") is now kept as `<copy>.v<version>.bak` and copied again from
+  the original, which is then upgraded as a fresh copy. When the original itself was upgraded by an earlier test
+  build, nothing can be copied again: the message list names the file and says to rebuild it or to restore it from
+  the copy its upgrade kept (`<name>.sqlite.v84.bak`).
 - **Weekly-average plots show every week, fitted to the data.** The chunk-averaged time plots
   (`time_average_duration`, the weekly "w" variants such as NodeGroup indicators, unit flows, node balance and
   costs) drew nothing for a time block of one week: three empty gap rows surrounded a lone point, or a stacked area

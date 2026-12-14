@@ -260,6 +260,86 @@ def test_migrate_and_edit_touch_only_the_copy(tmp_path, schema_db_url, active):
         con.close()
 
 
+def _age(path: Path) -> None:
+    """Last written long before this FlexTool's schema file: as by the code of an earlier test build."""
+    os.utime(path, (1_000_000_000, 1_000_000_000))
+
+
+def test_copy_migrated_by_an_older_test_build_is_copied_again(tmp_path, schema_db_url, active):
+    """A copy at the current version with the storage class of an earlier build (``charge_efficiency``, no
+    ``efficiency``), last written before this FlexTool: kept as ``<copy>.v<current>.bak`` and copied again from its
+    original (here one version older, which the GUI then migrates as a fresh copy); the original is not changed."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from tests.update_flextool.test_stale_generated_dbs import _old_storage_class
+
+    project = _project(tmp_path, schema_db_url)
+    src = project / "input_sources"
+    original, copy = src / "a.sqlite", src / "a.v85test.sqlite"
+    _set_version(original, FLEXTOOL_DB_VERSION - 1)
+    shutil.copy2(schema_db_url.removeprefix("sqlite:///"), copy)
+    _old_storage_class(copy)
+    _age(copy)
+    stale = copy.read_bytes()
+    before = _fingerprint(original)
+
+    mgr = _mgr(project)
+    assert [s.name for s in mgr.refresh()] == ["a.v85test.sqlite", "b.v85test.xlsx"]
+    assert copy.read_bytes() == original.read_bytes()
+    assert (src / f"a.v85test.sqlite.v{FLEXTOOL_DB_VERSION}.bak").read_bytes() == stale
+    assert _fingerprint(original) == before
+    internal, _external, _frozen, notes = mgr.plan_db_migrations()
+    assert (internal, notes) == ([("a.v85test.sqlite", copy)], [])
+
+    # The fresh copy is not copied again at the next refresh.
+    fresh = _fingerprint(copy)
+    mgr.refresh()
+    assert _fingerprint(copy) == fresh
+
+
+def test_copy_whose_difference_this_flextool_made_is_kept(tmp_path, schema_db_url, active):
+    """A copy whose schema differs from the full schema but that was written after this FlexTool's schema file (a
+    migration by this code, an edit) is the user's: never copied again."""
+    from tests.update_flextool.test_stale_generated_dbs import _old_storage_class
+
+    project = _project(tmp_path, schema_db_url)
+    copy = project / "input_sources" / "a.v85test.sqlite"
+    shutil.copy2(schema_db_url.removeprefix("sqlite:///"), copy)
+    _old_storage_class(copy)
+    kept = _fingerprint(copy)
+    _mgr(project).refresh()
+    assert _fingerprint(copy) == kept
+    assert not list((project / "input_sources").glob("*.bak"))
+
+
+def test_original_migrated_by_an_older_test_build_is_reported(tmp_path, schema_db_url, active, caplog):
+    """The original itself at the current version with the old storage class: nothing can be copied again, so the
+    copy and the original stay as they are; the log and the migration plan's note name the original and the fix."""
+    from flextool.gui.message_sources import unreadable_text
+    from tests.update_flextool.test_stale_generated_dbs import _old_storage_class
+
+    project = _project(tmp_path, schema_db_url)
+    src = project / "input_sources"
+    original, copy = src / "a.sqlite", src / "a.v85test.sqlite"
+    _old_storage_class(original)
+    _age(original)
+    shutil.copy2(original, copy)
+    before = {p: _fingerprint(p) for p in (original, copy)}
+
+    project_paths._announced.clear()
+    mgr = _mgr(project)
+    with caplog.at_level("WARNING", logger="flextool.project_paths"):
+        mgr.refresh()
+        mgr.refresh()
+    stale = [r.getMessage() for r in caplog.records if "older test build" in r.getMessage()]
+    assert len(stale) == 1 and "a.sqlite" in stale[0] and ".v84.bak" in stale[0]
+    _internal, _external, _frozen, notes = mgr.plan_db_migrations()
+    assert [(n.kind, n.name, n.path) for n in notes] == [("stale_original", "a.v85test.sqlite", original)]
+    title, paragraphs = unreadable_text(notes[0])
+    assert "older test build" in title and any("a.sqlite" in p and ".v84.bak" in p for p in paragraphs)
+    assert {p: _fingerprint(p) for p in (original, copy)} == before
+    assert not list(src.glob("*.bak"))
+
+
 def test_disk_results_of_47_are_not_this_branchs(tmp_path, schema_db_url, active):
     """A 4.7 result folder (``output_parquet/base_1``) is not counted as a result of the test branch."""
     project = _project(tmp_path, schema_db_url)

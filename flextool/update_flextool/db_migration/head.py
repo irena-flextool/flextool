@@ -1,8 +1,11 @@
 """The current data version: its rerunnable step and the refresh of a database already at it."""
+import functools
+import json
 from typing import Callable
 
 from spinedb_api import from_database
 
+from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration.common import _append_list_members, _pair_is, _replace_text_pairs
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
@@ -24,23 +27,20 @@ def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str,
     return v87_head_additions()
 
 
-def _head_schema_missing_ro(path) -> bool:
-    """Whether the database *path* (read read-only) lacks a definition (on a class it has) or a list member (of a
-    list it has) that the schema step of the current data version adds (``True`` when it cannot be read)."""
+def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set]] | None:
+    """``(classes, definitions, list members)`` of the database *path*, read read-only: the entity class names, the
+    ``(class, definition)`` pairs and the parsed members of each value list; ``None`` when it cannot be read."""
     import sqlite3
 
     from flextool.update_flextool.frozen import _connect_ro
 
-    definitions, lists = _head_schema_additions()
-    if not definitions and not lists:
-        return False
     try:
         con = _connect_ro(path)
     except sqlite3.Error:
-        return True
+        return None
     try:
         classes = {r[0] for r in con.execute("SELECT name FROM entity_class").fetchall()}
-        have = set(con.execute(
+        definitions = set(con.execute(
             "SELECT ec.name, pd.name FROM parameter_definition pd "
             "JOIN entity_class ec ON pd.entity_class_id = ec.id").fetchall())
         members: dict[str, set] = {r[0]: set() for r in con.execute("SELECT name FROM parameter_value_list")}
@@ -49,10 +49,51 @@ def _head_schema_missing_ro(path) -> bool:
                 "JOIN parameter_value_list pvl ON lv.parameter_value_list_id = pvl.id").fetchall():
             members.setdefault(name, set()).add(from_database(value, typ))
     except sqlite3.Error:
-        return True
+        return None
     finally:
         con.close()
-    if any(cls in classes and (cls, name) not in have for cls, name in definitions):
+    return classes, definitions, members
+
+
+@functools.cache
+def _full_schema_entries() -> tuple[frozenset[str], frozenset[tuple[str, str]], dict[str, frozenset]]:
+    """``(classes, definitions, list members)`` of this FlexTool's full schema, ``schemas/spinedb_schema.json``
+    (as :func:`_schema_entries_ro` reads them from a database)."""
+    with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
+        schema = json.load(f)
+    members: dict[str, set] = {}
+    for name, value in schema["parameter_value_lists"]:
+        members.setdefault(name, set()).add(value)
+    return (frozenset(row[0] for row in schema["entity_classes"]),
+            frozenset((row[0], row[1]) for row in schema["parameter_definitions"]),
+            {name: frozenset(values) for name, values in members.items()})
+
+
+def schema_differs_ro(path) -> bool | None:
+    """Whether the database *path* (read read-only) has other entity classes, parameter definitions ``(class,
+    name)`` or value-list members than this FlexTool's full schema (:func:`_full_schema_entries`): any one missing
+    or extra.  Descriptions, defaults and types are not compared.  ``None`` when it cannot be read.
+
+    A database built from the schema JSON matches it; one left at the current data version by an earlier build of
+    the release (an older form of its step) does not."""
+    have = _schema_entries_ro(path)
+    if have is None:
+        return None
+    classes, definitions, members = _full_schema_entries()
+    return have[0] != classes or have[1] != definitions or have[2] != members
+
+
+def _head_schema_missing_ro(path) -> bool:
+    """Whether the database *path* (read read-only) lacks a definition (on a class it has) or a list member (of a
+    list it has) that the schema step of the current data version adds (``True`` when it cannot be read)."""
+    definitions, lists = _head_schema_additions()
+    if not definitions and not lists:
+        return False
+    have = _schema_entries_ro(path)
+    if have is None:
+        return True
+    classes, have_definitions, members = have
+    if any(cls in classes and (cls, name) not in have_definitions for cls, name in definitions):
         return True
     return any(name in members and not set(wanted) <= members[name] for name, wanted in lists.items())
 

@@ -11,7 +11,8 @@ exactly what their arguments name.  While the mode is on:
 
 * an input source ``<name>.<ext>`` in a project is used through its copy ``<name>.<tag>.<ext>`` next to it, made
   once (:func:`input_files`, :func:`external_refs`); the original is only read, to copy it.  Deleting the copy makes
-  the next refresh copy the original again;
+  the next refresh copy the original again, and so does a copy that an older test build upgraded (kept as
+  ``<copy>.v<version>.bak``; :func:`_written_by_older_build`);
 * the project settings are ``settings.<tag>.yaml``, seeded once from ``settings.yaml`` (:func:`settings_file`);
 * result folders and the results database carry the tag (:func:`name`): ``output_parquet.<tag>/``,
   ``results.<tag>.sqlite``.
@@ -55,6 +56,8 @@ TAG_FORM = re.compile(r"v\d+test")
 
 #: Copies already announced in the log this session (one line per file, not one per refresh).
 _announced: set[Path] = set()
+#: Copies whose original an older test build upgraded, already warned about this session.
+_warned_stale: set[Path] = set()
 
 
 def activate() -> None:
@@ -158,9 +161,91 @@ def copy_path(original: Path) -> Path:
     return original.with_name(f"{original.stem}.{TEST_BUILD_TAG}{original.suffix}")
 
 
+def original_path(copy: Path) -> Path | None:
+    """The original of this build's copy *copy* (:func:`copy_path` reversed); ``None`` for another name."""
+    mark = f".{TEST_BUILD_TAG}"
+    if not TEST_BUILD_TAG or not copy.stem.endswith(mark):
+        return None
+    return copy.with_name(f"{copy.stem[:-len(mark)]}{copy.suffix}")
+
+
+def _written_by_older_build(path: Path) -> bool:
+    """Whether the database *path* was left at the current data version by an older build of this release: a
+    ``.sqlite`` at the current data version whose entity classes, definitions or list members differ from this
+    FlexTool's full schema (``db_migration.head.schema_differs_ro``), last written before this FlexTool's schema
+    file was.  A database this FlexTool migrated or edited is newer than that file, and is the user's even where it
+    differs from the full schema (an old database whose lists lack members, a definition of the user's own).
+    Read read-only; ``False`` when anything cannot be read."""
+    if path.suffix.lower() != ".sqlite":
+        return False
+    from flextool._resources import package_data_path
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_migration.head import schema_differs_ro
+    from flextool.update_flextool.frozen import read_db_version_ro
+
+    try:
+        if path.stat().st_mtime >= Path(package_data_path("schemas/spinedb_schema.json")).stat().st_mtime:
+            return False
+    except OSError:
+        return False
+    return read_db_version_ro(path) == FLEXTOOL_DB_VERSION and schema_differs_ro(path) is True
+
+
+def stale_original(copy: Path) -> Path | None:
+    """The original of the test copy *copy* when an older test build left both at the current data version
+    (:func:`_written_by_older_build`): the copy cannot be made again from it.  ``None`` otherwise."""
+    if not _written_by_older_build(copy):
+        return None
+    original = original_path(copy)
+    if original is None or not original.is_file() or not _written_by_older_build(original):
+        return None
+    return original
+
+
+def stale_original_text(original: Path) -> str:
+    """What to do about an original that an older test build upgraded (:func:`stale_original`)."""
+    return (f"{original.name} is at this FlexTool's data version, but an older test build of FlexTool upgraded it: "
+            f"its parameters differ from this FlexTool's, so its copy cannot be made again from it.  Rebuild "
+            f"{original.name}, or restore it from the copy its upgrade kept beside it ({original.name}.v84.bak, or "
+            f"another {original.name}.v<version>.bak); the next refresh then copies it again.")
+
+
+def _refresh_stale_copy(original: Path, copy: Path) -> None:
+    """Keep the copy *copy* that an older test build upgraded (:func:`_written_by_older_build`) as
+    ``<copy>.v<version>.bak`` so that it is copied from *original* again; when *original* is in the same state, only
+    warn (once a session).  A frozen copy is left as it is."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.frozen import FrozenCheckError, read_frozen
+    from flextool.update_flextool.migration_backup import kept_copy_path
+
+    if not _written_by_older_build(copy):
+        return
+    try:
+        if read_frozen(copy) is not None:
+            return
+    except FrozenCheckError:
+        return
+    if stale_original(copy) is not None:
+        if copy not in _warned_stale:
+            _warned_stale.add(copy)
+            logger.warning("Test build: %s", stale_original_text(original))
+        return
+    kept = kept_copy_path(copy, FLEXTOOL_DB_VERSION)
+    try:
+        os.replace(copy, kept)
+    except OSError as exc:
+        logger.error("Test build: could not move %s to %s (%s); it is used as it is.", copy, kept, exc)
+        return
+    logger.warning("Test build: %s was upgraded by an older test build of FlexTool; it is kept as %s and %s is "
+                   "copied again.", copy.name, kept.name, original.name)
+
+
 def _ensure_copy(original: Path) -> Path | None:
-    """The copy of *original*, made now when it does not exist; ``None`` when it cannot be made."""
+    """The copy of *original*, made now when it does not exist or an older test build upgraded it
+    (:func:`_refresh_stale_copy`); ``None`` when it cannot be made."""
     copy = copy_path(original)
+    if copy.exists():
+        _refresh_stale_copy(original, copy)
     if not copy.exists():
         try:
             shutil.copy2(original, copy)

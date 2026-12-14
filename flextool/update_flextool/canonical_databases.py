@@ -9,8 +9,9 @@ The user-facing workflow is one of:
 
 ``python -m flextool.update_flextool.canonical_databases materialize``
     Recreate any missing ``.sqlite`` files from the bundled JSON sources,
-    and rebuild one older than this FlexTool (the old file is kept as a
-    ``.bak``).  Idempotent for files that are current.  Called automatically by
+    and rebuild one whose data version or schema is not this FlexTool's
+    (the old file is kept as a ``.bak``).  Idempotent for files that are
+    current.  Called automatically by
     :func:`flextool.update_flextool.update_flextool` and by
     ``tests/conftest.py`` so users and CI always have ``.sqlite`` files
     to point Spine Toolbox at.
@@ -78,22 +79,23 @@ def _json_source(db: CanonicalDatabase) -> Path:
 
 
 def _stale_version(sqlite_abs: Path) -> int | None:
-    """The FlexTool data version of a materialized file older than this FlexTool, else ``None``.
+    """The FlexTool data version of a materialized file that is not this FlexTool's, else ``None``.
 
-    A file at the current version that lacks a definition or list member of the current version's schema step (made
-    before that entry was added to the step), or that has a superseded shipped default and description pair of it
-    (``db_migration.head._head_defaults_stale_ro``, the test the refresh uses), is stale too.  Read read-only.  A frozen
-    file, or one whose version or marker cannot be read, is never stale: it is left as it is.
+    Stale: a data version older than this FlexTool's; a newer one (a newer FlexTool upgraded the file, which this
+    FlexTool cannot run); and at the current version, entity classes, definitions or list members other than the
+    full schema's (``db_migration.head.schema_differs_ro``: a file left by an earlier build of the release) or a
+    superseded shipped default and description pair (``db_migration.head._head_defaults_stale_ro``, the test the
+    refresh uses).  Read read-only.  A frozen file, or one whose version, schema or marker cannot be read, is never
+    stale: it is left as it is.
     """
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.db_migration.head import _head_defaults_stale_ro, _head_schema_missing_ro
+    from flextool.update_flextool.db_migration.head import _head_defaults_stale_ro, schema_differs_ro
     from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, read_frozen
 
     version = read_db_version_ro(sqlite_abs)
-    if version is None or version > FLEXTOOL_DB_VERSION:
+    if version is None:
         return None
-    if version == FLEXTOOL_DB_VERSION and not (_head_schema_missing_ro(sqlite_abs)
-                                               or _head_defaults_stale_ro(sqlite_abs)):
+    if version == FLEXTOOL_DB_VERSION and not (schema_differs_ro(sqlite_abs) or _head_defaults_stale_ro(sqlite_abs)):
         return None
     try:
         if read_frozen(sqlite_abs) is not None:
@@ -118,10 +120,10 @@ def _build(json_abs: Path, sqlite_abs: Path) -> None:
 
 
 def rebuild_if_stale(json_abs: Path, sqlite_abs: Path) -> bool:
-    """Rebuild the FlexTool-owned *sqlite_abs* from *json_abs* when it is older than this FlexTool.
+    """Rebuild the FlexTool-owned *sqlite_abs* from *json_abs* when it is not this FlexTool's.
 
-    Stale is :func:`_stale_version`: an older data version (or a current one missing part of the current schema
-    step); a frozen file, or one whose version cannot be read, is left as it is.  The old file is kept as
+    Stale is :func:`_stale_version`: an older or newer data version, or the current one with another schema; a frozen
+    file, or one whose version cannot be read, is left as it is.  The old file, edits included, is kept as
     ``<name>.v<version>.bak`` (an existing backup of that version is not overwritten).  Returns whether it rebuilt.
     """
     old_version = _stale_version(sqlite_abs)
@@ -133,7 +135,7 @@ def rebuild_if_stale(json_abs: Path, sqlite_abs: Path) -> bool:
         shutil.copy2(sqlite_abs, staging)
         os.replace(staging, backup)
     _build(json_abs, sqlite_abs)
-    print(f"Rebuilt {sqlite_abs.name} (version {old_version}) from {json_abs.name}; old file: {backup.name}")
+    print(f"Rebuilt {sqlite_abs.name} (data version {old_version}) from {json_abs.name}; old file: {backup.name}")
     return True
 
 
@@ -141,11 +143,13 @@ def materialize(overwrite: bool = False) -> None:
     """Create every canonical SQLite from its JSON source.
 
     With ``overwrite=False`` (the default), an existing ``.sqlite`` file
-    at the current FlexTool data version is left untouched — preserves
-    user edits.  One at an older version (left by an earlier FlexTool;
-    the engine does not run it) is rebuilt from the JSON, which
-    ``migrate-all`` keeps current; the old file is kept as
-    ``<name>.v<version>.bak``.  A frozen file is never replaced.
+    at the current FlexTool data version and with the current schema is
+    left untouched — preserves user edits.  One at an older or newer
+    version, or at the current one with another schema (left by an earlier
+    build of the release), is rebuilt from the JSON, which ``migrate-all``
+    keeps current (:func:`rebuild_if_stale`); the old file, edits
+    included, is kept as ``<name>.v<version>.bak``.  A frozen file is
+    never replaced.
     Pass ``overwrite=True`` to force a refresh (used by the migrate-all
     command and by callers that need a guaranteed-current SQLite).
 

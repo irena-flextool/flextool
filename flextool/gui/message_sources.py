@@ -16,7 +16,8 @@ its messages, texts included, from current facts at every recompute.  No Tk here
   migration run) of the databases that are input sources of the open project, all in one message: the database's
   own message for one, a grouped message listing each database (``GuiMessage.covers``) for several.
 - ``database_unreadable``: one message per :class:`~flextool.gui.input_sources.PlanningNote` of the latest
-  migration plan (a file whose data version or frozen marker cannot be read).
+  migration plan (a file whose data version or frozen marker cannot be read; in a test build, the original of a test
+  copy that an older test build upgraded).
 - ``solver_defaults_updated``: the open project's pending event (posted when its old solver settings were
   updated); its text is the shared behaviour-change text (:func:`~flextool.gui.settings_io.solver_defaults_message`).
 - ``update_available``: the stored offered FlexTool version, for a PyPI install with the start-up update check on.
@@ -265,6 +266,10 @@ def unreadable_text(note: PlanningNote) -> tuple[str, tuple[str, ...]]:
             "upgrade. Another program may be using the file, or it may be damaged.",
             _GONE_WHEN_READABLE,
             f"Details: {note.text}")
+    if note.kind == "stale_original":
+        return "An older test build upgraded this file", (
+            note.text,
+            "This message goes away once the original is rebuilt or restored and the list is refreshed.")
     return "FlexTool cannot read this database file", (
         "FlexTool could not read which data version this file has, so it did not upgrade it. The file may be open "
         "in another program, damaged, or not a FlexTool database.",

@@ -151,7 +151,7 @@ python update_flextool.py --skip-git
 `update_flextool.py` brings the databases to the current schema version without destroying data: each database is copied before it is migrated and put back if the migration fails (see [Migrate database schema](terminal_workflow.md#migrate-database-schema)); a backup of your own is still good practice:
 
 - it migrates the database selected as **Input data** in the project, `input_data.sqlite` and `templates/input_data_template.sqlite`;
-- it rebuilds the example databases (`templates/examples.sqlite`, `templates/time_settings_only.sqlite` and the databases in `how to example databases/`) from the current templates.
+- it rebuilds the example databases (`templates/examples.sqlite`, `templates/time_settings_only.sqlite` and the databases in `how to example databases/`) from the current templates when a file is at an older data version, at a newer one (upgraded by a newer FlexTool, which this FlexTool cannot run), or at the current one with parameters that differ from this FlexTool's (left by a test build). The old file, with any edits, is kept as `<name>.v<version>.bak`; a frozen database is never rebuilt.
 
 To migrate any other database separately:
 

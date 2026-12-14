@@ -29,7 +29,9 @@ class PlanningNote:
     ``gui_message_list_design.md`` §3.1 "Planning notes").
 
     *kind* ``"unreadable"``: an external file whose data version cannot be read (skipped); ``"frozen_unreadable"``:
-    a file whose frozen marker cannot be read (not migrated).  The message list shows each as a
+    a file whose frozen marker cannot be read (not migrated); ``"stale_original"`` (a test build only): the original
+    of the test copy *name* that an older test build upgraded, so the copy cannot be made again from it
+    (:func:`flextool.project_paths.stale_original`; *path* is the original).  The message list shows each as a
     ``database_unreadable`` message while the latest plan has it.  *text* is the technical detail (log line).
     """
 
@@ -718,6 +720,11 @@ class InputSourceManager:
 
         newer_databases: list[NewerDatabase] = []
         for name, path, external in candidates:
+            if project_paths.active() and project_paths.is_copy(path):
+                original = project_paths.stale_original(path)
+                if original is not None:
+                    planning_notes.append(PlanningNote("stale_original", name, original,
+                                                       project_paths.stale_original_text(original)))
             version = read_db_version_ro(path)
             if version is not None and version > target_version:
                 # Never migrated (frozen or not); the caller warns about it.
@@ -763,7 +770,8 @@ class InputSourceManager:
                 planning_notes.append(PlanningNote("unreadable", name, path, "its FlexTool version cannot be read"))
 
         for note in planning_notes:
-            logger.info("%s: not migrated: %s", note.name, note.text)
+            if note.kind != "stale_original":  # project_paths warned about it
+                logger.info("%s: not migrated: %s", note.name, note.text)
         self.planning_notes = list(planning_notes)
         self.newer_databases = newer_databases
         return internal_to_migrate, external_to_migrate, frozen_to_migrate, planning_notes

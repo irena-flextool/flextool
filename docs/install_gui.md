@@ -111,6 +111,8 @@ pip install --pre \
     flextool
 ```
 
+A test build uses a copy `<name>.<tag>.sqlite` (e.g. `input.v85test.sqlite`) of each input source of a project, made once next to it, so the released FlexTool keeps working on the original. A copy that an earlier test build upgraded to the current data version, with parameters that differ from this build's, is copied again from its original when the input sources are refreshed; the old copy is kept as `<copy>.v<version>.bak`. When the original itself was upgraded by an earlier test build, the message list says so: rebuild the original, or restore it from the copy its upgrade kept (`<name>.sqlite.v84.bak`).
+
 The PyPI install does not include the `update_flextool.py` initialization script or the example databases that live alongside it. If you need those — or want the `update_flextool.py` migration workflow described below — install from a clone instead.
 
 ### 7. Initialize FlexTool
