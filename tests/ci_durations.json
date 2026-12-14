@@ -381,7 +381,6 @@
  "tests/engine/test_lifetime_roles.py": 0.0,
  "tests/engine/test_lifetime_shapes.py": 511.9,
  "tests/engine/test_limit_inf_no_limit.py": 379.0,
- "tests/engine/test_loss_of_load_share.py": 25.0,
  "tests/engine/test_max_flow_unconstrained_override.py": 9.9,
  "tests/engine/test_meta_provider_invariants.py": 27.3,
  "tests/engine/test_minload_per_unit.py": 98.7,

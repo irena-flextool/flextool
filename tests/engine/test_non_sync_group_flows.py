@@ -62,14 +62,6 @@ def _emitted(step, key: str) -> set[tuple[str, str]]:
     return _pairs(frame)
 
 
-def _cost(step) -> float:
-    """The solver objective without the loss-of-load sharing tie-break (``tiebreak_cost``): the cost the pinned
-    objectives below were taken from (the tie-break moves no cost)."""
-    from flextool.engine.model._loss_of_load_share import tiebreak_cost
-
-    return step.solution.obj - tiebreak_cost(step.solution, step.flex_data)
-
-
 def _gwe(tmp_path_factory, alt: str, extra: list, chain: list[str] = NET) -> dict:
     ents, vals = _ns_group("gwe", ["west", "east"], 0.3)
     return _steps(tmp_path_factory, alt, ents, vals + WIND + extra, chain)
@@ -91,7 +83,7 @@ def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
     assert len(rows) == 48
     for row, terms in rows.items():
         assert not [c for c in terms if c.startswith("v_flow[west_east,")], row
-    assert _cost(step) == pytest.approx(1_588_494_588.0718954, rel=1e-8)
+    assert step.solution.obj == pytest.approx(1_588_494_588.0718954, rel=1e-8)
 
 
 def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
@@ -107,7 +99,7 @@ def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
     for row, terms in rows.items():
         t = row.split(",")[-1].rstrip("]")
         assert coef(terms, f"v_flow[west_north,north,west,p2020,{t}]") == pytest.approx(100.0), row
-    assert _cost(step) == pytest.approx(1_590_055_502.7108438, rel=1e-8)
+    assert step.solution.obj == pytest.approx(1_590_055_502.7108438, rel=1e-8)
 
 
 @pytest.mark.parametrize("variant", ["net", "dc"])

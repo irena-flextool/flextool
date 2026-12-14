@@ -88,7 +88,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "connection_reserve_up_online_linear", "connection_reserve_up_online_linear_coarse", "conversion_indirect",
     "conversion_indirect_coarse", "conversion_piecewise", "conversion_piecewise_coarse", "dc_flow_eq",
     "dc_flow_eq_coarse", "dc_reference_angle_eq", "inertia_constraint", "inertia_constraint_coarse",
-    "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path", "lossOfLoadShare", "maxCumulative_flow_solve",
+    "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path", "maxCumulative_flow_solve",
     "maxCumulative_flow_solve_path", "maxDivestGroup_entity_total_n", "maxDivestGroup_entity_total_p",
     "maxDivestGroup_entity_total_path_n", "maxDivestGroup_entity_total_path_p", "maxDivest_entity_total",
     "maxDivest_entity_total_n", "maxDivest_entity_total_path", "maxDivest_entity_total_path_n", "maxFlow",

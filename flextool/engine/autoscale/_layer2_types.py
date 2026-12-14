@@ -198,10 +198,6 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_inertia": VarFamily(QuantityType.INERTIA),
     # flextool/engine/model/_group_slack.py add_variables
     "vq_non_synchronous": VarFamily(QuantityType.POWER),
-    # The largest relative shortage of a step (loss of load over demand), a ratio: its coefficient in
-    # lossOfLoadShare is the node's demand (MWh).
-    # flextool/engine/model/_loss_of_load_share.py add_variables
-    "v_loss_of_load_share": VarFamily(QuantityType.DIMENSIONLESS),
     # The deviation of a user constraint's row with a compliance fee, in the constraint's own unit (its rows are
     # CstrFamily(None)): flextool/engine/model/core/_user_constraints.py _declare_fee_slacks
     **{f"vq_constraint_{side}{level}": VarFamily(QuantityType.DIMENSIONLESS)
@@ -271,10 +267,6 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "nodeBalancePeriod_eq": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_node_balance.py _eq_block_coupling
     "nodeBalanceBlock_eq": CstrFamily(QuantityType.ENERGY),
-    # A node's loss of load bounded by the step's largest relative shortage times its demand — ENERGY (MWh, the
-    # node balance's units; zero RHS).
-    # flextool/engine/model/_loss_of_load_share.py add_constraints
-    "lossOfLoadShare": CstrFamily(QuantityType.ENERGY),
     # Per-coarse-step energy balance of coarse new_stepduration group nodes — ENERGY.
     # flextool/engine/model/core/_node_balance.py _eq_node_balance_coarse
     "nodeBalanceCoarse_eq": CstrFamily(QuantityType.ENERGY),

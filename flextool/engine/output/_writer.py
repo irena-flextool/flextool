@@ -278,20 +278,6 @@ def _restore_space_mangled_names(sol: "Solution") -> None:
 # ---------------------------------------------------------------------------
 
 
-def _tiebreak_cost(sol: "Solution", flex_data) -> float:
-    """The loss-of-load sharing tie-break in the objective of ``sol`` (``model._loss_of_load_share.tiebreak_cost``);
-    0 without the data to compute it (a failure is logged: the objective written then includes it)."""
-    if flex_data is None:
-        return 0.0
-    from flextool.engine.model._loss_of_load_share import tiebreak_cost
-
-    try:
-        return tiebreak_cost(sol, flex_data)
-    except Exception as exc:  # noqa: BLE001
-        _logger.error("loss-of-load sharing tie-break not computed: %s", exc)
-        return 0.0
-
-
 def write_outputs_for_solve(
     sol: "Solution",
     *,
@@ -494,8 +480,6 @@ def write_outputs_for_solve(
             # The objective constant the solver's own objective leaves out
             # (absent on a polar-high whose HiGHS handle includes it).
             obj_offset=float(getattr(sol, "obj_offset", 0.0) or 0.0),
-            # The loss-of-load sharing tie-break, left out of the objective written (it is no cost).
-            obj_tiebreak=_tiebreak_cost(sol, flex_data),
         )
     except Exception as exc:  # noqa: BLE001
         _logger.warning(

@@ -199,12 +199,8 @@ def test_period_price_stochastic_branch_not_probability_weighted(tmp_path_factor
     prices = _period_prices(out)
     assert len(prices) == 4, prices
     values = [row["demand_node"] for row in prices.values()]
-    # Where the slack is marginal the price is the penalty 1 plus the loss-of-load sharing tie-break (OBJ.
-    # loss_of_load_share): one more MWh short at demand_node (demand 3000) raises L by 1/3000, priced at
-    # ε·P·Dsum = 1e-6 · 1 · (3000 + 100), downriver's demand 100 included.
-    marginal = 1.0 + 1e-6 * (3000.0 + 100.0) / 3000.0
-    assert all(v == pytest.approx(marginal, rel=1e-9) or v == pytest.approx(0.0, abs=1e-9) for v in values), values
-    assert any(v == pytest.approx(marginal, rel=1e-9) for v in values)
+    assert all(v == pytest.approx(1.0, rel=1e-9) or v == pytest.approx(0.0, abs=1e-9) for v in values), values
+    assert any(v == pytest.approx(1.0, rel=1e-9) for v in values)
 
 
 def test_no_period_node_writes_nothing(tmp_path_factory) -> None:

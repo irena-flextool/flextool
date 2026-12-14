@@ -12,29 +12,13 @@ Behaviour changes below say so: the default `lifetime_method`, a per-period `exi
 upper solve hands to the solves it contains.
 
 Data version 87 adds parameters and the `constraint_period_method` value *window_total*, removes the unused
-`solve.timeline_hole_multiplier`, `unit__inputNode.is_non_synchronous` and `group.share_loss_of_load`, replaces
-`is_enabled` by entity alternatives, and widens the allowed value types of `commodity.price`: a database migrated
-from 86 solves the same model, and a model without the new values solves the same LP as with data version 86, except
-a chain of solves that splits a period between its solves and the sharing of loss of load (see Behaviour changes).
+`solve.timeline_hole_multiplier` and `unit__inputNode.is_non_synchronous`, replaces `is_enabled` by entity
+alternatives, and widens the allowed value types of `commodity.price`: a database migrated from 86 solves the same
+model, and a model without the new values solves the same LP as with data version 86, except a chain of solves that
+splits a period between its solves (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
-- **Loss of load is shared in proportion to demand where that costs nothing.** Nodes usually have the same
-  `penalty_up`, so a shortage that the grid could move freely had many equally cheap placements, and which node
-  showed the loss of load was arbitrary (it could change with the solver or the data order). FlexTool now spreads
-  such a shortage over the nodes in proportion to their demand (negative `inflow`) in each time step: with demands
-  of 30 and 10 MW and 8 MW missing, 6 and 2 MW are unserved. Where the placement costs something it is chosen as
-  before (a lower `penalty_up` sheds first, a congested line keeps the shortage on its side). Where loss of load
-  appears in node and node-group results may move, and so may the dispatch and storage use that equally cheaply
-  serve the rest (also between time steps); the total loss of load and the costs do not change. The solver's
-  objective holds a tie-break of about a millionth of the loss-of-load penalty cost, which the reported objective
-  leaves out; node prices can move by as much (about 1e-6 of the penalty). The LP gains,
-  in each time step where two or more nodes with an upward slack have demand, one variable and one constraint per
-  such node.
-- **`group.share_loss_of_load` is removed.** It had no effect in FlexTool 4 (each node kept its own loss of load);
-  the sharing above replaces it without a parameter (*equal* sharing is not available). The upgrade to data version
-  87 deletes the parameter, its values and its value list, and names the groups that had *equal* or
-  *inflow_weighted*.
 - **`is_enabled` is gone: entity alternatives switch user constraints and reserve links on and off.** User
   constraints (`constraint`) and the reserve links of units, connections and storages had two switches: the entity
   alternatives every class has, and the parameter `is_enabled`. The upgrade to data version 87 turns each
