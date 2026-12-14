@@ -288,7 +288,12 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- Index: constraint name, value: coefficient."),
     ("connection__profile", "profile_method"): (
         "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.\n",
-        "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible."),
+        "[choice] How the profile limits the flow of the connection.\n"
+        "- `upper_limit`: it is **at most** the profile.\n"
+        "- `lower_limit`: it is **at least** the profile.\n"
+        "- `fixed`: it **equals** the profile.\n"
+        "- `none` (default): the profile sets **no limit**, and only its fees apply.\n"
+        "- The profile values may be **negative**."),
     ("constraint", "constant"): (
         "[the constraint's own unit] Right-hand side of the user constraint. A period map gives each period its own value; it must cover every period of the solve. Constant or period. inf (sense less_than) or -inf (greater_than) means no constraint in that period.",
         "[the constraint's own unit] Right-hand side of the user constraint.\n"
@@ -652,6 +657,11 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- It is **a label**: FlexTool converts nothing.\n"
         "- Flows and capacities at the node are **rates** in this unit per hour (MWh to MW, m3 to m3/h).\n"
         "- Prices, penalties and **per-kW costs** follow it, as the docs explain."),
+    ("profile", "profile"): (
+        "[-] e.g. 0.3 means 30% of capacity. Profile values, e.g. the availability of wind power (capacity factor). Constant, period, time, period+time or stochastic time.",
+        "[-] Profile values as shares of capacity, e.g. 0.3 for 30%, such as the capacity factor of wind power.\n"
+        "- The entities linked to the profile use it by their **`profile_method`**.\n"
+        "- Constant, period, time, period+time or stochastic time."),
     ("reserve__upDown__group", "reserve_duration"): (
         "[hours] Time span over which committed reserve power must be sustainable from storage. Energy obligation = reservation_MW × reserve_duration, corrected by the reserve provider's efficiency. Only affects reserve provided by units/connections that draw on (up) or charge (down) a storage node. Absent or 0 means no storage-energy coupling. Constant.",
         "[hours] Time span over which committed reserve power must be sustainable from storage.\n"
@@ -1001,7 +1011,12 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- Constant."),
     ("storage__profile", "profile_method"): (
         "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.\n",
-        "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible."),
+        "[choice] How the profile limits the storage.\n"
+        "- `upper_limit`: it is **at most** the profile.\n"
+        "- `lower_limit`: it is **at least** the profile.\n"
+        "- `fixed`: it **equals** the profile.\n"
+        "- `none` (default): the profile sets **no limit**, and only its fees apply.\n"
+        "- The profile values may be **negative**."),
     ("timeset", "representative_period_weights"): (
         "[-] Representative-period weighting map (rank-2 nested Map: base period start timestep -> representative period start timestep -> weight).  Created by the representative-periods preprocess tool; declares how much each representative period stands in for each base period.  Its presence enables RP-aware storage-binding ('*_blended_weights'); its absence silently downgrades those methods to the non-RP behaviour.  Mutually exclusive with 'timeset_weights' on the same timeset. The forecast branches of a stochastic solve use the representative periods of their period.",
         "[-] Representative-period weighting map (rank-2 nested Map: base period start timestep -> representative period start timestep -> weight). Declares how much each representative period stands in for each base period.\n"
@@ -1358,7 +1373,12 @@ V87_DESCRIPTION_LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- A start-up input **needs** online variables (`startup_method` or `minimum_time_method`)."),
     ("unit__node__profile", "profile_method"): (
         "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.\n",
-        "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible."),
+        "[choice] How the profile limits the flow between the unit and the node.\n"
+        "- `upper_limit` (default): it is **at most** the profile.\n"
+        "- `lower_limit`: it is **at least** the profile.\n"
+        "- `fixed`: it **equals** the profile.\n"
+        "- `none`: the profile sets **no limit**, and only its fees apply.\n"
+        "- The profile values may be **negative**."),
     ("unit__outputNode", "capacity_max_coeff"): (
         "[-] default 1. Fraction of the unit's capacity (existing + invested - retired) available to this edge's upper cap (maxToSink / maxFromSource / ramp). 0 is a zero cap; to remove the edge from the capacity constraints altogether use conversion_flow_coeff = 0. For extraction CHP set to 1.0 on each output so each can reach full capacity when the other drops.",
         "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n"

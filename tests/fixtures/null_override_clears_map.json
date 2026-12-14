@@ -2482,7 +2482,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the flow going above the profile (profile \u00d7 availability \u00d7 capacity): the flow may exceed it at this price per MWh. Tier quantities in MW.\n\n- upper_limit or fixed profile: it makes the limit soft (reserve held above the profile counts too).\n- lower_limit or none profile: it prices going above the target.\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard.",
+      "[CUR/MWh] Fee per MWh of flow above the profile times availability times capacity.\n- It makes an `upper_limit` or `fixed` profile **soft**, and on `lower_limit` or `none` it **prices** going above.\n- **No value** or `inf` means no fee.\n- Constant, period, time, period+time, or a tier ladder of price and quantity (MW), optionally per period.",
       "basics"
     ],
     [
@@ -2493,7 +2493,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the flow staying below the profile (profile \u00d7 availability \u00d7 capacity): the flow may fall short at this price per MWh. Tier quantities in MW.\n\n- upper_limit profile: it is a curtailment cost (it scales with the invested capacity, and reserve held in the headroom counts as curtailment).\n- lower_limit or fixed profile: it makes the limit soft.\n- none profile: it prices staying below the target.\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard.",
+      "[CUR/MWh] Fee per MWh of flow below the profile times availability times capacity.\n- On an `upper_limit` profile it is a **curtailment cost**, scaling with the invested capacity.\n- It makes a `lower_limit` or `fixed` profile **soft**, and on `none` it **prices** staying below.\n- **No value** or `inf` means no fee.\n- Constant, period, time, period+time, or a tier ladder of price and quantity (MW), optionally per period.",
       "basics"
     ],
     [
@@ -2504,7 +2504,7 @@
         "str"
       ],
       "profile_methods",
-      "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.",
+      "[choice] How the profile limits the flow of the connection.\n- `upper_limit`: it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none` (default): the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [
@@ -3428,7 +3428,7 @@
         null
       ],
       null,
-      "[-] e.g. 0.3 means 30% of capacity. Profile values, e.g. the availability of wind power (capacity factor). Constant, period, time, period+time or stochastic time.",
+      "[-] Profile values as shares of capacity, e.g. 0.3 for 30%, such as the capacity factor of wind power.\n- The entities linked to the profile use it by their **`profile_method`**.\n- Constant, period, time, period+time or stochastic time.",
       "basics"
     ],
     [
@@ -4704,7 +4704,7 @@
         null
       ],
       null,
-      "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for going above the profile: per MWh of storage level above the profile held for an hour (profile_target state), or per MWh of charge or discharge above it.\n\nTier quantities in MWh (state) or MW.\n\n- upper_limit or fixed profile: it makes the limit soft.\n- lower_limit or none profile: it prices going above the target (e.g. a rule curve).\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard.",
+      "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Fee for going above the profile.\n- For `state` it is **per MWh-hour** of level above the profile, else per MWh of flow.\n- It **softens** an `upper_limit` or `fixed` profile, and **prices** going above the others.\n- **No value** or `inf` means no fee.\n- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.",
       "basics"
     ],
     [
@@ -4715,7 +4715,7 @@
         null
       ],
       null,
-      "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for staying below the profile: per MWh of storage level below the profile held for an hour (profile_target state), or per MWh of charge or discharge below it.\n\nTier quantities in MWh (state) or MW.\n\n- lower_limit or fixed profile: it makes the limit soft.\n- upper_limit or none profile: it prices staying below the target (e.g. a rule curve).\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard.",
+      "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Fee for staying below the profile.\n- For `state` it is **per MWh-hour** of level below the profile, else per MWh of flow.\n- It **softens** a `lower_limit` or `fixed` profile, and **prices** staying below the others.\n- **No value** or `inf` means no fee.\n- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.",
       "basics"
     ],
     [
@@ -4726,7 +4726,7 @@
         "str"
       ],
       "profile_methods",
-      "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.",
+      "[choice] How the profile limits the storage.\n- `upper_limit`: it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none` (default): the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [
@@ -4737,7 +4737,7 @@
         "str"
       ],
       "profile_targets",
-      "[choice] What the profile limits.\n\n- state (default): the storage state, as a share of the energy capacity.\n- charge (built-in): the charge, measured into the storage, as a share of the flow capacity x availability.\n- discharge (built-in): the discharge, measured at the node, as a share of the flow capacity x availability.",
+      "[choice] What the profile limits.\n- `state` (default): the **storage state**, as a share of the energy capacity.\n- `charge`: the **charge** into the storage, as a share of the flow capacity times availability.\n- `discharge`: the **discharge** at the node, as a share of the flow capacity times availability.\n- `charge` and `discharge` work **only** for the built-in storage methods.",
       "basics"
     ],
     [
@@ -5441,7 +5441,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the flow going above the profile (profile \u00d7 availability \u00d7 capacity): the flow may exceed it at this price per MWh. Tier quantities in MW.\n\n- upper_limit or fixed profile: it makes the limit soft (reserve held above the profile counts too).\n- lower_limit or none profile: it prices going above the target.\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard.",
+      "[CUR/MWh] Fee per MWh of flow above the profile times availability times capacity.\n- It makes an `upper_limit` or `fixed` profile **soft**, and on `lower_limit` or `none` it **prices** going above.\n- **No value** or `inf` means no fee.\n- Constant, period, time, period+time, or a tier ladder of price and quantity (MW), optionally per period.",
       "basics"
     ],
     [
@@ -5452,7 +5452,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Compliance fee for the flow staying below the profile (profile \u00d7 availability \u00d7 capacity): the flow may fall short at this price per MWh. Tier quantities in MW.\n\n- upper_limit profile: it is a curtailment cost (it scales with the invested capacity, and reserve held in the headroom counts as curtailment).\n- lower_limit or fixed profile: it makes the limit soft.\n- none profile: it prices staying below the target.\n\n- Not set or inf: no fee.\n- 0: free (on a hard side, with a warning).\n- A negative fee is an error.\n\nConstant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the side is hard.",
+      "[CUR/MWh] Fee per MWh of flow below the profile times availability times capacity.\n- On an `upper_limit` profile it is a **curtailment cost**, scaling with the invested capacity.\n- It makes a `lower_limit` or `fixed` profile **soft**, and on `none` it **prices** staying below.\n- **No value** or `inf` means no fee.\n- Constant, period, time, period+time, or a tier ladder of price and quantity (MW), optionally per period.",
       "basics"
     ],
     [
@@ -5463,7 +5463,7 @@
         "str"
       ],
       "profile_methods",
-      "[choice] Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.",
+      "[choice] How the profile limits the flow between the unit and the node.\n- `upper_limit` (default): it is **at most** the profile.\n- `lower_limit`: it is **at least** the profile.\n- `fixed`: it **equals** the profile.\n- `none`: the profile sets **no limit**, and only its fees apply.\n- The profile values may be **negative**.",
       "basics"
     ],
     [

@@ -190,10 +190,10 @@ _V85_BUILT_IN: tuple[tuple, ...] = (
 )
 _PROFILE_TARGET_TEXT = (
     "[choice] What the profile limits.\n"
-    "\n"
-    "- state (default): the storage state, as a share of the energy capacity.\n"
-    "- charge (built-in): the charge, measured into the storage, as a share of the flow capacity x availability.\n"
-    "- discharge (built-in): the discharge, measured at the node, as a share of the flow capacity x availability.")
+    "- `state` (default): the **storage state**, as a share of the energy capacity.\n"
+    "- `charge`: the **charge** into the storage, as a share of the flow capacity times availability.\n"
+    "- `discharge`: the **discharge** at the node, as a share of the flow capacity times availability.\n"
+    "- `charge` and `discharge` work **only** for the built-in storage methods.")
 #: ``(name, types, default, value list, description)`` of the ``reserve__upDown__storage__node`` parameters (group
 #: reserve), as the unit version's.
 _V85_STORAGE_RESERVE: tuple[tuple, ...] = (

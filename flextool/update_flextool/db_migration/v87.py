@@ -63,48 +63,30 @@ def _v87_priced_limits_definitions(db) -> None:
 
 # --- compliance fees on profiles ----------------------------------------------------------------------------------
 
-#: The end of the profile fee texts: the fee values, then the shapes (one paragraph).
-_PROFILE_FEE_SHAPES = (
-    "\n\n"
-    "- Not set or inf: no fee.\n"
-    "- 0: free (on a hard side, with a warning).\n"
-    "- A negative fee is an error.\n"
-    "\n"
-    "Constant, period, time or period + time, or a fee ladder: a map over 'tier' of price and quantity, optionally "
-    "under 'period'. A ladder's prices must not decrease from one tier to the next; beyond a finite last tier the "
-    "side is hard.")
 _FLOW_FEE_ABOVE_TEXT = (
-    "[CUR/MWh] Compliance fee for the flow going above the profile (profile × availability × capacity): the flow "
-    "may exceed it at this price per MWh. Tier quantities in MW.\n"
-    "\n"
-    "- upper_limit or fixed profile: it makes the limit soft (reserve held above the profile counts too).\n"
-    "- lower_limit or none profile: it prices going above the target." + _PROFILE_FEE_SHAPES)
+    "[CUR/MWh] Fee per MWh of flow above the profile times availability times capacity.\n"
+    "- It makes an `upper_limit` or `fixed` profile **soft**, and on `lower_limit` or `none` it **prices** going "
+    "above.\n"
+    "- **No value** or `inf` means no fee.\n"
+    "- Constant, period, time, period+time, or a tier ladder of price and quantity (MW), optionally per period.")
 _FLOW_FEE_BELOW_TEXT = (
-    "[CUR/MWh] Compliance fee for the flow staying below the profile (profile × availability × capacity): the flow "
-    "may fall short at this price per MWh. Tier quantities in MW.\n"
-    "\n"
-    "- upper_limit profile: it is a curtailment cost (it scales with the invested capacity, and reserve held in the "
-    "headroom counts as curtailment).\n"
-    "- lower_limit or fixed profile: it makes the limit soft.\n"
-    "- none profile: it prices staying below the target." + _PROFILE_FEE_SHAPES)
+    "[CUR/MWh] Fee per MWh of flow below the profile times availability times capacity.\n"
+    "- On an `upper_limit` profile it is a **curtailment cost**, scaling with the invested capacity.\n"
+    "- It makes a `lower_limit` or `fixed` profile **soft**, and on `none` it **prices** staying below.\n"
+    "- **No value** or `inf` means no fee.\n"
+    "- Constant, period, time, period+time, or a tier ladder of price and quantity (MW), optionally per period.")
 _STORAGE_FEE_ABOVE_TEXT = (
-    "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for going above the profile: per MWh "
-    "of storage level above the profile held for an hour (profile_target state), or per MWh of charge or discharge "
-    "above it.\n"
-    "\n"
-    "Tier quantities in MWh (state) or MW.\n"
-    "\n"
-    "- upper_limit or fixed profile: it makes the limit soft.\n"
-    "- lower_limit or none profile: it prices going above the target (e.g. a rule curve)." + _PROFILE_FEE_SHAPES)
+    "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Fee for going above the profile.\n"
+    "- For `state` it is **per MWh-hour** of level above the profile, else per MWh of flow.\n"
+    "- It **softens** an `upper_limit` or `fixed` profile, and **prices** going above the others.\n"
+    "- **No value** or `inf` means no fee.\n"
+    "- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.")
 _STORAGE_FEE_BELOW_TEXT = (
-    "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Compliance fee for staying below the profile: per "
-    "MWh of storage level below the profile held for an hour (profile_target state), or per MWh of charge or "
-    "discharge below it.\n"
-    "\n"
-    "Tier quantities in MWh (state) or MW.\n"
-    "\n"
-    "- lower_limit or fixed profile: it makes the limit soft.\n"
-    "- upper_limit or none profile: it prices staying below the target (e.g. a rule curve)." + _PROFILE_FEE_SHAPES)
+    "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)] Fee for staying below the profile.\n"
+    "- For `state` it is **per MWh-hour** of level below the profile, else per MWh of flow.\n"
+    "- It **softens** a `lower_limit` or `fixed` profile, and **prices** staying below the others.\n"
+    "- **No value** or `inf` means no fee.\n"
+    "- Constant, period, time, period+time, or a tier ladder of price and quantity, optionally per period.")
 
 #: ``(class, name, description)`` of each profile fee definition (in the group ``basics`` of ``profile_method``).
 V87_PROFILE_FEE_DEFINITIONS: tuple[tuple[str, str, str], ...] = tuple(
