@@ -26,8 +26,10 @@ splits a period between its solves (see Behaviour changes).
   inactive) and deletes the parameter. Where an entity alternative was already set there and disagreed, the entity
   stays inactive, since it was in the model only when both switches let it. The four classes stay active by default,
   so an entity without an entity alternative is in the model. To leave a constraint or a reserve link out of a
-  scenario, make it inactive in one of its alternatives. A model solves the same LP as before, with one exception for
-  testers: a storage reserve link (`reserve__upDown__storage__node`) with `is_enabled` *no* still provided reserve;
+  scenario, make it inactive in one of its alternatives. A model that used only one of the two switches for an
+  entity solves the same LP as before. Check an entity that had both set in different alternatives (e.g. inactive
+  in Base and `is_enabled` *yes* in a later alternative: it was off, and is now on where that alternative wins).
+  Testers: a storage reserve link (`reserve__upDown__storage__node`) with `is_enabled` *no* still provided reserve;
   after the upgrade it is inactive and provides none.
 - **`unit__inputNode.is_non_synchronous` is removed.** It had no effect: a unit's input always counts as demand in
   a group's non-synchronous limit, whatever the kind of load. A synchronous load, e.g. a pump with a synchronous

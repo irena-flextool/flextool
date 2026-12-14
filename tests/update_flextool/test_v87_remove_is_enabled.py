@@ -10,6 +10,7 @@ A database at 86 with, in alternatives B and A:
 * reserve link L (r/up/u/n): ``is_enabled`` no in B, yes in A → (L, B, inactive), (L, A, active);
 * reserve link M (r/up/u2/n): no in A, with an active row in A already → (M, A, inactive);
 * connection reserve link K (r/up/c/n): no in A → (K, A, inactive);
+* storage reserve link T (r/up/s/n): no in A → (T, A, inactive);
 * constraint C: no in A → (C, A, inactive);
 * constraint D: yes in A, with an inactive row in A already → (D, A, inactive) kept;
 * constraint E: no value → no row;
@@ -34,7 +35,8 @@ from flextool.update_flextool.db_migration import migrate_database
 
 _UNIT_RES = "reserve__upDown__unit__node"
 _CONN_RES = "reserve__upDown__connection__node"
-_GATED = ("constraint", _UNIT_RES, _CONN_RES, "reserve__upDown__storage__node")
+_STOR_RES = "reserve__upDown__storage__node"
+_GATED = ("constraint", _UNIT_RES, _CONN_RES, _STOR_RES)
 
 
 def _value(db, cls: str, byname: tuple, name: str, alt: str, value) -> None:
@@ -48,12 +50,13 @@ def _build(path) -> None:
         db.add_item("alternative", name="A")
         db.add_item("alternative", name="B")
         for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
-                          ("node", "n0"), ("connection", "c"), ("constraint", "C"), ("constraint", "D"),
-                          ("constraint", "E")):
+                          ("node", "n0"), ("connection", "c"), ("storage", "s"), ("constraint", "C"),
+                          ("constraint", "D"), ("constraint", "E")):
             if not db.get_item("entity", entity_class_name=cls, name=name):
                 db.add_item("entity", entity_class_name=cls, name=name)
         for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
-                            (_CONN_RES, ("r", "up", "c", "n")), ("unit__inputNode", ("u", "n0"))):
+                            (_CONN_RES, ("r", "up", "c", "n")), (_STOR_RES, ("r", "up", "s", "n")),
+                            ("unit__inputNode", ("u", "n0"))):
             db.add_item("entity", entity_class_name=cls, entity_byname=byname)
         _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "B", "no")
         _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "A", "yes")
@@ -61,6 +64,7 @@ def _build(path) -> None:
         db.add_item("entity_alternative", entity_class_name=_UNIT_RES, entity_byname=("r", "up", "u2", "n"),
                     alternative_name="A", active=True)
         _value(db, _CONN_RES, ("r", "up", "c", "n"), "is_enabled", "A", "no")
+        _value(db, _STOR_RES, ("r", "up", "s", "n"), "is_enabled", "A", "no")
         _value(db, "constraint", ("C",), "is_enabled", "A", "no")
         _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
         db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
@@ -96,6 +100,7 @@ def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_pat
         (_UNIT_RES, ("r", "up", "u", "n"), "A"): True,
         (_UNIT_RES, ("r", "up", "u2", "n"), "A"): False,
         (_CONN_RES, ("r", "up", "c", "n"), "A"): False,
+        (_STOR_RES, ("r", "up", "s", "n"), "A"): False,
         ("constraint", ("C",), "A"): False,
         ("constraint", ("D",), "A"): False,
     }

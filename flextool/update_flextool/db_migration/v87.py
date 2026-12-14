@@ -400,10 +400,13 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
     A row already in that alternative that disagrees: inactive wins.  Before, an entity was in the model only when
     both its entity alternatives and ``is_enabled`` let it, so the stricter of the two is what the alternative did.
     Rerun-safe: a rerun finds the rows it wrote, and a value other than yes / no is dropped with the definition.
-    Results unchanged.  No commit."""
+    Results unchanged where only one of the two switches was used.  No commit."""
     for cls in V87_IS_ENABLED_CLASSES:
-        if not db.get_item("entity_class", name=cls):
+        ec = db.get_item("entity_class", name=cls)
+        if not ec:
             continue
+        if not ec["active_by_default"]:
+            db.update_entity_class(id=ec["id"], active_by_default=True)
         pdef = _pdef_or_none(db, cls, "is_enabled")
         if pdef is None:
             continue
@@ -416,14 +419,11 @@ def _v87_is_enabled_to_entity_alternatives(db) -> None:
             key = (tuple(pv["entity_byname"]), pv["alternative_name"])
             row = rows.get(key)
             if row is None:
-                rows[key] = db.add_item("entity_alternative", entity_class_name=cls, entity_byname=key[0],
-                                        alternative_name=key[1], active=active)
+                rows[key] = db.add_entity_alternative(entity_class_name=cls, entity_byname=key[0],
+                                                      alternative_name=key[1], active=active)
             elif row["active"] and not active:
-                db.update_item("entity_alternative", id=row["id"], active=False)
+                db.update_entity_alternative(id=row["id"], active=False)
         _remove_items_bounded(db, "parameter_definition", [pdef["id"]], f"v87: removed {cls}.is_enabled")
-        ec = db.get_item("entity_class", name=cls)
-        if not ec["active_by_default"]:
-            db.update_item("entity_class", id=ec["id"], active_by_default=True)
 
 
 def _v87_remove_input_non_synchronous(db) -> None:
