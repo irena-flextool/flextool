@@ -202,8 +202,6 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # lossOfLoadShare is the node's demand (MWh).
     # flextool/engine/model/_loss_of_load_share.py add_variables
     "v_loss_of_load_share": VarFamily(QuantityType.DIMENSIONLESS),
-    # The loss of load of a node beyond its share, MWh (coefficient −1 in lossOfLoadShare).
-    "v_loss_of_load_unshared": VarFamily(QuantityType.ENERGY),
     # The deviation of a user constraint's row with a compliance fee, in the constraint's own unit (its rows are
     # CstrFamily(None)): flextool/engine/model/core/_user_constraints.py _declare_fee_slacks
     **{f"vq_constraint_{side}{level}": VarFamily(QuantityType.DIMENSIONLESS)

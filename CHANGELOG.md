@@ -26,12 +26,11 @@ a chain of solves that splits a period between its solves and the sharing of los
   of 30 and 10 MW and 8 MW missing, 6 and 2 MW are unserved. Where the placement costs something it is chosen as
   before (a lower `penalty_up` sheds first, a congested line keeps the shortage on its side). Where loss of load
   appears in node and node-group results may move, and so may the dispatch and storage use that equally cheaply
-  serve the rest (also between time steps); the total loss of load and the costs do not change. The sharing is a
-  tie-break in the solver's objective that never weighs more than 1e-5 times the lowest `penalty_up` of the time step
-  per MWh (0.1 CUR/MWh at the default penalty); the reported objective leaves it out, and node prices can move by up
-  to that much. Nodes without demand, with `penalty_up` 0, or holding together less than a tenth of the time step's
-  demand where their shortage cannot spread (a congested region) do not take part. The LP gains, in each time step
-  where two or more nodes take part, one variable and per such node one variable and one constraint.
+  serve the rest (also between time steps); the total loss of load and the costs do not change. The solver's
+  objective holds a tie-break of about a millionth of the loss-of-load penalty cost, which the reported objective
+  leaves out; node prices can move by as much (about 1e-6 of the penalty). The LP gains,
+  in each time step where two or more nodes with an upward slack have demand, one variable and one constraint per
+  such node.
 - **`group.share_loss_of_load` is removed.** It had no effect in FlexTool 4 (each node kept its own loss of load);
   the sharing above replaces it without a parameter (*equal* sharing is not available). The upgrade to data version
   87 deletes the parameter, its values and its value list, and names the groups that had *equal* or

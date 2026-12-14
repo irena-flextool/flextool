@@ -45,7 +45,6 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   vq_capacity_margin[g,d], vq_inertia[g,d,t], vq_non_synchronous[g,d,t]
                                        group floor slacks, fraction of the group's scale      [_group_slack]
   v_loss_of_load_share[d,t]            largest loss of load over demand of the step     [_loss_of_load_share]
-  v_loss_of_load_unshared[n,d,t]       loss of load beyond the shared ratio, MWh         [_loss_of_load_share]
 
 Equation families, in emit order (module of model/ in brackets when not this package):
   Balance & storage   rp_inter_period_{balance,cyclic,fan_start}; rp_block_{state_max,state_min,max_state},

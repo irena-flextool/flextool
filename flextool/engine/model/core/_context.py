@@ -321,10 +321,9 @@ class _Build:
     v_flow: Var | None = None
     vq_state_up: Var | None = None
     vq_state_down: Var | None = None
-    # The largest relative shortage of each step, the unshared shortage, and the (n, d, t, value = demand MWh, pen)
-    # rows that bound the upward slacks by them (model/_loss_of_load_share.py).
+    # The largest relative shortage of each step and the (n, d, t, value = demand MWh) rows that bound the upward
+    # slacks by it (model/_loss_of_load_share.py).
     v_loss_of_load_share: Var | None = None
-    v_loss_of_load_unshared: Var | None = None
     loss_of_load_share_rows: pl.DataFrame | None = None
     vq_follow_quantity_short: Var | None = None
     # The shortfall price (CUR/MWh) of each vq_follow_quantity_short cell (_storage_links._follow_price).

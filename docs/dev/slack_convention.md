@@ -75,12 +75,10 @@ dimension).
 ## Loss of load shared by demand
 
 `vq_state_up` has one more row family, `lossOfLoadShare` (`model/_loss_of_load_share.py`):
-`vq_state_up[n,d,t]·Δt ≤ v_loss_of_load_share[d,t]·D[n,d,t] + v_loss_of_load_unshared[n,d,t]` for the cells whose node
-has demand (`D = −inflow`, at least 1e-6 of the step's largest) and a positive penalty, in a step with two or more of
-them.  `v_loss_of_load_share` is priced at `1e-6 × P × ΣD` and `v_loss_of_load_unshared` at `1e-5 × P` per MWh
-(P = the step's lowest penalty).  They are a tie-break, not slacks: no upper bounds, not written to the outputs, and
-left out of the reported objective.  Equally priced loss of load is spread in proportion to demand; totals and real
-costs do not change.
+`vq_state_up[n,d,t]·Δt ≤ v_loss_of_load_share[d,t]·D[n,d,t]` for the cells whose node has demand
+(`D = −inflow > 0`) in a step with two or more of them, with `v_loss_of_load_share` priced at `1e-6 × penalty × ΣD` per step.  It is a
+tie-break, not a slack: `v_loss_of_load_share` has no upper bound and is not written to the outputs.
+Equally priced loss of load is spread in proportion to demand; totals and real costs do not change.
 
 ## Output CSV convention
 

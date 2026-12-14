@@ -1793,26 +1793,23 @@ Check: the 46 `test_scenario` cases of the affected scenarios pass.
 
 **Decision** (lead, D38): accept.
 
-## 2026-12-14 — loss of load shared in proportion to demand (`test_a_lot`, `test_a_lot_but_not_multi_year`)
+## 2026-12-14 — loss of load shared in proportion to demand (`test_a_lot`)
 
-**Context.** The LP gained `lossOfLoadShare` and the tie-break columns `v_loss_of_load_share` /
-`v_loss_of_load_unshared` (model/_loss_of_load_share.py, CHANGELOG 4.8.0 "Loss of load is shared in proportion to
-demand"): among placements of loss of load of equal real cost the LP now prefers the one with the smallest largest
-relative shortage per step.  `test_a_lot` has loss of load at the `heat` node in many steps, and its heat storage /
-CHP can move that shortage between steps at no cost, so the shortage was placed by the simplex path, not by cost.
-The new columns also change the simplex path where the dispatch has equal-cost alternatives (the EV charger's
-charging hours, a west unit's input in t0026 / t0027).
+**Context.** The LP gained `lossOfLoadShare` and the tie-break `v_loss_of_load_share` (model/_loss_of_load_share.py,
+CHANGELOG 4.8.0 "Loss of load is shared in proportion to demand"): among placements of loss of load of equal real
+cost the LP now prefers the one with the smallest largest relative shortage per step.  `test_a_lot` has loss of
+load at the `heat` node in many steps, and its heat storage / CHP can move that shortage between steps at no cost,
+so the shortage was placed by the simplex path, not by cost.
 
-**Change.** `test_a_lot`: `node__dt.csv` — the heat loss of load moves between steps of p2035 (t0010–t0016,
-t0027/t0028, t0038/t0040); `unit__outputNode__dt.csv`, `connection__dt.csv` and `costs__dt.csv` follow (the CHP's
-heat and power output, the EV charging, the west flows of t0026–t0028 in p2020–p2030).
-`test_a_lot_but_not_multi_year`: `node__dt.csv` and `unit__outputNode__dt.csv` — west's unit input and output in
-p2020 t0026 / t0027 (24 MW moved between the two steps) and the EV charging of two steps.
+**Change.** `node__dt.csv`: the heat loss of load moves between steps of p2035 (e.g. t0004 0 → 300 MW, t0014 300 →
+0); `unit__outputNode__dt.csv`, `connection__dt.csv`, `costs__dt.csv` follow (the CHP's heat and power output, the
+EV charging of two consecutive steps of p2025, 41.5 MWh in total either way, and the west flows of t0026–t0028 in
+p2020–p2030).
 
-**Check.** Each scenario run on the commit before the feature and after (scratch runs): `summary_solve.csv`
-identical (the reported objective, the calculated totals and every cost line, to 12 digits), `costs_discounted.csv`
-identical; per period `node__d.csv`, `group_node__d.csv` and `unit__outputNode__d.csv` equal within 6e-6 relative.
-`test_obj_decomposition` passes.  The other scenarios with loss of load at several nodes (`all`,
-`network_coal_wind`, `network_all_tech`) keep their goldens.
+**Check.** Run on the commit before and after (scratch runs): `summary_solve.csv` identical (the solver objective
+without the tie-break, the calculated totals, every cost line, to 12 digits); per period `node__d.csv`,
+`costs_discounted.csv` and `group_node__d.csv` equal within 1e-7 relative (solver tolerance).  `test_obj_decomposition`
+passes.  The other scenarios with loss of load at several nodes (`all`, `network_coal_wind`, `network_all_tech`,
+`test_a_lot_but_not_multi_year`) keep their goldens.
 
-**Decision**: accept (behaviour change of the feature; totals and costs unchanged).
+**Decision**: accept (behaviour change of the feature; totals unchanged).
