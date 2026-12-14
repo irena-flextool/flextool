@@ -1912,6 +1912,7 @@ class PlotSettingsPicker(tk.Toplevel):
         ):
             return
 
+        from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
         from flextool.scenario_comparison.dispatch_data import (
             prepare_dispatch_data,
         )
@@ -1931,11 +1932,8 @@ class PlotSettingsPicker(tk.Toplevel):
             if df_dispatch is None or df_dispatch.empty:
                 continue
             for col in df_dispatch.columns:
-                base = str(col)
-                for suffix in ("_pos", "_neg"):
-                    if base.endswith(suffix):
-                        base = base[: -len(suffix)]
-                        break
+                # The entity of the column (without its _pos / _neg split and its flow suffix, e.g. "line import").
+                base = _extract_dispatch_entity_name(str(col)) or str(col)
                 try:
                     std = float(df_dispatch[col].std())
                 except (TypeError, ValueError):

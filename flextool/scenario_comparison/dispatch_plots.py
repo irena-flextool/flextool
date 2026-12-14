@@ -26,11 +26,14 @@ logger = logging.getLogger(__name__)
 
 
 def _column_color(col: str, colors: dict) -> object:
-    """The color *colors* gives dispatch column *col* (directly, or through its unit / connection name without
-    the ``_in`` / ``_out`` suffix of a node's dispatch), else a special column's default color, else None."""
+    """The color *colors* gives dispatch column *col* (directly, or through its entity's name without the flow
+    suffix, :data:`~flextool.plot_outputs.color_template.DISPATCH_FLOW_SUFFIXES`), else a special column's default
+    color, else None."""
+    from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
+
     color = colors.get(col)
-    if color is None and (col.endswith('_in') or col.endswith('_out')):
-        color = colors.get(col[:-3] if col.endswith('_in') else col[:-4])
+    if color is None:
+        color = colors.get(_extract_dispatch_entity_name(col))
     if color is None:
         color = DEFAULT_SPECIAL_COLORS.get(col)
     return color
@@ -41,7 +44,8 @@ def dispatch_column_colors(columns, colors: dict | None) -> list:
 
     *colors* holds the plot settings' colors (:func:`~flextool.plot_outputs.color_template.resolve_dispatch_colors_and_order`).
     The columns of one entity share its color: the two sides of a mixed column (``_pos`` / ``_neg``, unless the
-    entity has a ``neg_color``) and a unit's ``_in`` / ``_out``.  The special columns (``LossOfLoad``, ``Charge``,
+    entity has a ``neg_color``) and the two sides of its flow (``<unit>`` / ``<unit> consumption``, ``import`` /
+    ``export``, ``discharge`` / ``charge``).  The special columns (``LossOfLoad``, ``Charge``,
     …) keep their colors first; then the others, top of the stack first, keep theirs unless too close to one kept
     already; the rest take palette colors (:func:`~flextool.plot_outputs.legend_helpers.assign_distinct_colors`).  The same columns in the
     same order get the same colors, so a nodeGroup keeps its colors across scenarios.

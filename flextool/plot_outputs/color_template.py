@@ -750,17 +750,23 @@ def _dispatch_special_section(template: dict) -> dict:
     return block if isinstance(block, dict) else {}
 
 
+#: The suffixes of the Result viewer's dispatch columns that name one side of an entity's flow
+#: (``scenario_comparison/dispatch_data.py``): the entity is the name before the suffix.
+DISPATCH_FLOW_SUFFIXES: tuple[str, ...] = (" consumption", " import", " export", " discharge", " charge")
+
+
 def _extract_dispatch_entity_name(column: str) -> str | None:
     """Extract the entity name from a dispatch column name.
 
     Dispatch column names come in several shapes (see
     ``scenario_comparison/dispatch_data.py``):
 
-    * bare entity name — a processGroup aggregate, e.g. ``"coal"`` ;
-    * ``"(process, node)"`` or ``"(connection)"`` repr composites for
-      not-in-aggregate flows — the *process*/*connection* is the entity ;
-    * node-level columns ``"<unit>_out"`` / ``"<unit>_in"`` /
-      ``"<conn>_left"`` / ``"<conn>_right"`` from the single-node path ;
+    * bare entity name — a processGroup aggregate (e.g. ``"coal"``) or a
+      unit's output ;
+    * ``"<unit> consumption"``, ``"<connection> import"`` / ``"<connection> export"``
+      and ``"<storage> discharge"`` / ``"<storage> charge"`` (:data:`DISPATCH_FLOW_SUFFIXES`) ;
+    * ``"(process, node)"`` or ``"(connection)"`` repr composites (plot
+      settings of earlier versions) — the *process*/*connection* is the entity ;
     * any of the above with a trailing ``_pos`` / ``_neg`` added by the
       mixed-sign split in ``_order_dispatch_columns``.
 
@@ -785,8 +791,7 @@ def _extract_dispatch_entity_name(column: str) -> str | None:
         first = inner.split(",", 1)[0].strip().strip("'\"")
         return first or None
 
-    # Node-level flow suffixes from the single-node dispatch path.
-    for suffix in ("_left_right", "_left", "_right", "_out", "_in"):
+    for suffix in DISPATCH_FLOW_SUFFIXES:
         if name.endswith(suffix):
             base = name[: -len(suffix)]
             if base:

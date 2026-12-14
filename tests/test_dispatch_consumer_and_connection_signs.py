@@ -124,17 +124,10 @@ class TestGroupDispatchSigns(unittest.TestCase):
         self.assertTrue((self.df[pv[0]] >= 0).all())
 
     def test_battery_connection_present_and_split(self) -> None:
-        # Bug 2: the battery connection must appear at all; mixed sign so it
-        # splits into discharge (_pos) and charge (_neg).
-        batt = [c for c in self.cols if c.startswith("(bc, ")]
-        self.assertTrue(
-            any(c.endswith("_pos") for c in batt),
-            f"battery discharge (_pos) missing: {self.cols}",
-        )
-        self.assertTrue(
-            any(c.endswith("_neg") for c in batt),
-            f"battery charge (_neg) missing: {self.cols}",
-        )
+        # Bug 2: the battery connection must appear at all; both signs, so
+        # it shows as its import (into the group) and its export.
+        self.assertIn("bc import", self.cols)
+        self.assertIn("bc export", self.cols)
 
     def test_no_connection_total_double_count(self) -> None:
         # Bug 3: the bare "(bc)" total column must NOT be emitted alongside the
@@ -148,7 +141,7 @@ class TestGroupDispatchSigns(unittest.TestCase):
     def test_battery_energy_counted_once(self) -> None:
         # The connection's elec-side flow appears exactly once across the
         # split columns: pos sum + neg sum == raw leftward sum (1.0 + -2.0).
-        batt = [c for c in self.df.columns if str(c).startswith("(bc, ")]
+        batt = [c for c in self.df.columns if str(c).startswith("bc ")]
         total = sum(self.df[c].sum() for c in batt)
         self.assertAlmostEqual(total, -1.0, places=9)
 
@@ -181,13 +174,11 @@ class TestBidirectionalUnitNotDropped(unittest.TestCase):
             self._results(), self._mappings(), SCEN, GROUP
         )
         cols = [str(c) for c in df.columns]
-        # Mixed-sign net column "(bu, elec_n)" splits into _pos / _neg.
-        pos = [c for c in cols if c.startswith("(bu, ") and c.endswith("_pos")]
-        neg = [c for c in cols if c.startswith("(bu, ") and c.endswith("_neg")]
-        self.assertTrue(pos, f"discharge (_pos) dropped: {cols}")
-        self.assertTrue(neg, f"charge (_neg) dropped: {cols}")
-        self.assertAlmostEqual(df[pos[0]].sum(), 4.0, places=9)
-        self.assertAlmostEqual(df[neg[0]].sum(), -3.0, places=9)
+        # Its output and its consumption are columns of their own.
+        self.assertIn("bu", cols, f"output dropped: {cols}")
+        self.assertIn("bu consumption", cols, f"consumption dropped: {cols}")
+        self.assertAlmostEqual(df["bu"].sum(), 4.0, places=9)
+        self.assertAlmostEqual(df["bu consumption"].sum(), -3.0, places=9)
 
 
 class TestConnectionEndKeying(unittest.TestCase):
@@ -226,7 +217,7 @@ class TestConnectionEndKeying(unittest.TestCase):
             self._results(), self._mappings(), SCEN, GROUP
         )
         cols = [str(c) for c in df.columns]
-        conn = [c for c in df.columns if str(c).startswith("(C, ")]
+        conn = [c for c in df.columns if str(c).startswith("C ")]
         self.assertTrue(conn, f"right-end connection dropped: {cols}")
         # Y imports 4.0 MW per step through C -> positive, counted once.
         self.assertAlmostEqual(df[conn[0]].sum(), 8.0, places=9)
@@ -237,10 +228,10 @@ class TestConnectionEndKeying(unittest.TestCase):
 
 class TestNodeDispatchConsumer(unittest.TestCase):
     def test_per_node_consumer_not_dropped(self) -> None:
-        # Per-node bug: consumer must appear as a negative ``*_in`` column.
+        # Per-node bug: consumer must appear as a negative ``<unit> consumption`` column.
         df, _ = prepare_node_dispatch_data(_build_results(), SCEN, NODE)
         cols = [str(c) for c in df.columns]
-        in_cols = [c for c in df.columns if str(c).endswith("_in")]
+        in_cols = [c for c in df.columns if str(c).endswith(" consumption")]
         self.assertTrue(in_cols, f"consumer dropped from per-node: {cols}")
         self.assertTrue((df[in_cols[0]] <= 0).all())
 
@@ -249,9 +240,8 @@ class TestNodeDispatchConfigOrder(unittest.TestCase):
     """Per-node dispatch honors the plot_settings.yaml entity order.
 
     ``_display_node_dispatch`` threads ``config_order`` into
-    ``prepare_node_dispatch_data``; the node columns are ``<unit>_out`` etc.,
-    so ordering only follows the file if ``_order_dispatch_columns`` reduces
-    them to the bare entity (``pv_out`` → ``pv``) when matching config.
+    ``prepare_node_dispatch_data``; a unit's output column is the bare unit
+    name, matched against the entities of the config.
     """
 
     def _two_unit_results(self) -> TimeSeriesResults:
@@ -269,12 +259,12 @@ class TestNodeDispatchConfigOrder(unittest.TestCase):
 
     @staticmethod
     def _out_order(df: pd.DataFrame) -> list[str]:
-        return [str(c) for c in df.columns if str(c).endswith("_out")]
+        return [str(c) for c in df.columns if str(c) in ("alpha", "beta")]
 
     def test_no_config_uses_std_fallback(self) -> None:
         df, _ = prepare_node_dispatch_data(self._two_unit_results(), SCEN, NODE)
         # Ascending std-dev: flat beta (0) before varying alpha.
-        self.assertEqual(self._out_order(df), ["beta_out", "alpha_out"])
+        self.assertEqual(self._out_order(df), ["beta", "alpha"])
 
     def test_config_order_reorders_node_stack(self) -> None:
         df, _ = prepare_node_dispatch_data(
@@ -282,8 +272,8 @@ class TestNodeDispatchConfigOrder(unittest.TestCase):
             config_order=["alpha", "beta"],
         )
         # File order wins: alpha before beta despite the std-dev fallback —
-        # proving <unit>_out columns matched the bare entity in config_order.
-        self.assertEqual(self._out_order(df), ["alpha_out", "beta_out"])
+        # the unit columns matched the entities of config_order.
+        self.assertEqual(self._out_order(df), ["alpha", "beta"])
 
 
 if __name__ == "__main__":

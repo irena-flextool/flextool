@@ -290,3 +290,27 @@ def test_replay_reads_one_row_tables_in_their_solved_shape(tmp_path) -> None:
     assert isinstance(back, pd.Series) and back.to_dict() == {"p2020": 3.5}
     back_groups = _replay_table(str(tmp_path / "g.parquet"))
     assert isinstance(back_groups, pd.Index) and list(back_groups) == ["electricity"] and back_groups.name == "group"
+
+
+def _viewer_dispatch(folder) -> pd.DataFrame:
+    """The Result viewer's dispatch of group g (``prepare_dispatch_data`` on the parquet outputs), MW per step."""
+    from pathlib import Path
+
+    from flextool.scenario_comparison.dispatch_data import load_dispatch_bundle, prepare_dispatch_data
+
+    folder = Path(folder)
+    mappings, results = load_dispatch_bundle(folder.parent, folder.name)
+    df, _inflow = prepare_dispatch_data(results, mappings, folder.name, "g")
+    return df
+
+
+@pytest.mark.solver
+def test_viewer_dispatch_shows_the_storage(tmp_path_factory) -> None:
+    """R1 in the Result viewer: S's discharge into elec [0, 20.25] and its draw from elec [-25, 0] (1-h steps, so
+    MW = MWh) under readable names; with cheap [25, 0] and peak [0, 59.75] the stack is the demand [0, 80]."""
+    df = _viewer_dispatch(_r1(tmp_path_factory))
+    assert sorted(df.columns) == ["S charge", "S discharge", "cheap", "peak"]
+    assert df["S discharge"].tolist() == pytest.approx([0.0, 20.25], abs=1e-6)
+    assert df["S charge"].tolist() == pytest.approx([-25.0, 0.0], abs=1e-6)
+    assert df.sum(axis=1).tolist() == pytest.approx([0.0, 80.0], abs=1e-6)
+

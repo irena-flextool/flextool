@@ -148,11 +148,11 @@ def test_dispatch_view_colors_each_flow_apart() -> None:
     from flextool.plot_outputs.color_template import resolve_dispatch_colors_and_order
     from flextool.scenario_comparison.dispatch_plots import dispatch_column_colors
 
-    columns = ["(c1, n1)_neg", "desal", "(c1, n1)_pos", "PV", "LossOfLoad"]
+    columns = ["c1 export", "desal", "c1 import", "PV", "LossOfLoad"]
     colors, _ = resolve_dispatch_colors_and_order({**_template(), "entities": {
         "flowGroup": {"PV": "#aec7e8"}, "connection": {"c1": "#aec7e8"}}}, columns)
     got = dict(zip(columns, dispatch_column_colors(columns, colors)))
     assert got["PV"] == pytest.approx(to_rgb("#aec7e8"))
-    assert got["(c1, n1)_pos"] == got["(c1, n1)_neg"] == pytest.approx(to_rgb("#1f77b4"))
+    assert got["c1 import"] == got["c1 export"] == pytest.approx(to_rgb("#1f77b4"))
     assert got["LossOfLoad"] == pytest.approx(to_rgb("crimson"))
     assert got["desal"] == pytest.approx(to_rgb("#ff7f0e"))

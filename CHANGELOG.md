@@ -909,6 +909,13 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   export, share their entity's color on the two sides of zero. The *dispatch* plots of the Result viewer and the
   comparison run (`dispatch_nodeGroup_*`, `dispatch_node_*`) color their columns the same way. The group's demand
   stays an area in *NodeGroup dispatch*, as it has been since FlexTool 4.0; the *dispatch* plots draw it as a line.
+- **The Result viewer's dispatch shows the built-in storages and names its flows.** The *dispatch* view of a node
+  group or a node (also `dispatch_nodeGroup_*` / `dispatch_node_*` of the comparison run) left out the built-in
+  storages, so its stack did not add up to the demand line; each storage is now shown by its `<storage> discharge`
+  and `<storage> charge` at its node. Its columns were raw pairs such as `(link, elec)_pos`, `(pv, elec)` or
+  `pv_out`; they now read as in the *NodeGroup dispatch* plots: `pv`, `pv consumption`, `link import` /
+  `link export`, and a flow group's band `<flowGroup> import` / `<flowGroup> export` for its connections and
+  storages. A plot settings file still colors and orders them by entity name.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 
