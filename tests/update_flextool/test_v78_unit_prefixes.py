@@ -22,6 +22,7 @@ from spinedb_api.exception import NothingToCommit
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v78 as m
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_migration.runner import VERSION_TEXT
 
 from tests.update_flextool._rerun import v75b_url
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -97,7 +98,9 @@ def test_units_match_the_shipped_schema(migrated) -> None:
 
 def test_every_description_has_a_bracket(migrated) -> None:
     assert all(text.startswith("[") for text in migrated["after"].values())
-    assert migrated["version_description"] == "[version number] Contains database version information."
+    # The version stamp at the end of every migration writes the runner's text, which keeps the v78 bracket.
+    assert migrated["version_description"] == VERSION_TEXT
+    assert VERSION_TEXT.startswith("[version number] ")
 
 
 def test_user_edits(migrated) -> None:
@@ -116,10 +119,14 @@ def test_older_template_brackets_are_rewritten(migrated) -> None:
 
 
 def test_the_reserve_penalty_says_per_hour_once(migrated) -> None:
-    """The v70 text said "per hour" after a unit that now says it (C2-11)."""
-    assert migrated["after"][PENALTY_RESERVE] == (
-        "[CUR/MW per hour] Penalty for each MW of reserve shortfall (the reserve requirement of the group is soft). "
-        "Constant. Default 5000 - applied to every reserve group that has no value of its own.")
+    """The v70 text said "per hour" after a unit that now says it (C2-11); the v87 layout keeps it said once."""
+    text = migrated["after"][PENALTY_RESERVE]
+    assert text == (
+        "[CUR/MW per hour] Penalty for each MW of reserve shortfall.\n"
+        "- The reserve requirement is **soft** at this price.\n"
+        "- **No value** means 5000.\n"
+        "- Constant.")
+    assert text.count("per hour") == 1
 
 
 def test_absent_definition_is_not_created(migrated) -> None:
