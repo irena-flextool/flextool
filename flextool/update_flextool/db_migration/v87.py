@@ -390,7 +390,7 @@ def _v87_remove_timeline_hole_multiplier(db) -> None:
 
 #: The classes that carried ``is_enabled`` (v56; the storage class since v85): entity alternatives switch them now.
 V87_IS_ENABLED_CLASSES: tuple[str, ...] = ("constraint", "reserve__upDown__unit__node",
-                                           "reserve__upDown__connection__node", "reserve__upDown__storage__node")
+                                           "reserve__upDown__connection__node", "reserve__upDown__storage")
 
 
 def _v87_scenario_ranks(db) -> dict[str, list[str]]:

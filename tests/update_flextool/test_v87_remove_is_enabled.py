@@ -37,7 +37,7 @@ from flextool.update_flextool.db_migration import migrate_database
 
 _UNIT_RES = "reserve__upDown__unit__node"
 _CONN_RES = "reserve__upDown__connection__node"
-_STOR_RES = "reserve__upDown__storage__node"
+_STOR_RES = "reserve__upDown__storage"
 _GATED = ("constraint", _UNIT_RES, _CONN_RES, _STOR_RES)
 
 
@@ -65,7 +65,7 @@ def _build(path, conflict: bool) -> None:
             if not db.get_item("entity", entity_class_name=cls, name=name):
                 db.add_item("entity", entity_class_name=cls, name=name)
         for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
-                            (_CONN_RES, ("r", "up", "c", "n")), (_STOR_RES, ("r", "up", "s", "n")),
+                            (_CONN_RES, ("r", "up", "c", "n")), (_STOR_RES, ("r", "up", "s")),
                             ("unit__inputNode", ("u", "n0"))):
             db.add_item("entity", entity_class_name=cls, entity_byname=byname)
         _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "B", "no")
@@ -74,7 +74,7 @@ def _build(path, conflict: bool) -> None:
         db.add_item("entity_alternative", entity_class_name=_UNIT_RES, entity_byname=("r", "up", "u2", "n"),
                     alternative_name="A", active=True)
         _value(db, _CONN_RES, ("r", "up", "c", "n"), "is_enabled", "A", "no")
-        _value(db, _STOR_RES, ("r", "up", "s", "n"), "is_enabled", "A", "no")
+        _value(db, _STOR_RES, ("r", "up", "s"), "is_enabled", "A", "no")
         _value(db, "constraint", ("C",), "is_enabled", "A", "no")
         _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
         db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
@@ -113,7 +113,7 @@ def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_pat
         (_UNIT_RES, ("r", "up", "u", "n"), "A"): True,
         (_UNIT_RES, ("r", "up", "u2", "n"), "A"): False,
         (_CONN_RES, ("r", "up", "c", "n"), "A"): False,
-        (_STOR_RES, ("r", "up", "s", "n"), "A"): False,
+        (_STOR_RES, ("r", "up", "s"), "A"): False,
         ("constraint", ("C",), "A"): False,
         ("constraint", ("D",), "A"): False,
     }

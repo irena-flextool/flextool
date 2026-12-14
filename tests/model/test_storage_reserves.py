@@ -1,4 +1,4 @@
-"""Reserves from a built-in storage (``reserve__upDown__storage__node``, data version 85, ST-5b): the hand-derived
+"""Reserves from a built-in storage (``reserve__upDown__storage``, data version 85, ST-5b): the hand-derived
 cases of ``specs/release_4.8.0/st5/spec.md`` and their twins.
 
 The base is ST-3a's (``tests/model/test_round_trip_storage.py``): balance node ``elec``, unit ``cheap`` (10 CUR/MWh,
@@ -8,7 +8,7 @@ case says otherwise.
 
 A built-in storage provides through its connection (``reserve__upDown__connection__node``: the net position, so its
 upward reserve is the free capacity into elec plus the draw it can stop), up to ``max_share`` of its capacity at elec
-(D59, D22).
+(D59, D22).  The storage's link names no node: the reserve is at the storage's ``storage__node`` node.
 """
 from __future__ import annotations
 
@@ -46,9 +46,14 @@ def _group(method: str = "timeseries_only", reservation: float | None = None, du
     return entities, values
 
 
-def _provider(cls: str, element: str, ud: str = "up", node: str = "elec", **params) -> tuple[list, list]:
-    byname = ["rs", ud, element, node]
+def _provider(cls: str, element: str, ud: str = "up", **params) -> tuple[list, list]:
+    byname = _byname(cls, element, ud)
     return ([[cls, byname, None]], [[cls, byname, k, b64(float(v), "float")] for k, v in params.items()])
+
+
+def _byname(cls: str, element: str, ud: str) -> list[str]:
+    """A storage's link names no node (its node is the storage's); a unit's or connection's link names node elec."""
+    return ["rs", ud, element] if cls == STORAGE else ["rs", ud, element, "elec"]
 
 
 def _join(*parts: tuple[list, list]) -> tuple[list, list]:
@@ -75,7 +80,7 @@ def _shortfall(step) -> float:
     return float(vq["value"][0]) * factor
 
 
-STORAGE = "reserve__upDown__storage__node"
+STORAGE = "reserve__upDown__storage"
 NAMES = {"S|state": "bat", "S|flow": "link"}
 
 
@@ -110,6 +115,9 @@ def test_r1_round_trip(tmp_path_factory) -> None:
     assert flows[("S|flow", "S|state", "elec")][0] == pytest.approx(2.5, abs=1e-6)
     assert flows.get(("S|flow", "elec", "S|state"), [0.0])[0] == pytest.approx(0.0, abs=1e-6)
     assert _reserve(step, "S|flow") == pytest.approx(20.0, abs=1e-6)
+    # The link (rs, up, S) names no node: the reserve is held at S's storage__node node, elec.
+    held = utf8(step.solution.value("v_reserve")).filter(pl.col("p") == "S|flow")
+    assert set(held["n"]) == {"elec"}
 
 
 @pytest.mark.solver
@@ -134,7 +142,7 @@ def test_r1_round_trip_twin(tmp_path_factory) -> None:
 
 def _inactive_provider(cls: str, element: str, **params) -> tuple[list, list]:
     entities, values = _provider(cls, element, **params)
-    return entities, values + [inactive(cls, ["rs", "up", element, "elec"])]
+    return entities, values + [inactive(cls, _byname(cls, element, "up"))]
 
 
 @pytest.mark.solver
@@ -252,22 +260,17 @@ def _view(method: str = "round_trip_combined_limit", links=(), **params):
 def test_the_reserve_links() -> None:
     """A built-in storage's link is its connection's at its node, with every parameter (of each method)."""
     for method in ("round_trip_combined_limit", "discharge_only"):
-        view = _view(method, links=[("rs", "up", "S", "elec"), ("rs", "down", "S", "elec")])
-        assert view.reserve_links == {("rs", "up", "S", "elec"): ("rs", "up", "S|flow", "elec"),
-                                      ("rs", "down", "S", "elec"): ("rs", "down", "S|flow", "elec")}
+        view = _view(method, links=[("rs", "up", "S"), ("rs", "down", "S")])
+        assert view.reserve_links == {("rs", "up", "S"): ("rs", "up", "S|flow", "elec"),
+                                      ("rs", "down", "S"): ("rs", "down", "S|flow", "elec")}
 
 
-@pytest.mark.parametrize(("method", "link", "match"), [
-    ("node_is_the_storage", ("rs", "up", "S", "elec"),
-     r"reserve__upDown__storage__node \(rs, up, S, elec\).*node_is_the_storage"),
-    ("round_trip_combined_limit", ("rs", "up", "S", "heat"),
-     r"reserve__upDown__storage__node \(rs, up, S, heat\).*node elec"),
-])
-def test_reserve_guards(method, link, match) -> None:
+def test_reserve_guard_node_is_the_storage() -> None:
+    """A node_is_the_storage storage has no flows of its own: its units and connections provide its reserves."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 
-    with pytest.raises(FlexToolConfigError, match=match):
-        _view(method, links=[link])
+    with pytest.raises(FlexToolConfigError, match=r"reserve__upDown__storage \(rs, up, S\).*node_is_the_storage"):
+        _view("node_is_the_storage", links=[("rs", "up", "S")])
 
 
 @pytest.mark.solver

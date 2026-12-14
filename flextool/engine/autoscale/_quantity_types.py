@@ -742,7 +742,7 @@ def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
     out[("profile_target", "storage__profile")] = QuantityType.DIMENSIONLESS
     # A built-in storage's reserves: the parameters of the unit version (the view copies them to its units or
     # connection).
-    out.update({(name, "reserve__upDown__storage__node"): PARAMETER_TYPES[(name, cls)]
+    out.update({(name, "reserve__upDown__storage"): PARAMETER_TYPES[(name, cls)]
                 for (name, cls) in list(PARAMETER_TYPES) if cls == "reserve__upDown__unit__node"})
     return out
 

@@ -562,6 +562,27 @@ def test_rename_gives_the_converted_storage_its_new_name(tmp_path_factory) -> No
     _assert_same_model(old, new, {"bat_new|flow": "link", "bat_new|state": "bat"})
 
 
+def test_a_connection_reserve_becomes_the_storage_reserve(tmp_path_factory) -> None:
+    """R1 of the storage reserves (elec -50 met by cheap, bat half full, its discharge costs 1, reservation 20 from
+    ``link`` with max_share 1): the connection's ``reserve__upDown__connection__node (rs, up, link, elec)`` becomes
+    ``reserve__upDown__storage (rs, up, bat)`` with its max_share, and the storage holds the 20 at elec as the
+    connection did (22.5 - d >= 20: d 2.5)."""
+    from tests.model.test_storage_reserves import _group, _join, _provider, _reserve
+
+    twin = rt._twin(energy=100.0, flow=22.5, storage_state_start=0.5, connection=dict(other_operational_cost=1.0))
+    part = _join(twin, _group(reservation=20.0), _provider("reserve__upDown__connection__node", "link", max_share=1.0))
+    path, (scenario,) = _make(tmp_path_factory, "f_reserve", _base(**R1_BASE), part)
+    out, result = _flatten(path)
+    assert list(result.converted) == ["bat"], result.report_text()
+    assert _entities(out, "reserve__upDown__storage") == {("rs", "up", "bat")}
+    assert ("rs", "up", "link", "elec") not in _entities(out, "reserve__upDown__connection__node")
+    assert _written(out, "reserve__upDown__storage", ("rs", "up", "bat"))[("max_share", "f_reserve")] == 1.0
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, RT_NAMES)
+    assert _reserve(old, "link") == pytest.approx(20.0, abs=1e-6)
+    assert _reserve(new, "bat|flow") == pytest.approx(20.0, abs=1e-6)
+
+
 @pytest.mark.parametrize("case, renames, match", [
     ("separator", {"bat": "B|x"}, "'|'"),
     ("spaces", {"bat": " bat2"}, "surrounding spaces"),

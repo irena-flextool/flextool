@@ -202,7 +202,7 @@ per hour, as `unit_size_flow`. One lifecycle (lifetime, discount rate, lead time
 `life_extension_years` needs energy and flow invested together.
 
 **Groups.** The storage counts in the non-synchronous limits of its node's groups (with `is_non_synchronous`).
-It provides reserves at its node with `reserve__upDown__storage__node` (see [Reserves](reserves.md#reserve-provision-by-storages)). In the capacity margin of its node's groups it counts by its flows,
+It provides reserves at its node with `reserve__upDown__storage` (see [Reserves](reserves.md#reserve-provision-by-storages)). In the capacity margin of its node's groups it counts by its flows,
 as a storage node behind a unit or a connection does: its discharge into the node helps cover the demand and its
 charging draw adds to it; its capacity does not count (it can only discharge what it holds). `group__storage` puts
 it in investment limits. Where a group places its nodes in the model's structure, the storage goes with its node:
@@ -315,7 +315,7 @@ model. One scenario that cannot be written this way keeps the storage as it is, 
 | `constraint_flow_coeff` | `constraint_charge_coeff` / `constraint_discharge_coeff` |
 | the connection's or the units' `constraint_capacity_coeff`, `constraint_invested_capacity_coeff`, `constraint_retired_capacity_coeff` | `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff`, `constraint_flow_retired_capacity_coeff` (two units: summed); a tie constraint's entry goes with the tie (below) |
 | a one-way connection's or a unit's output profile | `storage__profile` with `profile_target` *charge* / *discharge* |
-| reserve of the connection at Y (a unit's reserve stops the conversion, below) | `reserve__upDown__storage__node` |
+| reserve of the connection at Y (a unit's reserve stops the conversion, below) | `reserve__upDown__storage` |
 | X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed; no `inflow` under `inflow_method` *no_inflow*) |
 | X in a group | the same structural group as Y (stochastics, `new_stepduration`, decomposition); `group__storage` for investment limits; output-only groups (their outputs change) |
 

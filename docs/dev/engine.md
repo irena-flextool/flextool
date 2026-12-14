@@ -228,8 +228,8 @@ parts.  A built-in storage's one connection needs two internal classes to keep a
 to one arc: `connection__profile_sink` (connection, node, profile; read on the emit route by `emit/_arc_unions` and in
 the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
 `p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
-`flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage__node` on the
-connection.  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
+`flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage` on the
+connection at the storage's node.  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
 reserve within its charge or discharge profile; its profile rows carry no reserve).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter

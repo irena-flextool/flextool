@@ -135,7 +135,7 @@ is the authoritative inventory):
   older databases still read; item 236). See
   [Solver selection](../solvers/index.md).
 - **v85 — the storage class.** Adds the `storage` class with `storage__node`,
-  `storage__profile`, `group__storage` and `reserve__upDown__storage__node`; moves the
+  `storage__profile`, `group__storage` and `reserve__upDown__storage`; moves the
   storage parameters from `node` / `node__profile` to it (`existing` → `number_of_existing_storages`,
   `virtual_unitsize` → `unit_size_energy`, `invest_cost` / `fixed_cost` → `_energy`), removes
   `storage` from `node_type` and renames the connection `transfer_method` *exact* to

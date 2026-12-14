@@ -36,7 +36,7 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   inactive in Base and `is_enabled` *yes* in a later alternative: it was off, and is now on where that alternative
   wins); the upgrade completes and prints a warning that names each such entity, both alternatives and the
   scenarios where its on/off changes.
-  Testers: a storage reserve link (`reserve__upDown__storage__node`) with `is_enabled` *no* still provided reserve;
+  Testers: a storage reserve link (`reserve__upDown__storage`) with `is_enabled` *no* still provided reserve;
   after the upgrade it is inactive and provides none.
 - **`unit__inputNode.is_non_synchronous` is removed.** It had no effect: a unit's input always counts as demand in
   a group's non-synchronous limit, whatever the kind of load. A synchronous load, e.g. a pump with a synchronous
@@ -414,7 +414,7 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   (`node__dt`) shows it as *From storages* / *To storages*, a node group's dispatch as *from_storage* /
   *to_storage* under the storage's name; `results.sqlite` has the storage parameters `flow_t`, `flow_capacity`,
   `slack_up_t` and `slack_down_t`. Its reserve is under its name in the process reserve tables and in
-  `results.sqlite` as `storage__reserve__upDown__node`. A
+  `results.sqlite` as `storage__reserve__upDown`. A
   *round_trip_simultaneous_allowed* storage with `efficiency` 1 and no variable
   cost uses one signed flow variable internally (a smaller model, the same results). The result viewer plots the
   flows at the node with the other flows (*Storage flows*, as the unit flows: the storages stacked, discharge above
@@ -430,12 +430,13 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   (the charge in the storage's unit of measure per hour). In the capacity margin a built-in storage counts by its
   flows, as a storage node behind a unit or a connection: its discharge helps cover the demand, its charging adds to
   it. See the Storages reference page.
-- **Reserves from a built-in storage.** New class `reserve__upDown__storage__node` (reserve, upDown, storage, node)
-  with `max_share`, `reliability`, `increase_reserve_ratio` and `large_failure_ratio`, as for units.
+- **Reserves from a built-in storage.** New class `reserve__upDown__storage` (reserve, upDown, storage; the
+  reserve is at the storage's `storage__node` node) with `max_share`, `reliability`, `increase_reserve_ratio` and
+  `large_failure_ratio`, as for units.
   Upward reserve is the free discharge capacity plus the charging the storage can stop; after the reserve is used,
   charge and discharge stay within the storage's flow capacity (*round_trip_combined_limit*) or in one direction
-  (*round_trip_exclusive_mip*); its charge or discharge profile limits what its reserve may add to that flow. The
-  node must be the storage's own; a *node_is_the_storage* storage takes its reserves from its node's
+  (*round_trip_exclusive_mip*); its charge or discharge profile limits what its reserve may add to that flow. A
+  *node_is_the_storage* storage takes its reserves from its node's
   units and connections (an error otherwise). `reserve_duration` applies through the stored energy. See the
   Reserves reference page.
 

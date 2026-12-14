@@ -726,7 +726,7 @@ class _Plan:
             if node != y:
                 self.refuse(f"{cls} {'__'.join(b)} is a reserve at node {node} (a storage reserve is at its node {y})")
                 continue
-            target = ("reserve__upDown__storage__node", (r, ud, s, y))
+            target = ("reserve__upDown__storage", (r, ud, s))
             conv.add_entities.append(target)
             for p in d.params_of(cls, b):
                 for alt, v in d.by_alt(cls, b, p).items():

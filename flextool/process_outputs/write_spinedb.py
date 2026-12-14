@@ -338,7 +338,8 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
     # The reserve price (#28); columns (reserve, updown, node_group) are already in the class's dimension order.
     "reserve_prices_dt_ppg": dict(ec="group__reserve__upDown", param="price_t",
                                   entity_dims=3, has_time=True, category=None),
-    # --- unit/connection/storage__reserve__upDown__node (the class from the process; reserve_split) ---
+    # --- unit/connection__reserve__upDown__node, storage__reserve__upDown (the class from the process;
+    # reserve_split) ---
     "process_reserve_upDown_node_dt_eppe": dict(
         ec="unit__reserve__upDown__node", param="reservation_t",
         entity_dims=4, has_time=True, category=None, reserve_split=True),
@@ -864,7 +865,7 @@ def _member_class_map(s):
         "unit__reserve__upDown__node": ("unit", "reserve", "upDown", "node"),
         "connection__reserve__upDown__node":
             ("connection", "reserve", "upDown", "node"),
-        "storage__reserve__upDown__node": ("storage", "reserve", "upDown", "node"),
+        "storage__reserve__upDown": ("storage", "reserve", "upDown"),
     }
 
 
@@ -1038,8 +1039,9 @@ def _iter_columns(df, spec, s):
             if process in connections:
                 yield byname, None, df[col], "connection__reserve__upDown__node"
                 continue
-            if process in storages:  # a built-in storage, its parts summed under its name (out_storage)
-                yield byname, None, df[col], "storage__reserve__upDown__node"
+            if process in storages:  # a built-in storage, its parts summed under its name (out_storage); its
+                # node is its storage__node node, so the class names none
+                yield byname[:3], None, df[col], "storage__reserve__upDown"
                 continue
             logger.debug("spinedb: reserve process '%s' neither unit, "
                          "connection nor storage — skipped", process)

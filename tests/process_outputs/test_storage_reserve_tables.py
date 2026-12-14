@@ -1,5 +1,5 @@
 """Reserve results of a built-in storage (ST-5c, D59): the storage's reserve is in the process reserve tables under the
-storage's name and in ``results.sqlite`` (``storage__reserve__upDown__node``).
+storage's name and in ``results.sqlite`` (``storage__reserve__upDown``).
 
 Model: ``tests/model/test_storage_reserves.py``'s R1 (elec -50 met by cheap; S half full; reservation 20; max_share 1),
 over two steps.  In the first step its connection holds 20.  Reliability 1, so the counted reserve is the same.  The
@@ -62,7 +62,7 @@ def test_storage_reserve_in_the_results_database(tmp_path_factory, method) -> No
     with open_database_mapping(_OUT[f"rs_tables_{method}_url"]) as db:
         rows = {(pv["entity_class_name"], tuple(pv["entity_byname"])): pv["parsed_value"]
                 for name in ("reservation_t", "reservation_average")
-                for cls in ("storage__reserve__upDown__node", "unit__reserve__upDown__node",
+                for cls in ("storage__reserve__upDown", "unit__reserve__upDown__node",
                             "connection__reserve__upDown__node")
                 for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name)}
-    assert {key for key in rows} == {("storage__reserve__upDown__node", ("S", "rs", "up", "elec"))}
+    assert {key for key in rows} == {("storage__reserve__upDown", ("S", "rs", "up"))}

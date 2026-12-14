@@ -68,8 +68,8 @@ V85_CLASSES: tuple[tuple, ...] = (
      True),
     ("group__storage", ("group", "storage"), "Storages counted in the group's investment, retirement and "
                                              "cumulative capacity limits (in MWh).", None, True),
-    ("reserve__upDown__storage__node", ("reserve", "upDown", "storage", "node"),
-     "Reserve provided by a built-in storage at its node.", None, True),
+    ("reserve__upDown__storage", ("reserve", "upDown", "storage"),
+     "Reserve provided by a built-in storage at its node (the node of storage__node).", None, True),
 )
 
 #: ``{class: its earlier v85 descriptions}``: a database already at 85 gets the current text.
@@ -190,7 +190,7 @@ _PROFILE_TARGET_TEXT = (
     "- `charge`: the **charge** into the storage, as a share of the flow capacity times availability.\n"
     "- `discharge`: the **discharge** at the node, as a share of the flow capacity times availability.\n"
     "- `charge` and `discharge` work **only** for the built-in storage methods.")
-#: ``(name, types, default, value list, description)`` of the ``reserve__upDown__storage__node`` parameters (group
+#: ``(name, types, default, value list, description)`` of the ``reserve__upDown__storage`` parameters (group
 #: reserve), as the unit version's.
 _V85_STORAGE_RESERVE: tuple[tuple, ...] = (
     ("increase_reserve_ratio", ("float",), None, None,
@@ -250,7 +250,7 @@ def _v85_new_definitions() -> dict[tuple[str, str], dict]:
         ("storage__profile", "profile_target"): {
             "parameter_type_list": ("str",), "parameter_value_list_name": "profile_targets",
             "parameter_group_name": "basics", "description": _PROFILE_TARGET_TEXT},
-        **{("reserve__upDown__storage__node", name): {
+        **{("reserve__upDown__storage", name): {
             "parameter_type_list": types, "parameter_group_name": "reserve", "description": text,
             **({"parameter_value_list_name": vlist} if vlist else {}),
             **({"_default": default} if default is not None else {})}

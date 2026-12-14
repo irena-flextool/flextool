@@ -19,7 +19,7 @@ Entities with two or more dimensions:
 - `storage__profile`: defines a profile limit (upper, lower, or fixed) for the state of a storage
 - `group__storage`: puts a storage in a group's investment, retirement and cumulative capacity limits
 - `commodity__node`: defines if a node is a source or sink for a commodity
-- `reserve__upDown__unit__node`, `reserve__upDown__connection__node` and `reserve__upDown__storage__node`: reserve capacity from a source to the target node
+- `reserve__upDown__unit__node`, `reserve__upDown__connection__node` and `reserve__upDown__storage`: reserve capacity from a source to the target node (a storage's node is its `storage__node`)
 
 See the other pages of this section for more detailed explanations.
 

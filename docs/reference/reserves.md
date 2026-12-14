@@ -81,9 +81,9 @@ A unit with ramp limits (`ramp_method` `ramp_limit` or `both`) can hold upward r
 ## Reserve provision by storages
 
 A built-in storage (any `storage_method` but *node_is_the_storage*) provides reserve at its node with
-`reserve__upDown__storage__node` entities (reserve, upDown, storage, node). The node must be the storage's own node
-(`storage__node`), else the run stops with an error. A *node_is_the_storage* storage provides no reserve of its own:
-give the reserve to the units and connections of its node (a `reserve__upDown__storage__node` on it is an error).
+`reserve__upDown__storage` entities (reserve, upDown, storage). The node is the storage's own node (`storage__node`).
+A *node_is_the_storage* storage provides no reserve of its own: give the reserve to the units and connections of its
+node (a `reserve__upDown__storage` on it is an error).
 
 - `max_share` - [factor] Largest share of the storage's flow capacity at the node that can be held as this reserve. That is of its flow capacity (`unit_size_flow` × number of units). Without a value the storage offers no reserve. Constant.
 - `reliability` - [factor] The share of the reservation that is counted to reserves. Constant.
@@ -106,7 +106,7 @@ energy there (as for any connection).
 In the results, a storage's reserve is under the storage's name in the process reserve tables
 (`process__reserve__upDown__node__dt`, `process__reserve__upDown__node__d_average` and the group providers in
 `reserve__group__provider__dt`), and in `results.sqlite` as
-`storage__reserve__upDown__node` (`reservation_t`, `reservation_average`).
+`storage__reserve__upDown` (`reservation_t`, `reservation_average`; the node is the storage's).
 
 ## Reserve transfer by connections
 

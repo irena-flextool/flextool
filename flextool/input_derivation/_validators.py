@@ -1839,7 +1839,7 @@ def validate_reserve_links_without_max_share(db) -> None:
     a deliberate input and is not reported."""
     missing: list[tuple] = []
     for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
-                "reserve__upDown__storage__node"):
+                "reserve__upDown__storage"):
         given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
             entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
         for ent in db.find_entities(entity_class_name=cls):

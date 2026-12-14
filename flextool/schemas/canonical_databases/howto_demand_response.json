@@ -551,6 +551,17 @@
       true
     ],
     [
+      "reserve__upDown__storage",
+      [
+        "reserve",
+        "upDown",
+        "storage"
+      ],
+      "Reserve provided by a built-in storage at its node (the node of storage__node).",
+      null,
+      true
+    ],
+    [
       "unit__node__profile",
       [
         "unit",
@@ -570,18 +581,6 @@
         "node"
       ],
       null,
-      null,
-      true
-    ],
-    [
-      "reserve__upDown__storage__node",
-      [
-        "reserve",
-        "upDown",
-        "storage",
-        "node"
-      ],
-      "Reserve provided by a built-in storage at its node.",
       null,
       true
     ],
@@ -1882,7 +1881,7 @@
       "reserve"
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "increase_reserve_ratio",
       null,
       null,
@@ -1890,7 +1889,7 @@
       "reserve"
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "large_failure_ratio",
       null,
       null,
@@ -1898,7 +1897,7 @@
       "reserve"
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "max_share",
       null,
       null,
@@ -1906,7 +1905,7 @@
       "reserve"
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "reliability",
       [
         "1.0",
@@ -5073,25 +5072,25 @@
       0
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "increase_reserve_ratio",
       "float",
       0
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "large_failure_ratio",
       "float",
       0
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "max_share",
       "float",
       0
     ],
     [
-      "reserve__upDown__storage__node",
+      "reserve__upDown__storage",
       "reliability",
       "float",
       0
