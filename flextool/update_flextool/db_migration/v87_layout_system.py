@@ -284,11 +284,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "[MW or MWh] Smallest total retirement of the group's members over all solves.\n"
         "- **Works only** with an `invest_method` that retires with total limits.\n"
         "- Constant."),
-    ("group", "share_loss_of_load"): (
-        "[choice] Force the upward slack of the nodes in this group to be equal or inflow (demand) weighted",
-        "[choice] Sharing of loss of load (upward slack) among the group's nodes, not applied by the model.\n"
-        "- The model **ignores** it: each node keeps its own loss of load.\n"
-        "- `no` (default), `equal` and `inflow_weighted` all give the **same** results."),
     ("group", "transfer_method"): (
         "[choice] Override transfer_method for all connections within this nodeGroup. Options: use_connection_transfer_methods (default, no override), no_losses_no_variable_cost, regular, exclusive_mip, variable_cost_only, unidirectional, dc_power_flow_with_angles. Setting 'unidirectional' gates every member connection to one-way flow (source → sink only). Setting 'dc_power_flow_with_angles' uses B-theta DC power flow (requires reactance on connections).",
         "[choice] Transfer method of all connections between the group's nodes, over their own.\n"

@@ -168,7 +168,6 @@ for _spec in (
     _v("vq_reserve",        ("reserve", "updown", "node_group")),
     _v("vq_inertia",        ("group",)),
     _v("vq_non_synchronous", ("group",)),
-    _v("vq_state_up_group", ("group",)),
     _v("vq_capacity_margin", ("group",), has_time=False),
     _v("v_invest",          ("entity",), has_time=False),
     _v("v_divest",          ("entity",), has_time=False),

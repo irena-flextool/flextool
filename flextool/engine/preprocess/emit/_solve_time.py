@@ -85,8 +85,6 @@ def run(
     _ck("optional_yes")
     _leaf.emit_reserve_upDown_group(input_dir, solve_data_dir, provider=provider)
     _ck("reserve_upDown_group")
-    _leaf.emit_group_loss_share(input_dir, solve_data_dir, provider=provider)
-    _ck("group_loss_share")
     _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
     _ck("node_type_sets")
     _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)

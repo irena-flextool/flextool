@@ -1,5 +1,5 @@
-"""Data version 87 removes ``is_enabled`` (constraint and the three reserve link classes) and
-``unit__inputNode.is_non_synchronous``.
+"""Data version 87 removes ``is_enabled`` (constraint and the three reserve link classes),
+``unit__inputNode.is_non_synchronous`` and ``group.share_loss_of_load`` with its value list ``load_share_type``.
 
 ``is_enabled`` values become ``entity_alternative`` rows of the same entity and alternative (yes → active, no →
 inactive).  A row already there that disagrees: inactive wins (before, an entity was in the model only when both
@@ -15,7 +15,9 @@ A database at 86 with, in alternatives B and A:
 * constraint D: yes in A, with an inactive row in A already → (D, A, inactive) kept;
 * constraint E: no value → no row;
 * ``unit__inputNode`` (u, n0): ``is_non_synchronous`` yes and ``inertia_constant`` 2 in A → only the inertia value
-  is left.
+  is left;
+* group G: ``share_loss_of_load`` inflow_weighted and ``penalty_inertia`` 3000 in A → only the penalty is left, and
+  the migration names G, A and inflow_weighted (the value had no effect; sharing by demand is now automatic).
 
 After the migration: exactly those rows, no ``is_enabled`` or input-side ``is_non_synchronous`` definition, and the
 four classes active by default.  The shipped schema has none of the removed definitions.
@@ -51,7 +53,7 @@ def _build(path) -> None:
         db.add_item("alternative", name="B")
         for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
                           ("node", "n0"), ("connection", "c"), ("storage", "s"), ("constraint", "C"),
-                          ("constraint", "D"), ("constraint", "E")):
+                          ("constraint", "D"), ("constraint", "E"), ("group", "G")):
             if not db.get_item("entity", entity_class_name=cls, name=name):
                 db.add_item("entity", entity_class_name=cls, name=name)
         for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
@@ -71,19 +73,22 @@ def _build(path) -> None:
                     alternative_name="A", active=False)
         _value(db, "unit__inputNode", ("u", "n0"), "is_non_synchronous", "A", "yes")
         _value(db, "unit__inputNode", ("u", "n0"), "inertia_constant", "A", 2.0)
+        _value(db, "group", ("G",), "share_loss_of_load", "A", "inflow_weighted")
+        _value(db, "group", ("G",), "penalty_inertia", "A", 3000.0)
         db.commit_session("v86 test data")
 
 
-def _migrated(v86_schema_db_url, tmp_path) -> str:
+def _migrated(v86_schema_db_url, tmp_path, printed: io.StringIO | None = None) -> str:
     path = tmp_path / "v86.sqlite"
     shutil.copy(v86_schema_db_url.removeprefix("sqlite:///"), path)
     with open_database_mapping(f"sqlite:///{path}") as db:
         for cls in _GATED:
             assert db.get_item("parameter_definition", entity_class_name=cls, name="is_enabled")
         assert db.get_item("parameter_definition", entity_class_name="unit__inputNode", name="is_non_synchronous")
+        assert db.get_item("parameter_definition", entity_class_name="group", name="share_loss_of_load")
     _build(path)
     url = f"sqlite:///{path}"
-    with contextlib.redirect_stdout(io.StringIO()):
+    with contextlib.redirect_stdout(printed if printed is not None else io.StringIO()):
         migrate_database(url)
     return url
 
@@ -119,8 +124,22 @@ def test_input_is_non_synchronous_is_removed(v86_schema_db_url, tmp_path) -> Non
     assert values == {"inertia_constant"}
 
 
+def test_share_loss_of_load_is_removed(v86_schema_db_url, tmp_path) -> None:
+    printed = io.StringIO()
+    url = _migrated(v86_schema_db_url, tmp_path, printed)
+    with open_database_mapping(url) as db:
+        assert not db.get_item("parameter_definition", entity_class_name="group", name="share_loss_of_load")
+        assert not db.get_item("parameter_value_list", name="load_share_type")
+        values = {pv["parameter_definition_name"] for pv in db.get_items("parameter_value")
+                  if pv["entity_class_name"] == "group"}
+    assert values == {"penalty_inertia"}
+    notice = [line for line in printed.getvalue().splitlines() if line.startswith("v87: group.share_loss_of_load")]
+    assert len(notice) == 1 and "G [A] inflow_weighted" in notice[0], printed.getvalue()
+
+
 def test_the_schema_has_no_removed_definition() -> None:
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
-    removed = {(cls, "is_enabled") for cls in _GATED} | {("unit__inputNode", "is_non_synchronous")}
+    removed = {(cls, "is_enabled") for cls in _GATED} | {("unit__inputNode", "is_non_synchronous"),
+                                                         ("group", "share_loss_of_load")}
     assert not removed & {(r[0], r[1]) for r in schema["parameter_definitions"]}
     assert not removed & {(r[0], r[1]) for r in schema["parameter_types"]}

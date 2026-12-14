@@ -401,7 +401,6 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     v.q_reserve = _read("vq_reserve", ("reserve", "updown", "node_group"))
     v.q_inertia = _read("vq_inertia", ("group",))
     v.q_non_synchronous = _read("vq_non_synchronous", ("group",))
-    v.q_state_up_group = _read("vq_state_up_group", ("group",))
     v.q_capacity_margin = _read("vq_capacity_margin", ("group",), has_time=False)
     v.invest = _read("v_invest", ("entity",), has_time=False)
     v.divest = _read("v_divest", ("entity",), has_time=False)

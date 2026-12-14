@@ -1527,17 +1527,6 @@
     ],
     [
       "group",
-      "share_loss_of_load",
-      [
-        "\"no\"",
-        "str"
-      ],
-      "load_share_type",
-      "[choice] Sharing of loss of load (upward slack) among the group's nodes, not applied by the model.\n- The model **ignores** it: each node keeps its own loss of load.\n- `no` (default), `equal` and `inflow_weighted` all give the **same** results.",
-      "flow_limit"
-    ],
-    [
-      "group",
       "storage_balance_window",
       null,
       null,
@@ -4737,12 +4726,6 @@
     ],
     [
       "group",
-      "share_loss_of_load",
-      "str",
-      0
-    ],
-    [
-      "group",
       "storage_balance_window",
       "float",
       0
@@ -7336,27 +7319,6 @@
       "lifetime_methods",
       [
         "\"no_reinvestment\"",
-        "str"
-      ]
-    ],
-    [
-      "load_share_type",
-      [
-        "\"equal\"",
-        "str"
-      ]
-    ],
-    [
-      "load_share_type",
-      [
-        "\"inflow_weighted\"",
-        "str"
-      ]
-    ],
-    [
-      "load_share_type",
-      [
-        "\"no\"",
         "str"
       ]
     ],

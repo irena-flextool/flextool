@@ -50,7 +50,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "group_co2_max_total.csv",
     "optional_yes.csv",
     "reserve__upDown__group.csv",
-    "group_loss_share.csv",
     "def_optional_yes.csv",
     "process_delayed.csv",
     "period_solve.csv",

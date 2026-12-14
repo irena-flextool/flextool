@@ -9,7 +9,7 @@ _V_DROP = [
     'online_linear', 'startup_linear', 'shutdown_linear',
     'online_integer', 'startup_integer', 'shutdown_integer',
     'q_state_up', 'q_state_down', 'q_reserve',
-    'q_inertia', 'q_non_synchronous', 'q_state_up_group', 'q_capacity_margin',
+    'q_inertia', 'q_non_synchronous', 'q_capacity_margin',
     'invest', 'divest', 'invest_fan',
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines', 'divest_fan',

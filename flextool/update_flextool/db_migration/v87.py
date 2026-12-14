@@ -9,8 +9,9 @@ of one part per feature.  The parts: the compliance fees of the priced limits on
 holding time (``storage_max_advance_time``, ``storage_max_delay_time`` on storage and group); the long
 descriptions laid out as a summary line with bullet lines and paragraphs (:mod:`.v87_layout`); last, the removal of
 ``solve.timeline_hole_multiplier`` (read but applied nowhere), of ``is_enabled`` (its values become entity
-alternatives, the one on/off switch) and of ``unit__inputNode.is_non_synchronous`` (read nowhere).  The step is run
-by ``db_migration``."""
+alternatives, the one on/off switch), of ``unit__inputNode.is_non_synchronous`` (read nowhere) and of
+``group.share_loss_of_load`` with its value list ``load_share_type`` (read nowhere; loss of load is now shared in
+proportion to demand without a parameter).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -436,6 +437,28 @@ def _v87_remove_input_non_synchronous(db) -> None:
                               "v87: removed unit__inputNode.is_non_synchronous")
 
 
+def _v87_remove_share_loss_of_load(db) -> None:
+    """Remove ``group.share_loss_of_load`` with its values, and its value list ``load_share_type`` when no other
+    definition uses it: no code read it (each node kept its own loss of load), so no result changes.  The model now
+    shares equally priced loss of load in proportion to demand without a parameter; the groups that asked for
+    *equal* or *inflow_weighted* sharing are named.  Idempotent."""
+    pdef = _pdef_or_none(db, "group", "share_loss_of_load")
+    if pdef is not None:
+        asked = sorted({(pv["entity_byname"][0], pv["alternative_name"], str(pv["parsed_value"]))
+                        for pv in db.find_parameter_values(entity_class_name="group",
+                                                           parameter_definition_name="share_loss_of_load")
+                        if pv["parsed_value"] not in (None, "no")})
+        if asked:
+            print("v87: group.share_loss_of_load is removed; it had no effect. Equally priced loss of load is now "
+                  "shared in proportion to demand without a parameter (equal sharing is not available). Groups "
+                  "that had a value: " + ", ".join(f"{g} [{alt}] {value}" for g, alt, value in asked))
+        _remove_items_bounded(db, "parameter_definition", [pdef["id"]], "v87: removed group.share_loss_of_load")
+    vlist = db.get_item("parameter_value_list", name="load_share_type")
+    if vlist and not any(pd["parameter_value_list_name"] == "load_share_type"
+                         for pd in db.get_items("parameter_definition")):
+        db.remove_item("parameter_value_list", vlist["id"])
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
@@ -466,7 +489,8 @@ def _migrate_v87_schema_batch(db) -> None:
     ``commodity.price`` taking a stochastic-time map, the storage balance windows, the window flow limits, the
     window_total user constraints and the max holding time; the descriptions laid out (by text alone: a
     description the user edited is kept); last, ``solve.timeline_hole_multiplier`` removed, the ``is_enabled`` values
-    made entity alternatives and the definitions removed, and ``unit__inputNode.is_non_synchronous`` removed."""
+    made entity alternatives and the definitions removed, ``unit__inputNode.is_non_synchronous`` and
+    ``group.share_loss_of_load`` removed."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
@@ -480,8 +504,10 @@ def _migrate_v87_schema_batch(db) -> None:
     _v87_remove_timeline_hole_multiplier(db)
     _v87_is_enabled_to_entity_alternatives(db)
     _v87_remove_input_non_synchronous(db)
+    _v87_remove_share_loss_of_load(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
                      "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; window flow "
                      "limits and window_total user constraints; storage_max_advance_time, storage_max_delay_time; "
                      "descriptions laid out in lines; solve.timeline_hole_multiplier removed; is_enabled values "
-                     "made entity alternatives and removed; unit__inputNode.is_non_synchronous removed")
+                     "made entity alternatives and removed; unit__inputNode.is_non_synchronous and "
+                     "group.share_loss_of_load removed")

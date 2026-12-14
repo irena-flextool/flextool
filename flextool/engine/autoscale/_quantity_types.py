@@ -597,7 +597,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [e.g. 0.01 means 1% per hour] Share of the stored energy lost each hour. Constant, period, time or period+time.
     ('sense', 'constraint'): QuantityType.DIMENSIONLESS,
     # The sense of the constraint ('greater_than', 'less_than' or 'equal').
-    ('share_loss_of_load', 'group'): QuantityType.DIMENSIONLESS,
     # Force the upward slack of the nodes in this group to be equal or inflow (demand) weighted
     ('solve_mode', 'solve'): QuantityType.DIMENSIONLESS,
     # A single_solve or rolling_window for a set of rolling optimisation windows solved in a sequence.

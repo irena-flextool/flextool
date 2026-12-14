@@ -276,18 +276,6 @@ def derive_reserve_upDown_group(input_dir: Path,
     )
 
 
-def derive_group_loss_share(input_dir: Path,
-                             *, provider: "object | None" = None,
-                             ) -> pl.DataFrame:
-    df = _read_csv(input_dir / "group__loss_share_type.csv",
-                   ["group", "type"], provider=provider)
-    return (
-        df.filter(pl.col("group") != "")
-          .select("group")
-          .unique(maintain_order=True)
-    )
-
-
 def derive_def_optional_yes(input_dir: Path,
                              *, provider: "object | None" = None,
                              ) -> pl.DataFrame:
@@ -471,14 +459,6 @@ def emit_reserve_upDown_group(input_dir: Path, solve_data_dir: Path,
     del solve_data_dir
     _emit(provider, "solve_data/reserve__upDown__group.csv",
           derive_reserve_upDown_group(input_dir, provider=provider))
-
-
-def emit_group_loss_share(input_dir: Path, solve_data_dir: Path,
-                           *, provider) -> None:
-    """Emit ``group_loss_share`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/group_loss_share.csv",
-          derive_group_loss_share(input_dir, provider=provider))
 
 
 def emit_def_optional_yes(input_dir: Path, solve_data_dir: Path,

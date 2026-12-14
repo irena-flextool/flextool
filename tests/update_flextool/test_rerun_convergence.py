@@ -317,7 +317,7 @@ def test_template_steps_skip_on_later_content(v2_chain, tmp_path, s: int) -> Non
     with already_applied_records() as records:
         migrate(path)
     assert diff(snapshot(v2_chain[FLEXTOOL_DB_VERSION]), snapshot(path)) == []
-    assert sum("share_loss_of_load" in r for r in records) == 11 - s, records
+    assert sum("stochastic_branches" in r for r in records) == 11 - s, records
 
 
 def test_v56_backfills_a_user_set_upper_limit_default(v2_chain, tmp_path) -> None:

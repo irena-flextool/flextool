@@ -1193,27 +1193,6 @@
       ]
     ],
     [
-      "load_share_type",
-      [
-        "ImVxdWFsIg==",
-        "str"
-      ]
-    ],
-    [
-      "load_share_type",
-      [
-        "ImluZmxvd193ZWlnaHRlZCI=",
-        "str"
-      ]
-    ],
-    [
-      "load_share_type",
-      [
-        "Im5vIg==",
-        "str"
-      ]
-    ],
-    [
       "minimum_time_methods",
       [
         "Im1pbl91cHRpbWUi",
@@ -3304,17 +3283,6 @@
       null,
       "[MW or MWh] Smallest total retirement of the group's members over all solves.\n- **Works only** with an `invest_method` that retires with total limits.\n- Constant.",
       "retirement"
-    ],
-    [
-      "group",
-      "share_loss_of_load",
-      [
-        "Im5vIg==",
-        "str"
-      ],
-      "load_share_type",
-      "[choice] Sharing of loss of load (upward slack) among the group's nodes, not applied by the model.\n- The model **ignores** it: each node keeps its own loss of load.\n- `no` (default), `equal` and `inflow_weighted` all give the **same** results.",
-      "flow_limit"
     ],
     [
       "group",
@@ -6883,12 +6851,6 @@
       "group",
       "retire_min_total",
       "float",
-      0
-    ],
-    [
-      "group",
-      "share_loss_of_load",
-      "str",
       0
     ],
     [

@@ -224,7 +224,8 @@ def test_empty_shipped_defaults_over_the_full_table(tmp_path, schema_db_url) -> 
     assert {("storage", "storage_start_end_method"), ("storage", "storage_binding_method"),
             ("storage", "invest_method")} <= moved
     assert ldr.bug_reachable() == current & (v25 | moved)
-    assert len(ldr.bug_reachable()) == 21
+    # 20 since data version 87 removed group.share_loss_of_load (member default no, in the v25 template too).
+    assert len(ldr.bug_reachable()) == 20
 
 
 def test_module_imports_only_the_standard_library() -> None:

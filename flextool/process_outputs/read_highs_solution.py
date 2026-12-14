@@ -179,7 +179,7 @@ class VariableSpec(NamedTuple):
     #                   of a row-scaled balance constraint (see
     #                   ``unscale_dual=True`` below for that case).
     #   * "group_cap" — multiply by group_cap[g, d]; used for
-    #                   vq_non_synchronous, vq_state_up_group,
+    #                   vq_non_synchronous,
     #                   vq_capacity_margin (no t axis).
     # Mode A (flag off): node_cap / group_cap CSVs default to 1 so this
     # is a no-op.  Mode B: recovers absolute CSV magnitudes matching the
@@ -323,12 +323,6 @@ VARIABLE_SPECS: list[VariableSpec] = [
     VariableSpec("vq_inertia", ("group",)),
     VariableSpec(
         "vq_non_synchronous", ("group",),
-        unscale_by="group_cap",
-    ),
-    # group_loss_share_constraint is emitted at every fine (d, t), so
-    # vq_state_up_group lives on the fine timeline directly.
-    VariableSpec(
-        "vq_state_up_group", ("group",),
         unscale_by="group_cap",
     ),
 

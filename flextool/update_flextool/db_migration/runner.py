@@ -585,11 +585,13 @@ VERSION_TEXT = "[version number] Data version of the database.\n- Constant."
 
 def _template_step_superseded(db, version: int) -> bool:
     """Steps 1-11 import whole old templates.  On content from v12 on (``group.output_aggregate_flows`` from v12 to
-    v41, ``group.share_loss_of_load`` from v13 on; in no older template) they would bring back what later steps
-    removed or renamed: skip them (owner Q1).  A stamp 0-10 there comes from a hand edit or a lost ``model.version``."""
-    for name in ("share_loss_of_load", "output_aggregate_flows"):
-        if db.get_item("parameter_definition", entity_class_name="group", name=name):
-            return _already_applied(version, f"group.{name} (v12 / v13) is there")
+    v41, ``group.share_loss_of_load`` from v13 to v86, ``solve.stochastic_branches`` from v17 on; in no older
+    template) they would bring back what later steps removed or renamed: skip them (owner Q1).  A stamp 0-10 there
+    comes from a hand edit or a lost ``model.version``."""
+    for cls, name in (("group", "share_loss_of_load"), ("group", "output_aggregate_flows"),
+                      ("solve", "stochastic_branches")):
+        if db.get_item("parameter_definition", entity_class_name=cls, name=name):
+            return _already_applied(version, f"{cls}.{name} (content from v12 on) is there")
     return False
 
 

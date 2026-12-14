@@ -338,7 +338,6 @@ def run(
         _leaf.emit_co2_method_sets(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_optional_yes(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_reserve_upDown_group(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_group_loss_share(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
         _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_process_startup_method(input_dir, solve_data_dir, provider=provider)
