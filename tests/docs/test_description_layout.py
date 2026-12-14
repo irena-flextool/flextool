@@ -40,7 +40,7 @@ SHORT_CLASSES: frozenset[str] = frozenset({
     "storage", "node", "unit", "unit__inputNode", "unit__outputNode", "connection", "connection__node",
     "group", "flowGroup", "constraint", "profile", "unit__node__profile", "connection__profile", "storage__profile",
     "reserve__upDown__group", "reserve__upDown__unit__node", "reserve__upDown__connection__node",
-    "reserve__upDown__storage__node",
+    "reserve__upDown__storage__node", "commodity", "model", "timeline", "timeset",
 })
 #: The short convention's limits, in characters without the Markdown markers.
 SHORT_FIRST_LINE_MAX = 160
@@ -116,12 +116,12 @@ def short_layout_errors(text: str) -> list[str]:
     total = sum(len(_visible(line)) for line in counted) + len(counted) - 1
     if total > SHORT_TOTAL_MAX:
         errors.append(f"the text has {total} characters (at most {SHORT_TOTAL_MAX}, the option bullets not counted)")
-    shapes = [i for i, line in enumerate(bullets) if line.startswith(("- Constant", "- Index:"))]
+    shapes = [i for i, line in enumerate(bullets) if line.startswith(("- Constant", "- Index:", "- Array"))]
     if mark in _NO_SHAPES:
         if shapes:
             errors.append(f"a shapes bullet on a {mark} parameter")
     elif shapes != [len(bullets) - 1]:
-        errors.append("the shapes bullet ('- Constant ...' or '- Index: ...') is not the one last line")
+        errors.append("the shapes bullet ('- Constant ...', '- Index: ...' or '- Array ...') is not the one last line")
     return errors
 
 

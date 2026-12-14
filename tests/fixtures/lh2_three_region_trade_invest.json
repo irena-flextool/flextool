@@ -4300,7 +4300,7 @@
         null
       ],
       null,
-      "[tCO2/MWh] Constant.",
+      "[tCO2/MWh] CO2 content of the commodity, e.g. 0.2 for natural gas.\n- Constant.",
       "emission"
     ],
     [
@@ -4311,7 +4311,7 @@
         null
       ],
       null,
-      "[CUR/MWh or other unit] Price of the commodity. Constant, period, time or stochastic time. A stochastic-time price is read per forecast when a node of the commodity is in a group with include_stochastics; otherwise every forecast reads the price of the realized branch.",
+      "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price is read **per forecast** when a node of the commodity is in an `include_stochastics` group.\n- Constant, period, time or stochastic time.",
       "basics"
     ],
     [
@@ -4322,7 +4322,7 @@
         null
       ],
       null,
-      "[CUR/MWh; MWh/a] Stepped supply curve for price_method price_ladder_annual. Map of tier \u2192 price and quantity (optionally per period). Quantity is per year; a shorter solve gets its share by the hours it covers. quantity = inf can be used to mark an unlimited last tier.",
+      "[CUR/MWh; MWh/a] Stepped supply curve of the commodity, with a quantity per year for each tier.\n- **Works only** with `price_method` `price_ladder_annual`.\n- A shorter solve gets its **share** of the quantity by the hours it covers.\n- Quantity `inf` marks an **unlimited** last tier.\n- Index: tier, value: price and quantity, optionally under period.",
       "basics"
     ],
     [
@@ -4333,7 +4333,7 @@
         null
       ],
       null,
-      "[CUR/MWh; MWh] Stepped supply curve for price_method='price_ladder_cumulative'.\n\n2d map with rows 'tier,price,quantity' \u2014 one row per tier, giving the tier's unit price and its cumulative quantity cap.\n\n- 1-based integer tier index.\n- quantity=inf marks an unbounded tail tier.\n\nPeriod-agnostic \u2014 the cap is a single total across the full model horizon.",
+      "[CUR/MWh; MWh] Stepped supply curve of the commodity, with a quantity over the whole model for each tier.\n- **Works only** with `price_method` `price_ladder_cumulative`.\n- Quantity `inf` marks an **unlimited** last tier.\n- Rolling solves **carry** the remaining quantities on.\n- Index: tier, value: price and quantity.",
       "basics"
     ],
     [
@@ -4344,7 +4344,7 @@
         "str"
       ],
       "price_method",
-      "[choice] How the commodity's price enters the LP.\n\n- price: scalar or time-series price x flow (current behaviour).\n- price_ladder_annual: stepped supply curve with a per-year quantity cap per tier.\n- price_ladder_cumulative: stepped supply curve with a total-model quantity cap per tier (handoff-carried across rolling solves).",
+      "[choice] How the price of the commodity enters the model.\n- `price` (default): each MWh costs **`price`**.\n- `price_ladder_annual`: a **stepped supply curve** with a quantity per year for each tier.\n- `price_ladder_cumulative`: a stepped supply curve with a quantity over the **whole model** for each tier.",
       "basics"
     ],
     [
@@ -4355,7 +4355,7 @@
         null
       ],
       null,
-      "[MWh] Per-commodity scaling coefficient applied to the v_trade tier variable when the commodity uses the price-ladder feature (gated by commodity.price_method = price_ladder_annual or price_ladder_cumulative).\n\nWhen set, v_trade is expressed in user-MWh divided by this value; pick the unitsize so the largest tier quantity sits at O(10) in the scaled LP. The coefficient multiplies v_trade in the commodity_ladder_balance LHS, the per-tier cap LHS, and the per-tier objective term.\n\nWhen absent (the default), the price-ladder consumer substitutes 1.0 internally so v_trade is in user-MWh (identity scaling). Ignored entirely when commodity.price_method is not a price_ladder_* value.",
+      "[MWh] Scaling of the trade variable of a price ladder, e.g. 1000.\n- **Works only** with `price_method` `price_ladder_annual` or `price_ladder_cumulative`.\n- Pick it so that the largest tier quantity is **about 10** units.\n- **No value** means 1, no scaling.\n- Constant.",
       "basics"
     ],
     [
@@ -5543,7 +5543,7 @@
         "float"
       ],
       null,
-      "[years] Where in each year the yearly investment payments and the yearly salvage credits fall, counted from the start of the year, between 0 and 1.\n\n- 0 (default): the start.\n- 1: the end.\n\nThe loan over payback_time is sized so that, at the entity's discount_rate, its payments are worth invest_cost when the capacity starts to operate, at any offset; the salvage credits are sized the same way. The offset moves the payments and credits that social_discount_rate weighs. No effect when both rates are 0.\n\nConstant.",
+      "[years] Where in each year the investment payments and salvage credits fall, between 0 and 1.\n- 0 (default) is the **start** of the year, and 1 the **end**.\n- It moves the payments that `social_discount_rate` **weighs**, not their size.\n- **No effect** when both discount rates are 0.\n- Constant.",
       "model"
     ],
     [
@@ -5554,7 +5554,7 @@
         "float"
       ],
       null,
-      "[years] Where in each year operating and fixed costs are weighed by social_discount_rate, counted from the start of the year, between 0 and 1: 0.5 (default) the middle of the year, standing for costs spread over the year. No effect when social_discount_rate is 0. Constant.",
+      "[years] Where in each year the operating and fixed costs fall, between 0 and 1.\n- 0.5 (default) is the **middle** of the year, for costs spread over the year.\n- **No effect** when `social_discount_rate` is 0.\n- Constant.",
       "model"
     ],
     [
@@ -5565,7 +5565,7 @@
         "float"
       ],
       null,
-      "[MW] Upper bound for capacities and flows that have no other limit. Default 1,000,000.\n\n- How much capacity an entity with invest_method invest_no_limit or invest_retire_no_limit (or cumulative_limits without cumulative_max_capacity) can add on top of its existing capacity.\n- The flow on a unit's input or output whose conversion_flow_coeff is 0.\n\nThe value is used as given; with several model entities the largest value is used. Keep it large enough not to limit the real solution and small enough to avoid numerical problems.",
+      "[MW] Upper bound of the capacities and flows that have no other limit, e.g. 1000000.\n- It bounds investments **without limits** and flows with `conversion_flow_coeff` 0.\n- Keep it large enough **not to limit** the solution, and small enough for the numerics.\n- With several model entities, the **largest** value is used.\n- Constant.",
       "model"
     ],
     [
@@ -5576,7 +5576,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Debug flag. yes writes one raw parquet file per LP variable and constraint, with every row of every solve and a realized column. Normal outputs do not change.",
+      "[yes/no] Debug output of the raw results of the optimisation problem.\n- `yes` writes one parquet file **per variable and constraint**, with every row of every solve.\n- The normal outputs do **not change**.",
       "output"
     ],
     [
@@ -5587,7 +5587,7 @@
         null
       ],
       null,
-      "[name] (Optional) Array of periods available for the model. Periods that are in the data, but are not in period_timeset.",
+      "[name] Periods in the data that are not in any `period_timeset`.\n- Array.",
       "model"
     ],
     [
@@ -5598,7 +5598,7 @@
         "float"
       ],
       null,
-      "[unit of each LP coefficient] Coefficients and right-hand-side terms whose absolute value is below this are treated as 0 when building the optimisation problem. Reduces the numerical range (conditioning) of the LP. Default 0.0001.",
+      "[unit of each LP coefficient] Coefficients smaller than this are treated as 0, e.g. 0.0001.\n- It **narrows the numerical range** of the optimisation problem.\n- It applies to the right-hand-side terms too.\n- Constant.",
       "model"
     ],
     [
@@ -5609,7 +5609,7 @@
         null
       ],
       null,
-      "[-] e.g. 0.03 means 3% per year. The model's time discount rate: a cost or income is weighed by 1 / (1 + social_discount_rate)^t.\n\nHere t is the years from the start of the run to the moment it falls (its year plus discount_offset_investment or discount_offset_operations). Give it in the same terms as the cost inputs.\n\n- 0 (default): no time preference; a cost in a later period weighs the same as now (with real-price inputs, inflation is already in the prices).\n- Above 0: later costs and incomes weigh less (the planner's preference for now over later); with nominal inputs, use the combined rate (1 + inflation) x (1 + social rate) - 1.\n\nNot the discount_rate of a unit, connection or node: that is the investor's rate (WACC), which turns invest_cost into yearly payments.\n\nConstant.",
+      "[-] Time discount rate of the model, e.g. 0.03 for 3% per year.\n- A cost or income t years from the start **weighs** 1 / (1 + rate)^t.\n- 0 (default) means **no time preference**.\n- Use the **same terms** as the cost inputs: real for real prices, nominal for nominal prices.\n- It is **not** the `discount_rate` of an entity, which annualises its investment cost.\n- Constant.",
       "model"
     ],
     [
@@ -5620,7 +5620,7 @@
         null
       ],
       null,
-      "[name] Sequence of solves in the model. Array.",
+      "[name] Sequence of the solves of the model.\n- Array.",
       "model"
     ],
     [
@@ -5631,7 +5631,7 @@
         null
       ],
       null,
-      "[year] The calendar year in which the first period of the model's first solve starts. Used by build_year (age = start_year - build_year).",
+      "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- `build_year` uses it: the age is **`start_year` minus `build_year`**.\n- Constant.",
       "model"
     ],
     [
@@ -5642,7 +5642,7 @@
         "float"
       ],
       null,
-      "[version number] Contains database version information.",
+      "[version number] Data version of the database.\n- Constant.",
       "model"
     ],
     [
@@ -7105,7 +7105,7 @@
         null
       ],
       null,
-      "[hours] Map of time steps in the timeline. Index: time step name, value: time step duration in hours.",
+      "[hours] Time steps of the timeline with their durations.\n- Index: time step name, value: time step duration in hours.",
       "timeline"
     ],
     [
@@ -7116,7 +7116,7 @@
         null
       ],
       null,
-      "[-] Representative-period weighting map (rank-2 nested Map: base period start timestep -> representative period start timestep -> weight). Declares how much each representative period stands in for each base period.\n\nCreated by the representative-periods preprocess tool. Its presence enables RP-aware storage-binding ('*_blended_weights'); its absence silently downgrades those methods to the non-RP behaviour. Mutually exclusive with 'timeset_weights' on the same timeset. The forecast branches of a stochastic solve use the representative periods of their period.",
+      "[-] How much each representative period stands in for each base period.\n- The representative-periods **tool** creates it.\n- It enables the **`_blended_weights`** storage binding methods.\n- It cannot be set **together with** `timeset_weights`.\n- Index: two levels (base period start timestep -> representative period start timestep -> weight).",
       "solve_advanced"
     ],
     [
@@ -7127,7 +7127,7 @@
         null
       ],
       null,
-      "[name] The name of the timeline that the timeset uses. (String)",
+      "[name] Timeline that the timeset uses.\n- Constant.",
       "timeline"
     ],
     [
@@ -7138,7 +7138,7 @@
         null
       ],
       null,
-      "[count of time steps] Index: name of the timestep that starts the timeset, value: duration of the block in timesteps.\n\nDefines the selection: which timesteps are in the solve and how many (this sets 'hours_in_solve'). Representativeness (each timestep's share of the year) is set separately by 'timeset_weights'.",
+      "[count of time steps] Blocks of time steps in the solve: where each starts and how many steps it has.\n- It sets **which time steps** are in the solve.\n- `timeset_weights` sets how much each step **counts**.\n- Index: name of the timestep that starts the timeset, value: duration of the block in timesteps.",
       "timeline"
     ],
     [
@@ -7149,7 +7149,7 @@
         null
       ],
       null,
-      "[-] Weight of each time step (map, index time). Weights how much each step counts in costs, energy and demand scaling. Normalised per period. Forecast branches use the weights of their period. Other shapes are an error. Cannot be set on a timeset that also has representative_period_weights (error).",
+      "[-] Weight of each time step in costs, energy and demand scaling.\n- The weights are **normalised** per period.\n- Forecast branches use the weights of **their period**.\n- It cannot be set **together with** `representative_period_weights`.\n- Index: time step, value: weight.",
       "timeline"
     ],
     [
