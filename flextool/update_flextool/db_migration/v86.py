@@ -265,12 +265,11 @@ _SHORTFALL_TEXT = (
     "- **Works only** with `storage_nested_method` `follow_quantity`.\n"
     "- **No value** means half the `penalty_up` of the storage's node.\n"
     "- Constant or period.")
-_PLANS_TEXT = ("[name] Periods for which this solve hands its plans to the solves it contains: the planned storage levels of "
-               "the storages with a storage_nested_method, and the planned CO2 of the groups with co2_max_nested_method "
-               "cap_from_upper_level.\n"
-               "\n"
-               "In a stochastic solve its steps in these periods are shared by all forecasts. Array, or a 2-D map that "
-               "splits the solve like realized_periods.")
+_PLANS_TEXT = (
+    "[name] Periods for which this solve hands its plans to the solves it contains.\n"
+    "- The plans are **storage levels** (`storage_nested_method`) and **CO2** (`cap_from_upper_level`).\n"
+    "- In a stochastic solve, its steps in these periods are **shared** by all forecasts.\n"
+    "- Array, or a 2-D map that splits the solve like `realized_periods`.")
 _V86_STORAGE_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
     ("storage", "storage_nested_method"): (
         ("makes this storage a long-term storage whose planned level the upper-level solve hands to the lower-level "

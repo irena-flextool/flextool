@@ -357,10 +357,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n"
         "- `build_year` uses it: the age is **`start_year` minus `build_year`**.\n"
         "- Constant."),
-    ("model", "version"): (
-        "[version number] Contains database version information.",
-        "[version number] Data version of the database.\n"
-        "- Constant."),
     ("node", "annual_flow"): (
         "[MWh/a] Annual flow in energy units (always positive, the sign of inflow defines in/out). Inflow time series can be scaled to match annual flow. By default, there is no scaling of inflow. Constant or period.",
         "[MWh/a] Annual energy of the node's inflow, always positive.\n"
@@ -518,90 +514,156 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "[-] Share of the reserve that counts toward the requirement, e.g. 0.9.\n"
         "- Use it for reserve sources that are **not fully trusted**.\n"
         "- Constant."),
+    ("solve", "benders_in_out_weight"): (
+        "[-] Benders decomposition: in-out separation stabilization weight (lambda) in f_sep = lambda*centre + (1-lambda)*f_out. 0.0 (default) = off (exact Benders); values in (0,1) turn it on, larger = more stabilization. Only used when decomposition = 'benders'. Default 0.0.",
+        "[-] Stabilisation weight of the Benders in-out separation, at least 0 and below 1, e.g. 0.5.\n"
+        "- 0 (default) **turns it off**, and larger values stabilise more.\n"
+        "- **Works only** with `decomposition` `benders`.\n"
+        "- Constant."),
+    ("solve", "benders_max_iter"): (
+        "[count] Benders decomposition: maximum number of outer (master/subproblem) iterations. Only used when decomposition = 'benders'. Default 50.",
+        "[count] Largest number of Benders iterations, e.g. 50.\n"
+        "- **Works only** with `decomposition` `benders`.\n"
+        "- **No value** means 50.\n"
+        "- Constant."),
+    ("solve", "benders_tolerance"): (
+        "[-] Benders decomposition: relative optimality-gap tolerance (best_UB - LB)/|best_UB| for convergence of the outer loop. Only used when decomposition = 'benders'. Default 0.001.",
+        "[-] Relative optimality gap at which the Benders iterations stop, e.g. 0.001.\n"
+        "- **Works only** with `decomposition` `benders`.\n"
+        "- **No value** means 0.001.\n"
+        "- Constant."),
+    ("solve", "contains_solves"): (
+        "[name] Array of solves - used for nested solve sequencesArray of solves - used for nested solve sequences",
+        "[name] Solves nested in this solve.\n"
+        "- Constant or array."),
     ("solve", "decomposition"): (
         "[choice] Decomposition scheme for this solve. 'none' (default) solves monolithically. 'benders' runs the solve through the Benders region-decomposition driver (a master trade layer coordinating per-region recourse subproblems via appended optimality cuts, producing a valid lower bound) over the groups whose group.decomposition_method is 'benders_regional' (requires at least two such region groups). The choice is per solve, so an investment solve can decompose while a later dispatch solve in the same chain stays monolithic.",
-        "[choice] Decomposition scheme for this solve.\n"
-        "\n"
-        "- none (default): solves monolithically.\n"
-        "- benders: runs the solve through the Benders region-decomposition driver (a master trade layer coordinating per-region recourse subproblems via appended optimality cuts, producing a valid lower bound) over the groups whose group.decomposition_method is benders_regional (requires at least two such region groups).\n"
-        "\n"
-        "The choice is per solve, so an investment solve can decompose while a later dispatch solve in the same chain stays monolithic."),
+        "[choice] Decomposition of this solve.\n"
+        "- `none` (default): the solve is **one problem**.\n"
+        "- `benders`: a **Benders decomposition** over the groups with `decomposition_method` `benders_regional`.\n"
+        "- Benders needs **at least two** such region groups.\n"
+        "- The choice is **per solve**: an investment solve can decompose while a later dispatch solve does not."),
     ("solve", "dispatch_realization_method"): (
         "[choice] How a solve with stochastic_branches is solved. deterministic (default): the forecasts are ignored and the solve uses the data of the realized: yes branch, with a warning (an error without that branch). within_solve: the forecasts are solved together; a rolling solve realizes each jump with the realized: yes branch and looks ahead with the forecasts made at the end of the jump; a single solve with a realized: yes branch gets a separate realization solve. separate_dispatch: a first, stochastic solve decides the units online of _fix_in_uc units; a realization solve keeps them and dispatches the realized: yes branch over the jump and, in a rolling solve, looks ahead with the forecasts made at the end of the jump (a single solve realizes its realized periods only); needs a realized: yes branch. Without stochastic_branches, deterministic and within_solve give the same model. An investment solve (not rolling, with invest_periods or realized_invest_periods) does not read it: its forecasts are solved (invest_solve_branching_method), and separate_dispatch there is ignored with a warning.",
-        "[choice] How a solve with stochastic_branches is solved.\n"
-        "\n"
-        "- deterministic (default): the forecasts are ignored and the solve uses the data of the realized: yes branch, with a warning (an error without that branch).\n"
-        "- within_solve: the forecasts are solved together; a rolling solve realizes each jump with the realized: yes branch and looks ahead with the forecasts made at the end of the jump; a single solve with a realized: yes branch gets a separate realization solve.\n"
-        "- separate_dispatch: a first, stochastic solve decides the units online of _fix_in_uc units; a realization solve keeps them and dispatches the realized: yes branch over the jump and, in a rolling solve, looks ahead with the forecasts made at the end of the jump (a single solve realizes its realized periods only); needs a realized: yes branch.\n"
-        "\n"
-        "Without stochastic_branches, deterministic and within_solve give the same model. An investment solve (not rolling, with invest_periods or realized_invest_periods) does not read it: its forecasts are solved (invest_solve_branching_method), and separate_dispatch there is ignored with a warning."),
+        "[choice] How a solve with `stochastic_branches` is solved.\n"
+        "- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n"
+        "- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n"
+        "- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n"
+        "- An **investment solve** ignores it and follows `invest_solve_branching_method`."),
+    ("solve", "invest_periods"): (
+        "[name] Array of periods in which investments can be decided. With a construction lead time, the capacity comes online later.",
+        "[name] Periods in which the solve can decide investments.\n"
+        "- With a `construction_lead_time`, the capacity comes online **later**.\n"
+        "- Array, or a 2-D map."),
     ("solve", "invest_solve_branching_method"): (
         "[choice] Investment solves only (not rolling, with invest_periods or realized_invest_periods, and stochastic_branches): which decisions all forecast branches share. The reveal period is the period where the forecasts start. operations_only (default): the investments of every period are one plan for all branches; each branch operates on its own from the reveal period on. investments_after_reveal_period: the investments up to and including the reveal period are shared; each branch invests on its own in the later periods, which cannot be realized. investments_at_reveal_period: the investments before the reveal period are shared; each branch invests on its own from the reveal period on, and those periods cannot be realized.",
-        "[choice] Investment solves only (not rolling, with invest_periods or realized_invest_periods, and stochastic_branches): which decisions all forecast branches share.\n"
-        "\n"
-        "The reveal period is the period where the forecasts start.\n"
-        "\n"
-        "- operations_only (default): the investments of every period are one plan for all branches; each branch operates on its own from the reveal period on.\n"
-        "- investments_after_reveal_period: the investments up to and including the reveal period are shared; each branch invests on its own in the later periods, which cannot be realized.\n"
-        "- investments_at_reveal_period: the investments before the reveal period are shared; each branch invests on its own from the reveal period on, and those periods cannot be realized."),
+        "[choice] Which investment decisions the forecast branches of an investment solve share.\n"
+        "- `operations_only` (default): the investments of **every period** are one plan for all branches.\n"
+        "- `investments_after_reveal_period`: the investments up to and including the **reveal period** are shared.\n"
+        "- `investments_at_reveal_period`: the investments **before** the reveal period are shared.\n"
+        "- The **reveal period** is the period where the forecasts start."),
     ("solve", "new_stepduration"): (
         "[hours] Creates a new `timeline` from the old for this `solve` with this timestep duration. The new timeline sums `inflow` over the time steps that form each new time step (a constant `inflow` counts once per time step it combines) and averages the other time series (e.g. `profile`) over them, weighted by their durations. The `new_stepduration` must be a whole multiple of the timeline's time steps (on a timeline with time steps of different lengths, every new time step must end where a time step of the timeline ends); FlexTool stops with an error otherwise.",
-        "[hours] Creates a new timeline from the old for this solve with this timestep duration.\n"
-        "\n"
-        "The new timeline sums inflow over the time steps that form each new time step (a constant inflow counts once per time step it combines) and averages the other time series (e.g. profile) over them, weighted by their durations.\n"
-        "\n"
-        "The new_stepduration must be a whole multiple of the timeline's time steps (on a timeline with time steps of different lengths, every new time step must end where a time step of the timeline ends); FlexTool stops with an error otherwise."),
+        "[hours] Time step length of this solve, made from the timeline's time steps, e.g. 24.\n"
+        "- Inflow is **summed** over the combined steps, and other time series are **averaged**.\n"
+        "- It must be a **whole multiple** of the timeline's time steps.\n"
+        "- Constant."),
+    ("solve", "period_timeset"): (
+        "[name] Map of periods with associated timesets that will be included in the solve. Index: period name, value: timeset name.",
+        "[name] Periods of the solve, each with its timeset.\n"
+        "- Index: period name, value: timeset name."),
+    ("solve", "realized_invest_periods"): (
+        "[name] Array of the periods that will realize the investment decisions. If not used when the invest_periods exist. The realized_periods are used to realize invests as well",
+        "[name] Periods that realize the investment decisions.\n"
+        "- **No value** means the `realized_periods` that are also `invest_periods`.\n"
+        "- Array, or a 2-D map."),
+    ("solve", "realized_periods"): (
+        "[name] Array of periods that will be realized in the solve.",
+        "[name] Periods that the solve realizes.\n"
+        "- Array, or a 2-D map."),
     ("solve", "reduce_system_detail_method"): (
         "[choice] System detail that this solve leaves out, to make it faster. none (default): all detail. reserves: no reserve requirements. inertia: no inertia limits. non_synchronous: no non-synchronous share limits. dc_power_flow: the lines of dc_power_flow_with_angles groups are lossless transport limited by their capacity (no angles). A combination leaves out each named part. The capacity margin is always kept.",
         "[choice] System detail that this solve leaves out, to make it faster.\n"
-        "\n"
-        "- none (default): all detail.\n"
-        "- reserves: no reserve requirements.\n"
-        "- inertia: no inertia limits.\n"
-        "- non_synchronous: no non-synchronous share limits.\n"
-        "- dc_power_flow: the lines of dc_power_flow_with_angles groups are lossless transport limited by their capacity (no angles).\n"
-        "\n"
-        "A combination leaves out each named part. The capacity margin is always kept."),
+        "- `none` (default): the solve keeps **all detail**.\n"
+        "- `reserves`: the solve has **no reserve** requirements.\n"
+        "- `inertia`: the solve has **no inertia** limits.\n"
+        "- `non_synchronous`: the solve has **no non-synchronous** share limits.\n"
+        "- `dc_power_flow`: DC power-flow lines are **lossless transport** limited by their capacity.\n"
+        "- The other members leave out **each named part**, and the capacity margin is always kept."),
     ("solve", "reduce_unit_detail_method"): (
         "[choice] Detail of units and connections that this solve leaves out, to make it faster (typically an investment solve). none (default): all detail. integers: startup_method integer and integer_fix_in_uc are solved as continuous and exclusive_mip connections behave as regular. integers_ramps: integers, and no ramp limits or ramp costs. integers_min_limits: integers, and no min_load, capacity_min_coeff floors or minimum up / down times; a min_load_efficiency unit that is more efficient at min load than at full load (efficiency_at_min_load above efficiency) then runs at its full-load efficiency. integers_ramps_min_limits: integers, no ramps and no min limits. Under the integers levels, a unit or connection whose online variables nothing in the solve still uses (no start-up cost, min_load, capacity_min_coeff floor, minimum up / down time, min_load_efficiency curve, piecewise_linear curve whose efficiency rises from its first point, constraint_online_coeff in a user constraint, reserve, inertia or ramp limit left) has none, as with startup_method no_startup; the run log names them. online: everything of integers_min_limits, and no online variables: no start-up costs, user constraints that count units online are left out whole, min_load_efficiency and piecewise_linear units run at their full-load efficiency (the same fuel at full output; at part load less or more fuel than with their curve), and ramp limits apply to the capacity. Reserves are then limited by built capacity, not online capacity, and inertia is counted from flows. online_ramps: online, and no ramp limits or ramp costs. Never adds detail.",
-        "[choice] Detail of units and connections that this solve leaves out, to make it faster (typically an investment solve). Never adds detail.\n"
-        "\n"
-        "- none (default): all detail.\n"
-        "- integers: startup_method integer and integer_fix_in_uc are solved as continuous and exclusive_mip connections behave as regular.\n"
-        "- integers_ramps: integers, and no ramp limits or ramp costs.\n"
-        "- integers_min_limits: integers, and no min_load, capacity_min_coeff floors or minimum up / down times; a min_load_efficiency unit that is more efficient at min load than at full load (efficiency_at_min_load above efficiency) then runs at its full-load efficiency.\n"
-        "- integers_ramps_min_limits: integers, no ramps and no min limits.\n"
-        "- online: everything of integers_min_limits, and no online variables: no start-up costs, user constraints that count units online are left out whole, min_load_efficiency and piecewise_linear units run at their full-load efficiency (the same fuel at full output; at part load less or more fuel than with their curve), and ramp limits apply to the capacity. Reserves are then limited by built capacity, not online capacity, and inertia is counted from flows.\n"
-        "- online_ramps: online, and no ramp limits or ramp costs.\n"
-        "\n"
-        "Under the integers levels, a unit or connection whose online variables nothing in the solve still uses (no start-up cost, min_load, capacity_min_coeff floor, minimum up / down time, min_load_efficiency curve, piecewise_linear curve whose efficiency rises from its first point, constraint_online_coeff in a user constraint, reserve, inertia or ramp limit left) has none, as with startup_method no_startup; the run log names them."),
+        "[choice] Detail of units and connections that this solve leaves out, to make it faster.\n"
+        "- `none` (default): the solve keeps **all detail**.\n"
+        "- `integers`: units online of `integer` methods are **continuous**, and `exclusive_mip` acts as `regular`.\n"
+        "- `integers_ramps`: as `integers`, and **no ramp** limits or costs.\n"
+        "- `integers_min_limits`: as `integers`, and **no minimum** loads, floors or up and down times.\n"
+        "- `integers_ramps_min_limits`: as `integers`, with **no ramps** and no minimum limits.\n"
+        "- `online`: as `integers_min_limits`, and **no online variables** or start-up costs.\n"
+        "- `online_ramps`: as `online`, and **no ramp** limits or costs."),
+    ("solve", "rolling_duration"): (
+        "[hours] Optional. Duration of rolling, if not stated, assumed to be the whole timeline of the solve",
+        "[hours] Length of the rolling solve.\n"
+        "- **No value** means the whole timeline of the solve.\n"
+        "- Constant."),
+    ("solve", "rolling_solve_horizon"): (
+        "[hours] Required if rolling_window solve. How long into the future the roll sees",
+        "[hours] How far each roll looks ahead.\n"
+        "- **Needed** with `solve_mode` `rolling_window`: no value gives one-step rolls.\n"
+        "- Constant."),
+    ("solve", "rolling_solve_jump"): (
+        "[hours] Required if rolling_window solve. Interval between the start points of the rolls. Should be smaller than the horizon",
+        "[hours] Interval between the starts of the rolls.\n"
+        "- **Needed** with `solve_mode` `rolling_window`: no value gives one-step rolls.\n"
+        "- Keep it **shorter** than `rolling_solve_horizon`.\n"
+        "- Constant."),
     ("solve", "scaling"): (
         "[choice] Numerical scaling of this solve's LP. full (default): FlexTool rescales variables, constraints and costs and sets the solver's scaling. basic: no per-quantity rescaling. solver_only: only the solver's own scaling. off: no scaling at all. Try basic or solver_only if a solve fails numerically. The --scaling run option overrides it.",
-        "[choice] Numerical scaling of this solve's LP.\n"
-        "\n"
-        "- full (default): FlexTool rescales variables, constraints and costs and sets the solver's scaling.\n"
-        "- basic: no per-quantity rescaling.\n"
-        "- solver_only: only the solver's own scaling.\n"
-        "- off: no scaling at all.\n"
-        "\n"
-        "Try basic or solver_only if a solve fails numerically. The --scaling run option overrides it."),
+        "[choice] Numerical scaling of the optimisation problem of this solve.\n"
+        "- `full` (default): FlexTool **rescales** variables, constraints and costs, and sets the solver's scaling.\n"
+        "- `basic`: **no** per-quantity rescaling.\n"
+        "- `solver_only`: only the **solver's own** scaling.\n"
+        "- `off`: **no** scaling at all.\n"
+        "- Try `basic` or `solver_only` if a solve **fails numerically**."),
+    ("solve", "solve_mode"): (
+        "[choice] A single_solve or rolling_window for a set of rolling optimisation windows solved in a sequence.",
+        "[choice] Whether the solve is one problem or a sequence of rolling windows.\n"
+        "- `single_solve` (default): the solve is **one** problem.\n"
+        "- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters."),
+    ("solve", "solver"): (
+        "[choice] Solver to use for this solve. One of polar-high's available_solvers ('highs', 'gurobi', 'cplex', 'xpress', 'copt'). HiGHS is the bundled default; commercial solvers require a separate install and license.",
+        "[choice] Solver of this solve.\n"
+        "- `highs` (default): the **bundled** HiGHS solver.\n"
+        "- `gurobi`, `cplex`, `xpress`, `copt`: commercial solvers that need a **separate install** and license."),
     ("solve", "solver_arguments"): (
         "[text] Map of solver options (option name -> value), with the solver's own option names (e.g. presolve for HiGHS, Presolve for Gurobi). They apply to whichever solver the solve uses (solver) and are checked against FlexTool's list of that solver's options before the first solve: a name that is not one of its options is refused. They override the same option in the solver's option file (solver_config/<solver>.opt) and solver_mip_gap; the run's flags (e.g. --solver-time-limit) override them.",
-        "[text] Map of solver options (option name -> value), with the solver's own option names (e.g. presolve for HiGHS, Presolve for Gurobi).\n"
-        "\n"
-        "They apply to whichever solver the solve uses (solver) and are checked against FlexTool's list of that solver's options before the first solve: a name that is not one of its options is refused.\n"
-        "\n"
-        "They override the same option in the solver's option file (solver_config/<solver>.opt) and solver_mip_gap; the run's flags (e.g. --solver-time-limit) override them."),
+        "[text] Solver options of this solve, with the solver's own names, e.g. `presolve` for HiGHS.\n"
+        "- It is a map (option name -> value), checked against the **options of the solver**.\n"
+        "- It **overrides** the solver's option file and `solver_mip_gap`, and the run's flags override it."),
+    ("solve", "solver_mip_gap"): (
+        "[-] Relative MIP optimality gap at which the solver may stop early. Normalised across solvers by polar-high. None = solver default.",
+        "[-] Relative MIP gap at which the solver may stop, e.g. 0.01.\n"
+        "- **No value** means the solver's default.\n"
+        "- Constant."),
+    ("solve", "solver_precommand"): (
+        "[text] Not used: FlexTool never runs this command. Set a solver wrapper on your computer instead (see the solver documentation). Kept only so that older databases still read.",
+        "[text] Not used: FlexTool never runs this command.\n"
+        "- Set a **solver wrapper** on your computer instead."),
     ("solve", "stochastic_branches"): (
         "[-] Forecast branches of the solve (map: period, branch, analysis_time, realized → probability weight). Weights are normalised per start time. At most one branch per start time may be realized: yes. That branch is not a weighted forecast; it adds a realization solve over the committed time steps. Without it, the solve reports investments only.",
-        "[-] Forecast branches of the solve (map: period, branch, analysis_time, realized → probability weight). Weights are normalised per start time.\n"
-        "\n"
-        "At most one branch per start time may be realized: yes. That branch is not a weighted forecast; it adds a realization solve over the committed time steps. Without it, the solve reports investments only."),
+        "[-] Forecast branches of the solve with their probability weights.\n"
+        "- The weights are **normalised** per start time.\n"
+        "- At most one branch per start time is **`realized: yes`**, and it adds a realization solve.\n"
+        "- Index: (map: period, branch, analysis_time, realized → probability weight)."),
     ("solve", "timeline_hole_multiplier"): (
         "[-] Multiplier applied to the inverse-step-duration term in nodeBalance_eq and storage-binding constraints across timeline gaps (holes).  Tunes how strongly state differences are penalised across discontinuities in the timeline.  Default 1.0 mirrors the .mod default and matches pre-v44 Python-convention behaviour.",
-        "[-] Multiplier applied to the inverse-step-duration term in nodeBalance_eq and storage-binding constraints across timeline gaps (holes).\n"
-        "\n"
-        "Tunes how strongly state differences are penalised across discontinuities in the timeline. Default 1.0 mirrors the .mod default and matches pre-v44 Python-convention behaviour."),
+        "[-] Not used by the model: FlexTool reads it but applies it nowhere.\n"
+        "- **Changing** it does not change the results.\n"
+        "- Constant."),
+    ("solve", "years_represented"): (
+        "[years] Map to indicate how many years the period represents before the next period in the solve. Used for discounting. Can be below one (multiple periods in one year). Index: period, value: years.",
+        "[years] How many years each period represents until the next period, for discounting.\n"
+        "- It can be **below 1**, for several periods in one year.\n"
+        "- Index: period, value: years."),
     ("storage", "age_at_model_start"): (
         "[years] Age of the existing storage capacity at the start of the model. Its end of life is lifetime_technical minus the age from the model start, rounded to a period start by end_of_life_method; with lifetime_method reinvest_automatic the existing storage capacity reaches its end of life (its age less the replacements before the model start) and is then replaced. Only for a constant number_of_existing_storages: with a per-period number_of_existing_storages the age is not used (a warning). Give age_at_model_start or build_year, not both. No value: new at the model start. Constant, 0 or more.",
         "[years] Age of the existing storage capacity at the start of the model.\n"

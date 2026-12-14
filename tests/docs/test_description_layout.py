@@ -40,7 +40,7 @@ SHORT_CLASSES: frozenset[str] = frozenset({
     "storage", "node", "unit", "unit__inputNode", "unit__outputNode", "connection", "connection__node",
     "group", "flowGroup", "constraint", "profile", "unit__node__profile", "connection__profile", "storage__profile",
     "reserve__upDown__group", "reserve__upDown__unit__node", "reserve__upDown__connection__node",
-    "reserve__upDown__storage__node", "commodity", "model", "timeline", "timeset",
+    "reserve__upDown__storage__node", "commodity", "model", "timeline", "timeset", "solve",
 })
 #: The short convention's limits, in characters without the Markdown markers.
 SHORT_FIRST_LINE_MAX = 160

@@ -87,15 +87,11 @@ _COUNT_TEXT = (
 #: The parameter of the representative-period storage bounds (RP-1).
 RP_STORAGE_WINDOW = "representative_period_storage_window"
 _RP_STORAGE_WINDOW_TEXT = (
-    "[hours] Optional. With representative periods, a *_blended_weights storage stays within its capacity at "
-    "every step of every base period through each representative block's highest and lowest level.\n"
-    "\n"
-    "Without this value they are taken over the whole block; with it, over consecutive windows of this duration "
-    "from the block start (the last one may be shorter), aligned by their position in the block.\n"
-    "\n"
-    "The whole-block bound over-restricts a blend of blocks whose levels peak at different hours (e.g. "
-    "daily-cycling batteries); a shorter window comes closer to the real level at the cost of a larger model, and "
-    "one time step per window is exact.")
+    "[hours] Window over which a `_blended_weights` storage stays within its capacity in representative periods.\n"
+    "- **No value** means the whole representative block.\n"
+    "- A shorter window comes **closer** to the real level, at the cost of a larger model.\n"
+    "- One time step per window is **exact**.\n"
+    "- Constant.")
 _METHOD_TEXT = (
     "[choice] How the storage charges and discharges from its node.\n"
     "- `round_trip_combined_limit` (default): charge plus discharge stay **within the flow capacity**.\n"

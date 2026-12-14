@@ -93,6 +93,8 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
   - *solve_mode*: a single solve or a set of rolling optimisation windows solved in a sequence
   - *representative_period_storage_window*: [hours] Optional. With representative periods, the window over which a `*_blended_weights` storage's representative blocks are bounded (see [Storages](storages.md#storage-state-methods), how a blended storage stays within its capacity): empty takes each block whole; a value cuts each block into consecutive windows of this duration from its start (the last one may be shorter), lined up across the blocks of a blend by position. Shorter windows bound blends more exactly at the cost of a larger model. A value that is not a positive number stops the run; a base period that blends blocks of different lengths makes the solve take whole blocks (warning W-0595).
   - *timeline_hole_multiplier*: [-] default 1.0. Multiplier applied to the inverse-step-duration term in the `nodeBalance_eq` for variable-step timelines. Tunes how strongly an unrepresented gap between two timesteps is amortised into the storage state equation. Leave at the default unless investigating large-step / sparse-timeline numerical issues.
+  - *scaling*: choice. Numerical scaling of the solve. `full` (default): FlexTool rescales variables, constraints and costs and sets the solver's scaling. `basic`: no per-quantity rescaling. `solver_only`: only the solver's own scaling. `off`: no scaling at all. Try `basic` or `solver_only` if a solve fails numerically. The run option `--scaling` (`FLEXTOOL_SCALING`) overrides it for every solve; see [dev/scaling.md](../dev/scaling.md).
+  - *decomposition*, *benders_max_iter*, *benders_tolerance*, *benders_in_out_weight*: spatial Benders decomposition of the solve, see [Groups](groups.md#decomposition-spatial-benders).
   - Rolling window parameters:
 
     - *rolling_solve_jump*: Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Also the output interval. This should be smaller than the horizon
@@ -102,7 +104,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
   - Nested solve sequence parameters:
 
     - *contains_solves*: Array of solves that are run with after this solve using the realized data of this solve. Read 'How to use Nested Rolling window solves (investments and long term storage)'
-    - *plans_to_lower_solve_periods*: Array of periods for which this solve hands its plans to the solves it contains (the planned storage levels; called `fix_storage_periods` before FlexTool 4.8.0). In a stochastic solve its steps in these periods are shared by all forecasts. The handoff carries any subset of three metrics — `fix_storage_quantity`, `fix_storage_price`, `fix_storage_usage` — selected per storage by the storage parameter `storage_nested_method`.
+    - *plans_to_lower_solve_periods*: Array of periods for which this solve hands its plans to the solves it contains (the planned storage levels; called `fix_storage_periods` before FlexTool 4.8.0). The same periods also hand the planned CO2 of the groups with `co2_max_nested_method` *cap_from_upper_level* (see [Groups](groups.md)). In a stochastic solve its steps in these periods are shared by all forecasts. The storage handoff carries any subset of three metrics — `fix_storage_quantity`, `fix_storage_price`, `fix_storage_usage` — selected per storage by the storage parameter `storage_nested_method`.
   
   - Stochastic parameters:
 

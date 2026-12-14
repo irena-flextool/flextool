@@ -565,8 +565,7 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
             next_version += 1
 
         if version < new_version:
-            version_up = [["model", "version", new_version, None,
-                           "[version number] Contains database version information."]]
+            version_up = [["model", "version", new_version, None, VERSION_TEXT]]
             (num,log) = import_data(db, object_parameters = version_up)
             if frozen is not None:
                 set_frozen_version(db, new_version)
@@ -578,6 +577,10 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
                 _refresh_head_schema(db)
                 _commit_step(db, REFRESH_COMMIT)
             print(database_path+ " already up-to-date at version "+ str(version))
+
+
+#: The description of ``model.version``, written with the stamp at the end of every migration.
+VERSION_TEXT = "[version number] Data version of the database.\n- Constant."
 
 
 def _template_step_superseded(db, version: int) -> bool:
@@ -602,8 +605,7 @@ def _stage_version(db, version: int) -> None:
         val, typ = to_database(version)
         db.update_item("parameter_definition", id=pdef["id"], default_value=val, default_type=typ)
     else:
-        import_data(db, object_parameters=[["model", "version", version, None,
-                                            "[version number] Contains database version information."]])
+        import_data(db, object_parameters=[["model", "version", version, None, VERSION_TEXT]])
 
 
 #: The commit of the current-version refresh (``migrate_database`` on a current database); the repair tool does not

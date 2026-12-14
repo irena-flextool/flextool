@@ -544,12 +544,11 @@ Behaviour changes).
   each summary line. Spine Toolbox shows the text as one paragraph in its tooltips for now.
 - **Parameter descriptions are short reminders.** The parameter descriptions of the `storage`, `node`, `unit`,
   `unit__inputNode`, `unit__outputNode`, `connection`, `connection__node`, `group`, `flowGroup`, `constraint`,
-  `commodity`, `model`, `timeline`, `timeset`, profile and reserve classes now say in one line what the parameter is
-  (its unit first), followed by short bullets: how to use it, one bullet per option of a method, and the allowed
-  shapes last ("Constant or period."). Parameter and option names are in backticks, and a few key words are in bold.
-  The modelling details moved out of the descriptions into the reference pages of the documentation. The parameter
-  catalogue shows the formatting, and so do the Excel workbooks (next entry).
-  The other classes will follow.
+  `commodity`, `model`, `timeline`, `timeset`, `solve`, profile and reserve classes now say in one line what the
+  parameter is (its unit first), followed by short bullets: how to use it, one bullet per option of a method, and the
+  allowed shapes last ("Constant or period."). Parameter and option names are in backticks, and a few key words are
+  in bold. The modelling details moved out of the descriptions into the reference pages of the documentation. The
+  parameter catalogue shows the formatting, and so do the Excel workbooks (next entry).
 - **Excel workbooks show the formatting of parameter descriptions.** In the description row, the parameter reference
   next to the data and the data dictionary (`python -m flextool.docs_build --xlsx`), the key words of a description
   are bold, parameter and option names are in a monospace font (Consolas) and each bullet line starts with "•". The

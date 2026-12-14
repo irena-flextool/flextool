@@ -40,8 +40,8 @@ def test_the_page_has_every_parameter_once_and_is_web_only() -> None:
             seen.append((section, line.split("`")[1]))
     assert sorted(seen) == sorted(_schema_parameters())
     assert len(seen) == len(set(seen))
-    # The Markdown cell of solve.benders_tolerance: its description holds "|best_UB|".
-    assert r"/\|best_UB\| for convergence" in page
+    # The Markdown cell of solve.benders_tolerance holds its description (a "|" in a cell: test_cells_are_escaped).
+    assert "Relative optimality gap at which the Benders iterations stop, e.g. 0.001." in page
     assert scope.PARAMETER_CATALOGUE_PAGE not in scope.GENERATED_PAGES     # not in the assistant's index
 
 
