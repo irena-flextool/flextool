@@ -654,11 +654,6 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "- The weights are **normalised** per start time.\n"
         "- At most one branch per start time is **`realized: yes`**, and it adds a realization solve.\n"
         "- Index: (map: period, branch, analysis_time, realized → probability weight)."),
-    ("solve", "timeline_hole_multiplier"): (
-        "[-] Multiplier applied to the inverse-step-duration term in nodeBalance_eq and storage-binding constraints across timeline gaps (holes).  Tunes how strongly state differences are penalised across discontinuities in the timeline.  Default 1.0 mirrors the .mod default and matches pre-v44 Python-convention behaviour.",
-        "[-] Not used by the model: FlexTool reads it but applies it nowhere.\n"
-        "- **Changing** it does not change the results.\n"
-        "- Constant."),
     ("solve", "years_represented"): (
         "[years] Map to indicate how many years the period represents before the next period in the solve. Used for discounting. Can be below one (multiple periods in one year). Index: period, value: years.",
         "[years] How many years each period represents until the next period, for discounting.\n"

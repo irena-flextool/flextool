@@ -70,7 +70,6 @@ def _make_minimal_state(model_solve: dict | None = None) -> RunnerState:
             solvers={}, precommand={}, arguments={},
         ),
         solve_period_years_represented=defaultdict(list),
-        hole_multipliers=defaultdict(list),
         contains_solves=defaultdict(list),
         stochastic_branches=defaultdict(list),
         periods_available={},

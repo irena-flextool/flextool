@@ -596,11 +596,6 @@ _PARAMETER_SPECS: list[dict] = [
         "filename": "input/solver.csv",
     },
     {
-        "cl_pars": [("solve", "timeline_hole_multiplier")],
-        "header": "solve,p_hole_multiplier",
-        "filename": "input/solve_hole_multiplier.csv",
-    },
-    {
         "cl_pars": [("solve", "solver_precommand")],
         "header": "solve,solver_precommand",
         "filename": "input/solver_precommand.csv",

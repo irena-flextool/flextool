@@ -701,8 +701,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [0-1] Storage state at the start of the first solve, as a share of the storage capacity. Needed by fix_start and fix_start_end. Constant.
     ('timeline', 'timeset'): QuantityType.DIMENSIONLESS,
     # The name of the timeline that the timeset uses. (String)
-    ('timeline_hole_multiplier', 'solve'): QuantityType.DIMENSIONLESS,
-    # [unitless] Multiplier applied to the inverse-step-duration term in nodeBalance_eq and storage-binding constraints across timeline gaps (hole...
     ('timeset_duration', 'timeset'): QuantityType.DURATION,
     # Index: name of the the timestep that starts the timeset, value: duration of the block in timesteps
     ('timeset_weights', 'timeset'): QuantityType.FRACTION,
@@ -833,7 +831,6 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     ("benders_in_out_weight", "solve"): "[-]",
     ("benders_tolerance", "solve"): "[-]",
     ("stochastic_branches", "solve"): "[-]",
-    ("timeline_hole_multiplier", "solve"): "[-]",
     # Compared with every LP coefficient and right-hand side in its own unit.
     ("small_number_threshold", "model"): "[unit of each LP coefficient]",
     # An energy per capacity started (MWh/MW = h, typed DURATION): the unit says what it is per.

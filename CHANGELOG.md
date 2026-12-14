@@ -11,13 +11,15 @@ reference page has a section "What changed for my storages in 4.8.0". Data versi
 Behaviour changes below say so: the default `lifetime_method`, a per-period `existing` as a schedule, and the plans an
 upper solve hands to the solves it contains.
 
-Data version 87 adds parameters and the `constraint_period_method` value *window_total*, and widens the allowed value
-types of `commodity.price`: a database migrated from 86 solves the same model, and a model without the new values
-solves the same LP as with data version 86, except a chain of solves that splits a period between its solves (see
-Behaviour changes).
+Data version 87 adds parameters and the `constraint_period_method` value *window_total*, removes the unused
+`solve.timeline_hole_multiplier`, and widens the allowed value types of `commodity.price`: a database migrated from
+86 solves the same model, and a model without the new values solves the same LP as with data version 86, except a
+chain of solves that splits a period between its solves (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
+- **`solve.timeline_hole_multiplier` is removed.** FlexTool read it but applied it nowhere, so no result depended
+  on it. The upgrade to data version 87 deletes the parameter and its values.
 - **A user constraint without its own `sense` is an `equal` constraint everywhere.** `sense` defaults to `equal`,
   but two places read only stored values: when no user constraint of the model had a stored `sense`, none of them
   was applied; and a `period_total` constraint without one was not checked against the rolls of a rolling solve, so
@@ -714,8 +716,8 @@ Behaviour changes).
 - **Databases started from the examples of FlexTool 3.41 - 4.1 get the method choices they lacked.** The example and
   how-to databases of those releases missed some entries that the upgrade never added: `none` for `ramp_method` and
   `profile_method` (refused as "not in ramp_methods"), the choice list and default of a group's `transfer_method`
-  (any text was taken), the yes/no list of `is_non_synchronous` on unit inputs and outputs, empty defaults of those
-  methods and `solve.timeline_hole_multiplier`. The upgrade now adds them where missing. A list is attached only
+  (any text was taken), the yes/no list of `is_non_synchronous` on unit inputs and outputs and empty defaults of
+  those methods. The upgrade now adds them where missing. A list is attached only
   when every stored value is one of its choices, and only empty defaults are filled; no stored value changes.
 - **Example databases left by a test build, or upgraded by a newer FlexTool, are rebuilt.** `templates/examples.sqlite`,
   the time-settings template, the how-to example databases and `templates/input_data_template.sqlite` were rebuilt

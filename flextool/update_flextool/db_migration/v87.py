@@ -6,9 +6,9 @@ of one part per feature.  The parts: the compliance fees of the priced limits on
 (``commodity.price`` takes a stochastic-time map), the storage balance windows (``storage.storage_balance_window``,
 ``group.storage_balance_window``), the window limits (``flowGroup.flow_window`` / ``max_window_flow`` /
 ``min_window_flow``, ``constraint_period_method`` window_total with ``constraint.constraint_window``) and the max
-holding time (``storage_max_advance_time``, ``storage_max_delay_time`` on storage and group); last, the long
-descriptions laid out as a summary line with bullet lines and paragraphs (:mod:`.v87_layout`).  The step is run by
-``db_migration``."""
+holding time (``storage_max_advance_time``, ``storage_max_delay_time`` on storage and group); the long
+descriptions laid out as a summary line with bullet lines and paragraphs (:mod:`.v87_layout`); last, the removal of
+``solve.timeline_hole_multiplier`` (read but applied nowhere).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -17,6 +17,7 @@ from flextool.update_flextool.db_migration.common import (
     _commit_step,
     _ensure_parameter_group,
     _pdef_or_none,
+    _remove_items_bounded,
     _replace_text_pairs,
 )
 from flextool.update_flextool.db_migration._repair_early_examples import repair_early_examples
@@ -374,6 +375,14 @@ def _v87_twb_holding_definitions(db) -> None:
                                     parameter_group_name=group, description=text)
 
 
+def _v87_remove_timeline_hole_multiplier(db) -> None:
+    """Remove ``solve.timeline_hole_multiplier`` with its values: FlexTool read it but applied it nowhere, so no
+    result changes.  Idempotent."""
+    pdef = _pdef_or_none(db, "solve", "timeline_hole_multiplier")
+    if pdef is not None:
+        _remove_items_bounded(db, "parameter_definition", [pdef["id"]], "v87: removed solve.timeline_hole_multiplier")
+
+
 # --- the step ---------------------------------------------------------------------------------------------------
 
 def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
@@ -402,8 +411,8 @@ def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
     idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
     ``commodity.price`` taking a stochastic-time map, the storage balance windows, the window flow limits, the
-    window_total user constraints and the max holding time; last, the descriptions laid out (by text alone: a
-    description the user edited is kept)."""
+    window_total user constraints and the max holding time; the descriptions laid out (by text alone: a
+    description the user edited is kept); last, ``solve.timeline_hole_multiplier`` removed."""
     _v87_priced_limits_definitions(db)
     _v87_plb_profile_fee_definitions(db)
     _v87_flowgroup_fee_definitions(db)
@@ -414,7 +423,8 @@ def _migrate_v87_schema_batch(db) -> None:
     _v87_twb_holding_definitions(db)
     _replace_text_pairs(db, V87_DESCRIPTION_LAYOUT)
     repair_early_examples(db)
+    _v87_remove_timeline_hole_multiplier(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
                      "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; window flow "
                      "limits and window_total user constraints; storage_max_advance_time, storage_max_delay_time; "
-                     "descriptions laid out in lines")
+                     "descriptions laid out in lines; solve.timeline_hole_multiplier removed")

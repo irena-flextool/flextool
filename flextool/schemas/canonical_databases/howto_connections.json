@@ -2152,17 +2152,6 @@
     ],
     [
       "solve",
-      "timeline_hole_multiplier",
-      [
-        "1.0",
-        "float"
-      ],
-      null,
-      "[-] Not used by the model: FlexTool reads it but applies it nowhere.\n- **Changing** it does not change the results.\n- Constant.",
-      "solve_advanced"
-    ],
-    [
-      "solve",
       "years_represented",
       null,
       null,
@@ -5315,12 +5304,6 @@
       "stochastic_branches",
       "map",
       4
-    ],
-    [
-      "solve",
-      "timeline_hole_multiplier",
-      "float",
-      0
     ],
     [
       "solve",

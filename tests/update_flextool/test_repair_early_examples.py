@@ -4,10 +4,10 @@
 Seeds (``data/early_examples``): the definitions-only cuts (no entities, values or metadata) of
 ``flextool/schemas/canonical_databases/templates_examples.json`` at v3.45.0 and v4.0.0 and of ``howto_demand.json``
 at v4.1.1, written with ``git show <tag>:<path>`` and the data sections dropped.  Read from the seeds: v3.45.0 has
-``transfer_methods_group`` with the one member ``unidirectional``, ``group.transfer_method`` without a list and no
-``solve.timeline_hole_multiplier``; v4.0.0 has the same list gap, no ``none`` in ``profile_methods`` /
-``ramp_methods`` and empty method defaults; v4.1.1 ``howto_demand`` has ``is_non_synchronous`` on unit flows without
-a list.  Expected: the entries of the repair's tables as ``spinedb_schema.json`` ships them.
+``transfer_methods_group`` with the one member ``unidirectional`` and ``group.transfer_method`` without a list;
+v4.0.0 has the same list gap, no ``none`` in ``profile_methods`` / ``ramp_methods`` and empty method defaults;
+v4.1.1 ``howto_demand`` has ``is_non_synchronous`` on unit flows without a list.  Expected: the entries of the
+repair's tables as ``spinedb_schema.json`` ships them.
 """
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ from tests.update_flextool._rerun import diff, migrate, quiet, restamp_file, sna
 
 SEEDS = Path(__file__).parent / "data" / "early_examples"
 SEED_NAMES = ("v3_45_0_templates_examples", "v4_0_0_templates_examples", "v4_1_1_howto_demand")
-TIMELINE_HOLE = ("solve", "timeline_hole_multiplier")
 
 
 def _schema():
@@ -54,7 +53,7 @@ def _state(path: Path):
         members = {name: {lv["parsed_value"] for lv in db.find_list_values(parameter_value_list_name=name)}
                    for name in {*MEMBERS, *LISTS.values()}}
         definitions = {}
-        for cls, name in {*LISTS, *DEFAULTS, TIMELINE_HOLE}:
+        for cls, name in {*LISTS, *DEFAULTS}:
             pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
             definitions[(cls, name)] = ((pdef["parameter_value_list_name"],
                                          from_database(pdef["default_value"], pdef["default_type"]))

@@ -79,7 +79,6 @@ def _parent_solveconfig_stub() -> SolveConfig:
     sc.solve_period_years_represented = {"P": [("p2035", 1.0)]}
     sc.periods_available = {"P": ["p2035"]}
     sc.delay_durations = {}
-    sc.hole_multipliers = {}
     sc.rolling_times = {}
     sc.solve_modes = {"P": "single_solve"}
     sc.realized_periods = {"P": [("p2035", "p2035")]}

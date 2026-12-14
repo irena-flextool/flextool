@@ -43,7 +43,6 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "solver_mip_gap": ("solver_configs",),
     "solver_precommand": ("solver_settings.precommand",),
     "stochastic_branches": ("stochastic_branches",),
-    "timeline_hole_multiplier": ("hole_multipliers",),
     "years_represented": ("solve_period_years_represented",),
 }
 
@@ -103,7 +102,6 @@ def _all_parameters() -> list:
         ["solver_mip_gap", scm.pack(0.2, "float")],
         ["solver_precommand", scm.pack("echo", "str")],
         ["stochastic_branches", scm.pack(stochastic, "map")],
-        ["timeline_hole_multiplier", scm.pack(2.0, "float")],
     ]
 
 

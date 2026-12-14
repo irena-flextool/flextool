@@ -263,7 +263,6 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "stochastic_branches",
     "invest_solve_branching_method",
     "dispatch_realization_method",
-    "hole_multipliers",
     "decomposition",
     "benders_max_iter",
     "benders_tolerance",
@@ -411,7 +410,6 @@ class SolveConfig:
         highs: HiGHSConfig,
         solver_settings: SolverSettings,
         solve_period_years_represented: defaultdict,
-        hole_multipliers: defaultdict,
         contains_solves: defaultdict,
         stochastic_branches: defaultdict,
         periods_available: dict,
@@ -439,7 +437,6 @@ class SolveConfig:
         self.highs = highs
         self.solver_settings = solver_settings
         self.solve_period_years_represented = solve_period_years_represented
-        self.hole_multipliers = hole_multipliers
         self.contains_solves = contains_solves
         self.stochastic_branches = stochastic_branches
         self.periods_available = periods_available
@@ -694,12 +691,6 @@ class SolveConfig:
             mode=DictMode.DEFAULTDICT,
             str_to_list=True,
         )
-        hole_multipliers: defaultdict = params_to_dict(
-            db=db,
-            cl="solve",
-            par="timeline_hole_multiplier",
-            mode=DictMode.DEFAULTDICT,
-        )
         delay_durations: dict = params_to_dict(
             db=db, cl="unit", par="delay", mode=DictMode.DICT
         )
@@ -852,7 +843,6 @@ class SolveConfig:
             highs=highs,
             solver_settings=solver_settings,
             solve_period_years_represented=solve_period_years_represented,
-            hole_multipliers=hole_multipliers,
             contains_solves=contains_solves,
             stochastic_branches=stochastic_branches,
             periods_available=periods_available,

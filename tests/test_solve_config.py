@@ -27,7 +27,6 @@ def _make_solve_config(**overrides) -> SolveConfig:
         highs=_HiGHS(presolve={}, method={}, parallel={}),
         solver_settings=SolverSettings(solvers={}, precommand={}, arguments=defaultdict(list)),
         solve_period_years_represented=defaultdict(list),
-        hole_multipliers=defaultdict(str),
         contains_solves=defaultdict(list, {"invest": ["dispatch"]}),
         stochastic_branches=defaultdict(list),
         periods_available={},
