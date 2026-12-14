@@ -422,10 +422,16 @@ def CO2(par, s, v, r, debug):
         co2_summary.columns.name = 'scope'
     results.append((co2_summary, 'CO2__'))
 
+    # Whole-model co2 emissions by period (annualized, t/a; summed over the periods with their years represented
+    # they give CO2__)
+    co2_d = r.emissions_co2_d.to_frame(name='model_wide')
+    co2_d.columns.name = 'scope'
+    results.append((co2_d, 'CO2_d'))
+
     # Process co2 emissions (annualized — plot rule 'y' weights by years_represented for horizon totals)
     process_co2 = r.process_emissions_co2_d.groupby(['period']).sum()
     results.append((process_co2, 'process_co2_d_eee'))
 
-    # Group co2 emissions (annualized)
+    # Group co2 emissions (annualized): every group with node members
     results.append((r.group_co2_d, 'CO2_d_g'))
     return results

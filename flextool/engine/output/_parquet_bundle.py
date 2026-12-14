@@ -320,6 +320,7 @@ for _key, _producer, _note in (
     ("costs_discounted_d_p",       "out_costs.cost_summaries", "Discounted cost summary by period."),
     ("costs_discounted_p_",        "out_costs.cost_summaries", "Discounted cost total over horizon."),
     ("CO2__",                      "out_costs.CO2",            "System-wide CO2 totals."),
+    ("CO2_d",                      "out_costs.CO2",            "Per-period whole-model CO2 emissions."),
     ("CO2_d_g",                    "out_costs.CO2",            "Per-(period,group) CO2 emissions."),
     ("process_co2_d_eee",          "out_costs.CO2",            "Per-process CO2 contribution; only when CO2-emitting commodities present."),
     ("co2_price_period_d_g",       "out_ancillary.co2_duals",  "CO2 price per period; only when CO2 cap active."),

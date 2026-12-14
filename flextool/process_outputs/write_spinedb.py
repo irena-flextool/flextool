@@ -267,6 +267,8 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                  entity_dims=0, fixed_entity=("model",),
                                  has_time=False, category="header",
                                  collapse_solve=True),
+    "CO2_d": dict(ec="model", param="CO2_annualized", entity_dims=0, fixed_entity=("model",),
+                  has_time=False, category=None),
     "costs_discounted_p_": dict(ec="model", param="cost_discounted_total",
                                 entity_dims=0, fixed_entity=("model",),
                                 has_time=False, category="header",

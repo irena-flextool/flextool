@@ -340,6 +340,14 @@ a chain of solves that splits a period between its solves (see Behaviour changes
 - **A `unit__node__profile` without its own `profile_method`, in a database started from the examples of FlexTool
   3.41 - 4.1, is an upper limit.** Those databases had no default for it, so such a profile was not applied; the
   upgrade now gives it the default `upper_limit` that every other database has (see Fixes).
+- **CO2 emissions are reported for every node group, and per period for the whole model.** The group CO2 table
+  (`CO2_d_g`, `group_CO2__d.csv`, the group's `CO2_annualized` in the results database, the plot "Emissions CO2 per
+  nodeGroup") had only the groups with a CO2 price or cap; it now has every group with node members. The emissions
+  of a fuel count in the groups of the node the fuel leaves, as before, so a group without such a node has none. A
+  new table `CO2_d`
+  (`co2__d.csv`, the `model` entity's `CO2_annualized`) and the plot "Emissions CO2 whole model per period" give the
+  annual CO2 of the whole model in each period. The model and the CO2 costs do not change: only groups with a CO2
+  price or cap have a CO2 cost.
 
 ### New features
 

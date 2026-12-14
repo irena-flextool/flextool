@@ -56,7 +56,7 @@ def _stems(query: str, n: int = 8) -> list[str]:
     # No-regression pins: no synonym, no preference, no dual table near the top.
     ("nodal energy price", ["node_prices_dt_e"]),
     ("co2 price", ["co2_price_period_d_g", "co2_price_total_d_g"]),
-    ("emissions", ["CO2__", "CO2_d_g", "process_co2_d_eee"]),
+    ("emissions", ["CO2__", "CO2_d_g", "CO2_d", "process_co2_d_eee"]),
     ("slack", ["nodeGroup_slack_inertia_dt_g", "node_slack_down_dt_e", "node_slack_up_dt_e"]),
     ("curtailment", ["unit_curtailment_share_outputNode_d_ee", "unit_curtailment_outputNode_dt_ee"]),
 ])

@@ -66,7 +66,10 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     # CO2
     "CO2__": "CO2 emissions of the whole model totalled over the years the periods represent (one column per "
              "scenario path when a stochastic run has several).",
-    "CO2_d_g": "Annual CO2 emissions of each CO2-priced or CO2-capped group, by period.",
+    "CO2_d": "Annual CO2 emissions of the whole model, by period (times the years each period represents and "
+             "summed over the periods, in Mt, they are CO2__).",
+    "CO2_d_g": "Annual CO2 emissions of each group with node members, by period (a fuel counts in the groups of the "
+               "node it leaves).",
     "group_co2_plan_dt_gp": "The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method "
                             "cap_from_upper_level), per solve: planned (the upper solve's cumulative CO2 of the "
                             "period at the end of each step), realised (the cumulative realised CO2 of the period), "

@@ -400,22 +400,15 @@ def compute_costs(par, s, v, r) -> None:
     r.emissions_co2_d = r.process_emissions_co2_d.sum(axis=1)
     r.emissions_co2_dt = r.process_emissions_co2_dt.sum(axis=1)
 
-    # Group CO2
-    s.group_node_co2 = s.group_node[s.group_node.get_level_values('group').isin(s.group_co2_limit.union(s.group_co2_price))]
-    # Inner join: a process/node with no co2-priced/capped group at all (the physical-emissions-only
-    # case #_physical_co2_emission_pieces widened process_emissions_co2_dt to cover) has no group to
-    # price it against.  Index.join's default how='left' would keep it with group=NaN, and the NaN
-    # group's price reindexes to NaN too — summed into cost_process_co2_dt's groupby('process').sum()
-    # below, which treats an all-NaN group as 0 (pandas sum() skips NaN) rather than leaving the
-    # process out, emitting a spurious all-zero 'co2' cost column/row for every process without a
-    # priced group.  group_co2_dt / cost_co2_dt (grouped by 'group') are unaffected either way: a
-    # NaN group key is already dropped by groupby('group'), so it never contributed to a real group's
-    # total — only the unconditionally-physical emissions outputs above (process_emissions_co2_d etc.)
-    # cover the ungrouped case, same as before this join existed.
-    group_process_co2_columns = r.process_emissions_co2_dt.columns.join(s.group_node_co2, how='inner')
-    r.group_process_emissions_co2_dt = pd.DataFrame(index=r.process_emissions_co2_dt.index, columns=group_process_co2_columns)
-    for col in group_process_co2_columns:
-        r.group_process_emissions_co2_dt[col] = r.process_emissions_co2_dt[col[:4]]
+    # Group CO2 is reported for every group with group__node members, priced, capped or neither: the emissions of
+    # a fuel are counted at the node it leaves (process_emissions_co2_dt's 'node' level), so a group holds the
+    # emissions of the commodity nodes among its members.  Inner join: a process/node in no group is in no group's
+    # total (Index.join's default how='left' would keep it with group=NaN); the physical emissions outputs above
+    # (process_emissions_co2_d etc.) cover it.
+    group_process_co2_columns = r.process_emissions_co2_dt.columns.join(s.group_node, how='inner')
+    r.group_process_emissions_co2_dt = pd.DataFrame(
+        r.process_emissions_co2_dt[group_process_co2_columns.droplevel('group')].to_numpy(),
+        index=r.process_emissions_co2_dt.index, columns=group_process_co2_columns)
     r.group_co2_dt = r.group_process_emissions_co2_dt.T.groupby('group').sum().T
     # Reported annual group emissions (tonnes): weight each (d, t) by
     # par.timestep_weight (=1.0 with no/uniform timeset_weights →
@@ -423,6 +416,15 @@ def compute_costs(par, s, v, r) -> None:
     # group_co2_dt derives from process_emissions_co2_dt (step_duration only,
     # no timestep_weight), so this is the only weight applied.
     r.group_co2_d = annualize_dt_to_d(r.group_co2_dt, par.timestep_weight, par.complete_period_share_of_year)
+
+    # The CO2 cost is attributed over the CO2-priced or CO2-capped groups only.  A group outside that set has no
+    # price; its price would reindex to NaN, and cost_process_co2_dt's groupby('process').sum() below treats an
+    # all-NaN group as 0 (pandas sum() skips NaN) rather than leaving the process out, emitting a spurious all-zero
+    # 'co2' cost column/row for every process whose node is only in unpriced groups.
+    co2_cost_groups = s.group_co2_limit.union(s.group_co2_price)
+    group_cost_co2_columns = group_process_co2_columns[
+        group_process_co2_columns.get_level_values('group').isin(co2_cost_groups)]
+    group_co2_cost_dt = r.group_co2_dt.loc[:, r.group_co2_dt.columns.isin(co2_cost_groups)]
     # Monetary CO2 cost = emissions × price.  Emissions already carry
     # step_duration; add timestep_weight to match the objective's CO2-price
     # term (flextool.mod ~line 2312-2336 where it has
@@ -430,23 +432,23 @@ def compute_costs(par, s, v, r) -> None:
     # aggregated from the rp-weighted cost_dt directly (instead of
     # multiplying the annualized physical emissions by price, which would
     # drop the per-step rp weighting).
-    r.group_cost_co2_dt = r.group_co2_dt.mul(par.group_co2_price).mul(par.timestep_weight, axis=0)
+    r.group_cost_co2_dt = group_co2_cost_dt.mul(par.group_co2_price).mul(par.timestep_weight, axis=0)
     r.group_cost_co2_d = r.group_cost_co2_dt.groupby('period').sum()
     r.cost_co2_dt = r.group_cost_co2_dt.sum(axis=1)
     r.cost_co2_d = r.group_cost_co2_d.sum(axis=1)
 
     # --- Per-process CO2 cost (additive output layer) ---
     # group_process_emissions_co2_dt replicates per-process emissions once per
-    # priced group the process's node belongs to.  Multiply by the dt group
-    # price (column-aligned to the 'group' level) and timestep_weight, then
-    # groupby('process').sum() — this SUMS the per-group charges over every
-    # priced group the process touches, matching the LP objective and
-    # calc_costs.py:104-127.  Summing over 'process' reproduces r.cost_co2_dt.
-    _co2_cols = r.group_process_emissions_co2_dt.columns
-    _co2_price = par.group_co2_price.reindex(columns=_co2_cols.get_level_values('group'))
-    _co2_price.columns = _co2_cols
+    # group the process's node belongs to; the priced/capped groups' columns
+    # are multiplied by the dt group price (column-aligned to the 'group'
+    # level) and timestep_weight, then groupby('process').sum() — this SUMS
+    # the per-group charges over every priced group the process touches,
+    # matching the LP objective and calc_costs.py:104-127.  Summing over
+    # 'process' reproduces r.cost_co2_dt.
+    _co2_price = par.group_co2_price.reindex(columns=group_cost_co2_columns.get_level_values('group'))
+    _co2_price.columns = group_cost_co2_columns
     r.cost_process_co2_dt = (
-        r.group_process_emissions_co2_dt
+        r.group_process_emissions_co2_dt[group_cost_co2_columns]
         .mul(_co2_price)
         .mul(par.timestep_weight, axis=0)
         .T.groupby('process').sum().T

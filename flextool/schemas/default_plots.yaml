@@ -1474,9 +1474,20 @@ plots:
         scenario_rule: g
         comparison_overrides:
           base_length: 8
-  'Emissions CO2 per nodeGroup':
+  'Emissions CO2 whole model per period':
     group: 5
     order: 1
+    CO2_d:
+      default:
+        variant: p
+        map_dimensions_for_plots: [d_x, s_b]
+        xlabel: t CO2 (annualized)
+        comparison_overrides:
+          map_dimensions_for_plots: [d_sx, b_gx]
+          legend: shared
+  'Emissions CO2 per nodeGroup':
+    group: 5
+    order: 2
     CO2_d_g:
       default:
         variant: p
@@ -1500,7 +1511,7 @@ plots:
         scenario_rule: g
   'Process CO2 emissions':
     group: 5
-    order: 2
+    order: 3
     process_co2_d_eee:
       default:
         variant: p
@@ -1527,7 +1538,7 @@ plots:
           legend: shared
   'CO2 period limited shadow price':
     group: 5
-    order: 3
+    order: 4
     co2_price_period_d_g:
       default:
         variant: p
@@ -1541,7 +1552,7 @@ plots:
           legend: shared
   'CO2 cumulative limit shadow price':
     group: 5
-    order: 4
+    order: 5
     co2_price_total_d_g:
       default:
         variant: p
@@ -2592,6 +2603,7 @@ rename:
   nodeGroup_VRE_share_d_g: [group_node_VRE_share__d, true]
   nodeGroup_VRE_share_g: [group_node_VRE_share__horizon, true]
   nodeGroup_VRE_share_dt_g: [group_node_VRE_share__dt, true]
+  CO2_d: [co2__d, true]
   CO2_d_g: [group_CO2__d, true]
   group_co2_plan_dt_gp: [group__co2_plan__period__t, true]
   co2_price_period_d_g: [group_CO2_price_period__d, true]

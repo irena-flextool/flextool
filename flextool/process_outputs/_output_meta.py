@@ -633,6 +633,7 @@ OUTPUT_TRANSFORM: "dict[str, Transform | dict[str, Transform]]" = {
     "connection_rightward_d_eee": ENERGY_ANNUAL,
     "connection_losses_d_eee": ENERGY_ANNUAL,
     # CO2
+    "CO2_d": EMISSION_ANNUAL,
     "CO2_d_g": EMISSION_ANNUAL,
     "process_co2_d_eee": EMISSION_ANNUAL,
     "CO2__": EMISSION_MT,
@@ -943,6 +944,7 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "connection_losses_d_eee": OutputDims(_D, ("process",), "connection_losses_dt_eee"),
     "connection_cf_d_e": OutputDims(_D, ("connection",)),
     "CO2__": OutputDims(("param_CO2",), ("scope",), kinds=(("param_CO2", "quantity"), ("scope", "quantity"))),
+    "CO2_d": OutputDims(_D, ("scope",), kinds=(("scope", "quantity"),)),
     "CO2_d_g": OutputDims(_D, ("group",)),
     "process_co2_d_eee": OutputDims(_D, ("type", "process", "commodity", "node"), kinds=(("type", "entity"),)),
     "node_dt_ep": OutputDims(_DT, ("node", "category"), "node_d_ep", _NODE_CATEGORY),

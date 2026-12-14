@@ -423,6 +423,14 @@
     ],
     [
       "model",
+      "CO2_annualized",
+      null,
+      null,
+      "[t/a] CO2 emissions of the whole model in each period, scaled to one year: what the units and connections have generated (by using commodities with CO2 content) or removed.",
+      null
+    ],
+    [
+      "model",
       "cost_annualized",
       null,
       null,

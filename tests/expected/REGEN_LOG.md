@@ -1792,3 +1792,17 @@ and every number are unchanged; only the table a number is in changes.
 Check: the 46 `test_scenario` cases of the affected scenarios pass.
 
 **Decision** (lead, D38): accept.
+
+## 2026-12-15 — group CO2 for every group with node members: `group_CO2__d.csv` of `co2_without_measures`, `co2_existing_measures`, `co2_additional_measures`
+
+**Context.** `CO2_d_g` (`group_CO2__d.csv`) had only the groups with a CO2 price or cap. It now has every group
+with `group__node` members (outputs only; the LP and the CO2 costs are unchanged).
+
+**Files.** The three scenarios have the cap group `co2_limit`; the fixture (`tests.json`) also gives the groups
+`co2_price` and `fuel` a `group__node` with `coal_market`, without a CO2 method in these scenarios. All three groups
+have the one node `coal_market`, so the two new columns `co2_price` and `fuel` equal `co2_limit` in every period; the
+`co2_limit` column is unchanged (written without the trailing `.0`).
+
+Check: the `test_scenario` cases of the three scenarios pass.
+
+**Decision**: new columns only, accepted with the change.

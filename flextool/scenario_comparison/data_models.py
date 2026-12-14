@@ -180,6 +180,7 @@ class TimeSeriesResults:
 
     # --- CO2 and process outputs ---
     CO2__: pd.DataFrame | None = None
+    CO2_d: pd.DataFrame | None = None
     CO2_d_g: pd.DataFrame | None = None
     group_co2_plan_dt_gp: pd.DataFrame | None = None
     co2_price_period_d_g: pd.DataFrame | None = None
