@@ -20,7 +20,11 @@ from spinedb_api import Map, Array
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
+    ALIGN_REFERENCE,
+    ALIGN_REFERENCE_DESCRIPTION,
+    REFERENCE_DESCRIPTION_WIDTH,
     description_cell_value,
+    description_unit_field,
     plain_description,
     add_navigate_link,
     auto_column_width,
@@ -2059,14 +2063,16 @@ def _write_metadata_rows(
     """Write the metadata rows of a standard v2 sheet and return the definition row.
 
     *columns* holds (description, data type, default) of each column right of the definition column.  The rows
-    are ``description`` (or, with ``--units-row``, ``unit``: the unit from each description's bracket, see
-    :func:`flextool.units_of_measure.parameter_unit_text`), ``data type``, ``index name`` when *index_names* is
-    given, and, when any column has a default, ``default``; the definition column labels them.
+    are ``description`` (each description's unit field, :func:`description_unit_field`; the full description is
+    in the cell's note, :func:`finish_standard_sheet`) or, with ``--units-row``, ``unit`` (the unit from each
+    description's bracket, see :func:`flextool.units_of_measure.parameter_unit_text`), ``data type``, ``index
+    name`` when *index_names* is given, and, when any column has a default, ``default``; the definition column
+    labels them.
     """
     row = 1
     ws.cell(row=row, column=def_col, value="unit" if _units_row else "description")
     for i, (desc, _dtype, _default) in enumerate(columns):
-        text = parameter_unit_text(desc) if _units_row else description_cell_value(desc or "")
+        text = parameter_unit_text(desc) if _units_row else description_unit_field(desc or "")
         if text:
             ws.cell(row=row, column=def_col + 1 + i, value=text)
     row += 1
@@ -2588,20 +2594,22 @@ def _write_param_reference(
     for i, pdef in enumerate(pdefs):
         row = conv_row + 1 + i
         name = pdef["name"]
-        ws.cell(row=row, column=ref_col, value=name)
+        ws.cell(row=row, column=ref_col, value=name).alignment = ALIGN_REFERENCE
         max_name_len = max(max_name_len, text_width(name))
         dtype = _get_param_data_type(name, spec.entity_classes, db_contents, layout=layout)
-        ws.cell(row=row, column=ref_col + 1, value=dtype)
+        ws.cell(row=row, column=ref_col + 1, value=dtype).alignment = ALIGN_REFERENCE
         max_dtype_len = max(max_dtype_len, text_width(dtype))
         desc = pdef.get("description")
         if desc:
-            ws.cell(row=row, column=ref_col + 2, value=description_cell_value(desc))
+            ws.cell(row=row, column=ref_col + 2, value=description_cell_value(desc)).alignment = (
+                ALIGN_REFERENCE_DESCRIPTION)
 
     # Size the parameter name column and data type column
     from openpyxl.utils import get_column_letter
     col_letter = get_column_letter(ref_col)
     ws.column_dimensions[col_letter].width = math.ceil(max_name_len + WIDTH_PADDING)
     ws.column_dimensions[get_column_letter(ref_col + 1)].width = math.ceil(max_dtype_len + WIDTH_PADDING)
+    ws.column_dimensions[get_column_letter(ref_col + 2)].width = REFERENCE_DESCRIPTION_WIDTH
 
 
 def _lock_metadata_cells(

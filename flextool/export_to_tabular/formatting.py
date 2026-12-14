@@ -22,6 +22,8 @@ from openpyxl.styles.colors import Color
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+from flextool.units_of_measure import bracket
+
 # ---------------------------------------------------------------------------
 # Colour / font constants
 # ---------------------------------------------------------------------------
@@ -93,8 +95,11 @@ FILL_DATA_ALT_TRANSPOSED = PatternFill(patternType="solid", fgColor="EEF1F6", bg
 # Description row: pale yellow (the colour of notes), apart from the grey data-type row.
 FILL_DESCRIPTION = PatternFill(patternType="solid", fgColor="FFF2CC")
 FILL_DESCRIPTION_LABEL = PatternFill(patternType="solid", fgColor="FFE699")
-DESCRIPTION_ROW_HEIGHT = 60  # points: four lines of Calibri 11
-ALIGN_DESCRIPTION = Alignment(wrap_text=True, vertical="top")
+# The parameter reference right of the data (parameter | data type | description): the descriptions in full, wrapped
+# in a wide column, each row at the top.
+ALIGN_REFERENCE = Alignment(vertical="top")
+ALIGN_REFERENCE_DESCRIPTION = Alignment(wrap_text=True, vertical="top")
+REFERENCE_DESCRIPTION_WIDTH = 80
 
 # Index dimension columns (period, time, constraint) — light green
 FILL_INDEX_HEADER = PatternFill(
@@ -340,13 +345,10 @@ def format_constant_sheet_v2(
     max_row = ws.max_row
     max_col = last_data_col if last_data_col > 0 else ws.max_column
 
-    # The description row (labelled ``description`` in the definition column) wraps to four lines; a units row
-    # (``unit``) has the same colour on one line.
+    # The description row (labelled ``description`` in the definition column, its cells the unit fields) and a
+    # units row (``unit``) are yellow, on one line.
     labels = {r: ws.cell(row=r, column=def_col).value for r in range(1, def_row)}
-    description_rows = {r for r, label in labels.items() if label == "description"}
-    yellow_rows = description_rows | {r for r, label in labels.items() if label == "unit"}
-    for r in description_rows:
-        ws.row_dimensions[r].height = DESCRIPTION_ROW_HEIGHT
+    yellow_rows = {r for r, label in labels.items() if label in DESCRIPTION_ROW_LABELS}
 
     for col in range(1, max_col + 1):
         is_index = col in index_cols
@@ -366,8 +368,6 @@ def format_constant_sheet_v2(
             elif col > def_col and cell.value is not None:
                 cell.fill = FILL_DESCRIPTION if is_yellow else FILL_DESC_DATA
                 cell.font = FONT_DESC_DATA
-                if meta_row in description_rows:
-                    cell.alignment = ALIGN_DESCRIPTION
 
         # --- Definition row: def_row ---
         cell_def = ws.cell(row=def_row, column=col)
@@ -639,8 +639,12 @@ _NOTE_LINE_PX = 18
 _DESCRIPTION_SPAN = re.compile(r"`([^`\n]+)`|\*\*(.+?)\*\*")
 #: The bullet a description's ``- `` lines get in the workbook.
 _BULLET = "\u2022 "
-#: The font of the ``code`` runs of a description cell (the size is the cell's).
+#: The font of the ``code`` runs of a description cell, one point smaller than the text around it.
 _CODE_FONT_NAME = "Consolas"
+_CODE_FONT_SIZE = DEFAULT_FONT.sz - 1
+#: The labels of the first metadata row of a standard v2 sheet: its cells hold the unit field of each description
+#: (:func:`description_unit_field`) or, with ``--units-row``, the unit; the full description is in their notes.
+DESCRIPTION_ROW_LABELS = ("description", "unit")
 
 
 class DescriptionRun(NamedTuple):
@@ -696,17 +700,24 @@ def description_cell_value(description: str) -> str | CellRichText:
     a monospace font, or plain text (:func:`plain_description`) when it has neither.
 
     Every run names its font: the workbook's default (the font of the description cells, which name none), bold
-    for the bold runs, :data:`_CODE_FONT_NAME` for the names, all of the default size.  A run without a font of its
+    for the bold runs, :data:`_CODE_FONT_NAME` one point smaller for the names.  A run without a font of its
     own would show in a viewer's fallback font in those cells (LibreOffice shows a serif one).
     """
     runs = description_runs(description)
     if not any(run.bold or run.code for run in runs):
         return "".join(run.text for run in runs)
     return CellRichText([
-        TextBlock(InlineFont(rFont=_CODE_FONT_NAME if run.code else DEFAULT_FONT.name, sz=DEFAULT_FONT.sz,
-                             b=run.bold or None), run.text)
+        TextBlock(InlineFont(rFont=_CODE_FONT_NAME if run.code else DEFAULT_FONT.name,
+                             sz=_CODE_FONT_SIZE if run.code else DEFAULT_FONT.sz, b=run.bold or None), run.text)
         for run in runs
     ])
+
+
+def description_unit_field(description: str) -> str:
+    """What the description row of a data sheet shows of *description*: its unit bracket (``[MW]``, ``[choice]``),
+    or its first line (plain text) when it has none.  A description does not fit a cell; it is in the note."""
+    mark = bracket(description)
+    return mark if mark is not None else plain_description(description.split("\n", 1)[0])
 
 
 def add_description_note(ws: Worksheet, row: int, col: int, name: str, description: str) -> None:
@@ -763,6 +774,8 @@ def finish_standard_sheet(
 ) -> None:
     """Widths, freeze panes and description notes of a standard (constant / periodic / ladder) v2 sheet.
 
+    Each note is on the parameter name and, when row 1 is the description (or units) row, on its cell there.
+
     The metadata rows and the key columns left of the definition column stay frozen; the definition column
     scrolls.  *label_only_cols* are key columns whose definition-row label is reader metadata (the multi-dim
     ``entity: (...)`` label, ``filter: {...}``) and does not size the column.
@@ -774,8 +787,10 @@ def finish_standard_sheet(
         columns[c] = ("data", first_counted)
     fit_column_widths(ws, columns, skip_cells={(def_row, c) for c in (label_only_cols or ())})
     freeze_panes_at(ws, def_row + 1, def_col)
+    note_rows = [def_row] + ([1] if _cell_text(ws, 1, def_col) in DESCRIPTION_ROW_LABELS else [])
     for col, (name, desc) in notes.items():
-        add_description_note(ws, def_row, col, name, desc)
+        for row in note_rows:
+            add_description_note(ws, row, col, name, desc)
 
 
 def finish_transposed_sheet(

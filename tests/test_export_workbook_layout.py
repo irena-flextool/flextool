@@ -22,6 +22,7 @@ from flextool.export_to_tabular.formatting import (
     DescriptionRun,
     description_cell_value,
     description_runs,
+    description_unit_field,
     plain_description,
 )
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
@@ -161,36 +162,41 @@ def _shown(description: str) -> str:
 
 
 def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> None:
+    """The description row shows each description's unit bracket on one line; the full description, its lines
+    kept, the Markdown markers left out and the bullets as "• ", is in the notes on that cell and on the name."""
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="unit", name="conversion_method")["description"]
-    # A description laid out in lines (a summary, then one bullet per method): the cell and the note keep the lines,
-    # without the Markdown markers, the bullets as "• ".
+    assert description.startswith("[choice] ")
     assert "\n- `constant_efficiency` (default): " in description
     shown = _shown(description)
     assert "\n• constant_efficiency (default): " in shown
     ws = wb["unit_c"]
     col = _column_of(ws, 4, "conversion_method")
-    assert ws.row_dimensions[1].height == 60
-    assert ws.cell(row=1, column=col).value == shown      # read back as text (load_workbook(rich_text=False))
-    assert ws.cell(row=1, column=col).alignment.wrap_text
+    assert ws.cell(row=1, column=col).value == "[choice]"
+    # existing: "[MW or count] ...".
+    assert ws.cell(row=1, column=_column_of(ws, 4, "existing")).value == "[MW or count]"
+    assert ws.row_dimensions[1].height is None  # one line
+    assert not ws.cell(row=1, column=col).alignment.wrap_text
     assert ws.cell(row=1, column=col).fill.fgColor.rgb[-6:] == "FFF2CC"
     assert ws.cell(row=1, column=3).fill.fgColor.rgb[-6:] == "FFE699"
     assert ws.cell(row=2, column=col).fill.fgColor.type == "theme"  # data type row stays grey (theme colour)
-    note = ws.cell(row=4, column=col).comment
-    assert note is not None and shown in note.text
+    for row in (1, 4):
+        note = ws.cell(row=row, column=col).comment
+        assert note is not None and note.text == f"conversion_method\n\n{shown}", row
 
 
-def _blocks(value: object) -> dict[str, tuple[str | None, bool]]:
-    """The runs of a rich-text cell: text -> (font name, bold); every run names its font."""
+def _blocks(value: object) -> dict[str, tuple[str | None, bool, float]]:
+    """The runs of a rich-text cell: text -> (font name, bold, size); every run names its font."""
     assert isinstance(value, CellRichText), value
     assert all(isinstance(b, TextBlock) for b in value), value
-    return {b.text: (b.font.rFont, bool(b.font.b)) for b in value}
+    return {b.text: (b.font.rFont, bool(b.font.b), b.font.sz) for b in value}
 
 
 def test_description_markdown_is_rich_text(workbook_path: Path, examples_db: Path) -> None:
-    """A short description's Markdown in a cell: ``**bold**`` runs bold, names in backticks in a monospace font of
-    the cell's size, the markers left out, the ``- `` bullets as "• "; the note holds the same text, plain."""
+    """A short description's Markdown in the reference section's cell: ``**bold**`` runs bold, names in backticks in
+    a monospace font one point smaller (10) than the text (Calibri 11), the markers left out, the ``- `` bullets as
+    "• "; the notes hold the same text, plain, and the description row only "[choice]"."""
     with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="storage", name="storage_method")["description"]
@@ -201,23 +207,24 @@ def test_description_markdown_is_rich_text(workbook_path: Path, examples_db: Pat
     try:
         ws = book["storage_c"]
         col = _column_of(ws, 4, "storage_method")
-        value = ws.cell(row=1, column=col).value
+        assert ws.cell(row=1, column=col).value == "[choice]"
+        assert ws.cell(row=1, column=col).comment.text == ws.cell(row=4, column=col).comment.text == (
+            f"storage_method\n\n{shown}")
+        # The reference section right of the data: parameter | data type | description.
+        ref = next(c for r in ws.iter_rows() for c in r if c.value == "storage_method" and c.column > col)
+        cell = ws.cell(row=ref.row, column=ref.column + 2)
+        value = cell.value
+        # Wrapped in a column 80 wide, at the top of its row.
+        assert cell.alignment.wrap_text and cell.alignment.vertical == "top"
+        assert _width(ws, ref.column + 2) == 80
         assert str(value) == shown
         assert "\n• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in (
             str(value))
         blocks = _blocks(value)
-        assert blocks["round_trip_combined_limit"] == ("Consolas", False)
-        assert blocks["within the flow capacity"] == ("Calibri", True)
-        # The runs between them in the workbook's font (Calibri 11, as the cell's), all of one size.
-        assert blocks[" (default): charge plus discharge stay "] == ("Calibri", False)
-        assert {b.font.sz for b in value} == {11}
-        assert ws.cell(row=1, column=col).alignment.wrap_text
-        note = ws.cell(row=4, column=col).comment
-        assert note is not None and note.text == f"storage_method\n\n{shown}"
-        # The reference section right of the data repeats the description, formatted the same way.
-        refs = [c.value for row in ws.iter_rows() for c in row
-                if isinstance(c.value, CellRichText) and str(c.value) == shown]
-        assert len(refs) >= 2
+        assert blocks["round_trip_combined_limit"] == ("Consolas", False, 10)
+        assert blocks["within the flow capacity"] == ("Calibri", True, 11)
+        # The runs between them in the workbook's font (Calibri 11, as the cell's).
+        assert blocks[" (default): charge plus discharge stay "] == ("Calibri", False, 11)
     finally:
         book.close()
 
@@ -233,6 +240,16 @@ def test_a_description_without_formatting_is_plain_text(description: str, expect
     value = description_cell_value(description)
     assert type(value) is str and value == expected
     assert plain_description(description) == expected
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    ("[MW] Flow capacity of one unit.\n- Constant.", "[MW]"),
+    ("[choice] How the storage works.\n- `a`: this.", "[choice]"),
+    # No bracket: the first line, as plain text.
+    ("Which `unit` it is, **always**.\n- Constant.", "Which unit it is, always."),
+])
+def test_description_unit_field(description: str, expected: str) -> None:
+    assert description_unit_field(description) == expected
 
 
 def test_description_runs_split_bold_and_code() -> None:
@@ -333,7 +350,8 @@ def test_units_row_reads_back_the_same(examples_db: Path, workbook_path: Path, t
         for name, unit in expected.items():
             col = _column_of(ws, 4, name)
             assert ws.cell(row=1, column=col).value == unit, name
-            assert ws.cell(row=4, column=col).comment is not None  # the description is in the note
+            # The description is in the notes on the name and on the unit cell.
+            assert ws.cell(row=4, column=col).comment is not None and ws.cell(row=1, column=col).comment is not None
         col = _column_of(ws, 4, "existing")
         assert ws.cell(row=1, column=col).fill.fgColor.rgb[-6:] == "FFF2CC"
         assert not ws.cell(row=1, column=col).alignment.wrap_text
