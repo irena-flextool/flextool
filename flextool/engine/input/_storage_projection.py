@@ -16,6 +16,7 @@ def apply_storage_view(reader) -> None:
     built-in storage) gets ``node_type`` storage and, under its node names (:data:`~._storage_view.NODE_PARAMETERS`),
     the storage's parameter definitions (their defaults; :data:`~._storage_view.EXPLICIT_ONLY` without one) and
     value rows; a built-in storage's internal node and connection are added as entities with their own values;
+    a ``flowGroup__storage`` link the internal connection's ``flowGroup__connection__node`` at the storage's node,
     a state ``storage__profile`` becomes the class ``node__profile`` and a charge or discharge one the internal
     connection's profile (with ``connection__profile_sink``), ``group__storage`` the class
     ``group__storage_node``; each storage's state node is the class ``storage__state_node``, its internal entities
@@ -26,9 +27,11 @@ def apply_storage_view(reader) -> None:
     :attr:`storage_view`.  A database without the class (no storages) gets an empty view.
     """
     from flextool.engine.input._storage_view import (
-        CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_PROFILE_SINK, CONNECTION_RESERVE_CLASS, EXPLICIT_ONLY,
+        CONNECTION_COEFF_SINK, CONNECTION_COST_SINK, CONNECTION_FLOW_GROUP_CLASS, CONNECTION_PROFILE_SINK,
+        CONNECTION_RESERVE_CLASS, EXPLICIT_ONLY,
         GROUP_FOLLOW_NODE, GROUP_STORAGE_NODE, HOLDING_PARAMETERS, NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES,
-        PROFILE_TARGET, STORAGE_COMBINED_LIMIT, STORAGE_INTERNAL_ENTITY, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE, STORAGE_TIE,
+        PROFILE_TARGET, STORAGE_COMBINED_LIMIT, STORAGE_INTERNAL_ENTITY, STORAGE_FLOW_GROUP_CLASS, STORAGE_RESERVE_CLASS, STORAGE_STATE_NODE,
+        STORAGE_TIE,
         StorageView,
         build_storage_view,
         fee_to_state_unit,
@@ -128,6 +131,7 @@ def apply_storage_view(reader) -> None:
                     if eid in reader._entity_by_id},
         profile_links={el: (targets[eid], profile_methods[eid]) for eid, el in profile_rows.items()},
         reserve_links=[tuple(el) for _e, _n, el in rows_of(STORAGE_RESERVE_CLASS) if el],
+        flow_group_links=[tuple(el) for _e, _n, el in rows_of(STORAGE_FLOW_GROUP_CLASS) if el],
         held=held_storages([tuple(el) for _e, _n, el in rows_of("group__storage") if el], holding_groups),
         warn=False)
     reader.storage_view = view
@@ -231,6 +235,13 @@ def apply_storage_view(reader) -> None:
                 for name, rows in given.items():
                     if eid in rows:
                         add_value(cid, name, target, rows[eid])
+    # The flow-group memberships, on the internal connection at the storage's node (the class has no parameters).
+    if view.flow_group_links:
+        cid = reader._class_name_to_id.get(CONNECTION_FLOW_GROUP_CLASS)
+        if cid is None:
+            raise KeyError(f"a built-in storage's flow-group membership needs the class {CONNECTION_FLOW_GROUP_CLASS}")
+        for elements in view.flow_group_links.values():
+            add_entity(cid, elements)
     # The group memberships, as a class of its own.
     src_id = reader._class_name_to_id.get("group__storage")
     cid = add_class(GROUP_STORAGE_NODE, ["group", "node"])

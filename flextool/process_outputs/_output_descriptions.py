@@ -295,7 +295,7 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
     # Membership sets
     "group_node": "Membership set: the nodes of each group.",
     "group_process": "Membership set: the units and connections of each group.",
-    "group_process_node": "Membership set: the (unit or connection, node) flows of each group.",
+    "group_process_node": "Membership set: the (unit, connection or built-in storage, node) flows of each group.",
     "timeline_breaks": "Realized time steps at which a time-series plot starts a new line (gaps, representative "
                        "period starts, periods that do not continue the previous one).",
     "nodeGroupDispatch": "Set of the node groups with dispatch output (print_dispatch).",

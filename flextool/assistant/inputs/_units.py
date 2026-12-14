@@ -196,10 +196,16 @@ def node_topology(view) -> NodeTopology:
         for el in active(cls):
             if len(el) == 3 and el[2] not in flow.setdefault(el[0], []):
                 flow[el[0]].append(el[2])
+    # A built-in storage in a flow group is its net flow at its node (storage__node).
+    storage_nodes = pairs("storage__node")
+    for el in active("flowGroup__storage"):
+        for n in storage_nodes.get(el[1], ()) if len(el) == 2 else ():
+            if n not in flow.setdefault(el[0], []):
+                flow[el[0]].append(n)
     return NodeTopology(node_units, pairs("unit__outputNode"), pairs("unit__inputNode"),
                         {k: tuple(v) for k, v in ends.items()}, pairs("commodity__node"),
                         {k: tuple(v) for k, v in members.items()}, {k: tuple(v) for k, v in flow.items()},
-                        pairs("storage__node"), storage_units)
+                        storage_nodes, storage_units)
 
 
 @dataclass(frozen=True)

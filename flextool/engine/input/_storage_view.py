@@ -61,6 +61,10 @@ connection; the outputs divide them back, and a group's investment, retirement a
 node's capacity ÷ c (``storage_group_scale``).  ``S|state`` takes its node's ``unit_of_measure`` when the node has
 one, so that the unit checks see the right unit.
 
+A ``flowGroup__storage(g, S)`` link becomes ``flowGroup__connection__node(g, S|flow, X)``: the storage's net flow at
+X is a flow-group member as a connection's is (discharge into X positive, the charging draw from X negative), with
+every limit and fee of the group (:attr:`StorageView.flow_group_links`).
+
 For each ``group__node(g, X)``, ``group__follow_node(g, S|state)`` (:data:`GROUP_FOLLOW_NODE`): the state node
 is in X's stochastic branches, coarse step and decomposition region, and in no other role of g.
 
@@ -138,6 +142,12 @@ CONNECTION_PROFILE_SINK = "connection__profile_sink"
 #: (:attr:`StorageView.reserve_links`).
 STORAGE_RESERVE_CLASS = "reserve__upDown__storage"
 CONNECTION_RESERVE_CLASS = "reserve__upDown__connection__node"
+#: The class of a built-in storage's flow-group memberships ``(flowGroup, storage)``: its net flow at its
+#: ``storage__node`` node.  The view writes each link as :data:`CONNECTION_FLOW_GROUP_CLASS` of the storage's
+#: connection at that node (:attr:`StorageView.flow_group_links`): the connection's net flow there, discharge into the
+#: node positive and the charging draw from it negative, as every connection member counts.
+STORAGE_FLOW_GROUP_CLASS = "flowGroup__storage"
+CONNECTION_FLOW_GROUP_CLASS = "flowGroup__connection__node"
 #: The engine's class ``(connection)``: a ``connection__node(connection, node)`` ``constraint_flow_coeff`` of the
 #: connection lands only on its arcs into *node* (a built-in storage's charge or discharge coefficient); for
 #: another connection it lands on both arcs (``params/_derived/_process_flows.p_flow_constraint_coef_from_source``).
@@ -298,12 +308,15 @@ class StorageView:
     profile): (engine class, its elements, profile_method, sink node or None)}`` of the ``storage__profile`` links
     of these storages (:meth:`BuiltInStorage.profile_link`).  ``reserve_links``: ``{(reserve, upDown, storage):
     (reserve, upDown, connection, node)}`` of the ``reserve__upDown__storage`` links: the
-    ``reserve__upDown__connection__node`` of the storage's connection at its node (:func:`_reserve_links`)."""
+    ``reserve__upDown__connection__node`` of the storage's connection at its node (:func:`_reserve_links`).
+    ``flow_group_links``: ``{(flowGroup, storage): (flowGroup, connection, node)}`` of the ``flowGroup__storage``
+    links: the ``flowGroup__connection__node`` of the storage's connection at its node (:func:`_flow_group_links`)."""
     node_of: Mapping[str, str] = field(default_factory=dict)
     built_in: Mapping[str, BuiltInStorage] = field(default_factory=dict)
     profile_links: Mapping[tuple[str, str], tuple[str, tuple[str, ...], str, str | None]] = field(
         default_factory=dict)
     reserve_links: Mapping[tuple[str, str, str], tuple[str, str, str, str]] = field(default_factory=dict)
+    flow_group_links: Mapping[tuple[str, str], tuple[str, str, str]] = field(default_factory=dict)
 
     @property
     def internal_of(self) -> dict[str, tuple[str, ...]]:
@@ -607,6 +620,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
                        node_units: Mapping[str, Any] | None = None,
                        profile_links: Mapping[tuple[str, str], tuple[str, str]] | None = None,
                        reserve_links: Iterable[tuple[str, str, str]] = (),
+                       flow_group_links: Iterable[tuple[str, str]] = (),
                        held: Iterable[str] = (), warn: bool) -> StorageView:
     """The :class:`StorageView` of the active *storages*, their active ``storage__node`` *links* ``(storage,
     node)``, their resolved ``storage_method`` (*methods*), the resolved ``node_type`` of every node
@@ -616,7 +630,8 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     (*defaults*), the names of the user's nodes, units and connections (*entity_names*, for the reserved names),
     the explicit ``unit_of_measure`` of the nodes (*node_units*; none: MWh) and the active ``storage__profile``
     links with their resolved ``profile_target`` and ``profile_method`` (*profile_links*: ``{(storage, profile):
-    (target, method)}``), the active ``reserve__upDown__storage`` links (*reserve_links*) and the storages a
+    (target, method)}``), the active ``reserve__upDown__storage`` links (*reserve_links*), the active
+    ``flowGroup__storage`` links (*flow_group_links*) and the storages a
     group's max holding time acts on (*held*: in a ``group__storage`` of a group with a :data:`HOLDING_PARAMETERS`
     value).
 
@@ -628,7 +643,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
     ``node_is_the_storage`` storage whose ``unit_of_measure`` is not its node's (D56), a ``storage__profile`` link
     whose ``profile_target`` is unknown, is the charge or discharge of a ``node_is_the_storage`` storage or is a
     direction the storage does not have, a charge or discharge coefficient of a direction the storage does not have,
-    a reserve of a ``node_is_the_storage`` storage,
+    a reserve or a flow-group membership of a ``node_is_the_storage`` storage,
     and a storage value whose shape its ``PARAM_ALLOWED_SHAPES`` entry does not allow (the same message as the node
     and unit checks; a map deeper than period × time of a stochastic-time parameter is left to the reader's
     stochastic-time check).  A storage with no active node is left out with warning W-0313 when *warn* (the input
@@ -748,6 +763,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
         node_of[storage] = node
     links = _profile_links(profile_links, node_of, built_in, errors)
     reserves = _reserve_links(reserve_links, node_of, built_in, errors)
+    flow_groups = _flow_group_links(flow_group_links, node_of, built_in, errors)
     by_node: dict[str, list[str]] = {}
     for storage, node in node_of.items():
         by_node.setdefault(node, []).append(storage)
@@ -774,7 +790,7 @@ def build_storage_view(*, storages: Iterable[str], links: Iterable[tuple[str, st
             group = {s: why for s, (m, why) in reference_unused.items() if m == method}
             run_warnings.note("W-0319", sorted(group), method=method, details=group)
     return StorageView(node_of=dict(sorted(node_of.items())), built_in=dict(sorted(built_in.items())),
-                       profile_links=links, reserve_links=reserves)
+                       profile_links=links, reserve_links=reserves, flow_group_links=flow_groups)
 
 
 #: ``storage_start_end_method`` values that fix the end of the model, and ``storage_binding_method`` values that tie
@@ -826,6 +842,28 @@ def _reserve_links(reserve_links: Iterable[tuple[str, str, str]], node_of: Mappi
         if part is None:
             continue
         out[link] = (reserve, ud, part.flow, part.node)
+    return out
+
+
+def _flow_group_links(flow_group_links: Iterable[tuple[str, str]], node_of: Mapping[str, str],
+                      built_in: Mapping[str, BuiltInStorage], errors: list[str]
+                      ) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """Where each ``flowGroup__storage`` link of the storages in the view goes (:attr:`StorageView.flow_group_links`):
+    :data:`CONNECTION_FLOW_GROUP_CLASS` of the storage's connection at its node.  A link on a ``node_is_the_storage``
+    storage is an error: that storage has no flows of its own."""
+    out: dict[tuple[str, str], tuple[str, str, str]] = {}
+    for link in sorted(set(flow_group_links)):
+        group, storage = link
+        if storage in node_of:
+            errors.append(f"{STORAGE_FLOW_GROUP_CLASS} ({group}, {storage}): storage {storage} is node_is_the_storage, "
+                          "which has no flows of its own; put the flows of its units and connections in the group "
+                          "instead (flowGroup__unit__node, flowGroup__connection__node), e.g. a hydro reservoir's "
+                          "turbine as (turbine, electricity node).")
+            continue
+        part = built_in.get(storage)
+        if part is None:
+            continue
+        out[link] = (group, part.flow, part.node)
     return out
 
 

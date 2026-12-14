@@ -695,6 +695,16 @@
       true
     ],
     [
+      "flowGroup__storage",
+      [
+        "flowGroup",
+        "storage"
+      ],
+      "Makes the net flow of a built-in storage at its node a member of a flowGroup (discharge positive, charge negative).",
+      null,
+      true
+    ],
+    [
       "group__connection",
       [
         "group",

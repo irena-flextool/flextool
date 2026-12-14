@@ -158,8 +158,8 @@ class TestBuildSheetSpecs:
         # merged unit__inputNode / unit__outputNode get their multi-index sheet unit_node_s, as other_operational_cost
         # takes a stochastic-time map (102).  The CO2-cap fees of group add their ladder sheets
         # group_fee_above_co2_max_period and group_fee_above_co2_max_total; their constants and period maps go to
-        # group_c / group_p (104).
-        assert 55 <= count <= 104, f"Expected 55-104 sheets, got {count}"
+        # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).
+        assert 55 <= count <= 105, f"Expected 55-105 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}

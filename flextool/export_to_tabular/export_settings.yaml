@@ -206,11 +206,15 @@ sheet_order:
   - group_c
   - group_p
   - group_connection
-  - group_connection_node
   - group_node
   - group_storage
   - group_unit
-  - group_unit_node
+  - flowGroup_c
+  - flowGroup_p
+  - flowGroup_t
+  - flowGroup_connection_node
+  - flowGroup_storage
+  - flowGroup_unit_node
   - reserve_connection_node_c
   - reserve_group_c
   - reserve_group_p
@@ -305,11 +309,13 @@ navigate_groups:
       - [fg_fee_above_max_inst]
       - [fg_fee_below_min_inst]
       - [group_connection]
-      - [group_connection_node]
       - [group_node]
       - [group_storage]
       - [group_unit]
-      - [group_unit_node]
+      - [flowGroup_c, flowGroup_p, flowGroup_t]
+      - [flowGroup_connection_node]
+      - [flowGroup_storage]
+      - [flowGroup_unit_node]
   - name: "Reserves"
     color: "F8CBAD"
     rows:

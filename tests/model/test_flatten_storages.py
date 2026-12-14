@@ -589,6 +589,31 @@ def test_a_connection_reserve_becomes_the_storage_reserve(tmp_path_factory, acti
     assert _shortfall(new) == pytest.approx(20.0 - held, abs=1e-6)
 
 
+@pytest.mark.parametrize("node", ["elec", "bat"])
+def test_a_connection_in_a_flow_group_becomes_the_storage_member(tmp_path_factory, node) -> None:
+    """F1 of ``tests/model/test_flowgroup_storage.py`` as its twin (R1; fg max_instant_flow 9 on ``link`` at elec):
+    ``flowGroup__connection__node (fg, link, elec)`` becomes ``flowGroup__storage (fg, bat)`` and the model stays
+    the same (the discharge at elec capped at 9).  The connection's flow at bat (the storage side) has no built-in
+    counterpart: the storage is left as it is."""
+    from tests.model.test_flowgroup_storage import _flow_group
+
+    twin = rt._twin(energy=100.0, flow=22.5, storage_state_start=0.0)
+    group = _flow_group(("flowGroup__connection__node", ["link", node]), max_instant_flow=9.0)
+    path, (scenario,) = _make(tmp_path_factory, f"f_flowgroup_{node}", _base(**R1_BASE),
+                              (twin[0] + group[0], twin[1] + group[1]))
+    out, result = _flatten(path)
+    if node == "bat":
+        assert not result.converted
+        assert "flowGroup__connection__node fg__link__bat" in result.report_text()
+        return
+    assert list(result.converted) == ["bat"], result.report_text()
+    assert _entities(out, "flowGroup__storage") == {("fg", "bat")}
+    assert not _entities(out, "flowGroup__connection__node") & {("fg", "link", "elec")}
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, RT_NAMES)
+    assert _flows(new)[("bat|flow", "bat|state", "elec")][1] == pytest.approx(9.0, abs=1e-6)
+
+
 @pytest.mark.parametrize("case, renames, match", [
     ("separator", {"bat": "B|x"}, "'|'"),
     ("spaces", {"bat": " bat2"}, "surrounding spaces"),

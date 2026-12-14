@@ -1385,13 +1385,17 @@ def validate_group_output_memberships(db, logger: logging.Logger) -> None:
     # balance double-counts that arc.  Standalone-only overlap is legitimate
     # (separate aggregator series), so it is excluded here.  Only a warning
     # is emitted — the user may have intended overlapping membership.
+    # A built-in storage's membership (flowGroup__storage) is its internal connection's arc at its node (the storage
+    # view); the warning names the storage.
+    view = getattr(db, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
     pn_to_aggregators: dict[tuple[str, str], list[str]] = {}
     for cls in ("flowGroup__unit__node", "flowGroup__connection__node"):
         for ent in db.find_entities(entity_class_name=cls):
             byname = ent["entity_byname"]
             if not byname or len(byname) < 3:
                 continue
-            flowgroup, process, node = byname[0], byname[1], byname[2]
+            flowgroup, process, node = byname[0], storage_of.get(byname[1], byname[1]), byname[2]
             if flowgroup not in dispatch_bound_flowgroups:
                 continue
             pn_to_aggregators.setdefault((process, node), []).append(flowgroup)

@@ -205,7 +205,8 @@ per hour, as `unit_size_flow`. One lifecycle (lifetime, discount rate, lead time
 It provides reserves at its node with `reserve__upDown__storage` (see [Reserves](reserves.md#reserve-provision-by-storages)). In the capacity margin of its node's groups it counts by its flows,
 as a storage node behind a unit or a connection does: its discharge into the node helps cover the demand and its
 charging draw adds to it; its capacity does not count (it can only discharge what it holds). `group__storage` puts
-it in investment limits. Where a group places its nodes in the model's structure, the storage goes with its node:
+it in investment limits. `flowGroup__storage` puts its net flow at its node in a flow group (discharge positive,
+charge negative), under the group's flow limits and fees and in its dispatch band (see [Flow groups](flow_groups.md)). Where a group places its nodes in the model's structure, the storage goes with its node:
 in a group with `include_stochastics` its storage use is tied across the forecasts like that of a storage node in the
 group (and a stochastic `inflow` is read per forecast), in a group with `new_stepduration` its state and its charge
 and discharge take the group's coarse step, and in a decomposition region (`decomposition_method`) it is solved in
@@ -316,6 +317,7 @@ model. One scenario that cannot be written this way keeps the storage as it is, 
 | the connection's or the units' `constraint_capacity_coeff`, `constraint_invested_capacity_coeff`, `constraint_retired_capacity_coeff` | `constraint_flow_capacity_coeff`, `constraint_flow_invested_capacity_coeff`, `constraint_flow_retired_capacity_coeff` (two units: summed); a tie constraint's entry goes with the tie (below) |
 | a one-way connection's or a unit's output profile | `storage__profile` with `profile_target` *charge* / *discharge* |
 | reserve of the connection at Y (a unit's reserve stops the conversion, below) | `reserve__upDown__storage` |
+| the flows at Y of the connection, or of every unit, in a `flowGroup` (a flow at X, or only some of the units' flows, stops the conversion) | `flowGroup__storage` |
 | X's `inflow`, `penalty_up`, `penalty_down` | the storage's (the node defaults 10 000 written where needed; no `inflow` under `inflow_method` *no_inflow*) |
 | X in a group | the same structural group as Y (stochastics, `new_stepduration`, decomposition); `group__storage` for investment limits; output-only groups (their outputs change) |
 

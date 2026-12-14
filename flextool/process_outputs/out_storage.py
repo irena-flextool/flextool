@@ -23,6 +23,11 @@ from flextool.process_outputs._solver_noise import capacity_by_step, snap_differ
 ENTITY_LEVELS = ("node", "unit", "connection", "process", "source", "sink", "entity", "node_other")
 #: The tables that keep the engine vocabulary, internal entities included (debug only).
 ENGINE_NAMED_TABLES = frozenset({"entity_annuity_d_p"})
+#: The flow-group membership sets that name a built-in storage's internal connection by its storage (its
+#: ``flowGroup__storage`` membership; the level keeps its name ``process`` / ``connection``): the results list the
+#: storage, and the Result viewer reads the storage's flow at its node for it (``storage_node_flow_dt_ee``).
+STORAGE_NAMED_SETS = frozenset({"group_process_node", "nodeGroupDispatch__processGroup__process__connection__to_node",
+                                "nodeGroupDispatch__processGroup__process__node__to_connection"})
 
 
 #: The columns of ``storage_flow_*_ep`` (a built-in storage's flows): the charge into the storage, the discharge into
@@ -304,10 +309,14 @@ def storage_group_flows(frame: pd.DataFrame, s, r, step_duration) -> pd.DataFram
 def hide_internal_entities(results: dict, s) -> None:
     """Drop, in place, the rows and columns of the result tables, and the members of the index-valued sets, whose
     entity levels (:data:`ENTITY_LEVELS`, by level name) hold an internal entity of a built-in storage
-    (``s.storage_internal``).  The ``storage_*`` tables and :data:`ENGINE_NAMED_TABLES` are not filtered."""
+    (``s.storage_internal``).  The ``storage_*`` tables and :data:`ENGINE_NAMED_TABLES` are not filtered; the sets of
+    :data:`STORAGE_NAMED_SETS` name the internal connection by its storage first."""
     internal = set(getattr(s, "storage_internal", ()))
     if not internal:
         return
+    names = {p: storage for storage, p in storage_flows(s)}
+    for name in STORAGE_NAMED_SETS & results.keys():
+        results[name] = _storage_named(results[name], names)
     for name, frame in list(results.items()):
         if name.startswith("storage_") or name in ENGINE_NAMED_TABLES:
             continue
@@ -317,6 +326,16 @@ def hide_internal_entities(results: dict, s) -> None:
             results[name] = frame.loc[_visible(frame.index, internal)]
         elif isinstance(frame, pd.Index):
             results[name] = frame[_visible(frame, internal)]
+
+
+def _storage_named(index, names: dict[str, str]):
+    """*index* (a set, a MultiIndex) with each internal connection of its ``process`` / ``connection`` levels named
+    by its storage (*names*: ``{connection: storage}``); anything else as it is."""
+    if not isinstance(index, pd.MultiIndex) or len(index) == 0:
+        return index
+    at = {i for i, level in enumerate(index.names) if level in ("process", "connection")}
+    return pd.MultiIndex.from_tuples(
+        [tuple(names.get(str(x), x) if i in at else x for i, x in enumerate(row)) for row in index], names=index.names)
 
 
 def _visible(index: pd.Index, internal: set[str]):

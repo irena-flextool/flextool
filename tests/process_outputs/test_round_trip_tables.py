@@ -292,6 +292,32 @@ def test_replay_reads_one_row_tables_in_their_solved_shape(tmp_path) -> None:
     assert isinstance(back_groups, pd.Index) and list(back_groups) == ["electricity"] and back_groups.name == "group"
 
 
+def _r1_flow_group(tmp_path_factory):
+    """R1 with S in flow group ``fg`` (``flow_aggregator`` dispatch_plots_only, ``flowGroup__storage``)."""
+    group = [["group", "g", None], ["group__node", ["g", "elec"], None], ["flowGroup", "fg", None],
+             ["flowGroup__storage", ["fg", "S"], None]]
+    return _outputs(tmp_path_factory, "rt_r1_fg", _base(**R1_BASE),
+                    _round_trip(number_of_existing_storages=1.0, **R1_SIZES, fixed_cost_energy=2.0,
+                                fixed_cost_flow=1.0, other_operational_cost=2.0),
+                    group, [["group", "g", "print_dispatch", b64("yes", "str")],
+                            ["flowGroup", "fg", "flow_aggregator", b64("dispatch_plots_only", "str")]])
+
+
+@pytest.mark.solver
+def test_a_flow_group_replaces_the_storage_in_the_group_dispatch(tmp_path_factory) -> None:
+    """The flow group's band holds S's net flow at elec (the discharge 20.25 in t2 less the draw 25 in t1, MWh);
+    S has no columns of its own in the group's flows.  Without the flow group S stays (test above)."""
+    group = _table(_r1_flow_group(tmp_path_factory), "nodeGroup_flows_dt_gpe")
+    assert not [c for c in group.columns if "S" in c]
+    assert _steps(group[("g", "from_connectionGroup", "fg")]) == pytest.approx([0.0, 20.25], abs=1e-6)
+    assert _steps(group[("g", "to_connectionGroup", "fg")]) == pytest.approx([-25.0, 0.0], abs=1e-6)
+    # The membership set names the storage (not its internal connection).
+    from flextool.lean_parquet import read_lean_parquet
+
+    members = read_lean_parquet(_r1_flow_group(tmp_path_factory) / "group_process_node.parquet")
+    assert [tuple(r) for r in members[["group", "process", "node"]].itertuples(index=False)] == [("fg", "S", "elec")]
+
+
 def _viewer_dispatch(folder) -> pd.DataFrame:
     """The Result viewer's dispatch of group g (``prepare_dispatch_data`` on the parquet outputs), MW per step."""
     from pathlib import Path
@@ -314,3 +340,12 @@ def test_viewer_dispatch_shows_the_storage(tmp_path_factory) -> None:
     assert df["S charge"].tolist() == pytest.approx([-25.0, 0.0], abs=1e-6)
     assert df.sum(axis=1).tolist() == pytest.approx([0.0, 80.0], abs=1e-6)
 
+
+@pytest.mark.solver
+def test_viewer_dispatch_shows_the_flow_group_band(tmp_path_factory) -> None:
+    """R1 with S in flow group fg (dispatch_plots_only): the band holds S's flows as fg import / export; S has no
+    columns of its own."""
+    df = _viewer_dispatch(_r1_flow_group(tmp_path_factory))
+    assert sorted(df.columns) == ["cheap", "fg export", "fg import", "peak"]
+    assert df["fg import"].tolist() == pytest.approx([0.0, 20.25], abs=1e-6)
+    assert df["fg export"].tolist() == pytest.approx([-25.0, 0.0], abs=1e-6)

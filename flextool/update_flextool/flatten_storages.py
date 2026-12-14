@@ -94,6 +94,8 @@ ALLOWED: dict[str, frozenset[str] | None] = {
     "group__node": frozenset(),
     "group__connection": frozenset(),
     "group__unit": frozenset(),
+    "flowGroup__connection__node": frozenset(),
+    "flowGroup__unit__node": frozenset(),
 }
 #: Group roles: the ones a built-in storage's state node follows from its node (X must share them with Y), the
 #: investment limits (``group__storage``) and the output-only ones.  A group with any other role on X or a part stops
@@ -584,7 +586,9 @@ class _Plan:
                       "reserve__upDown__connection__node": b[2] == self.c if len(b) > 2 else False,
                       "reserve__upDown__unit__node": b[2] in units if len(b) > 2 else False,
                       "group__node": b[1] == x, "group__connection": b[1] == self.c,
-                      "group__unit": b[1] in units}.get(cls, False)
+                      "group__unit": b[1] in units,
+                      "flowGroup__connection__node": b[1] == self.c and b[2] == self.y,
+                      "flowGroup__unit__node": b[1] in units and b[2] == self.y}.get(cls, False)
                 if not ok:
                     self.refuse(f"{cls} {'__'.join(b)} names {', '.join(n for n in b if n in names)}")
                 elif cls != "storage__node":
@@ -742,6 +746,37 @@ class _Plan:
                     conv.writes[(*target, p, alt)] = v
                     conv.origins[(*target, p, alt)] = f"{cls} {'__'.join(b)}"
                 self.checked.append(((*target, p), (cls, b, p), None))
+
+    def flow_groups(self, conv: Converted) -> None:
+        """A flow group of the pattern's flows at Y counts the storage's net flow at Y (``flowGroup__storage``):
+        every flow of the pattern at Y (the connection's, or each unit's) must be in it, active in the same
+        alternatives; a flow at X is refused by :meth:`scan_references`."""
+        d, s = self.d, self.s
+        parts = {self.c} if self.c else {u for u in (self.u_c, self.u_d) if u}
+        members: dict[str, dict[str, tuple]] = {}
+        for cls, b in self.links:
+            if cls.startswith("flowGroup__"):
+                members.setdefault(b[0], {})[b[1]] = (cls, b)
+        target_class = "flowGroup__storage"
+        for g, by_part in sorted(members.items()):
+            missing = sorted(parts - set(by_part))
+            if missing:
+                self.refuse(f"flowGroup {g} has the flows at {self.y} of {', '.join(sorted(by_part))} but not of "
+                            f"{', '.join(missing)} (the storage's net flow at {self.y} is one member)")
+                continue
+            links = list(by_part.values())
+            activities = [d.activity.get(link, {}) for link in links]
+            if any(a != activities[0] for a in activities[1:]):
+                self.refuse(f"flowGroup {g}: the flows of the storage at {self.y} are active in different alternatives")
+                continue
+            if any(d.active_default.get(target_class, True) != d.active_default.get(cls, True) for cls, _b in links):
+                self.refuse(f"flowGroup {g}: {target_class} and {links[0][0]} differ in whether an entity is active "
+                            "by default")
+                continue
+            target = (target_class, (g, s))
+            conv.add_entities.append(target)
+            if activities[0]:
+                conv.activity[target] = dict(activities[0])
 
     def coefficients(self, conv: Converted) -> None:
         d, s = self.d, self.s
@@ -1205,6 +1240,7 @@ class _Plan:
                                         if param == "storage_method"}))
         self.profiles(conv)
         self.reserves(conv)
+        self.flow_groups(conv)
         self.coefficients(conv)
         self.stop()
         self.verify(conv)

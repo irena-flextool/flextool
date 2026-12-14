@@ -2,7 +2,7 @@
 
 Groups are used to make constraints that apply to a group of nodes, units, connections and/or storages. A group is defined by creating a group entity and then creating an entity between the group and its members. The membership entity classes are `group__node`, `group__unit`, `group__connection`, `group__storage` and `reserve__upDown__group`. The choice of group members depends on what the group is trying to achieve. For instance a group that limits investments could have a set of `units` included in the group.
 
-Flow aggregation (flow limits and aggregated flow outputs) lives on a separate [`flowGroup`](flow_groups.md) class with its own 3-dim membership classes `flowGroup__unit__node` and `flowGroup__connection__node`; see that section below.
+Flow aggregation (flow limits and aggregated flow outputs) lives on a separate [`flowGroup`](flow_groups.md) class with its own membership classes `flowGroup__unit__node`, `flowGroup__connection__node` and `flowGroup__storage` (a built-in storage's net flow at its node); see that section below.
 
 ## Capacity limits for storages, units and connections
 
@@ -186,11 +186,11 @@ Two `group`-level flags drive the extra outputs computed from a node `group`, an
 |---|---|---|
 | Summary metrics (loss of load, VRE share, curtailment, excess load, annualised inflow) for a collection of nodes | `print_indicators: yes` on `group` | `group__node` rows |
 | A per-timestep in/out decomposition (`group: sum_flow_t`, Excel sheet *group_flows__dt*) of a node collection, one column per contributing process/connection | `print_dispatch: yes` on `group` | `group__node` rows |
-| Member flows shown as aggregated bands inside a node group's dispatch table | `flow_aggregator: dispatch_plots_only` on `flowGroup` | `flowGroup__unit__node` or `flowGroup__connection__node` rows |
-| The flowGroup's own aggregated outputs (per-period `cumulative_flow` in MWh/a and `average_flow` in MW, plus a signed net-flow timewise series) | `flow_aggregator: standalone_aggregator_only` on `flowGroup` | `flowGroup__unit__node` or `flowGroup__connection__node` rows |
-| Both of the above | `flow_aggregator: both` on `flowGroup` | `flowGroup__unit__node` or `flowGroup__connection__node` rows |
+| Member flows shown as aggregated bands inside a node group's dispatch table | `flow_aggregator: dispatch_plots_only` on `flowGroup` | `flowGroup__unit__node`, `flowGroup__connection__node` or `flowGroup__storage` rows |
+| The flowGroup's own aggregated outputs (per-period `cumulative_flow` in MWh/a and `average_flow` in MW, plus a signed net-flow timewise series) | `flow_aggregator: standalone_aggregator_only` on `flowGroup` | `flowGroup__unit__node`, `flowGroup__connection__node` or `flowGroup__storage` rows |
+| Both of the above | `flow_aggregator: both` on `flowGroup` | `flowGroup__unit__node`, `flowGroup__connection__node` or `flowGroup__storage` rows |
 
 - `print_indicators` (on `group`) — emits aggregate indicator metrics (loss-of-load share, VRE share, curtailment share, excess-load share and annualised inflow) over the node members. Acts as a *summary* of the node group. Requires `group__node` members.
-- `print_dispatch` (on `group`) — emits the per-timestep in/out *decomposition* of the node group, with one column per contributing process or connection (units feeding the group, connections crossing its boundary, storage, slacks). Requires `group__node` members. If any of those contributing flows belong to a `flowGroup` whose `flow_aggregator` is `dispatch_plots_only` or `both`, their columns are replaced by a single aggregated band named after the flowGroup. The group also gets its ramp envelope (`ramp_envelope_t`, table `nodeGroup_ramp_envelope_dt_gp`) and the *Ramp envelope* and *Ramp frequency* plots: how much the flows at its member nodes could still change toward the next step, next to the net-load ramp (see [Ramp envelope](../results.md#ramp-envelope)).
+- `print_dispatch` (on `group`) — emits the per-timestep in/out *decomposition* of the node group, with one column per contributing process or connection (units feeding the group, connections crossing its boundary, storage, slacks). Requires `group__node` members. If any of those contributing flows belong to a `flowGroup` whose `flow_aggregator` is `dispatch_plots_only` or `both`, their columns are replaced by a single aggregated band named after the flowGroup (a built-in storage in such a flowGroup too; without one each storage keeps its own charge and discharge columns). The group also gets its ramp envelope (`ramp_envelope_t`, table `nodeGroup_ramp_envelope_dt_gp`) and the *Ramp envelope* and *Ramp frequency* plots: how much the flows at its member nodes could still change toward the next step, next to the net-load ramp (see [Ramp envelope](../results.md#ramp-envelope)).
 
 See [Flow groups (`flowGroup`)](flow_groups.md) for the `flow_aggregator` method values and the flow-limit parameters.

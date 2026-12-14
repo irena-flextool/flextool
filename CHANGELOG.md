@@ -448,6 +448,16 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   *node_is_the_storage* storage takes its reserves from its node's
   units and connections (an error otherwise). `reserve_duration` applies through the stored energy. See the
   Reserves reference page.
+- **Built-in storages in flow groups.** New class `flowGroup__storage` (flowGroup, storage): the storage's net flow
+  at its `storage__node` node is a member of the flow group as a connection's flow is (discharge into the node
+  positive, charging draw from it negative), with every flow limit and compliance fee of the group
+  (`max_instant_flow`, `min_instant_flow`, the cumulative and window limits). With `flow_aggregator`
+  *dispatch_plots_only* or *both* the storage's charge and discharge columns in a node group's dispatch become the
+  flow group's band; without a flow group each storage keeps its own columns. A *node_is_the_storage* storage
+  cannot be a member (an error): put the flows of its units and connections in the group instead
+  (`flowGroup__unit__node`, `flowGroup__connection__node`). Excel sheet `flowGroup_storage`.
+  `flextool-flatten-storages` turns a converted connection's (or both units') flows at the storage's node in a flow
+  group into `flowGroup__storage`. See the Flow groups reference page.
 
 - **Example scenarios with built-in storages.** The example database (`examples.sqlite` and its Excel template) has
   *wind_battery_round_trip* (a 400 MWh, 100 MW built-in battery with `efficiency` 0.9025) and

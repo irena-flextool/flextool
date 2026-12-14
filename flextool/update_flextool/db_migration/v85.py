@@ -70,6 +70,9 @@ V85_CLASSES: tuple[tuple, ...] = (
                                              "cumulative capacity limits (in MWh).", None, True),
     ("reserve__upDown__storage", ("reserve", "upDown", "storage"),
      "Reserve provided by a built-in storage at its node (the node of storage__node).", None, True),
+    ("flowGroup__storage", ("flowGroup", "storage"),
+     "Makes the net flow of a built-in storage at its node a member of a flowGroup (discharge positive, charge "
+     "negative).", None, True),
 )
 
 #: ``{class: its earlier v85 descriptions}``: a database already at 85 gets the current text.

@@ -130,6 +130,7 @@ CLASS_HELP: dict[str, str] = {
     "connection__node__node": "Which two nodes a connection links (the first and the second node).",
     "flowGroup__connection__node": "Makes the flow of a connection to or from a node a member of a flowGroup.",
     "flowGroup__unit__node": "Makes the flow of a unit to or from a node a member of a flowGroup.",
+    "flowGroup__storage": "Makes the net flow of a built-in storage at its node a member of a flowGroup.",
     "reserve__upDown__group": "The reserve requirement of a group of nodes, for one reserve and direction.",
     "unit__node__profile": "Applies a profile as a limit on the flow of a unit to or from a node.",
     "reserve__upDown__connection__node": "Lets a connection provide a reserve, in one direction, to a node.",

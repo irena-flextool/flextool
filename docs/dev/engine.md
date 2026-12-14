@@ -229,7 +229,9 @@ to one arc: `connection__profile_sink` (connection, node, profile; read on the e
 the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
 `p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
 `flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage` on the
-connection at the storage's node.  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
+connection at the storage's node, and `StorageView.flow_group_links` each `flowGroup__storage` as the connection's
+`flowGroup__connection__node` there (the connection-member code then counts it; the results name it by its storage,
+`out_storage.STORAGE_NAMED_SETS`).  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
 reserve within its charge or discharge profile; its profile rows carry no reserve).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter

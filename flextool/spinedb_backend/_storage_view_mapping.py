@@ -15,6 +15,7 @@ from spinedb_api import to_database
 
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._storage_view import (
+    CONNECTION_FLOW_GROUP_CLASS,
     CONNECTION_PROFILE_SINK,
     CONNECTION_RESERVE_CLASS,
     EXPLICIT_ONLY,
@@ -25,6 +26,7 @@ from flextool.engine.input._storage_view import (
     PROFILE_CLASS,
     PROFILE_FEES,
     PROFILE_TARGET,
+    STORAGE_FLOW_GROUP_CLASS,
     STORAGE_RESERVE_CLASS,
     STORAGE_STATE_NODE,
     StorageView,
@@ -128,6 +130,9 @@ class StorageViewMapping:
             profile_links={link: (targets[link], profile_methods[link]) for link in profiles},
             reserve_links=[tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name=STORAGE_RESERVE_CLASS)]
             if db.find_entity_classes(name=STORAGE_RESERVE_CLASS) else [],
+            flow_group_links=[tuple(e["entity_byname"]) for e in db.find_entities(
+                entity_class_name=STORAGE_FLOW_GROUP_CLASS)] if db.find_entity_classes(name=STORAGE_FLOW_GROUP_CLASS)
+            else [],
             held=held_storages(
                 [tuple(e["entity_byname"]) for e in db.find_entities(entity_class_name="group__storage")]
                 if db.find_entity_classes(name="group__storage") else [],
@@ -235,6 +240,11 @@ class StorageViewMapping:
                 if byname is not None:
                     self._values.append(self._new_value(defs, target, byname, name, pv["parsed_value"],
                                                         ("storage_view", target, byname)))
+        # The flow-group memberships, on the internal connection at the storage's node (the class has no parameters).
+        for byname in view.flow_group_links.values():
+            self._entities.append(_Item(id=("storage_view", CONNECTION_FLOW_GROUP_CLASS, byname),
+                                        name="__".join(byname), entity_class_name=CONNECTION_FLOW_GROUP_CLASS,
+                                        entity_byname=byname, element_name_list=byname))
         # The state profile links and the group memberships, as classes of their own.
         for src, dst in (PROFILE_CLASS, ("group__storage", GROUP_STORAGE_NODE)):
             if not db.find_entity_classes(name=src):
