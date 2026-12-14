@@ -150,6 +150,9 @@ class Converted:
     removes: list[tuple] = field(default_factory=list)
     #: The storage's name in the copy (``--rename``; its own name otherwise).
     new_name: str = ""
+    #: ``{(class, byname): {alternative: active}}`` of the added entities that take the activity of the entity they
+    #: replace (a reserve link switched off in an alternative stays off).
+    activity: dict[tuple, dict[str, bool]] = field(default_factory=dict)
 
 
 @dataclass
@@ -727,7 +730,13 @@ class _Plan:
                 self.refuse(f"{cls} {'__'.join(b)} is a reserve at node {node} (a storage reserve is at its node {y})")
                 continue
             target = ("reserve__upDown__storage", (r, ud, s))
+            if d.active_default.get(target[0], True) != d.active_default.get(cls, True):
+                self.refuse(f"{cls} {'__'.join(b)}: its class and {target[0]} differ in whether an entity is active by "
+                            "default")
+                continue
             conv.add_entities.append(target)
+            if d.activity.get((cls, b)):
+                conv.activity[target] = dict(d.activity[(cls, b)])
             for p in d.params_of(cls, b):
                 for alt, v in d.by_alt(cls, b, p).items():
                     conv.writes[(*target, p, alt)] = v
@@ -1292,6 +1301,10 @@ def apply_flattening(db, result: FlattenResult) -> None:
             db.remove_item("entity", item["id"])
         for cls, byname in conv.add_entities:
             db.add_entity(entity_class_name=cls, entity_byname=byname)
+        for (cls, byname), rows in conv.activity.items():
+            for alt, active in rows.items():
+                db.add_entity_alternative(entity_class_name=cls, entity_byname=byname, alternative_name=alt,
+                                          active=active)
         for (cls, byname, param, alt), value in conv.writes.items():
             val, typ = to_database(value)
             item = db.get_parameter_value_item(entity_class_name=cls, entity_byname=byname,
