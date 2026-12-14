@@ -19,6 +19,7 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _replace_text_pairs,
 )
+from flextool.update_flextool.db_migration._repair_early_examples import repair_early_examples
 from flextool.update_flextool.db_migration.v77 import _v77_union_types
 from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
 
@@ -470,6 +471,7 @@ def _migrate_v87_schema_batch(db) -> None:
     _v87_twc_window_limits(db)
     _v87_twb_holding_definitions(db)
     _replace_text_pairs(db, V87_DESCRIPTION_LAYOUT)
+    repair_early_examples(db)
     _commit_step(db, "v87: compliance fees fee_above / fee_below on user constraints, profiles, flow-group limits "
                      "and CO2 caps; commodity.price takes a stochastic-time map; storage_balance_window; window flow "
                      "limits and window_total user constraints; storage_max_advance_time, storage_max_delay_time; "

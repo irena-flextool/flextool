@@ -299,6 +299,9 @@ Behaviour changes).
   indicators in two columns of four rows without a legend (a comparison keeps one line and a legend entry per
   scenario). They had three columns and the node groups as lines of one file. In the Result viewer the page stays
   in one piece (`fixed_layout`): it shrinks to fit, then scrolls.
+- **A `unit__node__profile` without its own `profile_method`, in a database started from the examples of FlexTool
+  3.41 - 4.1, is an upper limit.** Those databases had no default for it, so such a profile was not applied; the
+  upgrade now gives it the default `upper_limit` that every other database has (see Fixes).
 
 ### New features
 
@@ -683,6 +686,12 @@ Behaviour changes).
 
 ### Fixes
 
+- **Databases started from the examples of FlexTool 3.41 - 4.1 get the method choices they lacked.** The example and
+  how-to databases of those releases missed some entries that the upgrade never added: `none` for `ramp_method` and
+  `profile_method` (refused as "not in ramp_methods"), the choice list and default of a group's `transfer_method`
+  (any text was taken), the yes/no list of `is_non_synchronous` on unit inputs and outputs, empty defaults of those
+  methods and `solve.timeline_hole_multiplier`. The upgrade now adds them where missing. A list is attached only
+  when every stored value is one of its choices, and only empty defaults are filled; no stored value changes.
 - **Example databases left by a test build, or upgraded by a newer FlexTool, are rebuilt.** `templates/examples.sqlite`,
   the time-settings template, the how-to example databases and `templates/input_data_template.sqlite` were rebuilt
   only when older than this FlexTool, so one at the current data version made by a test build of this release (with

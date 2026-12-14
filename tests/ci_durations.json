@@ -954,6 +954,7 @@
  "tests/update_flextool/test_pre_entity_active_by_default.py": 118.8,
  "tests/update_flextool/test_release_seeds.py": 196.7,
  "tests/update_flextool/test_renamed_list_member_defaults.py": 129.4,
+ "tests/update_flextool/test_repair_early_examples.py": 60.0,
  "tests/update_flextool/test_rerun_convergence.py": 424.5,
  "tests/update_flextool/test_run_migrate_flag.py": 39.9,
  "tests/update_flextool/test_settings_param_sync.py": 3.0,
