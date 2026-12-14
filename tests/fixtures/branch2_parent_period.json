@@ -5484,7 +5484,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the flow between unit and node in user-defined constraints. [flow x coefficient] will be on the left side of the equation.",
+      "[unit of the constraint per MW] Coefficient of the flow between the unit and the node in user constraints.\n- Index: constraint name, value: coefficient.",
       "constraint"
     ],
     [
@@ -5495,7 +5495,7 @@
         "float"
       ],
       null,
-      "[-] default 1. Fuel-equivalent energy per unit of this flow. It enters the unit's conversion equation, not the node balance. Applies to simple units too. 0 takes the flow out of the capacity, ramp and minimum load limits.",
+      "[-] Weight of this input flow in the unit's conversion, e.g. 2 for a fuel with twice the energy per flow unit.\n- It enters the **conversion equation**, not the node balance.\n- 0 takes the flow **out of** the capacity, ramp and minimum load limits.\n- Constant.",
       "basics"
     ],
     [
@@ -5506,7 +5506,7 @@
         null
       ],
       null,
-      "[MWs/MW] Inertia constant for a synchronously connected unit to this node. Constant.",
+      "[MWs/MW] Inertia constant of the unit at this node.\n- It counts in the **inertia limit** of the node's groups with `has_inertia`.\n- Constant.",
       "network"
     ],
     [
@@ -5517,7 +5517,7 @@
         "float"
       ],
       null,
-      "[-] default 1. Largest share of the unit's full-load input energy (flow x conversion_flow_coeff) that this input may supply, relative to the unit's capacity (existing + invested - retired) times availability.\n\n1 = this input alone can run the unit at full output (no effective limit); e.g. two inputs with 0.6 each can each supply at most 60% of the full-load input, so full output needs both. A lower-energy input is handled by its conversion_flow_coeff, not here.\n\nFor a unit without outputs: fraction of the unit's capacity available to this input. Not applied to inputs with conversion_flow_coeff = 0.",
+      "[-] Largest share of the unit's full-load input energy that this input may supply, e.g. 0.6.\n- 1 lets this input **alone** run the unit at full output.\n- Input energy is the flow times **`conversion_flow_coeff`**.\n- For a unit **without outputs**, it is the share of the capacity available to this input.\n- Constant.",
       "basics"
     ],
     [
@@ -5528,7 +5528,7 @@
         "float"
       ],
       null,
-      "[-] default 0. While the unit is running, the smallest share of the unit's current input energy (flow x conversion_flow_coeff) that this input must supply. 0 = no minimum.\n\nThe shares of a unit's inputs may not sum above 1, and a share may not exceed the input's input_share_max. Setting it on every input with shares summing to 1 fixes the blend. Not applied to inputs with conversion_flow_coeff = 0.",
+      "[-] Smallest share of the unit's current input energy that this input must supply, e.g. 0.2.\n- The shares of a unit's inputs must **not sum above 1**, and 1 fixes the blend.\n- It must not be above the input's **`input_share_max`**.\n- Constant.",
       "basics"
     ],
     [
@@ -5539,7 +5539,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Chooses whether the unit is synchronously connected to this node.",
+      "[yes/no] Has no effect on an input.\n- Set it on the unit's output (`unit__outputNode`) to count the flow as **non-synchronous**.",
       "network"
     ],
     [
@@ -5550,7 +5550,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Other operational variable cost for energy flows. Constant, period, time, period+time or stochastic time.",
+      "[CUR/MWh] Variable cost of the flow between the unit and the node.\n- Constant, period, time, period+time or stochastic time.",
       "basics"
     ],
     [
@@ -5561,7 +5561,7 @@
         null
       ],
       null,
-      "[CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it.\n\nCharged per change, independent of step length. Needs ramp_method ramp_cost or both. On a constant_efficiency unit with one input and one output, an input-side ramp cost prices the change of the unit's output flow.\n\nConstant.",
+      "[CUR/MW] Cost of each MW of change in the flow from the previous time step, up or down.\n- **Works only** with `ramp_method` `ramp_cost` or `both`.\n- It is charged **per change**, whatever the step length.\n- Constant.",
       "tech_advanced"
     ],
     [
@@ -5572,7 +5572,7 @@
         "str"
       ],
       "ramp_methods",
-      "[choice] Choice of ramp method. ramp_limit limits the ramp speed. ramp_cost charges every change in the flow between consecutive time steps. both adds the limit as well.",
+      "[choice] How changes of the flow between time steps are limited or priced.\n- `none` (default): the flow changes **freely**.\n- `ramp_limit`: `ramp_speed_up` and `ramp_speed_down` **limit** the change.\n- `ramp_cost`: each change **costs** `ramp_cost`.\n- `both`: the change is **limited and priced**.",
       "tech_advanced"
     ],
     [
@@ -5583,7 +5583,7 @@
         null
       ],
       null,
-      "[share of capacity per minute] Largest decrease of the flow between two time steps. No limit across a gap in the timeline. Constant.",
+      "[share of capacity per minute] Largest decrease of the flow between two time steps, e.g. 0.01.\n- **Works only** with `ramp_method` `ramp_limit` or `both`.\n- There is **no limit** across a gap in the timeline.\n- Constant.",
       "tech_advanced"
     ],
     [
@@ -5594,7 +5594,7 @@
         null
       ],
       null,
-      "[share of capacity per minute] Largest increase of the flow between two time steps. No limit across a gap in the timeline. Constant.",
+      "[share of capacity per minute] Largest increase of the flow between two time steps, e.g. 0.01.\n- **Works only** with `ramp_method` `ramp_limit` or `both`.\n- There is **no limit** across a gap in the timeline.\n- Constant.",
       "tech_advanced"
     ],
     [
@@ -5605,7 +5605,7 @@
         null
       ],
       null,
-      "[MWh per MW started] Energy taken from this input node per MW of capacity started up (start-ups x unit size). Used with startup_input_method startup_and_input or startup_only. Constant or period.",
+      "[MWh per MW started] Energy taken from this input node per MW of capacity started up.\n- **Works only** with `startup_input_method` `startup_and_input` or `startup_only`.\n- Constant or period.",
       "tech_advanced"
     ],
     [
@@ -5616,7 +5616,7 @@
         "str"
       ],
       "startup_input_methods",
-      "[choice] What the input arc supplies.\n\n- just_input (default): the normal input flow.\n- startup_and_input: the normal input flow, and each start-up of the unit also takes startup_energy x MW started from this node.\n- startup_only: only the start-up energy; the arc has no flow and takes no part in the conversion, the capacity, input shares or ramps.\n\nThe start-up input can be fuel (oil to start a coal unit), heat (from the tank of a CSP plant) or electricity. Needs online variables (a startup_method other than no_startup, or a minimum_time_method).\n\nThe start-up input is priced as the node's commodity, counts in CO2 prices and caps and is dropped with the start-ups by reduce_unit_detail_method online. It is not part of constraint_flow_coeff, flow groups or the capacity margin.",
+      "[choice] What the input supplies: the normal input, the start-up energy or both.\n- `just_input` (default): the input supplies the **normal input flow**.\n- `startup_and_input`: the input supplies the normal flow, and **each start-up** takes `startup_energy` too.\n- `startup_only`: the input supplies **only** the start-up energy, and it has no flow of its own.\n- A start-up input **needs** online variables (`startup_method` or `minimum_time_method`).",
       "tech_advanced"
     ],
     [
@@ -5660,7 +5660,7 @@
         "float"
       ],
       null,
-      "[-] default 1. Fraction of the unit's capacity (existing + invested - retired) available to this edge's upper cap (maxToSink / maxFromSource / ramp).\n\n0 is a zero cap; to remove the edge from the capacity constraints altogether use conversion_flow_coeff = 0.\n\nFor extraction CHP set to 1.0 on each output so each can reach full capacity when the other drops.",
+      "[-] Share of the unit's capacity that this output may use, e.g. 0.8.\n- 0 is a **zero cap**: use `conversion_flow_coeff` 0 to take the output out of the capacity limits.\n- For **extraction CHP**, 1 on each output lets each reach full capacity when the other drops.\n- Constant.",
       "basics"
     ],
     [
@@ -5671,7 +5671,7 @@
         "float"
       ],
       null,
-      "[-] default 0. Optional extra floor on this output of a unit with several outputs. Range 0..1.\n\nWhile the unit is online, this output must be at least capacity_min_coeff x min_load x the online capacity. The unit's minimum load (min_load) applies once, to the sum of its outputs, and is not scaled by this coefficient. 0 = no separate floor on this output.",
+      "[-] Extra floor on this output of a unit with several outputs, as a share of its minimum load, e.g. 0.5.\n- While the unit is online, the output is at least **this times `min_load`** times the online capacity.\n- **No effect** on a unit with one output.\n- Constant.",
       "basics"
     ],
     [
@@ -5682,7 +5682,7 @@
         null
       ],
       null,
-      "[unit of the constraint per MW] A map of coefficients (Index: constraint name, value: coefficient) to represent the participation of the flow between unit and node in user-defined constraints. [flow x coefficient] will be on the left side of the equation.",
+      "[unit of the constraint per MW] Coefficient of the flow between the unit and the node in user constraints.\n- Index: constraint name, value: coefficient.",
       "constraint"
     ],
     [
@@ -5693,7 +5693,7 @@
         "float"
       ],
       null,
-      "[-] default 1. Fuel-equivalent energy per unit of this flow. It enters the unit's conversion equation, not the node balance. Applies to simple units too. 0 takes the flow out of the capacity, ramp and minimum load limits.",
+      "[-] Weight of this output flow in the unit's conversion, e.g. 1.2 for an output that takes more fuel per MWh.\n- It enters the **conversion equation**, not the node balance.\n- 0 takes the flow **out of** the capacity, ramp and minimum load limits.\n- Constant.",
       "basics"
     ],
     [
@@ -5704,7 +5704,7 @@
         null
       ],
       null,
-      "[MWs/MW] Inertia constant for a synchronously connected unit to this node. Constant.",
+      "[MWs/MW] Inertia constant of the unit at this node.\n- It counts in the **inertia limit** of the node's groups with `has_inertia`.\n- Constant.",
       "network"
     ],
     [
@@ -5715,7 +5715,7 @@
         "str"
       ],
       "yes_no",
-      "[yes/no] Chooses whether the unit is synchronously connected to this node.",
+      "[yes/no] Whether the unit's flow at this node counts as non-synchronous generation.\n- It counts in the **non-synchronous limit** of the node's groups.",
       "network"
     ],
     [
@@ -5726,7 +5726,7 @@
         null
       ],
       null,
-      "[CUR/MWh] Other operational variable cost for energy flows. Constant, period, time, period+time or stochastic time.",
+      "[CUR/MWh] Variable cost of the flow between the unit and the node.\n- Constant, period, time, period+time or stochastic time.",
       "basics"
     ],
     [
@@ -5737,7 +5737,7 @@
         null
       ],
       null,
-      "[CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it.\n\nCharged per change, independent of step length. Needs ramp_method ramp_cost or both. On a constant_efficiency unit with one input and one output, an input-side ramp cost prices the change of the unit's output flow.\n\nConstant.",
+      "[CUR/MW] Cost of each MW of change in the flow from the previous time step, up or down.\n- **Works only** with `ramp_method` `ramp_cost` or `both`.\n- It is charged **per change**, whatever the step length.\n- Constant.",
       "tech_advanced"
     ],
     [
@@ -5748,7 +5748,7 @@
         "str"
       ],
       "ramp_methods",
-      "[choice] Choice of ramp method. ramp_limit limits the ramp speed. ramp_cost charges every change in the flow between consecutive time steps. both adds the limit as well.",
+      "[choice] How changes of the flow between time steps are limited or priced.\n- `none` (default): the flow changes **freely**.\n- `ramp_limit`: `ramp_speed_up` and `ramp_speed_down` **limit** the change.\n- `ramp_cost`: each change **costs** `ramp_cost`.\n- `both`: the change is **limited and priced**.",
       "tech_advanced"
     ],
     [
@@ -5759,7 +5759,7 @@
         null
       ],
       null,
-      "[share of capacity per minute] Largest decrease of the flow between two time steps. No limit across a gap in the timeline. Constant.",
+      "[share of capacity per minute] Largest decrease of the flow between two time steps, e.g. 0.01.\n- **Works only** with `ramp_method` `ramp_limit` or `both`.\n- There is **no limit** across a gap in the timeline.\n- Constant.",
       "tech_advanced"
     ],
     [
@@ -5770,7 +5770,7 @@
         null
       ],
       null,
-      "[share of capacity per minute] Largest increase of the flow between two time steps. No limit across a gap in the timeline. Constant.",
+      "[share of capacity per minute] Largest increase of the flow between two time steps, e.g. 0.01.\n- **Works only** with `ramp_method` `ramp_limit` or `both`.\n- There is **no limit** across a gap in the timeline.\n- Constant.",
       "tech_advanced"
     ]
   ],

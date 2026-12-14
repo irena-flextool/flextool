@@ -55,7 +55,7 @@ A unit with `conversion_method` *piecewise_linear* takes its fuel use from a par
 
     **Input above the curve.** The model requires the input to be *at least* the curve's fuel use (for a curve with two or more segments; a single-segment curve is an equality, as *min_load_efficiency*). The cheapest solution has the input on the curve. Where extra input costs nothing or pays, the input can be above the curve: a surplus at the input node that would otherwise pay `penalty_down`, a free or curtailed input (an electrolyser's power node in hours of curtailment), a negative commodity `price`, a negative `co2_content` under a CO2 price, an upward reserve at the input node (reduced consumption), a minimum on the input (a flowGroup minimum; on a unit with several inputs also a *lower_limit* / *fixed* profile, a *greater_than* / *equal* user constraint or an input ramp limit), or inertia counted from the input flow (a unit without online variables, or a solve that leaves them out). Such a solution is not unique or burns input for nothing. Before the solve a warning names the units whose setup invites it; after the solve a warning gives, for each unit, the number of time steps with input above the curve, the largest amount and the total [MWh of weighted input].
 
-    **A unit with one input and one output.** A curve with two or more segments gives the input a flow of its own (a *constant_efficiency* unit with one input and one output has one flow, its output). The items that act on that flow keep their meaning: an input-side ramp limit (`ramp_method`, `ramp_speed_up`, `ramp_speed_down`), `ramp_cost`, a `unit__node__profile` on the input node, `constraint_flow_coeff` and `input_share_max` act on the output, as if authored on `unit__outputNode` (the smaller of two speeds or caps applies, costs and coefficients add). These stay on the input: membership in a flowGroup through the input node (it counts the fuel), reserves at the input node, `other_operational_cost` on the input (priced per MWh of input), the start-up input (`startup_input_method`, `startup_energy`), the commodity price and CO2, and `inertia_constant` / `is_non_synchronous` at the input node. Inertia at the input node of a unit without online variables is counted from the actual input flow.
+    **A unit with one input and one output.** A curve with two or more segments gives the input a flow of its own (a *constant_efficiency* unit with one input and one output has one flow, its output). The items that act on that flow keep their meaning: an input-side ramp limit (`ramp_method`, `ramp_speed_up`, `ramp_speed_down`), `ramp_cost`, a `unit__node__profile` on the input node, `constraint_flow_coeff` and `input_share_max` act on the output, as if authored on `unit__outputNode` (the smaller of two speeds or caps applies, costs and coefficients add). These stay on the input: membership in a flowGroup through the input node (it counts the fuel), reserves at the input node, `other_operational_cost` on the input (priced per MWh of input), the start-up input (`startup_input_method`, `startup_energy`), the commodity price and CO2, and `inertia_constant` at the input node. Inertia at the input node of a unit without online variables is counted from the actual input flow.
 
     **Investments, rolling and stochastic solves.** The curve scales with the invested capacity. In a rolling solve each roll uses the curves of its periods; a forecast branch period without a curve of its own uses its parent period's curve. A solve period without a curve is an error.
 
@@ -177,7 +177,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
 ## Properties of unit--inputNode and unit--outputNode entities
 
-- `is_non_synchronous` - Chooses whether the unit is synchronously connected to this node.
+- `is_non_synchronous` (unit--outputNode) - [yes/no, default *no*] Whether the unit's flow into this node counts as non-synchronous generation in the `non_synchronous_limit` of the groups with `has_non_synchronous` that hold the node. On unit--inputNode it has no effect.
 - `conversion_flow_coeff` - [factor, default 1] How much input energy one unit of this flow stands for. Constant.
 
     **What it does.** The coefficient goes into the unit's efficiency (conversion) equation: the slope and section of its fuel-use curve. It is not a separate multiplier in the node balance. The node always gets or gives the flow `v_flow` itself. A higher coefficient means more fuel per unit of flow on this edge.
@@ -192,7 +192,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
 
 - `capacity_max_coeff` (unit--outputNode) - [factor, default 1] The share of the unit's capacity that this output may use. Constant.
 
-    **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `capacity_max_coeff` adds a cap on each output. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead.
+    **What it does.** The capacity is existing + invested − retired. The unit capacity caps the *sum* of the outputs of a multi-output (indirect) unit. `capacity_max_coeff` adds a cap on each output. A value of `0` is a zero cap. To take an edge out of the capacity constraints, use `conversion_flow_coeff = 0` instead. For an extraction CHP unit, keep 1 on each output so that each can reach the full capacity when the other drops.
 
     **Where it applies.** In `maxFlow`, in `maxToSource` (reverse direction of a 2-way unit), in `minToSink_1var` (reverse-direction cap of a 2-way unit with one flow variable), in the online flow cap and in the ramp constraints, up and down. The ramp limit always scales with the capacity ceiling.
 
@@ -223,7 +223,9 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
     **Older databases.** Migration renamed the old `capacity_min_coeff` on unit--inputNode to `input_share_min`. It deleted the stored values, because they had a different meaning. Set the share again if you used the old parameter.
 
 - `other_operational_cost` - [CUR/MWh] Other operational variable costs for energy flows. Constant, period, time, period+time or stochastic time.
-- `inertia_constant` - [MWs/MW] Inertia constant for a synchronously connected unit to this node. Constant.
+- `inertia_constant` - [MWs/MW] Inertia constant of the unit at this node. Constant.
+
+    It counts in the `inertia_limit` of the groups with `has_inertia` that hold the node, whatever the `is_non_synchronous` of the arc: give it only for a synchronously connected unit. A unit with online variables supplies `inertia_constant` × unit size per unit online, a unit without them `inertia_constant` × its flow.
 - `ramp_method` - [choice] Choice of ramp method. `ramp_limit` limits the ramp speed (`ramp_speed_up`, `ramp_speed_down`). `ramp_cost` charges every change in the flow between consecutive time steps (`ramp_cost`). `both` adds the limit as well.
 - `ramp_cost` - [CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it. Charged per change, independent of step length. Needs `ramp_method` `ramp_cost` or `both`. Constant.
 
@@ -234,7 +236,7 @@ In short: a retirement is decided at the start of a period, needs an `invest_met
     **Where the cost applies.** The cost uses the same previous step as the ramp limit (see `ramp_speed_up`): no cost at the first step of a solve, across a gap in the timeline, at the start of a representative period or between periods that reuse the same timeset. A rolling window is charged for the change from the flow the previous window realized, once. A unit between coarse nodes is charged between its coarse steps. A stochastic solve charges each forecast branch with its weight.
 
     **Interactions.** A start-up from zero pays both `startup_cost` and the ramp cost of the flow it adds. A `conversion_flow_coeff` of 0 removes the ramp limit of the flow but not its ramp cost. Reserves are not charged. With a ramp cost, the price at a node where a ramp-costed unit sets the price and its flow does not change is not unique: it can lie up to 2 × `ramp_cost` / step duration [CUR/MWh] above or below that unit's marginal cost. A negative `ramp_cost` is an error.
-- `ramp_speed_up` - [share of capacity per minute] Maximum ramp up speed, as a share of capacity per minute. Constant.
+- `ramp_speed_up` - [share of capacity per minute] Maximum ramp up speed, as a share of capacity per minute. Needs `ramp_method` `ramp_limit` or `both`. Constant.
 
     **The limit.** Between two consecutive time steps the flow may rise by at most `ramp_speed_up × 60 × (average duration of the two steps in hours) × capacity`. The capacity is that of the side: `capacity_max_coeff` × capacity on an output, the input limit of `input_share_max` on an input. A speed of 1/60 or more on hourly steps never binds within a period.
 
