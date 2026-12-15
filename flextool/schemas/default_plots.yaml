@@ -1523,6 +1523,7 @@ plots:
         max_items_per_plot: 40
         max_subplots_per_file: 8
         xlabel: t CO2 (annualized)
+        skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [d_seeee, u_gxbxe]
           legend: shared
@@ -1535,6 +1536,7 @@ plots:
         max_items_per_plot: 40
         max_subplots_per_file: 8
         xlabel: t CO2 (horizon total)
+        skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [d_seeee, y_gxbxe]
           legend: shared

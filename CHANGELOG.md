@@ -943,6 +943,9 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   for each period and process (`p2030 | CC_gas`, `p2040 | CC_gas`, …), split over subplots once there were more
   than 40; each process now has one bar whose segments, in a color per period, are its annual emissions in each
   period. The *total* variant and the comparison plots do not change.
+- **The *Process CO2 emissions* plots leave out the processes that emit nothing.** The per-period plot, the *total*
+  plot and their comparison versions drew a label for every unit and connection with a CO2-content commodity, also
+  those with no emissions; a process is now drawn only where it emits (in a comparison, in at least one scenario).
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 
