@@ -1,6 +1,6 @@
 import pandas as pd
 
-from flextool.process_outputs._solver_noise import snap_difference_expr
+from flextool.process_outputs._solver_noise import snap_within_expr
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
 from flextool.process_outputs.out_storage import (
     by_storage,
@@ -220,7 +220,7 @@ def _realized_periods(s) -> list[str]:
     return sorted({str(d) for d in periods})
 
 
-def retirement_causes(cohorts, periods: list[str]):
+def retirement_causes(cohorts, periods: list[str], floor=None):
     """``[e, d, end_of_life, economic, replaced, extended]`` (MW, MWh) of the cohort capacity ``cohorts`` (the
     union of :func:`flextool.engine.output._cohort_capacity.read_cohort_capacity` in the realized ``periods``):
 
@@ -233,7 +233,9 @@ def retirement_causes(cohorts, periods: list[str]):
     N[k,d] its capacity in d (0 when out of service), econ[k,d] its part retired at the start of d, d⁻ the realized
     period before d (a block in service there).  A block that leaves service (its end of life, a fall of a
     period-map ``existing``) is end of life, less the capacity a life extension keeps; a rise of a period-map
-    ``existing`` is no cause.  The first realized period has no end of life."""
+    ``existing`` is no cause.  The first realized period has no end of life.  ``floor`` ``[e, d, floor]``: the noise
+    floor of each capacity (``r.capacity_floor_d``); a fall or an end of life within the floors of the capacities it
+    is the difference of is 0 (_solver_noise; floor 0 without a row)."""
     import polars as pl
 
     rows = cohorts.filter(pl.col("d").is_in(periods))
@@ -248,9 +250,19 @@ def retirement_causes(cohorts, periods: list[str]):
                   .filter(pl.col("_i") < len(periods))
                   .select("e", "block", d=pl.col("_i").replace_strict(dict(enumerate(periods)), return_dtype=pl.Utf8),
                           before=pl.col("capacity")))
+    floors = (floor.select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("floor").cast(pl.Float64))
+              if floor is not None else pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "floor": pl.Float64}))
+    # The floor of a change from d⁻ to d: the floors of the capacity in both periods.
+    floors = (floors.with_columns(_i=pl.col("d").replace_strict(order, default=None, return_dtype=pl.Int64))
+                    .join(floors.with_columns(_i=pl.col("d").replace_strict(order, default=None,
+                                                                             return_dtype=pl.Int64) + 1)
+                                .select("e", "_i", before_floor="floor"), on=["e", "_i"], how="left")
+                    .select("e", "d", floor=pl.col("floor") + pl.col("before_floor").fill_null(0.0)))
     leaving = (before.join(held, on=["e", "block", "d"], how="left")
-                     .select("e", "d", leaving=snap_difference_expr(   # 0 within solver precision (_solver_noise)
-                         pl.col("before"), pl.col("capacity").fill_null(0.0) + pl.col("retired_in_period").fill_null(0.0)
+                     .join(floors, on=["e", "d"], how="left")
+                     .select("e", "d", leaving=snap_within_expr(   # 0 within the floors (_solver_noise)
+                         pl.col("before") - pl.col("capacity").fill_null(0.0)
+                         - pl.col("retired_in_period").fill_null(0.0), pl.col("floor")
                      ).clip(lower_bound=0.0))
                      .group_by("e", "d").agg(pl.col("leaving").sum()))
     starts = pl.col("d_on") == pl.col("d")
@@ -261,8 +273,9 @@ def retirement_causes(cohorts, periods: list[str]):
         replaced=pl.when((pl.col("kind") == "replacement") & starts).then(pl.col("capacity")).otherwise(0.0).sum()))
     grid = rows.select("e").unique().join(pl.DataFrame({"d": periods}, schema={"d": pl.Utf8}), how="cross")
     return (grid.join(by_period, on=["e", "d"], how="left").join(leaving, on=["e", "d"], how="left")
+                .join(floors, on=["e", "d"], how="left")
                 .with_columns(pl.col("economic", "extended", "replaced", "leaving").fill_null(0.0))
-                .with_columns(end_of_life=snap_difference_expr(pl.col("leaving"), pl.col("extended"))
+                .with_columns(end_of_life=snap_within_expr(pl.col("leaving") - pl.col("extended"), pl.col("floor"))
                               .clip(lower_bound=0.0) + 0.0)
                 .with_columns(_o=pl.col("d").replace_strict(order, return_dtype=pl.Int64))
                 .sort("e", "_o")
@@ -287,7 +300,13 @@ def cohort_capacity(par, s, v, r, debug):
         return []
     periods = _realized_periods(s)
     rows = frame.filter(pl.col("d").is_in(periods))
-    causes = retirement_causes(frame, periods)
+    capacity_floor = getattr(r, 'capacity_floor_d', None)
+    floor = None
+    if capacity_floor is not None and not capacity_floor.empty:
+        long = capacity_floor.rename_axis(index='d', columns='e').stack().rename('floor').reset_index()
+        floor = pl.DataFrame({"e": long["e"].astype(str).tolist(), "d": long["d"].astype(str).tolist(),
+                              "floor": long["floor"].astype(float).tolist()})
+    causes = retirement_causes(frame, periods, floor)
     results = []
     storages = storage_of_node(s)
     for name, members in _CLASSES:

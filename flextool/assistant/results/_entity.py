@@ -53,9 +53,11 @@ INVESTMENT_PREFIXES = ("invest", "retire", "existing", "lifetime", "payback", "c
                        "fixed_cost", "discount_rate", "unitsize", "virtual_unitsize", "unit_size_energy",
                        "number_of_existing_storages", "construction", "age_at_model_start", "build_year",
                        "end_of_life")
-#: |value| below this is zero (slack and investment-value readings).
-ZERO = 1e-6
-#: Relative tolerance of a hint's equality (a result equal to its limit).
+#: |value| at or below this is zero (slack and investment-value readings): the results hold solver noise as exactly
+#: 0 (``process_outputs._solver_noise``).
+ZERO = 0.0
+#: Relative tolerance of a hint's equality (a result equal to its limit): a comparison of a result with an input
+#: limit for a hint, not a noise floor of a value.
 REL_TOL = 1e-6
 
 #: The texts explain_entity adds (hints and notes), checked by the plain-English test.

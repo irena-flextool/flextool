@@ -2,7 +2,7 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight
-from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
+from flextool.process_outputs._solver_noise import snap_within
 from flextool.process_outputs.out_storage import storage_group_flows
 
 
@@ -155,10 +155,11 @@ def nodeGroup_indicators(par, s, v, r, debug):
             [flow_cols.get_level_values('process'), flow_cols.get_level_values('sink')]
         ).isin(potential_cols) & flow_cols.isin(s.process_source_sink_alwaysProcess)
         profiled_flow_sum = r.flow_dt[flow_cols[profiled_arc]].mul(step_dur, axis=0).sum(axis=1)
-        # Within solver precision of the units' size (their capacity over the step) it is 0 (_solver_noise).
-        vre_size = capacity_by_step(r.entity_all_capacity, r.potentialVREgen_dt.index,
-                                    potential_cols.get_level_values(0).unique()).sum(axis=1).mul(step_dur)
-        curtailed_vre = snap_difference(potential_sum, profiled_flow_sum, scale=vre_size).clip(lower=0)
+        # Within the floors of the flows and the potentials it is 0 (_solver_noise).
+        curtail_floor = (r.potentialVREgen_floor_dt.reindex(columns=potential_cols).fillna(0.0).sum(axis=1)
+                         .add(r.flow_floor_dt[flow_cols[profiled_arc]].fillna(0.0).sum(axis=1), fill_value=0.0)
+                         .mul(step_dur))
+        curtailed_vre = snap_within(potential_sum - profiled_flow_sum, curtail_floor).clip(lower=0)
 
         # Filter balance nodes directly from the sets
         balance_set = set(s.node_balance) | set(s.node_balance_period)

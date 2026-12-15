@@ -1,20 +1,16 @@
-"""Solver-precision noise in the results: values the LP cannot tell from zero are written as exactly zero.
+"""Solver noise in the derived results: a result built from solution values is exactly 0 within its operands' floors.
 
-Two rules, one per kind of value:
+The values read from the solution are already snapped where the solution is read
+(:mod:`flextool.engine.output._solution_noise`): a value the solve cannot tell from 0 is exactly 0, so sums, period
+totals and shares of them need nothing more.  A *difference* of real values (curtailment = potential − output,
+the losses of a storage = drawn − delivered, a net flow, a ramp) can still be a few floors away from 0 where the
+solver met a bound only to its tolerance.  Such a result ``r = Σ c_i · x_i`` is 0 where ``|r| ≤ Σ |c_i| · floor_i``
+(:func:`snap_within`); a parameter operand (a potential's profile, a demand) has floor 0.
 
-* A value read straight from the solution (a flow) below :data:`FLOW_RESIDUAL_TOLERANCE` in absolute terms is
-  zero (:func:`clip_flow_residuals`).  HiGHS's primal feasibility tolerance is 1e-8, so a flow below 1e-9 is below
-  solver precision.
-* A result computed as the difference ``a − b`` of two model quantities (curtailment = potential − output, the
-  losses of a storage = drawn − delivered, ...) is zero where ``|a − b| ≤ DIFFERENCE_RTOL · max(|a|, |b|)``
-  (:func:`snap_difference`): the solver meets a bound only to its tolerance relative to the size of the
-  quantities, so a difference of 1e-6 MW between a 14 571 MW potential and the output at that potential is noise,
-  while 1e-3 − 0.5e-3 is a real difference of small quantities.  A result derived from the difference (a share of
-  it, its period sum) is computed from the snapped value.
-
-A slack read from the solution (loss of load, a reserve shortfall, ...) is the amount by which a constraint is
-relaxed, so it is judged by the size of that constraint: zero where ``|slack| ≤ DIFFERENCE_RTOL · scale``, and below
-the absolute :data:`FLOW_RESIDUAL_TOLERANCE` where it has no scale (:func:`snap_slack`).
+``floor_i`` comes from the threshold of the operand's variable family in the solve that realized the step
+(``v.noise_floor`` / ``v.noise_floor_d``: :func:`step_threshold` / :func:`period_threshold`, model units) times the
+multiplier that turns the variable into the result's units (unit size, slope, …): ``r.flow_floor_dt`` beside
+``r.flow_dt``, ``r.capacity_floor_d`` beside ``r.entity_all_capacity`` (``calc_capacity_flows``).
 """
 from __future__ import annotations
 
@@ -22,81 +18,76 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-#: Flows read from the solution below this (absolute) are zero.
-FLOW_RESIDUAL_TOLERANCE: float = 1e-9
-#: A difference of two model quantities within this share of the larger one is zero.
-DIFFERENCE_RTOL: float = 1e-6
+#: The variable families of the investment decisions that build a capacity, by entity kind.
+CAPACITY_FAMILIES = {"process": ("v_invest_p", "v_divest_p"), "node": ("v_invest_n", "v_divest_n")}
 
 
-def clip_flow_residuals(df: pd.DataFrame) -> pd.DataFrame:
-    """*df* with every cell ``|x| < FLOW_RESIDUAL_TOLERANCE`` replaced by ``0.0`` (empty frames unchanged).
-
-    Apply to the wide output frames of flows read from the solution, not to ``r.flow_dt`` itself: curtailment
-    derives from it by :func:`snap_difference`, which judges a difference by the size of its operands.
-    """
-    if df.empty:
-        return df
-    return df.mask(df.abs() < FLOW_RESIDUAL_TOLERANCE, 0.0)
-
-
-def snap_difference(a, b, fill_value: float | None = None, scale=None):
-    """``a − b`` with every cell where ``|a − b| ≤ DIFFERENCE_RTOL · max(|a|, |b|, |scale|)`` set to exactly ``0.0``.
-
-    *scale* is the size the solver works at besides the operands, e.g. the capacity of the entity whose potential
-    and flow are differenced (the solver's tolerance follows the size of the variable, so a flow of 0.05 MW of a
-    1000 MW unit carries the noise of 1000 MW); without it the operands alone set the size.  Pandas operands align
-    as ``a.sub(b, fill_value=fill_value)`` does (a cell missing on one side counts as *fill_value*; without it a
-    cell empty in either operand stays empty), and a pandas *scale* aligns to the difference (a missing cell adds
-    nothing).  Scalars and arrays give an array.
-    """
-    if isinstance(a, (pd.DataFrame, pd.Series)):
-        diff = a.sub(b, fill_value=fill_value) if fill_value is not None else a - b
-        size_a, size_b = abs(a), abs(b)
-        if isinstance(b, (pd.DataFrame, pd.Series)):
-            size_a, size_b = size_a.align(size_b, fill_value=fill_value)
-        size = np.maximum(size_a, size_b)
-        if scale is not None:
-            extra = abs(scale)
-            if isinstance(extra, (pd.DataFrame, pd.Series)):
-                extra = extra.reindex_like(size).fillna(0.0)
-            size = np.maximum(size, extra)
-        return diff.mask(diff.abs() <= DIFFERENCE_RTOL * size, 0.0)
-    diff = np.asarray(a - b, dtype=float)
-    size = np.maximum(np.abs(a), np.abs(b))
-    if scale is not None:
-        size = np.maximum(size, np.nan_to_num(np.abs(np.asarray(scale, dtype=float))))
-    return np.where(np.abs(diff) <= DIFFERENCE_RTOL * size, 0.0, diff)
+def snap_within(value, floor):
+    """*value* with every cell ``|value| ≤ floor`` set to exactly ``0.0`` (an empty cell stays empty, ``-0.0``
+    becomes ``0.0``).  A pandas *floor* aligns to *value* (a missing cell is floor 0); a scalar or array floor
+    broadcasts as numpy does.  Scalars and arrays give an array."""
+    if isinstance(value, (pd.DataFrame, pd.Series)):
+        if isinstance(floor, (pd.DataFrame, pd.Series)):
+            floor = floor.reindex_like(value).fillna(0.0)
+        return value.mask(value.abs() <= floor, 0.0) + 0.0
+    value = np.asarray(value, dtype=float)
+    return np.where(np.abs(value) <= np.nan_to_num(np.asarray(floor, dtype=float)), 0.0, value) + 0.0
 
 
-def snap_slack(slack: pd.DataFrame, scale: pd.DataFrame | None) -> pd.DataFrame:
-    """*slack* (read from the solution) with every cell ``|slack| ≤ DIFFERENCE_RTOL · |scale|`` or
-    ``|slack| < FLOW_RESIDUAL_TOLERANCE`` set to exactly ``0.0``; empty cells stay empty.
-
-    *scale* is the size of the constraint the slack relaxes (a node's demand and flows, a reserve requirement, ...),
-    aligned to *slack* as in :func:`snap_difference` (a missing or empty cell has no scale and keeps the absolute
-    rule alone).
-    """
-    if slack.empty:
-        return slack
-    return clip_flow_residuals(snap_difference(slack, 0.0, scale=scale))
+def snap_within_expr(value: pl.Expr, floor: pl.Expr) -> pl.Expr:
+    """The polars form of :func:`snap_within` (a null floor is 0; a null value stays null)."""
+    return pl.when(value.abs() <= floor.fill_null(0.0)).then(0.0).otherwise(value) + 0.0
 
 
-def capacity_by_step(capacity: pd.DataFrame, index: pd.MultiIndex, processes) -> pd.DataFrame:
-    """The capacity of *processes* (``r.entity_all_capacity``: period × process) on the ``(period, time)`` rows of
-    *index*, as the *scale* of :func:`snap_difference`; a process without a capacity is 0 (no extra scale)."""
-    cap = capacity.reindex(columns=pd.Index(processes)).reindex(index.get_level_values("period"))
-    return pd.DataFrame(cap.to_numpy(dtype=float), index=index, columns=pd.Index(processes)).fillna(0.0)
+def step_threshold(v, family: str, index: pd.Index) -> np.ndarray:
+    """The threshold of variable *family* on the ``(period, time)`` rows of *index*, from the solve that realized
+    each step (``v.noise_floor``); 0 where it has none."""
+    frame = getattr(v, "noise_floor", None)
+    if frame is None or frame.empty or family not in frame.columns or len(index) == 0:
+        return np.zeros(len(index))
+    keys = pd.MultiIndex.from_arrays([index.get_level_values("period"), index.get_level_values("time")])
+    series = frame[family]
+    series.index = pd.MultiIndex.from_arrays([series.index.get_level_values("period"),
+                                              series.index.get_level_values("time")])
+    return series.reindex(keys).fillna(0.0).to_numpy(dtype=float)
 
 
-def snap_difference_expr(a: pl.Expr, b: pl.Expr, scale: pl.Expr | None = None) -> pl.Expr:
-    """The polars form of :func:`snap_difference`: ``a − b``, exactly 0 within
-    ``DIFFERENCE_RTOL · max(|a|, |b|, |scale|)`` (a null operand gives null)."""
-    diff = a - b
-    sizes = [a.abs(), b.abs()] + ([scale.abs().fill_null(0.0)] if scale is not None else [])
-    return pl.when(diff.abs() <= DIFFERENCE_RTOL * pl.max_horizontal(*sizes)).then(0.0).otherwise(diff)
+def step_thresholds(v, index: pd.Index, families) -> pd.DataFrame:
+    """:func:`step_threshold` of each of *families* on the ``(period, time)`` rows of *index* (columns: the
+    families)."""
+    return pd.DataFrame({fam: step_threshold(v, fam, index) for fam in families}, index=index, dtype=float)
 
 
-def snap_slack_expr(slack: pl.Expr, scale: pl.Expr | None) -> pl.Expr:
-    """The polars form of :func:`snap_slack` (a null scale keeps the absolute rule alone)."""
-    snapped = snap_difference_expr(slack, pl.lit(0.0), scale)
-    return pl.when(snapped.abs() < FLOW_RESIDUAL_TOLERANCE).then(0.0).otherwise(snapped)
+def period_threshold(v, family: str, periods) -> np.ndarray:
+    """The threshold of variable *family* on *periods*, from the solve that realized each investment period
+    (``v.noise_floor_d``); 0 where it has none."""
+    frame = getattr(v, "noise_floor_d", None)
+    periods = pd.Index(periods)
+    if frame is None or frame.empty or family not in frame.columns or len(periods) == 0:
+        return np.zeros(len(periods))
+    series = frame[family]
+    series.index = pd.Index(series.index.get_level_values("period"))
+    return series.reindex(periods).fillna(0.0).to_numpy(dtype=float)
+
+
+def capacity_floor(v, capacity: pd.DataFrame, unitsize: pd.Series, nodes) -> pd.DataFrame:
+    """The floor of each entity's capacity (``r.entity_all_capacity``: period × entity) in its units: unit size ×
+    the thresholds of its investment and retirement decisions summed over the periods up to each period (the
+    capacity in service sums them).  0 for an entity without such a decision (its capacity is a parameter)."""
+    out = pd.DataFrame(0.0, index=capacity.index, columns=capacity.columns)
+    if capacity.empty:
+        return out
+    decided = set()
+    for frame in (getattr(v, "invest", None), getattr(v, "divest", None)):
+        if frame is not None and not frame.empty:
+            decided.update(frame.columns.get_level_values(0))
+    periods = capacity.index.get_level_values("period") if "period" in capacity.index.names else capacity.index
+    node_set = set(nodes)
+    for kind, families in CAPACITY_FAMILIES.items():
+        cols = [e for e in capacity.columns if e in decided and ((e in node_set) == (kind == "node"))]
+        if not cols:
+            continue
+        per_period = sum(period_threshold(v, fam, periods) for fam in families)
+        size = unitsize.reindex(cols).fillna(1.0).to_numpy(dtype=float)
+        out[cols] = np.cumsum(per_period)[:, None] * size[None, :]
+    return out

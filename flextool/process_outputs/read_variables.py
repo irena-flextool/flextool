@@ -433,6 +433,11 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
         zero_fill=False,
     )
     v.angle = _read("v_angle", ("node",))
+    # The noise threshold of each variable family on each realized step / investment period (engine writer
+    # write_v_noise_floor): what the derived results build their floors from (_solver_noise); empty frames
+    # without the parquets.
+    v.noise_floor = _read("v_noise_floor", ("variable",))
+    v.noise_floor_d = _read("v_noise_floor_d", ("variable",), has_time=False)
     v.dual_invest_unit = _read("v_dual_invest_unit", ("unit",), has_time=False)
     v.dual_invest_connection = _read("v_dual_invest_connection", ("connection",), has_time=False)
     v.dual_invest_node = _read("v_dual_invest_node", ("node",), has_time=False)

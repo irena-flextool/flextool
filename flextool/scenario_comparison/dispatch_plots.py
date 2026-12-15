@@ -211,9 +211,9 @@ def _build_dispatch_figure(
                 inflow_series.iloc[timeline[0]:timeline[1]].to_frame(), break_times
             ).iloc[:, 0]
 
-    # Check if there's anything to plot (area, curtailed, or demand)
-    has_area = bool(plot_cols) and not (df_plot[plot_cols].select_dtypes(include='number').abs() < 1e-6).all().all()
-    has_curtailed = 'Curtailed' in df_dispatch.columns and (df_plot['Curtailed'].abs() > 1e-6).any()
+    # Check if there's anything to plot (area, curtailed, or demand); solver noise is exactly 0 in the results
+    has_area = bool(plot_cols) and not (df_plot[plot_cols].select_dtypes(include='number').abs() == 0).all().all()
+    has_curtailed = 'Curtailed' in df_dispatch.columns and (df_plot['Curtailed'].abs() > 0).any()
     has_demand = inflow_series is not None and not inflow_series.empty
     if not has_area and not has_curtailed and not has_demand:
         return None

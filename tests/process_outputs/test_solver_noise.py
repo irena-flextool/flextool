@@ -1,206 +1,120 @@
-"""Results computed as a difference of two model quantities are exactly zero within solver precision.
+"""Derived results are exactly 0 within the floors of their operands (``process_outputs._solver_noise``).
 
-Rule (``flextool/process_outputs/_solver_noise.py``): ``a − b`` is 0 where ``|a − b| ≤ 1e-6 · max(|a|, |b|)``.
-Cases by hand: 14571 − 14570.9999999 = 1e-7 ≤ 1.4571e-2 → 0; 10000 − 9999 = 1 > 1e-2 → 1; 1e-3 − 0.5e-3 = 5e-4 >
-1e-9 → kept (relative, so small quantities keep real differences); the negative mirror of the first → 0.
+The values read from the solution are already snapped (``tests/engine/test_solution_noise.py``).  A difference
+``r = Σ c_i · x_i`` of real values is 0 where ``|r| ≤ Σ |c_i| · floor_i``; a parameter operand has floor 0.  The
+floors come from the per-family thresholds the solve wrote (``v.noise_floor`` per step, ``v.noise_floor_d`` per
+investment period).  Hand cases: threshold of v_flow 4e-7 (tolerance 1e-7, user_bound_scale −3, column factor 2),
+unit size 1000 → the floor of a flow 4e-4 MW.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 
-from flextool.process_outputs._solver_noise import clip_flow_residuals, snap_difference
+from flextool.process_outputs._solver_noise import (
+    capacity_floor,
+    period_threshold,
+    snap_within,
+    snap_within_expr,
+    step_threshold,
+)
+
+INDEX = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
 
 
-def test_scalar_cases() -> None:
-    assert snap_difference(14571.0, 14570.9999999) == 0.0
-    assert snap_difference(10000.0, 9999.0) == 1.0
-    assert snap_difference(1e-3, 0.5e-3) == pytest.approx(5e-4)
-    assert snap_difference(14570.9999999, 14571.0) == 0.0
-    assert snap_difference(-10000.0, -9999.0) == -1.0
-    assert snap_difference(0.0, 0.0) == 0.0
+def test_snap_within_scalars_frames_and_polars() -> None:
+    """Net flow 5.0000003 − 5 = 3e-7 with operand floors 2e-7 + 2e-7 = 4e-7 → 0; 5.000001 − 5 = 1e-6 kept; an empty
+    cell stays empty; −0.0 becomes 0.0."""
+    assert snap_within(5.0000003 - 5.0, 2e-7 + 2e-7)[()] == 0.0
+    assert snap_within(5.000001 - 5.0, 4e-7)[()] == pytest.approx(1e-6)
+    frame = pd.DataFrame({"a": [3e-7, 1e-6, np.nan, -0.0]})
+    out = snap_within(frame, pd.DataFrame({"a": [4e-7, 4e-7, 4e-7, 0.0]}))
+    assert out["a"].iloc[0] == 0.0 and out["a"].iloc[1] == pytest.approx(1e-6) and np.isnan(out["a"].iloc[2])
+    assert str(out["a"].iloc[3]) == "0.0"
+    polars = pl.DataFrame({"x": [3e-7, 1e-6, None], "f": [4e-7, None, 4e-7]})
+    got = polars.select(snap_within_expr(pl.col("x"), pl.col("f")).alias("x"))["x"].to_list()
+    assert got[0] == 0.0 and got[1] == pytest.approx(1e-6) and got[2] is None
 
 
-def test_frames_align_and_keep_empty_cells() -> None:
-    a = pd.DataFrame({"PV": [14571.0, 10000.0, np.nan], "Wind": [87.975, 0.0, 5.0]})
-    b = pd.DataFrame({"PV": [14570.9999999, 9999.0, 1.0], "Wind": [87.9749989, 0.0, 6.0]})
-    out = snap_difference(a, b)
-    assert out["PV"].iloc[0] == 0.0 and out["PV"].iloc[1] == 1.0 and np.isnan(out["PV"].iloc[2])
-    # 87.975 − 87.9749989 = 1.1e-6 ≤ 8.8e-5 → 0; 5 − 6 = −1 kept.
-    assert out["Wind"].tolist() == [0.0, 0.0, -1.0]
+def _v(step: dict[str, list[float]] | None = None, period: dict[str, list[float]] | None = None):
+    """``v`` with the noise thresholds of each family per step of INDEX and per period p1, p2."""
+    out = SimpleNamespace()
+    out.noise_floor = (pd.DataFrame(step, index=INDEX).rename_axis(columns="variable") if step
+                       else pd.DataFrame(index=INDEX))
+    out.noise_floor_d = (pd.DataFrame(period, index=pd.Index(["p1", "p2"], name="period"))
+                         .rename_axis(columns="variable") if period else pd.DataFrame())
+    return out
 
 
-def test_flows_read_from_the_solution_keep_the_absolute_rule() -> None:
-    df = pd.DataFrame({"f": [5e-10, 2e-9, -5e-10]})
-    assert clip_flow_residuals(df)["f"].tolist() == [0.0, 2e-9, 0.0]
+def test_thresholds_follow_the_realizing_solve_of_each_step() -> None:
+    """Two rolls with user_bound_scale −3 and −2: v_flow 4e-7 at t1, 2e-7 at t2; a family without a row is 0."""
+    v = _v({"v_flow": [4e-7, 2e-7]}, {"v_invest_p": [1e-7, 3e-7]})
+    assert step_threshold(v, "v_flow", INDEX).tolist() == [4e-7, 2e-7]
+    assert step_threshold(v, "v_state", INDEX).tolist() == [0.0, 0.0]
+    assert period_threshold(v, "v_invest_p", ["p2", "p3"]).tolist() == [3e-7, 0.0]
 
 
-def test_curtailment_within_solver_precision_is_zero_and_its_share_follows() -> None:
-    """Unit PV at node elec, two 1-h steps: potential [14571, 100], output [14570.9999999, 60].  Curtailment
-    [0, 40] (the 1e-7 MW at t1 is within 1e-6 · 14571), share [0, 0.4]; the period sum 40 MWh × 8760 / 2 h, its
-    share 40 / 14671."""
-    from types import SimpleNamespace
+def test_capacity_floor_sums_the_decisions_in_service() -> None:
+    """Unit u (unit size 100, invested in p1 and p2) has invest thresholds 1e-7 / 3e-7 and divest 0: floor 1e-5 MW
+    in p1, (1e-7 + 3e-7) · 100 = 4e-5 MW in p2.  Unit k (no decision) has floor 0."""
+    v = _v(period={"v_invest_p": [1e-7, 3e-7]})
+    v.invest = pd.DataFrame({"u": [1.0, 2.0]}, index=pd.Index(["p1", "p2"], name="period"))
+    v.divest = pd.DataFrame()
+    capacity = pd.DataFrame({"u": [100.0, 300.0], "k": [50.0, 50.0]}, index=pd.Index(["p1", "p2"], name="period"))
+    floor = capacity_floor(v, capacity, pd.Series({"u": 100.0, "k": 10.0}), nodes=[])
+    assert floor["u"].tolist() == pytest.approx([1e-5, 4e-5])
+    assert floor["k"].tolist() == [0.0, 0.0]
 
+
+def _curtailment(potential, output, flow_floor):
+    """unit_curtailment_outputNode_dt_ee of a VRE unit PV at node elec over the two 1-h steps of INDEX."""
     from flextool.process_outputs.out_flows import unit_VRE_curtailment_and_potential
 
-    index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
     s = SimpleNamespace(process_VRE=pd.Index(["PV"], name="process"),
                         process_sink=pd.MultiIndex.from_tuples([("PV", "elec")], names=["process", "sink"]),
-                        dt_realize_dispatch=index)
-    flow = pd.DataFrame({("PV", "PV", "elec"): [14570.9999999, 60.0]}, index=index)
-    flow.columns.names = ["process", "source", "sink"]
-    potential = pd.DataFrame({("PV", "elec"): [14571.0, 100.0]}, index=index)
-    potential.columns.names = ["process", "node"]
-    r = SimpleNamespace(flow_dt=flow, potentialVREgen_dt=potential,
+                        dt_realize_dispatch=INDEX)
+    columns = pd.MultiIndex.from_tuples([("PV", "PV", "elec")], names=["process", "source", "sink"])
+    flow = pd.DataFrame({columns[0]: output}, index=INDEX).set_axis(columns, axis=1)
+    floor = pd.DataFrame({columns[0]: flow_floor}, index=INDEX).set_axis(columns, axis=1)
+    pot_cols = pd.MultiIndex.from_tuples([("PV", "elec")], names=["process", "node"])
+    pot = pd.DataFrame({pot_cols[0]: potential}, index=INDEX).set_axis(pot_cols, axis=1)
+    r = SimpleNamespace(flow_dt=flow, flow_floor_dt=floor, potentialVREgen_dt=pot,
+                        potentialVREgen_floor_dt=pot * 0.0,
                         entity_all_capacity=pd.DataFrame({"PV": [14571.0]}, index=pd.Index(["p1"], name="period")))
-    par = SimpleNamespace(timestep_weight=pd.Series(1.0, index=index), step_duration=pd.Series(1.0, index=index),
+    par = SimpleNamespace(timestep_weight=pd.Series(1.0, index=INDEX), step_duration=pd.Series(1.0, index=INDEX),
                           complete_period_share_of_year=pd.Series({"p1": 2.0 / 8760.0}))
     tables = {name: df for df, name in unit_VRE_curtailment_and_potential(par, s, None, r, False)}
-    assert tables["unit_curtailment_outputNode_dt_ee"][("PV", "elec")].tolist() == [0.0, 40.0]
-    assert tables["unit_curtailment_share_outputNode_dt_ee"][("PV", "elec")].tolist() == [0.0, 0.4]
-    assert float(tables["unit_curtailment_outputNode_d_ee"][("PV", "elec")].iloc[0]) == pytest.approx(40.0 * 4380)
-    assert float(tables["unit_curtailment_share_outputNode_d_ee"][("PV", "elec")].iloc[0]) == pytest.approx(
-        40.0 / 14671.0)
+    return tables
 
 
-def _curtailment(potential, output, capacity):
-    """unit_curtailment_outputNode_dt_ee of one Wind unit at node elec over 1-h steps."""
-    from types import SimpleNamespace
-
-    from flextool.process_outputs.out_flows import unit_VRE_curtailment_and_potential
-
-    index = pd.MultiIndex.from_tuples([("p1", f"t{i + 1}") for i in range(len(potential))], names=["period", "time"])
-    s = SimpleNamespace(process_VRE=pd.Index(["Wind"], name="process"),
-                        process_sink=pd.MultiIndex.from_tuples([("Wind", "elec")], names=["process", "sink"]),
-                        dt_realize_dispatch=index)
-    flow = pd.DataFrame({("Wind", "Wind", "elec"): output}, index=index)
-    flow.columns.names = ["process", "source", "sink"]
-    pot = pd.DataFrame({("Wind", "elec"): potential}, index=index)
-    pot.columns.names = ["process", "node"]
-    capacity = pd.DataFrame({"Wind": [capacity]}, index=pd.Index(["p1"], name="period"))
-    r = SimpleNamespace(flow_dt=flow, potentialVREgen_dt=pot, entity_all_capacity=capacity)
-    par = SimpleNamespace(timestep_weight=pd.Series(1.0, index=index), step_duration=pd.Series(1.0, index=index),
-                          complete_period_share_of_year=pd.Series({"p1": len(potential) / 8760.0}))
-    tables = {name: df for df, name in unit_VRE_curtailment_and_potential(par, s, None, r, False)}
-    return tables["unit_curtailment_outputNode_dt_ee"][("Wind", "elec")].tolist()
+def test_a_real_small_curtailment_of_a_large_plant_is_kept() -> None:
+    """Potential 14 571 MW (a fixed capacity: floor 0), flow floor 4e-4 MW.  t1: output 14 570.99 → curtailment
+    0.01 MW > 4e-4, kept (the old rule hid ≤ 1e-6 · 14 571 = 0.015 MW).  t2: output 14 571 − 3e-4 → 3e-4 ≤ 4e-4 →
+    0, and its share 0."""
+    tables = _curtailment([14571.0, 14571.0], [14570.99, 14571.0 - 3e-4], [4e-4, 4e-4])
+    curtail = tables["unit_curtailment_outputNode_dt_ee"][("PV", "elec")].tolist()
+    assert curtail[0] == pytest.approx(0.01) and curtail[1] == 0.0
+    assert tables["unit_curtailment_share_outputNode_dt_ee"][("PV", "elec")].tolist()[1] == 0.0
 
 
-def test_the_capacity_sets_the_size_of_the_noise() -> None:
-    """A 1000 MW Wind unit with a 0.05 MW potential: a residual of 1.1e-6 MW ≤ 1e-6 · 1000 is 0 (it was kept by
-    the operands alone, 1.1e-6 > 5e-8); a real curtailment of 0.01 MW > 1e-3 is kept."""
-    assert _curtailment([0.05, 0.05], [0.05 - 1.1e-6, 0.04], 1000.0) == pytest.approx([0.0, 0.01])
-    assert _curtailment([0.05, 0.05], [0.05 - 1.1e-6, 0.04], 1000.0)[0] == 0.0
-    assert snap_difference(0.05, 0.05 - 1.1e-6)[()] != 0.0
+def test_operation_of_a_process_without_capacity_is_zero() -> None:
+    """Unit u with capacity 0 in p2050 and 100 MW in p2040: its flows (2e-6) and units online (1e-5) in p2050 are
+    0, p2040 unchanged; an empty cell stays empty; the other unit k (capacity 0 nowhere) is unchanged."""
+    from flextool.process_outputs.calc_capacity_flows import zero_capacity_operation
 
-
-# --- Slacks read from the solution: 0 where |slack| ≤ 1e-6 · the size of the constraint they relax ---------------
-
-
-def _slack_case(q_up, inflow, *, ncs=1.0, flow=None, q_reserve=None, reserve_scale=None):
-    """par / s / v / r of one balanced node ``n`` over 1-h steps of period p1 (in memory, no DB): ``q_up`` the
-    vq_state_up values, ``inflow`` the node's inflow (MWh per step), ``flow`` a unit u's flow into n (MW)."""
-    from types import SimpleNamespace
-
-    steps = len(q_up)
-    index = pd.MultiIndex.from_tuples([("p1", f"t{i + 1}") for i in range(steps)], names=["period", "time"])
-    nodes = pd.Index(["n"], name="node")
-    fcols = pd.MultiIndex.from_tuples([("u", "u", "n")], names=["process", "source", "sink"])
-    empty_t = pd.DataFrame(index=index)
-    rcols = pd.MultiIndex.from_tuples([("primary", "up", "g")], names=["reserve", "updown", "node_group"])
-    par = SimpleNamespace(
-        node_capacity_for_scaling=pd.DataFrame({"n": [ncs]}, index=pd.Index(["p1"], name="period")),
-        node_inflow=pd.DataFrame({"n": inflow}, index=index, dtype=float),
-        step_duration=pd.Series(1.0, index=index),
-        reserve_upDown_group_shortfall_scale=(
-            pd.DataFrame([[reserve_scale]] * steps, index=index, columns=rcols) if reserve_scale is not None
-            else pd.DataFrame(index=index)),
-        group_inertia_limit=pd.DataFrame(index=index),
-        group_capacity_for_scaling=pd.DataFrame(index=pd.Index(["p1"], name="period")),
-    )
-    s = SimpleNamespace(groupNonSync=pd.Index([], name="group"), groupCapacityMargin=pd.Index([], name="group"),
-                        group_node=pd.MultiIndex.from_tuples([("g", "n")], names=["group", "node"]))
-    v = SimpleNamespace(
-        q_state_up=pd.DataFrame({"n": q_up}, index=index, dtype=float).rename_axis(columns=nodes.name),
-        q_state_down=pd.DataFrame({"n": [0.0] * steps}, index=index).rename_axis(columns=nodes.name),
-        q_reserve=(pd.DataFrame([[x] for x in q_reserve], index=index, columns=rcols) if q_reserve is not None
-                   else empty_t),
-        q_inertia=empty_t, q_non_synchronous=empty_t,
-        q_capacity_margin=pd.DataFrame(index=pd.Index(["p1"], name="period")),
-    )
-    r = SimpleNamespace(flow_dt=pd.DataFrame({fcols[0]: flow if flow is not None else [0.0] * steps},
-                                             index=index).set_axis(fcols, axis=1))
-    return par, s, v, r
-
-
-def test_loss_of_load_within_solver_precision_of_the_demand_is_zero() -> None:
-    """Demand 10000 MW (inflow −10000 MWh in a 1-h step): 8e-9 ≤ 1e-6 · 10000 = 1e-2 → 0; 0.5 > 1e-2 → kept."""
-    from flextool.process_outputs.calc_slacks import snap_slack_variables
-
-    par, s, v, r = _slack_case([8e-9, 0.5], [-10000.0, -10000.0])
-    snap_slack_variables(par, s, v, r)
-    assert v.q_state_up["n"].tolist() == [0.0, 0.5]
-
-
-def test_the_flows_into_the_node_set_the_size_when_the_demand_is_small() -> None:
-    """No inflow, node capacity for scaling 1e-3, 3000 MW flowing in: 2e-3 ≤ 1e-6 · 3000 = 3e-3 → 0; 0.5 kept."""
-    from flextool.process_outputs.calc_slacks import snap_slack_variables
-
-    par, s, v, r = _slack_case([2e-3 / 1e-3, 0.5 / 1e-3], [0.0, 0.0], ncs=1e-3, flow=[3000.0, 3000.0])
-    snap_slack_variables(par, s, v, r)
-    assert v.q_state_up["n"].tolist() == pytest.approx([0.0, 500.0])
-    assert v.q_state_up["n"].iloc[0] == 0.0
-
-
-def test_a_slack_without_a_scale_keeps_the_absolute_clip() -> None:
-    """Demand 0, no flows, node capacity for scaling 1e-6 (scale 1e-6 MW, relative bound 1e-12): 8e-9 MW is
-    kept, 5e-10 MW < 1e-9 is 0 (vq = MW / 1e-6)."""
-    from flextool.process_outputs.calc_slacks import snap_slack_variables
-
-    par, s, v, r = _slack_case([8e-9 / 1e-6, 5e-10 / 1e-6], [0.0, 0.0], ncs=1e-6)
-    snap_slack_variables(par, s, v, r)
-    assert v.q_state_up["n"].tolist() == pytest.approx([8e-3, 0.0])
-    assert v.q_state_up["n"].iloc[1] == 0.0
-
-
-def test_reserve_shortfall_within_solver_precision_of_the_requirement_is_zero() -> None:
-    """Reserve requirement (shortfall scale) 300 MW: vq 3e-10 · 300 = 9e-8 MW ≤ 3e-4 → 0; vq 0.01 → 3 MW kept."""
-    from flextool.process_outputs.calc_slacks import snap_slack_variables
-
-    par, s, v, r = _slack_case([0.0, 0.0], [-1.0, -1.0], q_reserve=[3e-10, 0.01], reserve_scale=300.0)
-    snap_slack_variables(par, s, v, r)
-    assert v.q_reserve.iloc[:, 0].tolist() == [0.0, 0.01]
-
-
-def test_snap_slack_rule() -> None:
-    """The helper alone: scale 10000, 8e-9 → 0 and 0.5 kept; no scale (NaN), 8e-9 kept, 5e-10 → 0."""
-    import polars as pl
-
-    from flextool.process_outputs._solver_noise import snap_slack, snap_slack_expr
-
-    slack = pd.DataFrame({"a": [8e-9, 0.5], "b": [8e-9, 5e-10]})
-    scale = pd.DataFrame({"a": [10000.0, 10000.0], "b": [np.nan, np.nan]})
-    out = snap_slack(slack, scale)
-    assert out["a"].tolist() == [0.0, 0.5] and out["b"].tolist() == [8e-9, 0.0]
-    frame = pl.DataFrame({"x": [8e-9, 0.5, 8e-9, 5e-10], "s": [1e4, 1e4, None, None]})
-    assert frame.select(snap_slack_expr(pl.col("x"), pl.col("s")).alias("x"))["x"].to_list() == [0.0, 0.5, 8e-9, 0.0]
-
-
-def test_storage_plan_shortfall_within_solver_precision_of_the_target_is_zero() -> None:
-    """Storage node s, target 5000 MWh: shortfall 2e-7 ≤ 1e-6 · 5000 = 5e-3 → 0; a real shortfall 40 is kept."""
-    from types import SimpleNamespace
-
-    from flextool.process_outputs import out_storage
-
-    index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
-    cols = pd.MultiIndex.from_tuples([("s", "target"), ("s", "level"), ("s", "shortfall")],
-                                     names=["node", "parameter"])
-    plan = pd.DataFrame([[5000.0, 5000.0, 2e-7], [5000.0, 4960.0, 40.0]], index=index, columns=cols)
-    v = SimpleNamespace(storage_plan=plan)
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(out_storage, "by_storage", lambda columns, s: columns)
-        mp.setattr(out_storage, "to_storage_unit", lambda frame, s: frame)
-        (table, name), = out_storage.storage_plan(None, None, v, None, False)
-    assert name == "storage_plan_dt_ep"
-    assert table[("s", "shortfall")].tolist() == [0.0, 40.0]
-    assert table[("s", "level")].tolist() == [5000.0, 4960.0]
+    rows = pd.MultiIndex.from_tuples([("p2040", "t1"), ("p2050", "t1"), ("p2050", "t2")], names=["period", "time"])
+    flow_cols = pd.MultiIndex.from_tuples([("u", "gas", "elec"), ("k", "k", "elec")],
+                                          names=["process", "source", "sink"])
+    v = SimpleNamespace(flow=pd.DataFrame([[50.0, 1.0], [2e-6, 1.0], [np.nan, 2.0]], index=rows, columns=flow_cols),
+                        online_linear=pd.DataFrame({"u": [0.5, 1e-5, 1e-5]}, index=rows).rename_axis(
+                            columns="process"))
+    capacity = pd.DataFrame({"u": [100.0, 0.0], "k": [10.0, 10.0]}, index=pd.Index(["p2040", "p2050"],
+                                                                                 name="period"))
+    zero_capacity_operation(v, capacity)
+    assert v.flow[("u", "gas", "elec")].tolist()[:2] == [50.0, 0.0] and np.isnan(v.flow[("u", "gas", "elec")].iloc[2])
+    assert v.flow[("k", "k", "elec")].tolist() == [1.0, 1.0, 2.0]
+    assert v.online_linear["u"].tolist() == [0.5, 0.0, 0.0]

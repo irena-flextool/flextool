@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import snap_difference
+from flextool.process_outputs._solver_noise import snap_within
 
 _logger = logging.getLogger(__name__)
 
@@ -198,9 +198,19 @@ def compute_storage_and_vre(par, s, v, r) -> None:
     # cap; collapsing to the min also keeps curtailment = potential − actual
     # ≥ 0.  Only rewrite when duplicates exist so single-profile models stay
     # byte-identical (min-collapse preserves first-seen column order).
+    # The floor of the potential (_solver_noise): profile × availability × the floor of the capacity.
+    r.potentialVREgen_floor_dt = (
+        vre_processes_in_use.abs()
+        .mul(availability_dt.abs(), level='process')
+        .mul(r.capacity_floor_d, axis=1, level=0)
+        .droplevel(axis=1, level=['profile', 'profile_method'])
+    )
     if r.potentialVREgen_dt.columns.duplicated().any():
         r.potentialVREgen_dt = (
             r.potentialVREgen_dt.T.groupby(level=['process', 'node'], sort=False).min().T
+        )
+        r.potentialVREgen_floor_dt = (
+            r.potentialVREgen_floor_dt.T.groupby(level=['process', 'node'], sort=False).max().T
         )
     # potentialVREgen_dt is MW (profile × availability × capacity); multiply
     # by step_duration to get MWh per step before summing to MWh per period.
@@ -222,6 +232,7 @@ def compute_storage_and_vre(par, s, v, r) -> None:
     for n in usage_nodes:
         out = r.flow_dt.loc[:, sources == n].fillna(0.0).sum(axis=1)
         into = r.flow_dt.loc[:, sinks == n].fillna(0.0).sum(axis=1)
-        r_storage_usage[n] = snap_difference(out, into) * duration   # 0 within solver precision (_solver_noise)
+        floor = r.flow_floor_dt.loc[:, (sources == n) | (sinks == n)].fillna(0.0).sum(axis=1)
+        r_storage_usage[n] = snap_within(out - into, floor) * duration   # 0 within the flows' floors (_solver_noise)
     r.storage_usage_dt = pd.DataFrame(r_storage_usage, index=r.flow_dt.index, columns=usage_nodes, dtype=float)
     r.storage_usage_dt.columns.name = 'node'

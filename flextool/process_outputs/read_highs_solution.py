@@ -2125,6 +2125,8 @@ def write_all_variables(
     provider: "object | None" = None,
     obj_offset: float = 0.0,
     custom_writers: Collection[str] | None = None,
+    col_value: "object | None" = None,
+    noise_floors: "object | None" = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
@@ -2135,22 +2137,19 @@ def write_all_variables(
     out (``Solution.obj_offset``; see :func:`write_v_obj`).
     ``custom_writers``: the labels of the custom writers to run (``"v_obj"``, ``"v_divest_built"``, ...); ``None``
     runs them all.  The investment-only results of a Benders solve run a few (``_benders_slice``).
+    ``col_value``: the primal values to write (``Solution.col_value``, snapped by
+    ``engine.output._solution_noise.snap_solution``), in place of the handle's; ``noise_floors``: that snap's
+    :class:`~flextool.engine.output._solution_noise.NoiseFloors`, written as ``v_noise_floor`` /
+    ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`) for the derived results.
     """
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
-    # Hoist the expensive HiGHS bulk fetches out of the per-spec loop.
-    # extract_variable() otherwise re-materialises ``allVariableNames()``
-    # (a fresh multi-million-element Python list), ``getSolution()`` (full
-    # col_value/col_dual/row_dual array copies) and ``getLp().row_names_``
-    # (a full LP copy incl. all row names) ONCE PER SPEC (×len(specs)).
-    # Fetching once here and threading the cached arrays through
-    # write_variable_parquet -> extract_variable collapses that to a
-    # single fetch per solve.  Output content is unchanged — the same
-    # name/value arrays are indexed, just shared.  Set
-    # ``FLEXTOOL_DISABLE_OUTPUT_HOIST=1`` to keep the old per-spec fetch
-    # (A/B comparison / quick revert).
+    # Hoist the expensive HiGHS bulk fetches (``allVariableNames()``, ``getSolution()``, ``getLp().row_names_``: a
+    # full copy each) out of the per-spec loop: one fetch per solve, shared by every spec.  Output content is
+    # unchanged.  ``FLEXTOOL_DISABLE_OUTPUT_HOIST=1`` keeps the old per-spec fetch (A/B comparison / quick revert).
     col_names_cache: Sequence[str] | None = None
     row_names_cache: Sequence[str] | None = None
+    snapped_value = col_value
     col_value = col_dual = row_dual = None
     if os.environ.get("FLEXTOOL_DISABLE_OUTPUT_HOIST") != "1":
         try:
@@ -2167,6 +2166,8 @@ def write_all_variables(
             )
             col_names_cache = row_names_cache = None
             col_value = col_dual = row_dual = None
+    if snapped_value is not None:
+        col_value = snapped_value
 
     for spec in specs:
         try:
@@ -2192,9 +2193,9 @@ def write_all_variables(
                 spec.output_name or spec.name, solve_name, exc,
             )
 
-    # Custom writers for outputs that don't fit a plain VariableSpec.  period_node_prices imports this module's
-    # helpers, so it is imported here, not at the top.
-    from flextool.process_outputs import period_node_prices
+    # Custom writers for outputs that don't fit a plain VariableSpec.  period_node_prices and noise_floor_writer
+    # import this module's helpers, so they are imported here, not at the top.
+    from flextool.process_outputs import noise_floor_writer, period_node_prices
 
     _custom_writers = (
         ("v_obj", lambda: write_v_obj(
@@ -2272,6 +2273,10 @@ def write_all_variables(
             col_names_cache=col_names_cache,
             col_value=col_value,
         )),
+        ("v_noise_floor", lambda: noise_floor_writer.write_v_noise_floor(
+            noise_floors, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+            realized_dispatch_csv=realized_dispatch_csv, realized_periods_csv=realized_periods_csv,
+            provider=provider) if noise_floors is not None else None),
         ("v_dual_reserve_balance", lambda: write_v_dual_reserve_balance(
             h, solve_name=solve_name, output_dir=output_dir,
             realized_dispatch_csv=realized_dispatch_csv,

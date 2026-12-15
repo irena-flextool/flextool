@@ -17,6 +17,9 @@ _V_DROP = [
     # rolling treatment as invest/divest — the committing roll's tier
     # purchase for a period wins over an earlier look-ahead roll's.
     'trade',
+    # The noise thresholds of the variable families (read_highs_solution.write_v_noise_floor): the realizing
+    # solve's per step / investment period.
+    'noise_floor', 'noise_floor_d',
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',
     'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_maxCumulative',
     'dual_maxInvestGroup_period', 'dual_maxInvestGroup_cumulative',

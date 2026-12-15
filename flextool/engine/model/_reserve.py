@@ -1592,7 +1592,9 @@ def objective_terms(b: "_Build"):
 #: The requirement methods in the tie-break order of the binding row (the first of equal deficits).
 REQUIREMENT_METHODS = ("timeseries", "dynamic", "n_1")
 _GROUP_STEP = ["r", "ud", "g", "d", "t"]
-#: A deficit check fails above ``REPORT_TOLERANCE · max(1, scale)`` MW (an absolute floor of 1e-6 MW).
+#: A deficit check fails above ``REPORT_TOLERANCE · max(1, scale)`` MW (an absolute floor of 1e-6 MW): the
+#: tolerance of a consistency check between the LP's shortfall and the deficit rebuilt from the requirement rows
+#: (a warning gate, like the solve acceptance), not a noise floor of a reported value.
 REPORT_TOLERANCE = 1e-6
 
 
@@ -1805,8 +1807,8 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     shortfall = requirement − counted when there is a shortfall), ``requirement_<method>`` the method's need
     (null where the group does not have it; n-1: the largest failure, ``n_1_process`` its process),
     ``binding_method`` / ``binding_process`` the binding row (the failing process of an n-1 row, else null),
-    ``provided`` = reserve_sum and ``shortfall`` = vq_reserve · scale (0 within solver precision of the scale,
-    ``process_outputs._solver_noise.snap_slack``).
+    ``provided`` = reserve_sum and ``shortfall`` = vq_reserve · scale (the slack exactly 0 within the solver's
+    noise, ``engine.output._solution_noise``).
     ``provider`` ``(reserve, updown, node_group, process, node, period, time, value)``: v_reserve · unitsize ·
     reliability of each provider of the group (a provider at node n counts in every group with n); its values
     sum to ``provided``.
@@ -1884,12 +1886,6 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     out = out.join(dt_u, on=["d", "t"], how="left").sort("r", "ud", "g", "__order")
     violations = (out.filter(broken)
                   .select(*(pl.col(k).alias(v) for k, v in names.items()), "deficit", "shortfall"))
-    # The reported shortfall is 0 within solver precision of the group's shortfall scale (its largest requirement),
-    # as nodeGroup_slack_reserve (process_outputs.calc_slacks.snap_slack_variables); the check above reads the
-    # solution's value.
-    from flextool.process_outputs._solver_noise import snap_slack_expr
-
-    out = out.with_columns(shortfall=snap_slack_expr(pl.col("shortfall"), pl.col("__scale")))
     measures = ["requirement", "requirement_timeseries", "requirement_dynamic", "requirement_n_1"]
     summary = out.select(*(pl.col(k).alias(v) for k, v in names.items()),
                          *((pl.col(c) + 0.0).alias(c) for c in measures),

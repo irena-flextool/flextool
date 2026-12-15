@@ -1,14 +1,31 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
+from flextool.process_outputs._solver_noise import snap_within
 
 
-def _by_end(cap: pd.DataFrame, *frames: pd.DataFrame) -> pd.DataFrame:
-    """*cap* (process columns) on the (process, node) columns of *frames*: each end takes its connection's size."""
-    columns = frames[0].columns.union(frames[1].columns) if len(frames) > 1 else frames[0].columns
-    return pd.DataFrame(cap.reindex(columns=columns.get_level_values('process')).to_numpy(),
-                        index=cap.index, columns=columns)
+def _difference(a: pd.DataFrame, b: pd.DataFrame, floor_a: pd.DataFrame, floor_b: pd.DataFrame) -> pd.DataFrame:
+    """``a − b`` (a cell missing on one side counts as 0), exactly 0 within the floors of the two (_solver_noise)."""
+    return snap_within(a.sub(b, fill_value=0), floor_a.add(floor_b, fill_value=0))
+
+
+def _directions(frame: pd.DataFrame, s) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """The (process, node) frames of the four directional flows in *frame* (connection columns (process, source,
+    sink)): connection → left node, left node → connection, connection → right node, right node → connection."""
+    cols = frame.columns
+    parts = (
+        (frame[cols[cols.droplevel('source').isin(s.process_source)]], 'source'),
+        (frame[cols[cols.droplevel('sink').isin(s.process_source)]], 'sink'),
+        (frame[cols[cols.droplevel('source').isin(s.process_sink)]], 'source'),
+        (frame[cols[cols.droplevel('sink').isin(s.process_sink)]], 'sink'),
+    )
+    out = []
+    for part, level in parts:
+        part = part.copy()
+        part.columns = part.columns.droplevel(level)
+        part.columns.names = ['process', 'node']
+        out.append(part)
+    return tuple(out)
 
 
 def compute_connection_flows(par, s, v, r) -> None:
@@ -48,37 +65,26 @@ def compute_connection_flows(par, s, v, r) -> None:
     # For 1var: only one entry exists — left_to_conn and conn_to_right match,
     #           conn_to_left and right_to_conn are empty. The signed flow value
     #           naturally gives correct net flow and directional results.
-    conn_to_left = conn_flows[conn_flows.columns[conn_flows.columns.droplevel('source').isin(s.process_source)]]
-    left_to_conn = conn_flows[conn_flows.columns[conn_flows.columns.droplevel('sink').isin(s.process_source)]]
-    conn_to_right = conn_flows[conn_flows.columns[conn_flows.columns.droplevel('source').isin(s.process_sink)]]
-    right_to_conn = conn_flows[conn_flows.columns[conn_flows.columns.droplevel('sink').isin(s.process_sink)]]
+    conn_to_left, left_to_conn, conn_to_right, right_to_conn = _directions(conn_flows, s)
+    floors = r.flow_floor_dt.reindex(index=conn_flows.index, columns=conn_flows.columns).fillna(0.0)
+    floor_to_left, floor_left_to, floor_to_right, floor_right_to = _directions(floors, s)
 
-    conn_to_left.columns = conn_to_left.columns.droplevel('source')
-    left_to_conn.columns = left_to_conn.columns.droplevel('sink')
-    conn_to_right.columns = conn_to_right.columns.droplevel('source')
-    right_to_conn.columns = right_to_conn.columns.droplevel('sink')
+    # The net flows and the losses are differences of flows: within the floors of the flows they are 0
+    # (_solver_noise).
+    def _proc(frame: pd.DataFrame) -> pd.DataFrame:
+        return frame.droplevel('node', axis=1)
 
-    conn_to_left.columns.names = ['process', 'node']
-    left_to_conn.columns.names = ['process', 'node']
-    conn_to_right.columns.names = ['process', 'node']
-    right_to_conn.columns.names = ['process', 'node']
-
-    # The net flows and the losses are differences of flows: within solver precision of the connection's size
-    # (its capacity, or the flows themselves when larger) they are 0 (_solver_noise.snap_difference).
-    conns = conn_flows.columns.get_level_values('process').unique()
-    cap = capacity_by_step(r.entity_all_capacity, conn_flows.index, conns)
-    r.connection_dt = snap_difference(conn_to_right.droplevel('node', axis=1),
-                                      conn_to_left.droplevel('node', axis=1), fill_value=0, scale=cap)
+    r.connection_dt = _difference(_proc(conn_to_right), _proc(conn_to_left),
+                                  _proc(floor_to_right), _proc(floor_to_left))
     # Losses = total_out - total_in (negative when energy is lost in connections)
-    r.connection_losses_dt = snap_difference(
-        conn_to_left.droplevel('node', axis=1).add(conn_to_right.droplevel('node', axis=1), fill_value=0),
-        left_to_conn.droplevel('node', axis=1).add(right_to_conn.droplevel('node', axis=1), fill_value=0),
-        fill_value=0, scale=cap,
+    r.connection_losses_dt = _difference(
+        _proc(conn_to_left).add(_proc(conn_to_right), fill_value=0),
+        _proc(left_to_conn).add(_proc(right_to_conn), fill_value=0),
+        _proc(floor_to_left).add(_proc(floor_to_right), fill_value=0),
+        _proc(floor_left_to).add(_proc(floor_right_to), fill_value=0),
     )
-    r.connection_to_left_node__dt = snap_difference(conn_to_left, left_to_conn, fill_value=0,
-                                                    scale=_by_end(cap, conn_to_left, left_to_conn))
-    r.connection_to_right_node__dt = snap_difference(conn_to_right, right_to_conn, fill_value=0,
-                                                     scale=_by_end(cap, conn_to_right, right_to_conn))
+    r.connection_to_left_node__dt = _difference(conn_to_left, left_to_conn, floor_to_left, floor_left_to)
+    r.connection_to_right_node__dt = _difference(conn_to_right, right_to_conn, floor_to_right, floor_right_to)
     # v_flow is MW — multiply by step_duration for MWh, then weight each
     # (d, t) by par.timestep_weight (=1.0 with no/uniform timeset_weights →
     # byte-identical) before the period sum and annualisation.

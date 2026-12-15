@@ -74,7 +74,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from flextool.process_outputs._solver_noise import snap_difference
+from flextool.process_outputs._solver_noise import snap_within
 
 #: The bands of the envelope tables, in table order.
 UP_BANDS = ("units_up", "storage_up", "vre_up", "connections_up")
@@ -375,11 +375,16 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
     flow_keys = pd.MultiIndex.from_arrays([p, np.where(is_in, src, p), np.where(is_in, p, snk)])
     f2 = np.nan_to_num(r.flow_dt.reindex(index=rows, columns=flow_keys).to_numpy(dtype=float), nan=0.0)
     unitsize = par.entity_unitsize.reindex(p).to_numpy(dtype=float)
+    # The floors (_solver_noise) of the flow and of the capacity terms, for the rooms below.
+    ff2 = np.nan_to_num(r.flow_floor_dt.reindex(index=rows, columns=flow_keys).to_numpy(dtype=float))
+    thr_next = nx.frame(r.step_thresholds_dt).fillna(0.0)
 
     # U: units online in both steps (online processes not left out by the solve that realized t⁺), else the
     # built capacity at d⁺.
     built = nx.by_period(r.entity_all_capacity, procs).to_numpy(dtype=float, copy=True)
     cap_u = built.copy()
+    f_built = np.nan_to_num(nx.by_period(r.capacity_floor_d, procs).to_numpy(dtype=float))
+    f_cap_u = f_built.copy()
     online = np.zeros((n_rows, n_arcs), dtype=bool)
     shutdown = np.zeros((n_rows, n_arcs))
     on_pos = np.flatnonzero(procs.isin(s.process_online))
@@ -393,6 +398,9 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
         online[:, on_pos] = on
         units_both = np.where(on, online_next - startup_next, 0.0)
         cap_u[:, on_pos] = np.where(on, units_both * unitsize[on_pos][None, :], cap_u[:, on_pos])
+        unit_floor = (thr_next["v_online_linear"] + thr_next["v_startup_linear"]).to_numpy(dtype=float)
+        f_cap_u[:, on_pos] = np.where(on, unit_floor[:, None] * np.abs(unitsize[on_pos])[None, :],
+                                      f_cap_u[:, on_pos])
         # A link carried from the previous roll: the model's carried ramp row has no shut-down floor term
         # (core._ramp._eq_ramp: F[d′,t′] → 0), so the stopping units' output stays in f₂ there.
         shutdown[:, on_pos] = np.where(on & ~nx.carried[:, None], shutdown_next, 0.0)
@@ -406,7 +414,10 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
         floor_now = np.where(fl_on, np.nan_to_num(floor.reindex(rows).to_numpy(dtype=float)), 0.0)
         floor_next = np.where(fl_on, np.nan_to_num(nx.frame(floor).to_numpy(dtype=float)), 0.0)
         f2[:, fl_pos] -= floor_now * unitsize[fl_pos][None, :] * shutdown[:, fl_pos]
+        ff2[:, fl_pos] += (np.abs(floor_now * unitsize[fl_pos][None, :])
+                           * thr_next["v_shutdown_linear"].to_numpy(dtype=float)[:, None])
         low = floor_next * cap_u[:, fl_pos]
+        f_low = np.abs(floor_next) * f_cap_u[:, fl_pos]
         del floor_now, floor_next
     del shutdown
 
@@ -417,37 +428,48 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
     if len(k_pos):
         kappa_all[:, k_pos] = np.nan_to_num(nx.frame(kappa).to_numpy(dtype=float), nan=1.0)
     cap = cap_u * kappa_all
+    f_cap = f_cap_u * np.abs(kappa_all)
     if online.any():
         kappa_on = np.ones((n_rows, n_arcs))
         ko_pos, kappa_o = _arc_columns(getattr(par, "process_arc_online_cap_coef_dt", None), arcs)
         if len(ko_pos):
             kappa_on[:, ko_pos] = np.nan_to_num(nx.frame(kappa_o).to_numpy(dtype=float), nan=1.0)
         cap = np.where(online, np.minimum(cap_u * kappa_on, built * kappa_all), cap)
+        f_cap = np.where(online, f_cap_u * np.abs(kappa_on) + f_built * np.abs(kappa_all), f_cap)
         del kappa_on
-    del online, kappa_all, built
+    del online, kappa_all, built, f_built
     pot = r.potentialVREgen_dt
     vre_cols = pd.MultiIndex.from_arrays([p, snk], names=["process", "node"])
     vre_pos = np.flatnonzero(np.asarray(vre_cols.isin(pot.columns)) & ~is_in)
     # The potential frame applies to the VRE arcs of the VRE band only: a VRE unit that touches a storage node is
     # in the storage band.
     shift_pos = vre_pos[arc_storage[vre_pos] == ""]
-    delta_p = None
+    pot_floor = r.potentialVREgen_floor_dt
+    delta_p = f_delta = None
     if len(vre_pos):
         pot_next = np.nan_to_num(nx.frame(pot, columns=vre_cols[vre_pos]).to_numpy(dtype=float))
+        f_pot_next = np.nan_to_num(nx.frame(pot_floor, columns=vre_cols[vre_pos]).to_numpy(dtype=float))
         cap[:, vre_pos] = pot_next
+        f_cap[:, vre_pos] = f_pot_next
         if len(shift_pos):
             at = pd.Index(vre_pos).get_indexer(shift_pos)
             pot_now = np.nan_to_num(pot.reindex(index=rows, columns=vre_cols[shift_pos]).to_numpy(dtype=float))
+            f_pot_now = np.nan_to_num(pot_floor.reindex(index=rows, columns=vre_cols[shift_pos])
+                                      .to_numpy(dtype=float))
             delta_p = pot_next[:, at] - pot_now
-            del pot_now
-        del pot_next
+            f_delta = f_pot_next[:, at] + f_pot_now
+            del pot_now, f_pot_now
+        del pot_next, f_pot_next
 
-    # The rooms are differences of model quantities: 0 within solver precision of their size (_solver_noise).
-    up_a = snap_difference(cap, f2)
+    # The rooms are differences of model quantities: 0 within the floors of the operands (_solver_noise).
+    up_a = snap_within(cap - f2, f_cap + ff2)
+    f_up = f_cap + ff2
     down_a = f2.copy()
+    f_down = ff2.copy()
     if low is not None:
-        down_a[:, fl_pos] = snap_difference(down_a[:, fl_pos], low)
-    del cap, low
+        down_a[:, fl_pos] = snap_within(down_a[:, fl_pos] - low, ff2[:, fl_pos] + f_low)
+        f_down[:, fl_pos] = ff2[:, fl_pos] + f_low
+    del cap, low, f_cap, ff2
 
     # Coarse processes: the coarse step durations in ρ̄; no room on the rows inside a coarse step.
     rate_row = 60.0 * (dur + dur_next) / 2.0
@@ -516,8 +538,9 @@ def _unit_contributions(par, s, r, nx: _Next, dur, dur_next, shared: _Shared):
     sink_up, sink_down = up_a[:, sink_idx], down_a[:, sink_idx]
     if delta_p is not None:
         at = pd.Index(sink_idx).get_indexer(shift_pos)
-        sink_up[:, at] = snap_difference(sink_up[:, at], delta_p)
-        sink_down[:, at] = snap_difference(sink_down[:, at], -delta_p)
+        sink_up[:, at] = snap_within(sink_up[:, at] - delta_p, f_up[:, sink_idx][:, at] + f_delta)
+        sink_down[:, at] = snap_within(sink_down[:, at] + delta_p, f_down[:, sink_idx][:, at] + f_delta)
+    del f_up, f_down
     slope_now_d = np.nan_to_num(par.process_slope.reindex(index=rows, columns=procs[direct_pos])
                                 .to_numpy(dtype=float), nan=1.0)
     f2_d, up_d, down_d = f2[:, direct_pos], up_a[:, direct_pos], down_a[:, direct_pos]
@@ -583,6 +606,16 @@ def _connection_contributions(par, s, r, nx: _Next, shared: _Shared):
     keys = pd.MultiIndex.from_arrays([ends["process"], ends["node"]], names=["process", "node"])
     fin = fin.loc[:, ~fin.columns.duplicated()] if fin.shape[1] else fin
     f_in = np.nan_to_num(fin.reindex(index=rows, columns=keys).to_numpy(dtype=float))
+    # The floor of each end's flow (_solver_noise): the floors of its two directions.
+    floors = r.flow_floor_dt
+    f_f_in = np.zeros_like(f_in)
+    if floors.shape[1]:
+        by_end = pd.concat([floors.T.groupby(level=["process", "source"]).sum().T.rename_axis(
+                                columns=["process", "node"]),
+                            floors.T.groupby(level=["process", "sink"]).sum().T.rename_axis(
+                                columns=["process", "node"])], axis=1)
+        by_end = by_end.T.groupby(level=["process", "node"]).sum().T
+        f_f_in = np.nan_to_num(by_end.reindex(index=rows, columns=keys).to_numpy(dtype=float))
 
     unitsize = par.entity_unitsize.reindex(conn).to_numpy(dtype=float)
     online_next = nx.frame(r.process_online_dt, columns=conn).to_numpy(dtype=float)
@@ -593,14 +626,19 @@ def _connection_contributions(par, s, r, nx: _Next, shared: _Shared):
     avail = np.nan_to_num(nx.frame(par.process_availability, columns=conn).to_numpy(dtype=float), nan=1.0)
     # Availability derates the built capacity; the units online have their full capacity (maxFlow_online).
     cap = np.where(online, np.minimum((online_next - startup_next) * unitsize[None, :], built * avail), built * avail)
+    thr_next = nx.frame(r.step_thresholds_dt).fillna(0.0)
+    f_built = np.nan_to_num(nx.by_period(r.capacity_floor_d, conn).to_numpy(dtype=float)) * np.abs(avail)
+    unit_floor = (thr_next["v_online_linear"] + thr_next["v_startup_linear"]).to_numpy(dtype=float)
+    f_cap = np.where(online, unit_floor[:, None] * np.abs(unitsize)[None, :] + f_built, f_built)
+    f_res = thr_next["v_reserve"].to_numpy(dtype=float)[:, None] * np.abs(unitsize)[None, :]
     slope = np.nan_to_num(nx.frame(par.process_slope, columns=conn).to_numpy(dtype=float), nan=1.0)
     res = nx.frame(shared.reserves)
     r_up = np.nan_to_num(res.reindex(columns=pd.MultiIndex.from_arrays(
         [ends["process"], ["up"] * len(ends), ends["node"]])).to_numpy(dtype=float))
     r_down = np.nan_to_num(res.reindex(columns=pd.MultiIndex.from_arrays(
         [ends["process"], ["down"] * len(ends), ends["node"]])).to_numpy(dtype=float))
-    up = snap_difference(cap, f_in + r_up)   # 0 within solver precision (_solver_noise)
-    down = snap_difference(f_in + cap * slope, r_down)
+    up = snap_within(cap - f_in - r_up, f_cap + f_f_in + f_res)   # 0 within the operands' floors (_solver_noise)
+    down = snap_within(f_in + cap * slope - r_down, f_f_in + f_cap * np.abs(slope) + f_res)
     coarse_dur = par.process_coarse_step_duration_dt
     if coarse_dur.shape[1] > 0:
         last = par.process_coarse_step_last_dt.reindex(index=rows, columns=conn).to_numpy(dtype=float)
@@ -733,7 +771,12 @@ def _storage_state(par, s, v, r, nx: _Next, dur_next: np.ndarray) -> "tuple[pd.I
     snk = flow.columns.get_level_values("sink")
     out_of = flow.loc[:, src.isin(stores)].T.groupby(level="source").sum().T.reindex(columns=stores)
     into = flow.loc[:, snk.isin(stores)].T.groupby(level="sink").sum().T.reindex(columns=stores)
-    draw = snap_difference(out_of.fillna(0.0), into.fillna(0.0)).reindex(rows).to_numpy(dtype=float)
+    floors = r.flow_floor_dt
+    f_out = floors.loc[:, src.isin(stores)].T.groupby(level="source").sum().T.reindex(columns=stores)
+    f_into = floors.loc[:, snk.isin(stores)].T.groupby(level="sink").sum().T.reindex(columns=stores)
+    f_draw = (f_out.fillna(0.0) + f_into.fillna(0.0)).reindex(rows).to_numpy(dtype=float)
+    draw = snap_within((out_of.fillna(0.0) - into.fillna(0.0)).reindex(rows).to_numpy(dtype=float),
+                       np.nan_to_num(f_draw))
     unitsize = par.entity_unitsize.reindex(stores).to_numpy(dtype=float)
     state_tab = v.state.reindex(columns=stores)
     state_now = state_tab.reindex(index=rows).to_numpy(dtype=float)
@@ -760,11 +803,15 @@ def _storage_state(par, s, v, r, nx: _Next, dur_next: np.ndarray) -> "tuple[pd.I
         state = np.where(np.isnan(linked), state_now, linked)
     state = state * unitsize[None, :]
     capacity = nx.by_period(r.entity_all_capacity, stores).to_numpy(dtype=float)
-    # Differences of model quantities: 0 within solver precision of their size (_solver_noise).
-    size = capacity / dur_next[:, None]   # the storage's size as a rate: the scale of the noise rule
-    room_up_s = np.clip(snap_difference(state / dur_next[:, None], draw, scale=size), 0.0, None)
-    room_down_s = np.clip(snap_difference(snap_difference(capacity, state) / dur_next[:, None], -draw, scale=size),
-                          0.0, None)
+    # Differences of model quantities: 0 within the floors of the operands (_solver_noise): the state's (its
+    # threshold × unit size), the capacity's and the draw's.
+    f_state = (nx.frame(r.step_thresholds_dt).fillna(0.0)["v_state"].to_numpy(dtype=float)[:, None]
+               * np.abs(unitsize)[None, :])
+    f_capacity = np.nan_to_num(nx.by_period(r.capacity_floor_d, stores).to_numpy(dtype=float))
+    rate = dur_next[:, None]
+    room_up_s = np.clip(snap_within(state / rate - draw, f_state / rate + f_draw), 0.0, None)
+    room_down_s = np.clip(snap_within(snap_within(capacity - state, f_capacity + f_state) / rate + draw,
+                                      (f_capacity + f_state) / rate + f_draw), 0.0, None)
     return stores, room_up_s, room_down_s
 
 

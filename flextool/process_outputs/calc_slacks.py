@@ -1,8 +1,6 @@
-import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight, weighted_period_average
-from flextool.process_outputs._solver_noise import snap_slack
 
 
 def reserve_period_average(frame: pd.DataFrame, par, reduced_cells=None) -> pd.DataFrame:
@@ -48,87 +46,6 @@ def inertia_limit_on_slack_cells(limit: pd.DataFrame, q_inertia: pd.DataFrame) -
     return on_cells.fillna(0.0)
 
 
-def _snapped(q: pd.DataFrame, to_mw, scales) -> pd.DataFrame:
-    """*q* (a slack variable in its LP unit) with 0 in the cells whose MW value ``to_mw(q)`` is solver noise against
-    the largest of *scales* (frames in MW; a missing or empty cell adds nothing) and the variable's own unit
-    ``to_mw(1)`` (_solver_noise.snap_slack)."""
-    if q.empty:
-        return q
-    ones = pd.DataFrame(1.0, index=q.index, columns=q.columns)
-    mw = to_mw(q)
-    size = to_mw(ones).reindex_like(mw)
-    for scale in scales:
-        size = pd.DataFrame(np.fmax(size.to_numpy(dtype=float), scale.reindex_like(mw).to_numpy(dtype=float)),
-                            index=mw.index, columns=mw.columns)
-    return q.mask(snap_slack(mw, size).eq(0.0).reindex_like(q).fillna(False).astype(bool), 0.0)
-
-
-def _by_node(flows: pd.DataFrame, level: str, nodes: pd.Index) -> pd.DataFrame:
-    """Σ |flow| of the arcs of *flows* (columns ``(process, source, sink)``) whose *level* is each of *nodes*."""
-    return flows.abs().T.groupby(level=level).sum().T.reindex(columns=nodes)
-
-
-def node_balance_scale(par, r, q: pd.DataFrame) -> list[pd.DataFrame]:
-    """The size of the balance rows of the nodes of *q* (MW per step): the inflow ``|inflow| / Δt``, the flows into
-    the node and the flows out of it (Σ |flow| of ``r.flow_dt``), as frames for :func:`_snapped`."""
-    nodes = q.columns
-    inflow = par.node_inflow.reindex(columns=nodes).abs().div(par.step_duration, axis=0)
-    return [inflow, _by_node(r.flow_dt, 'sink', nodes), _by_node(r.flow_dt, 'source', nodes)]
-
-
-def snap_slack_variables(par, s, v, r) -> None:
-    """Set the slack variables of *v* to exactly 0 where they are solver noise, in place, before any result reads
-    them: every slack table, group sum, period sum, penalty and share is then computed from the snapped values.
-
-    A slack is noise where ``|slack| ≤ 1e-6 · scale`` in MW (_solver_noise.snap_slack), scale the size of the
-    constraint it relaxes or the slack variable's own unit when that is larger:
-
-    * ``q_state_up`` / ``q_state_down`` (loss of load, excess load): the node's ``|inflow| / Δt``, the Σ |flow|
-      into and out of the node (``r.flow_dt``), ``node_capacity_for_scaling``;
-    * ``q_reserve``: the reserve shortfall scale (the largest requirement of the group; the reservation of a
-      timeseries group);
-    * ``q_inertia``: the inertia limit of the step;
-    * ``q_non_synchronous``: ``group_capacity_for_scaling`` and the Σ ``|inflow| / Δt`` of the group's nodes;
-    * ``q_capacity_margin``: ``group_capacity_for_scaling`` and the requirement of the capacity margin report.
-
-    A cell without any scale keeps the absolute rule alone.
-    """
-    ncs = par.node_capacity_for_scaling
-    for name in ('q_state_up', 'q_state_down'):
-        q = getattr(v, name)
-        if not q.empty:
-            setattr(v, name, _snapped(q, lambda f: f.mul(ncs[f.columns]), node_balance_scale(par, r, q)))
-
-    if not v.q_reserve.empty:
-        shortfall_scale = par.reserve_upDown_group_shortfall_scale.reindex(columns=v.q_reserve.columns)
-        v.q_reserve = _snapped(v.q_reserve, lambda f: f.mul(shortfall_scale, axis=1), [])
-
-    if not v.q_inertia.empty:
-        limit = inertia_limit_on_slack_cells(par.group_inertia_limit, v.q_inertia)
-        v.q_inertia = _snapped(v.q_inertia, lambda f: f.mul(limit), [])
-
-    gcs = par.group_capacity_for_scaling
-    if not v.q_non_synchronous.empty:
-        q = v.q_non_synchronous
-        gn = s.group_node[s.group_node.get_level_values('group').isin(q.columns)
-                          & s.group_node.get_level_values('node').isin(par.node_inflow.columns)]
-        demand = par.node_inflow[gn.get_level_values('node')].abs().div(par.step_duration, axis=0)
-        demand.columns = gn.get_level_values('group')
-        demand = demand.T.groupby(level='group').sum().T.reindex(columns=q.columns)
-        v.q_non_synchronous = _snapped(q, lambda f: f.mul(gcs[s.groupNonSync]), [demand])
-
-    if not v.q_capacity_margin.empty:
-        q = v.q_capacity_margin
-        scales = []
-        report = getattr(v, 'capacity_margin_report', None)
-        if report is not None and report.height > 0:
-            req = report.select('period', 'group', 'requirement').to_pandas()
-            req['requirement'] = req['requirement'].abs()
-            scales.append(req.groupby(['period', 'group'])['requirement'].max().unstack('group')
-                          .rename_axis(index=q.index.name))
-        v.q_capacity_margin = _snapped(q, lambda f: f.mul(gcs[s.groupCapacityMargin]), scales)
-
-
 def compute_slacks(par, s, v, r) -> None:
     """Compute slack and reserve quantities.
 
@@ -153,8 +70,9 @@ def compute_slacks(par, s, v, r) -> None:
       p_inflation_factor_operations_yearly``.  No step_duration, no
       timestep_weight, no period_share division (it is already a per-period
       quantity).
+
+    The slack variables are read snapped (exactly 0 within the solver's noise, engine.output._solution_noise).
     """
-    snap_slack_variables(par, s, v, r)
     # Per-step scaling factor for all per-(d, t) cost terms:
     # step_duration × timestep_weight.  Combined once for readability.
     step_x_rp = par.step_duration.mul(par.timestep_weight, axis=0)

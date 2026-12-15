@@ -15,8 +15,8 @@ first period, invested summed over the periods (filled cells only: an empty cell
 decision), total in the last period]``, with ``divested`` (summed) and ``in_construction`` (last period) only when
 a listed entity has one.  No total over entities: units and storages of different carriers do not add up (C1-R1).
 
-**Slacks**: for each penalised slack table (:data:`~flextool.assistant.results._slacks.SLACKS`) with a value of at
-least :data:`SLACK_MIN`, its number of entries and its largest one ``[[entity levels], period, value]``; no sums
+**Slacks**: for each penalised slack table (:data:`~flextool.assistant.results._slacks.SLACKS`) with a nonzero
+value (solver noise is exactly 0 in the results), its number of entries and its largest one ``[[entity levels], period, value]``; no sums
 over nodes, groups or periods.
 
 No number is read from a run whose results may not be used.
@@ -37,7 +37,6 @@ COSTS_TABLE = "costs_discounted_p_"
 #: The capacity tables of the overview: (key, table, the level that names the entity).
 CAPACITY_TABLES = (("unit", "unit_capacity_ed_p", "unit"), ("connection", "connection_capacity_ed_p", "connection"),
                    ("storage", "storage_capacity_ed_p", "storage"))
-SLACK_MIN = 1e-6
 #: The columns of a capacity class's rows; a class with divested or in-construction capacity gives its own.
 CAPACITY_COLUMNS = ["entity", "existing", "invested", "total"]
 COST_UNIT_TEXT = "discounted, all periods ({table}); compare runs over the same periods; penalty_cost: slack penalties"
@@ -197,8 +196,8 @@ def _capacity_part(meta: dict, rows: list[CapacityRow], level: str, cap: int) ->
 
 
 def read_slacks(folder: Path) -> list[list]:
-    """``[slack, table, unit, entries, largest, largest_scaled]`` of every slack table with a value of at least
-    :data:`SLACK_MIN`; largest is ``[[entity levels], period, value]``, largest_scaled its rounded copy in a larger
+    """``[slack, table, unit, entries, largest, largest_scaled]`` of every slack table with a nonzero value;
+    largest is ``[[entity levels], period, value]``, largest_scaled its rounded copy in a larger
     unit (``None`` when it gets none; the overview leaves the column out when no slack has one)."""
     import polars as pl
 
@@ -213,7 +212,7 @@ def read_slacks(folder: Path) -> list[list]:
             long = _long(table)
         except ToolError:
             continue
-        long = long.filter(pl.col("value").abs() >= SLACK_MIN)
+        long = long.filter(pl.col("value").abs() > 0.0)
         if long.height == 0:
             continue
         levels = [c for c in long.columns if c not in ("period", "value")]

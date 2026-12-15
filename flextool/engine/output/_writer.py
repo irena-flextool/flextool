@@ -480,6 +480,9 @@ def write_outputs_for_solve(
             # The objective constant the solver's own objective leaves out
             # (absent on a polar-high whose HiGHS handle includes it).
             obj_offset=float(getattr(sol, "obj_offset", 0.0) or 0.0),
+            # The values with the solver noise snapped (_solution_noise.snap_solution) and their floors.
+            col_value=sol.col_value,
+            noise_floors=getattr(sol, "flextool_noise_floors", None),
         )
     except Exception as exc:  # noqa: BLE001
         _logger.warning(

@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference
+from flextool.process_outputs._solver_noise import snap_within
 from flextool.process_outputs.calc_capacity_flows import flows_with_startup
 
 
@@ -371,11 +371,15 @@ def compute_costs(par, s, v, r) -> None:
     flow_into_node_grouped = flow_into_node.T.groupby(level=[0, 2, 3]).sum().T
     flow_outof_node_grouped = flow_outof_node.T.groupby(level=[0, 1, 3]).sum().T
 
-    # Within solver precision of the process's size (its capacity) the net flow is 0 (_solver_noise).
-    net_columns = flow_outof_node_grouped.columns.union(flow_into_node_grouped.columns)
-    process_cap = capacity_by_step(r.entity_all_capacity, r.flow_dt.index, net_columns.get_level_values(0))
-    process_cap.columns = net_columns
-    net_flow = snap_difference(flow_outof_node_grouped, flow_into_node_grouped, fill_value=0, scale=process_cap)
+    # Within the floors of its flows the net flow is 0 (_solver_noise).
+    taken_floor = flows_with_startup(r, floor=True)
+    floor_outof = taken_floor[flow_outof_cols.droplevel('commodity')]
+    floor_outof.columns = flow_outof_node.columns
+    floor_into = r.flow_floor_dt[flow_into_cols.droplevel('commodity')]
+    floor_into.columns = flow_into_node.columns
+    net_floor = (floor_outof.T.groupby(level=[0, 1, 3]).sum().T
+                 .add(floor_into.T.groupby(level=[0, 2, 3]).sum().T, fill_value=0))
+    net_flow = snap_within(flow_outof_node_grouped.sub(flow_into_node_grouped, fill_value=0), net_floor)
     # Emissions are physical MWh, so only step_duration applies here (no
     # timestep_weight).  timestep_weight is added downstream on the monetary
     # group_cost_co2_dt to match the objective's CO2-price term

@@ -319,13 +319,13 @@ def _compute_bar_layout(
                                     vals = df_sub.xs(s, level=stack_level_names[0], axis=1)
                                 except (KeyError, TypeError):
                                     continue
-                                if (vals.abs() > 1e-6).any().any():
+                                if (vals.abs() > 0).any().any():
                                     items.append(str(s))
                             if not items:
                                 items = [str(s) for s in all_stacks]
                         else:
                             # Single-level columns after subplot extraction
-                            items = [str(c) for c in df_sub.columns if (df_sub[c].abs() > 1e-6).any()]
+                            items = [str(c) for c in df_sub.columns if (df_sub[c].abs() > 0).any()]
                             if not items:
                                 items = [str(c) for c in df_sub.columns]
                     else:
@@ -497,8 +497,8 @@ def _build_bar_figure(
         """Return bars_only_h for one subplot, applying pruning."""
         df_s = df_sub_raw
         if skip_data_with_only_zeroes:
-            df_s = df_s.loc[:, (df_s.abs() > 1e-6).any(axis=0)]
-            df_s = df_s.loc[(df_s.abs() > 1e-6).any(axis=1)]
+            df_s = df_s.loc[:, (df_s.abs() > 0).any(axis=0)]
+            df_s = df_s.loc[(df_s.abs() > 0).any(axis=1)]
         if df_s.empty:
             return BAR_HEIGHT  # minimum
 
@@ -518,8 +518,8 @@ def _build_bar_figure(
             if df_data.empty:
                 return 0.0
 
-            # Boolean mask: True where |v| > 1e-6 (row has any non-zero).
-            row_has_data = (df_data.abs() > 1e-6).any(axis=1)
+            # Boolean mask: True where |v| > 0 (row has any non-zero; noise is exactly 0 in the results).
+            row_has_data = (df_data.abs() > 0).any(axis=1)
 
             # --- Case A: simple bars ---------------------------------------
             if not grouped_bar_levels:
@@ -686,9 +686,9 @@ def _build_bar_figure(
         if skip_data_with_only_zeroes:
             df_sub = df_sub.copy()
             # Drop all-zero columns (removes empty grouped bars)
-            df_sub = df_sub.loc[:, (df_sub.abs() > 1e-6).any(axis=0)]
+            df_sub = df_sub.loc[:, (df_sub.abs() > 0).any(axis=0)]
             # Drop all-zero rows (removes empty bar positions)
-            df_sub = df_sub.loc[(df_sub.abs() > 1e-6).any(axis=1)]
+            df_sub = df_sub.loc[(df_sub.abs() > 0).any(axis=1)]
 
         # Get unique group combinations from df_sub
         if not expand_axis_levels:
@@ -751,7 +751,7 @@ def _build_bar_figure(
                     df_group = df_group.to_frame()
                 # Per-group row filtering
                 if skip_data_with_only_zeroes:
-                    has_data = (df_group.abs() > 1e-6).any(axis=1)
+                    has_data = (df_group.abs() > 0).any(axis=1)
                     row_items = [v for v in index_order
                                  if v in has_data.index and has_data.loc[v]]
                 else:
@@ -788,7 +788,7 @@ def _build_bar_figure(
                 # the non-empty slot uses the GLOBAL group count to match
                 # what _plot_grouped_bars draws.
                 if skip_data_with_only_zeroes:
-                    pruned = row_data.loc[:, (row_data.abs() > 1e-6).any(axis=0)]
+                    pruned = row_data.loc[:, (row_data.abs() > 0).any(axis=0)]
                     if pruned.empty:
                         return BAR_HEIGHT
                 elif row_data.empty:
@@ -796,7 +796,7 @@ def _build_bar_figure(
                 return _slot_height_for_n_grouped(global_n_grouped)
             # Simple bars (no grouping) — unchanged.
             if skip_data_with_only_zeroes:
-                row_data = row_data.loc[:, (row_data.abs() > 1e-6).any(axis=0)]
+                row_data = row_data.loc[:, (row_data.abs() > 0).any(axis=0)]
             if row_data.empty:
                 return BAR_HEIGHT
             return _slot_height_for_n_grouped(1)

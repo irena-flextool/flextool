@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
-from flextool.process_outputs._solver_noise import capacity_by_step, snap_difference, snap_slack
+from flextool.process_outputs._solver_noise import snap_within
 
 #: The index / column levels whose values are entities (nodes, units, connections): an internal entity of a
 #: built-in storage in one of them is hidden from the table.
@@ -132,19 +132,12 @@ def storage_plan(par, s, v, r, debug):
     or follow_quantity), ``floor`` (follow_quantity), ``level``, ``shortfall`` (follow_quantity) and ``clipped``
     (the plan above the capacity of the solve).  Rows at those steps only.  Nothing without a plan.
 
-    The shortfall (the slack vq_follow_quantity_short) is 0 within solver precision of the node's largest
-    target, floor or level at the step (_solver_noise.snap_slack)."""
+    The shortfall is the slack vq_follow_quantity_short, exactly 0 within the solver's noise where the solution
+    is read (_solver_noise)."""
     plan = getattr(v, "storage_plan", None)
     if plan is None or plan.empty or plan.columns.nlevels < 2:
         return []
     plan = plan.copy()
-    parameter = plan.columns.get_level_values("parameter")
-    is_short = parameter == "shortfall"
-    if is_short.any():
-        short = plan.loc[:, is_short]
-        size = plan.loc[:, parameter.isin(["target", "floor", "level"])].abs().T.groupby(level="node").max().T
-        scale = size.reindex(columns=short.columns.get_level_values("node")).set_axis(short.columns, axis=1)
-        plan.loc[:, is_short] = snap_slack(short, scale)
     plan.columns = by_storage(plan.columns, s)
     return [(to_storage_unit(plan, s), 'storage_plan_dt_ep')]
 
@@ -176,14 +169,15 @@ def _arc(flow: pd.DataFrame, key: tuple) -> pd.Series:
     return flow[key] if key in flow.columns else pd.Series(0.0, index=flow.index)
 
 
-def built_in_flows_dt(s, r) -> dict[str, dict[str, pd.Series]]:
+def built_in_flows_dt(s, r, flows: "pd.DataFrame | None" = None) -> dict[str, dict[str, pd.Series]]:
     """``{storage: {into_storage, into_node, from_node, from_storage: MW per realised step}}`` of the built-in
     storages, from the flows of their internal connection (``r.flow_dt``: its arcs ``(p, node, p)`` and
     ``(p, p, node)``).  A connection is measured where it delivers
     (D46), so *into_storage* is the charge and *into_node* the discharge; the draws are the flows at the sending
     end.  A signed-flow connection (``method_2way_1var_off``) carries both directions in one value, positive from
-    its first node to its second; it has no losses."""
-    flow = r.flow_dt
+    its first node to its second; it has no losses.  *flows*: another frame of the flows' shape in place of
+    ``r.flow_dt`` (their floors, ``r.flow_floor_dt``)."""
+    flow = r.flow_dt if flows is None else flows
     state = {storage: node for node, storage in storage_of_node(s).items()}
     left, right = _ends(s)
     node_of = built_in_storage_nodes(s)
@@ -217,19 +211,20 @@ def storage_flow(par, s, v, r, debug):
     state = {storage: node for node, storage in storage_of_node(s).items()}
     conversion = unit_conversions(s)
     columns = {}
-    # The size of each storage's flows for the noise rule: the capacity of its connection (_solver_noise).
-    connection = {storage: p for storage, p in storage_flows(s)}
+    # The floors of the flows, for the losses (_solver_noise).
+    floors = built_in_flows_dt(s, r, flows=r.flow_floor_dt)
     for storage, f in parts.items():
         node, c = state[storage], conversion[storage]
-        size = capacity_by_step(r.entity_all_capacity, r.flow_dt.index, [connection[storage]]).sum(axis=1)
+        ff = {k: x.fillna(0.0) for k, x in floors[storage].items()}
         self_discharge = (r.self_discharge_loss_dt[node] if node in r.self_discharge_loss_dt.columns
                           else pd.Series(0.0, index=r.flow_dt.index))
         # The state side is in c × the storage's units, the node side in the node's (D57: each where measured).
         charge = f["into_storage"] / c
         values = {"charge": charge, "discharge": f["into_node"],
-                  # The losses are differences of flows: 0 within solver precision of the flow capacity.
-                  "charge_loss": snap_difference(f["from_node"], charge * c, scale=size),
-                  "discharge_loss": snap_difference(f["from_storage"] / c, f["into_node"] / c, scale=size),
+                  # The losses are differences of flows: 0 within the floors of the flows.
+                  "charge_loss": snap_within(f["from_node"] - charge * c, ff["from_node"] + ff["into_storage"]),
+                  "discharge_loss": snap_within((f["from_storage"] - f["into_node"]) / c,
+                                                (ff["from_storage"] + ff["into_node"]) / abs(c)),
                   "self_discharge": self_discharge.reindex(r.flow_dt.index, fill_value=0.0) / c}
         for parameter in FLOW_PARAMETERS:
             columns[(storage, parameter)] = values[parameter]

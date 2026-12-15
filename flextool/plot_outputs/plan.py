@@ -1584,9 +1584,9 @@ def _file_member_plans(
 
         # Apply skip_zeroes, multiply_by, timeline breaks
         if cfg.skip_data_with_only_zeroes:
-            df_fm = df_fm.loc[:, (df_fm.abs() > 1e-6).any()]
+            df_fm = df_fm.loc[:, (df_fm.abs() > 0).any()]
             if chart_type == 'bar':
-                df_fm = df_fm.loc[(df_fm.abs() > 1e-6).any(axis=1)]
+                df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
             if df_fm.empty:
                 continue
 
@@ -1715,7 +1715,7 @@ def compute_plot_plans_for_result(
         has_data = True
         if cfg.skip_data_with_only_zeroes:
             numeric = df_avail.select_dtypes(include='number')
-            has_data = not numeric.empty and (numeric.abs() >= 1e-6).any().any()
+            has_data = not numeric.empty and (numeric.abs() > 0).any().any()
         if not has_data:
             continue
         # Record availability regardless of whether plan generation succeeds

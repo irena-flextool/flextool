@@ -69,9 +69,11 @@ def _case(steps, inflow, potential, flow, weight, *, extra_node=None, periods=No
             [[x] for x in potential], index=dt, dtype=float,
             columns=pd.MultiIndex.from_tuples([("w", "n")], names=["process", "node"]),
         ),
-        # The VRE units' capacity: the largest potential (the noise scale of the curtailment, _solver_noise).
         entity_all_capacity=pd.DataFrame({"w": max(potential), "w2": max(potential)}, index=period_index),
     )
+    # Hand values carry no solver noise: the floors are 0 (process_outputs._solver_noise).
+    r.flow_floor_dt = r.flow_dt * 0.0
+    r.potentialVREgen_floor_dt = r.potentialVREgen_dt * 0.0
     v = types.SimpleNamespace(q_state_up=pd.DataFrame(), q_state_down=pd.DataFrame())
     return par, s, v, r
 

@@ -10,8 +10,8 @@ live, :func:`write_capacity_margin_report` evaluates the solve's capacity-margin
   forecast branch periods included), not filtered to the realized periods: :func:`read_capacity_margin_parts`
   concatenates them in solve order without dedup, so an invest solve's shortfall stays under its own name when a
   dispatch solve realizes the period;
-* warns (W-0530, one line per solve) about the groups and periods whose shortfall is above
-  ``1e-6 · group_capacity_for_scaling``; the debug log has ``<group>, <period>: <X> MW at <t> (penalty <Y> M CUR)``
+* warns (W-0530, one line per solve) about the groups and periods with a shortfall (the slack is exactly 0
+  within the solver's noise); the debug log has ``<group>, <period>: <X> MW at <t> (penalty <Y> M CUR)``
   for each.  The solve name tells a look-ahead period of one investment solve from the same period of the next.
 """
 from __future__ import annotations
@@ -29,22 +29,15 @@ _logger = logging.getLogger(__name__)
 
 REPORT_PREFIX = "capacity_margin_report"
 ENTITY_PREFIX = "capacity_margin_entity"
-#: A shortfall below this share of the group's scaling capacity is solver noise: no run-log line.
-SHORTFALL_TOLERANCE = 1e-6
 
 
-def shortfalls(summary: pl.DataFrame, gcs: "pl.DataFrame | None") -> "dict[tuple[str, str], str]":
+def shortfalls(summary: pl.DataFrame) -> "dict[tuple[str, str], str]":
     """``{(group, period): "<X> MW at <t> (penalty <Y> M CUR)"}`` of the rows of ``summary``
-    (:func:`capacity_margin_report`) whose shortfall is above ``SHORTFALL_TOLERANCE · gcs`` (``gcs``
-    ``(group, period, gcs)``; 1 where it has no row)."""
+    (:func:`capacity_margin_report`) with a shortfall (the slack, exactly 0 within the solver's noise:
+    ``engine.output._solution_noise``)."""
     if summary.height == 0:
         return {}
-    rows = summary
-    if gcs is not None and gcs.height > 0:
-        rows = rows.join(gcs, on=["group", "period"], how="left")
-    else:
-        rows = rows.with_columns(gcs=pl.lit(None, dtype=pl.Float64))
-    rows = rows.filter(pl.col("shortfall") > SHORTFALL_TOLERANCE * pl.col("gcs").fill_null(1.0))
+    rows = summary.filter(pl.col("shortfall") > 0.0)
     return {(str(r["group"]), str(r["period"])):
             f"{r['shortfall']:.6g} MW at {r['binding_time']} (penalty {r['penalty_cost']:.6g} M CUR)"
             for r in rows.iter_rows(named=True)}
@@ -68,14 +61,7 @@ def write_capacity_margin_report(sol: "Solution", flex_data, *, output_dir: Path
     output_dir.mkdir(parents=True, exist_ok=True)
     summary.write_parquet(output_dir / f"{REPORT_PREFIX}__{solve_name}.parquet")
     entity.write_parquet(output_dir / f"{ENTITY_PREFIX}__{solve_name}.parquet")
-    gcs_param = getattr(flex_data, "p_group_capacity_for_scaling", None)
-    gcs = None
-    if gcs_param is not None:
-        frame = gcs_param.frame
-        frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
-        gcs = frame.select(pl.col("g").cast(pl.Utf8).alias("group"), pl.col("d").cast(pl.Utf8).alias("period"),
-                           pl.col("value").cast(pl.Float64).alias("gcs"))
-    found = shortfalls(summary, gcs)
+    found = shortfalls(summary)
     if found:
         from flextool import run_warnings
         run_warnings.warn_grouped("W-0530", list(found), solve=solve_name, details=found)

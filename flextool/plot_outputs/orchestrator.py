@@ -801,11 +801,11 @@ def prepare_plot_data(
             df_fm = reattach_file_level_for_color(
                 df_fm, file_member, file_level_names, color_entity_class)
 
-        # Drop near-zero columns and rows when skip_data_with_only_zeroes is enabled
+        # Drop all-zero columns and rows when skip_data_with_only_zeroes is enabled (solver noise is exactly 0)
         if cfg.skip_data_with_only_zeroes:
-            df_fm = df_fm.loc[:, (df_fm.abs() > 1e-6).any()]
+            df_fm = df_fm.loc[:, (df_fm.abs() > 0).any()]
             if chart_type == 'bar':
-                df_fm = df_fm.loc[(df_fm.abs() > 1e-6).any(axis=1)]
+                df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
             if df_fm.empty:
                 continue
 
