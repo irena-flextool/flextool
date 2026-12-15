@@ -1275,8 +1275,9 @@ class TestResolveDispatchColorsAndOrder:
     Kind 2: special tokens (LossOfLoad, Charge, internal_losses, …)
             → ``categories.dispatch`` (exact); fixed pos/neg positions, so
             NOT placed in ``config_order``.
-    Kind 3: composite ``(process, node)`` / ``(connection)`` reprs and
-            node-level ``<unit>_out`` / ``<conn>_left`` columns (with optional
+    Kind 3: composite ``(process, node)`` / ``(connection)`` reprs and the
+            flow columns ``<unit> consumption``, ``<connection> import`` /
+            ``export``, ``<storage> discharge`` / ``charge`` (with optional
             ``_pos`` / ``_neg``) → entity name extracted, then ``entities``.
     """
 
@@ -1347,18 +1348,18 @@ class TestResolveDispatchColorsAndOrder:
         assert set(o1) == {"Wind", "Solar"}
         assert o1 != o2, "flowGroup band order ignored the flowGroup reorder"
 
-        # The unit 'wind' band ('wind_out') has its OWN position, independent
+        # The unit 'wind' band ('wind') has its OWN position, independent
         # of the flowGroup 'Wind' — reordering units reorders unit bands.
         u1 = {"entities": {"flowGroup": {"Wind": "#1"},
                            "unit": {"aaa": "#2", "wind": "#3"}}}
         u2 = {"entities": {"flowGroup": {"Wind": "#1"},
                            "unit": {"wind": "#3", "aaa": "#2"}}}
-        _, uo1 = ct.resolve_dispatch_colors_and_order(u1, ["wind_out", "aaa_out"])
-        _, uo2 = ct.resolve_dispatch_colors_and_order(u2, ["wind_out", "aaa_out"])
+        _, uo1 = ct.resolve_dispatch_colors_and_order(u1, ["wind", "aaa"])
+        _, uo2 = ct.resolve_dispatch_colors_and_order(u2, ["wind", "aaa"])
         assert uo1 != uo2, "unit band order ignored the unit reorder"
 
     def test_lookup_color_exact_case_before_case_insensitive(self):
-        """A node's 'wind_out' band must take the unit 'wind' COLOR, and a
+        """A node's 'wind' band must take the unit 'wind' COLOR, and a
         nodeGroup's 'Wind' aggregate the flowGroup 'Wind' colour — exact case
         wins before the case-insensitive fallback, so the two don't collapse."""
         ent = {"flowGroup": {"Wind": "#F1F1F1"}, "unit": {"wind": "#0A0A0A"}}
@@ -1413,15 +1414,15 @@ class TestResolveDispatchColorsAndOrder:
         assert colors["(coal, elecA)"] == "#212121"
         assert colors["(AC_link)"] == "#888888"
 
-    def test_node_level_suffix_columns(self):
+    def test_flow_suffix_columns(self):
         colors, _ = ct.resolve_dispatch_colors_and_order(
             self.TEMPLATE,
-            ["coal_out", "battery_in", "AC_link_left", "AC_link_right"],
+            ["battery consumption", "AC_link import", "AC_link export", "battery discharge"],
         )
-        assert colors["coal_out"] == "#212121"
-        assert colors["battery_in"] == "#43A047"
-        assert colors["AC_link_left"] == "#888888"
-        assert colors["AC_link_right"] == "#888888"
+        assert colors["battery consumption"] == "#43A047"
+        assert colors["AC_link import"] == "#888888"
+        assert colors["AC_link export"] == "#888888"
+        assert colors["battery discharge"] == "#43A047"
 
     def test_neg_color_on_split_parts(self):
         # Post-split columns as emitted by _order_dispatch_columns.

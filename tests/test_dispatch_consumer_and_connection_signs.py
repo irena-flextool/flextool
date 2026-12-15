@@ -181,6 +181,27 @@ class TestBidirectionalUnitNotDropped(unittest.TestCase):
         self.assertAlmostEqual(df["bu consumption"].sum(), -3.0, places=9)
 
 
+class TestBandAndUnitOfTheSameName(unittest.TestCase):
+    """A flow group band ``wind`` (member wind_1) and a unit ``wind`` outside it stay two columns."""
+
+    def test_band_and_unit_stay_apart(self) -> None:
+        res = TimeSeriesResults()
+        cols = pd.MultiIndex.from_tuples([(SCEN, "wind_1", NODE), (SCEN, "wind", NODE)],
+                                         names=["scenario", "e0", "e1"])
+        res.unit_outputNode_dt_ee = pd.DataFrame([[3.0, 1.0], [2.0, 1.0]], index=_dt_index(), columns=cols)
+        m = DispatchMappings()
+        m.dispatch_groups = _scen_indexed([{"group": GROUP}])
+        m.group_node = _scen_indexed([{"group": GROUP, "node": NODE}])
+        m.processGroup_Unit_to_group = _scen_indexed([{"group": GROUP, "group_aggregate": "wind"}])
+        m.processGroup_unit_to_node_members = _scen_indexed(
+            [{"group": GROUP, "group_aggregate": "wind", "process": "wind_1", "unit": "wind_1", "node": NODE}])
+        m.not_in_aggregate_unit_to_node = _scen_indexed(
+            [{"group": GROUP, "process": "wind", "unit": "wind", "node": NODE}])
+        df, _ = prepare_dispatch_data(res, m, SCEN, GROUP)
+        self.assertEqual(df["wind"].tolist(), [3.0, 2.0])
+        self.assertEqual(df["wind (unit)"].tolist(), [1.0, 1.0])
+
+
 class TestConnectionEndKeying(unittest.TestCase):
     """A connection's flow must be read from the ward frame keyed by the
     in-group node's physical end, not by the mapping's flow direction. A

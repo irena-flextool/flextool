@@ -52,7 +52,7 @@ Then, to collapse a collection of flows inside that dispatch view:
 
 - create or re-use a *separate* `flowGroup` (e.g. *all_VRE*)
 - set the flowGroup's parameter **flow_aggregator** to *dispatch_plots_only*
-- add the flows via `flowGroup__unit__node` or `flowGroup__connection__node` (e.g. *all_VRE__wind1__west*)
+- add the flows via `flowGroup__unit__node`, `flowGroup__connection__node` or `flowGroup__storage` (e.g. *all_VRE__wind1__west*)
 
 (Contrast with `flow_aggregator: standalone_aggregator_only`, which produces the flowGroup's own outputs — per-period `cumulative_flow` (MWh/a, scaled to a full year) / `average_flow` (MW) plus a signed net-flow timewise series — and does not interact with the dispatch table.)
 

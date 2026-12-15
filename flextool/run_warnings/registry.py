@@ -80,9 +80,11 @@ _SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The flowGroup has `flow_aggregator` set to a method other than `none`, which asks for aggregated "
             "flow results (dispatch-plot bands and/or standalone indicators), but it has no "
-            "`flowGroup__unit__node` or `flowGroup__connection__node` members. Its flow results are empty.\n\n"
+            "`flowGroup__unit__node`, `flowGroup__connection__node` or `flowGroup__storage` members (active in the "
+            "scenario). Its flow results are empty.\n\n"
             "**How to fix:** add the flows the group should aggregate as `flowGroup__unit__node` / "
-            "`flowGroup__connection__node` entities, or set `flow_aggregator` to `none` (or remove it)."
+            "`flowGroup__connection__node` / `flowGroup__storage` entities, or set `flow_aggregator` to `none` (or "
+            "remove it)."
         ),
     ),
     WarningSpec(

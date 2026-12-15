@@ -672,6 +672,15 @@ def prepare_dispatch_data(
                 _add_split(df_dispatch, flow_sum, f"{group_agg} import", f"{group_agg} export")
 
         # --- Process Not_in_aggregate entries (individual columns) ---
+        # A flow outside the bands whose name is a band's (a unit named as a flow group) gets its kind added, so
+        # that the two stay apart.
+        bands = {str(a) for frame in (unit_to_group_df, group_to_unit_df, connection_df)
+                 if frame is not None and not frame.empty
+                 for a in frame[frame['group'] == output_node_group]['group_aggregate'].unique()}
+
+        def own(name, kind: str) -> str:
+            return f"{name} ({kind})" if str(name) in bands else str(name)
+
         # Unit to node not in aggregate
         not_agg_unit_to_node = mappings.get_for_scenario('not_in_aggregate_unit_to_node', scenario)
         if not_agg_unit_to_node is not None and not not_agg_unit_to_node.empty:
@@ -682,8 +691,8 @@ def prepare_dispatch_data(
                 for _, row in entries.iterrows():
                     col_key = (row['unit'], row['node'])
                     if col_key in unit_output.columns:
-                        _add_split(df_dispatch, unit_output[col_key], str(row['process']),
-                                   f"{row['process']} consumption")
+                        unit = own(row['process'], 'unit')
+                        _add_split(df_dispatch, unit_output[col_key], unit, f"{unit} consumption")
 
         # Node to unit not in aggregate
         not_agg_node_to_unit = mappings.get_for_scenario('not_in_aggregate_node_to_unit', scenario)
@@ -698,8 +707,8 @@ def prepare_dispatch_data(
                         # ``unit_inputNode_dt_ee`` is already stored negated (consumption = negative; see
                         # out_flows.py): its negative part is the consumption.  A unit that also produces to the
                         # node keeps both columns (its output above, its consumption here).
-                        _add_split(df_dispatch, unit_input[col_key], str(row['process']),
-                                   f"{row['process']} consumption")
+                        unit = own(row['process'], 'unit')
+                        _add_split(df_dispatch, unit_input[col_key], unit, f"{unit} consumption")
 
         # Connections not in an aggregate (individual columns).  As with the
         # aggregate path, the two mapping tables are keyed by flow direction
@@ -724,7 +733,8 @@ def prepare_dispatch_data(
             )
             if series is None:
                 continue
-            _add_split(df_dispatch, series, f"{process} import", f"{process} export")
+            connection = own(process, 'connection')
+            _add_split(df_dispatch, series, f"{connection} import", f"{connection} export")
 
         # Built-in storages at the group's nodes (their internal connections are not in the result tables), each
         # by its charge and discharge, unless in a flow group's band.

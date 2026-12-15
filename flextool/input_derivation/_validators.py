@@ -1303,7 +1303,8 @@ def validate_group_output_memberships(db, logger: logging.Logger) -> None:
     * ``group.print_dispatch: yes`` with no ``group__node`` row
     * ``group.print_indicators: yes`` with no ``group__node`` row
     * ``flowGroup.flow_aggregator`` set to a non-``none`` method with no
-      ``flowGroup__unit__node`` **or** ``flowGroup__connection__node`` row
+      ``flowGroup__unit__node``, ``flowGroup__connection__node`` or ``flowGroup__storage`` row (a storage's is
+      its connection's ``flowGroup__connection__node``, the storage view)
 
     Additionally, a double-counting guard warns when a single flow arc
     ``(process, node)`` belongs to two or more *dispatch-bound* flowGroups

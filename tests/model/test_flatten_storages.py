@@ -614,6 +614,29 @@ def test_a_connection_in_a_flow_group_becomes_the_storage_member(tmp_path_factor
     assert _flows(new)[("bat|flow", "bat|state", "elec")][1] == pytest.approx(9.0, abs=1e-6)
 
 
+@pytest.mark.parametrize("members", [("chg", "dis"), ("chg",)])
+def test_units_in_a_flow_group_become_the_storage_member(tmp_path_factory, members) -> None:
+    """The unit twin of the flow-group case (R1; fg max_instant_flow 9 at elec): with both units' flows at elec in
+    fg (the charging draw and the discharge) the storage's net flow at elec is the member, the same model (the
+    discharge capped at 9); with only the charging unit's flow in fg the storage is left as it is."""
+    from tests.model.test_flowgroup_storage import _flow_group
+
+    units = _units(storage_state_start=0.0)
+    group = _flow_group(*(("flowGroup__unit__node", [u, "elec"]) for u in members), max_instant_flow=9.0)
+    path, (scenario,) = _make(tmp_path_factory, f"f_flowgroup_units_{len(members)}", _base(**R1_BASE),
+                              (units[0] + group[0], units[1] + group[1]))
+    out, result = _flatten(path)
+    if members == ("chg",):
+        assert not result.converted
+        assert "flowGroup fg has the flows at elec of chg but not of dis" in result.report_text()
+        return
+    assert list(result.converted) == ["bat"], result.report_text()
+    assert _entities(out, "flowGroup__storage") == {("fg", "bat")}
+    old, new = _solve(tmp_path_factory, path, scenario), _solve(tmp_path_factory, out, scenario)
+    _assert_same_model(old, new, UNIT_ARCS)
+    assert _flows(new)[("bat|flow", "bat|state", "elec")][1] == pytest.approx(9.0, abs=1e-6)
+
+
 @pytest.mark.parametrize("case, renames, match", [
     ("separator", {"bat": "B|x"}, "'|'"),
     ("spaces", {"bat": " bat2"}, "surrounding spaces"),

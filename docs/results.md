@@ -433,7 +433,7 @@ For VRE units (units that use an `upper_limit` profile) the model also reports c
 
 ## Flow group results
 
-`flowGroup` entities whose `flow_aggregator` is `standalone_aggregator_only` or `both` produce aggregate flow statistics over their member `(process, node)` legs (listed via `flowGroup__unit__node` / `flowGroup__connection__node`):
+`flowGroup` entities whose `flow_aggregator` is `standalone_aggregator_only` or `both` produce aggregate flow statistics over their member `(process, node)` legs (listed via `flowGroup__unit__node` / `flowGroup__connection__node`, and a built-in storage's net flow at its node via `flowGroup__storage`):
 
 - `group_flow__d.csv` — per-(flowGroup, period) totals:
     - `cumulative_flow` parameter — [MWh/a] sum of |flow| over the period for all member legs, with the time-step weights, scaled to a full year
