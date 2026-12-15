@@ -18,3 +18,7 @@
   helpers in `common.py`, the walk over the steps in `runner.py` (one `elif next_version == N:` per version), the
   refresh of a database at the current version in `head.py`; the public names in `__init__.py`.  A new version is a
   new `v<N>.py` and one elif in `runner.py`.  A module split is proved with `tools/split_check.py`.
+- **Extensions** (`extensions.py`): every schema item is core or in ONE extension.  A new class, definition or
+  list entry of an extension gets a rule in `EXTENSIONS` (a class tags its definitions and the relationship classes
+  that have it as a dimension); `sync_master_json_template` writes the `extensions` section of `spinedb_schema.json`.
+  That section never goes into a database: a new `import_data(**template)` site uses `extensions.import_sections`.

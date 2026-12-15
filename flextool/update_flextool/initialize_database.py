@@ -6,6 +6,7 @@ from flextool.sqlite_url import sqlite_url
 from flextool.update_flextool.db_handle import database_mapping
 
 from flextool.update_flextool.export_database import keep_serialized_unparse
+from flextool.update_flextool.extensions import import_sections
 
 
 def initialize_database(json_template, database_name="new_database.sqlite"):
@@ -41,7 +42,8 @@ def _initialize(new_db, template, database_name):
         #     other static templates.
         #   * ``[json_str, type_str]`` pairs emitted by ``export_database``
         #     for canonical databases that carry full parameter values.
-        (num, log) = import_data(new_db, unparse_value=keep_serialized_unparse, **template)
+        # The extension tags of ``spinedb_schema.json`` never go into a database.
+        (num, log) = import_data(new_db, unparse_value=keep_serialized_unparse, **import_sections(template))
         print(str(num) + " imports made")
         print("Initialized " + database_name)
         new_db.commit_session("Initialized")

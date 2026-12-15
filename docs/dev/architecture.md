@@ -666,6 +666,7 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
 | `test_fixtures.py` | Migrate `tests/fixtures/*.json` to current schema and sync their schema sections. |
 | `fixture_schema.py` | Schema sections of fixture / canonical JSONs generated from `spinedb_schema.json`; sync rules and drift listing. |
+| `extensions.py` | Database extensions: the rules (`EXTENSIONS`) that tag each class, definition and value-list entry with one extension (untagged = core), expanded by `sync_master_json_template` into the `extensions` section of `spinedb_schema.json` (never imported into a database); the installed list (`flextool_extension:<name>` metadata); the shipped defaults the engine readers fall back to. |
 | `canonical_databases.py` | Materialise / migrate canonical example DBs from JSON. |
 | `generate_canonical.py` | Project authoritative fixtures into derived canonical DBs. |
 | `extend_tests_fixture.py` | Agent-friendly YAML-delta workflow for append-only fixture additions. |

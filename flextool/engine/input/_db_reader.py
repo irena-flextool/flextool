@@ -105,7 +105,8 @@ def _database_location(db: api.DatabaseMapping) -> str:
 
 
 def parameter_definition_default(db, entity_class: str, parameter: str):
-    """The parsed schema default of a parameter definition (None when unset or unreadable)."""
+    """The parsed schema default of a parameter definition (None when unset or unreadable).  A definition the
+    database lacks (an extension it does not have installed) takes the shipped schema's default."""
     for item in db.find_parameter_definitions(entity_class_name=entity_class, name=parameter):
         if item["default_type"] is None or item["default_value"] is None:
             return None
@@ -113,7 +114,9 @@ def parameter_definition_default(db, entity_class: str, parameter: str):
             return api.from_database(item["default_value"], item["default_type"])
         except Exception:  # noqa: BLE001 - an unreadable default is treated as unset
             return None
-    return None
+    from flextool.update_flextool.extensions import shipped_definition_default
+
+    return shipped_definition_default(entity_class, parameter)
 
 
 def get_single_entities(db: api.DatabaseMapping, entity_class_name: str) -> list[str]:

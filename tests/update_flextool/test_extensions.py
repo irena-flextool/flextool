@@ -1,0 +1,163 @@
+"""The extension tags of the shipped schema, the installed list of a database and the default fallback.
+
+Design: ``specs/extensions/design.md`` §2 (user constraints: the ``constraint`` class and its parameters, every
+``constraint_*_coeff`` on units, storages, connections and their flows), §3 (tags only in FlexTool's schema; the
+installed list as ``flextool_extension:<name>`` metadata), §7 (a missing definition takes the shipped default) and
+§12 (a tag names one extension, never a set).
+"""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from flextool._resources import package_data_path
+from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import (
+    METADATA_PREFIX,
+    SCHEMA_KEY,
+    Extension,
+    ExtensionTagError,
+    import_sections,
+    read_installed,
+    shipped_tags,
+    tag_section,
+    uninstalled_items,
+    with_dependencies,
+    write_installed,
+)
+
+UC = "user_constraints"
+
+
+def _schema() -> dict:
+    return json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+
+
+def test_user_constraint_items_are_tagged() -> None:
+    tags = shipped_tags()
+    assert tags.dependencies == {UC: ()}
+    assert tags.classes == {"constraint": UC}
+    for item in [("constraint", "sense"), ("constraint", "constant"), ("constraint", "constraint_period_method"),
+                 ("unit", "constraint_capacity_coeff"), ("unit", "constraint_online_coeff"),
+                 ("connection", "constraint_invested_capacity_coeff"),
+                 ("unit__inputNode", "constraint_flow_coeff"), ("connection__node", "constraint_flow_coeff"),
+                 ("storage", "constraint_state_coeff"), ("storage", "constraint_charge_coeff"),
+                 # one extension, never a set: the capacity coeffs that also concern retirements and construction
+                 ("unit", "constraint_retired_capacity_coeff"),
+                 ("unit", "constraint_in_construction_capacity_coeff"),
+                 ("unit", "constraint_cumulative_pre_built_capacity_coeff"),
+                 ("storage", "constraint_energy_retired_capacity_coeff")]:
+        assert tags.definitions[item] == UC, item
+    # core: untagged
+    for item in [("unit", "efficiency"), ("node", "inflow"), ("unit", "existing"), ("group", "co2_max_total")]:
+        assert item not in tags.definitions, item
+    assert {e for e, ext in tags.value_list_entries.items() if ext == UC} == {
+        ("senses", "equal"), ("senses", "greater_than"), ("senses", "less_than"),
+        ("constraint_period_methods", "per_timestep"), ("constraint_period_methods", "period_total"),
+        ("constraint_period_methods", "window_total")}
+
+
+def test_every_coeff_on_every_class_is_tagged() -> None:
+    """Each ``constraint_*_coeff`` definition of the schema, whatever its class, is in user constraints."""
+    coeffs = {(r[0], r[1]) for r in _schema()["parameter_definitions"]
+              if r[1].startswith("constraint_") and r[1].endswith("_coeff")}
+    assert coeffs  # units, storages, connections and their flows have them
+    assert {r[0] for r in _schema()["parameter_definitions"] if (r[0], r[1]) in coeffs} >= {
+        "unit", "connection", "storage", "unit__inputNode", "unit__outputNode", "connection__node"}
+    assert all(shipped_tags().definitions[c] == UC for c in coeffs)
+
+
+def test_shipped_section_matches_the_rules() -> None:
+    """``sync_master_json_template`` writes the section from :data:`EXTENSIONS`; the shipped file is current."""
+    data = _schema()
+    assert data[SCHEMA_KEY] == tag_section(import_sections(data))
+
+
+def test_rules_class_dimensions_conflicts_and_dependencies() -> None:
+    schema = {
+        "entity_classes": [["a", []], ["b", []], ["a__b", ["a", "b"]], ["c", []]],
+        "parameter_definitions": [["a", "p", None], ["a__b", "q", None], ["b", "x_coeff", None], ["c", "r", None]],
+        "parameter_value_lists": [["l", "one"], ["l", "two"], ["m", "only"]],
+    }
+    ext_a = Extension("ext_a", "A", classes=("a",), value_list_entries=(("l", "two"),))
+    ext_b = Extension("ext_b", "B", depends_on=("ext_a",), definition_patterns=("*_coeff",), value_lists=("m",))
+    section = tag_section(schema, (ext_b, ext_a))
+    assert section == {
+        "registry": [["ext_a", "A", []], ["ext_b", "B", ["ext_a"]]],
+        # a relationship class with a tagged dimension takes its tag, with its definitions
+        "entity_classes": [["a", "ext_a"], ["a__b", "ext_a"]],
+        "parameter_definitions": [["a", "p", "ext_a"], ["a__b", "q", "ext_a"], ["b", "x_coeff", "ext_b"]],
+        "parameter_value_lists": [["l", "two", "ext_a"], ["m", "only", "ext_b"]],
+    }
+    # two extensions on one item
+    with pytest.raises(ExtensionTagError, match="tagged both"):
+        tag_section(schema, (ext_a, Extension("ext_c", "C", definition_patterns=("p",))))
+    with pytest.raises(ExtensionTagError, match="not in the schema"):
+        tag_section(schema, (Extension("ext_c", "C", classes=("nope",)),))
+    with pytest.raises(ExtensionTagError, match="unknown"):
+        tag_section(schema, (Extension("ext_c", "C", depends_on=("nope",)),))
+    with pytest.raises(ExtensionTagError, match="cycle"):
+        tag_section(schema, (Extension("x", "X", depends_on=("y",)), Extension("y", "Y", depends_on=("x",))))
+    deps = {"a": (), "b": ("a",), "c": ("b",), "d": ()}
+    assert with_dependencies(["c"], deps) == {"a", "b", "c"}
+    assert with_dependencies(["d", "b"], deps) == {"a", "b", "d"}
+    assert with_dependencies([UC]) == {UC}
+
+
+def test_uninstalled_items() -> None:
+    nothing = uninstalled_items([UC])
+    assert not (nothing.classes or nothing.definitions or nothing.value_list_entries)
+    missing = uninstalled_items([])
+    assert missing.classes == {"constraint"}
+    assert ("constraint", "sense") in missing.definitions and ("unit", "efficiency") not in missing.definitions
+    assert ("senses", "equal") in missing.value_list_entries
+
+
+def test_tags_never_reach_a_database(schema_db_url: str) -> None:
+    """``initialize_database`` imports the shipped schema without its extension section (it would be an unknown
+    ``import_data`` keyword); the new database has every class and no tag anywhere."""
+    with open_database_mapping(schema_db_url) as db:
+        assert "constraint" in {c["name"] for c in db.get_items("entity_class")}
+        assert not [md for md in db.get_items("metadata") if UC in str(md["name"]) + str(md["value"])]
+    assert SCHEMA_KEY not in import_sections(_schema())
+
+
+def _copy(url: str, path: Path) -> str:
+    shutil.copy2(url.removeprefix("sqlite:///"), path)
+    return f"sqlite:///{path.resolve().as_posix()}"
+
+
+def test_installed_list_round_trip(schema_db_url: str, tmp_path: Path) -> None:
+    url = _copy(schema_db_url, tmp_path / "db.sqlite")
+    with open_database_mapping(url) as db:
+        assert read_installed(db) == frozenset()
+        assert write_installed(db, [UC]) == {UC}
+        assert write_installed(db, [UC]) == frozenset()   # idempotent
+        db.commit_session("installed")
+    with open_database_mapping(url) as db:
+        assert read_installed(db) == {UC}
+        names = [md["name"] for md in db.get_items("metadata") if str(md["name"]).startswith(METADATA_PREFIX)]
+        assert names == [METADATA_PREFIX + UC]
+        with pytest.raises(ExtensionTagError, match="unknown"):
+            write_installed(db, ["no_such_extension"])
+
+
+def test_definition_default_falls_back_to_the_shipped_schema(schema_db_url: str, tmp_path: Path) -> None:
+    """``constraint.sense`` defaults to ``equal`` and ``constraint.constant`` to 0.0 in the shipped schema
+    (``spinedb_schema.json``); a database without the ``constraint`` class gives the same defaults, and a definition
+    the schema does not know stays None."""
+    url = _copy(schema_db_url, tmp_path / "db.sqlite")
+    with open_database_mapping(url) as db:
+        assert parameter_definition_default(db, "constraint", "sense") == "equal"
+        db.remove_items("entity_class", *[c["id"] for c in db.get_items("entity_class") if c["name"] == "constraint"])
+        db.commit_session("no constraint class")
+    with open_database_mapping(url) as db:
+        assert not db.find_parameter_definitions(entity_class_name="constraint", name="sense")
+        assert parameter_definition_default(db, "constraint", "sense") == "equal"
+        assert parameter_definition_default(db, "constraint", "constant") == 0.0
+        assert parameter_definition_default(db, "constraint", "fee_above") is None
+        assert parameter_definition_default(db, "unit", "no_such_parameter") is None

@@ -3,7 +3,8 @@
 Workflow:
   1. Create a temporary DB from the current schemas/spinedb_schema.json
   2. Run db_migration on it (applies any new migration steps)
-  3. Export the migrated DB back to schemas/spinedb_schema.json
+  3. Export the migrated DB back to schemas/spinedb_schema.json, with the
+     extension section (``extensions.tag_section``) that tags its items
 
 This ensures the master template always reflects the latest schema
 after db_migration has been updated.
@@ -27,6 +28,7 @@ from spinedb_api import export_data, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import RERUNNABLE_HEAD_STEP, migrate_repository_database
+from flextool.update_flextool.extensions import SCHEMA_KEY, import_sections, tag_section
 
 from flextool._resources import package_data_path
 from flextool.sqlite_url import sqlite_url_string
@@ -47,7 +49,7 @@ def _create_db_from_template(template_path: Path, db_path: Path) -> None:
                 db.remove_alternative(name=alt["name"])
             except Exception:
                 pass
-        import_data(db, **template)
+        import_data(db, **import_sections(template))
         db.commit_session("Initialized from master template")
 
 
@@ -83,8 +85,9 @@ def sync_master_template(*, verify_only: bool = False) -> bool:
             with open_database_mapping(sqlite_url_string(db_path)) as db:
                 head_step(db)
 
-        # Step 3: Export migrated DB
+        # Step 3: Export migrated DB, and tag its items with their extensions (extensions.EXTENSIONS)
         new_data = _export_db_to_json(db_path)
+        new_data[SCHEMA_KEY] = tag_section(new_data)
 
     # Step 4: Compare or overwrite
     new_json = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"
