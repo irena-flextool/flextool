@@ -286,7 +286,9 @@ real.
 
 **Capacity cascade** (`process_outputs.calc_capacity_flows.zero_capacity_operation`): the flows, reserves, ramps,
 units online, start-ups and shut-downs of a process whose capacity in a period is 0 are 0 there (`flow ≤
-capacity`).  It catches the dual-degenerate columns (reduced cost ≈ 0) an interior solution leaves.
+capacity`), after every solve method.  It catches the dual-degenerate columns (reduced cost ≈ 0) an interior
+solution leaves.  It acts on the results only: the handoff to the next solve and the engine reports read the
+solution as snapped (a dual-degenerate units-online value of an unbuilt unit above 100 × floor is carried on).
 
 **Derived results** (`process_outputs/_solver_noise.py`): `r = Σ c_i · x_i` (a difference of real values) is 0
 where `|r| ≤ Σ |c_i| · floor_i`; a parameter operand has floor 0.  Each solve writes its per-family thresholds

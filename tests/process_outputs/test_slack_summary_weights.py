@@ -58,7 +58,7 @@ def _run(reserve_cols=None, q_reserve=None, scale=None, penalty=None):
         reserve_upDown_group_shortfall_scale=(scale if scale is not None
                                               else pd.DataFrame(1.0, index=STEPS, columns=reserve_cols)),
         reserve_upDown_group_penalty=penalty if penalty is not None else pd.Series(1.0, index=reserve_cols),
-        # No inflow and no flows: the slacks (≥ 10) are far above solver noise (calc_slacks.snap_slack_variables).
+        # No inflow and no flows: the slacks (≥ 10) are far above solver noise.
         node_inflow=pd.DataFrame(index=STEPS),
     )
     s = SimpleNamespace(groupNonSync=["g"], groupCapacityMargin=["g"],

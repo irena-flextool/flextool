@@ -372,8 +372,8 @@ def _slack_tables(folder: Path) -> None:
     from tests.assistant.results_tables import PERIODS, write_result
 
     periods = pd.Index(PERIODS, name="period")
-    # node_slack_up_d_e [MWh/a]: west 12.5 in p2020; east below min_value.
-    slack = pd.DataFrame({"west": [12.5, 0.0], "east": [1e-9, 0.0]}, index=periods)
+    # node_slack_up_d_e [MWh/a]: west 12.5 in p2020; east 0 (solver noise is exactly 0 in the results).
+    slack = pd.DataFrame({"west": [12.5, 0.0], "east": [0.0, 0.0]}, index=periods)
     slack.columns.name = "node"
     write_result(folder, "node_slack_up_d_e", slack, "coal")
     costs = pd.DataFrame({"investment": [3.0, 0.0], "upward slack penalty": [0.125, 0.0]}, index=periods)

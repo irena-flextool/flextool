@@ -78,7 +78,7 @@ _OPERATION_VARIABLES = ('flow', 'flow_back', 'ramp_up', 'ramp_down', 'reserve', 
 
 def zero_capacity_operation(v, capacity: pd.DataFrame) -> None:
     """In place: the flows, reserves, ramps, units online, start-ups and shut-downs of a process are 0 in a period
-    where its capacity (``r.entity_all_capacity``, snapped) is 0.  ``flow ≤ capacity`` (and online ≤ the units
+    where its capacity (``r.entity_all_capacity``, 0 within its floor) is 0.  ``flow ≤ capacity`` (and online ≤ the units
     that exist) leaves them nothing but solver noise there, which an interior-point solution without crossover can
     hold above its noise floor (dual-degenerate columns).  Empty cells stay empty."""
     if capacity.empty:
@@ -120,8 +120,10 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
         r.entity_all_capacity = r.entity_all_capacity.droplevel('solve')
         r.entity_all_capacity = r.entity_all_capacity[~r.entity_all_capacity.index.duplicated(keep='last')]
     r.entity_all_capacity.columns.name = 'process'  # Required for level=0 matching in VRE calculations
-    # The floor of each capacity (its investment decisions' noise, _solver_noise) for the differences built on it.
+    # The floor of each capacity (its investment decisions' noise, _solver_noise) for the differences built on it;
+    # the capacity (existing + invested − retired + extended) is itself 0 within it.
     r.capacity_floor_d = capacity_floor(v, r.entity_all_capacity, unitsize, getattr(s, 'node', ()))
+    r.entity_all_capacity = snap_within(r.entity_all_capacity, r.capacity_floor_d)
     zero_capacity_operation(v, r.entity_all_capacity)
 
     # process_online_dt

@@ -112,17 +112,21 @@ def solve_method(sol: Any, problem: Any) -> tuple[str, bool, float, int, float]:
 
     HiGHS in process: interior when the solve facts (``_solver_outcome.outcome_facts``) show no valid basis;
     ``--save-memory`` HiGHS: from the basis section of the solution file (``sol.shim_basis_valid``); without
-    either, from the options (``solver`` ipm / ipx / hipo / pdlp with ``run_crossover`` not on).  A commercial
+    either, from the options (``solver`` pdlp, or ipm / ipx / hipo with ``run_crossover`` off).  A commercial
     solve: interior when an option of :data:`CROSSOVER_OFF` switches crossover off.  A MIP is a vertex."""
     from flextool.engine.solve._solver_dispatch import problem_is_mip
 
     solver = str(getattr(sol, "shim_solver", None) or "highs").lower()
     is_mip = problem_is_mip(getattr(sol, "_vars", None))
     if solver == "highs":
-        from flextool.engine.autoscale._guard import highs_tolerances
+        from polar_high.autoscale import resolve_feasibility_tolerances
+
         from flextool.engine.solve._solver_outcome import outcome_facts
 
-        tolerance = highs_tolerances(problem)[0] if problem is not None else UNKNOWN_TOLERANCE
+        # A non-default kkt_tolerance replaces HiGHS's feasibility tolerances (HighsSolution.cpp; as
+        # _solver_outcome._tolerances reads them).
+        tolerance = (resolve_feasibility_tolerances(problem, kkt_override=True)[0] if problem is not None
+                     else UNKNOWN_TOLERANCE)
         facts = outcome_facts(sol) or {}
         bound_scale = facts.get("user_bound_scale")
         if bound_scale is None:
@@ -135,7 +139,8 @@ def solve_method(sol: Any, problem: Any) -> tuple[str, bool, float, int, float]:
         if basis_valid is None:
             method = _option_text(_highs_option(problem, "solver") or "choose")
             crossover = _option_text(_highs_option(problem, "run_crossover") or "on")
-            interior = method == "pdlp" or (method in _HIGHS_INTERIOR_SOLVERS and crossover != "on")
+            # ``choose`` may run crossover: unknown, so the vertex rule (it rounds less).
+            interior = method == "pdlp" or (method in _HIGHS_INTERIOR_SOLVERS and crossover == "off")
         else:
             interior = not basis_valid
         int_name, int_default = INTEGRALITY_TOLERANCE["highs"]
@@ -237,15 +242,24 @@ def snap_solution(sol: Any, problem: Any, *, solve_name: str = "", logger: loggi
     return floors
 
 
-def snap_frames(frames: "dict[str, Any]", floors: NoiseFloors) -> "dict[str, Any]":
-    """*frames* (``{variable family: polars frame (*dims, value)}``, ``Solution.value`` form) with every ``value``
-    within its family's threshold (:attr:`NoiseFloors.family`) set to exactly 0: the threshold rule of
-    :func:`snapped_values` on values already read out of a solution."""
+def snap_frames(frames: "dict[str, Any]", floors: NoiseFloors, *, values: "np.ndarray | None" = None,
+                variables: "dict[str, Any] | None" = None) -> "dict[str, Any]":
+    """*frames* (``{variable family: polars frame (*dims, value)}``, ``Solution.value`` form) with the solution's
+    noise snapped.  With the snapped ``values`` of the solution (:func:`snapped_values`) and its ``variables``: each
+    frame takes them (by its family's ``col_id``, in the frame's row order), so every rule applies; else (or for a
+    frame of another length) the threshold rule alone: a ``value`` within its family's threshold is 0."""
     import polars as pl
 
-    return {name: frame.with_columns(pl.when(pl.col("value").abs() <= floors.threshold(name)).then(0.0)
-                                     .otherwise(pl.col("value")).alias("value"))
-            for name, frame in frames.items()}
+    out = {}
+    for name, frame in frames.items():
+        var = (variables or {}).get(name)
+        if values is not None and var is not None and var.frame.height == frame.height:
+            out[name] = frame.with_columns(pl.Series("value", values[var.frame["col_id"].to_numpy()],
+                                                     dtype=pl.Float64))
+        else:
+            out[name] = frame.with_columns(pl.when(pl.col("value").abs() <= floors.threshold(name)).then(0.0)
+                                           .otherwise(pl.col("value")).alias("value"))
+    return out
 
 
 def family_threshold(sol: Any, name: str) -> float:

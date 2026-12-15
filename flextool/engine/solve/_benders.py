@@ -3062,9 +3062,9 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         from flextool.engine.output._solution_noise import snap_frames, snapped_values
 
         frames = master.master_invest_frames(msol)
-        master_floors = snapped_values(msol, master._wp.problem)
-        if master_floors is not None:
-            frames = snap_frames(frames, master_floors[1])
+        master_snapped = snapped_values(msol, master._wp.problem)
+        if master_snapped is not None:
+            frames = snap_frames(frames, master_snapped[1], values=master_snapped[0], variables=msol._vars)
         region_values = []
         for i, r in enumerate(sub_results):
             got = snapped_values(r.payload, subproblems[i])

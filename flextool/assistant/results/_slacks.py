@@ -177,6 +177,11 @@ def _add_beside(rr: _runs.ResolvedRun, beside: tuple[str, dict[str, str]], entit
             entry[key] = None if value is None else _query._number(value)
 
 
+def _kept(value, min_value: float):
+    """The rows a summary keeps: nonzero (solver noise is exactly 0 in the results) and at least *min_value*."""
+    return (value.abs() > 0.0) & (value.abs() >= min_value)
+
+
 def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows: int) -> dict:
     import polars as pl
 
@@ -189,7 +194,7 @@ def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows
         table = _query.open_table(rr.folder, spec.table, where=rr.folder.name)
         if not table.layout.physical:
             continue
-        long = _long(table).filter(pl.col("value").abs() >= min_value)
+        long = _long(table).filter(_kept(pl.col("value"), min_value))
         if long.height == 0:
             continue
         entity_levels = [c for c in long.columns if c not in ("period", "value")]
@@ -231,7 +236,7 @@ def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows
         long = _long(costs)
         category = next((c for c in long.columns if c not in ("period", "value")), None)
         if category is not None:
-            long = long.filter(pl.col(category).str.contains("penalty") & (pl.col("value").abs() >= min_value))
+            long = long.filter(pl.col(category).str.contains("penalty") & _kept(pl.col("value"), min_value))
             penalty_costs = {
                 "table": COSTS_TABLE,
                 "unit": shown_unit(costs.measures[0].unit) if costs.measures else None,
@@ -240,7 +245,8 @@ def slack_summary(ctx: AssistantContext, run: str, *, min_value: float, max_rows
             }
     fees = _compliance_fees(rr, min_value, max_rows)
     none_found = not slacks and not (penalty_costs and penalty_costs["entries"])
-    notes.append(f"Values below {min_value:g} are left out. A slack is used when meeting the constraint costs "
+    notes.append(("Zero values are left out" if min_value <= 0 else f"Values below {min_value:g} are left out")
+                 + ". A slack is used when meeting the constraint costs "
                  "more than its penalty, or is impossible with the capacities the model has.")
     out = {"run": rr.folder.name, "slacks": slacks, "penalty_costs": penalty_costs, "compliance_fees": fees,
            "none_found": none_found, "notes": notes, "run_notes": rr.run_notes}
@@ -263,7 +269,7 @@ def _compliance_fees(rr: _runs.ResolvedRun, min_value: float, max_rows: int) -> 
         long = _long(table)
         if "quantity" not in long.columns:
             continue
-        long = (long.filter((pl.col("quantity") == "cost") & (pl.col("value").abs() >= min_value)).drop("quantity")
+        long = (long.filter((pl.col("quantity") == "cost") & _kept(pl.col("value"), min_value)).drop("quantity")
                 .sort("value", descending=True, maintain_order=True))
         if long.height == 0:
             continue
@@ -281,7 +287,7 @@ def _compliance_fees(rr: _runs.ResolvedRun, min_value: float, max_rows: int) -> 
         long = _long(table)
         category = next((c for c in long.columns if c not in ("period", "value")), None)
         if category is not None:
-            long = long.filter(pl.col(category).str.ends_with(FEE_LINE_MARK) & (pl.col("value").abs() >= min_value))
+            long = long.filter(pl.col(category).str.ends_with(FEE_LINE_MARK) & _kept(pl.col("value"), min_value))
             if long.height > 0:
                 costs = {"table": COSTS_TABLE,
                          "unit": shown_unit(table.measures[0].unit) if table.measures else None,

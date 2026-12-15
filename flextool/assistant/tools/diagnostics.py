@@ -183,7 +183,7 @@ def _redacted(ctx: AssistantContext, value: Any) -> Any:
 
 
 def get_slack_summary(ctx: AssistantContext, args: dict) -> Fit:
-    min_value = float(args.get("min_value", 1e-6))
+    min_value = float(args.get("min_value", 0.0))
     payload = _slacks.slack_summary(ctx, str(args["run"]), min_value=min_value, max_rows=int(args["max_rows"]))
     return Fit(add_session_notes(payload, [UNITS_CONVENTION], ctx.notes_sent, ctx.notes_in_flight), rows_key="slacks", what="slacks",
                hint="lower max_rows or raise min_value")
@@ -211,7 +211,7 @@ TOOLS = [
                      "means, its unit, the total per period (over nodes; groups and reserves are not added up), "
                      "the largest entries, the inputs that decide it and, "
                      "for a node, the units and connections that feed it in the run's scenario; and the penalty "
-                     "costs. min_value (default 0.000001) leaves out smaller values; max_rows (default 20) entries "
+                     "costs. min_value (default 0) leaves out smaller values; max_rows (default 20) entries "
                      "per slack. " + _RUN_TEXT),
         properties={"run": {"type": "string"}, "min_value": {"type": "number"}, "max_rows": {"type": "integer"},
                     "max_chars": {"type": "integer"}},

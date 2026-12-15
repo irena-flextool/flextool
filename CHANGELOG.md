@@ -63,8 +63,8 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   to every variable: flows, capacities, investments and retirements, units online, start-ups, storage levels,
   connection flows and every slack. A solve that ends inside the feasible region (an interior-point or PDLP solve
   without crossover, e.g. `run_crossover=off`) leaves far more noise: there a value is 0 (or its bound) also when
-  its reduced cost shows it at its bound, or when it is at most 100 times the tolerance, and the flows, reserves
-  and units online of a unit or connection without capacity in a period are 0. Unbuilt investment candidates of
+  its reduced cost shows it at its bound, or when it is at most 100 times the tolerance. In the results the flows,
+  reserves and units online of a unit or connection without capacity in a period are 0 (after any solve). Unbuilt investment candidates of
   such runs used to show flows of 1e-5 MW, capacities of 1e-4 MW and CO2 of 0.01 t a year, and appeared in plot
   legends; they now show 0. A result computed as a difference of such values (VRE curtailment and its share, the
   curtailed VRE of node groups, connection net flows and losses, the net flow behind CO2 emissions, unit ramps,

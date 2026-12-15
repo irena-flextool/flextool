@@ -19,7 +19,8 @@ import pandas as pd
 import polars as pl
 
 #: The variable families of the investment decisions that build a capacity, by entity kind.
-CAPACITY_FAMILIES = {"process": ("v_invest_p", "v_divest_p"), "node": ("v_invest_n", "v_divest_n")}
+CAPACITY_FAMILIES = {"process": ("v_invest_p", "v_divest_p", "v_divest_built_p", "v_extend_p"),
+                     "node": ("v_invest_n", "v_divest_n", "v_divest_built_n", "v_extend_n")}
 
 
 def snap_within(value, floor):
@@ -73,12 +74,13 @@ def period_threshold(v, family: str, periods) -> np.ndarray:
 def capacity_floor(v, capacity: pd.DataFrame, unitsize: pd.Series, nodes) -> pd.DataFrame:
     """The floor of each entity's capacity (``r.entity_all_capacity``: period × entity) in its units: unit size ×
     the thresholds of its investment and retirement decisions summed over the periods up to each period (the
-    capacity in service sums them).  0 for an entity without such a decision (its capacity is a parameter)."""
+    capacity in service sums them; the rows of *capacity* are its periods in order).  0 for an entity without such a
+    decision (its capacity is a parameter)."""
     out = pd.DataFrame(0.0, index=capacity.index, columns=capacity.columns)
     if capacity.empty:
         return out
     decided = set()
-    for frame in (getattr(v, "invest", None), getattr(v, "divest", None)):
+    for frame in (getattr(v, name, None) for name in ("invest", "divest", "divest_built", "extend")):
         if frame is not None and not frame.empty:
             decided.update(frame.columns.get_level_values(0))
     periods = capacity.index.get_level_values("period") if "period" in capacity.index.names else capacity.index
