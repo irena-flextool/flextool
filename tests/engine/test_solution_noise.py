@@ -126,3 +126,18 @@ def test_save_memory_highs_reads_the_basis_of_the_solution_file(tmp_path) -> Non
     sol.shim_basis_valid = None
     options = SimpleNamespace(_solver_options={"solver": "ipx", "run_crossover": "off", "user_bound_scale": -3})
     assert solve_method(sol, options)[1:4] == (True, 1e-7, -3)
+
+
+def test_merged_floors_take_the_largest_threshold_of_each_family() -> None:
+    """A Benders master (vertex, tol 1e-7: v_invest_p 1e-7) and a region (interior, tol 1e-7: v_invest_p 1e-5,
+    v_flow 4e-5): v_invest_p max(1e-7, 1e-5) = 1e-5, v_flow 4e-5 (the master has none), interior, k = 100."""
+    from flextool.engine.output._solution_noise import NoiseFloors, merge_floors
+
+    master = NoiseFloors(interior=False, tolerance=1e-7, bound_scale=0, k=1.0, integrality=1e-6,
+                         family={"v_invest_p": 1e-7}, snapped=2)
+    region = NoiseFloors(interior=True, tolerance=1e-7, bound_scale=-3, k=INTERIOR_K, integrality=1e-6,
+                         family={"v_invest_p": 1e-5, "v_flow": 4e-5}, snapped=3)
+    merged = merge_floors([master, None, region])
+    assert merged.family == {"v_invest_p": 1e-5, "v_flow": 4e-5}
+    assert merged.interior and merged.k == INTERIOR_K and merged.snapped == 5
+    assert merge_floors([None]) is None

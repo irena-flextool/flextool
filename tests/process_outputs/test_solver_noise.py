@@ -99,22 +99,3 @@ def test_a_real_small_curtailment_of_a_large_plant_is_kept() -> None:
     curtail = tables["unit_curtailment_outputNode_dt_ee"][("PV", "elec")].tolist()
     assert curtail[0] == pytest.approx(0.01) and curtail[1] == 0.0
     assert tables["unit_curtailment_share_outputNode_dt_ee"][("PV", "elec")].tolist()[1] == 0.0
-
-
-def test_operation_of_a_process_without_capacity_is_zero() -> None:
-    """Unit u with capacity 0 in p2050 and 100 MW in p2040: its flows (2e-6) and units online (1e-5) in p2050 are
-    0, p2040 unchanged; an empty cell stays empty; the other unit k (capacity 0 nowhere) is unchanged."""
-    from flextool.process_outputs.calc_capacity_flows import zero_capacity_operation
-
-    rows = pd.MultiIndex.from_tuples([("p2040", "t1"), ("p2050", "t1"), ("p2050", "t2")], names=["period", "time"])
-    flow_cols = pd.MultiIndex.from_tuples([("u", "gas", "elec"), ("k", "k", "elec")],
-                                          names=["process", "source", "sink"])
-    v = SimpleNamespace(flow=pd.DataFrame([[50.0, 1.0], [2e-6, 1.0], [np.nan, 2.0]], index=rows, columns=flow_cols),
-                        online_linear=pd.DataFrame({"u": [0.5, 1e-5, 1e-5]}, index=rows).rename_axis(
-                            columns="process"))
-    capacity = pd.DataFrame({"u": [100.0, 0.0], "k": [10.0, 10.0]}, index=pd.Index(["p2040", "p2050"],
-                                                                                 name="period"))
-    zero_capacity_operation(v, capacity)
-    assert v.flow[("u", "gas", "elec")].tolist()[:2] == [50.0, 0.0] and np.isnan(v.flow[("u", "gas", "elec")].iloc[2])
-    assert v.flow[("k", "k", "elec")].tolist() == [1.0, 1.0, 2.0]
-    assert v.online_linear["u"].tolist() == [0.5, 0.0, 0.0]

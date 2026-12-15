@@ -69,7 +69,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass, field
-from typing import Callable, NoReturn
+from typing import TYPE_CHECKING, Callable, NoReturn
 
 import highspy
 import numpy as np
@@ -96,6 +96,9 @@ from polar_high.benders import _check_cuts_satisfied as _ph_check_cuts_satisfied
 from polar_high.benders import _cut_separates as _ph_cut_separates
 import polar_high.benders as _ph_benders
 import polar_high.decomposition as _ph_decomposition
+
+if TYPE_CHECKING:
+    from flextool.engine.output._solution_noise import NoiseFloors
 
 from flextool.engine.solve import _region_filter
 from flextool.run_options import OPTIONS as RUN_OPTIONS
@@ -901,6 +904,10 @@ class BendersResult:
     # master trade-connection invest.  Empty dict when the model has no
     # investment.
     invest_solution_vars: dict[str, pl.DataFrame] = field(default_factory=dict)
+    # The noise floors of the solves that gave ``invest_solution_vars`` at the incumbent (master and regions,
+    # ``output._solution_noise.merge_floors``): the investment-only results (``--benders-final-solve off``) snap
+    # their derived capacities within them.  ``None`` without an incumbent.
+    invest_noise_floors: "NoiseFloors | None" = None
     # Convergence contract, carried so callers (the CLI exit-code scan) can
     # report a NON-convergence — a feasible incumbent whose ``gap`` never fell
     # to ``tol`` within ``max_iters`` — as a loud warning distinct from a
@@ -3059,20 +3066,23 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         # (``pinned_solve_at``: investments re-optimised for the pinned flows).
         # The values handed on are snapped as any solve's (output._solution_noise): each region's with its own
         # floors (its tolerance, user_bound_scale and column factors), the master's with the master's.
-        from flextool.engine.output._solution_noise import snap_frames, snapped_values
+        from flextool.engine.output._solution_noise import merge_floors, snap_frames, snapped_values
 
         frames = master.master_invest_frames(msol)
         master_snapped = snapped_values(msol, master._wp.problem)
+        floors = [None if master_snapped is None else master_snapped[1]]
         if master_snapped is not None:
             frames = snap_frames(frames, master_snapped[1], values=master_snapped[0], variables=msol._vars)
         region_values = []
         for i, r in enumerate(sub_results):
             got = snapped_values(r.payload, subproblems[i])
             region_values.append(got[0] if got is not None else np.asarray(r.payload.col_value).copy())
+            floors.append(None if got is None else got[1])
         return {
             "C": master.C_by_conn_at(msol),
             "master_invest_frames": frames,
             "region_col_values": region_values,
+            "noise_floors": merge_floors(floors),
         }
 
     # --- D-c master-autarky stall reference — ONLY when master-hosted nodes
@@ -3232,6 +3242,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         invest=payload["C"],
         trade_flow=trade_flow,
         invest_solution_vars=invest_solution_vars,
+        invest_noise_floors=payload.get("noise_floors"),
         tol=tol,
         max_iters=max_iters,
     )

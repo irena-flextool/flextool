@@ -712,13 +712,28 @@ def _entity_all_capacity(
     *,
     solve_name: str,
 ) -> pd.DataFrame:
-    """Compute ``entity_all_capacity[(solve, period), entity]`` from
-    FlexData + the live solution.
+    """``entity_all_capacity[(solve, period), entity]``: :func:`entity_capacity_long` of FlexData + the live
+    solution, wide.  The in-memory ``total``-capacity parameter consumed by the rendering layer (``out_capacity``
+    etc.)."""
+    combined = entity_capacity_long(flex_data, solution)
+    if combined.height == 0:
+        idx = pd.MultiIndex.from_arrays([[], []], names=["solve", "period"])
+        out = pd.DataFrame(index=idx, dtype=float)
+        out.columns.name = "entity"
+        return out
+    pl_df = combined.with_columns(pl.lit(solve_name).alias("solve"))
+    return wide_per_entity(
+        pl_df.rename({"total": "value"}),
+        row_dims=("solve", "d"),
+        col_dim="e",
+        row_names=("solve", "period"),
+        col_name="entity",
+    )
 
-    This is the in-memory ``total``-capacity parameter consumed by the
-    rendering layer (``out_capacity`` etc.).  It is independent of the
-    removed legacy ``handoff_writers`` capacity CSVs, using polars
-    long-form frames end-to-end.
+
+def entity_capacity_long(flex_data: "FlexData", solution: "Solution") -> pl.DataFrame:
+    """``[e, d, total]`` (labels Utf8): the capacity of every unit, connection and storage node in each period of a
+    solve, from FlexData + its solution (polars long form end to end).
 
     Formula::
 
@@ -965,19 +980,7 @@ def _entity_all_capacity(
                                  value="total").rename({"total": "at_label"})
         combined = (combined.join(at_label, on=["e", "d"], how="full", coalesce=True, maintain_order="left_right")
                             .select("e", "d", total=pl.coalesce("at_label", "total")))
-    if combined.height == 0:
-        idx = pd.MultiIndex.from_arrays([[], []], names=["solve", "period"])
-        out = pd.DataFrame(index=idx, dtype=float)
-        out.columns.name = "entity"
-        return out
-    pl_df = combined.with_columns(pl.lit(solve_name).alias("solve"))
-    return wide_per_entity(
-        pl_df.rename({"total": "value"}),
-        row_dims=("solve", "d"),
-        col_dim="e",
-        row_names=("solve", "period"),
-        col_name="entity",
-    )
+    return combined
 
 
 def _ensure_value_zero(df: pd.DataFrame, columns) -> pd.DataFrame:

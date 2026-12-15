@@ -212,3 +212,53 @@ def test_carried_units_online_are_the_same_with_solver_noise(runs, startup) -> N
     assert seen["online_startup_history"] == len(ROLLS) - 2
     if startup == "integer_fix_in_uc":
         assert started >= 1.0 and stopped >= 1.0
+
+
+def _without_gas(data: dict) -> dict:
+    """The reported case (``_reporter("linear")``) with ``gas_plant.existing`` 0: a unit without capacity, whose
+    units online ``flow ≤ capacity`` and ``online ≤ existing / unitsize`` hold at 0."""
+    data = _reporter("linear")(data)
+    for r in data["parameter_values"]:
+        if r[0] == "unit" and r[1] == "gas_plant" and r[2] == "existing":
+            r[3] = _enc(0.0, "float")
+    return data
+
+
+@pytest.mark.solver
+def test_a_unit_without_capacity_carries_no_units_online(tmp_path_factory, monkeypatch) -> None:
+    """``gas_plant`` has no capacity (existing 0, no investment), so its units online are 0 in every roll.  The
+    noise an interior-point solution without crossover can leave on such a column (dual-degenerate: no reduced cost
+    marks it at its bound, and it can sit far above 100 × the floor) is put on every ``v_online_linear`` value of
+    gas_plant after the solution is snapped: 0.3 units, which neither the snap nor the handoff's rounding (0 only
+    within the floor) removes.  The zero-capacity rule applied where the solution is read sets them to 0, so every
+    roll after the first pair carries ``p_roll_continue_online`` = 0 for gas_plant (before, 0.3 was carried), and
+    the solution of every roll — what the results report — holds 0 too."""
+    from flextool.engine.output import _solution_noise
+
+    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+    snap = _solution_noise.snap_solution
+    injected: list[int] = []
+
+    def noisy_snap(sol, problem, **kw):
+        floors = snap(sol, problem, **kw)
+        var = sol._vars.get("v_online_linear")
+        if var is not None and var.frame.height > 0:
+            ids = var.frame.filter(pl.col("p").cast(pl.Utf8) == "gas_plant")["col_id"].to_numpy()
+            x = np.array(sol.col_value, dtype=float)
+            x[ids] = 0.3
+            sol.col_value = x
+            injected.append(int(ids.shape[0]))
+        return floors
+    monkeypatch.setattr(_solution_noise, "snap_solution", noisy_snap)
+    steps = _run_rolling(tmp_path_factory.mktemp("gas_without_capacity"), _without_gas)
+    assert list(steps) == ROLLS and injected and min(injected) > 0
+    carried = 0
+    for roll in ROLLS:
+        online = utf8(steps[roll].solution.value("v_online_linear")).filter(pl.col("p") == "gas_plant")
+        assert online.height > 0 and (online["value"] == 0.0).all(), roll
+        frame = _frame(steps[roll], "p_roll_continue_online")
+        if frame is not None:
+            gas = frame.filter(pl.col("p") == "gas_plant")
+            assert gas["value"].to_list() == [0.0], roll
+            carried += 1
+    assert carried == len(ROLLS) - 2

@@ -284,11 +284,15 @@ real value, and 100 × floor stays 2.5 × below the smallest real value measured
 move three real storage levels of `test_a_lot`; FlexTool compares in the LP space and keeps a value that may be
 real.
 
-**Capacity cascade** (`process_outputs.calc_capacity_flows.zero_capacity_operation`): the flows, reserves, ramps,
-units online, start-ups and shut-downs of a process whose capacity in a period is 0 are 0 there (`flow ≤
-capacity`), after every solve method.  It catches the dual-degenerate columns (reduced cost ≈ 0) an interior
-solution leaves.  It acts on the results only: the handoff to the next solve and the engine reports read the
-solution as snapped (a dual-degenerate units-online value of an unbuilt unit above 100 × floor is carried on).
+**Capacity cascade** (`_solution_noise.zero_capacity_operation`, right after `snap_solution` with the solve's
+`FlexData`): the flows, reserves, ramps, units online, start-ups and shut-downs of a process whose capacity in a
+period is 0 are 0 there (`flow ≤ capacity`), after every solve method.  It catches the dual-degenerate columns
+(reduced cost ≈ 0) an interior solution leaves.  The capacity is `process_outputs.read_parameters.
+entity_capacity_long` of the solve (existing + invested − retired + extended), 0 within |unit size| × the summed
+thresholds of the process's investment and retirement decisions over the solve's periods up to that period (as
+the results' `capacity_floor`).  It changes `Solution.col_value`, so the results, the values handed to the next
+solve or roll (units online, start-ups and shut-downs, the ramp's last flow, the realization pins) and the engine
+reports agree.
 
 **Derived results** (`process_outputs/_solver_noise.py`): `r = Σ c_i · x_i` (a difference of real values) is 0
 where `|r| ≤ Σ |c_i| · floor_i`; a parameter operand has floor 0.  Each solve writes its per-family thresholds
@@ -296,7 +300,10 @@ where `|r| ≤ Σ |c_i| · floor_i`; a parameter operand has floor 0.  Each solv
 the realizing-solve dedup each step carries the floors of the roll that realized it.  `calc_capacity_flows`
 builds `r.flow_floor_dt` beside `r.flow_dt` and `r.capacity_floor_d` beside `r.entity_all_capacity`; the
 differences (curtailment, connection net flows and losses, CO2 net flow, ramps, group net flows, storage losses,
-ramp-envelope rooms, retirements, cohort capacity, the capacity-margin binding step) snap with `snap_within`.
+ramp-envelope rooms, retirements, cohort capacity, the capacity-margin binding step) snap with `snap_within`.  A
+Benders solve with `--benders-final-solve off` writes the floors of the solves its investments come from
+(`merge_floors`: per family the largest threshold of the master and the regions; `BendersResult.
+invest_noise_floors`) as `v_noise_floor_d` of its investment periods, and its cohort capacity snaps within them.
 
 **Not noise floors:** the solve acceptance tolerances (`_acceptance.py`), the Benders convergence and pin bands
 (`_NONOWNER_NONZERO_ABS_TOL`, `_CUT_SLOPE_NOISE`, `PIN_BAND`), the nested-storage warning tolerances, the reserve

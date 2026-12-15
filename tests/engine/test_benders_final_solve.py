@@ -703,3 +703,65 @@ def test_final_solve_out_of_memory_building_the_model_is_w0572(restore_env, monk
     assert calls == [TRADE_SOLVE], calls
     assert code == 0, text
     assert "failed (out of memory; see --benders-final-solve off) [W-0572]" in text, text
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The investment-only results snap their derived capacities within the floors of the Benders solves
+# ---------------------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("factor", [0.5, 50.0])
+def test_final_solve_off_snaps_cohort_capacity_within_the_benders_floors(factor, restore_env, monkeypatch,
+                                                                         tmp_path_factory, capsys):
+    """The Benders solve of y2035, last after a dispatch solve of y2030 (``LAST_AFTER_DISPATCH``), with
+    ``--benders-final-solve off``: its investment-only results are the only ones of y2035.  wind_C invests nothing.
+    After each region's solution is snapped, wind_C's investment column gets *factor* × the sum of the thresholds of
+    the four decisions that build a capacity (``v_invest_p`` alone here: tolerance 1e-7 → 1e-7 units), a value
+    the snap did not see.  wind_C's unit size is its existing 800 MW (no ``virtual_unitsize``), so its investment
+    cohort is factor × 1e-7 × 800 MW and its floor (``_cohort_capacity._decision_floor``) 1e-7 × 800 = 8e-5 MW:
+    factor 0.5 (4e-5 MW, noise) → reported as 0; factor 50 (0.004 MW, a real small investment) → kept.  Before,
+    the investment-only results had no floors (floor 0) and reported the 4e-5 MW of noise."""
+    from flextool.cli import cmd_run_flextool
+    from flextool.engine.output import _solution_noise
+
+    real = _solution_noise.snapped_values
+    families = ("v_invest_p", "v_divest_p", "v_divest_built_p", "v_extend_p")
+    added: list[float] = []
+
+    def noisy(sol, problem):
+        got = real(sol, problem)
+        var = getattr(sol, "_vars", {}).get("v_invest_p")
+        if got is None or var is None or var.frame.height == 0:
+            return got
+        x, floors = got
+        x = x.copy()
+        for name, cid in zip(var.frame["p"].cast(str).to_list(), var.frame["col_id"].to_list()):
+            if name == "wind_C":
+                assert x[cid] == 0.0
+                x[cid] = factor * sum(floors.threshold(f) for f in families)
+                added.append(float(x[cid]))
+        return x, floors
+
+    monkeypatch.setattr(_solution_noise, "snapped_values", noisy)
+    url, scenario = make_db(tmp_path_factory, alt="noise_floor_off", values=LAST_AFTER_DISPATCH,
+                            base_chain=INVEST_CHAIN, fixture_json=LH2_JSON)
+    root = tmp_path_factory.mktemp("noise_floor_off_run")
+    os.environ.pop("FLEXTOOL_BENDERS_FINAL_SOLVE", None)
+    monkeypatch.setattr(sys, "argv", [
+        "cmd_run_flextool", url, "--scenario-name", scenario, "--work-folder", str(root / "work"),
+        "--output-location", str(root / "out"), "--write-methods", "csv", "--benders-final-solve", "off",
+    ])
+    code = 0
+    try:
+        cmd_run_flextool.main()
+    except SystemExit as exc:
+        code = exc.code or 0
+    out = capsys.readouterr()
+    assert code == 0, out.out + out.err
+    assert added and all(a == pytest.approx(factor * 1e-7) for a in added)
+    run = Run("noise_off", scenario, root, subprocess.CompletedProcess([], 0, stdout="", stderr=""))
+    [cohort] = [r for r in run.table("unit_cohort_capacity__d.csv") if r["unit"] == "wind_C"
+                and r["kind"] == "invested"]
+    assert cohort["period"] == "y2035" and cohort["solve"] == INVEST_SOLVE, cohort
+    expected = 0.0 if factor == 0.5 else factor * 1e-7 * 800.0
+    assert (_numeric(cohort["capacity"]) or 0.0) == pytest.approx(expected, abs=1e-12), cohort

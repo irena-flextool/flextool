@@ -63,14 +63,15 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   to every variable: flows, capacities, investments and retirements, units online, start-ups, storage levels,
   connection flows and every slack. A solve that ends inside the feasible region (an interior-point or PDLP solve
   without crossover, e.g. `run_crossover=off`) leaves far more noise: there a value is 0 (or its bound) also when
-  its reduced cost shows it at its bound, or when it is at most 100 times the tolerance. In the results the flows,
-  reserves and units online of a unit or connection without capacity in a period are 0 (after any solve). Unbuilt investment candidates of
+  its reduced cost shows it at its bound, or when it is at most 100 times the tolerance. The flows, reserves and
+  units online of a unit or connection without capacity in a period are 0 (after any solve), in the results and in
+  what a solve hands to the next solve or roll. Unbuilt investment candidates of
   such runs used to show flows of 1e-5 MW, capacities of 1e-4 MW and CO2 of 0.01 t a year, and appeared in plot
   legends; they now show 0. A result computed as a difference of such values (VRE curtailment and its share, the
   curtailed VRE of node groups, connection net flows and losses, the net flow behind CO2 emissions, unit ramps,
   node group net unit flows and internal losses, storage usage and losses, the rooms of the ramp envelope,
   end-of-life retirements, cohort capacities, the binding step of a capacity margin) is 0 within the sum of its
-  operands' tolerances. These rules replace the relative rule (1e-6 of the operands' size) and the absolute 1e-9
+  operands' tolerances, also in the investment results of a Benders solve run with `--benders-final-solve off`. These rules replace the relative rule (1e-6 of the operands' size) and the absolute 1e-9
   rule of the earlier 4.8.0 test versions: a real curtailment of 0.01 MW of a 14 571 MW VRE plant is now kept (the
   relative rule hid anything below 0.015 MW). Plots leave out a series only when it is exactly 0 (before, below
   1e-6), and the assistant counts a slack or investment as zero only when it is 0. The values a solve hands to the

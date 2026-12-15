@@ -875,6 +875,7 @@ def _drive_cascade(
                     work_folder=self.state.paths.work_folder, solve_name=complete_solve_name,
                     flex_data=data, provider=getattr(self.state, "current_provider", None),
                     scale_the_objective=_resolve_effective_obj_scale(_user),
+                    noise_floors=bres.invest_noise_floors,
                 )
             except Exception as exc:  # noqa: BLE001 - as the monolithic writer: the run goes on, loudly
                 self.state.logger.error(
@@ -1830,6 +1831,7 @@ def _drive_cascade(
                     solve_name=complete_solve_name,
                     logger=self.state.logger,
                     problem=self._warm_problem.problem,
+                    flex_data=data,
                 )
                 _phase_prof("unscale_done")
                 # Phase 4 Step 4b — in-process warm-start basis CAPTURE
@@ -2336,6 +2338,7 @@ def _drive_cascade(
                     solve_name=complete_solve_name,
                     logger=self.state.logger,
                     problem=pb,
+                    flex_data=data,
                 )
                 _phase_prof("unscale_done")
             # autoscale Layer 1 (detect) — log the four LP coefficient

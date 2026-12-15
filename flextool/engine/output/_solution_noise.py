@@ -219,6 +219,25 @@ def snapped_values(sol: Any, problem: Any) -> tuple[np.ndarray, NoiseFloors] | N
     return x, floors
 
 
+def merge_floors(floors: "list[NoiseFloors | None]") -> "NoiseFloors | None":
+    """One :class:`NoiseFloors` for values gathered from several solves (the master and the subproblems of a
+    Benders solve): per family the largest threshold of the solves that have it, the largest tolerance and
+    integrality tolerance, interior when any solve was.  A result built from these values is then 0 within the
+    floor of whichever solve gave each operand.  ``None`` when no solve has floors."""
+    have = [f for f in floors if f is not None]
+    if not have:
+        return None
+    family: dict[str, float] = {}
+    for f in have:
+        for name, value in f.family.items():
+            family[name] = max(family.get(name, 0.0), value)
+    interior = any(f.interior for f in have)
+    return NoiseFloors(interior=interior, tolerance=max(f.tolerance for f in have),
+                       bound_scale=min(f.bound_scale for f in have), k=INTERIOR_K if interior else VERTEX_K,
+                       integrality=max(f.integrality for f in have), family=family,
+                       snapped=sum(f.snapped for f in have))
+
+
 def snap_solution(sol: Any, problem: Any, *, solve_name: str = "", logger: logging.Logger | None = None,
                   ) -> NoiseFloors | None:
     """Snap *sol*'s primal values (:func:`snapped_values`): replaces ``sol.col_value`` and records the
@@ -240,6 +259,87 @@ def snap_solution(sol: Any, problem: Any, *, solve_name: str = "", logger: loggi
                   "user_bound_scale %d) set to exactly 0", solve_name or "solve", floors.snapped, x.shape[0],
                   floors.tolerance, floors.bound_scale)
     return floors
+
+
+#: The per-step variable families of a process that its capacity bounds (``flow ≤ capacity``, units online ≤ the
+#: units that exist): 0 in a period where the process has no capacity (:func:`zero_capacity_operation`).
+OPERATION_FAMILIES = ("v_flow", "v_flow_back", "v_ramp_up", "v_ramp_down", "v_reserve", "v_online_linear",
+                      "v_online_integer", "v_startup_linear", "v_startup_integer", "v_shutdown_linear",
+                      "v_shutdown_integer")
+
+
+def _zero_capacity_cells(sol: Any, flex_data: Any) -> "Any":
+    """``[p, d]`` (Utf8): the processes without capacity in a period of the solve of *sol*.  The capacity
+    (``process_outputs.read_parameters.entity_capacity_long``: existing + invested − retired + extended) is 0 within
+    its floor: |unit size| × the thresholds of the process's investment and retirement decisions
+    (``_solver_noise.CAPACITY_FAMILIES``) summed over the solve's periods up to that period (the capacity in
+    service sums them), as the results' ``capacity_floor`` builds it."""
+    import polars as pl
+
+    from flextool.process_outputs._solver_noise import CAPACITY_FAMILIES
+    from flextool.process_outputs.read_parameters import entity_capacity_long
+
+    capacity = entity_capacity_long(flex_data, sol)
+    if capacity.height == 0:
+        return capacity.select(p="e", d="d").clear()
+    decisions = sum(family_threshold(sol, name) for name in CAPACITY_FAMILIES["process"])
+    if decisions > 0.0:
+        unitsize = getattr(flex_data, "p_unitsize", None)
+        sizes = (unitsize.frame.select(e=pl.col("p").cast(pl.Utf8), size=pl.col("value").abs())
+                 if unitsize is not None else pl.DataFrame(schema={"e": pl.Utf8, "size": pl.Float64}))
+        periods = flex_data.p_period_share.frame["d"].cast(pl.Utf8).to_list()
+        rank = pl.DataFrame({"d": periods, "rank": list(range(1, len(periods) + 1))},
+                            schema={"d": pl.Utf8, "rank": pl.Float64})
+        # An entity without a unit size (a storage node) or outside the solve's periods keeps floor 0.
+        capacity = (capacity.join(sizes, on="e", how="left").join(rank, on="d", how="left")
+                    .with_columns(floor=(pl.col("size") * pl.col("rank") * decisions).fill_null(0.0)))
+    else:
+        capacity = capacity.with_columns(floor=pl.lit(0.0))
+    return capacity.filter(pl.col("total").abs() <= pl.col("floor")).select(p="e", d="d")
+
+
+def zero_capacity_operation(sol: Any, flex_data: Any, *, solve_name: str = "",
+                            logger: logging.Logger | None = None) -> int:
+    """In place on ``sol.col_value`` (snapped by :func:`snap_solution`): the :data:`OPERATION_FAMILIES` columns
+    of a process are 0 in a period where its capacity is 0 (:func:`_zero_capacity_cells`).  ``flow ≤ capacity``
+    leaves them nothing but solver noise there, which an interior-point solution without crossover can hold above
+    its noise floor (dual-degenerate columns, reduced cost ≈ 0).  Applied with the snap, so the results, the
+    values handed to the next solve (units online, start-ups, the ramp's last flow) and the engine reports agree.
+    Returns the number of columns set to 0."""
+    import polars as pl
+
+    if sol is None or flex_data is None or getattr(sol, "col_value", None) is None:
+        return 0
+    families = [name for name in OPERATION_FAMILIES
+                if name in getattr(sol, "_vars", {}) and sol._vars[name].frame.height > 0]
+    if not families or getattr(flex_data, "p_period_share", None) is None:
+        return 0
+    cells = _zero_capacity_cells(sol, flex_data)
+    if cells.height == 0:
+        return 0
+    x = np.asarray(sol.col_value, dtype=np.float64)
+    changed = 0
+    for name in families:
+        var = sol._vars[name]
+        frame = var.frame
+        rows = (frame.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "col_id")
+                .with_row_index("__row")
+                .join(cells, on=["p", "d"], how="semi"))
+        if rows.height == 0:
+            continue
+        index = rows["__row"].to_numpy()
+        ids = rows["col_id"].to_numpy()
+        # Only where 0 is within the column's bounds (it always is for a column of a process without capacity).
+        lower = np.broadcast_to(np.asarray(var.col_lower(), dtype=np.float64), (frame.height,))[index]
+        upper = np.broadcast_to(np.asarray(var.col_upper(), dtype=np.float64), (frame.height,))[index]
+        ids = ids[(lower <= 0.0) & (upper >= 0.0) & (x[ids] != 0.0)]
+        x[ids] = 0.0
+        changed += int(ids.shape[0])
+    if changed:
+        sol.col_value = x
+        (logger or _logger).debug("%s: %d values of processes without capacity in their period set to exactly 0",
+                                  solve_name or "solve", changed)
+    return changed
 
 
 def snap_frames(frames: "dict[str, Any]", floors: NoiseFloors, *, values: "np.ndarray | None" = None,
@@ -272,11 +372,14 @@ def family_threshold(sol: Any, name: str) -> float:
 __all__ = [
     "INTERIOR_K",
     "NoiseFloors",
+    "OPERATION_FAMILIES",
     "UNKNOWN_TOLERANCE",
     "VERTEX_K",
     "family_threshold",
+    "merge_floors",
     "snap_frames",
     "snap_solution",
     "snapped_values",
     "solve_method",
+    "zero_capacity_operation",
 ]

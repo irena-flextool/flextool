@@ -71,30 +71,6 @@ def flows_with_startup(r, *, floor: bool = False) -> pd.DataFrame:
 
 #: The per-step variable families whose noise thresholds ``r.step_thresholds_dt`` holds.
 STEP_FAMILIES = ('v_flow', 'v_online_linear', 'v_startup_linear', 'v_shutdown_linear', 'v_reserve', 'v_state')
-#: The per-step variables of a process (column level 0 ``process``) that its capacity bounds.
-_OPERATION_VARIABLES = ('flow', 'flow_back', 'ramp_up', 'ramp_down', 'reserve', 'online_linear', 'online_integer',
-                        'startup_linear', 'startup_integer', 'shutdown_linear', 'shutdown_integer')
-
-
-def zero_capacity_operation(v, capacity: pd.DataFrame) -> None:
-    """In place: the flows, reserves, ramps, units online, start-ups and shut-downs of a process are 0 in a period
-    where its capacity (``r.entity_all_capacity``, 0 within its floor) is 0.  ``flow ≤ capacity`` (and online ≤ the units
-    that exist) leaves them nothing but solver noise there, which an interior-point solution without crossover can
-    hold above its noise floor (dual-degenerate columns).  Empty cells stay empty."""
-    if capacity.empty:
-        return
-    zero = capacity.eq(0.0)
-    if not zero.to_numpy().any():
-        return
-    for name in _OPERATION_VARIABLES:
-        frame = getattr(v, name, None)
-        if frame is None or frame.empty or 'period' not in (frame.index.names or ()):
-            continue
-        mask = (zero.reindex(index=frame.index.get_level_values('period'),
-                             columns=frame.columns.get_level_values(0))
-                .fillna(False).to_numpy(dtype=bool))
-        if mask.any():
-            setattr(v, name, frame.mask(mask & frame.notna().to_numpy(), 0.0))
 
 
 def compute_capacity_and_flows(par, s, v, r) -> None:
@@ -124,7 +100,8 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
     # the capacity (existing + invested − retired + extended) is itself 0 within it.
     r.capacity_floor_d = capacity_floor(v, r.entity_all_capacity, unitsize, getattr(s, 'node', ()))
     r.entity_all_capacity = snap_within(r.entity_all_capacity, r.capacity_floor_d)
-    zero_capacity_operation(v, r.entity_all_capacity)
+    # The operation of a process without capacity in a period is already 0 in the solution
+    # (engine.output._solution_noise.zero_capacity_operation).
 
     # process_online_dt
     r.process_online_dt = v.online_linear.add(v.online_integer, fill_value=0)

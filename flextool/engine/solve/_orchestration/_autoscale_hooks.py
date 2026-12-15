@@ -651,6 +651,7 @@ def _autoscale_unscale_post_solve(
     solve_name: str,
     logger: logging.Logger,
     problem: object = None,
+    flex_data: object = None,
 ) -> None:
     """Layer 2 unscale guard — invoke immediately after ``pb.solve(...)``.
 
@@ -662,7 +663,9 @@ def _autoscale_unscale_post_solve(
     (the handoffs, the engine reports, the result writers):
     :func:`flextool.engine.output._solution_noise.snap_solution`, with the
     tolerance and ``user_bound_scale`` *problem* was solved with and the
-    column factors the unscale leaves on ``sol``.
+    column factors the unscale leaves on ``sol``; then, with the solve's
+    *flex_data*, sets the operation of the processes without capacity in a
+    period to 0 (:func:`~flextool.engine.output._solution_noise.zero_capacity_operation`).
     """
     if sol is None:
         return
@@ -675,6 +678,7 @@ def _autoscale_unscale_post_solve(
                 "values are still in scaled units — re-run with autoscale off",
                 solve_name,
             )
-    from flextool.engine.output._solution_noise import snap_solution
+    from flextool.engine.output._solution_noise import snap_solution, zero_capacity_operation
 
     snap_solution(sol, problem, solve_name=solve_name, logger=logger)
+    zero_capacity_operation(sol, flex_data, solve_name=solve_name, logger=logger)

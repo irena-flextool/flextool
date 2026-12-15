@@ -50,6 +50,9 @@ class SnapshotSolution:
     """
 
     _vars: "dict[str, pl.DataFrame]"
+    #: The noise floors the values were snapped with (``output._solution_noise.NoiseFloors``; read by
+    #: ``family_threshold``), ``None`` when unknown.
+    flextool_noise_floors: object = None
 
     def value(self, name: str) -> "pl.DataFrame":
         return self._vars[name]

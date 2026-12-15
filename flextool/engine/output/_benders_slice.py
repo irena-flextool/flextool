@@ -12,7 +12,9 @@ retirements and their costs, and its ``summary_solve`` row:
 * the investment decision parquets ``v_invest`` / ``v_divest`` and the per-cohort retirement / life-extension
   ones (``write_v_divest_built`` / ``write_v_extend``), through :class:`_FrameHighs`, a read-only stand-in for the
   HiGHS handle that holds only these columns;
-* the cohort capacity and the per-solve parameter and set slices (the capacity and cost tables read them).
+* the cohort capacity and the per-solve parameter and set slices (the capacity and cost tables read them);
+* ``v_noise_floor_d``: the noise floors the decisions were snapped with (``BendersResult.invest_noise_floors``), so
+  the derived capacities snap within them as a monolithic solve's do.
 
 Not written: dispatch variables, prices and other duals, the investment marginal values (W-0571 says so), the
 capacity margin and reserve reports, the handoff CSVs.  A family the solve does not have is absent, never an empty
@@ -90,11 +92,15 @@ def without_dispatch(flex_data):
 
 
 def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: float, *, work_folder: Path | str,
-                               solve_name: str, flex_data, provider, scale_the_objective: float) -> None:
+                               solve_name: str, flex_data, provider, scale_the_objective: float,
+                               noise_floors=None) -> None:
     """Write the investment-only results of Benders solve *solve_name* (module docstring) to
     ``<work_folder>/output_raw``.  *frames*: ``BendersResult.invest_solution_vars`` (may be empty: a model without
     investment then gets its ``summary_solve`` row only); *objective*: the Benders upper bound (real units);
-    *scale_the_objective*: the solve's objective scale (the writers unscale with it)."""
+    *scale_the_objective*: the solve's objective scale (the writers unscale with it); *noise_floors*:
+    ``BendersResult.invest_noise_floors``, the floors the decisions were snapped with, written as
+    ``v_noise_floor_d`` of the solve's investment periods so that its derived capacities (cohort capacity,
+    retirements, the capacity table) are 0 within them."""
     from flextool.engine.output._cohort_capacity import write_cohort_capacity
     from flextool.engine.solve._orchestration import SnapshotSolution
     from flextool.process_outputs.persist_realized_slice import (
@@ -135,8 +141,15 @@ def write_benders_invest_slice(frames: Mapping[str, "pl.DataFrame"], objective: 
         flex_data=flex_data, scale_the_objective=scale_the_objective, provider=provider,
         custom_writers=_CUSTOM_WRITERS,
     )
+    if noise_floors is not None:
+        from flextool.process_outputs.noise_floor_writer import write_v_noise_floor
+
+        # Per investment period only: the solve realizes no dispatch step (``without_dispatch``).
+        write_v_noise_floor(noise_floors, solve_name=roll_name, output_dir=output_dir,
+                            flex_data=without_dispatch(flex_data), realized_periods_csv=realized_periods_csv,
+                            provider=provider)
     # The cohort capacity and the parameter / set slices read the decisions through ``Solution.value(name)``.
-    snap = SnapshotSolution(_vars=dict(frames))
+    snap = SnapshotSolution(_vars=dict(frames), flextool_noise_floors=noise_floors)
     write_cohort_capacity(snap, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
     if flex_data is None:
         return
