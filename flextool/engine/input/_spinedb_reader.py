@@ -239,8 +239,44 @@ class SpineDbReader:
                 for eid, name, _ in ents:
                     self._entity_by_id[eid] = (cls_id, name)
 
+            self._add_shipped_fallback()
             self._hide_startup_only_arcs()
             self._apply_storage_view()
+
+    def _add_shipped_fallback(self) -> None:
+        """Add the entity classes and parameter definitions of the shipped schema that the database lacks (an
+        extension it does not have installed, :mod:`flextool.update_flextool.extensions`): a class without
+        entities, a definition with the shipped default and no values, under negative ids that never collide with
+        database ids.  The run then reads the database as a full one in which those parameters are unset."""
+        from spinedb_api import to_database
+
+        from flextool.update_flextool.extensions import (
+            shipped_classes,
+            shipped_definition_default,
+            shipped_definitions,
+        )
+
+        next_id = -1
+        for cls, dims in shipped_classes().items():
+            if cls in self._class_name_to_id:
+                continue
+            self._class_id_to_name[next_id] = cls
+            self._class_name_to_id[cls] = next_id
+            self._class_dim_names[next_id] = list(dims) if dims else None
+            next_id -= 1
+        for cls, name in shipped_definitions():
+            cls_id = self._class_name_to_id[cls]
+            if (cls_id, name) in self._pdef_by_class_name:
+                continue
+            default = shipped_definition_default(cls, name)
+            self._pdef_by_class_name[(cls_id, name)] = {
+                "id": next_id,
+                "name": name,
+                "default_value": default,
+                "default_type": None if default is None else to_database(default)[1],
+                "value_list_id": None,
+            }
+            next_id -= 1
 
     def _apply_storage_view(self) -> None:
         """Project the ``storage`` class into the node vocabulary the engine reads (:mod:`._storage_projection`);

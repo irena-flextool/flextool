@@ -173,6 +173,12 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | `SpineDbReader` | `_spinedb_reader.py` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
 
+**Database extensions.**  `SpineDbReader` adds the entity classes and parameter definitions of the shipped
+schema that the database lacks (an extension it does not have installed, `update_flextool/extensions.py`): a class
+without entities and a definition with its shipped default and no values, under negative ids.  A database without
+an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
+`tests/engine/test_extension_lp_identity.py`); `_db_reader.parameter_definition_default` falls back the same way.
+
 **The storage view** (`input/_storage_view.py`, data version 85).  The `storage` class is not read below this
 point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
 `node_is_the_storage` storage S on node X gives X `node_type` storage and S's parameters under their node names
