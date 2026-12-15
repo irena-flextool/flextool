@@ -520,6 +520,7 @@
  "tests/engine/test_silent_default_index_pdt.py": 0.1,
  "tests/engine/test_silent_label_params.py": 129.5,
  "tests/engine/test_single_invest_stochastic_ops.py": 9.1,
+ "tests/engine/test_solution_noise.py": 1.5,
  "tests/engine/test_solve_acceptance.py": 0.5,
  "tests/engine/test_solve_acceptance_integration.py": 7.1,
  "tests/engine/test_solve_context.py": 0.1,

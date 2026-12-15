@@ -3057,12 +3057,22 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         # ``msol`` is the solution whose plan the upper bound priced: the
         # master vertex, or with in-out ON the pinned master solution
         # (``pinned_solve_at``: investments re-optimised for the pinned flows).
+        # The values handed on are snapped as any solve's (output._solution_noise): each region's with its own
+        # floors (its tolerance, user_bound_scale and column factors), the master's with the master's.
+        from flextool.engine.output._solution_noise import snap_frames, snapped_values
+
+        frames = master.master_invest_frames(msol)
+        master_floors = snapped_values(msol, master._wp.problem)
+        if master_floors is not None:
+            frames = snap_frames(frames, master_floors[1])
+        region_values = []
+        for i, r in enumerate(sub_results):
+            got = snapped_values(r.payload, subproblems[i])
+            region_values.append(got[0] if got is not None else np.asarray(r.payload.col_value).copy())
         return {
             "C": master.C_by_conn_at(msol),
-            "master_invest_frames": master.master_invest_frames(msol),
-            "region_col_values": [
-                np.asarray(r.payload.col_value).copy() for r in sub_results
-            ],
+            "master_invest_frames": frames,
+            "region_col_values": region_values,
         }
 
     # --- D-c master-autarky stall reference — ONLY when master-hosted nodes

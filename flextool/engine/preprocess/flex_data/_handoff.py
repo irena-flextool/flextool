@@ -123,7 +123,7 @@ def build_handoff_from_solution(
             for r in prior_handoff.divest_cumulative.iter_rows(named=True):
                 prior_divested[str(r["entity"])] = float(r["value"])
 
-    # ---- v_invest / v_divest from polar_high ----
+    # ---- v_invest / v_divest from polar_high (a value within the solve's noise is exactly 0: output._solution_noise) ----
     invest_by_ed: dict[tuple[str, str], float] = {}
     divest_by_ed: dict[tuple[str, str], float] = {}
     for var_name, entity_col in (("v_invest_p", "p"), ("v_invest_n", "n")):
@@ -131,7 +131,7 @@ def build_handoff_from_solution(
             df = sol.value(var_name)
             for r in df.iter_rows(named=True):
                 v = float(r["value"])
-                if v <= 1e-12:
+                if v <= 0.0:
                     continue
                 invest_by_ed[(str(r[entity_col]), str(r["d"]))] = v
     for var_name, entity_col in (("v_divest_p", "p"), ("v_divest_n", "n")):
@@ -139,7 +139,7 @@ def build_handoff_from_solution(
             df = sol.value(var_name)
             for r in df.iter_rows(named=True):
                 v = float(r["value"])
-                if v <= 1e-12:
+                if v <= 0.0:
                     continue
                 e = str(r[entity_col])
                 dd = str(r["d"])
@@ -149,7 +149,7 @@ def build_handoff_from_solution(
     for var_name, entity_col in (("v_divest_built_p", "p"), ("v_divest_built_n", "n")):
         if var_name in sol._vars:
             for e, c, dd, v in sol.value(var_name).select(entity_col, "cohort", "d", "value").iter_rows():
-                if float(v) > 1e-12:
+                if float(v) > 0.0:
                     key = (str(e), str(c), str(dd))
                     divest_built_by_ecd[key] = divest_built_by_ecd.get(key, 0.0) + float(v)
     # The life extensions (v_extend), per (entity, extended cohort, period).
@@ -157,7 +157,7 @@ def build_handoff_from_solution(
     for var_name, entity_col in (("v_extend_p", "p"), ("v_extend_n", "n")):
         if var_name in sol._vars:
             for e, c, dd, v in sol.value(var_name).select(entity_col, "cohort", "d", "value").iter_rows():
-                if float(v) > 1e-12:
+                if float(v) > 0.0:
                     key = (str(e), str(c), str(dd))
                     extend_by_ecd[key] = extend_by_ecd.get(key, 0.0) + float(v)
 
@@ -431,7 +431,7 @@ def build_handoff_from_solution(
     # sees offline.
     snapped_off: set[str] = set()
     if online_step is not None and _has_online_var:
-        from flextool.engine.output._coarse_flows import var_is_integer, var_values_at, var_zero_tolerance
+        from flextool.engine.output._coarse_flows import var_is_integer, var_values_at
 
         last_d_on, last_t_on = online_step
         rco_rows: list[tuple[str, float]] = []
@@ -441,7 +441,7 @@ def build_handoff_from_solution(
             _lst = var_values_at(sol, flex_data, _vname, str(last_d_on), str(last_t_on))
             if _lst is None:
                 continue
-            _snapped = snap_carried_online(_lst, var_is_integer(sol, _vname), var_zero_tolerance(sol, _vname))
+            _snapped = snap_carried_online(_lst, var_is_integer(sol, _vname), 0.0)
             for raw, r in zip(_lst["value"], _snapped.iter_rows(named=True)):
                 rco_rows.append((str(r["p"]), float(r["value"])))
                 if float(r["value"]) == 0.0 and float(raw) != 0.0:
@@ -516,7 +516,7 @@ def build_handoff_from_solution(
         _cells = online_tie_cells(flex_data)
         _parts: list[pl.DataFrame] = []
         if _cells is not None:
-            from flextool.engine.output._coarse_flows import var_is_integer, var_values, var_zero_tolerance
+            from flextool.engine.output._coarse_flows import var_is_integer, var_values
 
             _pinned = _fix_in_uc["p"].cast(pl.Utf8).to_list()
             for _vn in ("v_online_linear", "v_online_integer"):
@@ -524,7 +524,7 @@ def build_handoff_from_solution(
                 _all = var_values(sol, flex_data, _vn)
                 if _all is None:
                     continue
-                _fr = (snap_carried_online(_all, var_is_integer(sol, _vn), var_zero_tolerance(sol, _vn))
+                _fr = (snap_carried_online(_all, var_is_integer(sol, _vn), 0.0)
                        .with_columns(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
                        .filter(pl.col("p").is_in(_pinned)))
                 _re = (_fr.join(_cells, left_on=["d", "t"],
@@ -606,7 +606,7 @@ def build_handoff_from_solution(
                                    float(lmap["_L"].max()))
         hist_now = None
         if h2e is not None:
-            from flextool.engine.output._coarse_flows import var_is_integer, var_values, var_zero_tolerance
+            from flextool.engine.output._coarse_flows import var_is_integer, var_values
 
             # Start-ups / shut-downs are continuous columns.  Of a process whose units online are integer they are
             # rounded to whole units together below (round_whole_unit_events); the others go to 0 near 0.
@@ -630,7 +630,7 @@ def build_handoff_from_solution(
                     _fr = _fr.select(pl.col("p").cast(pl.Utf8), pl.col("__d").alias("d"),
                                      pl.col("__t").alias("t"), pl.col("value"))
                     if not (whole and vn.endswith("_integer")):
-                        _fr = snap_carried_online(_fr, False, var_zero_tolerance(sol, vn))
+                        _fr = snap_carried_online(_fr, False, 0.0)
                     frames.append(_fr)
                 if not frames:
                     return None

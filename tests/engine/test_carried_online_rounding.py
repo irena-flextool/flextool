@@ -1,31 +1,30 @@
-"""The units online, start-ups and shut-downs a solve hands to the next one are rounded where they are produced
-(``flex_data.build_handoff_from_solution``).  An integer column goes to the nearest integer.  The start-ups and
-shut-downs of a unit with integer units online go to whole units together, so their difference stays the change of
-the units online.  Any other column goes to exactly 0 where the solve could not tell it from 0: ``|x| ≤ tol_p / cf``,
-the primal feasibility tolerance in the LP's own scale (``output._coarse_flows.var_zero_tolerance``).  A unit whose
-carried units online went to 0 also carries its ramp flow as 0.  An override of these carriers is set to 0 near 0
-too.  Solver noise that depends on the platform or the thread count then no longer reaches the next LP's near-zero
-and whole-unit values: the realization pins (``p_fix_online``), the carried units online
-(``p_roll_continue_online``), the carried minimum up / down time (``uptime_carry`` / ``downtime_carry``) and the
-carried ramp flow (``p_roll_continue_flow``).
+"""The units online, start-ups and shut-downs a solve hands to the next one are free of solver noise.  Every
+continuous column within the solve's noise floor is exactly 0 and every integer column within the integrality
+tolerance a whole number from the moment the solution is read (``output._solution_noise.snap_solution``).  Where
+the handoff is produced (``flex_data.build_handoff_from_solution``) an integer column is rounded to the nearest
+integer and the start-ups and shut-downs of a unit with integer units online go to whole units together, so their
+difference stays the change of the units online.  A unit whose carried units online went to 0 also carries its
+ramp flow as 0.  An override of these carriers is set to 0 near 0 too.  Solver noise that depends on the platform
+or the thread count then no longer reaches the next LP's near-zero and whole-unit values: the realization pins
+(``p_fix_online``), the carried units online (``p_roll_continue_online``), the carried minimum up / down time
+(``uptime_carry`` / ``downtime_carry``) and the carried ramp flow (``p_roll_continue_flow``).
 
 Acceptance 1 checks the rules on hand values.  Acceptance 2 runs ``rolling_separate_dispatch.json`` (the two-stage
 case of ``tests.engine.test_realization_inherits``, with a loose ramp limit on both units so that a ramp flow is
-carried) twice, once with noise added to what the producer reads, and compares the two runs.  The noise:
+carried) twice, once with noise added to the solution before it is read, and compares the two runs.  The noise:
 ±3e-8 on every value of an integer column, and also on the start-ups / shut-downs of units with integer units
-online (real start-ups of 1 or 2 units included); ±0.3 × the column's tolerance on the values of a continuous
-column that are exactly 0; the same on the zero ramp flows of the two units.  A nonzero continuous value gets no
-noise: it is carried as it is, so noise there would change the next LP whatever the rounding.
+online (real start-ups of 1 or 2 units included); ±0.3 × the column's noise floor (``tol_p · 2^−ubs / cf``) on the
+values of a continuous column (units online, start-ups, shut-downs, the two units' flows) that are exactly 0.  A
+nonzero continuous value gets no noise: it is carried as it is, so noise there would change the next LP whatever
+the rounding.
 """
 from __future__ import annotations
-
-import sys
 
 import numpy as np
 import polars as pl
 import pytest
 
-from flextool.engine.output._coarse_flows import var_is_integer, var_zero_tolerance
+from flextool.engine.output._coarse_flows import var_is_integer
 from flextool.engine.preprocess.flex_data import round_whole_unit_events, snap_carried_online
 from tests.engine._unit_db import utf8
 from tests.engine.online.test_online_free_first_step import ROLLS, _enc, _reporter, _run_rolling
@@ -64,31 +63,6 @@ def test_whole_unit_events_keep_the_change_of_units_online() -> None:
                                                            (0.0, 0.0)]
 
 
-class _Var:
-    def __init__(self, col_ids: list[int], integer: bool = False) -> None:
-        self.frame = pl.DataFrame({"col_id": col_ids})
-        self.integer = integer
-
-
-class _Sol:
-    def __init__(self, factors, tol=None) -> None:
-        self._vars = {"v_online_linear": _Var([2, 3]), "v_online_integer": _Var([0, 1], integer=True)}
-        self.layer2_col_factors = factors
-        if tol is not None:
-            self.flextool_primal_tolerance = tol
-
-
-def test_zero_tolerance_is_the_feasibility_tolerance_in_the_scaled_column() -> None:
-    """``tol_p / cf``: HiGHS' default 1e-7 without a recorded tolerance, the solve's with one; cf = 4 (column
-    2 of v_online_linear) → 2.5e-8, the change of the scaled column ``cf · x`` is then 1e-7.  No Layer 2 → tol_p."""
-    factors = np.array([1.0, 1.0, 4.0, 4.0])
-    assert var_zero_tolerance(_Sol(None), "v_online_linear") == 1e-7
-    assert var_zero_tolerance(_Sol(factors), "v_online_linear") == 2.5e-8
-    assert var_zero_tolerance(_Sol(factors, 1e-6), "v_online_linear") == 2.5e-7
-    assert var_zero_tolerance(_Sol(factors), "v_online_integer") == 1e-7
-    assert var_is_integer(_Sol(factors), "v_online_integer") and not var_is_integer(_Sol(factors), "v_online_linear")
-
-
 def test_an_override_of_carried_units_online_is_snapped_near_zero() -> None:
     """Overrides of ``roll_end_online`` / ``online_history`` come from no LP: HiGHS' default 1e-7 is the "near"."""
     from flextool.engine.preprocess import _provider_keys as K
@@ -115,27 +89,32 @@ def test_an_override_of_carried_units_online_is_snapped_near_zero() -> None:
 
 _ONLINE = ("v_online_linear", "v_online_integer")
 _EVENTS = ("v_startup_linear", "v_startup_integer", "v_shutdown_linear", "v_shutdown_integer")
-_PRODUCERS = ("build_handoff_from_solution", "_pull_online_metric", "_roll_end_flow")
 
 
-def _noisy(sol, frame: "pl.DataFrame | None", name: str) -> "pl.DataFrame | None":
-    """*frame* with the noise of the module docstring when the caller is the handoff producer (the results the
-    solve writes keep the solver's values)."""
-    caller = sys._getframe(2).f_code.co_name
-    if (frame is None or frame.height == 0 or name not in (*_ONLINE, *_EVENTS, "v_flow")
-            or caller not in _PRODUCERS or (name == "v_flow") != (caller == "_roll_end_flow")):
-        return frame
-    sign = pl.when(pl.int_range(pl.len()) % 2 == 0).then(1.0).otherwise(-1.0)
-    whole = var_is_integer(sol, name) or (name in _EVENTS and name.endswith("_integer")
-                                          and var_is_integer(sol, "v_online_integer"))
-    if whole:
-        return frame.with_columns(pl.col("value") + 3e-8 * sign)
-    at_zero = pl.col("value") == 0.0
-    if name == "v_flow":
-        at_zero = at_zero & pl.col("p").cast(pl.Utf8).is_in(list(UNITS))
-    noise = 0.3 * var_zero_tolerance(sol, "v_online_linear" if name == "v_flow" else name)
-    return frame.with_columns(pl.when(at_zero).then(pl.col("value") + noise * sign).otherwise(pl.col("value"))
-                              .alias("value"))
+def _add_noise(sol, problem) -> None:
+    """The noise of the module docstring, on ``sol.col_value`` before the solution is snapped."""
+    from flextool.engine.output._solution_noise import solve_method
+
+    _, _, tol, ubs, _ = solve_method(sol, problem)
+    x = np.array(sol.col_value, dtype=float)
+    factors = getattr(sol, "layer2_col_factors", None)
+    cf = np.ones(x.shape[0]) if factors is None else np.asarray(factors, dtype=float)
+    integer_online = var_is_integer(sol, "v_online_integer")
+    for name in (*_ONLINE, *_EVENTS, "v_flow"):
+        var = sol._vars.get(name)
+        if var is None or var.frame.height == 0:
+            continue
+        frame = var.frame
+        if name == "v_flow":
+            frame = frame.filter(pl.col(frame.columns[0]).cast(pl.Utf8).is_in(list(UNITS)))
+        ids = frame["col_id"].to_numpy()
+        sign = np.where(np.arange(ids.shape[0]) % 2 == 0, 1.0, -1.0)
+        if var.integer or (name in _EVENTS and name.endswith("_integer") and integer_online):
+            x[ids] += 3e-8 * sign
+        else:
+            at_zero = x[ids] == 0.0
+            x[ids] += np.where(at_zero, 0.3 * tol * 2.0 ** (-ubs) / cf[ids] * sign, 0.0)
+    sol.col_value = x
 
 
 def _with_ramp(startup: str):
@@ -163,7 +142,7 @@ def _with_ramp(startup: str):
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory):
     """``{(startup_method, noise): steps}``, each run once (strict autoscale, as the other two-stage tests)."""
-    from flextool.engine.output import _coarse_flows
+    from flextool.engine.output import _solution_noise
 
     cache: dict = {}
 
@@ -173,11 +152,12 @@ def runs(tmp_path_factory):
             mp = pytest.MonkeyPatch()
             mp.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
             if noise:
-                values, values_at = _coarse_flows.var_values, _coarse_flows.var_values_at
-                mp.setattr(_coarse_flows, "var_values",
-                           lambda sol, fd, name: _noisy(sol, values(sol, fd, name), name))
-                mp.setattr(_coarse_flows, "var_values_at",
-                           lambda sol, fd, name, d, t: _noisy(sol, values_at(sol, fd, name, d, t), name))
+                snap = _solution_noise.snap_solution
+
+                def noisy_snap(sol, problem, **kw):
+                    _add_noise(sol, problem)
+                    return snap(sol, problem, **kw)
+                mp.setattr(_solution_noise, "snap_solution", noisy_snap)
             try:
                 cache[key] = _run_rolling(tmp_path_factory.mktemp(f"pin_{startup}_{noise}"), _with_ramp(startup))
             finally:

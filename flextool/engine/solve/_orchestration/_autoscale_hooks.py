@@ -658,23 +658,23 @@ def _autoscale_unscale_post_solve(
     unscale keeps the rest of the pipeline (output writers, range
     re-readouts) blind to the Layer-2 substitution.
 
-    Also records on ``sol`` the primal feasibility tolerance *problem* was
-    solved with (``sol.flextool_primal_tolerance``; with the column
-    factors the unscale leaves on ``sol``, what the carried units online
-    are rounded by: ``output._coarse_flows.var_zero_tolerance``).
+    Then snaps the solver noise of the solution, once for every reader
+    (the handoffs, the engine reports, the result writers):
+    :func:`flextool.engine.output._solution_noise.snap_solution`, with the
+    tolerance and ``user_bound_scale`` *problem* was solved with and the
+    column factors the unscale leaves on ``sol``.
     """
     if sol is None:
         return
-    if problem is not None:
-        from flextool.engine.autoscale._guard import highs_tolerances
-        sol.flextool_primal_tolerance = highs_tolerances(problem)[0]
-    if plan is None:
-        return
-    try:
-        _autoscale_unscale_solution(sol, plan)
-    except Exception:  # pragma: no cover
-        logger.exception(
-            "autoscale Layer 2 unscale failed for %s; downstream output "
-            "values are still in scaled units — re-run with autoscale off",
-            solve_name,
-        )
+    if plan is not None:
+        try:
+            _autoscale_unscale_solution(sol, plan)
+        except Exception:  # pragma: no cover
+            logger.exception(
+                "autoscale Layer 2 unscale failed for %s; downstream output "
+                "values are still in scaled units — re-run with autoscale off",
+                solve_name,
+            )
+    from flextool.engine.output._solution_noise import snap_solution
+
+    snap_solution(sol, problem, solve_name=solve_name, logger=logger)
