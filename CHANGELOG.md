@@ -939,6 +939,10 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   side color when one is set, as in the *NodeGroup dispatch* plots. The Colors, order window now adds the built-in
   storages of the results to its storage list (before, only a run started from the GUI added them), and reads the
   results once instead of twice when it opens, which halves the wait on a project with many scenarios.
+- **The per-period *Process CO2 emissions* plot draws one bar per process with its periods stacked.** It drew a bar
+  for each period and process (`p2030 | CC_gas`, `p2040 | CC_gas`, …), split over subplots once there were more
+  than 40; each process now has one bar whose segments, in a color per period, are its annual emissions in each
+  period. The *total* variant and the comparison plots do not change.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 
