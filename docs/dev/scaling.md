@@ -244,6 +244,64 @@ judged on the coefficient's own, unscaled value):
   cancellation residue. Being relative, it also scales with
   `scale_the_objective`. It changes none of the snapshot LPs.
 
+## Solver noise
+
+A solve meets its rows and bounds only to its primal feasibility tolerance, so a value that should be 0 comes back
+slightly off.  One rule decides when a value is noise; it is applied **once**, where the solution is read
+(`flextool/engine/output/_solution_noise.py::snap_solution`, called from
+`_orchestration._autoscale_hooks._autoscale_unscale_post_solve` right after the Layer-2 unscale, on every cascade
+solve, the Benders final solve included).  It replaces `Solution.col_value`, so the result writers, the handoffs
+to the next solve and the engine reports all read the same values.
+
+**Floor** of column j, in its model units:
+
+    floor_j = tol_p · 2^(−ubs) / cf_j
+
+`tol_p` is the primal feasibility tolerance the solve used (`highs_tolerances(problem)`; a commercial solve's
+from its option list, `commercial_tolerances`, else `UNKNOWN_TOLERANCE` = 1e-6), `ubs` the Layer-3
+`user_bound_scale` (HiGHS multiplies the continuous columns by `2^ubs`; 0 for a commercial solve) and `cf_j` the
+Layer-2 column factor (`x_LP = cf · x`, `sol.layer2_col_factors`).  Moving the column by its floor is a move the
+solver itself accepts as feasible.
+
+| solution | rule |
+|---|---|
+| vertex (simplex, interior point with crossover, MIP) | `\|x\| ≤ floor → 0` (k = 1) |
+| interior (IPX / HiPO / PDLP without crossover; a commercial barrier with crossover off) | at its bound by its reduced cost → the bound; else `\|x\| ≤ 100 · floor → 0` |
+| integer column | the nearest integer within the integrality tolerance (`mip_feasibility_tolerance`, …) |
+
+The method: in-process HiGHS from the solve facts (no valid basis = interior); `--save-memory` HiGHS from the basis
+section of the solution file; otherwise from the options (`solver`, `run_crossover`; Gurobi / COPT `Crossover 0`,
+CPLEX `barrier crossover -1` or `solutiontype 2`, Xpress `CROSSOVER 0`).  The at-bound test: z > 0 points at the
+lower bound, z < 0 at the upper (minimisation); the column is at it when `|x_LP − b_LP| < |z_LP|`, in the LP the
+solver reports (Layer 2 applied, Layer 3 removed: `x_LP = cf · x`, `z_LP = z / cf`).  Commercial solves report no
+reduced costs, so the test does not fire there.
+
+**Margins** (measured on 12 test fixtures and a larger 4-node investment model): vertex noise is at most 0.006 ×
+the tolerance; the smallest real value is at least 250 × its floor, so k = 1 has two decades on each side.  An
+interior solution has no such gap (noise up to 1e-2, real values from 2.5e-5); the reduced-cost test never moved a
+real value, and 100 × floor stays 2.5 × below the smallest real value measured.  Compared in HiGHS's internal space
+(`× 2^ubs`, `× 2^−ubs`) the test would also catch the last three ghost investments of that 4-node model but would
+move three real storage levels of `test_a_lot`; FlexTool compares in the LP space and keeps a value that may be
+real.
+
+**Capacity cascade** (`process_outputs.calc_capacity_flows.zero_capacity_operation`): the flows, reserves, ramps,
+units online, start-ups and shut-downs of a process whose capacity in a period is 0 are 0 there (`flow ≤
+capacity`).  It catches the dual-degenerate columns (reduced cost ≈ 0) an interior solution leaves.
+
+**Derived results** (`process_outputs/_solver_noise.py`): `r = Σ c_i · x_i` (a difference of real values) is 0
+where `|r| ≤ Σ |c_i| · floor_i`; a parameter operand has floor 0.  Each solve writes its per-family thresholds
+(`k · floor`) as `v_noise_floor` (per realized step) and `v_noise_floor_d` (per realized investment period); after
+the realizing-solve dedup each step carries the floors of the roll that realized it.  `calc_capacity_flows`
+builds `r.flow_floor_dt` beside `r.flow_dt` and `r.capacity_floor_d` beside `r.entity_all_capacity`; the
+differences (curtailment, connection net flows and losses, CO2 net flow, ramps, group net flows, storage losses,
+ramp-envelope rooms, retirements, cohort capacity, the capacity-margin binding step) snap with `snap_within`.
+
+**Not noise floors:** the solve acceptance tolerances (`_acceptance.py`), the Benders convergence and pin bands
+(`_NONOWNER_NONZERO_ABS_TOL`, `_CUT_SLOPE_NOISE`, `PIN_BAND`), the nested-storage warning tolerances, the reserve
+report's consistency check (`REPORT_TOLERANCE`), the assistant's at-limit hint (`REL_TOL`) and its 1 % cost display
+cut, and `calc_piecewise.EXCESS_RTOL`: they compare two computations or decide what to show, not whether a value
+is 0.
+
 ## Legacy LP row-scaling
 
 Separate from the autoscale package, FlexTool still ships an LP

@@ -56,21 +56,26 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   jump now stops the run before the solve with an input error naming the solve and the parameter. Before, a missing
   value counted as 0: a missing jump gave one-step rolls, a missing horizon a crash in the roll builder, and a
   horizon shorter than the jump left the hours between the rolls unsolved.
-- **Results within solver precision of zero are exactly zero.** A result computed from two model quantities as
-  their difference is 0 where the difference is at most 1e-6 of the larger one, or of the entity's capacity when
-  that is larger (the solver meets its limits only to such a tolerance of the size it works at): VRE curtailment (potential − output) and its share, the curtailed VRE of node groups, the net
-  flows, losses and leftward / rightward flows of connections, the net flow of a two-variable process, unit ramps,
-  node group net unit flows and internal losses, storage usage and the charge and discharge losses of built-in
-  storages, the net commodity flow behind CO2 emissions, the rooms of the ramp envelope, the end-of-life
-  retirements and the cohort capacities. The binding step of a capacity margin is the first of the steps whose
-  deficit is within that tolerance of the largest, not the one the solver's noise favoured. A run without real curtailment used to show curtailment of about 1e-6 MW in the hours its VRE
-  produced; it now shows none. Differences larger than that tolerance do not change. Slacks are 0 where they are
-  at most 1e-6 of the size of the constraint they relax, or below 1e-9 where there is no such size: loss of load
-  and excess load against the node's demand and the flows into and out of it, the reserve shortfall against the
-  group's largest requirement, the inertia shortfall against the inertia limit, the non-synchronous excess against
-  the demand of the group, the capacity margin shortfall against its requirement and the storage plan shortfall
-  against the plan's target. Their group sums, period sums, penalty costs and shares follow; a run without real
-  loss of load used to show about 1e-8 MWh of it in every step.
+- **Values within the solver's tolerance are exactly 0: one noise rule for every result.** Each value read from
+  the solution is set to exactly 0 when the solver cannot tell it from 0: when it is at most the solver's primal
+  feasibility tolerance in the variable's own units (the tolerance the solve used, e.g. HiGHS' 1e-7, times the
+  scaling FlexTool applied to that variable; 1e-6 when a commercial solver's tolerance is not set). This applies
+  to every variable: flows, capacities, investments and retirements, units online, start-ups, storage levels,
+  connection flows and every slack. A solve that ends inside the feasible region (an interior-point or PDLP solve
+  without crossover, e.g. `run_crossover=off`) leaves far more noise: there a value is 0 (or its bound) also when
+  its reduced cost shows it at its bound, or when it is at most 100 times the tolerance, and the flows, reserves
+  and units online of a unit or connection without capacity in a period are 0. Unbuilt investment candidates of
+  such runs used to show flows of 1e-5 MW, capacities of 1e-4 MW and CO2 of 0.01 t a year, and appeared in plot
+  legends; they now show 0. A result computed as a difference of such values (VRE curtailment and its share, the
+  curtailed VRE of node groups, connection net flows and losses, the net flow behind CO2 emissions, unit ramps,
+  node group net unit flows and internal losses, storage usage and losses, the rooms of the ramp envelope,
+  end-of-life retirements, cohort capacities, the binding step of a capacity margin) is 0 within the sum of its
+  operands' tolerances. These rules replace the relative rule (1e-6 of the operands' size) and the absolute 1e-9
+  rule of the earlier 4.8.0 test versions: a real curtailment of 0.01 MW of a 14 571 MW VRE plant is now kept (the
+  relative rule hid anything below 0.015 MW). Plots leave out a series only when it is exactly 0 (before, below
+  1e-6), and the assistant counts a slack or investment as zero only when it is 0. The values a solve hands to the
+  next (storage levels, units online, investments) follow the same rule, so a multi-solve run can differ slightly
+  from 4.7 where a carried value was within the tolerance.
 - **The loss of load and excess load of a node group count only the group's nodes.** The node group indicators
   (`nodeGroup_gdt_p`, `nodeGroup_gd_p`, `nodeGroup_g_p`) summed the balance slack of every node of the model into
   each group; a group's indicators now differ where nodes outside it had loss of load or excess load.
