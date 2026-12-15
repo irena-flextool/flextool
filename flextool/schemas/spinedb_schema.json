@@ -7216,6 +7216,12 @@
         "less_than",
         "user_constraints"
       ]
+    ],
+    "parameter_groups": [
+      [
+        "constraint",
+        "user_constraints"
+      ]
     ]
   }
 }

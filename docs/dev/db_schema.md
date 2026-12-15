@@ -29,6 +29,11 @@ this file. The GUI's parameter-group picker (see
 [`excel_interface.md`](../excel_interface.md) for the same groupings
 used in the Excel layer) reads its categorisation from here.
 
+Its `extensions` section tags each class, definition, value-list entry and parameter group that belongs to a
+database extension (one extension per item; untagged items are core) and lists each extension's dependencies.  It
+is generated from the rules in `flextool/update_flextool/extensions.py` (`EXTENSIONS`) and never imported into a
+database (`extensions.import_sections`).
+
 The current target version is the integer constant `FLEXTOOL_DB_VERSION`
 in [`flextool/update_flextool/__init__.py`](https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/__init__.py).
 The same constant is read at write time by
@@ -211,6 +216,9 @@ A typical workflow when introducing a new parameter or entity class:
    initialised DBs land at the new schema directly. The
    `sync_master_json_template.py` helper (CI runs it with `--verify`)
    checks that master is consistent with the migration chain.
+   An item that belongs to an extension needs a rule in `EXTENSIONS`
+   (`flextool/update_flextool/extensions.py`) before you regenerate; a
+   new definition on an extension's class is tagged by the class rule.
 6. Add a test if the migration is non-trivial — see
    [`testing.md`](testing.md) for where to put it.
 

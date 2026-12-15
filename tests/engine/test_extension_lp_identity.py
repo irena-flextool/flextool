@@ -4,9 +4,10 @@ Design: ``specs/extensions/design.md`` §1, §7.  The full database is ``tests/f
 migrated by the session ``test_db_url``); its twin is a copy from which every item the shipped schema tags
 ``user_constraints`` is removed — the ``constraint`` class (with its entities and values), every
 ``constraint_*_coeff`` definition, the entries of ``constraint_period_methods`` and ``senses`` and then those empty
-lists — and whose installed list names every other extension.  The scenarios below have no user constraint, so the
-twin is the full database with the extension's parameters unset: every built LP must be byte-identical (the
-engine reads the missing class and definitions from the shipped schema).
+lists, and the ``constraint`` parameter group — and whose installed list names every other extension.  The
+scenarios below have no user constraint, so the twin is the full database with the extension's parameters unset:
+every built LP must be byte-identical (the engine reads the missing class and definitions from the shipped
+schema).
 
 ``coal_chp`` uses the user constraint ``coal_chp_fix`` (an ``equal`` constraint on the CHP's flows): on the full
 database its LP has the ``process_constraint_equal[coal_chp_fix, ...]`` rows.
@@ -55,6 +56,8 @@ def _without(url: str, extension: str) -> None:
         left = {v["parameter_value_list_name"] for v in db.get_items("list_value")}
         db.remove_items("parameter_value_list", *[lst["id"] for lst in db.get_items("parameter_value_list")
                                                   if lst["name"] in emptied - left])
+        db.remove_items("parameter_group", *[g["id"] for g in db.get_items("parameter_group")
+                                             if g["name"] in items.parameter_groups])
         write_installed(db, keep)
         db.commit_session(f"Removed the {extension} extension")
 

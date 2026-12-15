@@ -59,6 +59,8 @@ def test_user_constraint_items_are_tagged() -> None:
         ("senses", "equal"), ("senses", "greater_than"), ("senses", "less_than"),
         ("constraint_period_methods", "per_timestep"), ("constraint_period_methods", "period_total"),
         ("constraint_period_methods", "window_total")}
+    # the parameter group of the constraint class holds only user-constraint definitions
+    assert tags.parameter_groups == {"constraint": UC}
 
 
 def test_every_coeff_on_every_class_is_tagged() -> None:
@@ -78,9 +80,11 @@ def test_shipped_section_matches_the_rules() -> None:
 
 
 def test_rules_class_dimensions_conflicts_and_dependencies() -> None:
+    # ``r`` (a relationship of the relationship ``a__b``) comes first: it takes ``a``'s tag through two levels
     schema = {
-        "entity_classes": [["a", []], ["b", []], ["a__b", ["a", "b"]], ["c", []]],
-        "parameter_definitions": [["a", "p", None], ["a__b", "q", None], ["b", "x_coeff", None], ["c", "r", None]],
+        "entity_classes": [["r", ["a__b", "c"]], ["a", []], ["b", []], ["a__b", ["a", "b"]], ["c", []]],
+        "parameter_definitions": [["a", "p", None, None, "", "ga"], ["a__b", "q", None, None, "", "ga"],
+                                  ["b", "x_coeff", None, None, "", "mixed"], ["c", "r", None, None, "", "mixed"]],
         "parameter_value_lists": [["l", "one"], ["l", "two"], ["m", "only"]],
     }
     ext_a = Extension("ext_a", "A", classes=("a",), value_list_entries=(("l", "two"),))
@@ -89,15 +93,19 @@ def test_rules_class_dimensions_conflicts_and_dependencies() -> None:
     assert section == {
         "registry": [["ext_a", "A", []], ["ext_b", "B", ["ext_a"]]],
         # a relationship class with a tagged dimension takes its tag, with its definitions
-        "entity_classes": [["a", "ext_a"], ["a__b", "ext_a"]],
+        "entity_classes": [["a", "ext_a"], ["a__b", "ext_a"], ["r", "ext_a"]],
         "parameter_definitions": [["a", "p", "ext_a"], ["a__b", "q", "ext_a"], ["b", "x_coeff", "ext_b"]],
         "parameter_value_lists": [["l", "two", "ext_a"], ["m", "only", "ext_b"]],
+        # ``ga`` holds only ext_a definitions; ``mixed`` holds an ext_b and a core one, so it stays core
+        "parameter_groups": [["ga", "ext_a"]],
     }
     # two extensions on one item
     with pytest.raises(ExtensionTagError, match="tagged both"):
         tag_section(schema, (ext_a, Extension("ext_c", "C", definition_patterns=("p",))))
     with pytest.raises(ExtensionTagError, match="not in the schema"):
         tag_section(schema, (Extension("ext_c", "C", classes=("nope",)),))
+    with pytest.raises(ExtensionTagError, match="matches no definition"):
+        tag_section(schema, (Extension("ext_c", "C", definition_patterns=("*_coef",)),))
     with pytest.raises(ExtensionTagError, match="unknown"):
         tag_section(schema, (Extension("ext_c", "C", depends_on=("nope",)),))
     with pytest.raises(ExtensionTagError, match="cycle"):
@@ -115,6 +123,7 @@ def test_uninstalled_items() -> None:
     assert missing.classes == {"constraint"}
     assert ("constraint", "sense") in missing.definitions and ("unit", "efficiency") not in missing.definitions
     assert ("senses", "equal") in missing.value_list_entries
+    assert missing.parameter_groups == {"constraint"}
 
 
 def test_tags_never_reach_a_database(schema_db_url: str) -> None:

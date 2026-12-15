@@ -7,7 +7,8 @@ engine readers fall back to the shipped schema for a class or definition the dat
 (``engine/input/_spinedb_reader.py``, ``engine/input/_db_reader.parameter_definition_default``).
 
 * :data:`EXTENSIONS` holds the rules.  ``sync_master_json_template`` expands them into the ``extensions`` section of
-  ``schemas/spinedb_schema.json`` (:func:`tag_section`): the registry and one row per tagged item.  The section
+  ``schemas/spinedb_schema.json`` (:func:`tag_section`): the registry and one row per tagged item (class,
+  definition, value-list entry, parameter group).  The section
   lives only in FlexTool's schema; :func:`import_sections` drops it before a template is imported into a database.
 * The installed extensions of a database are metadata items ``flextool_extension:<name>`` (value: the data version
   they were written at), like the behaviour-change markers: :func:`read_installed`, :func:`write_installed`.
@@ -33,7 +34,8 @@ class Extension:
     ``classes`` tags those entity classes, every definition on them and every relationship class that has one of
     them as a dimension (with its definitions).  ``definition_patterns`` tags the definitions whose name matches a
     pattern (``fnmatch``) on any class; ``value_lists`` every entry of those lists; ``value_list_entries`` single
-    ``(list, value)`` entries of a list that is otherwise core."""
+    ``(list, value)`` entries of a list that is otherwise core.  A parameter group whose definitions all belong
+    to one extension belongs to it."""
     name: str
     title: str
     depends_on: tuple[str, ...] = ()
@@ -73,9 +75,10 @@ def _set_tag(tags: dict, key, ext: str, what: str) -> None:
 
 def tag_section(schema: Mapping[str, Any], extensions: Iterable[Extension] = EXTENSIONS) -> dict[str, list]:
     """The ``extensions`` section of *schema* (the import sections of a ``spinedb_schema.json``) under the rules of
-    *extensions*: the registry and the expanded tag of every tagged class, definition and value-list entry, sorted.
-    Raises :class:`ExtensionTagError` for an item with two tags, a rule that names a class or list the schema
-    lacks, an unknown dependency or a dependency cycle."""
+    *extensions*: the registry and the expanded tag of every tagged class, definition, value-list entry and
+    parameter group (one whose definitions all have the same tag), sorted.  Raises :class:`ExtensionTagError` for
+    an item with two tags, a rule that names a class, list or entry the schema lacks or a pattern that matches no
+    definition, an unknown dependency or a dependency cycle."""
     extensions = tuple(extensions)
     names = {e.name for e in extensions}
     for ext in extensions:
@@ -95,19 +98,37 @@ def tag_section(schema: Mapping[str, Any], extensions: Iterable[Extension] = EXT
             if cls not in class_dims:
                 raise ExtensionTagError(f"extension {ext.name!r} names class {cls!r}, not in the schema")
             _set_tag(class_tags, cls, ext.name, "class")
-    for cls, dims in class_dims.items():
-        for dim in dims:
-            if dim in class_tags:
-                _set_tag(class_tags, cls, class_tags[dim], "class")
+    changed = True
+    while changed:  # a relationship class of relationship classes takes the tag through any depth
+        changed = False
+        for cls, dims in class_dims.items():
+            for dim in dims:
+                if dim in class_tags and class_tags.get(cls) != class_tags[dim]:
+                    _set_tag(class_tags, cls, class_tags[dim], "class")
+                    changed = True
 
     definition_tags: dict[tuple[str, str], str] = {}
+    matched: set[tuple[str, str]] = set()
     for row in schema["parameter_definitions"]:
         key = (row[0], row[1])
         if row[0] in class_tags:
             _set_tag(definition_tags, key, class_tags[row[0]], "definition")
         for ext in extensions:
-            if any(fnmatch.fnmatchcase(row[1], pattern) for pattern in ext.definition_patterns):
-                _set_tag(definition_tags, key, ext.name, "definition")
+            for pattern in ext.definition_patterns:
+                if fnmatch.fnmatchcase(row[1], pattern):
+                    _set_tag(definition_tags, key, ext.name, "definition")
+                    matched.add((ext.name, pattern))
+    for ext in extensions:
+        for pattern in ext.definition_patterns:
+            if (ext.name, pattern) not in matched:
+                raise ExtensionTagError(f"extension {ext.name!r}: pattern {pattern!r} matches no definition")
+
+    # A parameter group whose definitions all belong to one extension belongs to it.
+    group_tags: dict[str, set[str | None]] = {}
+    for row in schema["parameter_definitions"]:
+        if len(row) > 5 and row[5]:
+            group_tags.setdefault(row[5], set()).add(definition_tags.get((row[0], row[1])))
+    groups = {name: next(iter(tags)) for name, tags in group_tags.items() if len(tags) == 1 and None not in tags}
 
     entry_tags: dict[tuple[str, str], str] = {}
     for ext in extensions:
@@ -127,6 +148,7 @@ def tag_section(schema: Mapping[str, Any], extensions: Iterable[Extension] = EXT
         "entity_classes": [[cls, ext] for cls, ext in sorted(class_tags.items())],
         "parameter_definitions": [[cls, name, ext] for (cls, name), ext in sorted(definition_tags.items())],
         "parameter_value_lists": [[lst, value, ext] for (lst, value), ext in sorted(entry_tags.items())],
+        "parameter_groups": [[name, ext] for name, ext in sorted(groups.items())],
     }
 
 
@@ -157,6 +179,7 @@ class ShippedTags:
     classes: dict[str, str]
     definitions: dict[tuple[str, str], str]
     value_list_entries: dict[tuple[str, str], str]
+    parameter_groups: dict[str, str]
 
 
 @functools.cache
@@ -168,6 +191,7 @@ def shipped_tags() -> ShippedTags:
         classes={cls: ext for cls, ext in section.get("entity_classes", [])},
         definitions={(cls, name): ext for cls, name, ext in section.get("parameter_definitions", [])},
         value_list_entries={(lst, value): ext for lst, value, ext in section.get("parameter_value_lists", [])},
+        parameter_groups={name: ext for name, ext in section.get("parameter_groups", [])},
     )
 
 
@@ -204,10 +228,12 @@ def with_dependencies(names: Iterable[str], dependencies: Mapping[str, Iterable[
 
 @dataclass(frozen=True)
 class SchemaItems:
-    """Entity classes, parameter definitions ``(class, name)`` and value-list entries ``(list, value)``."""
+    """Entity classes, parameter definitions ``(class, name)``, value-list entries ``(list, value)`` and parameter
+    groups."""
     classes: frozenset[str]
     definitions: frozenset[tuple[str, str]]
     value_list_entries: frozenset[tuple[str, str]]
+    parameter_groups: frozenset[str]
 
 
 def uninstalled_items(installed: Iterable[str]) -> SchemaItems:
@@ -219,6 +245,7 @@ def uninstalled_items(installed: Iterable[str]) -> SchemaItems:
         classes=frozenset(c for c, ext in tags.classes.items() if ext not in have),
         definitions=frozenset(d for d, ext in tags.definitions.items() if ext not in have),
         value_list_entries=frozenset(e for e, ext in tags.value_list_entries.items() if ext not in have),
+        parameter_groups=frozenset(g for g, ext in tags.parameter_groups.items() if ext not in have),
     )
 
 
@@ -240,10 +267,6 @@ def shipped_definitions() -> tuple[tuple[str, str], ...]:
 def shipped_classes() -> dict[str, tuple[str, ...]]:
     """``{class: dimension classes}`` of the shipped schema (``()`` for a 0-dimensional class)."""
     return dict(_shipped_classes())
-
-
-def has_shipped_definition(entity_class: str, parameter: str) -> bool:
-    return (entity_class, parameter) in _shipped_definitions()
 
 
 def shipped_definition_default(entity_class: str, parameter: str) -> Any:
