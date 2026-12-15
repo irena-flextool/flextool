@@ -926,6 +926,11 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   `pv_out`; they now read as in the *NodeGroup dispatch* plots: `pv`, `pv consumption`, `link import` /
   `link export`, and a flow group's band `<flowGroup> import` / `<flowGroup> export` for its connections and
   storages. A plot settings file still colors and orders them by entity name.
+- **A storage's default color is never a connection's.** The plot settings gave every entity class its default
+  colors from the start of the same palette, so the first storage and the first connection (and so on) had the
+  same color in the dispatch plots, where they stack side by side. Storages now take their default colors from
+  their own palette (tab20b; the other classes keep tab20). Colors already in a project's `plot_settings.yaml` stay;
+  delete a storage's entry there to give it the new default.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 

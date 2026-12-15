@@ -75,7 +75,7 @@ def _seed_dispatch_colors_into_plot_settings(
         for cls in ("nodeGroup", "flowGroup", "unit", "connection"):
             names = discovered.get(cls) or []
             if names:
-                entity_colors[cls] = assign_palette_colors(names)
+                entity_colors[cls] = assign_palette_colors(names, entity_class=cls)
         scenario_colors = assign_palette_colors(
             discovered.get("scenarios") or [], use_tab10=True
         )

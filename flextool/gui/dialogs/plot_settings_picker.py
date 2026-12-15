@@ -2042,7 +2042,7 @@ class PlotSettingsPicker(tk.Toplevel):
             )
             if not new_names:
                 continue
-            for name, color in assign_palette_colors(new_names).items():
+            for name, color in assign_palette_colors(new_names, entity_class=cls).items():
                 section[name] = color
             entities[cls] = section
             changed = True

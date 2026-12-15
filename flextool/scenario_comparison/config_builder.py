@@ -8,7 +8,6 @@ file the renderers read); the legacy ``config.yaml`` system has been removed.
 
 import matplotlib
 import matplotlib.pyplot as plt
-import numpy as np
 
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import DispatchMappings
@@ -130,29 +129,38 @@ def discover_dispatch_entities(
     }
 
 
+#: The palette of each ``entities`` class whose default colors must not repeat those of the other classes: a
+#: storage's flows stack beside the connections' (and units') in a dispatch plot, so storages take tab20b while
+#: the other classes take tab20 — a storage's default color never equals a connection's.
+_CLASS_PALETTES: dict[str, str] = {"storage": "tab20b"}
+
+
 def assign_palette_colors(
     names: list[str],
     start_index: int = 0,
     use_tab10: bool = False,
+    entity_class: str | None = None,
 ) -> dict[str, str]:
     """Assign default palette colors to *names*, in order.
 
     Special-token names get their fixed ``DEFAULT_SPECIAL_COLORS`` value;
     everything else cycles the tab20 (or tab10 for scenarios) matplotlib
     palette starting at *start_index* so the assigned colors are stable and
-    visually sensible.
+    visually sensible.  The entities of *entity_class* ``storage`` cycle tab20b
+    instead (:data:`_CLASS_PALETTES`).
 
     Returns an ordered ``{name -> '#RRGGBB'}`` mapping for *names*.
     """
-    palette = plt.cm.tab10(np.linspace(0, 1, 10)) if use_tab10 else \
-        plt.cm.tab20(np.linspace(0, 1, 20))
-    span = 10 if use_tab10 else 20
+    if use_tab10:
+        colors = plt.colormaps["tab10"].colors
+    else:
+        colors = plt.colormaps[_CLASS_PALETTES.get(entity_class or "", "tab20")].colors
     out: dict[str, str] = {}
     idx = start_index
     for name in names:
         if name in DEFAULT_SPECIAL_COLORS:
             out[name] = DEFAULT_SPECIAL_COLORS[name]
             continue
-        out[name] = matplotlib.colors.rgb2hex(palette[idx % span])
+        out[name] = matplotlib.colors.rgb2hex(colors[idx % len(colors)])
         idx += 1
     return out

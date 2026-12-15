@@ -298,7 +298,7 @@ def seed_input_entity_colors(
     for cls in RELEVANT_ENTITY_CLASSES:
         names = sorted(union[cls])
         if names:
-            entity_colors[cls] = assign_palette_colors(names)
+            entity_colors[cls] = assign_palette_colors(names, entity_class=cls)
         # The input DB is the AUTHORITATIVE full entity set per class: prune
         # any entity in the file that the DB no longer has.  Pass the full
         # (possibly empty) lowercased name set for every relevant class so a
