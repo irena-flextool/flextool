@@ -43,14 +43,14 @@ def dispatch_column_colors(columns, colors: dict | None) -> list:
     """The colors of the dispatch *columns* of one plot, each clearly different from the others.
 
     *colors* holds the plot settings' colors (:func:`~flextool.plot_outputs.color_template.resolve_dispatch_colors_and_order`).
-    The columns of one entity share its color: the two sides of a mixed column (``_pos`` / ``_neg``, unless the
-    entity has a ``neg_color``) and the two sides of its flow (``<unit>`` / ``<unit> consumption``, ``import`` /
-    ``export``, ``discharge`` / ``charge``).  The special columns (``LossOfLoad``, ``Charge``,
+    The columns of one entity share its color: the two sides of a mixed column (``_pos`` / ``_neg``) and the two
+    sides of its flow (``<unit>`` / ``<unit> consumption``, ``import`` / ``export``, ``discharge`` / ``charge``),
+    unless the entity has a ``neg_color`` for its draw side.  The special columns (``LossOfLoad``, ``Charge``,
     …) keep their colors first; then the others, top of the stack first, keep theirs unless too close to one kept
     already; the rest take palette colors (:func:`~flextool.plot_outputs.legend_helpers.assign_distinct_colors`).  The same columns in the
     same order get the same colors, so a nodeGroup keeps its colors across scenarios.
     """
-    from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
+    from flextool.plot_outputs.color_template import _extract_dispatch_entity_name, dispatch_supply_column
     from flextool.plot_outputs.legend_helpers import assign_distinct_colors
 
     colors = colors or {}
@@ -61,9 +61,10 @@ def dispatch_column_colors(columns, colors: dict | None) -> list:
             keyed.append((('special', col), color, True))
             continue
         name = _extract_dispatch_entity_name(col) or col
-        base = col[:-4]
-        own_side = (col.endswith('_neg') and col in colors
-                    and colors[col] != (colors.get(base) or colors.get(f'{base}_pos')))
+        supply = dispatch_supply_column(col)
+        own_side = (supply is not None and col in colors
+                    and colors[col] != (colors.get(supply) or colors.get(f'{supply}_pos')
+                                        or colors.get(_extract_dispatch_entity_name(supply))))
         keyed.append((('neg' if own_side else 'entity', name), color, False))
     # Priority in legend order (the reverse of the stacking order): the top of the stack keeps its color first.
     by_key = assign_distinct_colors(keyed[::-1])

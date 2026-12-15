@@ -2425,3 +2425,86 @@ class TestPickerFocusAndHint:
         # The hint mentions live updates, not a Ctrl+Enter Apply.
         assert "apply live" in str(labels[-1].cget("text"))
         assert "Ctrl+Enter" not in str(labels[-1].cget("text"))
+
+
+# ---------------------------------------------------------------------------
+#  Storage colours: listed from the dispatch output, set in the picker, drawn
+# ---------------------------------------------------------------------------
+
+
+def _write_storage_connection_bundle(pdir, scenario):
+    """A dispatch output bundle of nodeGroup ``elec`` (node ``n1``) with flow group ``PV`` (unit ``u_pv``), the
+    connection ``c1`` drawn on its own and the built-in storage ``b1`` at ``n1`` (``storage_node_flow_dt_ee``)."""
+    import pandas as pd
+
+    _write_dispatch_flowgroup_bundle(pdir, scenario, [("PV", "u_pv", [1.0, 2.0, 1.0, 2.0])])
+    pd.DataFrame({"group": ["elec"], "connection": ["c1"]}).to_parquet(
+        pdir / "nodeGroupDispatch__connection_Not_in_aggregate.parquet",
+    )
+    flow = pd.DataFrame({0: [2.0, -1.0, 1.0, -2.0]}, index=pd.Index(range(4), name="time"))
+    flow.columns = pd.MultiIndex.from_tuples([(scenario, "b1", "n1")], names=["scenario", "storage", "node"])
+    flow.to_parquet(pdir / "storage_node_flow_dt_ee.parquet")
+
+
+class TestStorageColours:
+    """A project with a built-in storage, a connection and NodeGroup dispatch output: the picker lists the storage
+    with a default color of its own (tab20b, never a connection's tab20), and the color the user sets for it colors
+    the storage's charge and discharge in the Result viewer's dispatch view and in the NodeGroup dispatch plot."""
+
+    VIEW_COLUMNS = ["c1 import", "c1 export", "b1 discharge", "b1 charge"]
+    PLOT_LABELS = ["('from_connection', 'c1')", "('from_storage', 'b1')", "('to_storage', 'b1')",
+                   "('to_connection', 'c1')"]
+
+    def _open(self, tk_root, tmp_path):
+        data = yaml.safe_load(_bundled_default().read_text(encoding="utf-8"))
+        _write_storage_connection_bundle(tmp_path / "output_parquet" / "base_1", "base_1")
+        return _make_picker(tk_root, tmp_path, data=data)
+
+    def _drawn(self, settings_file):
+        """(viewer dispatch colors by column, NodeGroup dispatch plot colors by label), as hex."""
+        from matplotlib.colors import to_hex
+
+        from flextool.plot_outputs.color_template import (
+            _clear_cache, load_color_template, resolve_dispatch_colors_and_order,
+        )
+        from flextool.plot_outputs.legend_helpers import build_shared_color_map
+        from flextool.scenario_comparison.dispatch_plots import dispatch_column_colors
+
+        _clear_cache()
+        template = load_color_template(settings_file)
+        colors, _ = resolve_dispatch_colors_and_order(template, self.VIEW_COLUMNS)
+        view = dict(zip(self.VIEW_COLUMNS, (to_hex(c) for c in dispatch_column_colors(self.VIEW_COLUMNS, colors))))
+        plot = build_shared_color_map(self.PLOT_LABELS, color_template=template, category="nodegroup_flows")
+        return view, {label: to_hex(c) for label, c in plot.items()}
+
+    def test_storage_listed_with_its_own_default_color(self, tk_root, tmp_path):
+        picker, _ = self._open(tk_root, tmp_path)
+        # By hand: the first name of each class takes the first color of the class's palette.
+        assert _section(picker._data, ("entities", "connection")) == {"c1": "#1f77b4"}  # tab20[0]
+        assert _section(picker._data, ("entities", "storage")) == {"b1": "#393b79"}  # tab20b[0]
+        assert _row_names(picker._category_trees["storage"]) == ["b1"]
+
+    def test_storage_color_set_in_picker_is_drawn(self, tk_root, tmp_path, monkeypatch):
+        picker, f = self._open(tk_root, tmp_path)
+        tree = picker._category_trees["storage"]
+        _patch_dialog(monkeypatch, ("#8b0000", None))
+        picker._edit_row_color(tree, tree.get_children("")[0])
+        picker._flush_live_update()
+
+        view, plot = self._drawn(f)
+        # One color on both sides of zero: the storage's charge and discharge, the connection's import and export.
+        assert view == {"c1 import": "#1f77b4", "c1 export": "#1f77b4",
+                        "b1 discharge": "#8b0000", "b1 charge": "#8b0000"}
+        assert plot == {"('from_connection', 'c1')": "#1f77b4", "('to_connection', 'c1')": "#1f77b4",
+                        "('from_storage', 'b1')": "#8b0000", "('to_storage', 'b1')": "#8b0000"}
+
+    def test_storage_negative_side_color_colors_its_charge(self, tk_root, tmp_path, monkeypatch):
+        picker, f = self._open(tk_root, tmp_path)
+        tree = picker._category_trees["storage"]
+        _patch_dialog(monkeypatch, ("#8b0000", "#2ca02c"))  # unlinked: charge has a color of its own
+        picker._edit_row_color(tree, tree.get_children("")[0])
+        picker._flush_live_update()
+
+        view, plot = self._drawn(f)
+        assert view["b1 discharge"] == "#8b0000" and view["b1 charge"] == "#2ca02c"
+        assert plot["('from_storage', 'b1')"] == "#8b0000" and plot["('to_storage', 'b1')"] == "#2ca02c"

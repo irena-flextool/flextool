@@ -704,6 +704,11 @@ _DISPATCH_ENTITY_CLASSES: tuple[str, ...] = (
     "nodeGroup",
     "group",
 )
+# A built-in storage's columns (``<storage> discharge`` / ``<storage> charge``) look their storage up in
+# ``entities.storage`` first (a storage may share its name with its node); the other columns (and the bare entity
+# names of ``template_entity_names``) look there last.
+_DISPATCH_STORAGE_CLASSES: tuple[str, ...] = ("storage", *_DISPATCH_ENTITY_CLASSES)
+_DISPATCH_COLUMN_CLASSES: tuple[str, ...] = (*_DISPATCH_ENTITY_CLASSES, "storage")
 
 
 def category_section(template: dict, category: str) -> dict:
@@ -753,6 +758,36 @@ def _dispatch_special_section(template: dict) -> dict:
 #: The suffixes of the Result viewer's dispatch columns that name one side of an entity's flow
 #: (``scenario_comparison/dispatch_data.py``): the entity is the name before the suffix.
 DISPATCH_FLOW_SUFFIXES: tuple[str, ...] = (" consumption", " import", " export", " discharge", " charge")
+#: The draw side of each flow (below zero) and its supply side: ``<unit> consumption`` / ``<unit>``,
+#: ``<connection> export`` / ``import``, ``<storage> charge`` / ``discharge``.  The draw side takes the entity's
+#: ``neg_color`` when it has one, else the same color as the supply side.
+_DISPATCH_DRAW_TO_SUPPLY: tuple[tuple[str, str], ...] = (
+    (" consumption", ""), (" export", " import"), (" charge", " discharge"),
+)
+_DISPATCH_STORAGE_SUFFIXES: tuple[str, ...] = (" discharge", " charge")
+
+
+def _without_split_suffix(column: str) -> str:
+    """*column* without the ``_pos`` / ``_neg`` of the mixed-sign split."""
+    return column[:-4] if column.endswith(("_pos", "_neg")) else column
+
+
+def _dispatch_column_classes(column: str) -> tuple[str, ...]:
+    """The ``entities`` classes that dispatch *column* looks its entity up in, in precedence order."""
+    if _without_split_suffix(column).endswith(_DISPATCH_STORAGE_SUFFIXES):
+        return _DISPATCH_STORAGE_CLASSES
+    return _DISPATCH_COLUMN_CLASSES
+
+
+def dispatch_supply_column(column: str) -> str | None:
+    """The supply side of draw-side dispatch *column* (``b1 charge`` → ``b1 discharge``, ``c1 export`` → ``c1
+    import``, ``pv consumption`` → ``pv``, ``<col>_neg`` → ``<col>``), or None for a supply-side column."""
+    if column.endswith("_neg"):
+        return column[:-4]
+    for draw, supply in _DISPATCH_DRAW_TO_SUPPLY:
+        if column.endswith(draw) and len(column) > len(draw):
+            return column[: -len(draw)] + supply
+    return None
 
 
 def _extract_dispatch_entity_name(column: str) -> str | None:
@@ -800,8 +835,9 @@ def _extract_dispatch_entity_name(column: str) -> str | None:
     return name or None
 
 
-def _lookup_entity_color(entities: dict, name: str, negative: bool):
-    """Look up *name* across the dispatch entity classes (case-insensitive).
+def _lookup_entity_color(entities: dict, name: str, negative: bool,
+                         classes: tuple[str, ...] = _DISPATCH_ENTITY_CLASSES):
+    """Look up *name* across the dispatch entity *classes* (case-insensitive).
 
     Returns the raw color value (positive side, or ``neg_color`` when
     *negative* and present) or ``None`` if no class lists *name*.
@@ -816,7 +852,7 @@ def _lookup_entity_color(entities: dict, name: str, negative: bool):
     # This mirrors the exact-then-lower order index in
     # ``resolve_dispatch_colors_and_order`` so colour and order agree.
     for exact in (True, False):
-        for cls in _DISPATCH_ENTITY_CLASSES:
+        for cls in classes:
             class_map = entities.get(cls)
             if not isinstance(class_map, dict):
                 continue
@@ -836,14 +872,14 @@ def template_entity_names(template: dict) -> list[str]:
     """Return all entity names listed in the template, in file order.
 
     Concatenates the keys of every dispatch entity class
-    (``group`` / ``unit`` / ``connection`` / ``node``) in file order.  This
+    (``flowGroup`` / ``unit`` / ``connection`` / ``node`` / …, then ``storage``) in file order.  This
     is the data-independent stacking order seed for the dispatch resolver:
     bare-entity dispatch columns match these names, so passing them to
     :func:`resolve_dispatch_colors_and_order` yields a stable
     ``config_order`` without first enumerating the data columns.
     """
     names: list[str] = []
-    for cls in _DISPATCH_ENTITY_CLASSES:
+    for cls in _DISPATCH_COLUMN_CLASSES:
         names.extend(template_label_order(template, entity_class=cls))
     return names
 
@@ -884,7 +920,10 @@ def resolve_dispatch_colors_and_order(
        node-level, see :func:`_extract_dispatch_entity_name`) and look it
        up case-insensitively across ``entities`` ``nodeGroup`` /
        ``flowGroup`` / ``unit`` / ``connection`` / ``node`` (and legacy
-       ``group``).  Contributes both a color and a ``config_order`` position.
+       ``group``), then ``storage`` (a storage's ``discharge`` / ``charge``
+       columns look in ``storage`` first).  The draw side of a flow (``charge``,
+       ``export``, ``consumption``, ``_neg``) takes the entity's ``neg_color``
+       when it has one.  Contributes both a color and a ``config_order`` position.
     3. **Fallback** — left out of ``colors`` and ``config_order`` so the
        palette of ``dispatch_plots.dispatch_column_colors`` colors it (a
        color clearly different from the plot's other columns) and std-dev
@@ -906,10 +945,16 @@ def resolve_dispatch_colors_and_order(
     # Entity columns in template file order, then the unlisted tail.  We
     # reuse the case-insensitive ordering machinery so file order is the
     # single source of truth.  Build the union of entity-class file orders
-    # (group, unit, connection, node) as the order key.
+    # (flowGroup, unit, connection, node, …) as the order key.
     entity_file_order: list[str] = []
     for cls in _DISPATCH_ENTITY_CLASSES:
         entity_file_order.extend(template_label_order(template, entity_class=cls))
+    # The storages after them, with an index of their own for the storage columns (a storage may share its name
+    # with its node).
+    storage_order_index_lc: dict[str, int] = {}
+    for k in template_label_order(template, entity_class="storage"):
+        storage_order_index_lc.setdefault(str(k).lower(), len(entity_file_order))
+        entity_file_order.append(k)
     # Order index, first-occurrence-wins (``setdefault``) so it agrees with
     # ``_lookup_entity_color``'s first-match-wins class precedence
     # (``_DISPATCH_ENTITY_CLASSES`` has flowGroup first).  Keep BOTH an
@@ -926,7 +971,10 @@ def resolve_dispatch_colors_and_order(
         entity_order_index.setdefault(str(k), i)
         entity_order_index_lc.setdefault(str(k).lower(), i)
 
-    def _entity_order_pos(name: str) -> int:
+    def _entity_order_pos(col: str) -> int:
+        name = str(_extract_dispatch_entity_name(col))
+        if _dispatch_column_classes(col) is _DISPATCH_STORAGE_CLASSES and name.lower() in storage_order_index_lc:
+            return storage_order_index_lc[name.lower()]
         if name in entity_order_index:
             return entity_order_index[name]
         return entity_order_index_lc.get(
@@ -943,16 +991,18 @@ def resolve_dispatch_colors_and_order(
         name = _extract_dispatch_entity_name(col)
         if name is None:
             continue
-        pos_color = _lookup_entity_color(entities, name, negative=False)
+        classes = _dispatch_column_classes(col)
+        pos_color = _lookup_entity_color(entities, name, negative=False, classes=classes)
         if pos_color is None:
             continue
-        neg_color = _lookup_entity_color(entities, name, negative=True)
+        neg_color = _lookup_entity_color(entities, name, negative=True, classes=classes)
         is_neg_part = isinstance(col, str) and col.endswith("_neg")
-        # The column may itself already be the negative-side split part
-        # (``<col>_neg``) — color it with ``neg_color``; otherwise it is the
+        # The column may itself be a draw side — the negative-side split part
+        # (``<col>_neg``) or the draw side of a flow (``<storage> charge``, ``<connection> export``, ``<unit>
+        # consumption``) — color it with ``neg_color``; otherwise it is the
         # positive / whole column → ``color``.  ``get_color_for_column`` does
         # an exact-key lookup, so we register the precise rendered name.
-        if is_neg_part and neg_color is not None and neg_color != pos_color:
+        if dispatch_supply_column(col) is not None and neg_color is not None and neg_color != pos_color:
             colors[col] = neg_color
         else:
             colors[col] = pos_color
@@ -972,10 +1022,7 @@ def resolve_dispatch_colors_and_order(
     # Only entity columns drive config_order, in template file order.
     # Special tokens are left out so their fixed pos/neg placement (and the
     # historical std-dev ordering of unlisted columns) is preserved.
-    ordered_entities = sorted(
-        entity_cols,
-        key=lambda c: _entity_order_pos(str(_extract_dispatch_entity_name(c))),
-    )
+    ordered_entities = sorted(entity_cols, key=_entity_order_pos)
 
     config_order = list(ordered_entities)
     config_order.reverse()

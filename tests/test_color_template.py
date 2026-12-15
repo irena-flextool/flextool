@@ -1465,3 +1465,27 @@ class TestResolveDispatchColorsAndOrder:
         names = ct.template_entity_names(self.TEMPLATE)
         # flowGroup (wind, coal) then unit (chp, battery) then connection.
         assert names == ["wind", "coal", "chp", "battery", "AC_link"]
+
+    # A built-in storage ``b1`` shares its name with node ``b1``; connection ``c1`` has a draw-side color.
+    STORAGE_TEMPLATE = {
+        "entities": {
+            "connection": {"c1": {"color": "#ff0000", "neg_color": "#0000ff"}},
+            "node": {"b1": "#111111"},
+            "storage": {"b2": "#00ff00", "b1": "#ff00ff"},
+        },
+    }
+
+    def test_storage_columns_take_the_storage_color(self):
+        columns = ["c1 import", "c1 export", "b1 discharge", "b1 charge", "b2 discharge", "b2 charge"]
+        colors, order = ct.resolve_dispatch_colors_and_order(self.STORAGE_TEMPLATE, columns)
+        # A storage's charge and discharge: its storage entry (not node b1's); the connection's export: its
+        # neg_color.
+        assert colors == {"c1 import": "#ff0000", "c1 import_neg": "#0000ff", "c1 export": "#0000ff",
+                          "b1 discharge": "#ff00ff", "b1 charge": "#ff00ff",
+                          "b2 discharge": "#00ff00", "b2 charge": "#00ff00"}
+        # Top to bottom: the connection, then the storages in their file order (b2, b1); reversed for matplotlib.
+        assert order == ["b1 charge", "b1 discharge", "b2 charge", "b2 discharge", "c1 export", "c1 import"]
+
+    def test_template_entity_names_end_with_storages(self):
+        # The order seed of the dispatch view: the storages after the other classes, in their file order.
+        assert ct.template_entity_names(self.STORAGE_TEMPLATE) == ["c1", "b1", "b2", "b1"]

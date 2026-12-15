@@ -1827,6 +1827,8 @@ class PlotSettingsPicker(tk.Toplevel):
           classifies the discovered names into ``nodeGroup`` / ``flowGroup`` /
           ``unit`` / ``connection`` (processGroup ``group_aggregate`` names —
           e.g. ``Fossil`` — land in ``flowGroup``), unioned across folders;
+          the built-in storages the dispatch draws (``storage_node_flow_dt_ee``)
+          land in ``storage``;
         * :meth:`_accumulate_dispatch_std` runs
           :func:`~flextool.scenario_comparison.dispatch_data.prepare_dispatch_data`
           per dispatch node_group and records a per-entity std dev (max across
@@ -1840,14 +1842,26 @@ class PlotSettingsPicker(tk.Toplevel):
         scenario folders, unreadable parquet, a scenario with no dispatch
         groups, and per-node_group prepare failures are all skipped — never
         raising.  Returns ``({class -> names}, {entity -> std})`` with empty
-        sets/map when nothing is discoverable.
+        sets/map when nothing is discoverable.  The result is computed once per
+        window (the on-open merge and the flowGroup display filter both read it).
         """
+        cached = getattr(self, "_dispatch_sources", None)
+        if cached is not None:
+            return cached
+        self._dispatch_sources = self._read_dispatch_sources()
+        return self._dispatch_sources
+
+    def _read_dispatch_sources(
+        self,
+    ) -> tuple[dict[str, set[str]], dict[str, float]]:
+        """The discovery of :meth:`_discover_dispatch_sources`, from the output parquet."""
         parquet_dir = project_paths.parquet_dir(self._settings_path.parent)
         per_class: dict[str, set[str]] = {
             "nodeGroup": set(),
             "flowGroup": set(),
             "unit": set(),
             "connection": set(),
+            "storage": set(),
         }
         std_by_entity: dict[str, float] = {}
         if not parquet_dir.is_dir():
@@ -1884,6 +1898,11 @@ class PlotSettingsPicker(tk.Toplevel):
                 discovered = {}
             for cls in per_class:
                 per_class[cls].update(discovered.get(cls, []))
+            storage_flow = getattr(results, "storage_node_flow_dt_ee", None)
+            if storage_flow is not None and "storage" in storage_flow.columns.names:
+                per_class["storage"].update(
+                    str(name) for name in storage_flow.columns.unique(level="storage")
+                )
             self._accumulate_dispatch_std(
                 mappings, results, scenario, std_by_entity,
             )

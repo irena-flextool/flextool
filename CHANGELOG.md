@@ -931,6 +931,14 @@ a chain of solves that splits a period between its solves (see Behaviour changes
   same color in the dispatch plots, where they stack side by side. Storages now take their default colors from
   their own palette (tab20b; the other classes keep tab20). Colors already in a project's `plot_settings.yaml` stay;
   delete a storage's entry there to give it the new default.
+- **The colors and order set for a storage apply in the Result viewer's dispatch, and the Colors, order window lists
+  the storages of the results.** The *dispatch* view (and `dispatch_*` of the comparison run) looked a column's
+  entity up among the flow groups, units, connections and nodes only, so a storage's `<storage> discharge` /
+  `<storage> charge` ignored its color and position in the storage list (or took a node's of the same name); they now
+  take the storage's, and the draw side of a flow (`charge`, `export`, `consumption`) takes the entity's negative
+  side color when one is set, as in the *NodeGroup dispatch* plots. The Colors, order window now adds the built-in
+  storages of the results to its storage list (before, only a run started from the GUI added them), and reads the
+  results once instead of twice when it opens, which halves the wait on a project with many scenarios.
 
 ## Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
 
