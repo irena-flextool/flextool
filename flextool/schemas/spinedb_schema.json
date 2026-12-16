@@ -2217,12 +2217,7 @@
       "start_year",
       null,
       null,
-      {
-        "base": "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- The age of existing capacity from the **year it was built** needs the extension **complex investments**.\n- Constant.",
-        "variants": {
-          "complex_investments": "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- `build_year` uses it: the age is **`start_year` minus `build_year`**.\n- Constant."
-        }
-      },
+      "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- `build_year` uses it: the age is **`start_year` minus `build_year`**.\n- Constant.",
       "model"
     ],
     [
@@ -7447,6 +7442,11 @@
         "group",
         "transfer_method",
         "transfer_physics"
+      ],
+      [
+        "model",
+        "start_year",
+        "complex_investments"
       ],
       [
         "node",

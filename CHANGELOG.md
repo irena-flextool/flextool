@@ -370,8 +370,8 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   connection's `transfer_method` and `is_DC` are core) and `complex_investments` (complex investments and
   retirements: the *retire_…*, *invest_retire_…* and *cumulative_limits* methods, the retirement limits, the
   cumulative capacities, `lifetime_method`, `end_of_life_method`, life extension, `net_salvage_value`, construction
-  lead time, `payback_time`, the age of existing capacity (`age_at_model_start`, `build_year`, with the parameter
-  group `retirement`), every group investment limit with the group's `invest_method`, the capacity margin and the
+  lead time, `payback_time`, the age of existing capacity (`age_at_model_start`, `build_year` and the
+  `model` parameter `start_year`, with the parameter group `retirement`), every group investment limit with the group's `invest_method`, the capacity margin and the
   energy margin; plain investment, `lifetime_technical` and the discount rates are core: without the extension,
   capacity retires at the end of its `lifetime_technical` and the model decides how much new capacity to build, a
   constant `existing` is new at the model start, and a period map of `existing` describes a fleet that declines

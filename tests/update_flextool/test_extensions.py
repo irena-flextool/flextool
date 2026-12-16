@@ -113,8 +113,9 @@ def test_transfer_physics_items_are_tagged() -> None:
 def test_complex_investment_items_are_tagged() -> None:
     """Complex investments and retirements (design §12, owner-approved split): retirements, lifetimes and end of
     life, life extension, salvage value, lead time, payback time, cumulative and group limits, capacity and energy
-    margins, the age of existing capacity (``age_at_model_start``, ``build_year``) are the extension, and with them
-    the ``retirement`` parameter group; plain investment stays core, and the ``invest_methods`` list is split by
+    margins, the age of existing capacity (``age_at_model_start``, ``build_year`` and ``model.start_year``, which only
+    ``build_year`` reads) are the extension, and with them the ``retirement`` parameter group; plain investment stays
+    core, and the ``invest_methods`` list is split by
     entry."""
     tags = shipped_tags()
     assert tags.titles[CI] == "Complex investments and retirements"
@@ -134,11 +135,12 @@ def test_complex_investment_items_are_tagged() -> None:
         assert tags.definitions[("group", name)] == CI, name
     for name in ("energy_margin_method", "energy_margin_adder", "energy_margin_multiplier"):
         assert tags.definitions[("node", name)] == CI, name
+    assert tags.definitions[("model", "start_year")] == CI
     for item in [("unit", "invest_cost"), ("connection", "invest_cost"), ("storage", "invest_cost_energy"),
                  ("storage", "invest_cost_flow"), ("storage", "invest_forced"), ("unit", "existing"),
                  ("storage", "number_of_existing_storages"), ("unit", "virtual_unitsize"),
                  ("model", "social_discount_rate"), ("model", "discount_offset_investment"),
-                 ("model", "discount_offset_operations"), ("model", "start_year"), ("solve", "invest_periods"),
+                 ("model", "discount_offset_operations"), ("solve", "invest_periods"),
                  ("solve", "realized_invest_periods")]:
         assert item not in tags.definitions, item
     split = {value: tags.value_list_entries.get(("invest_methods", value)) for value in (

@@ -15,7 +15,7 @@ lists they empty) and parameter groups — and whose installed list names only t
   ``transfer_methods_group``, ``candidate_precapacity_to_avoid_big_m`` (the connection's ``is_DC`` is core);
 - without complex investments: the retirement and cumulative limits, ``lifetime_method``, ``end_of_life_method``,
   life extension, ``net_salvage_value``, construction lead time, ``payback_time``, the age of existing capacity
-  (``age_at_model_start``, ``build_year``) with the ``retirement`` group, the group investment limits, capacity
+  (``age_at_model_start``, ``build_year``, ``model.start_year``) with the ``retirement`` group, the group investment limits, capacity
   and energy margins, their lists, and the retire / invest_retire / cumulative_limits entries of ``invest_methods``
   (the list keeps not_allowed, invest_no_limit, invest_period, invest_total, invest_period_total);
 - core only: all of them.
@@ -158,8 +158,8 @@ def test_twins_lack_the_extensions(twins) -> None:
     assert not {("unit", "retire_max_total"), ("unit", "lifetime_method"), ("storage", "payback_time"),
                 ("group", "invest_method"), ("group", "invest_max_total"), ("group", "capacity_margin_method"),
                 ("node", "energy_margin_method"), ("connection", "construction_lead_time"),
-                ("unit", "age_at_model_start"), ("connection", "build_year"), ("storage", "age_at_model_start")
-                } & definitions
+                ("unit", "age_at_model_start"), ("connection", "build_year"), ("storage", "age_at_model_start"),
+                ("model", "start_year")} & definitions
     assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
             ("storage", "invest_forced"), ("model", "social_discount_rate")} <= definitions
     assert {v for lst, v in entries if lst == "invest_methods"} == {

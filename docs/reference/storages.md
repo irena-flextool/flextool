@@ -381,7 +381,7 @@ need editing by hand. Logs may name the internal parts, for example `battery|sta
 
 ## Investment and data for storages
 
-The retirements, cumulative limits, `lifetime_method`, end of life, life extension, `net_salvage_value`, construction lead time, `payback_time` and the age of existing storage (`age_at_model_start`, `build_year`) need the database extension *complex investments and retirements* (`complex_investments`) (see [Database extensions](../terminal_workflow.md#database-extensions)); plain investment is core, as for [units](units.md#investment-parameters-for-capacity-expansion).
+The retirements, cumulative limits, `lifetime_method`, end of life, life extension, `net_salvage_value`, construction lead time, `payback_time` and the age of existing storage (`age_at_model_start`, `build_year` with the `model` parameter `start_year`) need the database extension *complex investments and retirements* (`complex_investments`) (see [Database extensions](../terminal_workflow.md#database-extensions)); plain investment is core, as for [units](units.md#investment-parameters-for-capacity-expansion).
 
 - `invest_method` - Whether the storage may invest and retire: either *not_allowed* or then a combination of 
     - *invest* and/or *retire* 
