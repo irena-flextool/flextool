@@ -38,10 +38,8 @@ import spinedb_api as api
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._market_config import (
     MARKET_DESIGN,
-    MarketDesign,
     check_market_designs,
     designs_in_run,
-    market_design,
     read_market_parameters,
     stages_of_designs,
 )
@@ -530,7 +528,7 @@ class SolveConfig:
 
         # The market-stage parameters (``_market_config.MARKET_FIELDS``), solve-name -> authored value, only the
         # solves that author them: ``market_stages`` of a market design, the timing and ``fixes`` of its stages.
-        # Resolved with their defaults by :meth:`market_design_for`.
+        # Resolved with their defaults by ``_market_config.market_design``.
         self.market_stages: dict[str, list[str]] = {}
         self.decision_offset: dict[str, float] = {}
         self.lead_time: dict[str, float] = {}
@@ -1944,11 +1942,6 @@ class SolveConfig:
                 f"solve '{solve_name}': representative_period_storage_window = '{raw}' is not a positive number of "
                 "hours (leave it empty to bound each representative block whole).")
         return value
-
-    def market_design_for(self, solve_name: str) -> MarketDesign | None:
-        """The market design of *solve_name* (``solve_mode`` ``market_design``) with its stages and every default
-        resolved (``_market_config.market_design``), ``None`` for any other solve."""
-        return market_design(self, solve_name)
 
     def benders_config_for(self, solve_name: str) -> tuple[int, float, float]:
         """Resolve ``(max_iter, tol, in_out_weight)`` for *solve_name*.

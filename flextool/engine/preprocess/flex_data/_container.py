@@ -493,8 +493,12 @@ class FlexData:
     # ``fix_online`` handoff), pinned onto the sibling's ``v_online`` by
     # ``online_fix_eq`` so the realized dispatch honours the plan's
     # commitment.  ``None`` on every solve that is not a realized-dispatch
-    # sibling with a carried pin (→ byte-identical baseline path).
+    # sibling with a carried pin (→ byte-identical baseline path).  A roll of a market stage holds the units online
+    # its design's fix ledger fixed (``solve._fix_ledger``, provider key ``solve_data/market_fix_online``).
     p_fix_online: Param | None = None                        # (p, d, t)
+    # (p, source, sink, d, t), MW, Utf8 keys: the flows a roll of a market stage holds, fixed by the earlier planning
+    # rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_flow``); ``flow_fix_eq``.
+    p_fix_flow: Param | None = None
     # Roll carry of the minimum up / down time.  ``online_startup_history`` is the realized ``v_startup`` /
     # ``v_shutdown`` of the solve this one continues from (the ``online_history`` handoff), each step with its
     # ``hours_to_end``; ``online_min_time`` is the authored max(min_uptime, min_downtime) per online process

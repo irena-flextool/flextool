@@ -56,6 +56,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
   Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
+                      flow_fix_eq (the flows a market stage holds);
                       dc_reference_angle_eq, dc_flow_eq [_dc_power_flow]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,
                       conversion_piecewise, minInputShare and profile_flow_* — are written once per coarse step as

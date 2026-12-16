@@ -162,6 +162,8 @@ def _load_ramp(inp: Path, sd: Path, pss: pl.DataFrame | None,
     # output), p_roll_continue_flow by the ramp limits and the ramp cost (the previous roll wrote roll_end_flow
     # only for arcs with either, _roll_end_flow).
     dt_ramp_carry, p_roll_continue_flow, p_roll_continue_flow_duration = _load_ramp_carry(sd, dt, provider=provider)
+    p_fix_flow = _load_fix_flow(provider)
+    blank["p_fix_flow"] = p_fix_flow
     blank["dt_ramp_carry"] = dt_ramp_carry
     blank["p_roll_continue_flow"] = p_roll_continue_flow
     blank["p_roll_continue_flow_duration"] = p_roll_continue_flow_duration
@@ -201,7 +203,23 @@ def _load_ramp(inp: Path, sd: Path, pss: pl.DataFrame | None,
         dt_ramp_carry = dt_ramp_carry,
         p_roll_continue_flow = p_roll_continue_flow,
         p_roll_continue_flow_duration = p_roll_continue_flow_duration,
+        p_fix_flow = p_fix_flow,
     )
+
+
+def _load_fix_flow(provider: "object | None") -> "Param | None":
+    """``p_fix_flow`` (p, source, sink, d, t; MW, Utf8 keys): the flows a roll of a market stage holds, fixed by the
+    earlier planning rolls of its design (``solve_data/market_fix_flow``, the fix ledger's duration-weighted mean over
+    each step; ``solve._fix_ledger``).  ``None`` when there are none."""
+    from flextool.engine.preprocess import _provider_keys as K
+
+    frame = provider.get(K.SOLVE_DATA_MARKET_FIX_FLOW) if provider is not None else None
+    if frame is None or frame.height == 0:
+        return None
+    return Param(("p", "source", "sink", "d", "t"), frame.select(
+        pl.col("process").cast(pl.Utf8).alias("p"), pl.col("source").cast(pl.Utf8), pl.col("sink").cast(pl.Utf8),
+        pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"),
+        pl.col("value").cast(pl.Float64)))
 
 
 def _read_process_exact(inp: Path, *, provider: "object | None" = None) -> "pl.DataFrame | None":
@@ -373,8 +391,20 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
     # value]``), seeded by the separate_dispatch parent's handoff producer.
     # Empty (→ ``None``) on every solve that is not a realized-dispatch
     # sibling carrying a pin → the online block keeps its baseline path.
+    # A roll of a market stage adds the units online fixed by the earlier planning rolls of its design
+    # (``solve_data/market_fix_online``, the fix ledger's duration-weighted mean over each step): an integer
+    # process takes the nearest whole unit (a coarse step cannot hold a fractional count).  A stage is never a
+    # separate_dispatch realization, so the two sources never meet on one solve.
     p_fix_online = None
     df_fxo = read_handoff_frame(provider, K.HANDOFF_FIX_ONLINE)
+    df_market = provider.get(K.SOLVE_DATA_MARKET_FIX_ONLINE) if provider is not None else None
+    if df_market is not None and df_market.height > 0:
+        integer = p_online_int["p"].cast(pl.Utf8).to_list()
+        df_market = df_market.with_columns(
+            pl.when(pl.col("process").cast(pl.Utf8).is_in(integer))
+            .then((pl.col("value") + 0.5).floor()).otherwise(pl.col("value")).alias("value"))
+        df_fxo = df_market if df_fxo is None or df_fxo.height == 0 else pl.concat([df_fxo, df_market],
+                                                                                    how="vertical_relaxed")
     if df_fxo is not None and df_fxo.height > 0:
         df_fxo = (df_fxo
                   .pipe(rename_to_axis,

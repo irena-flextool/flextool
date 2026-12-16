@@ -13,6 +13,8 @@ Stages (the day-ahead 24 / 36 / 12 / 12 / 24 of design.md §2 scaled by 1/6 to t
   clock end).
 * ``rt`` (the realization): jump 1, horizon 1: decisions at 0..11, each realizes its hour.
 
+``da`` and ``id`` fix nothing (an empty ``fixes`` map), so the realization is the rolling ``rt`` alone.
+
 Hand derivation of the realization (``rt`` sees one hour, so it never charges: the charge would pay off only after its
 horizon): the tank stays at 10 through t04, serves t05 (→ 5) and t06 (→ 0); t07 and t08 are 5 MWh short each.
 Realized end states: t01..t04 10, t05 5, t06..t12 0.
@@ -63,8 +65,10 @@ def stage(jump: float, horizon: float, **extra) -> dict:
     return timed(rolling_solve_jump=jump, rolling_solve_horizon=horizon, **extra)
 
 
-DA = stage(4.0, 6.0, decision_offset=2.0, lead_time=2.0, fixing_duration=4.0)
-ID = stage(2.0, 3.0, lead_time=1.0)
+# The planning stages fix nothing here (an empty ``fixes`` map): the clock alone (the fixes: test_market_fixes.py).
+NO_FIXES = api.Map([], [], index_type=str, index_name="decision_type")
+DA = stage(4.0, 6.0, decision_offset=2.0, lead_time=2.0, fixing_duration=4.0, fixes=NO_FIXES)
+ID = stage(2.0, 3.0, lead_time=1.0, fixes=NO_FIXES)
 RT = stage(1.0, 1.0)
 
 

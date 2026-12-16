@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from flextool.engine.input._market_config import market_design
 from flextool.engine.input._solve_state import FlexToolConfigError, SolveResult
 from flextool.engine.input._timeline import get_active_time
 
@@ -39,6 +40,8 @@ _EPS = 1e-9
 class StageRoll:
     """One roll of a market stage on the clock of its design (hours from the first step of the design solve)."""
 
+    #: The market design solve.
+    design: str
     stage: str
     #: Position of the stage in ``market_stages`` (0 = first).
     rank: int
@@ -63,13 +66,21 @@ class PlannedRoll:
 def clock_hours(design_time: dict) -> tuple[dict[tuple[str, str], float], float]:
     """``({(period, step): start hour}, end hour)`` of the clock of the design's active time list
     ``{period: [entry, ...]}``."""
-    hours: dict[tuple[str, str], float] = {}
+    steps = clock_steps(design_time)
+    end = steps[-1][2] + steps[-1][3] if steps else 0.0
+    return {(period, step): start for period, step, start, _duration in steps}, end
+
+
+def clock_steps(design_time: dict) -> list[tuple[str, str, float, float]]:
+    """``[(period, step, start hour, duration), ...]`` of the clock of the design's active time list, in order: the
+    grid of the fix ledger (``solve._fix_ledger``)."""
+    out: list[tuple[str, str, float, float]] = []
     at = 0.0
     for period, entries in design_time.items():
         for entry in entries:
-            hours[(str(period), str(entry.timestep))] = at
+            out.append((str(period), str(entry.timestep), at, float(entry.duration)))
             at += float(entry.duration)
-    return hours, at
+    return out
 
 
 def _steps_in(stage_time: dict, start: dict, low: float, high: float) -> dict:
@@ -123,12 +134,21 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
             if not active:
                 continue
             planned.append(PlannedRoll(
-                StageRoll(stage=stage.name, rank=rank, decision=decision, delivery_start=delivery_start,
-                          delivery_end=delivery_start + stage.fixing_duration, realization=realization),
+                StageRoll(design=design.name, stage=stage.name, rank=rank, decision=decision,
+                          delivery_start=delivery_start, delivery_end=delivery_start + stage.fixing_duration,
+                          realization=realization),
                 active, realized))
     planned.sort(key=lambda p: (p.roll.decision, p.roll.rank))
     last = max((i for i, p in enumerate(planned) if p.roll.realization), default=-1)
     return planned[:last + 1]
+
+
+def active_time(state, solve: str) -> dict:
+    """The active time list ``{period: [entry, ...]}`` of *solve* in the run of *state*; of a market design solve,
+    its clock (:func:`clock_steps`)."""
+    sc, timeline = state.solve, state.timeline
+    return get_active_time(solve, sc.timesets_used_by_solves, timeline.timeset_durations, timeline.timelines,
+                           timeline.timesets__timeline)
 
 
 def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
@@ -142,15 +162,9 @@ def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
         raise FlexToolConfigError(
             f"solve '{design_solve}' is a market design contained in another solve (contains_solves): in this version "
             "a market design runs from model.solves")
-    design = sc.market_design_for(design_solve)
-    timeline = builder.state.timeline
-
-    def active_time(solve: str) -> dict:
-        return get_active_time(solve, sc.timesets_used_by_solves, timeline.timeset_durations, timeline.timelines,
-                               timeline.timesets__timeline)
-
-    stage_times = {stage.name: active_time(stage.name) for stage in design.stages}
-    planned = plan_stage_rolls(design, active_time(design_solve), stage_times)
+    design = market_design(sc, design_solve)
+    stage_times = {stage.name: active_time(builder.state, stage.name) for stage in design.stages}
+    planned = plan_stage_rolls(design, active_time(builder.state, design_solve), stage_times)
 
     result = SolveResult()
     names: dict[str, list[str]] = {stage.name: [] for stage in design.stages}
@@ -197,4 +211,4 @@ def _planning_period_total_off(sc, design: "MarketDesign", names: dict[str, list
                 sc.period_total_off_solves.add(name)
 
 
-__all__ = ["PlannedRoll", "StageRoll", "clock_hours", "expand_market_design", "plan_stage_rolls"]
+__all__ = ["PlannedRoll", "StageRoll", "active_time", "clock_hours", "clock_steps", "expand_market_design", "plan_stage_rolls"]

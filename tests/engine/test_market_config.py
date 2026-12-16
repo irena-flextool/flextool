@@ -16,7 +16,7 @@ from __future__ import annotations
 import pytest
 import spinedb_api as api
 
-from flextool.engine.input._market_config import ALL, DECISION_TYPES
+from flextool.engine.input._market_config import ALL, DECISION_TYPES, market_design
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine import _tiny_model_db as T
@@ -59,7 +59,7 @@ def _error(tmp_path, **kwargs) -> str:
 
 
 def test_the_valid_design_loads_with_its_defaults(tmp_path) -> None:
-    design = _load(tmp_path).market_design_for("market")
+    design = market_design(_load(tmp_path), "market")
     assert [s.name for s in design.stages] == ["day_ahead", "intraday", "real_time"]
     day_ahead, intraday, real_time = design.stages
     assert (day_ahead.jump, day_ahead.horizon, day_ahead.decision_offset, day_ahead.lead_time,
@@ -74,7 +74,7 @@ def test_the_valid_design_loads_with_its_defaults(tmp_path) -> None:
 
 
 def test_a_solve_that_is_no_market_design_has_none(tmp_path) -> None:
-    assert _load(tmp_path).market_design_for("other") is None
+    assert market_design(_load(tmp_path), "other") is None
 
 
 def test_intervals_that_do_not_nest_stop(tmp_path) -> None:
@@ -108,7 +108,7 @@ def test_a_realization_that_does_not_fix_everything_stops(tmp_path) -> None:
 def test_a_realization_with_all_fixes_loads(tmp_path) -> None:
     fixes = dict.fromkeys(DECISION_TYPES, ALL)
     cfg = _load(tmp_path, real_time={"fixes": T.tmap(fixes, "decision_type")})
-    assert cfg.market_design_for("market").realization.fixes == fixes
+    assert market_design(cfg, "market").realization.fixes == fixes
 
 
 def test_a_realization_with_an_empty_fixes_map_stops(tmp_path) -> None:
@@ -121,7 +121,7 @@ def test_a_realization_with_an_empty_fixes_map_stops(tmp_path) -> None:
 def test_a_stage_in_contains_solves_of_a_solve_outside_the_run_is_fine(tmp_path) -> None:
     # 'other' is not in model.solves, so what it contains does not run.
     cfg = _load(tmp_path, other={"contains_solves": T.arr(["intraday"])})
-    assert cfg.market_design_for("market") is not None
+    assert market_design(cfg, "market") is not None
 
 
 def test_a_stage_in_model_solves_stops(tmp_path) -> None:
@@ -151,7 +151,7 @@ def test_a_group_named_all_stops_a_market_design(tmp_path) -> None:
 
 def test_a_group_named_all_is_fine_without_a_market_design(tmp_path) -> None:
     cfg = _load(tmp_path, model_solves=("other",), groups=("thermal", ALL))
-    assert cfg.market_design_for("other") is None
+    assert market_design(cfg, "other") is None
 
 
 def test_integrity_of_the_stages_and_fixes(tmp_path) -> None:
@@ -174,7 +174,7 @@ def test_without_reserves_the_decision_types_are_online_and_flow(tmp_path) -> No
     fixes = T.tmap({"online": ALL, "flow": ALL}, "decision_type")
     cfg = _load(tmp_path, extensions=only, real_time={"fixes": fixes},
                 day_ahead={"fixes": T.tmap({"online": "thermal"}, "decision_type")})
-    assert cfg.market_design_for("market").realization.fixes == {"online": ALL, "flow": ALL}
+    assert market_design(cfg, "market").realization.fixes == {"online": ALL, "flow": ALL}
     (tmp_path / "b").mkdir()
     msg = _error(tmp_path / "b", extensions=only)  # day_ahead fixes reserve -> all
     assert "solve 'day_ahead'" in msg and "decision type 'reserve'" in msg
@@ -220,3 +220,9 @@ def test_a_design_outside_the_run_changes_nothing(tmp_path) -> None:
 
     cfg = _load(tmp_path, model_solves=("other",))
     assert "real_time" not in cfg.solve_modes and not is_planning_stage(cfg, "day_ahead")
+
+
+def test_a_stage_with_benders_stops(tmp_path) -> None:
+    # A stage decides no investments and writes its fixes from a whole-model solution.
+    msg = _error(tmp_path, day_ahead={"decomposition": "benders"})
+    assert "solve 'day_ahead'" in msg and "decomposition benders" in msg

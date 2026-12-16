@@ -58,6 +58,11 @@ SOLVE_DATA_FIX_STORAGE_QUANTITY = "solve_data/fix_storage_quantity"
 SOLVE_DATA_FIX_STORAGE_PRICE = "solve_data/fix_storage_price"
 SOLVE_DATA_FIX_STORAGE_USAGE = "solve_data/fix_storage_usage"
 SOLVE_DATA_P_ENTITY_PRE_EXISTING = "solve_data/p_entity_pre_existing"
+# The fixes a roll of a market stage holds, read from the fix ledger of its design (solve._fix_ledger):
+# units online [process, period, step, value] (p_fix_online) and flows in MW [process, source, sink, period, step,
+# value] (p_fix_flow).  Put for every sub-solve of a run with a market design (empty when it holds none).
+SOLVE_DATA_MARKET_FIX_ONLINE = "solve_data/market_fix_online"
+SOLVE_DATA_MARKET_FIX_FLOW = "solve_data/market_fix_flow"
 SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
 SOLVE_DATA_P_ENTITY_DIVESTED = "solve_data/p_entity_divested"
 SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"

@@ -269,6 +269,12 @@ class SolveHandoff:
     unit_detail: str = "none"
     online_left_out: frozenset = frozenset()
 
+    # A roll of a planning stage of a market design: the decisions its ``fixes`` select on every step of the roll,
+    # ``{decision type: frame}`` (``solve._fix_ledger.stage_schedule``: units online, flows in MW).  The cascade
+    # writes the part in the roll's delivery window to the fix ledger of the design (``_run_model``).  ``None`` for
+    # every other solve.  Not a carrier: not in ``_FIELDS``.
+    stage_schedule: dict | None = None
+
     # The storage level (MWh) each storage node's first step starts from: the carried state, the fix_start energy
     # (storage_state_start × capacity in service), the state of a cyclic node's wrap target, the free first state
     # of an open chain, or the start of a representative-period node's base-period chain.  ``[node, value]``.  Read by the cascade

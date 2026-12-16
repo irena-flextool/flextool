@@ -1,0 +1,217 @@
+"""The fix ledger of a market design (``specs/market_simulation/design.md`` §4, ``m1c/spec.md``).
+
+A planning stage of a market design fixes decisions for the later stages: after each of its rolls solves, the units
+online and the flows of the entities its ``fixes`` select are written to the ledger of the design over the roll's
+delivery window (``StageRoll.delivery_start`` .. ``delivery_end``); every later roll of any stage reads the fixes that
+cover its steps and holds them as equalities (``p_fix_online`` → ``online_fix_eq_*``, ``p_fix_flow`` →
+``flow_fix_eq``).  Fixes outlive the rolls of faster stages; the physical carriers still come from the realization.
+
+The ledger is kept on the clock of the design (``_market_clock.clock_steps``: the steps of the design solve's own
+``period_timeset``, hours from its first step), one row per (decision type, entity key, clock step), in physical
+units (units online; MW).  A stage step covers the clock steps that start inside it (stages may have their own
+``new_stepduration``):
+
+* **writing** gives each covered clock step inside the delivery window the step's value (a power or a count holds
+  over its step); a later write of the same key and clock step replaces the earlier one;
+* **reading** fixes a step only when every clock step it covers has a row, to the duration-weighted mean
+  ``Σ value · Δ_clock / Δ_step`` (the energy of a flow, the unit-hours of the units online).
+
+Decision types: ``online`` (``[process, …]``: the processes of the group with units online in the planning roll) and
+``flow`` (``[process, source, sink, …]``: the arcs into a node of the group's units and connections — a unit's outputs,
+every arc of a connection — or, for a unit with no output, its arcs from a node; the signed flow of a 2-way 1-variable
+arc).  A group selects through ``group__unit`` and ``group__connection`` (``FlexData.group_entity``).
+"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import polars as pl
+
+from flextool.engine.input._market_config import ALL
+from flextool.engine.preprocess import _provider_keys as K
+
+if TYPE_CHECKING:
+    from flextool.engine.solve._run_model._market_clock import StageRoll
+
+ONLINE, FLOW = "online", "flow"
+#: The entity key of each decision type the ledger holds.
+KEYS: dict[str, tuple[str, ...]] = {ONLINE: ("process",), FLOW: ("process", "source", "sink")}
+#: The provider key each decision type reaches a roll through.
+PROVIDER_KEYS: dict[str, str] = {ONLINE: K.SOLVE_DATA_MARKET_FIX_ONLINE, FLOW: K.SOLVE_DATA_MARKET_FIX_FLOW}
+#: Tolerance of the hour comparisons (hours are sums of float step durations).
+_EPS = 1e-9
+
+
+def _schema(kind: str) -> dict:
+    return {**dict.fromkeys(KEYS[kind], pl.Utf8), "period": pl.Utf8, "step": pl.Utf8, "value": pl.Float64}
+
+
+def empty_fixes(kind: str) -> pl.DataFrame:
+    """The frame of no fixes of decision type *kind* (``[keys…, period, step, value]``)."""
+    return pl.DataFrame(schema=_schema(kind))
+
+
+def _utf8(frame: pl.DataFrame, cols: tuple[str, ...]) -> pl.DataFrame:
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
+
+
+def _members(flex_data, group: str) -> "list[str] | None":
+    """The entities of *group* (``group_entity``), ``None`` for ``all``."""
+    if group == ALL:
+        return None
+    ge = getattr(flex_data, "group_entity", None)
+    if ge is None or ge.height == 0:
+        return []
+    return ge.filter(pl.col("g").cast(pl.Utf8) == group)["e"].cast(pl.Utf8).to_list()
+
+
+def fixed_arcs(pss: pl.DataFrame) -> pl.DataFrame:
+    """``(p, source, sink)`` (Utf8) of the arcs a flow fix holds: the arcs into a node (sink not the process), and
+    the arcs from a node of a process that has none."""
+    arcs = _utf8(pss.select("p", "source", "sink"), ("p", "source", "sink")).unique()
+    into = arcs.filter(pl.col("sink") != pl.col("p"))
+    rest = (arcs.filter(pl.col("source") != pl.col("p"))
+            .join(into.select("p").unique(), on="p", how="anti"))
+    return pl.concat([into, rest]).unique().sort("p", "source", "sink")
+
+
+def stage_schedule(sol, flex_data, fixes: dict[str, str]) -> dict[str, pl.DataFrame]:
+    """``{decision type: frame}`` of a solved planning roll's decisions that its *fixes* (decision type → group or
+    ``all``) select, on every step of the roll: ``online`` ``[process, period, step, value]`` (units online, rounded
+    as the realization pins are: ``snap_carried_online``) and ``flow`` ``[process, source, sink, period, step,
+    value]`` (MW: ``(v_flow − v_flow_back) · unitsize``).  A decision type it does not fix (or ``reserve``, M3) is
+    absent."""
+    from flextool.engine.output._coarse_flows import var_is_integer, var_values
+    from flextool.engine.preprocess.flex_data._handoff_inputs import snap_carried_online
+
+    out: dict[str, pl.DataFrame] = {}
+    if ONLINE in fixes:
+        members = _members(flex_data, fixes[ONLINE])
+        parts = []
+        for name in ("v_online_linear", "v_online_integer"):
+            values = var_values(sol, flex_data, name)
+            if values is None or values.height == 0:
+                continue
+            values = _utf8(snap_carried_online(values, var_is_integer(sol, name), 0.0), ("p", "d", "t"))
+            if members is not None:
+                values = values.filter(pl.col("p").is_in(members))
+            parts.append(values.select(pl.col("p").alias("process"), pl.col("d").alias("period"),
+                                       pl.col("t").alias("step"), pl.col("value").cast(pl.Float64)))
+        out[ONLINE] = pl.concat(parts) if parts else empty_fixes(ONLINE)
+    if FLOW in fixes:
+        out[FLOW] = _flow_schedule(sol, flex_data, _members(flex_data, fixes[FLOW]), var_values)
+    return out
+
+
+def _flow_schedule(sol, flex_data, members: "list[str] | None", var_values) -> pl.DataFrame:
+    arc_cols = ("p", "source", "sink")
+    flows = var_values(sol, flex_data, "v_flow")
+    pss = getattr(flex_data, "process_source_sink", None)
+    if flows is None or flows.height == 0 or pss is None or pss.height == 0:
+        return empty_fixes(FLOW)
+    arcs = fixed_arcs(pss)
+    if members is not None:
+        arcs = arcs.filter(pl.col("p").is_in(members))
+    keys = (*arc_cols, "d", "t")
+    net = _utf8(flows, keys).join(arcs, on=list(arc_cols), how="semi")
+    back = var_values(sol, flex_data, "v_flow_back")
+    if back is not None and back.height > 0:
+        net = (net.join(_utf8(back, keys).select(*keys, pl.col("value").alias("__back")), on=list(keys), how="left")
+               .with_columns(pl.col("value") - pl.col("__back").fill_null(0.0)))
+    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
+    return (net.join(unitsize, on="p", how="left")
+            .select(pl.col("p").alias("process"), "source", "sink", pl.col("d").alias("period"),
+                    pl.col("t").alias("step"),
+                    (pl.col("value").cast(pl.Float64) * pl.col("__us").fill_null(1.0)).alias("value")))
+
+
+class FixLedger:
+    """The fixes of one market design on its clock (``[(period, step, start hour, duration), ...]``)."""
+
+    def __init__(self, clock: list[tuple[str, str, float, float]]):
+        self._clock = pl.DataFrame(
+            {"slot": list(range(len(clock))), "start": [c[2] for c in clock], "duration": [c[3] for c in clock]},
+            schema={"slot": pl.Int64, "start": pl.Float64, "duration": pl.Float64})
+        self._slot_of = {(period, step): i for i, (period, step, _s, _d) in enumerate(clock)}
+        #: ``{decision type: [keys…, slot, value]}``.
+        self.rows: dict[str, pl.DataFrame] = {
+            kind: pl.DataFrame(schema={**dict.fromkeys(KEYS[kind], pl.Utf8), "slot": pl.Int64, "value": pl.Float64})
+            for kind in KEYS}
+
+    def _cover(self, steps: dict, low: float = float("-inf"), high: float = float("inf")) -> pl.DataFrame:
+        """``[period, step, slot, duration, step_duration]``: the clock steps each step of *steps* (an active time
+        list ``{period: [entry, ...]}``) covers, those starting in [*low*, *high*) only."""
+        rows: list[tuple[str, str, float, float]] = []
+        for period, entries in steps.items():
+            for entry in entries:
+                slot = self._slot_of.get((str(period), str(entry.timestep)))
+                if slot is None:
+                    raise ValueError(f"fix ledger: step ({period}, {entry.timestep}) is not a step of the clock of "
+                                     "its market design")
+                start = float(self._clock["start"][slot])
+                rows.append((str(period), str(entry.timestep), start, float(entry.duration)))
+        if not rows:
+            return pl.DataFrame(schema={"period": pl.Utf8, "step": pl.Utf8, "slot": pl.Int64,
+                                        "duration": pl.Float64, "step_duration": pl.Float64})
+        frame = pl.DataFrame(rows, schema={"period": pl.Utf8, "step": pl.Utf8, "__start": pl.Float64,
+                                           "step_duration": pl.Float64}, orient="row")
+        return (frame.join(self._clock, how="cross")
+                .filter((pl.col("start") >= pl.col("__start") - _EPS)
+                        & (pl.col("start") < pl.col("__start") + pl.col("step_duration") - _EPS)
+                        & (pl.col("start") >= low - _EPS) & (pl.col("start") < high - _EPS))
+                .select("period", "step", "slot", "duration", "step_duration"))
+
+    def write(self, roll: "StageRoll", schedule: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
+        """Take the *schedule* (:func:`stage_schedule`) of the planning roll *roll*, whose steps are *steps*, over
+        its delivery window; a key and clock step written before is replaced."""
+        if schedule is None:
+            raise ValueError(f"fix ledger: the planning roll of stage '{roll.stage}' at {roll.decision:g} h has no "
+                             "schedule (its solve gave no solution to fix from)")
+        cover = self._cover(steps, roll.delivery_start, roll.delivery_end).select("period", "step", "slot")
+        for kind, frame in schedule.items():
+            keys = list(KEYS[kind])
+            new = (frame.join(cover, on=["period", "step"], how="inner")
+                   .select(*keys, "slot", pl.col("value").cast(pl.Float64)))
+            if new.height == 0:
+                continue
+            kept = self.rows[kind].join(new.select(*keys, "slot"), on=[*keys, "slot"], how="anti")
+            self.rows[kind] = pl.concat([kept, new]).sort([*keys, "slot"])
+
+    def read(self, steps: dict) -> dict[str, pl.DataFrame]:
+        """``{decision type: [keys…, period, step, value]}``: the fixes of the steps of *steps* (an active time list)
+        whose every clock step has a row, the duration-weighted mean of the rows."""
+        cover = self._cover(steps)
+        n_slots = cover.group_by("period", "step").agg(pl.len().alias("__n"))
+        out: dict[str, pl.DataFrame] = {}
+        for kind, rows in self.rows.items():
+            keys = list(KEYS[kind])
+            if rows.height == 0 or cover.height == 0:
+                out[kind] = empty_fixes(kind)
+                continue
+            out[kind] = (rows.join(cover, on="slot", how="inner")
+                         .group_by(*keys, "period", "step")
+                         .agg((pl.col("value") * pl.col("duration")).sum().alias("__energy"),
+                              pl.col("step_duration").first().alias("__dur"), pl.len().alias("__got"))
+                         .join(n_slots, on=["period", "step"], how="inner")
+                         .filter(pl.col("__got") == pl.col("__n"))
+                         .select(*keys, "period", "step", (pl.col("__energy") / pl.col("__dur")).alias("value"))
+                         .sort([*keys, "period", "step"]))
+        return out
+
+    def expire(self, hour: float) -> None:
+        """Drop the rows of the clock steps that end at or before *hour* (no later roll starts before it)."""
+        ended = self._clock.filter(pl.col("start") + pl.col("duration") <= hour + _EPS).select("slot")
+        for kind, rows in self.rows.items():
+            self.rows[kind] = rows.join(ended, on="slot", how="anti")
+
+
+def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None") -> None:
+    """Put the fixes of a sub-solve (``FixLedger.read``; ``None``: none) under the market provider keys.  Every
+    sub-solve of a run with a market design gets them, so a level provider reused by the next sub-solve holds no
+    stale fixes."""
+    for kind, key in PROVIDER_KEYS.items():
+        frame = (fixes or {}).get(kind)
+        provider.put(key, frame if frame is not None else empty_fixes(kind))
+
+
+__all__ = ["FLOW", "FixLedger", "ONLINE", "empty_fixes", "fixed_arcs", "put_market_fixes", "stage_schedule"]

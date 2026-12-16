@@ -272,6 +272,45 @@ def _eq_max_output_sum(b: _Build) -> None:
         )
 
 
+def _eq_flow_fix(b: _Build) -> None:
+    """The flows a roll of a market stage holds (``p_fix_flow``)."""
+    # ─── EQ. ─── flow_fix_eq ─────────────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t] = p_fix_flow[p,s,k,d,t] / unitsize[p]
+    #   ∀ (p,s,k,d,t) ∈ pss_dt with a p_fix_flow value (a coarse process: the first fine step of each coarse step)
+    # v_flow_back only on the 2-way 1-variable arcs (twoway1var_arcs): their signed flow is fixed.
+    # In a roll of a market stage, holds the flows (MW) an earlier planning roll of its design fixed for this step
+    # (solve._fix_ledger: the arcs into a node of the units and connections its fixes select — a unit's outputs, every
+    # arc of a connection — or a unit's arcs from a node when it has no output; the duration-weighted mean of the
+    # fixed flows over the step).  Only declared v_flow cells are fixed.  A coarse process keeps the solve's step
+    # where its fix covers part of a coarse step or changes within it (flex_data.coarse_pin_varies), so one row per
+    # coarse step holds.  The fix is not lowered to what the stage's own data allow (market simulation M2).
+    d = b.d
+    fix = getattr(d, "p_fix_flow", None)
+    if not b.has_proc or fix is None or fix.frame.height == 0:
+        return
+    keys = ["p", "source", "sink", "d", "t"]
+    fixed = fix.frame.select(*(pl.col(k).cast(pl.Utf8).alias(f"_{k}") for k in keys),
+                             pl.col("value").cast(pl.Float64).alias("__mw"))
+    unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
+                                         pl.col("value").cast(pl.Float64).alias("__us"))
+    rows = (_utf8_keys(_coarse_flows.domain(b, b.pss_dt.select(keys)).lazy(), keys)
+            .join(fixed.lazy(), on=[f"_{k}" for k in keys], how="inner")
+            .join(unitsize.lazy(), on="_p", how="left")
+            .select(*keys, (pl.col("__mw") / pl.col("__us").fill_null(1.0)).alias("value"))
+            .collect())
+    if rows.height == 0:
+        return
+    over = rows.select(keys)
+    lhs: dict = {"flow": Where(b.v_flow, over)}
+    if b.v_flow_back is not None and b.twoway1var_arcs is not None:
+        back = over.join(b.twoway1var_arcs, on=("p", "source", "sink"), how="semi")
+        if back.height > 0:
+            lhs["flow_back_neg"] = -Where(b.v_flow_back, back)
+    b.m.add_cstr("flow_fix_eq", over=over, sense="==", lhs_terms=lhs,
+                 rhs_terms={"target": Param(tuple(keys), rows)})
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 

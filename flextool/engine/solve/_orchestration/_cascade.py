@@ -25,7 +25,8 @@ from flextool.engine.solve._objective_options import (
 from flextool.engine.preprocess._stochastic_detect import (
     is_genuinely_stochastic as _is_genuinely_stochastic,
 )
-from flextool.engine.input._market_config import is_planning_stage
+from flextool.engine.input._market_config import is_planning_stage, market_stage
+from flextool.engine.solve._fix_ledger import stage_schedule
 from flextool.engine.input._solve_state import FlexToolConfigError, RunnerState
 from flextool.engine.autoscale import (
     Layer2Plan as _AutoscaleLayer2Plan,
@@ -2652,6 +2653,10 @@ def _drive_cascade(
             # (a later solve that keeps online variables starts cold).
             handoff.unit_detail = _unit_level
             handoff.online_left_out = _gone
+            # A planning roll of a market design hands its decisions to the fix ledger (_run_model).
+            if is_planning_stage(self.state.solve, complete_solve_name):
+                handoff.stage_schedule = stage_schedule(
+                    sol, data, market_stage(self.state.solve, complete_solve_name).fixes)
             # Deposit so the next iteration's translator picks it up
             # AND we have it for the result dict.
             self.state.handoffs[complete_solve_name] = handoff

@@ -131,6 +131,16 @@ def market_design(cfg, solve: str) -> MarketDesign | None:
     return MarketDesign(name=solve, stages=tuple(stages))
 
 
+def market_stage(cfg, solve: str) -> MarketStage | None:
+    """The :class:`MarketStage` of *solve* in a market design the model runs, every default resolved; ``None`` when
+    *solve* is no such stage."""
+    for design in designs_in_run(cfg):
+        for stage in market_design(cfg, design).stages:
+            if stage.name == solve:
+                return stage
+    return None
+
+
 def stages_of_designs(cfg, designs) -> list[str]:
     """The stage solves of the market designs among *designs* (``solve_mode`` ``market_design``), in order."""
     stages = getattr(cfg, "market_stages", None) or {}
@@ -212,6 +222,9 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
         problems.append(f"{where} has rolling_duration: a stage rolls over the time steps of its market design")
     if stage in stochastic:
         problems.append(f"{where} has stochastic_branches: a market stage is deterministic in this version")
+    if cfg.decomposition_for(stage) == "benders":
+        problems.append(f"{where} has decomposition benders: a stage decides no investments and writes its fixes "
+                        "from a whole-model solution")
     rp = sorted(timesets.get(stage, set()) & rp_timesets)
     if rp:
         problems.append(f"{where} has period_timeset on timeset(s) {', '.join(rp)} with "

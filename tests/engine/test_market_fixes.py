@@ -1,0 +1,294 @@
+"""The fix ledger of a market design: a planning stage's units online and flows hold in the later stages
+(``specs/market_simulation/m1c/spec.md``, hand derivations there).
+
+Tiny models built from the schema JSON (never a checked-in ``.sqlite``).  Timeline ``tl``: t01..t08, 1 h steps, one
+period p1 (the clock: hour h is the start of step t(h+1)).  Node ``elec`` (penalty 10 000 CUR/MWh both ways).  The
+realization stage ``rt`` rolls hourly with a one-hour horizon (myopic).
+
+* Case 1 (online): ``coal`` and ``gas``, 100 MW each (one unit), integer start-ups, min load 0.5; coal costs 10 and
+  starts for 4 000, gas 30 and 1 200.  Demand 0, 0, 100, 100, 100, 150, 100, 150.  ``da`` (jump 4, horizon 4) fixes
+  the units online of group ``thermal`` = {coal}.
+* Case 2 (flow): ``gas`` 100 MW at 30, storage ``res`` 50 MWh full at the start, ``hydro`` res → elec 100 MW at no
+  cost.  Demand 50, 150 at t04.  ``id`` (jump 4, horizon 4) fixes the flows of group ``hydro``.
+* Case 3 (expiry): case 1 with ``da`` horizon 6 and ``rt`` horizon 2.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import polars as pl
+import pytest
+import spinedb_api as api
+
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import utf8
+
+FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_JSON = FLEXTOOL_ROOT / "flextool" / "schemas" / "spinedb_schema.json"
+ALT, SCENARIO = "market", "market_s"
+STEPS = [f"t{i:02d}" for i in range(1, 9)]
+
+
+def tmap(data: dict, index_name: str = "time") -> api.Map:
+    return api.Map(list(data), list(data.values()), index_name=index_name)
+
+
+def series(values: list[float]) -> api.Map:
+    return tmap(dict(zip(STEPS, values)))
+
+
+def timed(timeset: str = "full", **extra) -> dict:
+    return {"period_timeset": tmap({"p1": timeset}, "period"), "years_represented": tmap({"p1": 1.0}, "period"),
+            "realized_periods": api.Array(["p1"]), **extra}
+
+
+def stage(jump: float, horizon: float, timeset: str = "full", **extra) -> dict:
+    return timed(timeset, rolling_solve_jump=jump, rolling_solve_horizon=horizon, **extra)
+
+
+def design(*stages: str) -> dict:
+    return timed(solve_mode="market_design", market_stages=api.Array(list(stages)))
+
+
+def fixes(decision: str, group: str) -> api.Map:
+    return tmap({decision: group}, "decision_type")
+
+
+def online_case() -> tuple[list, list, list]:
+    entities = [("unit", "coal"), ("unit", "gas"), ("unit__outputNode", ("coal", "elec")),
+                ("unit__outputNode", ("gas", "elec")), ("group", "thermal"), ("group__unit", ("thermal", "coal"))]
+    values = [("node", "elec", "inflow", series([0.0, 0.0, -100.0, -100.0, -100.0, -150.0, -100.0, -150.0]))]
+    for unit, cost, startup in (("coal", 10.0, 40.0), ("gas", 30.0, 12.0)):
+        values += [("unit", unit, "existing", 100.0), ("unit", unit, "efficiency", 1.0),
+                   ("unit", unit, "startup_method", "integer"), ("unit", unit, "startup_cost", startup),
+                   ("unit", unit, "min_load", 0.5),
+                   ("unit__outputNode", (unit, "elec"), "other_operational_cost", cost)]
+    return entities, values, [("unit", "coal"), ("unit", "gas")]
+
+
+def flow_case() -> tuple[list, list, list]:
+    entities = [("unit", "gas"), ("unit", "hydro"), ("node", "res"), ("unit__outputNode", ("gas", "elec")),
+                ("unit__inputNode", ("hydro", "res")), ("unit__outputNode", ("hydro", "elec")),
+                ("group", "hydro"), ("group__unit", ("hydro", "hydro"))]
+    values = [("node", "elec", "inflow", series([-50.0, -50.0, -50.0, -150.0, -50.0, -50.0, -50.0, -50.0])),
+              ("unit", "gas", "existing", 100.0), ("unit", "gas", "efficiency", 1.0),
+              ("unit__outputNode", ("gas", "elec"), "other_operational_cost", 30.0),
+              ("unit", "hydro", "existing", 100.0), ("unit", "hydro", "efficiency", 1.0)]
+    res = {"unit_size_energy": 50.0, "number_of_existing_storages": 1.0, "storage_binding_method": "bind_forward_only",
+           "storage_start_end_method": "fix_start", "storage_state_start": 1.0, "penalty_up": 20000.0,
+           "penalty_down": 20000.0}
+    values += [("node", "res", k, v) for k, v in res.items() if k not in NODE_PARAMETERS]
+    s_entities, s_values = storage_rows("res", **{k: v for k, v in res.items() if k in NODE_PARAMETERS})
+    entities += [tuple(e) for e in s_entities]
+    values += [tuple(v) for v in s_values]
+    return entities, values, [("unit", "gas"), ("unit", "hydro"), ("node", "res"), ("storage", "res")]
+
+
+def build_db(tmp_dir: Path, case, solves: dict[str, dict], *, top: list[str], timesets=("full",)) -> str:
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    db_path = Path(tmp_dir) / "market.sqlite"
+    initialize_database(str(SCHEMA_JSON), str(db_path))
+    url = f"sqlite:///{db_path.resolve().as_posix()}"
+    case_entities, case_values, active = case()
+    entities = [("model", "flextool"), ("timeline", "tl"), ("node", "elec"), *case_entities]
+    entities += [("timeset", ts) for ts in timesets] + [("solve", s) for s in solves]
+    values = [
+        ("model", "flextool", "solves", api.Array(top)),
+        ("timeline", "tl", "timestep_duration", tmap({t: 1.0 for t in STEPS})),
+        ("node", "elec", "node_type", "balance"),
+        ("node", "elec", "penalty_up", 10000.0),
+        ("node", "elec", "penalty_down", 10000.0),
+        *case_values,
+    ]
+    for ts in timesets:
+        values += [("timeset", ts, "timeline", "tl"), ("timeset", ts, "timeset_duration", tmap({"t01": 8.0}))]
+    for solve, params in solves.items():
+        values += [("solve", solve, par, val) for par, val in params.items()]
+    with open_database_mapping(url) as db:
+        _count, errors = api.import_data(
+            db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
+            scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
+            entity_alternatives=[(c, (e,), ALT, True) for c, e in [("node", "elec"), *active]],
+            parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
+        if errors:
+            raise RuntimeError(f"import errors: {errors[:5]}")
+        db.commit_session("market model")
+    return url
+
+
+def run(tmp_path: Path, case, solves: dict, top: list[str], **kw) -> dict:
+    from flextool.engine import run_chain_from_db
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    url = build_db(tmp_path, case, solves, top=top, **kw)
+    steps = run_chain_from_db(url, SCENARIO, work_folder=tmp_path / "work", keep_solutions=True)
+    for step in steps.values():
+        assert step.solution is not None
+    return steps
+
+
+def online_of(step, unit: str) -> dict[str, float]:
+    """``{step: units online}`` of *unit* in a solved sub-solve."""
+    rows = utf8(step.solution.value("v_online_integer")).filter(pl.col("p") == unit).sort("d", "t")
+    return dict(zip(rows["t"].to_list(), (round(v, 6) for v in rows["value"].to_list())))
+
+
+def flow_mw(step, unit: str) -> dict[str, float]:
+    """``{step: MW}`` of *unit*'s output flow in a solved sub-solve."""
+    us = float(utf8(step.flex_data.p_unitsize.frame).filter(pl.col("p") == unit)["value"][0])
+    rows = utf8(step.solution.value("v_flow")).filter((pl.col("p") == unit) & (pl.col("sink") == "elec"))
+    rows = rows.sort("d", "t")
+    return dict(zip(rows["t"].to_list(), (round(v * us, 6) for v in rows["value"].to_list())))
+
+
+def realized(steps: dict, prefix: str, of) -> dict[str, float]:
+    """The first step of each realization roll ``<prefix>_roll_<k>`` (its realized step when jump = 1) by *of*."""
+    out: dict[str, float] = {}
+    for name, step in steps.items():
+        if name.startswith(f"{prefix}_roll_"):
+            values = of(step)
+            first = min(values)
+            out[first] = values[first]
+    return out
+
+
+def fixed_cells(step, field: str = "p_fix_online") -> list[str]:
+    param = getattr(step.flex_data, field)
+    if param is None:
+        return []
+    return sorted(utf8(param.frame)["t"].to_list())
+
+
+RT = stage(1.0, 1.0)
+DA = stage(4.0, 4.0, fixes=fixes("online", "thermal"))
+COAL_PLAN = [0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+
+
+@pytest.fixture(scope="module")
+def online_two_stage(tmp_path_factory) -> dict:
+    return run(tmp_path_factory.mktemp("online"), online_case, {"market": design("da", "rt"), "da": DA, "rt": RT},
+               ["market"])
+
+
+def test_real_time_holds_the_day_ahead_units_online(online_two_stage):
+    steps = online_two_stage
+    assert online_of(steps["da_roll_0"], "coal") == dict(zip(STEPS[:4], COAL_PLAN[:4]))
+    assert online_of(steps["da_roll_1"], "coal") == dict(zip(STEPS[4:], COAL_PLAN[4:]))
+    assert realized(steps, "rt", lambda s: online_of(s, "coal")) == dict(zip(STEPS, COAL_PLAN))
+
+
+def test_a_unit_outside_the_group_is_decided_again(online_two_stage):
+    """gas is not in ``thermal``: da1 keeps it online at t07 (restart 1 200 > 1 000), the myopic rt6 turns it off."""
+    steps = online_two_stage
+    assert online_of(steps["da_roll_1"], "gas") == dict(zip(STEPS[4:], [0.0, 1.0, 1.0, 1.0]))
+    assert realized(steps, "rt", lambda s: online_of(s, "gas")) == dict(
+        zip(STEPS, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0]))
+
+
+def test_without_the_design_real_time_starts_gas(tmp_path):
+    """The rolling ``rt`` alone starts gas at t03 (4 200 < 5 000): the fix is what holds coal."""
+    steps = run(tmp_path, online_case, {"rt": {"solve_mode": "rolling_window", **RT}}, ["rt"])
+    assert online_of(steps["rt_roll_2"], "coal") == {"t03": 0.0}
+    assert online_of(steps["rt_roll_2"], "gas") == {"t03": 1.0}
+
+
+def test_a_coarse_day_ahead_fix_splits_onto_hourly_steps(tmp_path):
+    """da at 2 h steps (own timeset): plans coal 0, 1 / 1, 1; real time holds it hour by hour."""
+    solves = {"market": design("da", "rt"), "rt": RT,
+              "da": stage(4.0, 4.0, "full2", new_stepduration=2.0, fixes=fixes("online", "thermal"))}
+    steps = run(tmp_path, online_case, solves, ["market"], timesets=("full", "full2"))
+    assert online_of(steps["da_roll_0"], "coal") == {"t01": 0.0, "t03": 1.0}
+    assert online_of(steps["da_roll_1"], "coal") == {"t05": 1.0, "t07": 1.0}
+    assert realized(steps, "rt", lambda s: online_of(s, "coal")) == dict(zip(STEPS, COAL_PLAN))
+
+
+def test_a_flow_fix_holds_the_intraday_hydro_schedule(tmp_path):
+    solves = {"market": design("id", "rt"), "rt": RT, "id": stage(4.0, 4.0, fixes=fixes("flow", "hydro"))}
+    steps = run(tmp_path, flow_case, solves, ["market"])
+    plan = [0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 0.0, 0.0]
+    assert flow_mw(steps["id_roll_0"], "hydro") == dict(zip(STEPS[:4], plan[:4]))
+    assert realized(steps, "rt", lambda s: flow_mw(s, "hydro")) == dict(zip(STEPS, plan))
+    assert realized(steps, "rt", lambda s: flow_mw(s, "gas")) == dict(
+        zip(STEPS, [50.0, 50.0, 50.0, 100.0, 50.0, 50.0, 50.0, 50.0]))
+
+
+def test_without_the_design_real_time_spends_the_water_first(tmp_path):
+    steps = run(tmp_path, flow_case, {"rt": {"solve_mode": "rolling_window", **RT}}, ["rt"])
+    assert flow_mw(steps["rt_roll_0"], "hydro") == {"t01": 50.0}
+
+
+def test_a_flow_fix_averages_onto_a_coarse_real_time(tmp_path):
+    """rt at 2 h steps: its step t03 (t03, t04) holds (0 + 50) / 2 = 25 MW."""
+    solves = {"market": design("id", "rt"), "id": stage(4.0, 4.0, fixes=fixes("flow", "hydro")),
+              "rt": stage(2.0, 2.0, "full2", new_stepduration=2.0)}
+    steps = run(tmp_path, flow_case, solves, ["market"], timesets=("full", "full2"))
+    assert realized(steps, "rt", lambda s: flow_mw(s, "hydro")) == {"t01": 0.0, "t03": 25.0, "t05": 0.0, "t07": 0.0}
+    assert realized(steps, "rt", lambda s: flow_mw(s, "gas")) == {"t01": 50.0, "t03": 75.0, "t05": 50.0, "t07": 50.0}
+
+
+def test_a_fix_holds_only_in_its_fixing_window(tmp_path):
+    """da horizon 6, rt horizon 2: rt3 (t04, t05) is fixed at t04 only — da0 fixed [0, 4), da1 runs at 4; da0's
+    plan past its fixing window is no fix (da1 holds none)."""
+    solves = {"market": design("da", "rt"), "rt": stage(1.0, 2.0),
+              "da": stage(4.0, 6.0, fixing_duration=4.0, fixes=fixes("online", "thermal"))}
+    steps = run(tmp_path, online_case, solves, ["market"])
+    assert fixed_cells(steps["da_roll_0"]) == [] and fixed_cells(steps["da_roll_1"]) == []
+    expected = {k: STEPS[k:k + 2] for k in range(8)}
+    expected[3] = ["t04"]
+    for k, cells in expected.items():
+        assert fixed_cells(steps[f"rt_roll_{k}"]) == cells, k
+    assert realized(steps, "rt", lambda s: online_of(s, "coal")) == dict(zip(STEPS, COAL_PLAN))
+
+
+# ---------------------------------------------------------------------------
+# The ledger (pure)
+# ---------------------------------------------------------------------------
+
+
+def _ledger_time(steps: list[tuple[str, float]], period: str = "p1") -> dict:
+    from flextool.engine.input._solve_state import ActiveTimeEntry
+
+    return {period: [ActiveTimeEntry(t, i, str(d)) for i, (t, d) in enumerate(steps)]}
+
+
+def _roll(start: float, end: float):
+    from flextool.engine.solve._run_model._market_clock import StageRoll
+
+    return StageRoll(design="market", stage="da", rank=0, decision=start, delivery_start=start, delivery_end=end,
+                     realization=False)
+
+
+def _flow(values: dict[str, float]) -> dict[str, pl.DataFrame]:
+    return {"flow": pl.DataFrame({"process": ["u"] * len(values), "source": ["u"] * len(values),
+                                  "sink": ["n"] * len(values), "period": ["p1"] * len(values),
+                                  "step": list(values), "value": list(values.values())})}
+
+
+def _read(ledger, steps: list[tuple[str, float]]) -> dict[str, float]:
+    frame = ledger.read(_ledger_time(steps))["flow"]
+    return dict(zip(frame["step"].to_list(), frame["value"].to_list()))
+
+
+def test_the_ledger_splits_averages_and_keeps_the_window():
+    """Clock t01..t08 (1 h).  A 2 h writer (t01, t03, t05, t07: 10, 20, 30, 40 MW) over the window [2, 6): t03..t06
+    hold 20, 20, 30, 30.  An hourly reader gets those four; a 2 h reader gets t03 20 and t05 30 (its t01 and t07 are
+    outside the window); a 4 h reader at t05 (t05..t08) is half outside: free."""
+    from flextool.engine.solve._fix_ledger import FixLedger
+
+    ledger = FixLedger([("p1", t, float(i), 1.0) for i, t in enumerate(STEPS)])
+    coarse = [("t01", 2.0), ("t03", 2.0), ("t05", 2.0), ("t07", 2.0)]
+    ledger.write(_roll(2.0, 6.0), _flow({"t01": 10.0, "t03": 20.0, "t05": 30.0, "t07": 40.0}),
+                 _ledger_time(coarse))
+    assert _read(ledger, [(t, 1.0) for t in STEPS]) == {"t03": 20.0, "t04": 20.0, "t05": 30.0, "t06": 30.0}
+    assert _read(ledger, coarse) == {"t03": 20.0, "t05": 30.0}
+    assert _read(ledger, [("t01", 4.0), ("t05", 4.0)]) == {}
+    # An hourly writer over [3, 5) (t04 0, t05 50) replaces those hours; the 2 h reader averages t03 (20, 0) and
+    # t05 (50, 30).
+    ledger.write(_roll(3.0, 5.0), _flow({"t04": 0.0, "t05": 50.0}), _ledger_time([("t04", 1.0), ("t05", 1.0)]))
+    assert _read(ledger, coarse) == {"t03": 10.0, "t05": 40.0}
+    # At hour 4 the rows of t01..t04 expire.
+    ledger.expire(4.0)
+    assert _read(ledger, [(t, 1.0) for t in STEPS]) == {"t05": 50.0, "t06": 30.0}

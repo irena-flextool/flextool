@@ -22,9 +22,19 @@ them.
   from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
   left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
   `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
-  `rolling_duration` and decision times at starts of its time steps; the realization needs its `realized_periods`.  The stages fix nothing
-  yet and write no results of their own yet; a market design contained in another solve and stochastic stages are
+  `rolling_duration` and decision times at starts of its time steps; the realization needs its `realized_periods`.
+  The stages write no results of their own yet; a market design contained in another solve and stochastic stages are
   refused for now.
+- **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
+  realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
+  names (by `group__unit` and `group__connection`; `all`: every one) hold for its fixing window — from its decision
+  plus `lead_time` for `fixing_duration` hours — in every later roll of any stage, which keeps them as equalities.
+  The flows fixed are those into a node (a unit's outputs, both directions of a connection; a unit without an output:
+  its inputs), so storage follows from its fixed charge and discharge.  Stages with other step lengths share the
+  fixes by the duration-weighted mean over each step (energy is kept; a unit with integer start-ups takes the nearest
+  whole count); a step only partly inside a fixing window is not fixed.  In this version a fix the later stage's own
+  data cannot meet (less capacity or water than the fixing stage saw) makes its solve infeasible; `reserve` fixes
+  nothing yet, and a stage with `decomposition` `benders` is refused.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 

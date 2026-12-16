@@ -343,6 +343,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # Reverse-flow capacity cap on v_flow_back for method_2way_1var_off
     # arcs (DC + non-DC).  flextool/engine/model/core/ (maxFlow_back).
     "maxFlow_back": CstrFamily(QuantityType.DIMENSIONLESS),
+    # A market stage's flow fix (flextool/engine/model/core/_flows.py _eq_flow_fix): v_flow (− v_flow_back) =
+    # the fixed MW / unitsize, unit-count space like maxFlow.
+    "flow_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
     # Coarse processes: the arc-local rows averaged over each coarse step (Σ_t w·row_t, Σ_t w = 1) keep their
     # fine family's type.  flextool/engine/model/_coarse_flows.py add_cstr (f"{name}_coarse").  Explicit: the
     # fine-family prefixes would otherwise resolve them silently.

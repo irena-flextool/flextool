@@ -58,7 +58,9 @@ from flextool.engine.solve._realized_overlap import (
     warn_realized_invest_overlaps,
 )
 from flextool.engine.input._solve_state import compute_level_key
-from flextool.engine.input._market_config import is_planning_stage
+from flextool.engine.input._market_config import designs_in_run, is_planning_stage
+from flextool.engine.solve._fix_ledger import FixLedger, put_market_fixes
+from flextool.engine.solve._run_model._market_clock import active_time, clock_steps
 
 # Native solve-tree expansion + stochastic branching + timeline helpers.
 from flextool.engine.solve._recursive_solve import (
@@ -762,6 +764,11 @@ def native_run_model(state, solver) -> int:
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
     _co2_plan_warned: set = set()
     _logged_fix_start_end_blocks: set = set()
+    # The fix ledger of each market design in the run (solve._fix_ledger): its planning rolls write their fixes,
+    # every roll of its stages reads them.  None without a market design (no market keys are put).
+    _ledgers: "dict[str, FixLedger] | None" = (
+        {d: FixLedger(clock_steps(active_time(state, d))) for d in designs_in_run(state.solve)}
+        if designs_in_run(state.solve) else None)
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
     # rolling continuations of one base solve; a key change marks a
@@ -1610,6 +1617,14 @@ def native_run_model(state, solver) -> int:
         # The processes the routed carriers' producer left without online variables: a solve that keeps online
         # variables starts the ramp and the commitment of those units cold (preprocess._reduce_detail).
         state.current_carry_online_left_out = _step_carriers["online_left_out"]
+        # A roll of a market stage holds the unexpired fixes of the earlier planning rolls that cover its steps.
+        _market_roll = state.solve.market_rolls.get(solve)
+        if _ledgers is not None:
+            _fixes = None
+            if _market_roll is not None:
+                _ledgers[_market_roll.design].expire(_market_roll.decision)
+                _fixes = _ledgers[_market_roll.design].read(active_time_lists[solve])
+            put_market_fixes(sub_solve_provider, _fixes)
         # Phase 5b — external overrides shadow handoff via the
         # ``override/*`` Provider layer.  The callable is set by
         # external code wrapping the runner (file-watch / ZeroMQ /
@@ -1778,6 +1793,9 @@ def native_run_model(state, solver) -> int:
                 last_captured_solve = complete_solve[solve]
                 state.last_captured_solve = last_captured_solve
                 carry_router.record(solve, _own_handoff)
+            if _planning:
+                _ledgers[_market_roll.design].write(
+                    _market_roll, getattr(_own_handoff, "stage_schedule", None), active_time_lists[solve])
             _record_roll_starts(_rolling_storage, solve, _own_handoff)
             _record_scope_starts(_rolling_storage, solve, _own_handoff, period__branch_lists[solve])
             _record_usage(_rolling_storage, _instance_of[solve], _own_handoff, period__branch_lists[solve])
