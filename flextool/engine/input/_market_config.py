@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 
 #: The ``solve_mode`` of a market design.
 MARKET_DESIGN = "market_design"
-#: The decision types a stage can fix (``fixes`` index), in this order.
+#: The decision types a stage can fix (``fixes`` index), in this order; ``reserve`` only in a database with reserves
+#: (a ``reserve`` class): without it, no value of ``fixes`` gives every decision type and ``reserve`` fixes nothing.
 DECISION_TYPES: tuple[str, ...] = ("online", "reserve", "flow")
 #: The ``fixes`` value that means every entity.
 ALL = "all"
@@ -157,14 +158,14 @@ def _whole_multiple(big: float, small: float) -> bool:
     return abs(ratio - round(ratio)) <= _MULTIPLE_RTOL * ratio
 
 
-def _fixes_everything(fixes: dict[str, str] | None) -> bool:
-    """Whether the ``fixes`` of the last stage fixes everything: no value, an empty map or every decision type
-    for ``all``."""
-    return not fixes or (set(fixes) == set(DECISION_TYPES) and all(v == ALL for v in fixes.values()))
+def _fixes_everything(fixes: dict[str, str] | None, types: tuple[str, ...]) -> bool:
+    """Whether the ``fixes`` of the last stage fixes everything: no value, or every decision type of *types* for
+    ``all`` (an empty map fixes nothing)."""
+    return fixes is None or (set(fixes) == set(types) and all(v == ALL for v in fixes.values()))
 
 
 def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[str], invest: set[str],
-                    rp_timesets: set[str], timesets: dict[str, set[str]]) -> list[str]:
+                    rp_timesets: set[str], timesets: dict[str, set[str]], types: tuple[str, ...]) -> list[str]:
     """The problems of the stage solve *stage* of *design* on its own (not against the other stages)."""
     where = f"solve '{stage}' (a stage of market design '{design}')"
     problems: list[str] = []
@@ -204,9 +205,9 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
                             f"plus fixing_duration ({window:g} h), so a roll would not see the window it fixes: make "
                             "the horizon at least their sum")
     for kind, group in (cfg.fixes.get(stage) or {}).items():
-        if kind not in DECISION_TYPES:
+        if kind not in types:
             problems.append(f"{where}: fixes has the decision type '{kind}'; the decision types are "
-                            f"{', '.join(DECISION_TYPES)}")
+                            f"{', '.join(types)}")
         if group != ALL and group not in groups:
             problems.append(f"{where}: fixes names '{group}' for {kind}, which is no group: give a group name or "
                             f"'{ALL}'")
@@ -218,7 +219,8 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     (``model.solves`` and the solves they contain): the rules of ``specs/market_simulation/design.md`` §3 and the
     integrity of ``market_stages``, ``fixes`` and the stage timing.  ``market_stages`` on a solve that is no market
     design is ignored with a log line."""
-    in_run = {s for solves in list(cfg.model_solve.values()) + list(cfg.contains_solves.values()) for s in solves}
+    # Without model.solves FlexTool runs the sole solve of the database, which is no market design with stages.
+    in_run = set(cfg.solves_in_run()) if cfg.model_solve else set()
     for solve in sorted(set(cfg.market_stages) & in_run):
         if cfg.solve_modes.get(solve) != MARKET_DESIGN and cfg.logger is not None:
             cfg.logger.info("solve '%s' has market_stages but solve_mode %s, not market_design: they are ignored",
@@ -228,6 +230,8 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
         return
     solves = set(cfg.database_solves)
     groups = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="group")}
+    has_reserves = any(c["name"] == "reserve" for c in db.find_entity_classes())
+    types = DECISION_TYPES if has_reserves else tuple(t for t in DECISION_TYPES if t != "reserve")
     invest = _authored(db, "invest_periods") | _authored(db, "realized_invest_periods")
     rp_timesets = _representative_timesets(db)
     timesets = _stage_timesets(db)
@@ -253,7 +257,7 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             if stage not in solves:
                 problems.append(f"solve '{design}': market_stages names '{stage}', which is no solve")
                 continue
-            own = _stage_problems(cfg, design, stage, groups, in_run, invest, rp_timesets, timesets)
+            own = _stage_problems(cfg, design, stage, groups, in_run, invest, rp_timesets, timesets, types)
             problems += own
             if not own:
                 valid.append(stage)
@@ -271,9 +275,9 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             where = f"solve '{last}' (the last stage of market design '{design}', its realization)"
             if cfg.lead_time.get(last, 0.0) != 0.0:
                 problems.append(f"{where} has lead_time {cfg.lead_time[last]:g}: the realization has no lead time")
-            if not _fixes_everything(cfg.fixes.get(last)):
+            if not _fixes_everything(cfg.fixes.get(last), types):
                 problems.append(f"{where} has fixes {cfg.fixes[last]}: the realization fixes everything, leave "
-                                f"fixes empty or give every decision type ({', '.join(DECISION_TYPES)}) '{ALL}'")
+                                f"fixes without a value or give every decision type ({', '.join(types)}) '{ALL}'")
     if problems:
         raise FlexToolConfigError("; ".join(problems))
 

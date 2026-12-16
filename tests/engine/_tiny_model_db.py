@@ -32,14 +32,15 @@ def arr(values: list[str]) -> api.Array:
 
 
 def build_db(tmp_dir: Path, solves: dict[str, dict], *, model_solves: list[str] | None = None,
-             groups: tuple[str, ...] = ()) -> str:
+             groups: tuple[str, ...] = (), extensions: tuple[str, ...] | None = None) -> str:
     """Build the database in *tmp_dir* and return its URL; the scenario is :data:`SCENARIO`.  ``model.solves`` is
-    *model_solves* (default: every solve of *solves*); *groups* are empty ``group`` entities."""
+    *model_solves* (default: every solve of *solves*); *groups* are empty ``group`` entities; *extensions* the
+    installed extensions (default: every one)."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
 
     db_path = Path(tmp_dir) / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
+    initialize_database(str(SCHEMA_JSON), str(db_path), extensions=extensions)
     url = f"sqlite:///{db_path.resolve().as_posix()}"
 
     entities = [

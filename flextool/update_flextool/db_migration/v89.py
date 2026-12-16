@@ -21,7 +21,7 @@ V89_EXTENSION = "complex_solves"
 
 _MARKET_STAGES_TEXT = (
     "[name] Market stages of a `market_design` solve, in the order they run at one clock time.\n"
-    "- Each stage is a **rolling** solve that is not in `model.solves`.\n"
+    "- Each stage is a `rolling_window` solve (or has no `solve_mode`) and is not in `model.solves`.\n"
     "- The **last** stage is the realization: it fixes everything and has no `lead_time`.\n"
     "- Array.")
 _DECISION_OFFSET_TEXT = (

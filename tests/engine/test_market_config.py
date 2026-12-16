@@ -46,8 +46,9 @@ def _solves(**changes: dict) -> dict[str, dict]:
     return solves
 
 
-def _load(tmp_path, *, model_solves=("market",), groups=("thermal",), **changes) -> SolveConfig:
-    url = T.build_db(tmp_path, _solves(**changes), model_solves=list(model_solves), groups=tuple(groups))
+def _load(tmp_path, *, model_solves=("market",), groups=("thermal",), extensions=None, **changes) -> SolveConfig:
+    url = T.build_db(tmp_path, _solves(**changes), model_solves=list(model_solves), groups=tuple(groups),
+                     extensions=extensions)
     return SolveConfig.load_from_db_url(url, T.SCENARIO)
 
 
@@ -104,11 +105,23 @@ def test_a_realization_that_does_not_fix_everything_stops(tmp_path) -> None:
     assert "solve 'real_time'" in msg and "realization" in msg and "fixes" in msg
 
 
-@pytest.mark.parametrize("fixes", [{}, dict.fromkeys(DECISION_TYPES, ALL)])
-def test_a_realization_with_empty_or_all_fixes_loads(tmp_path, fixes) -> None:
-    value = api.Map(list(fixes), list(fixes.values()), index_type=str, index_name="decision_type")
-    cfg = _load(tmp_path, real_time={"fixes": value})
+def test_a_realization_with_all_fixes_loads(tmp_path) -> None:
+    fixes = dict.fromkeys(DECISION_TYPES, ALL)
+    cfg = _load(tmp_path, real_time={"fixes": T.tmap(fixes, "decision_type")})
     assert cfg.market_design_for("market").realization.fixes == fixes
+
+
+def test_a_realization_with_an_empty_fixes_map_stops(tmp_path) -> None:
+    # An empty map fixes nothing (the description), so the realization would not fix everything.
+    empty = api.Map([], [], index_type=str, index_name="decision_type")
+    msg = _error(tmp_path, real_time={"fixes": empty})
+    assert "solve 'real_time'" in msg and "realization" in msg and "fixes" in msg
+
+
+def test_a_stage_in_contains_solves_of_a_solve_outside_the_run_is_fine(tmp_path) -> None:
+    # 'other' is not in model.solves, so what it contains does not run.
+    cfg = _load(tmp_path, other={"contains_solves": T.arr(["intraday"])})
+    assert cfg.market_design_for("market") is not None
 
 
 def test_a_stage_in_model_solves_stops(tmp_path) -> None:
@@ -152,3 +165,16 @@ def test_integrity_of_the_stages_and_fixes(tmp_path) -> None:
 def test_a_market_design_without_stages_stops(tmp_path) -> None:
     msg = _error(tmp_path, market={"market_stages": None})
     assert "solve 'market'" in msg and "no market_stages" in msg
+
+
+def test_without_reserves_the_decision_types_are_online_and_flow(tmp_path) -> None:
+    """A database with complex solves but not reserves: the realization fixes everything with online and flow for
+    all, and a reserve fix is refused (the core description of fixes names online and flow only)."""
+    only = ("complex_solves",)
+    fixes = T.tmap({"online": ALL, "flow": ALL}, "decision_type")
+    cfg = _load(tmp_path, extensions=only, real_time={"fixes": fixes},
+                day_ahead={"fixes": T.tmap({"online": "thermal"}, "decision_type")})
+    assert cfg.market_design_for("market").realization.fixes == {"online": ALL, "flow": ALL}
+    (tmp_path / "b").mkdir()
+    msg = _error(tmp_path / "b", extensions=only)  # day_ahead fixes reserve -> all
+    assert "solve 'day_ahead'" in msg and "decision type 'reserve'" in msg
