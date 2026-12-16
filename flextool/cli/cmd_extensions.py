@@ -41,7 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
 def _list(database: str) -> int:
     import sqlite3
 
-    from flextool.update_flextool.frozen import _connect_ro, sqlite_path_from
+    from flextool.update_flextool.extensions import FIRST_VERSION
+    from flextool.update_flextool.frozen import _connect_ro, read_db_version_ro, sqlite_path_from
 
     path = sqlite_path_from(database)
     if path is None or not path.is_file():
@@ -56,7 +57,14 @@ def _list(database: str) -> int:
     except sqlite3.Error as exc:
         print(f"{path.name} cannot be read: {exc}", file=sys.stderr)
         return 1
+    version = read_db_version_ro(path)
+    if version is not None and version < FIRST_VERSION:
+        print(f"{path.name} is at data version {version}: it has every extension (a database records its extensions "
+              f"from data version {FIRST_VERSION} on).  Migrate it with flextool-migrate-database.")
+        return 0
     tags = shipped_tags()
+    for name in sorted(installed - set(extension_names())):
+        print(f"[x] {name}: not an extension of this FlexTool (written by a newer FlexTool)")
     for name in extension_names():
         needs = f" (needs {', '.join(tags.dependencies[name])})" if tags.dependencies[name] else ""
         print(f"{'[x]' if name in installed else '[ ]'} {name}: {tags.titles[name]}{needs}")

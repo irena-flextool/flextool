@@ -172,7 +172,7 @@ def original_path(copy: Path) -> Path | None:
 def _schema_stale(path: Path) -> bool:
     """Whether the database *path* was left at the current data version by an older build of this release: a
     ``.sqlite`` at the current data version whose entity classes, definitions or list members differ from this
-    FlexTool's full schema (``db_migration.head.schema_differs_ro``).  Read read-only; ``False`` when it cannot be
+    FlexTool's schema with core and the database's installed extensions (``db_migration.head.schema_differs_ro``).  Read read-only; ``False`` when it cannot be
     read."""
     if path.suffix.lower() != ".sqlite":
         return False

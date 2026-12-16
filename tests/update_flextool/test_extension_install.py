@@ -59,6 +59,30 @@ def _schema_of(path: Path) -> dict[str, set]:
         con.close()
 
 
+def _schema_rows(path: Path) -> dict[str, set]:
+    """Every field of the classes, definitions (``model.version`` apart), types, list members and groups."""
+    con = sqlite3.connect(path)
+    try:
+        defs = set(con.execute(
+            "SELECT c.name, d.name, d.default_value, d.default_type, d.description, l.name, g.name "
+            "FROM parameter_definition d JOIN entity_class c ON c.id = d.entity_class_id "
+            "LEFT JOIN parameter_value_list l ON l.id = d.parameter_value_list_id "
+            "LEFT JOIN parameter_group g ON g.id = d.parameter_group_id"))
+        return {
+            "classes": set(con.execute("SELECT name, description FROM entity_class")),
+            "definitions": {row for row in defs if row[:2] != ("model", "version")},
+            "version": {row for row in defs if row[:2] == ("model", "version")},
+            "types": set(con.execute("SELECT c.name, d.name, t.type, t.rank FROM parameter_type t "
+                                     "JOIN parameter_definition d ON d.id = t.parameter_definition_id "
+                                     "JOIN entity_class c ON c.id = d.entity_class_id")),
+            "members": set(con.execute("SELECT l.name, v.value, v.\"index\" FROM list_value v "
+                                       "JOIN parameter_value_list l ON l.id = v.parameter_value_list_id")),
+            "groups": set(con.execute("SELECT name, color, priority FROM parameter_group")),
+        }
+    finally:
+        con.close()
+
+
 def _metadata(path: Path) -> dict[str, str]:
     con = sqlite3.connect(path)
     try:
@@ -178,13 +202,20 @@ def test_upgrade_marks_every_extension_installed(v86_schema_db_url, tmp_path) ->
     """A database of an earlier version (here 86, through 87) gets every extension, written at data version 88,
     and the full schema: an existing user sees no change."""
     path = _copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), tmp_path)
-    _quiet(migrate_database, str(path), keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=FIRST_VERSION - 1, keep_copy=False)
+    at_87 = _schema_rows(path)
+    _quiet(migrate_database, str(path), up_to=FIRST_VERSION, keep_copy=False)
     assert _metadata(path) == {METADATA_PREFIX + UC: str(FIRST_VERSION)}
+    # step 88 changes no class, definition (with its default, type and description), list member or group
+    rows = _schema_rows(path)
+    assert {k: v for k, v in rows.items() if k != "version"} == {k: v for k, v in at_87.items() if k != "version"}
+    _quiet(migrate_database, str(path), keep_copy=False)
     assert schema_differs_ro(path) is False
 
 
 def test_migration_on_a_core_only_database_adds_nothing(core_db, tmp_path) -> None:
-    """Guard: every step from the introducing version on, the head refresh and a whole migration leave a core-only
+    """Guard: every step after the introducing version 88 (none yet at 88; step 88 itself never runs on a database
+    that records its extensions), the head refresh and a whole migration leave a core-only
     database's schema as it is."""
     from flextool.update_flextool.db_migration.common import _commit_step
     from flextool.update_flextool.db_migration.head import _refresh_head_schema
@@ -246,3 +277,47 @@ def test_core_only_part_is_skipped(core_db, tmp_path) -> None:
     with open_database_mapping(f"sqlite:///{path}") as db:
         assert extension_installed(db, UC, requires=[("constraint", "sense")]) is False
         assert read_installed(db) == frozenset()
+
+
+def test_command_line_creates_lists_and_adds(tmp_path, capsys) -> None:
+    """``flextool-extensions``: ``new`` gives every extension unless ``--core-only`` (design §12), ``list`` marks
+    what the database has, ``add`` adds it, ``add`` of an unknown name is refused by the parser."""
+    from flextool.cli.cmd_extensions import main
+
+    every, core = tmp_path / "every.sqlite", tmp_path / "core.sqlite"
+    assert _quiet(main, ["new", str(every)]) == 0
+    assert _metadata(every) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    assert _quiet(main, ["new", str(core), "--core-only"]) == 0
+    assert _metadata(core) == {}
+    assert _quiet(main, ["new", str(core)]) == 1  # exists
+    capsys.readouterr()
+    assert main(["list", str(core)]) == 0
+    assert f"[ ] {UC}" in capsys.readouterr().out
+    assert _quiet(main, ["add", str(core), UC]) == 0
+    assert main(["list", str(core)]) == 0
+    assert f"[x] {UC}" in capsys.readouterr().out
+    assert _schema_of(core) == _schema_of(every)
+    with pytest.raises(SystemExit):
+        main(["add", str(core), "no_such"])
+
+
+def test_selection_flags_of_initialize_database(tmp_path) -> None:
+    import argparse
+
+    from flextool.update_flextool.extensions import add_selection_arguments, selection_from_args
+
+    parser = argparse.ArgumentParser()
+    add_selection_arguments(parser)
+    assert selection_from_args(parser.parse_args([])) is None
+    assert selection_from_args(parser.parse_args(["--core-only"])) == ()
+    assert selection_from_args(parser.parse_args(["--extensions", UC])) == (UC,)
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--core-only", "--extensions", UC])
+
+
+def test_unknown_listed_extension_is_stale(full_db, tmp_path) -> None:
+    path = _copy(full_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        db.add_item("metadata", name=METADATA_PREFIX + "from_a_newer_flextool", value="99")
+        db.commit_session("newer")
+    assert schema_differs_ro(path) is True

@@ -105,7 +105,7 @@ one clean run gives (reruns compare equal in
     was already applied by an earlier partial run is treated as a
     no-op rather than a fatal abort, so later steps run normally.
 
-Skim `_migrate_open` in `db_migration/runner.py` to see the full chain;
+Skim `_apply_step` in `db_migration/runner.py` to see the full chain;
 each step is in its version's module.
 
 ### Recent schema versions
@@ -220,7 +220,7 @@ A typical workflow when introducing a new parameter or entity class:
    steps in `db_migration/` (e.g. `v83.py`) are good templates; put the
    step in a new module `db_migration/v<N>.py`.
 3. Append the new step to the `while next_version <= new_version:`
-   chain in `db_migration/runner.py` (`_migrate_open`).
+   chain in `db_migration/runner.py` (`_apply_step`).
 4. Bump `FLEXTOOL_DB_VERSION` in
    `flextool/update_flextool/__init__.py`.
 5. Mirror the change into `schemas/spinedb_schema.json` so freshly

@@ -83,7 +83,7 @@ def _stale_version(sqlite_abs: Path) -> int | None:
 
     Stale: a data version older than this FlexTool's; a newer one (a newer FlexTool upgraded the file, which this
     FlexTool cannot run); and at the current version, entity classes, definitions or list members other than the
-    full schema's (``db_migration.head.schema_differs_ro``: a file left by an earlier build of the release) or a
+    schema's with core and its installed extensions (``db_migration.head.schema_differs_ro``: a file left by an earlier build of the release) or a
     superseded shipped default and description pair (``db_migration.head._head_defaults_stale_ro``, the test the
     refresh uses).  Read read-only.  A frozen file, or one whose version, schema or marker cannot be read, is never
     stale: it is left as it is.

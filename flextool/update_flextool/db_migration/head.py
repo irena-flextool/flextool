@@ -8,17 +8,23 @@ from spinedb_api import from_database
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration.common import _append_list_members, _pair_is, _replace_text_pairs
-from flextool.update_flextool.extensions import read_installed_ro, uninstalled_items
+from flextool.update_flextool.extensions import extension_names, read_installed_ro, uninstalled_items
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
-from flextool.update_flextool.db_migration.v87 import _v87_definitions, v87_head_additions
+from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch, _v87_definitions, v87_head_additions
 from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
 
 
-#: The schema step of the current data version.  The template sync reruns it on the master template, so that schema
-#: entries appended to its tables after the version was first stamped reach the shipped schema (a database at the
-#: current version is otherwise not migrated again).
-RERUNNABLE_HEAD_STEP: dict[int, Callable] = {88: _migrate_v88_schema_batch}
+def _rerun_v87_v88(db) -> None:
+    """Steps 87 and 88, the unreleased steps of 4.8.0, run again on the master template."""
+    _migrate_v87_schema_batch(db)
+    _migrate_v88_schema_batch(db)
+
+
+#: The unreleased schema steps of the current data version.  The template sync reruns them on the master template, so
+#: that schema entries appended to their tables after the version was first stamped reach the shipped schema (a
+#: database at the current version is otherwise not migrated again).  4.8.0 has two: 87 (its tables) and 88.
+RERUNNABLE_HEAD_STEP: dict[int, Callable] = {88: _rerun_v87_v88}
 
 
 def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
@@ -88,10 +94,9 @@ def schema_differs_ro(path) -> bool | None:
     have = _schema_entries_ro(path)
     if have is None:
         return None
-    try:
-        classes, definitions, members = _schema_entries(frozenset(have[3]))
-    except ValueError:  # an extension this FlexTool does not have
+    if have[3] - set(extension_names()):  # an extension this FlexTool does not have
         return True
+    classes, definitions, members = _schema_entries(frozenset(have[3]))
     return have[0] != classes or have[1] != definitions or have[2] != members
 
 
