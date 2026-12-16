@@ -65,6 +65,12 @@ MESSAGES: dict[str, str] = {
     # Input data
     "unknown_class": "There is no entity class {entity_class}.{similar}",
     "unknown_parameter": "The entity class {entity_class} has no parameter {parameter}.{similar}",
+    "class_not_installed": ("The entity class {entity_class} belongs to the extension {extension}, which this input "
+                            "database does not have: it has no such entities, and FlexTool runs it as if it had "
+                            "none. To add it: flextool-extensions add DATABASE {extension_name}."),
+    "parameter_not_installed": ("The parameter {parameter} of {entity_class} belongs to the extension {extension}, "
+                                "which this input database does not have: no value is set, and FlexTool runs it as "
+                                "if none were. To add it: flextool-extensions add DATABASE {extension_name}."),
     "unknown_entity": "There is no {entity_class} named {entity} in {source}.{similar}",
     "entity_not_found": "No entity named {entity} exists in {source} in any entity class.{similar}",
     "entity_dimensions": ("A {entity_class} is named by {n} names ({dimensions}); give the entity as a list of "
@@ -215,7 +221,8 @@ MESSAGES_QUOTED = frozenset({"error", "reason"})
 FREE_TEXT = frozenset({"problem", "start"})
 #: FlexTool's own words and numbers: cut to NAME_MAX.
 PLAIN = frozenset({"what", "span", "relation", "use", "type", "example", "n", "db", "tool", "max_parameters",
-                   "max_entities", "parameters", "entities", "usable", "consequence"})
+                   "max_entities", "parameters", "entities", "usable", "consequence", "extension",
+                   "extension_name"})
 _CLASSES = (NAMES_QUOTED, LISTS, MESSAGES_QUOTED, FREE_TEXT, PLAIN)
 
 Redact = Callable[[str], str]

@@ -43,6 +43,7 @@
  "tests/assistant/test_docs_search.py": 10.7,
  "tests/assistant/test_entity_description.py": 4.1,
  "tests/assistant/test_explain_entity.py": 23.1,
+ "tests/assistant/test_extension_tools.py": 7.0,
  "tests/assistant/test_import_hygiene.py": 9.9,
  "tests/assistant/test_input_batched.py": 5.8,
  "tests/assistant/test_input_defaults.py": 1.0,

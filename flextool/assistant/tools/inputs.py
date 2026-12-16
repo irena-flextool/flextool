@@ -58,8 +58,32 @@ def _scenario(ctx: AssistantContext, source: project.Source, db: _db.InputDB, ar
     return project.resolve_scenario(ctx, source, db, args.get(key))
 
 
+def _uninstalled_extension(db: _db.InputDB, entity_class: str, parameter: str | None = None) -> str | None:
+    """The extension of this FlexTool that the class (or the class's parameter) belongs to, when *db* records its
+    extensions and lacks that one; else ``None``."""
+    from flextool.update_flextool.extensions import shipped_tags
+
+    if db.extensions is None:
+        return None
+    tags = shipped_tags()
+    ext = tags.classes.get(entity_class)
+    if ext is None and parameter is not None:
+        ext = tags.definitions.get((entity_class, parameter))
+    return ext if ext is not None and ext not in db.extensions else None
+
+
+def _extension_title(name: str) -> str:
+    from flextool.update_flextool.extensions import shipped_tags
+
+    return shipped_tags().titles.get(name, name)
+
+
 def _check_class(db: _db.InputDB, entity_class: str) -> None:
     if entity_class not in db.classes:
+        ext = _uninstalled_extension(db, entity_class)
+        if ext is not None:
+            raise ToolError("class_not_installed", entity_class=entity_class, extension=_extension_title(ext),
+                            extension_name=ext)
         raise ToolError("unknown_class", entity_class=entity_class, similar=similar_text(entity_class, list(db.classes)))
 
 
@@ -193,6 +217,10 @@ def _parameter_names(db: _db.InputDB, entity_class: str, parameter: str) -> list
 def _check_parameter(db: _db.InputDB, entity_class: str, parameter: str) -> None:
     names = _parameter_names(db, entity_class, parameter)
     if names is not None:
+        ext = _uninstalled_extension(db, entity_class, parameter)
+        if ext is not None:
+            raise ToolError("parameter_not_installed", entity_class=entity_class, parameter=parameter,
+                            extension=_extension_title(ext), extension_name=ext)
         raise ToolError("unknown_parameter", entity_class=entity_class, parameter=parameter,
                         similar=did_you_mean(parameter, names))
 
@@ -576,6 +604,10 @@ def _parameter_table(ctx: AssistantContext, args: dict) -> Fit:
         names = _parameter_names(db, entity_class, p)
         if names is None:
             known.append(p)
+        elif (ext := _uninstalled_extension(db, entity_class, p)) is not None:
+            # A parameter of an extension the database lacks: no value is set (see parameter_not_installed).
+            unknown_parameters.append({"parameter": cap_text(p, NAME_MAX),
+                                       "extension_not_installed": _extension_title(ext)})
         else:
             unknown_parameters.append({"parameter": cap_text(p, NAME_MAX),
                                        "did_you_mean": [cap_text(n, NAME_MAX) for n in closest_names(p, names)]})
@@ -691,12 +723,16 @@ def _shorten_notes(payload: dict, max_chars: int) -> dict:
 
 def describe_parameter(ctx: AssistantContext, args: dict) -> Fit | dict:
     from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, allowed_shapes_in_words
+    from flextool.update_flextool.extensions import shipped_description
 
     schema = shipped_schema()
     entity_class = str(args["entity_class"])
     if entity_class not in schema.classes:
         raise ToolError("unknown_class", entity_class=entity_class, similar=similar_text(entity_class,
                                                                                          list(schema.classes)))
+    # With a source: whether that database has the extension of the class or parameter, and its description variant.
+    db = _open(ctx, args)[1] if args.get("source") is not None else None
+    installed = None if db is None else db.extensions
     parameter = args.get("parameter")
     if parameter is None:
         cls = schema.classes[entity_class]
@@ -705,9 +741,15 @@ def describe_parameter(ctx: AssistantContext, args: dict) -> Fit | dict:
             unit, _ = unit_of(None, entity_class, p.name, None)
             # The summary: the first line of the description (the details follow on its next lines).
             summary = p.description.split("\n", 1)[0]
-            rows.append({"parameter": p.name, "unit": unit, "group": p.group, "description": cap_text(summary, 160)})
-        payload = {"entity_class": entity_class, "description": cls.description,
+            row = {"parameter": p.name, "unit": unit, "group": p.group, "description": cap_text(summary, 160)}
+            if p.extension is not None and p.extension != cls.extension:
+                row["extension"] = _extension_title(p.extension)
+            rows.append(row)
+        payload = {"entity_class": entity_class,
+                   "description": (cls.description if db is None
+                                   else shipped_description(entity_class, None, installed)),
                    "dimensions": list(cls.dimensions) or [entity_class], "parameters": rows,
+                   **_extension_fields(db, cls.extension),
                    "schema_note": "These are the parameters as this FlexTool defines them."}
         return Fit(payload, rows_key="parameters", what="parameters", hint="ask for one parameter")
     parameter = str(parameter)
@@ -719,21 +761,35 @@ def describe_parameter(ctx: AssistantContext, args: dict) -> Fit | dict:
     shapes = (allowed_shapes_in_words(allowed) if allowed is not None
               else ranks_in_words(schema.value_types.get((entity_class, parameter), ())))
     unit, unit_reason = unit_of(None, entity_class, parameter, None)
+    description = (definition.description if db is None
+                   else shipped_description(entity_class, parameter, installed) or "")
     payload = {
         "entity_class": entity_class,
         "parameter": parameter,
-        "description": cap_text(definition.description, DESCRIPTION_MAX),
+        "description": cap_text(description, DESCRIPTION_MAX),
         "default": definition.default,
         "value_list": list(schema.value_lists.get(definition.value_list, ())) if definition.value_list else None,
         "allowed_shapes": shapes,
         "unit": unit,
         "unit_reason": unit_reason,
         "group": definition.group,
+        **_extension_fields(db, definition.extension),
         "notes": notes_for(entity_class, parameter),
         "docs": _reference_sections(parameter),
         "schema_note": "This is the parameter as this FlexTool defines it.",
     }
     return _session_notes(ctx, payload, units=bool(unit) and is_convention_unit(unit), stored=False)
+
+
+def _extension_fields(db: _db.InputDB | None, extension: str | None) -> dict[str, Any]:
+    """``extension`` (its title) of a class or parameter that belongs to one, and with a source *db* whether that
+    database has it (``installed``; a database from before the installed list has every extension)."""
+    if extension is None:
+        return {}
+    out: dict[str, Any] = {"extension": _extension_title(extension)}
+    if db is not None:
+        out["installed"] = db.extensions is None or extension in db.extensions
+    return out
 
 
 def _reference_sections(parameter: str) -> list[dict]:
@@ -942,8 +998,9 @@ TOOLS = [
         name="describe_parameter", title="What a parameter means",
         description=("The description of a parameter as this FlexTool defines it: meaning, default, allowed "
                      "choices, the shapes it takes (constant, period or time maps), unit, notes and the reference "
-                     "section. Without parameter: the parameters of the entity class."),
-        properties={"entity_class": {"type": "string"}, "parameter": {"type": "string"}},
+                     "section, and the database extension it belongs to, if any. Without parameter: the parameters "
+                     "of the entity class. With source: whether that input source has the extension (installed)."),
+        properties={"entity_class": {"type": "string"}, "parameter": {"type": "string"}, "source": _SOURCE},
         required=("entity_class",), handler=describe_parameter, area="inputs", small_tier=False),
     make_tool(
         name="compare_inputs", title="Input differences of two scenarios",
