@@ -641,7 +641,7 @@ class AddDialog(tk.Toplevel):
             )
 
     def _on_add_xlsx(self) -> None:
-        """Create an empty FlexTool Excel from the JSON master template."""
+        """Create an empty FlexTool Excel from the JSON master template, with the extensions the user chooses."""
         name = self._xlsx_name_var.get().strip()
         filename = f"{name}.xlsx"
         dest = self._input_dir / filename
@@ -657,6 +657,11 @@ class AddDialog(tk.Toplevel):
 
         import tempfile
 
+        from flextool.gui.dialogs.extensions_dialog import ask_new_database_extensions
+
+        extensions = ask_new_database_extensions(self, filename)
+        if extensions is None:
+            return
         tmp_sqlite = None
         try:
             from flextool.update_flextool.initialize_database import (
@@ -670,7 +675,7 @@ class AddDialog(tk.Toplevel):
             # Create a temporary sqlite from the JSON template
             with tempfile.NamedTemporaryFile(suffix=".sqlite", delete=False) as tmp:
                 tmp_sqlite = Path(tmp.name)
-            initialize_database(str(json_template), str(tmp_sqlite))
+            initialize_database(str(json_template), str(tmp_sqlite), extensions=extensions)
 
             # Read parameter groups + required list, then ask the user
             db_url = sqlite_url_string(tmp_sqlite)
@@ -708,7 +713,7 @@ class AddDialog(tk.Toplevel):
         message_box.tell(self, "File created", f"'{filename}' is now in the input sources.")
 
     def _on_add_sqlite(self) -> None:
-        """Create a new Spine database from the master template."""
+        """Create a new Spine database from the master template, with the extensions the user chooses."""
         name = self._sqlite_name_var.get().strip()
         filename = f"{name}.sqlite"
         dest = self._input_dir / filename
@@ -722,12 +727,17 @@ class AddDialog(tk.Toplevel):
             _tell_template_missing(self, json_template)
             return
 
+        from flextool.gui.dialogs.extensions_dialog import ask_new_database_extensions
+
+        extensions = ask_new_database_extensions(self, filename)
+        if extensions is None:
+            return
         try:
             from flextool.update_flextool.initialize_database import (
                 initialize_database,
             )
 
-            initialize_database(str(json_template), str(dest))
+            initialize_database(str(json_template), str(dest), extensions=extensions)
         except Exception as exc:  # ImportError included: _tell_create_failed tells it apart
             _tell_create_failed(self, exc)
             return

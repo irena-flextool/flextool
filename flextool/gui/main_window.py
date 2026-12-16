@@ -2785,9 +2785,13 @@ class MainWindow(tk.Tk):
         menu = self._styled_popup_menu(self)
         menu.add_command(label="Edit", command=self._on_edit_source)
         menu.add_command(label="Convert", command=self._on_convert_source)
-        source = self._frozen_menu_source(item)
+        source = self._sqlite_menu_source(item)
         if source is not None:
             menu.add_separator()
+            menu.add_command(
+                label="Database extensions\u2026",
+                command=lambda s=source: self._on_database_extensions(s),
+            )
             if source.status == "frozen_old":
                 menu.add_command(
                     label="Migrate frozen database\u2026",
@@ -2809,14 +2813,39 @@ class MainWindow(tk.Tk):
         menu.add_command(label="Refresh", command=self._on_refresh_sources)
         popup_at_pointer(menu, event)
 
-    def _frozen_menu_source(self, item: str):
-        """The live sqlite source of a right-clicked row, for the Freeze / Unfreeze actions (else ``None``)."""
+    def _sqlite_menu_source(self, item: str):
+        """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
+        ``None``)."""
         if not item or self.input_source_mgr is None:
             return None
         name = _source_name_from_iid(item)
         if not name.lower().endswith(".sqlite"):
             return None
         return next((s for s in self.input_source_mgr._sources if s.name == name), None)
+
+    def _on_database_extensions(self, source) -> None:
+        """Right-click "Database extensions…": list the database's extensions and add the ticked ones."""
+        from flextool.gui.dialogs.extensions_dialog import DOCS, DatabaseExtensionsDialog
+
+        assert self.input_source_mgr is not None
+        path = self.input_source_mgr.resolve_path(source)
+
+        def no_uncommitted_changes() -> bool:
+            if not self.db_editor_mgr.has_uncommitted_changes(path):
+                return True
+            message_box.tell(
+                dialog, "Commit or discard your changes first",
+                f"{source.name} has changes in the database editor that are not committed. "
+                "Commit or discard them, then add the extensions.",
+                kind="warning", docs=DOCS,
+            )
+            return False
+
+        dialog = DatabaseExtensionsDialog(self, path, source.name, before_add=no_uncommitted_changes)
+        try:
+            dialog.wait_window()
+        except tk.TclError:
+            pass
 
     def _on_freeze_source(self, source) -> None:
         """Right-click "Freeze database…": ask a label and write the frozen marker (``flextool-freeze``)."""

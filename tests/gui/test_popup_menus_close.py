@@ -270,7 +270,7 @@ class _TreeOwner(tk.Frame):
         self._delete_ghost_results = lambda _number: chosen.append("_delete_ghost_results")
         master.update()
 
-    def _frozen_menu_source(self, _item: str) -> None:
+    def _sqlite_menu_source(self, _item: str) -> None:
         return None
 
 
