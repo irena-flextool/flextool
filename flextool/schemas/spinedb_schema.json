@@ -1419,7 +1419,12 @@
       "existing",
       null,
       null,
-      "[MW or count] Existing capacity of the connection, or the number of units with `virtual_unitsize`.\n- A **constant** ages and ends at the end of life, set by `lifetime_technical`.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Constant or period.",
+      {
+        "base": "[MW or count] Existing capacity of the connection, or the number of units with `virtual_unitsize`.\n- A **constant** is new at the model start and ends at the end of life, set by `lifetime_technical`.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Use a period map for **older capacity** that retires during the model horizon.\n- Constant or period.",
+        "variants": {
+          "complex_investments": "[MW or count] Existing capacity of the connection, or the number of units with `virtual_unitsize`.\n- A **constant** ages and ends at the end of life, set by `lifetime_technical`.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Constant or period."
+        }
+      },
       "basics"
     ],
     [
@@ -2212,7 +2217,12 @@
       "start_year",
       null,
       null,
-      "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- `build_year` uses it: the age is **`start_year` minus `build_year`**.\n- Constant.",
+      {
+        "base": "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- The age of existing capacity from the **year it was built** needs the extension **complex investments**.\n- Constant.",
+        "variants": {
+          "complex_investments": "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n- `build_year` uses it: the age is **`start_year` minus `build_year`**.\n- Constant."
+        }
+      },
       "model"
     ],
     [
@@ -3028,7 +3038,12 @@
       "number_of_existing_storages",
       0.0,
       null,
-      "[count] Number of existing units of the storage.\n- The existing capacity is this number times **`unit_size_energy`** (and `unit_size_flow`).\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Constant or period.",
+      {
+        "base": "[count] Number of existing units of the storage.\n- The existing capacity is this number times **`unit_size_energy`** (and `unit_size_flow`).\n- A **constant** is new at the model start.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Use a period map for **older capacity** that retires during the model horizon.\n- Constant or period.",
+        "variants": {
+          "complex_investments": "[count] Number of existing units of the storage.\n- The existing capacity is this number times **`unit_size_energy`** (and `unit_size_flow`).\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Constant or period."
+        }
+      },
       "basics"
     ],
     [
@@ -3494,7 +3509,12 @@
       "existing",
       null,
       null,
-      "[MW or count] Existing capacity of the unit, or the number of units with `virtual_unitsize`.\n- A **constant** ages and ends at the end of life, set by `lifetime_technical`.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Constant or period.",
+      {
+        "base": "[MW or count] Existing capacity of the unit, or the number of units with `virtual_unitsize`.\n- A **constant** is new at the model start and ends at the end of life, set by `lifetime_technical`.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Use a period map for **older capacity** that retires during the model horizon.\n- Constant or period.",
+        "variants": {
+          "complex_investments": "[MW or count] Existing capacity of the unit, or the number of units with `virtual_unitsize`.\n- A **constant** ages and ends at the end of life, set by `lifetime_technical`.\n- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n- Constant or period."
+        }
+      },
       "basics"
     ],
     [
@@ -7170,6 +7190,16 @@
     "parameter_definitions": [
       [
         "connection",
+        "age_at_model_start",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "build_year",
+        "complex_investments"
+      ],
+      [
+        "connection",
         "constraint_capacity_coeff",
         "user_constraints"
       ],
@@ -7520,6 +7550,16 @@
       ],
       [
         "storage",
+        "age_at_model_start",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "build_year",
+        "complex_investments"
+      ],
+      [
+        "storage",
         "constraint_charge_coeff",
         "user_constraints"
       ],
@@ -7646,6 +7686,16 @@
       [
         "storage",
         "retire_min_total",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "age_at_model_start",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "build_year",
         "complex_investments"
       ],
       [
@@ -8079,6 +8129,10 @@
       [
         "reserve",
         "reserves"
+      ],
+      [
+        "retirement",
+        "complex_investments"
       ]
     ]
   }

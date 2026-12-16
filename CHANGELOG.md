@@ -370,10 +370,12 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   connection's `transfer_method` and `is_DC` are core) and `complex_investments` (complex investments and
   retirements: the *retire_…*, *invest_retire_…* and *cumulative_limits* methods, the retirement limits, the
   cumulative capacities, `lifetime_method`, `end_of_life_method`, life extension, `net_salvage_value`, construction
-  lead time, `payback_time`, every group investment limit with the group's `invest_method`, the capacity margin and
-  the energy margin; plain investment, `lifetime_technical`, the discount rates and the ages of existing capacity are
-  core: without the extension, capacity retires at the end of its `lifetime_technical` and the model decides how
-  much new capacity to build). `flextool-extensions new DB --core-only` (or `--extensions
+  lead time, `payback_time`, the age of existing capacity (`age_at_model_start`, `build_year`, with the parameter
+  group `retirement`), every group investment limit with the group's `invest_method`, the capacity margin and the
+  energy margin; plain investment, `lifetime_technical` and the discount rates are core: without the extension,
+  capacity retires at the end of its `lifetime_technical` and the model decides how much new capacity to build, a
+  constant `existing` is new at the model start, and a period map of `existing` describes a fleet that declines
+  during the model horizon). `flextool-extensions new DB --core-only` (or `--extensions
   NAME...`) creates a database without them, `flextool-extensions add DB NAME` adds one later and
   `flextool-extensions list DB` shows which a database has. A database without an extension runs as one with it in
   which none of its parameters has a value. A new database still has every extension unless it is created with

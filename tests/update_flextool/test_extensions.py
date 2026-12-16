@@ -113,7 +113,9 @@ def test_transfer_physics_items_are_tagged() -> None:
 def test_complex_investment_items_are_tagged() -> None:
     """Complex investments and retirements (design §12, owner-approved split): retirements, lifetimes and end of
     life, life extension, salvage value, lead time, payback time, cumulative and group limits, capacity and energy
-    margins are the extension; plain investment stays core, and the ``invest_methods`` list is split by entry."""
+    margins, the age of existing capacity (``age_at_model_start``, ``build_year``) are the extension, and with them
+    the ``retirement`` parameter group; plain investment stays core, and the ``invest_methods`` list is split by
+    entry."""
     tags = shipped_tags()
     assert tags.titles[CI] == "Complex investments and retirements"
     assert CI not in tags.classes.values()
@@ -121,10 +123,10 @@ def test_complex_investment_items_are_tagged() -> None:
         for name in ("retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total",
                      "cumulative_max_capacity", "cumulative_min_capacity", "lifetime_method", "end_of_life_method",
                      "life_extension_cost", "life_extension_years", "net_salvage_value", "construction_lead_time",
-                     "construction_lead_time_method", "payback_time"):
+                     "construction_lead_time_method", "payback_time", "age_at_model_start", "build_year"):
             assert tags.definitions[(cls, name)] == CI, (cls, name)
         for name in ("invest_method", "invest_max_period", "invest_max_total", "invest_min_period",
-                     "invest_min_total", "lifetime_technical", "discount_rate", "age_at_model_start", "build_year"):
+                     "invest_min_total", "lifetime_technical", "discount_rate"):
             assert (cls, name) not in tags.definitions, (cls, name)
     for name in ("invest_method", "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
                  "retire_max_total", "cumulative_max_capacity", "capacity_margin_method",
@@ -136,7 +138,7 @@ def test_complex_investment_items_are_tagged() -> None:
                  ("storage", "invest_cost_flow"), ("storage", "invest_forced"), ("unit", "existing"),
                  ("storage", "number_of_existing_storages"), ("unit", "virtual_unitsize"),
                  ("model", "social_discount_rate"), ("model", "discount_offset_investment"),
-                 ("model", "discount_offset_operations"), ("solve", "invest_periods"),
+                 ("model", "discount_offset_operations"), ("model", "start_year"), ("solve", "invest_periods"),
                  ("solve", "realized_invest_periods")]:
         assert item not in tags.definitions, item
     split = {value: tags.value_list_entries.get(("invest_methods", value)) for value in (
@@ -151,8 +153,8 @@ def test_complex_investment_items_are_tagged() -> None:
     for lst in ("group_invest_methods", "lifetime_methods", "end_of_life_methods", "construction_lead_time_methods",
                 "capacity_margin_methods", "energy_margin_methods"):
         assert {ext for (name, _), ext in tags.value_list_entries.items() if name == lst} == {CI}, lst
-    # the retirement group also holds the core ages of existing capacity; the investment group core costs
-    assert "retirement" not in tags.parameter_groups and "investment" not in tags.parameter_groups
+    # the retirement group holds only the extension's items; the investment group holds core costs
+    assert tags.parameter_groups["retirement"] == CI and "investment" not in tags.parameter_groups
 
 
 def test_a_single_definition_rule_tags_only_that_class() -> None:
@@ -230,7 +232,7 @@ def test_uninstalled_items() -> None:
     assert core.classes >= {"constraint", "reserve", "upDown", "reserve__upDown__storage"}
     assert {("connection", "reactance"), ("group", "transfer_method")} <= core.definitions
     assert ("connection", "transfer_method") not in core.definitions
-    assert core.parameter_groups == {"constraint", "reserve"}
+    assert core.parameter_groups == {"constraint", "reserve", "retirement"}
 
 
 def test_tags_never_reach_a_database(schema_db_url: str) -> None:

@@ -87,7 +87,7 @@ EXTENSIONS: tuple[Extension, ...] = (
         definition_patterns=("retire_m*_period", "retire_m*_total", "cumulative_m*_capacity", "lifetime_method",
                              "end_of_life_method", "life_extension_*", "net_salvage_value",
                              "construction_lead_time*", "payback_time", "capacity_margin_*",
-                             "penalty_capacity_margin", "energy_margin_*"),
+                             "penalty_capacity_margin", "energy_margin_*", "age_at_model_start", "build_year"),
         definitions=(("group", "invest_method"), ("group", "invest_max_period"), ("group", "invest_max_total"),
                      ("group", "invest_min_period"), ("group", "invest_min_total")),
         value_lists=("group_invest_methods", "lifetime_methods", "end_of_life_methods",
@@ -195,6 +195,24 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
           ("connection", "constraint_retired_capacity_coeff", "MW", "capacity"),
           ("storage", "constraint_energy_retired_capacity_coeff", "MWh", "energy capacity"),
           ("storage", "constraint_flow_retired_capacity_coeff", "MW", "flow capacity"))),
+    DescriptionVariants("model", "start_year", _CI, {"": (
+        "[year] Calendar year in which the first period of the first solve starts, e.g. 2025.\n"
+        "- The age of existing capacity from the **year it was built** needs the extension **complex investments**.\n"
+        "- Constant.")}),
+    *(DescriptionVariants(cls, "existing", _CI, {"": (
+        f"[MW or count] Existing capacity of the {cls}, or the number of units with `virtual_unitsize`.\n"
+        "- A **constant** is new at the model start and ends at the end of life, set by `lifetime_technical`.\n"
+        "- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n"
+        "- Use a period map for **older capacity** that retires during the model horizon.\n"
+        "- Constant or period.")})
+      for cls in ("unit", "connection")),
+    DescriptionVariants("storage", "number_of_existing_storages", _CI, {"": (
+        "[count] Number of existing units of the storage.\n"
+        "- The existing capacity is this number times **`unit_size_energy`** (and `unit_size_flow`).\n"
+        "- A **constant** is new at the model start.\n"
+        "- A **period map** is a schedule: it never reaches an end of life and is never replaced.\n"
+        "- Use a period map for **older capacity** that retires during the model horizon.\n"
+        "- Constant or period.")}),
     DescriptionVariants("solve", "invest_periods", _CI, {"": (
         "[name] Periods in which the solve can decide investments.\n"
         "- Array, or a 2-D map.")}),

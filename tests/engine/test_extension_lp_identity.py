@@ -14,9 +14,10 @@ lists they empty) and parameter groups — and whose installed list names only t
 - without transfer physics: ``reactance``, ``base_MVA``, ``reference_node``, the group's ``transfer_method`` with
   ``transfer_methods_group``, ``candidate_precapacity_to_avoid_big_m`` (the connection's ``is_DC`` is core);
 - without complex investments: the retirement and cumulative limits, ``lifetime_method``, ``end_of_life_method``,
-  life extension, ``net_salvage_value``, construction lead time, ``payback_time``, the group investment limits,
-  capacity and energy margins, their lists, and the retire / invest_retire / cumulative_limits entries of
-  ``invest_methods`` (the list keeps not_allowed, invest_no_limit, invest_period, invest_total, invest_period_total);
+  life extension, ``net_salvage_value``, construction lead time, ``payback_time``, the age of existing capacity
+  (``age_at_model_start``, ``build_year``) with the ``retirement`` group, the group investment limits, capacity
+  and energy margins, their lists, and the retire / invest_retire / cumulative_limits entries of ``invest_methods``
+  (the list keeps not_allowed, invest_no_limit, invest_period, invest_total, invest_period_total);
 - core only: all of them.
 
 Each scenario below has no value of the removed extensions, so its twin is the full database with those parameters
@@ -29,7 +30,10 @@ On the full database, the scenarios that use an extension still build it: ``coal
 ``dc_reference_angle_eq``), ``coal_retire`` (``invest_method`` *retire_total* with ``retire_max_total``) its
 retirement (``v_divest_p`` columns, the ``maxDivest_entity_total`` row), ``capacity_margin`` its capacity margin
 (``capacityMargin`` rows) and ``wind_battery_invest_lifetime_renew`` (a 5-year wind lifetime, ``lifetime_method``
-*reinvest_automatic*) an LP other than the plain one (the default *reinvest_choice*).
+*reinvest_automatic*) an LP other than the plain one (the default *reinvest_choice*).  An age of the existing
+``coal_plant`` of ``multi_year`` (500 MW, ``lifetime_technical`` 30) still runs on the full database and ends that
+capacity earlier: ``age_at_model_start`` 25, or ``build_year`` 1995 with ``model.start_year`` 2020, builds the same
+LP, other than the plain one (age 0, new at the model start).
 """
 from __future__ import annotations
 
@@ -153,12 +157,16 @@ def test_twins_lack_the_extensions(twins) -> None:
     classes, definitions, entries = _schema_of(twins[(CI,)])
     assert not {("unit", "retire_max_total"), ("unit", "lifetime_method"), ("storage", "payback_time"),
                 ("group", "invest_method"), ("group", "invest_max_total"), ("group", "capacity_margin_method"),
-                ("node", "energy_margin_method"), ("connection", "construction_lead_time")} & definitions
+                ("node", "energy_margin_method"), ("connection", "construction_lead_time"),
+                ("unit", "age_at_model_start"), ("connection", "build_year"), ("storage", "age_at_model_start")
+                } & definitions
     assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
             ("storage", "invest_forced"), ("model", "social_discount_rate")} <= definitions
     assert {v for lst, v in entries if lst == "invest_methods"} == {
         "not_allowed", "invest_no_limit", "invest_period", "invest_total", "invest_period_total"}
     assert not {e for e in entries if e[0] in ("lifetime_methods", "group_invest_methods", "capacity_margin_methods")}
+    with open_database_mapping(twins[(CI,)]) as db:
+        assert "retirement" not in {g["name"] for g in db.get_items("parameter_group")}
     classes, definitions, _ = _schema_of(twins[(CI, UC, RES, TP)])
     assert not {"constraint", "reserve"} & classes
     assert not {("connection", "reactance"), ("group", "transfer_method"), ("unit", "lifetime_method")} & definitions
@@ -209,6 +217,32 @@ def test_complex_investments_run_on_the_full_database(original_builds, plain_db:
     plain, _ = scm.run_capturing(plain_db, "wind_battery_invest_lifetime_renew", tmp_path / "plain")
     assert ([mps.read_bytes() for _, mps, _ in original_builds["wind_battery_invest_lifetime_renew"]]
             != [mps.read_bytes() for _, mps, _ in plain])
+
+
+def _with_values(url: str, values: list[tuple[str, str, str, float]]) -> None:
+    """Add constant *values* ``(class, entity, parameter, value)`` in the alternative ``coal_invest`` of
+    ``multi_year`` to the database at *url*."""
+    from spinedb_api import to_database
+
+    with open_database_mapping(url) as db:
+        for cls, entity, param, value in values:
+            raw, value_type = to_database(value)
+            db.add_parameter_value_item(entity_class_name=cls, entity_byname=(entity,), parameter_definition_name=param,
+                                        alternative_name="coal_invest", value=raw, type=value_type)
+        db.commit_session("Added the age of the existing coal_plant")
+
+
+def test_age_of_existing_capacity_runs_on_the_full_database(plain_db: str, full_builds, tmp_path: Path) -> None:
+    built = {}
+    for name, values in (("age", [("unit", "coal_plant", "age_at_model_start", 25.0)]),
+                         ("build_year", [("unit", "coal_plant", "build_year", 1995.0),
+                                         ("model", "flexTool", "start_year", 2020.0)])):
+        url = _copy(plain_db, tmp_path / f"{name}.sqlite")
+        _with_values(url, values)
+        built[name] = [mps.read_bytes() for _, mps, _ in scm.run_capturing(url, "multi_year", tmp_path / name)[0]]
+        assert built[name]
+    assert built["age"] == built["build_year"]
+    assert built["age"] != [mps.read_bytes() for _, mps, _ in full_builds["multi_year"]]
 
 
 def test_dc_power_flow_runs_on_the_full_database(case14_db_url: str, tmp_path: Path) -> None:

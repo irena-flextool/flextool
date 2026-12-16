@@ -12,7 +12,7 @@ The groups are organised in three informal tiers — **asset physics** (what the
 |---|---|---|---|
 | `basics` | 10 | `b3cde3` | What the thing is and how it runs at steady state — default home for any parameter not clearly in a decision overlay. |
 | `investment` | 20 | `fdbf6f` | Capacity expansion: invest costs, methods, cumulative bounds, lifetime, discount rate, annualised fixed costs, capacity margin. |
-| `retirement` | 25 | `ffb870` | Retirement/divestment bounds and salvage value, and the age of existing capacity. |
+| `retirement` | 25 | `ffb870` | Retirement/divestment bounds and salvage value, and the age of existing capacity (all in the extension *complex investments and retirements*). |
 | `storage` | 30 | `cab2d6` | Storage state variable, cross-solve and horizon-edge behaviour, reference price/value. |
 | `tech_advanced` | 35 | `b2df8a` | Unit commitment (startup, min times), ramp rates, time delays — advanced operational dynamics. |
 | `reserve` | 40 | `fb9a99` | Spinning / standing / N-1 reserve provision parameters. |

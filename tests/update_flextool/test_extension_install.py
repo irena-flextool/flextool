@@ -183,11 +183,11 @@ def test_core_only_database_has_plain_investment_only(core_db, full_db, tmp_path
                                                       "capacity_margin_methods", "energy_margin_methods")}
     assert not {("unit", "lifetime_method"), ("unit", "retire_max_total"), ("storage", "payback_time"),
                 ("group", "invest_method"), ("group", "capacity_margin_method"), ("node", "energy_margin_method"),
-                ("connection", "cumulative_max_capacity")} & have["definitions"]
+                ("connection", "cumulative_max_capacity"), ("unit", "age_at_model_start"),
+                ("storage", "build_year")} & have["definitions"]
     assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
-            ("unit", "age_at_model_start"), ("storage", "invest_forced"), ("solve", "invest_periods")
-            } <= have["definitions"]
-    assert {"investment", "retirement"} <= have["groups"]  # retirement keeps the ages of existing capacity
+            ("storage", "invest_forced"), ("solve", "invest_periods")} <= have["definitions"]
+    assert "investment" in have["groups"] and "retirement" not in have["groups"]
     assert _list_entries(full_db, "invest_methods") == CORE_INVEST_METHODS + CI_INVEST_METHODS
 
     path = _copy(core_db, tmp_path)
