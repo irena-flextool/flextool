@@ -3,7 +3,12 @@
 import argparse
 
 from flextool.process_inputs.read_self_describing_excel import read_behaviour_markers, read_self_describing_excel
-from flextool.process_inputs.write_self_describing_to_db import restore_behaviour_markers, write_sheet_data_to_db
+from flextool.process_inputs import detect_excel_format
+from flextool.process_inputs.write_self_describing_to_db import (
+    install_workbook_extensions,
+    restore_behaviour_markers,
+    write_sheet_data_to_db,
+)
 
 
 def main() -> None:
@@ -40,6 +45,8 @@ def main() -> None:
     total_links = sum(len(s.link_entities) for s in sheets)
     print(f"Parsed {len(sheets)} sheets: {total_records} records, {total_links} links")
 
+    # A database at this FlexTool's version gets the extensions the workbook lists or holds values of.
+    install_workbook_extensions(args.target_db_url, sheets, detect_excel_format(args.xlsx_path).extensions or ())
     print(f"Writing to database: {args.target_db_url}")
     write_sheet_data_to_db(
         sheets, args.target_db_url,

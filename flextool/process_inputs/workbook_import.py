@@ -7,7 +7,9 @@ migration to the current version follows it.  :func:`prepare_import_database` do
 window runs the import command in a child process with its own job log; :func:`import_workbook` runs the whole
 pipeline for the command line and Spine Toolbox (``flextool-read-tabular-input``).
 
-- A self-describing workbook of the current version imports into the current schema.
+- A self-describing workbook of the current version imports into the current schema, with the database extensions
+  the workbook lists (``ExcelFormatInfo.extensions``; a workbook from before the list: every extension).  The
+  importer installs any further extension whose values the workbook holds.
 - An older self-describing workbook imports into the v25 base migrated up to the workbook's version, then
   migrates to the current one.
 - A FlexTool 3.x specification workbook (and a folder of its CSV files) imports into the v25 base, then migrates.
@@ -24,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from flextool.process_inputs import CURRENT_FLEXTOOL_DB_VERSION, ExcelFormat, ExcelFormatInfo, detect_excel_format
+from flextool.update_flextool.extensions import extension_names
 
 #: The v25 schema the older workbooks import into (migrated up from there).
 V25_TEMPLATE = "schemas/pre_v26/flextool_template_v25.json"
@@ -51,6 +54,8 @@ class WorkbookImportPlan:
     module: str
     #: Migrate the database to the current version after the import.
     migrate_after: bool
+    #: The extensions the database is initialised with from the current template (``None``: every extension).
+    extensions: frozenset[str] | None = None
 
     def import_args(self, source: Path | str, db_url: str, *, csv: bool = False) -> list[str]:
         """The import module's arguments for *source* (a workbook, or with *csv* a folder of 3.x CSV files)."""
@@ -79,7 +84,8 @@ def plan_workbook_import(path: Path | str, info: ExcelFormatInfo | None = None) 
     info = info if info is not None else detect_excel_format(path)
     if info.format == ExcelFormat.SELF_DESCRIBING:
         if info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION:
-            return WorkbookImportPlan(info, CURRENT_TEMPLATE, None, _SELF_DESCRIBING, False)
+            known = None if info.extensions is None else info.extensions & set(extension_names())
+            return WorkbookImportPlan(info, CURRENT_TEMPLATE, None, _SELF_DESCRIBING, False, known)
         pre = info.version if info.version > 25 else None
         return WorkbookImportPlan(info, V25_TEMPLATE, pre, _SELF_DESCRIBING, True)
     if info.format == ExcelFormat.SPECIFICATION:
@@ -94,8 +100,8 @@ def plan_workbook_import(path: Path | str, info: ExcelFormatInfo | None = None) 
 
 
 def prepare_import_database(plan: WorkbookImportPlan, db_path: Path | str) -> None:
-    """Initialise *db_path* from the plan's template and migrate it up to the workbook's version (nothing for a plan
-    whose importer initialises its own target)."""
+    """Initialise *db_path* from the plan's template (the current one with the plan's extensions) and migrate it up to
+    the workbook's version (nothing for a plan whose importer initialises its own target)."""
     from flextool._resources import package_data_path
     from flextool.update_flextool.db_migration import migrate_database
     from flextool.update_flextool.initialize_database import initialize_database
@@ -105,7 +111,8 @@ def prepare_import_database(plan: WorkbookImportPlan, db_path: Path | str) -> No
     template = package_data_path(plan.template)
     if not template.exists():
         raise FileNotFoundError(f"FlexTool's template file {template} is missing: update or reinstall FlexTool.")
-    initialize_database(str(template), str(db_path))
+    initialize_database(str(template), str(db_path),
+                        extensions=plan.extensions if plan.template == CURRENT_TEMPLATE else None)
     if plan.pre_migrate_to is not None:
         migrate_database(str(db_path), up_to=plan.pre_migrate_to, keep_copy=False)
 

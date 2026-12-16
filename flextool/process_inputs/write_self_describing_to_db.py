@@ -16,9 +16,9 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from typing import Any
+from typing import Any, Iterable
 
-from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, to_database
+from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, from_database, to_database
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
@@ -961,6 +961,52 @@ def merge_behaviour_marker_values(stored: str, restored: str) -> str:
         else:
             merged[key] = value
     return json.dumps(merged)
+
+
+def install_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], listed: Iterable[str] = ()
+                                ) -> frozenset[str]:
+    """Install into the database *db_url* the extensions that the workbook lists (*listed*) or whose classes or
+    parameters its sheets hold values of, when the database is at this FlexTool's data version and lacks them (a
+    database below data version 88 has every extension).  Prints one line per extension installed; returns them."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.extensions import install_into, items_by_extension, read_installed, shipped_tags
+
+    classes: set[str] = set()
+    definitions: set[tuple[str, str]] = set()
+    for sheet in sheet_data_list:
+        for record in sheet.records:
+            cls = record.get("entity_class")
+            if not cls:
+                continue
+            classes.add(cls)
+            if record.get("param_name") and record["param_name"] != _ENTITY_EXISTENCE:
+                definitions.add((cls, record["param_name"]))
+        if sheet.link_entities:
+            classes.update(ec.class_name for ec in sheet.metadata.entity_classes)
+    needed = items_by_extension(classes, definitions)
+    known = set(shipped_tags().dependencies)
+    listed = set(listed) & known
+    if not needed and not listed:
+        return frozenset()
+    with open_database_mapping(db_url, create=False) as db:
+        version_item = db.get_item("parameter_definition", entity_class_name="model", name="version")
+        version = from_database(version_item["default_value"], version_item["default_type"]) if version_item else None
+        if version is None or int(float(version)) != FLEXTOOL_DB_VERSION:
+            return frozenset()
+        wanted = (set(needed) | listed) - read_installed(db)
+        added = install_into(db, wanted) if wanted else frozenset()
+        if added:
+            db.commit_session("Installed extensions the workbook uses: " + ", ".join(sorted(added)))
+    titles = shipped_tags().titles
+    for name in sorted(added):
+        if name in needed:
+            why = "the workbook has data of " + ", ".join(needed[name])
+        elif name in listed:
+            why = "the workbook lists it"
+        else:
+            why = "an extension the workbook uses needs it"
+        print(f"Installed the extension {titles.get(name, name)} ({name}): {why}.")
+    return added
 
 
 def restore_behaviour_markers(db_url: str, markers: list[tuple[str, str]]) -> None:

@@ -639,6 +639,11 @@ def build_sheet_specs(
             for pdef in db_contents.parameter_definitions.get(src_cls, []):
                 if pdef["name"] in unpack_params:
                     all_pdefs[pdef["name"]] = pdef
+        # Only the parameters the database defines: a database without the extension of a rule's parameters (user
+        # constraints) gets no sheet for it.
+        unpack_params = [name for name in unpack_params if name in all_pdefs]
+        if not unpack_params:
+            continue
 
         sheet_nm = f"{group_name}_c"
         spec = SheetSpec(

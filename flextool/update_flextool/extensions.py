@@ -354,6 +354,21 @@ def uninstalled_items(installed: Iterable[str]) -> SchemaItems:
     )
 
 
+def items_by_extension(classes: Iterable[str], definitions: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
+    """``{extension: names}`` of the *classes* and definitions ``(class, name)`` that belong to an extension (names as
+    ``class`` and ``class.parameter``, sorted); core items are left out."""
+    tags = shipped_tags()
+    out: dict[str, set[str]] = {}
+    for cls in classes:
+        if cls in tags.classes:
+            out.setdefault(tags.classes[cls], set()).add(cls)
+    for cls, name in definitions:
+        ext = tags.definitions.get((cls, name))
+        if ext is not None:
+            out.setdefault(ext, set()).add(f"{cls}.{name}")
+    return {ext: sorted(names) for ext, names in sorted(out.items())}
+
+
 @functools.cache
 def _shipped_definitions() -> dict[tuple[str, str], Any]:
     return {(row[0], row[1]): row[2] for row in _shipped()["parameter_definitions"]}
