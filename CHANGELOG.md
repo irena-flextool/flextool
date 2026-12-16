@@ -21,7 +21,8 @@ them.
   times (hours from the first step of the design solve; at one time, in `market_stages` order).  Each roll starts
   from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
   left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
-  `period_timeset` on the design's time steps and the realization its `realized_periods`.  The stages fix nothing
+  `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
+  `rolling_duration` and decision times at starts of its time steps; the realization needs its `realized_periods`.  The stages fix nothing
   yet and write no results of their own yet; a market design contained in another solve and stochastic stages are
   refused for now.
 

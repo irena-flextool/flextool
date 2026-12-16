@@ -102,6 +102,7 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
                 f"'{period}', which the period_timeset of '{design.name}' does not have: the design's time steps "
                 "are the clock of its stages, give the stage time steps of the design only")
         realization = rank == last_rank
+        starts = sorted({hours[(str(p), str(e.timestep))] for p, entries in stage_time.items() for e in entries})
         k = 0
         while True:
             decision = stage.decision_offset + k * stage.jump
@@ -111,9 +112,15 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
             delivery_start = decision + stage.lead_time
             if not realization and delivery_start >= end - _EPS:
                 continue
+            if not any(abs(h - decision) <= _EPS for h in starts):
+                raise FlexToolConfigError(
+                    f"solve '{stage.name}' (a stage of market design '{design.name}') decides at {decision:g} h "
+                    f"(decision_offset {stage.decision_offset:g} + a multiple of rolling_solve_jump "
+                    f"{stage.jump:g}), where no time step of the stage starts: give decision_offset and "
+                    "rolling_solve_jump that meet the starts of its time steps")
             active = _steps_in(stage_time, hours, decision, decision + stage.horizon)
             realized = _steps_in(stage_time, hours, decision, decision + stage.jump) if realization else {}
-            if not active or (realization and not realized):
+            if not active:
                 continue
             planned.append(PlannedRoll(
                 StageRoll(stage=stage.name, rank=rank, decision=decision, delivery_start=delivery_start,
@@ -160,9 +167,11 @@ def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
         result.plan_time_lists[name] = p.realized
         result.realized_time_lists[name] = p.realized
         sc.market_rolls[name] = p.roll
-    for stage in design.stages:
+    # The realization first: the period history credits each period to the first solve that realizes it.
+    for stage in (design.realization, *design.stages[:-1]):
         if stage.name not in sc.real_solves:
             sc.real_solves.append(stage.name)
+    for stage in design.stages:
         if names[stage.name]:
             sc.first_of_complete_solve.append(names[stage.name][0])
             sc.last_of_solve.append(names[stage.name][-1])

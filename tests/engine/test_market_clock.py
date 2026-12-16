@@ -217,6 +217,12 @@ def test_a_stage_step_off_the_clock_stops():
         plan_stage_rolls(d, _time(STEPS), {"rt": _time(STEPS + ["t13"])})
 
 
+def test_a_decision_time_off_the_step_starts_stops():
+    """da decides at 2.5 h (offset 2.5): no step of the 1 h clock starts there."""
+    with pytest.raises(FlexToolConfigError, match="'da'.*2.5 h"):
+        _plan(_stage("da", 4, 6, 2.5, 2, 4), _stage("rt", 1, 1))
+
+
 # ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------

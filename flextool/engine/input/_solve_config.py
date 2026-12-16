@@ -40,6 +40,7 @@ from flextool.engine.input._market_config import (
     MARKET_DESIGN,
     MarketDesign,
     check_market_designs,
+    designs_in_run,
     market_design,
     read_market_parameters,
     stages_of_designs,
@@ -898,7 +899,7 @@ class SolveConfig:
             setattr(obj, name, values)
         # A market stage rolls: one without solve_mode is a rolling_window solve (check_market_designs refuses any
         # other mode).
-        for stage in stages_of_designs(obj, list(obj.market_stages)):
+        for stage in stages_of_designs(obj, designs_in_run(obj)):
             if obj.solve_modes.get(stage) is None:
                 obj.solve_modes[stage] = "rolling_window"
         obj.roll_counter = obj.make_roll_counter()

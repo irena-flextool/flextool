@@ -206,3 +206,17 @@ def test_the_stages_run_with_their_design(tmp_path) -> None:
     assert cfg.solves_in_run(stages=False) == ["market"]
     assert cfg.solve_modes["real_time"] == "rolling_window"
     assert cfg.timesets_used_by_solves["real_time"] == [("p1", "full")]
+
+
+def test_a_stage_with_rolling_duration_stops(tmp_path) -> None:
+    msg = _error(tmp_path, intraday={"rolling_duration": 4.0})
+    assert "solve 'intraday'" in msg and "rolling_duration" in msg
+
+
+def test_a_design_outside_the_run_changes_nothing(tmp_path) -> None:
+    """The run is 'other' only: the stages of the unused design 'market' keep their own solve_mode and are no
+    planning stages."""
+    from flextool.engine.input._market_config import is_planning_stage
+
+    cfg = _load(tmp_path, model_solves=("other",))
+    assert "real_time" not in cfg.solve_modes and not is_planning_stage(cfg, "day_ahead")

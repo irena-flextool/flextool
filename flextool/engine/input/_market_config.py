@@ -141,13 +141,17 @@ def stages_of_designs(cfg, designs) -> list[str]:
     return out
 
 
+def designs_in_run(cfg) -> list[str]:
+    """The market designs the model runs (``model.solves`` and the solves they contain)."""
+    if not getattr(cfg, "market_stages", None) or not cfg.model_solve:
+        return []
+    return [s for s in cfg.solves_in_run(stages=False) if cfg.solve_modes.get(s) == MARKET_DESIGN]
+
+
 def is_planning_stage(cfg, solve: str) -> bool:
-    """Whether *solve* is a stage of a market design other than its realization (its last stage): a planning stage,
-    whose rolls realize nothing and hand no start state to a later roll."""
-    for design, stages in (getattr(cfg, "market_stages", None) or {}).items():
-        if cfg.solve_modes.get(design) == MARKET_DESIGN and solve in stages[:-1]:
-            return True
-    return False
+    """Whether *solve* is a stage of a market design the model runs other than its realization (its last stage): a
+    planning stage, whose rolls realize nothing and hand no start state to a later roll."""
+    return any(solve in cfg.market_stages.get(d, [])[:-1] for d in designs_in_run(cfg))
 
 
 def _authored(db: "DatabaseMapping", parameter: str) -> set[str]:
@@ -204,6 +208,8 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
     if stage not in timesets:
         problems.append(f"{where} has no period_timeset: a stage needs its own period_timeset (the periods and "
                         "timesets it runs on)")
+    if stage in cfg.rolling_times and float(cfg.rolling_times[stage][2]) != -1:
+        problems.append(f"{where} has rolling_duration: a stage rolls over the time steps of its market design")
     if stage in stochastic:
         problems.append(f"{where} has stochastic_branches: a market stage is deterministic in this version")
     rp = sorted(timesets.get(stage, set()) & rp_timesets)
