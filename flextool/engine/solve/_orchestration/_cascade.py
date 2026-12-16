@@ -2655,8 +2655,10 @@ def _drive_cascade(
             handoff.online_left_out = _gone
             # A planning roll of a market design hands its decisions to the fix ledger (_run_model).
             if is_planning_stage(self.state.solve, complete_solve_name):
+                _provider = getattr(self.state, "current_provider", None)
                 handoff.stage_schedule = stage_schedule(
-                    sol, data, market_stage(self.state.solve, complete_solve_name).fixes)
+                    sol, data, market_stage(self.state.solve, complete_solve_name).fixes,
+                    _provider.get("input/group__process") if _provider is not None else None)
             # Deposit so the next iteration's translator picks it up
             # AND we have it for the result dict.
             self.state.handoffs[complete_solve_name] = handoff

@@ -1624,14 +1624,14 @@ planning stages fix.  It is not a handoff carrier: fixes outlive many rolls of f
 out of `last_captured_solve` and the `CarryRouter`.  After a planning roll solves, `_cascade` puts
 `stage_schedule(sol, data, fixes)` on its `SolveHandoff.stage_schedule` (not in `_FIELDS`): the units online
 (snapped as the realization pins) and the flows in MW (`(v_flow − v_flow_back) · unitsize`) of the processes the
-stage's `fixes` select (`group_entity`; `fixed_arcs`: the arcs into a node, or a unit's arcs from a node when it has
+stage's `fixes` select (`input/group__process`; `fixed_arcs`: the arcs into a node, or a unit's arcs from a node when it has
 none).  `native_run_model` writes the part in the roll's delivery window to the ledger, which keeps one row per
 (decision type, key, clock step of the design, `_market_clock.clock_steps`): a stage step gives its value to every clock step it
 covers; a later write replaces the same key and clock step.  Before each sub-solve of a run with a design the market
 keys are put on its provider (`solve_data/market_fix_online`, `solve_data/market_fix_flow`; empty for a sub-solve that
 holds none, since the level provider is reused): a market roll reads the fixes of its steps whose every clock step has a
 row, the duration-weighted mean, after dropping the rows that end by its decision time.  The loaders add the online
-fixes to `p_fix_online` (`online_fix_eq_*`; nearest whole unit for an integer process) and read `p_fix_flow`
+fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole unit unless integers are relaxed) and read `p_fix_flow`
 (`flow_fix_eq`; a coarse process whose fix varies within a coarse step keeps the solve's step,
 `coarse_pin_varies`).  A fix is not lowered yet (M2: capping the frames before the build, dropping rows, a slack on
 `flow_fix_eq`); the W-0592 outage rule for pins (`carried_obligations_yield_to_outages`) already applies to the online

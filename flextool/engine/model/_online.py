@@ -643,13 +643,17 @@ def add_constraints(b: "_Build") -> None:
 
     # ─── EQ. ─── online_fix_eq_{linear,integer} ──────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_online[p,d,t] = p_fix_online[p,d,t]   ∀ (p,d,t) ∈ online_rows with a p_fix_online value
+    # v_online[p,d,t] = pin[p,d,t]   ∀ (p,d,t) ∈ online_rows with a p_fix_online value
+    #   pin = p_fix_online, rounded to the nearest whole unit (½ up) in online_fix_eq_integer unless the solve relaxes
+    #   integers (a market fix is a duration-weighted mean and can be fractional on a coarser step)
     #   (a coarse process: at the first fine step of each coarse step; its pin is the same on every fine step of
     #   the step, or the process keeps the solve's step, flex_data.coarse_pin_varies)
     # In a realization solve, pins the units online of the processes with startup_method linear_fix_in_uc
     # (online_fix_eq_linear) or integer_fix_in_uc (online_fix_eq_integer, also when the solve relaxes integers:
     # reduce_unit_detail_method integers*) to the parent's commitment; the units online of linear and integer
     # processes are not pinned (p_fix_online has none: the realization re-decides them with the realized data).
+    # In a roll of a market stage, pins the units online of any online process an earlier planning roll of its design
+    # fixed (solve._fix_ledger, the fixes `online`), whatever its startup_method.
     # At a free start of the realization (its roll 0, a single-solve realization,
     # a period that does not continue the previous one) its units online are free like the parent's; a free start
     # relaxes any predecessor the parent had, so the pinned commitment stays feasible.  A later roll carries the
@@ -675,6 +679,8 @@ def add_constraints(b: "_Build") -> None:
                    .select("p", "d", "t", "value"))
             if pin.height == 0:
                 continue
+            if kind == "integer" and not d.relax_integrality:
+                pin = pin.with_columns((pl.col("value") + 0.5).floor())
             over = pin.select("p", "d", "t").unique()
             m.add_cstr(
                 f"online_fix_eq_{kind}",

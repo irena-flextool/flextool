@@ -392,17 +392,13 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
     # Empty (→ ``None``) on every solve that is not a realized-dispatch
     # sibling carrying a pin → the online block keeps its baseline path.
     # A roll of a market stage adds the units online fixed by the earlier planning rolls of its design
-    # (``solve_data/market_fix_online``, the fix ledger's duration-weighted mean over each step): an integer
-    # process takes the nearest whole unit (a coarse step cannot hold a fractional count).  A stage is never a
-    # separate_dispatch realization, so the two sources never meet on one solve.
+    # (``solve_data/market_fix_online``, the fix ledger's duration-weighted mean over each step; online_fix_eq rounds
+    # it for integer units).  A stage is never a separate_dispatch realization, so the two sources never meet on one
+    # solve.
     p_fix_online = None
     df_fxo = read_handoff_frame(provider, K.HANDOFF_FIX_ONLINE)
     df_market = provider.get(K.SOLVE_DATA_MARKET_FIX_ONLINE) if provider is not None else None
     if df_market is not None and df_market.height > 0:
-        integer = p_online_int["p"].cast(pl.Utf8).to_list()
-        df_market = df_market.with_columns(
-            pl.when(pl.col("process").cast(pl.Utf8).is_in(integer))
-            .then((pl.col("value") + 0.5).floor()).otherwise(pl.col("value")).alias("value"))
         df_fxo = df_market if df_fxo is None or df_fxo.height == 0 else pl.concat([df_fxo, df_market],
                                                                                     how="vertical_relaxed")
     if df_fxo is not None and df_fxo.height > 0:
@@ -543,7 +539,8 @@ def carried_obligations_yield_to_outages(flex_data: "FlexData", solve: str, unit
         if cut:
             flex_data.p_fix_online = Param(pin.dims, kept) if kept is not None else None
             _cut_pinned_uptime(flex_data, reached[0], kept)
-            notes.update({p: f"solve {solve}: the units online pinned to the stochastic solve are decided again "
+            notes.update({p: f"solve {solve}: the units online pinned to an earlier solve's commitment (a "
+                             "stochastic solve, or a market stage's fix) are decided again "
                              f"from step ({d}, {t}) on, where they cannot run" for p, d, t in cut})
     note_carried_obligation_cut(notes)
 

@@ -19,7 +19,7 @@ units (units online; MW).  A stage step covers the clock steps that start inside
 Decision types: ``online`` (``[process, …]``: the processes of the group with units online in the planning roll) and
 ``flow`` (``[process, source, sink, …]``: the arcs into a node of the group's units and connections — a unit's outputs,
 every arc of a connection — or, for a unit with no output, its arcs from a node; the signed flow of a 2-way 1-variable
-arc).  A group selects through ``group__unit`` and ``group__connection`` (``FlexData.group_entity``).
+arc).  A group selects through ``group__unit`` and ``group__connection`` (``input/group__process``).
 """
 from __future__ import annotations
 
@@ -55,14 +55,16 @@ def _utf8(frame: pl.DataFrame, cols: tuple[str, ...]) -> pl.DataFrame:
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
 
 
-def _members(flex_data, group: str) -> "list[str] | None":
-    """The entities of *group* (``group_entity``), ``None`` for ``all``."""
+def _members(group_process: "pl.DataFrame | None", group: str) -> "list[str] | None":
+    """The units and connections of *group* in *group_process* (``input/group__process``: ``group__unit`` ∪
+    ``group__connection``; ``group__node`` and ``group__storage`` select nothing, also where a node has the name of a
+    process), ``None`` for ``all``."""
     if group == ALL:
         return None
-    ge = getattr(flex_data, "group_entity", None)
-    if ge is None or ge.height == 0:
+    if group_process is None or group_process.height == 0:
         return []
-    return ge.filter(pl.col("g").cast(pl.Utf8) == group)["e"].cast(pl.Utf8).to_list()
+    frame = group_process.select(pl.all().cast(pl.Utf8))
+    return frame.filter(pl.col(frame.columns[0]) == group)[frame.columns[1]].to_list()
 
 
 def fixed_arcs(pss: pl.DataFrame) -> pl.DataFrame:
@@ -75,9 +77,10 @@ def fixed_arcs(pss: pl.DataFrame) -> pl.DataFrame:
     return pl.concat([into, rest]).unique().sort("p", "source", "sink")
 
 
-def stage_schedule(sol, flex_data, fixes: dict[str, str]) -> dict[str, pl.DataFrame]:
+def stage_schedule(sol, flex_data, fixes: dict[str, str],
+                   group_process: "pl.DataFrame | None") -> dict[str, pl.DataFrame]:
     """``{decision type: frame}`` of a solved planning roll's decisions that its *fixes* (decision type → group or
-    ``all``) select, on every step of the roll: ``online`` ``[process, period, step, value]`` (units online, rounded
+    ``all``; members from *group_process*, ``input/group__process``) select, on every step of the roll: ``online`` ``[process, period, step, value]`` (units online, rounded
     as the realization pins are: ``snap_carried_online``) and ``flow`` ``[process, source, sink, period, step,
     value]`` (MW: ``(v_flow − v_flow_back) · unitsize``).  A decision type it does not fix (or ``reserve``, M3) is
     absent."""
@@ -86,7 +89,7 @@ def stage_schedule(sol, flex_data, fixes: dict[str, str]) -> dict[str, pl.DataFr
 
     out: dict[str, pl.DataFrame] = {}
     if ONLINE in fixes:
-        members = _members(flex_data, fixes[ONLINE])
+        members = _members(group_process, fixes[ONLINE])
         parts = []
         for name in ("v_online_linear", "v_online_integer"):
             values = var_values(sol, flex_data, name)
@@ -99,7 +102,7 @@ def stage_schedule(sol, flex_data, fixes: dict[str, str]) -> dict[str, pl.DataFr
                                        pl.col("t").alias("step"), pl.col("value").cast(pl.Float64)))
         out[ONLINE] = pl.concat(parts) if parts else empty_fixes(ONLINE)
     if FLOW in fixes:
-        out[FLOW] = _flow_schedule(sol, flex_data, _members(flex_data, fixes[FLOW]), var_values)
+        out[FLOW] = _flow_schedule(sol, flex_data, _members(group_process, fixes[FLOW]), var_values)
     return out
 
 

@@ -292,3 +292,14 @@ def test_the_ledger_splits_averages_and_keeps_the_window():
     # At hour 4 the rows of t01..t04 expire.
     ledger.expire(4.0)
     assert _read(ledger, [(t, 1.0) for t in STEPS]) == {"t05": 50.0, "t06": 30.0}
+
+
+def test_a_group_selects_its_units_and_connections_only():
+    """``input/group__process`` holds group__unit and group__connection; a node of the group (here none: the group
+    ``g`` has only a storage named like the unit ``res``) selects nothing."""
+    from flextool.engine.solve._fix_ledger import _members
+
+    gp = pl.DataFrame({"group": ["thermal", "thermal", "hydro"], "entity": ["coal", "line", "hydro"]})
+    assert _members(gp, "thermal") == ["coal", "line"]
+    assert _members(gp, "g") == []
+    assert _members(gp, "all") is None

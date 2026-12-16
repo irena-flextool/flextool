@@ -160,7 +160,8 @@ ONLINE_USES: dict[str, str] = {
     "reserves": "a reserve it provides (process_reserve_upDown_node_active; kept conservatively)",
     "inertia": "inertia counted from the units online (an inertia arc at a node of an inertia group)",
     "ramp_limits": "ramp limits: the start-up and shut-down allowance reads the units started and stopped",
-    "parent_commitment": "the pin to the parent solve's commitment (p_fix_online)",
+    "parent_commitment": "the pin to an earlier solve's commitment (p_fix_online: a stochastic solve's, a market "
+                         "stage's fix)",
     "startup_energy": "a start-up draw (process_startup_node with startup_energy not 0)",
     "piecewise_linear": ("a part-load curve that burns fuel at zero output (process_piecewise with η₀ < η₁ in some "
                          "period: process_piecewise_needs_online)"),
