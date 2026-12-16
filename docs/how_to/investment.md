@@ -59,7 +59,7 @@ Additional parameters:
 
 In many cases some of the investment decisions are tied to each other. Here the battery capacity and the connection capacity of the *battery_inverter* will be tied as they are simultaneously limited by the choice of the battery technology to be invested in.
 
-To model this, a new constraint needs to be created that ties together the storage capacity of the *battery* and the charging/discharging capacity of the *battery_inverter*. 
+To model this, a new constraint needs to be created that ties together the storage capacity of the *battery* and the charging/discharging capacity of the *battery_inverter*.  User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 A new `constraint` entity *battery_tie_kW_kWh* is created. A `constraint` is active by default, so it needs no row in the Spine editor's *Entity alternative* dock (add one with *false* to turn the constraint off in an alternative).
 
@@ -285,7 +285,7 @@ A solve can also carry solver options in its `solver_arguments` map (the solver'
 
 **The recipe.** The solar multiple (SM) is the field's thermal capacity divided by the turbine's thermal input at design point, and the storage hours (h) are the tank capacity divided by the same input. The turbine's thermal input is its capacity divided by its design efficiency η_d. So the ties are field − (SM / η_d) × turbine = 0 and tank − (h / η_d) × turbine = 0. With SM 2, 10 hours and η_d 0.4 the coefficients are −5 and −25.
 
-**The data.** *csp_fixed_design* adds the two constraints, both with `sense` *equal* and `constant` 0:
+**The data.** *csp_fixed_design* adds the two constraints, both with `sense` *equal* and `constant` 0: User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 | Entity | Parameter | Value |
 |---|---|---|

@@ -28,4 +28,6 @@
   `test_extension_install.py` runs every step after 88 and the head refresh on a core-only database: its schema
   must not grow.  A description naming an extension's item gets variants (`DESCRIPTION_VARIANTS`; the shipped JSON
   then holds `{"base", "variants"}` in place of the text): read the description column of the shipped schema only
-  through `resolve_description` / `import_sections`; `test_extension_descriptions.py` is the guard.
+  through `resolve_description` / `import_sections`; `test_extension_descriptions.py` is the guard.  A step that
+  writes or replaces such a description writes the variant of the database's list (`resolve_description(text,
+  read_installed(db))`), never the full text into a database without the extension.

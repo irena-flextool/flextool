@@ -227,7 +227,7 @@ The hydro plant now needs to both pass the water to downriver and the electricit
 
 - `efficiency`: 1 + coefficient, 1.57 in the example (alternative *downriver*)
 
-Now the unit creates enough stuff to output, but the model can still choose how it will distribute it between the two output nodes. We still need to fix the ratio of output flows. This is done with an user constraint. Here we call this constraint *hydro_split*. First, it needs to be added to an alternative in the **Entity alternative** table.
+Now the unit creates enough stuff to output, but the model can still choose how it will distribute it between the two output nodes. We still need to fix the ratio of output flows. This is done with an user constraint. Here we call this constraint *hydro_split*. First, it needs to be added to an alternative in the **Entity alternative** table. User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 The constraint needs parameters:
 
@@ -353,7 +353,7 @@ For the hydro plant:
 
 - `efficiency`: 2
 
-Create a new constraint (here *plant_storage_nodeA_split*), add it to an alternative in the **Entity alternative** table and add the parameters:
+Create a new constraint (here *plant_storage_nodeA_split*), add it to an alternative in the **Entity alternative** table and add the parameters: User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 - `sense`: equal
 - `constant`: 0.0

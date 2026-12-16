@@ -354,10 +354,13 @@ def uninstalled_items(installed: Iterable[str]) -> SchemaItems:
     )
 
 
-def items_by_extension(classes: Iterable[str], definitions: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
-    """``{extension: names}`` of the *classes* and definitions ``(class, name)`` that belong to an extension (names as
-    ``class`` and ``class.parameter``, sorted); core items are left out."""
+def items_by_extension(classes: Iterable[str], definitions: Iterable[tuple[str, str]],
+                       choices: Iterable[tuple[str, str, Any]] = ()) -> dict[str, list[str]]:
+    """``{extension: names}`` of the *classes*, definitions ``(class, name)`` and *choices* ``(class, name, value)``
+    (a value of a definition with a value list: the list entry it is) that belong to an extension (names as
+    ``class``, ``class.parameter`` and ``class.parameter = value``, sorted); core items are left out."""
     tags = shipped_tags()
+    lists = {(row[0], row[1]): row[3] for row in _shipped()["parameter_definitions"] if row[3]}
     out: dict[str, set[str]] = {}
     for cls in classes:
         if cls in tags.classes:
@@ -366,6 +369,10 @@ def items_by_extension(classes: Iterable[str], definitions: Iterable[tuple[str, 
         ext = tags.definitions.get((cls, name))
         if ext is not None:
             out.setdefault(ext, set()).add(f"{cls}.{name}")
+    for cls, name, value in choices:
+        ext = tags.value_list_entries.get((lists.get((cls, name)), value))
+        if ext is not None:
+            out.setdefault(ext, set()).add(f"{cls}.{name} = {value}")
     return {ext: sorted(names) for ext, names in sorted(out.items())}
 
 

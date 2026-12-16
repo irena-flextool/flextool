@@ -965,14 +965,15 @@ def merge_behaviour_marker_values(stored: str, restored: str) -> str:
 
 def install_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], listed: Iterable[str] = ()
                                 ) -> frozenset[str]:
-    """Install into the database *db_url* the extensions that the workbook lists (*listed*) or whose classes or
-    parameters its sheets hold values of, when the database is at this FlexTool's data version and lacks them (a
+    """Install into the database *db_url* the extensions that the workbook lists (*listed*) or whose classes,
+    parameters or value-list entries (a choice its sheets give) its sheets hold, when the database is at this FlexTool's data version and lacks them (a
     database below data version 88 has every extension).  Prints one line per extension installed; returns them."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.extensions import install_into, items_by_extension, read_installed, shipped_tags
 
     classes: set[str] = set()
     definitions: set[tuple[str, str]] = set()
+    choices: set[tuple[str, str, str]] = set()
     for sheet in sheet_data_list:
         for record in sheet.records:
             cls = record.get("entity_class")
@@ -981,9 +982,11 @@ def install_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], l
             classes.add(cls)
             if record.get("param_name") and record["param_name"] != _ENTITY_EXISTENCE:
                 definitions.add((cls, record["param_name"]))
+                if isinstance(record.get("value"), str):
+                    choices.add((cls, record["param_name"], record["value"]))
         if sheet.link_entities:
             classes.update(ec.class_name for ec in sheet.metadata.entity_classes)
-    needed = items_by_extension(classes, definitions)
+    needed = items_by_extension(classes, definitions, choices)
     known = set(shipped_tags().dependencies)
     listed = set(listed) & known
     if not needed and not listed:

@@ -542,7 +542,7 @@ flextool-extensions add input.sqlite user_constraints                 # add late
 
 `add` writes the extension's classes, parameters and value-list entries as this FlexTool has them, and records the
 extension in the database (a `flextool_extension:<name>` row of its `metadata` table, which travels with the file).
-A parameter the database already has keeps its description. The database must be at this FlexTool's version (migrate
+A parameter the database already has keeps its fields; only a description that mentions the added extension's parameters is updated, and only where it is still FlexTool's text. The database must be at this FlexTool's version (migrate
 it first) and not frozen. An extension cannot be removed. `python -m flextool.update_flextool.initialize_database
 flextool/schemas/spinedb_schema.json NEW.sqlite` and `flextool-read-matpower` (with its default template) take the same
 `--core-only` and `--extensions` options (they apply only to FlexTool's schema, not to another template); the

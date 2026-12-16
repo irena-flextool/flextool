@@ -208,6 +208,8 @@ def _parameter_names(db: _db.InputDB, entity_class: str, parameter: str) -> list
     database and of this FlexTool) to suggest from."""
     if db.definition(entity_class, parameter) is not None:
         return None
+    if _uninstalled_extension(db, entity_class, parameter) is not None:
+        return []         # of an extension the database lacks, whatever its version (_check_parameter says so)
     if _version_relation(db) is not None and (entity_class, parameter) in shipped_schema().parameters:
         return None       # defined by this FlexTool, not (or not under this name) by the older / newer database
     return sorted(set(db.class_parameters(entity_class)) | {p.name for p in
@@ -743,7 +745,7 @@ def describe_parameter(ctx: AssistantContext, args: dict) -> Fit | dict:
             summary = p.description.split("\n", 1)[0]
             row = {"parameter": p.name, "unit": unit, "group": p.group, "description": cap_text(summary, 160)}
             if p.extension is not None and p.extension != cls.extension:
-                row["extension"] = _extension_title(p.extension)
+                row.update(_extension_fields(db, p.extension))
             rows.append(row)
         payload = {"entity_class": entity_class,
                    "description": (cls.description if db is None
@@ -996,10 +998,9 @@ TOOLS = [
         caps={"max_rows": CapArg("max_rows")}, prepare=prepare_parameter_args),
     make_tool(
         name="describe_parameter", title="What a parameter means",
-        description=("The description of a parameter as this FlexTool defines it: meaning, default, allowed "
-                     "choices, the shapes it takes (constant, period or time maps), unit, notes and the reference "
-                     "section, and the database extension it belongs to, if any. Without parameter: the parameters "
-                     "of the entity class. With source: whether that input source has the extension (installed)."),
+        description=("A parameter as this FlexTool defines it: meaning, default, choices, shapes (constant, period "
+                     "or time maps), unit, notes, reference section, extension. Without parameter: the class's "
+                     "parameters. With source: whether it has the extension."),
         properties={"entity_class": {"type": "string"}, "parameter": {"type": "string"}, "source": _SOURCE},
         required=("entity_class",), handler=describe_parameter, area="inputs", small_tier=False),
     make_tool(

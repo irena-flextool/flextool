@@ -248,3 +248,15 @@ def test_adding_an_extension_keeps_an_edited_description(variant_schema, tmp_pat
         con.close()
     _quiet(add_extensions, str(path), [UC])
     assert _efficiency_text(path) == "mine"
+
+
+def test_items_by_extension_names_classes_parameters_and_choices() -> None:
+    """The items an input holds, by extension: the ``constraint`` class, ``unit.constraint_capacity_coeff`` and the
+    ``senses`` entry *less_than* of ``constraint.sense`` are user constraints; ``unit.existing`` and the
+    ``invest_methods`` entry *invest_total* of ``unit.invest_method`` are core."""
+    from flextool.update_flextool.extensions import items_by_extension
+
+    assert items_by_extension(
+        ["constraint", "unit"], [("unit", "constraint_capacity_coeff"), ("unit", "existing")],
+        [("constraint", "sense", "less_than"), ("unit", "invest_method", "invest_total")]) == {
+        UC: ["constraint", "constraint.sense = less_than", "unit.constraint_capacity_coeff"]}
