@@ -137,6 +137,66 @@ def _remove_items_bounded(db, item_type: str, ids, message: str) -> None:
         _commit_step(db, f"{message} (removed {item_type} items, batch {n}/{len(batches)})")
 
 
+# --- extensions -------------------------------------------------------------------------------------------------
+# A database from data version 88 (``extensions.FIRST_VERSION``) on has only core and the extensions its installed
+# list names.  A step part of an extension runs only when the list has it (:func:`extension_installed`), and the
+# shared adders below never write an item of an extension the list lacks.  Below 88 every database is full (step 88
+# marks every extension installed), so nothing is skipped there.
+
+
+def _staged_version(db) -> int:
+    """The ``model.version`` of the session (the stamp :func:`runner._stage_version` staged after the last step)."""
+    pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
+    if not pdef or pdef["default_value"] is None:
+        return 0
+    return int(from_database(pdef["default_value"], pdef["default_type"]))
+
+
+def uninstalled_now(db):
+    """The schema items of the extensions the database lacks (``extensions.SchemaItems``), or ``None`` below data
+    version 88, where every database has every extension."""
+    from flextool.update_flextool.extensions import FIRST_VERSION, read_installed, uninstalled_items
+
+    if _staged_version(db) < FIRST_VERSION:
+        return None
+    return uninstalled_items(read_installed(db))
+
+
+def extension_installed(db, name: str, requires=()) -> bool:
+    """Whether a step part of the extension *name* runs on the database: always below data version 88, else when its
+    installed list has *name*.  An installed extension that lacks one of the definitions ``(class, name)`` of
+    *requires* stops the migration (:class:`FlexToolMigrationError` naming it): the step would otherwise leave the
+    extension half migrated.  It never infers the answer from which definitions happen to be there."""
+    from flextool.update_flextool.extensions import FIRST_VERSION, read_installed
+
+    if _staged_version(db) >= FIRST_VERSION and name not in read_installed(db):
+        return False
+    missing = [f"{cls}.{par}" for cls, par in requires
+               if not db.get_item("parameter_definition", entity_class_name=cls, name=par)]
+    if missing:
+        raise FlexToolMigrationError(
+            f"The database has the extension {name}, but not its parameter definition {', '.join(missing)}: it was "
+            "deleted by hand.  The migration stops; add the definition back (e.g. from a copy of the database "
+            "before the deletion) and migrate again.")
+    return True
+
+
+def _uninstalled_definition(skip, cls: str, name: str) -> bool:
+    return skip is not None and (cls in skip.classes or (cls, name) in skip.definitions)
+
+
+def _installed_definition_rows(db, rows):
+    """*rows* ``[class, name, ...]`` without the definitions of uninstalled extensions."""
+    skip = uninstalled_now(db)
+    return [row for row in rows if not _uninstalled_definition(skip, row[0], row[1])]
+
+
+def _installed_list_rows(db, rows):
+    """Value-list rows ``[list, value]`` without the entries of uninstalled extensions."""
+    skip = uninstalled_now(db)
+    return [row for row in rows if skip is None or (row[0], row[1]) not in skip.value_list_entries]
+
+
 def _ensure_parameter_group(db, name, color, priority):
     """Get-or-create a ``parameter_group`` so a new parameter can be
     attached to it.
@@ -149,8 +209,12 @@ def _ensure_parameter_group(db, name, color, priority):
     migration tests seed — never ran v44 and so has no parameter_groups.
     Use the non-raising ``get_item`` (``db.item`` raises SpineDBAPIError
     when absent); the create only fires on such group-less DBs and must
-    mirror v44/v45's canonical colour/priority for the group.
+    mirror v44/v45's canonical colour/priority for the group.  A group of an extension the database lacks is not
+    created (:func:`uninstalled_now`).
     """
+    skip = uninstalled_now(db)
+    if skip is not None and name in skip.parameter_groups:
+        return
     if not db.get_item("parameter_group", name=name):
         db.add_update_item(
             "parameter_group",
@@ -265,7 +329,7 @@ def remove_parameters_manual(db,obj_param_names):
     return 0
 
 def add_parameters_manual(db,new_parameters):
-    (num,log) = import_data(db, object_parameters = new_parameters)
+    (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, new_parameters))
     try:
         _commit_step(db,"Added new parameters")
     except SpineDBAPIError:
@@ -273,7 +337,7 @@ def add_parameters_manual(db,new_parameters):
     return 0
 
 def add_relationships_manual(db, new_relationships):
-    (num,log) = import_data(db, relationship_parameters = new_relationships)
+    (num,log) = import_data(db, relationship_parameters = _installed_definition_rows(db, new_relationships))
     try:
         _commit_step(db,"Added new parameters")
     except SpineDBAPIError:
@@ -325,8 +389,8 @@ def _import_value_lists_checked(db, lists):
     """``import_data`` of the value lists *lists* with a post-condition guard: an import adds members, it never
     rewrites one.  spinedb_api 0.31-0.34 could overwrite a list's first member here (and every default and value
     that used it), see value_list_history.  A member a later step renames is left out where the list has its new
-    name (:func:`_renamed_later_members`)."""
-    lists = _renamed_later_members(db, lists)
+    name (:func:`_renamed_later_members`), and so is a member of an extension the database lacks."""
+    lists = _renamed_later_members(db, _installed_list_rows(db, lists))
     before = _list_members(db, dict.fromkeys(name for name, *_ in lists))
     num_log = import_data(db, parameter_value_lists=lists)
     after = _list_members(db, dict.fromkeys(name for name, *_ in lists))
@@ -358,7 +422,7 @@ def add_new_parameters(db, filepath):
     (num,log) = _import_value_lists_checked(db, template["parameter_value_lists"])
 
     #With objective parameters, no duplicates are created. These will replace the old ones or create new. There will always be imports.
-    (num,log) = import_data(db, object_parameters = template["object_parameters"])
+    (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, template["object_parameters"]))
 
     try:
         _commit_step(db,"Added new parameters")
@@ -477,7 +541,10 @@ def _later_definition(db, version: int, cls: str, name: str) -> tuple[str, str] 
 
 def _upsert_definition(db, version: int, cls: str, name: str, **fields) -> None:
     """``add_update_item`` of definition *cls*.*name* with *fields*, unless it is absent and a later name of it
-    exists (:func:`_later_definition`): then step *version* is already applied to it."""
+    exists (:func:`_later_definition`): then step *version* is already applied to it; nor when it belongs to an
+    extension the database lacks (:func:`uninstalled_now`)."""
+    if _uninstalled_definition(uninstalled_now(db), cls, name):
+        return
     later = _later_definition(db, version, cls, name)
     if later is not None:
         _already_applied(version, f"{cls}.{name} is {later[0]}.{later[1]}")
@@ -556,7 +623,13 @@ def _pdef_or_none(db, entity_class_name: str, name: str):
 
 def _append_list_members(db, name: str, members) -> None:
     """Append the *members* missing (by parsed value) from the existing value list *name*, in the given order, at
-    1 + the largest stored index.  A stored member is never reordered or rewritten."""
+    1 + the largest stored index.  A stored member is never reordered or rewritten; a member of an extension the
+    database lacks is not added."""
+    skip = uninstalled_now(db)
+    if skip is not None:
+        members = [m for m in members if (name, m) not in skip.value_list_entries]
+        if not members:
+            return
     items = db.get_items("list_value", parameter_value_list_name=name)
     have = {x["parsed_value"] for x in items}
     index = max((x["index"] for x in items), default=-1)

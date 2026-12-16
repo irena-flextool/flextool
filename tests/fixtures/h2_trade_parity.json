@@ -9723,7 +9723,7 @@
       "model",
       "version",
       [
-        "ODcuMA==",
+        "ODguMA==",
         "float"
       ],
       null,
@@ -26437,6 +26437,12 @@
       "scenario_test_6h_no_carrier_storage",
       "solve_select_test_6h",
       null
+    ]
+  ],
+  "metadata": [
+    [
+      "flextool_extension:user_constraints",
+      "88"
     ]
   ]
 }

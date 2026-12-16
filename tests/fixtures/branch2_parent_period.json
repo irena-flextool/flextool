@@ -3433,7 +3433,7 @@
       "model",
       "version",
       [
-        "ODcuMA==",
+        "ODguMA==",
         "float"
       ],
       null,
@@ -9388,6 +9388,12 @@
       "2_day_stochastic_dispatch",
       "2day",
       null
+    ]
+  ],
+  "metadata": [
+    [
+      "flextool_extension:user_constraints",
+      "88"
     ]
   ]
 }

@@ -1027,6 +1027,12 @@
       true
     ]
   ],
+  "metadata": [
+    [
+      "flextool_extension:user_constraints",
+      "88"
+    ]
+  ],
   "parameter_definitions": [
     [
       "commodity",
@@ -2091,7 +2097,7 @@
       "model",
       "version",
       [
-        "87.0",
+        "88.0",
         "float"
       ],
       null,

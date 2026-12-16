@@ -21,6 +21,7 @@ import pytest
 
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.extensions import (
+    METADATA_PREFIX,
     extension_names,
     read_installed,
     uninstalled_items,
@@ -39,7 +40,8 @@ def _copy(url: str, path: Path) -> str:
 
 
 def _without(url: str, extension: str) -> None:
-    """Remove the schema items of *extension* from the database at *url* and record the others as installed."""
+    """Remove the schema items of *extension* and its installed-list entry from the database at *url* and record the
+    others as installed."""
     keep = set(extension_names()) - {extension}
     items = uninstalled_items(keep)
     with open_database_mapping(url) as db:
@@ -58,6 +60,8 @@ def _without(url: str, extension: str) -> None:
                                                   if lst["name"] in emptied - left])
         db.remove_items("parameter_group", *[g["id"] for g in db.get_items("parameter_group")
                                              if g["name"] in items.parameter_groups])
+        db.remove_items("metadata", *[md["id"] for md in db.get_items("metadata")
+                                      if md["name"] == METADATA_PREFIX + extension])
         write_installed(db, keep)
         db.commit_session(f"Removed the {extension} extension")
 

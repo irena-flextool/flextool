@@ -3252,7 +3252,7 @@
       "model",
       "version",
       [
-        "ODcuMA==",
+        "ODguMA==",
         "float"
       ],
       null,
@@ -9173,6 +9173,12 @@
       "midhorizon_stoch_profile",
       "stoch_profile",
       null
+    ]
+  ],
+  "metadata": [
+    [
+      "flextool_extension:user_constraints",
+      "88"
     ]
   ]
 }

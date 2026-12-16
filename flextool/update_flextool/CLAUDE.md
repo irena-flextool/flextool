@@ -14,7 +14,7 @@
   `tests/test_export_to_tabular.py` catches drift).
 - Versions ≤ 24 use the `_pre_v26_template` JSON path, ≥ 25 the add_update_item path; the one canonical v25 template
   is `flextool/schemas/pre_v26/flextool_template_v25.json`.
-- `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`, `v87`; `v87_layout` combines the descriptions v87 lays out from its parts `v87_layout_units`, `v87_layout_connections`, `v87_layout_system`), shared
+- `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`, `v87`, `v88`; `v87_layout` combines the descriptions v87 lays out from its parts `v87_layout_units`, `v87_layout_connections`, `v87_layout_system`), shared
   helpers in `common.py`, the walk over the steps in `runner.py` (one `elif next_version == N:` per version), the
   refresh of a database at the current version in `head.py`; the public names in `__init__.py`.  A new version is a
   new `v<N>.py` and one elif in `runner.py`.  A module split is proved with `tools/split_check.py`.
@@ -22,3 +22,8 @@
   list entry of an extension gets a rule in `EXTENSIONS` (a class tags its definitions and the relationship classes
   that have it as a dimension); `sync_master_json_template` writes the `extensions` section of `spinedb_schema.json`.
   That section never goes into a database: a new `import_data(**template)` site uses `extensions.import_sections`.
+  From data version 88 the database's installed list decides, never the items it happens to have: a step part
+  that adds or changes an extension's items runs under `common.extension_installed(db, name, requires=...)`; new
+  definitions and list members go through the shared adders of `common.py` (they skip uninstalled extensions).
+  `test_extension_install.py` runs every step after 88 and the head refresh on a core-only database: its schema
+  must not grow.

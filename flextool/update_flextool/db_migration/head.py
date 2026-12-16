@@ -8,28 +8,32 @@ from spinedb_api import from_database
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration.common import _append_list_members, _pair_is, _replace_text_pairs
+from flextool.update_flextool.extensions import read_installed_ro, uninstalled_items
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
-from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch, _v87_definitions, v87_head_additions
+from flextool.update_flextool.db_migration.v87 import _v87_definitions, v87_head_additions
+from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
 
 
 #: The schema step of the current data version.  The template sync reruns it on the master template, so that schema
 #: entries appended to its tables after the version was first stamped reach the shipped schema (a database at the
 #: current version is otherwise not migrated again).
-RERUNNABLE_HEAD_STEP: dict[int, Callable] = {87: _migrate_v87_schema_batch}
+RERUNNABLE_HEAD_STEP: dict[int, Callable] = {88: _migrate_v88_schema_batch}
 
 
 def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the schema step of the current release adds: what a database at that version
-    must have (on the classes it has).  4.8.0 ends with step 87 (:func:`v87.v87_head_additions`)."""
-    if FLEXTOOL_DB_VERSION != 87:
+    """``(definitions, list members)`` the schema steps of the current release add: what a database at that version
+    must have (on the classes it has, of the extensions it has).  4.8.0 ends with step 88, which adds no definition;
+    its refresh is the one of step 87 (:func:`v87.v87_head_additions`)."""
+    if FLEXTOOL_DB_VERSION != 88:
         return set(), {}
     return v87_head_additions()
 
 
-def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set]] | None:
-    """``(classes, definitions, list members)`` of the database *path*, read read-only: the entity class names, the
-    ``(class, definition)`` pairs and the parsed members of each value list; ``None`` when it cannot be read."""
+def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set], frozenset[str]] | None:
+    """``(classes, definitions, list members, installed extensions)`` of the database *path*, read read-only: the
+    entity class names, the ``(class, definition)`` pairs, the parsed members of each value list and the installed
+    list (``extensions.read_installed_ro``); ``None`` when it cannot be read."""
     import sqlite3
 
     from flextool.update_flextool.frozen import _connect_ro
@@ -48,38 +52,46 @@ def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, 
                 "SELECT pvl.name, lv.value, lv.type FROM list_value lv "
                 "JOIN parameter_value_list pvl ON lv.parameter_value_list_id = pvl.id").fetchall():
             members.setdefault(name, set()).add(from_database(value, typ))
+        installed = read_installed_ro(con)
     except sqlite3.Error:
         return None
     finally:
         con.close()
-    return classes, definitions, members
+    return classes, definitions, members, installed
 
 
 @functools.cache
-def _full_schema_entries() -> tuple[frozenset[str], frozenset[tuple[str, str]], dict[str, frozenset]]:
-    """``(classes, definitions, list members)`` of this FlexTool's full schema, ``schemas/spinedb_schema.json``
-    (as :func:`_schema_entries_ro` reads them from a database)."""
+def _schema_entries(installed: frozenset[str]) -> tuple[frozenset[str], frozenset[tuple[str, str]], dict[str, frozenset]]:
+    """``(classes, definitions, list members)`` of this FlexTool's schema, ``schemas/spinedb_schema.json``, with core
+    and the extensions *installed* (as :func:`_schema_entries_ro` reads them from a database)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
+    skip = uninstalled_items(installed)
     members: dict[str, set] = {}
     for name, value in schema["parameter_value_lists"]:
-        members.setdefault(name, set()).add(value)
-    return (frozenset(row[0] for row in schema["entity_classes"]),
-            frozenset((row[0], row[1]) for row in schema["parameter_definitions"]),
+        if (name, value) not in skip.value_list_entries:
+            members.setdefault(name, set()).add(value)
+    return (frozenset(row[0] for row in schema["entity_classes"]) - skip.classes,
+            frozenset((row[0], row[1]) for row in schema["parameter_definitions"]) - skip.definitions,
             {name: frozenset(values) for name, values in members.items()})
 
 
 def schema_differs_ro(path) -> bool | None:
     """Whether the database *path* (read read-only) has other entity classes, parameter definitions ``(class,
-    name)`` or value-list members than this FlexTool's full schema (:func:`_full_schema_entries`): any one missing
-    or extra.  Descriptions, defaults and types are not compared.  ``None`` when it cannot be read.
+    name)`` or value-list members than this FlexTool's schema with core and the extensions its installed list names
+    (:func:`_schema_entries`): any one missing or extra.  Descriptions, defaults and types are not compared.  ``None``
+    when it cannot be read.
 
-    A database built from the schema JSON matches it; one left at the current data version by an earlier build of
-    the release (an older form of its step) does not."""
+    A database built from the schema JSON matches it, whatever extensions it was given; one left at the current data
+    version by an earlier build of the release (an older form of its step) does not, nor one whose items its list does
+    not explain."""
     have = _schema_entries_ro(path)
     if have is None:
         return None
-    classes, definitions, members = _full_schema_entries()
+    try:
+        classes, definitions, members = _schema_entries(frozenset(have[3]))
+    except ValueError:  # an extension this FlexTool does not have
+        return True
     return have[0] != classes or have[1] != definitions or have[2] != members
 
 
@@ -92,7 +104,11 @@ def _head_schema_missing_ro(path) -> bool:
     have = _schema_entries_ro(path)
     if have is None:
         return True
-    classes, have_definitions, members = have
+    classes, have_definitions, members, installed = have
+    skip = uninstalled_items(installed)
+    definitions = {d for d in definitions if d not in skip.definitions}
+    lists = {name: tuple(m for m in wanted if (name, m) not in skip.value_list_entries)
+             for name, wanted in lists.items()}
     if any(cls in classes and (cls, name) not in have_definitions for cls, name in definitions):
         return True
     return any(name in members and not set(wanted) <= members[name] for name, wanted in lists.items())
@@ -100,13 +116,13 @@ def _head_schema_missing_ro(path) -> bool:
 
 def _head_superseded() -> dict[tuple[str, str], list[tuple[str | None, str]]]:
     """The superseded shipped ``(default, description)`` pairs that the refresh of the current data version replaces,
-    per definition.  None at 87: no 4.8.0 shipped pair is superseded other than through step 87."""
+    per definition.  None at 88: no 4.8.0 shipped pair is superseded other than through step 87."""
     return {}
 
 
 def _head_superseded_texts() -> dict[tuple[str, str], tuple[str, str]]:
     """``{(class, name): (old, new)}``: the superseded shipped descriptions that the refresh of the current data
-    version replaces by text alone, whatever the default.  None at 87."""
+    version replaces by text alone, whatever the default.  None at 88."""
     return {}
 
 
@@ -161,9 +177,10 @@ def _head_defaults_stale_ro(path) -> bool:
 
 
 def _refresh_head_schema(db) -> None:
-    """Bring a database at the current data version to the schema of its release's step: the v87 definitions it
-    lacks (:func:`v87._v87_definitions`; an existing definition keeps its fields, no value is written).  Idempotent."""
-    if FLEXTOOL_DB_VERSION == 87:
+    """Bring a database at the current data version to the schema of its release's steps: the v87 definitions it
+    lacks (:func:`v87._v87_definitions`; an existing definition keeps its fields, no value is written; nothing of an
+    extension it lacks).  Idempotent."""
+    if FLEXTOOL_DB_VERSION == 88:
         _v87_definitions(db)
 
 

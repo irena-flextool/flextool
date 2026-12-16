@@ -34,6 +34,17 @@ database extension (one extension per item; untagged items are core) and lists e
 is generated from the rules in `flextool/update_flextool/extensions.py` (`EXTENSIONS`) and never imported into a
 database (`extensions.import_sections`).
 
+A database records its extensions as `flextool_extension:<name>` metadata (value: the data version they were
+written at).  `initialize_database(schema, db, extensions=None)` writes core and the chosen extensions (`None`:
+every one, `()`: core only) with that list; `extensions.add_extensions` (`flextool-extensions add`) adds the missing
+items of an extension from this file to a database at the current version.  Data version 88 marks every extension
+installed in every upgraded database.  From 88 on the list decides: a step part of an extension runs only under
+`common.extension_installed(db, name, requires=...)` (which stops the migration when an installed extension lacks a
+required definition), the shared adders of `common.py` skip the items of extensions the database lacks, and
+`head.schema_differs_ro` compares a database with core plus its installed extensions.
+`tests/update_flextool/test_extension_install.py` runs every step after 88, the head refresh and a migration on a
+core-only database and checks that its schema does not grow.
+
 The current target version is the integer constant `FLEXTOOL_DB_VERSION`
 in [`flextool/update_flextool/__init__.py`](https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/__init__.py).
 The same constant is read at write time by
@@ -219,6 +230,8 @@ A typical workflow when introducing a new parameter or entity class:
    An item that belongs to an extension needs a rule in `EXTENSIONS`
    (`flextool/update_flextool/extensions.py`) before you regenerate; a
    new definition on an extension's class is tagged by the class rule.
+   A step part that adds or changes an extension's items runs under
+   `if extension_installed(db, "<name>", requires=[...]):` (`common.py`).
 6. Add a test if the migration is non-trivial — see
    [`testing.md`](testing.md) for where to put it.
 

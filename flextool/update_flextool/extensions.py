@@ -12,6 +12,11 @@ engine readers fall back to the shipped schema for a class or definition the dat
   lives only in FlexTool's schema; :func:`import_sections` drops it before a template is imported into a database.
 * The installed extensions of a database are metadata items ``flextool_extension:<name>`` (value: the data version
   they were written at), like the behaviour-change markers: :func:`read_installed`, :func:`write_installed`.
+* Installing: ``initialize_database`` imports the shipped schema :func:`without_items` of the extensions not chosen
+  and writes the list; :func:`add_extensions` (``flextool-extensions add``) writes the missing items of an extension
+  into a database at the current data version (:func:`install_into`).  Data version 88 marks every extension
+  installed in an upgraded database (:data:`FIRST_VERSION`); from then on the migration gates on the list
+  (``db_migration.common.extension_installed``).
 """
 from __future__ import annotations
 
@@ -25,6 +30,9 @@ from typing import Any, Iterable, Mapping
 SCHEMA_KEY = "extensions"
 #: The metadata name prefix of an installed extension.
 METADATA_PREFIX = "flextool_extension:"
+#: The data version that introduced the installed list: it marks every extension installed in an upgraded database,
+#: so a database below it has every extension whatever its (absent) list says.
+FIRST_VERSION = 88
 
 
 @dataclass(frozen=True)
@@ -291,14 +299,171 @@ def read_installed(db) -> frozenset[str]:
                      if str(md["name"]).startswith(METADATA_PREFIX))
 
 
-def write_installed(db, names: Iterable[str]) -> frozenset[str]:
-    """Record *names* and their dependencies as installed in an open ``DatabaseMapping`` (not committed).  Only the
-    list: the schema items are written by whoever installs the extension.  Returns the names added (already
-    recorded ones are kept as they are)."""
+def write_installed(db, names: Iterable[str], version: int | None = None) -> frozenset[str]:
+    """Record *names* and their dependencies as installed in an open ``DatabaseMapping`` (not committed), with the
+    data version they are written at (*version*, else this FlexTool's).  Only the list: the schema items are written
+    by whoever installs the extension.  Returns the names added (already recorded ones are kept as they are)."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
     have = read_installed(db)
     added = with_dependencies(names) - have
     for name in sorted(added):
-        db.add_item("metadata", name=METADATA_PREFIX + name, value=str(FLEXTOOL_DB_VERSION))
+        db.add_item("metadata", name=METADATA_PREFIX + name,
+                    value=str(FLEXTOOL_DB_VERSION if version is None else version))
     return added
+
+
+def read_installed_ro(con) -> frozenset[str]:
+    """The installed extensions of the database open on the ``sqlite3`` connection *con* (read-only callers)."""
+    return frozenset(str(name)[len(METADATA_PREFIX):] for (name,) in con.execute(
+        "SELECT name FROM metadata WHERE substr(name, 1, ?) = ?", (len(METADATA_PREFIX), METADATA_PREFIX)))
+
+
+# ---------------------------------------------------------------------------
+# Installing: a new database and adding an extension to an existing one
+# ---------------------------------------------------------------------------
+
+
+class ExtensionInstallError(ValueError):
+    """An extension cannot be added to this database (not at the current data version, frozen, unknown name)."""
+
+
+def _definition_rows_kept(rows, items: SchemaItems):
+    return [row for row in rows if (row[0], row[1]) not in items.definitions and row[0] not in items.classes]
+
+
+def without_items(template: Mapping[str, Any], items: SchemaItems) -> dict[str, Any]:
+    """The import sections of the shipped schema *template* without *items*: their classes (with the entities of
+    those classes), definitions (with their types), value-list entries and parameter groups.  A list whose every
+    entry is left out is gone."""
+    out = dict(import_sections(template))
+    out["entity_classes"] = [row for row in template["entity_classes"] if row[0] not in items.classes]
+    out["entities"] = [row for row in template.get("entities", []) if row[0] not in items.classes]
+    out["parameter_definitions"] = _definition_rows_kept(template["parameter_definitions"], items)
+    out["parameter_types"] = _definition_rows_kept(template.get("parameter_types", []), items)
+    out["parameter_value_lists"] = [row for row in template["parameter_value_lists"]
+                                    if (row[0], row[1]) not in items.value_list_entries]
+    out["parameter_groups"] = [row for row in template.get("parameter_groups", [])
+                               if row[0] not in items.parameter_groups]
+    return out
+
+
+def only_items(template: Mapping[str, Any], items: SchemaItems) -> dict[str, list]:
+    """The rows of the shipped schema *template* that are *items* (a definition with its types; the entities of a
+    class), in the schema's order, for ``spinedb_api.import_data``."""
+    def defs(rows):
+        return [row for row in rows if (row[0], row[1]) in items.definitions]
+
+    return {
+        "entity_classes": [row for row in template["entity_classes"] if row[0] in items.classes],
+        "entities": [row for row in template.get("entities", []) if row[0] in items.classes],
+        "parameter_value_lists": [row for row in template["parameter_value_lists"]
+                                  if (row[0], row[1]) in items.value_list_entries],
+        "parameter_groups": [row for row in template.get("parameter_groups", []) if row[0] in items.parameter_groups],
+        "parameter_definitions": defs(template["parameter_definitions"]),
+        "parameter_types": defs(template.get("parameter_types", [])),
+    }
+
+
+def _present_items(db) -> SchemaItems:
+    """What an open ``DatabaseMapping`` has of the schema items."""
+    return SchemaItems(
+        classes=frozenset(c["name"] for c in db.get_items("entity_class")),
+        definitions=frozenset((d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")),
+        value_list_entries=frozenset((v["parameter_value_list_name"], v["parsed_value"])
+                                     for v in db.get_items("list_value")),
+        parameter_groups=frozenset(g["name"] for g in db.get_items("parameter_group")),
+    )
+
+
+def _missing(items: SchemaItems, present: SchemaItems) -> SchemaItems:
+    return SchemaItems(classes=items.classes - present.classes,
+                       definitions=items.definitions - present.definitions,
+                       value_list_entries=items.value_list_entries - present.value_list_entries,
+                       parameter_groups=items.parameter_groups - present.parameter_groups)
+
+
+def install_into(db, names: Iterable[str]) -> frozenset[str]:
+    """Add the extensions *names* (and their dependencies) to an open ``DatabaseMapping`` at the current data version
+    (not committed): their classes, entities of those classes, definitions with their types, value-list entries and
+    parameter groups as the shipped schema has them, each only where the database lacks it (an existing item keeps
+    its fields), and the installed list.  Returns the extensions added (empty when all were installed)."""
+    from spinedb_api import import_data
+
+    have = read_installed(db)
+    wanted = with_dependencies(names)
+    if wanted <= have:
+        return frozenset()
+    before, after = uninstalled_items(have), uninstalled_items(have | wanted)
+    items = SchemaItems(classes=before.classes - after.classes,
+                        definitions=before.definitions - after.definitions,
+                        value_list_entries=before.value_list_entries - after.value_list_entries,
+                        parameter_groups=before.parameter_groups - after.parameter_groups)
+    rows = only_items(_shipped(), _missing(items, _present_items(db)))
+    if any(rows.values()):
+        # Descriptions as the shipped rows give them (database extensions phase 1 task 3 resolves their variants
+        # here and rewrites the present definitions that the new extensions change).
+        _num, errors = import_data(db, **rows)
+        if errors:
+            raise ExtensionInstallError("Adding " + ", ".join(sorted(wanted - have)) + " failed: "
+                                        + "; ".join(str(e) for e in errors))
+    return write_installed(db, wanted)
+
+
+def add_extensions(database: str, names: Iterable[str]) -> frozenset[str]:
+    """Add the extensions *names* (and their dependencies) to the database file or URL *database* and commit.  The
+    database must be at this FlexTool's data version (migrate it first) and not frozen.  Returns the extensions
+    added; prints what it did."""
+    from flextool.sqlite_url import sqlite_url_string
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.db_handle import open_database_mapping
+    from flextool.update_flextool.frozen import read_db_version_ro, read_frozen, sqlite_path_from
+
+    names = tuple(names)
+    unknown = sorted(set(names) - set(extension_names()))
+    if unknown:
+        raise ExtensionInstallError(f"Unknown extension {', '.join(unknown)}; FlexTool has "
+                                    f"{', '.join(extension_names())}.")
+    path = sqlite_path_from(database)
+    if path is None or not path.is_file():
+        raise ExtensionInstallError(f"No sqlite file at {database}.")
+    version = read_db_version_ro(path)
+    if version != FLEXTOOL_DB_VERSION:
+        raise ExtensionInstallError(
+            f"{path.name} is at data version {version}, this FlexTool at {FLEXTOOL_DB_VERSION}: migrate it first "
+            f"(flextool-migrate-database {path}).")
+    if read_frozen(path) is not None:
+        raise ExtensionInstallError(f"{path.name} is frozen: add extensions to a migrated copy "
+                                    "(flextool-migrate-database --copy-to).")
+    with open_database_mapping(sqlite_url_string(path)) as db:
+        added = install_into(db, names)
+        if added:
+            db.commit_session("Added extensions " + ", ".join(sorted(added)))
+    if added:
+        print(f"Added to {path.name}: {', '.join(sorted(added))}.")
+    else:
+        print(f"{path.name} already has {', '.join(sorted(names))}.")
+    return added
+
+
+# ---------------------------------------------------------------------------
+# The command-line selection of a new database
+# ---------------------------------------------------------------------------
+
+
+def add_selection_arguments(parser) -> None:
+    """The extension choice of a command that creates a new database: every extension unless ``--core-only`` or
+    ``--extensions NAME...`` (an ``argparse`` parser)."""
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--core-only", action="store_true",
+                       help="Create the database without extensions (add them later with flextool-extensions add).")
+    group.add_argument("--extensions", nargs="+", metavar="NAME", choices=extension_names(),
+                       help="Create the database with these extensions (and the ones they need) only; default: "
+                            f"every extension ({', '.join(extension_names())}).")
+
+
+def selection_from_args(args) -> tuple[str, ...] | None:
+    """The selection of :func:`add_selection_arguments`: ``None`` (every extension), ``()`` or the names."""
+    if args.core_only:
+        return ()
+    return tuple(args.extensions) if args.extensions else None

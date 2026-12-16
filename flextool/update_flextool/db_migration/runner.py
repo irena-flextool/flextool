@@ -30,6 +30,7 @@ from flextool.update_flextool.db_migration.head import (
 from flextool.update_flextool.db_migration.v85 import _migrate_v85_schema_batch
 from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
+from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
 from flextool.update_flextool.db_migration.v01_v25 import (
     _migrate_v12,
     _migrate_v13,
@@ -309,257 +310,7 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
                 raise MigrationCancelled(last_completed_version=last_completed_version)
             if progress_callback is not None:
                 progress_callback(last_completed_version, new_version, next_version)
-            if 1 <= next_version <= 11 and _template_step_superseded(db, next_version):
-                pass
-            elif next_version == 0:
-                add_version(db)
-            elif next_version == 1:
-                add_new_parameters(db, _pre_v26_template('flextool_template_v2.json'))
-            elif next_version == 2:
-                add_new_parameters(db, _pre_v26_template('flextool_template_rolling_window.json'))
-            elif next_version == 3:
-                add_new_parameters(db, _pre_v26_template('flextool_template_lifetime_method.json'))
-            elif next_version == 4:
-                add_new_parameters(db, _pre_v26_template('flextool_template_drop_down.json'))
-            elif next_version == 5:
-                add_new_parameters(db, _pre_v26_template('flextool_template_optional_outputs.json'))
-            elif next_version == 6:
-                add_new_parameters(db, _pre_v26_template('flextool_template_default_value.json'))
-            elif next_version == 7:
-                add_new_parameters(db, _pre_v26_template('flextool_template_rolling_start_remove.json'))
-            elif next_version == 8:
-                add_new_parameters(db, _pre_v26_template('flextool_template_output_node_flows.json'))
-            elif next_version == 9:
-                add_new_parameters(db, _pre_v26_template('flextool_template_constant_default.json'))
-            elif next_version == 10:
-                add_new_parameters(db, _pre_v26_template('flextool_template_storage_binding_defaults.json'))
-            elif next_version == 11:
-                change_optional_output_type(db, _pre_v26_template('flextool_template_default_optional_output.json'))
-            elif next_version == 12:
-                _migrate_v12(db)
-            elif next_version == 13:
-                _migrate_v13(db)
-            elif next_version == 14:
-                _migrate_v14(db)
-            elif next_version == 15:
-                _migrate_v15(db)
-            elif next_version == 16:
-                add_parameters_manual(db, [["group", "co2_max_period", None, None, "[tCO2] Annualized maximum limit for emitted CO2 in each period."]])
-            elif next_version == 17:
-                _migrate_v17(db)
-            elif next_version == 18:
-                _migrate_v18(db)
-            elif next_version == 19:
-                remove_parameters_manual(db, [["constraint", "is_active"], ["reserve__upDown__unit__node", "is_active"]])
-            elif next_version == 20:
-                remove_parameters_manual(db, [["connection", "is_active"], ["node", "is_active"], ["unit", "is_active"], ["reserve__upDown__connection", "is_active"]])
-            elif next_version == 21:
-                _migrate_v21(db)
-            elif next_version == 22:
-                _migrate_v22(db)
-            elif next_version == 23:
-                _migrate_v23(db)
-            elif next_version == 24:
-                _migrate_v24(db)
-            elif next_version == 25:
-                _migrate_v25(db)
-            elif next_version == 26:
-                _migrate_v26(db)
-            elif next_version == 27:
-                _migrate_v27(db)
-            elif next_version == 28:
-                _migrate_v28(db)
-            elif next_version == 29:
-                _migrate_v29(db)
-            elif next_version == 30:
-                add_value_list_manual(db, [
-                    ["storage_binding_methods", "bind_using_blended_weights"],
-                ])
-            elif next_version == 31:
-                add_value_list_manual(db, [
-                    ["storage_binding_methods", "bind_intraperiod_blocks"],
-                ])
-            elif next_version == 32:
-                _migrate_v32(db)
-            elif next_version == 33:
-                _migrate_v33(db)
-            elif next_version == 34:
-                # New lifetime_method 'no_investment': asset retires after
-                # lifetime (like reinvest_choice) but no further v_invest is
-                # allowed once the first-period lifetime window has elapsed —
-                # a one-shot investment, no rebuild. Motivating case: life-
-                # extension refurbishments that cannot be physically repeated.
-                add_value_list_manual(db, [
-                    ["lifetime_methods", "no_investment"],
-                ])
-            elif next_version == 35:
-                _migrate_v35(db)
-            elif next_version == 36:
-                _migrate_v36(db)
-            elif next_version == 37:
-                _migrate_v37(db)
-            elif next_version == 38:
-                _migrate_v38(db)
-            elif next_version == 39:
-                _migrate_v39(db)
-            elif next_version == 40:
-                _migrate_v40(db)
-            elif next_version == 41:
-                _migrate_v41(db)
-            elif next_version == 42:
-                _migrate_v42(db)
-            elif next_version == 43:
-                _migrate_v43(db)
-            elif next_version == 44:
-                _migrate_v44_parameter_groups(db)
-            elif next_version == 45:
-                _migrate_v45_parameter_group_colors(db)
-            elif next_version == 46:
-                _migrate_v46_use_row_scaling(db)
-            elif next_version == 47:
-                _migrate_v47(db)
-            elif next_version == 48:
-                _migrate_v48(db)
-            elif next_version == 49:
-                _migrate_v49(db)
-            elif next_version == 50:
-                # Move new_stepduration from entity_class `timeset` to
-                # entity_class `solve`.
-                #
-                # Pre-v50 semantics: new_stepduration was declared per
-                # timeset, but FlexTool rejected any config where two
-                # timesets used by the same solve carried different
-                # new_stepduration values (see the "More than one
-                # timeline in the solve or the same timeline with
-                # different step durations in different timesets"
-                # check in timeline_config.py).  So the parameter was
-                # effectively solve-scoped already — this migration
-                # makes the scope explicit.
-                _migrate_v50_new_stepduration_to_solve(db)
-            elif next_version == 51:
-                # Group-level temporal resolution + decomposition schema
-                # (Agent 1.1).  Adds two new parameters on entity_class
-                # `group`:
-                #
-                # * ``new_stepduration`` — float, default None.  When set,
-                #   members of this group (nodes / units / connections)
-                #   operate at this stepduration, overriding the
-                #   solve-level new_stepduration for those entities.
-                #   Enables e.g. hourly electricity nodes alongside daily
-                #   H2 nodes in the same solve.
-                # * ``decomposition_method`` — enum string, default
-                #   "none".  Reserved for Agent 3.2 (Lagrangian region
-                #   decomposition); only the schema lands here.
-                #
-                # Also adds the ``decomposition_methods`` value list.
-                _migrate_v51_group_block_resolution(db)
-            elif next_version == 52:
-                # Multi-solver dispatch (Phase 1 of the polar-high
-                # multi-solver handoff).  Adds seven new solver-selection
-                # parameters on the ``solve`` entity so a user can choose
-                # a solver per-solve (HiGHS stays default; Gurobi /
-                # CPLEX / Xpress / COPT become opt-in via polar-high).
-                # No LP / engine behaviour changes here — schema only.
-                _migrate_v52_solver_selection(db)
-            elif next_version == 53:
-                # Storage-binding single-valued migration, Phase 1.
-                # Wires the existing ``storage_binding_methods``
-                # parameter_value_list to the ``node.storage_binding_method``
-                # parameter_definition so Spine UI enforces the
-                # enumeration and rejects free-form strings at edit
-                # time.  The value-list members themselves were added in
-                # v30 / v31 / ``update_timestructure``; this step only
-                # closes the schema-level wiring.
-                _migrate_v53_storage_binding_value_list(db)
-            elif next_version == 54:
-                # Storage-binding single-valued migration, Phase 2.
-                # Ports existing array-valued
-                # ``node.storage_binding_method`` rows onto the new
-                # single-string contract.  For each array, the highest
-                # priority element present is picked (see
-                # ``_STORAGE_BINDING_PRIORITY`` inside the step).  Rows
-                # that are already scalar strings are left untouched.
-                # Arrays whose contents are entirely outside the known
-                # method set raise ``SpineDBAPIError`` naming the entity
-                # — surface, don't guess.
-                _migrate_v54_storage_binding_arrays_to_scalar(db)
-            elif next_version == 55:
-                # Storage-binding restructure Phase A — rename the
-                # three legacy method names that v53/v54 left in the
-                # value_list to their clean-set counterparts, drop the
-                # legacy members, and add the four new members the
-                # restructure introduces (two of which gain their
-                # constraint implementations only in later phases).
-                # Touches both parameter_value rows and the
-                # ``storage_binding_methods`` parameter_value_list.
-                _migrate_v55_storage_binding_rename_and_extend(db)
-            elif next_version == 56:
-                _migrate_v56(db)
-            elif next_version == 57:
-                _migrate_v57(db)
-            elif next_version == 58:
-                _migrate_v58_carve_flowgroup_out_of_group(db)
-            elif next_version == 59:
-                _migrate_v59(db)
-            elif next_version == 60:
-                _migrate_v60_solve_decomposition(db)
-            elif next_version == 61:
-                _migrate_v61(db)
-            elif next_version == 62:
-                _migrate_v62_benders_rename(db)
-            elif next_version == 63:
-                _migrate_v63_add_in_out_weight(db)
-            elif next_version == 64:
-                _migrate_v64_add_solve_scaling(db)
-            elif next_version == 65:
-                _migrate_v65_energy_and_capacity_margin_methods(db)
-            elif next_version == 66:
-                _migrate_v66_energy_margin_adder(db)
-            elif next_version == 67:
-                _migrate_v67_node_penalty_method(db)
-            elif next_version == 68:
-                _migrate_v68_rp_group_flag(db)
-            elif next_version == 69:
-                _migrate_v69_backfill_parameter_groups(db)
-            elif next_version == 70:
-                _migrate_v70_capacity_coefficient_descriptions(db)
-            elif next_version == 71:
-                _migrate_v71_stochastic_invest_method(db)
-            elif next_version == 72:
-                _migrate_v72_non_anticipativity_periods(db)
-            elif next_version == 73:
-                _migrate_v73_non_anticipativity_invest_periods(db)
-            elif next_version == 74:
-                _migrate_v74_construction_lead_time(db)
-            elif next_version == 75:
-                _migrate_v75(db)
-            elif next_version == 76:
-                _migrate_v76_dispatch_realization_method(db)
-            elif next_version == 77:
-                _migrate_v77_schema_batch(db)
-            elif next_version == 78:
-                _migrate_v78_unit_prefixes(db)
-            elif next_version == 79:
-                _migrate_v79_schema_batch(db)
-            elif next_version == 80:
-                _migrate_v80_schema_batch(db)
-            elif next_version == 81:
-                _migrate_v81_schema_batch(db)
-            elif next_version == 82:
-                _migrate_v82_schema_batch(db)
-            elif next_version == 83:
-                _migrate_v83_schema_batch(db)
-            elif next_version == 84:
-                _migrate_v84_schema_batch(db)
-            elif next_version == 85:
-                _refresh_v84_release(db)
-                _migrate_v85_schema_batch(db)
-            elif next_version == 86:
-                _migrate_v86_schema_batch(db)
-            elif next_version == 87:
-                _migrate_v87_schema_batch(db)
-            else:
-                print("Version invalid")
+            _apply_step(db, next_version)
             _stage_version(db, next_version)
             last_completed_version = next_version
             next_version += 1
@@ -577,6 +328,264 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
                 _refresh_head_schema(db)
                 _commit_step(db, REFRESH_COMMIT)
             print(database_path+ " already up-to-date at version "+ str(version))
+
+
+def _apply_step(db, next_version: int) -> None:
+    """Run the migration step that brings the database from ``next_version - 1`` to *next_version* (not the stamp:
+    :func:`_stage_version`)."""
+    if 1 <= next_version <= 11 and _template_step_superseded(db, next_version):
+        pass
+    elif next_version == 0:
+        add_version(db)
+    elif next_version == 1:
+        add_new_parameters(db, _pre_v26_template('flextool_template_v2.json'))
+    elif next_version == 2:
+        add_new_parameters(db, _pre_v26_template('flextool_template_rolling_window.json'))
+    elif next_version == 3:
+        add_new_parameters(db, _pre_v26_template('flextool_template_lifetime_method.json'))
+    elif next_version == 4:
+        add_new_parameters(db, _pre_v26_template('flextool_template_drop_down.json'))
+    elif next_version == 5:
+        add_new_parameters(db, _pre_v26_template('flextool_template_optional_outputs.json'))
+    elif next_version == 6:
+        add_new_parameters(db, _pre_v26_template('flextool_template_default_value.json'))
+    elif next_version == 7:
+        add_new_parameters(db, _pre_v26_template('flextool_template_rolling_start_remove.json'))
+    elif next_version == 8:
+        add_new_parameters(db, _pre_v26_template('flextool_template_output_node_flows.json'))
+    elif next_version == 9:
+        add_new_parameters(db, _pre_v26_template('flextool_template_constant_default.json'))
+    elif next_version == 10:
+        add_new_parameters(db, _pre_v26_template('flextool_template_storage_binding_defaults.json'))
+    elif next_version == 11:
+        change_optional_output_type(db, _pre_v26_template('flextool_template_default_optional_output.json'))
+    elif next_version == 12:
+        _migrate_v12(db)
+    elif next_version == 13:
+        _migrate_v13(db)
+    elif next_version == 14:
+        _migrate_v14(db)
+    elif next_version == 15:
+        _migrate_v15(db)
+    elif next_version == 16:
+        add_parameters_manual(db, [["group", "co2_max_period", None, None, "[tCO2] Annualized maximum limit for emitted CO2 in each period."]])
+    elif next_version == 17:
+        _migrate_v17(db)
+    elif next_version == 18:
+        _migrate_v18(db)
+    elif next_version == 19:
+        remove_parameters_manual(db, [["constraint", "is_active"], ["reserve__upDown__unit__node", "is_active"]])
+    elif next_version == 20:
+        remove_parameters_manual(db, [["connection", "is_active"], ["node", "is_active"], ["unit", "is_active"], ["reserve__upDown__connection", "is_active"]])
+    elif next_version == 21:
+        _migrate_v21(db)
+    elif next_version == 22:
+        _migrate_v22(db)
+    elif next_version == 23:
+        _migrate_v23(db)
+    elif next_version == 24:
+        _migrate_v24(db)
+    elif next_version == 25:
+        _migrate_v25(db)
+    elif next_version == 26:
+        _migrate_v26(db)
+    elif next_version == 27:
+        _migrate_v27(db)
+    elif next_version == 28:
+        _migrate_v28(db)
+    elif next_version == 29:
+        _migrate_v29(db)
+    elif next_version == 30:
+        add_value_list_manual(db, [
+            ["storage_binding_methods", "bind_using_blended_weights"],
+        ])
+    elif next_version == 31:
+        add_value_list_manual(db, [
+            ["storage_binding_methods", "bind_intraperiod_blocks"],
+        ])
+    elif next_version == 32:
+        _migrate_v32(db)
+    elif next_version == 33:
+        _migrate_v33(db)
+    elif next_version == 34:
+        # New lifetime_method 'no_investment': asset retires after
+        # lifetime (like reinvest_choice) but no further v_invest is
+        # allowed once the first-period lifetime window has elapsed —
+        # a one-shot investment, no rebuild. Motivating case: life-
+        # extension refurbishments that cannot be physically repeated.
+        add_value_list_manual(db, [
+            ["lifetime_methods", "no_investment"],
+        ])
+    elif next_version == 35:
+        _migrate_v35(db)
+    elif next_version == 36:
+        _migrate_v36(db)
+    elif next_version == 37:
+        _migrate_v37(db)
+    elif next_version == 38:
+        _migrate_v38(db)
+    elif next_version == 39:
+        _migrate_v39(db)
+    elif next_version == 40:
+        _migrate_v40(db)
+    elif next_version == 41:
+        _migrate_v41(db)
+    elif next_version == 42:
+        _migrate_v42(db)
+    elif next_version == 43:
+        _migrate_v43(db)
+    elif next_version == 44:
+        _migrate_v44_parameter_groups(db)
+    elif next_version == 45:
+        _migrate_v45_parameter_group_colors(db)
+    elif next_version == 46:
+        _migrate_v46_use_row_scaling(db)
+    elif next_version == 47:
+        _migrate_v47(db)
+    elif next_version == 48:
+        _migrate_v48(db)
+    elif next_version == 49:
+        _migrate_v49(db)
+    elif next_version == 50:
+        # Move new_stepduration from entity_class `timeset` to
+        # entity_class `solve`.
+        #
+        # Pre-v50 semantics: new_stepduration was declared per
+        # timeset, but FlexTool rejected any config where two
+        # timesets used by the same solve carried different
+        # new_stepduration values (see the "More than one
+        # timeline in the solve or the same timeline with
+        # different step durations in different timesets"
+        # check in timeline_config.py).  So the parameter was
+        # effectively solve-scoped already — this migration
+        # makes the scope explicit.
+        _migrate_v50_new_stepduration_to_solve(db)
+    elif next_version == 51:
+        # Group-level temporal resolution + decomposition schema
+        # (Agent 1.1).  Adds two new parameters on entity_class
+        # `group`:
+        #
+        # * ``new_stepduration`` — float, default None.  When set,
+        #   members of this group (nodes / units / connections)
+        #   operate at this stepduration, overriding the
+        #   solve-level new_stepduration for those entities.
+        #   Enables e.g. hourly electricity nodes alongside daily
+        #   H2 nodes in the same solve.
+        # * ``decomposition_method`` — enum string, default
+        #   "none".  Reserved for Agent 3.2 (Lagrangian region
+        #   decomposition); only the schema lands here.
+        #
+        # Also adds the ``decomposition_methods`` value list.
+        _migrate_v51_group_block_resolution(db)
+    elif next_version == 52:
+        # Multi-solver dispatch (Phase 1 of the polar-high
+        # multi-solver handoff).  Adds seven new solver-selection
+        # parameters on the ``solve`` entity so a user can choose
+        # a solver per-solve (HiGHS stays default; Gurobi /
+        # CPLEX / Xpress / COPT become opt-in via polar-high).
+        # No LP / engine behaviour changes here — schema only.
+        _migrate_v52_solver_selection(db)
+    elif next_version == 53:
+        # Storage-binding single-valued migration, Phase 1.
+        # Wires the existing ``storage_binding_methods``
+        # parameter_value_list to the ``node.storage_binding_method``
+        # parameter_definition so Spine UI enforces the
+        # enumeration and rejects free-form strings at edit
+        # time.  The value-list members themselves were added in
+        # v30 / v31 / ``update_timestructure``; this step only
+        # closes the schema-level wiring.
+        _migrate_v53_storage_binding_value_list(db)
+    elif next_version == 54:
+        # Storage-binding single-valued migration, Phase 2.
+        # Ports existing array-valued
+        # ``node.storage_binding_method`` rows onto the new
+        # single-string contract.  For each array, the highest
+        # priority element present is picked (see
+        # ``_STORAGE_BINDING_PRIORITY`` inside the step).  Rows
+        # that are already scalar strings are left untouched.
+        # Arrays whose contents are entirely outside the known
+        # method set raise ``SpineDBAPIError`` naming the entity
+        # — surface, don't guess.
+        _migrate_v54_storage_binding_arrays_to_scalar(db)
+    elif next_version == 55:
+        # Storage-binding restructure Phase A — rename the
+        # three legacy method names that v53/v54 left in the
+        # value_list to their clean-set counterparts, drop the
+        # legacy members, and add the four new members the
+        # restructure introduces (two of which gain their
+        # constraint implementations only in later phases).
+        # Touches both parameter_value rows and the
+        # ``storage_binding_methods`` parameter_value_list.
+        _migrate_v55_storage_binding_rename_and_extend(db)
+    elif next_version == 56:
+        _migrate_v56(db)
+    elif next_version == 57:
+        _migrate_v57(db)
+    elif next_version == 58:
+        _migrate_v58_carve_flowgroup_out_of_group(db)
+    elif next_version == 59:
+        _migrate_v59(db)
+    elif next_version == 60:
+        _migrate_v60_solve_decomposition(db)
+    elif next_version == 61:
+        _migrate_v61(db)
+    elif next_version == 62:
+        _migrate_v62_benders_rename(db)
+    elif next_version == 63:
+        _migrate_v63_add_in_out_weight(db)
+    elif next_version == 64:
+        _migrate_v64_add_solve_scaling(db)
+    elif next_version == 65:
+        _migrate_v65_energy_and_capacity_margin_methods(db)
+    elif next_version == 66:
+        _migrate_v66_energy_margin_adder(db)
+    elif next_version == 67:
+        _migrate_v67_node_penalty_method(db)
+    elif next_version == 68:
+        _migrate_v68_rp_group_flag(db)
+    elif next_version == 69:
+        _migrate_v69_backfill_parameter_groups(db)
+    elif next_version == 70:
+        _migrate_v70_capacity_coefficient_descriptions(db)
+    elif next_version == 71:
+        _migrate_v71_stochastic_invest_method(db)
+    elif next_version == 72:
+        _migrate_v72_non_anticipativity_periods(db)
+    elif next_version == 73:
+        _migrate_v73_non_anticipativity_invest_periods(db)
+    elif next_version == 74:
+        _migrate_v74_construction_lead_time(db)
+    elif next_version == 75:
+        _migrate_v75(db)
+    elif next_version == 76:
+        _migrate_v76_dispatch_realization_method(db)
+    elif next_version == 77:
+        _migrate_v77_schema_batch(db)
+    elif next_version == 78:
+        _migrate_v78_unit_prefixes(db)
+    elif next_version == 79:
+        _migrate_v79_schema_batch(db)
+    elif next_version == 80:
+        _migrate_v80_schema_batch(db)
+    elif next_version == 81:
+        _migrate_v81_schema_batch(db)
+    elif next_version == 82:
+        _migrate_v82_schema_batch(db)
+    elif next_version == 83:
+        _migrate_v83_schema_batch(db)
+    elif next_version == 84:
+        _migrate_v84_schema_batch(db)
+    elif next_version == 85:
+        _refresh_v84_release(db)
+        _migrate_v85_schema_batch(db)
+    elif next_version == 86:
+        _migrate_v86_schema_batch(db)
+    elif next_version == 87:
+        _migrate_v87_schema_batch(db)
+    elif next_version == 88:
+        _migrate_v88_schema_batch(db)
+    else:
+        print("Version invalid")
 
 
 #: The description of ``model.version``, written with the stamp at the end of every migration.
