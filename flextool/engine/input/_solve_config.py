@@ -37,10 +37,12 @@ import spinedb_api as api
 
 from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._market_config import (
+    MARKET_DESIGN,
     MarketDesign,
     check_market_designs,
     market_design,
     read_market_parameters,
+    stages_of_designs,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import sqlite_url_string
@@ -309,6 +311,7 @@ OTHER_DICT_FIELDS: dict[str, str] = {
     "realized_dispatch_parent": "realization solve (set per copy: its parent)",
     "roll_tail_plan": "sub-solve (a realization roll; set per run by native_run_model)",
     "roll_branch_rows": "sub-solve (a realization roll; set per run by native_run_model)",
+    "market_rolls": "sub-solve (a roll of a market stage; set per run by the stage clock, _market_clock)",
     "derived_solves": "solve made from another solve (its parent and the fields it does not copy)",
     "_split_records": "database solve with a 2-D period map (read, not yet split)",
 }
@@ -581,6 +584,9 @@ class SolveConfig:
         # empty without realization rolls (the readers then take the complete solve's rows).
         self.roll_tail_plan: dict[str, Any] = {}
         self.roll_branch_rows: dict[str, list] = {}
+        # The rolls of the market stages (``_run_model._market_clock.StageRoll``: stage, rank, decision time, delivery
+        # window), keyed by sub-solve; set by the stage clock during the solve-tree walk, empty without a market design.
+        self.market_rolls: dict[str, Any] = {}
 
         # User constraints with constraint_period_method period_total (load_from_db); the rolls that leave their
         # rows out and the solves that write them (RecursiveSolveBuilder._check_period_total_rolls).
@@ -890,6 +896,11 @@ class SolveConfig:
         obj.database_solves = list(solves_temp)
         for name, values in read_market_parameters(db).items():
             setattr(obj, name, values)
+        # A market stage rolls: one without solve_mode is a rolling_window solve (check_market_designs refuses any
+        # other mode).
+        for stage in stages_of_designs(obj, list(obj.market_stages)):
+            if obj.solve_modes.get(stage) is None:
+                obj.solve_modes[stage] = "rolling_window"
         obj.roll_counter = obj.make_roll_counter()
         obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():
@@ -1141,7 +1152,7 @@ class SolveConfig:
                 + list(self.contains_solves.values())
             )
             for item in sublist
-        ]
+        ] + stages_of_designs(self, list(self.market_stages))
         for entity in entities:
             if entity["name"] not in solves_in_model:
                 continue
@@ -1233,10 +1244,11 @@ class SolveConfig:
                 "A solve made from another one has lost its parent's settings: " + "; ".join(problems)
                 + ". This is a FlexTool bug; please report it.")
 
-    def solves_in_run(self) -> list[str]:
+    def solves_in_run(self, *, stages: bool = True) -> list[str]:
         """The solves the model runs, in order: ``model.solves`` and the solves they contain (transitively; a
-        ``contains_solves`` entry may be one name or a list).  After :meth:`_split_2d_period_maps` a split solve
-        appears as its ``<solve>_<outer>`` solves.  For a model without ``model.solves``, every database solve
+        ``contains_solves`` entry may be one name or a list), and with *stages* the stage solves of a market design
+        (``market_stages``) after it.  After :meth:`_split_2d_period_maps` a split solve appears as its
+        ``<solve>_<outer>`` solves.  For a model without ``model.solves``, every database solve
         (``create_assumptive_parts`` picks the sole one later).  The realization solves FlexTool adds later are not
         listed: they take their parent's solver settings (:meth:`derive_realization_solve`)."""
         if not self.model_solve:
@@ -1250,6 +1262,8 @@ class SolveConfig:
             out.append(s)
             children = self.contains_solves.get(s) or []
             stack.extend([children] if isinstance(children, str) else children)
+            if stages and self.solve_modes.get(s) == MARKET_DESIGN:
+                stack.extend(self.market_stages.get(s, []))
         return out
 
     def _split_2d_period_maps(self) -> None:

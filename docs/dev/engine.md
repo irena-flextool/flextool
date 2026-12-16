@@ -1599,6 +1599,26 @@ with steps. A new period-level constraint family and a new FlexData frame
 that links two steps must be registered there; the coverage tests refuse
 an unregistered one.
 
+### Market stages: the stage clock
+
+A `market_design` solve (design: `specs/market_simulation/design.md`) is expanded by
+`solve/_run_model/_market_clock.py` instead of `_process_rolling_solve`: the steps of the design solve's own
+`period_timeset` are the clock (hours from its first step, gaps not counted); each stage (`market_stages`, a
+`rolling_window` solve) rolls at `decision_offset + k · jump` with the window a rolling roll has
+(`create_rolling_solves`: the steps that start in [T, T + horizon)); the rolls of all stages are merged by (decision
+time, rank).  Roll names are `<stage>_roll_<k>` and each stage is a complete solve (its own `new_stepduration`,
+solver, scaling).  Each roll's `StageRoll` (decision time, delivery window from `lead_time` and `fixing_duration`) is
+in `SolveConfig.market_rolls`.
+
+The last stage is the realization: it realizes its jumps.  A **planning stage** (any other,
+`_market_config.is_planning_stage`) realizes nothing, writes no outputs (`_cascade` skips
+`write_outputs_for_solve`) and is never a predecessor: `native_run_model` does not make it `last_captured_solve`,
+does not record it in the `CarryRouter` and does not record the model-start storage level from it, so every roll
+starts from the realization's carriers.  Its rolling-storage instance bookkeeping (`_RollingStorage`, keyed by its
+own (stage, parent)) is kept.  A planning roll that no realization roll could use (delivery from the clock end, or
+after the last realization roll) is not made, so a design run ends with a realization roll.  Step 1b (the rolling
+separate_dispatch interleave) is independent of the stage clock.
+
 ## Public API
 
 `flextool.engine`'s public surface (`__init__.py` `__all__`; the package-level

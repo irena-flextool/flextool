@@ -82,8 +82,8 @@ class SolveFacts:
     """One solve of the scenario's solve sequence."""
 
     name: str
-    parent: str | None                           # the solve whose contains_solves holds it
-    mode: str                                    # solve_mode: single_solve or rolling_window
+    parent: str | None                           # the solve whose contains_solves (or market_stages) holds it
+    mode: str                                    # solve_mode: single_solve, rolling_window or market_design
     horizon: float | None                        # rolling_solve_horizon (hours)
     jump: float | None                           # rolling_solve_jump (hours)
     duration: float | None                       # rolling_duration (hours)
@@ -98,6 +98,11 @@ class SolveFacts:
     # dispatch_realization_method: within_solve or separate_dispatch solve the forecasts; deterministic (absent or
     # blank on a dispatch solve, or unrecognised: the engine's reading) reads only the realized branch.
     realization: str = "deterministic"
+    # A stage of a market design (parent): it rolls; its first decision (hours from the design's first step) and the
+    # time from a decision to the delivery it fixes.
+    stage: bool = False
+    decision_offset: float | None = None
+    lead_time: float | None = None
 
 
 @dataclass(frozen=True)
@@ -262,6 +267,9 @@ def _sequence(data: _Data) -> list[tuple[str, str | None]]:
         out.append((solve, parent))
         for inner in _names(data.value("solve", solve, "contains_solves")):
             walk(inner, solve)
+        if data.value("solve", solve, "solve_mode") == "market_design":
+            for stage in _names(data.value("solve", solve, "market_stages")):
+                walk(stage, solve)
 
     for solve in top:
         walk(solve, None)
@@ -357,7 +365,11 @@ def input_facts(db: Any, scenario: str) -> tuple[SolveFacts, ...]:
             counts.update(round(h, 6) for h in lengths)
         steps = tuple(sorted(counts.items(), key=lambda item: (-item[1], -item[0])))
         per_period = [len(lengths_of[ts]) for _p, ts in pairs if ts in lengths_of]
-        mode = str(data.value("solve", solve, "solve_mode") or "single_solve")
+        stage = parent is not None and data.value("solve", parent, "solve_mode") == "market_design"
+        # The engine's rule: a stage without a solve_mode of its own rolls (not the schema default single_solve).
+        own_mode = data.view.value("solve", (solve,), "solve_mode")
+        mode = ("rolling_window" if stage and own_mode is None
+                else str(data.value("solve", solve, "solve_mode") or "single_solve"))
         stochastic = data.value("solve", solve, "stochastic_branches")
         representative = tuple(
             (ts, len({str(rep) for _b, inner in _items(rp_raw[ts]) for rep, _w in _items(inner)}),
@@ -376,7 +388,10 @@ def input_facts(db: Any, scenario: str) -> tuple[SolveFacts, ...]:
             realization=_realization(
                 data.value("solve", solve, "dispatch_realization_method"),
                 investment=mode != "rolling_window" and bool(
-                    invest or _names(data.value("solve", solve, "realized_invest_periods"))))))
+                    invest or _names(data.value("solve", solve, "realized_invest_periods")))),
+            stage=stage,
+            decision_offset=_number(data.value("solve", solve, "decision_offset")) if stage else None,
+            lead_time=_number(data.value("solve", solve, "lead_time")) if stage else None))
     return tuple(out)
 
 
@@ -545,8 +560,13 @@ class _Renderer:
             parts = [f"horizon {_hours(s.horizon)}" if s.horizon is not None else None,
                      f"jump {_hours(s.jump)}" if s.jump is not None else None,
                      f"rolling over {_hours(s.duration)}" if s.duration is not None else None]
+            if s.stage:
+                parts += [f"first decision at {_hours(s.decision_offset)}" if s.decision_offset else None,
+                          f"lead time {_hours(s.lead_time)}" if s.lead_time else None]
             shown = [p for p in parts if p]
             text = "rolling window" + (f" ({', '.join(shown)})" if shown else "")
+        elif s.mode == "market_design":
+            text = "market design (its stages follow)"
         elif s.mode == "single_solve":
             text = "single solve"
         else:
@@ -658,13 +678,17 @@ class _Renderer:
             text += "; " + self.periods(s)
         if only:
             return f"Solve {self.name(s.name)}: {text}."
-        inside = f" (inside {self.name(s.parent)})" if s.parent and nested else ""
+        inside = f" ({self.relation(s)} {self.name(s.parent)})" if s.parent and nested else ""
         return f"- {self.name(s.name)}{inside}: {text}."
+
+    @staticmethod
+    def relation(s: SolveFacts) -> str:
+        return "a market stage of" if s.stage else "inside"
 
     def sequence_line(self, solves: tuple[SolveFacts, ...]) -> str:
         shown = []
         for s in solves[:self.cut.sequence]:
-            shown.append(self.name(s.name) + (f" (inside {self.name(s.parent)})" if s.parent else ""))
+            shown.append(self.name(s.name) + (f" ({self.relation(s)} {self.name(s.parent)})" if s.parent else ""))
         return f"Solves: {_more(shown, len(solves))}."
 
     # -- steps --

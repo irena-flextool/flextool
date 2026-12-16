@@ -25,6 +25,7 @@ from flextool.engine.solve._objective_options import (
 from flextool.engine.preprocess._stochastic_detect import (
     is_genuinely_stochastic as _is_genuinely_stochastic,
 )
+from flextool.engine.input._market_config import is_planning_stage
 from flextool.engine.input._solve_state import FlexToolConfigError, RunnerState
 from flextool.engine.autoscale import (
     Layer2Plan as _AutoscaleLayer2Plan,
@@ -2570,21 +2571,24 @@ def _drive_cascade(
                     self.state.last_captured_solve is None
                     or len(self.state.handoffs or {}) == 0
                 )
-                write_outputs_for_solve(
-                    sol,
-                    work_folder=self.state.paths.work_folder,
-                    solve_name=complete_solve_name,
-                    prior_handoff=prior,
-                    writer_state=writer_state,
-                    flex_data=data,
-                    is_first_solve=_is_first,
-                    scale_the_objective=effective_obj_scale,
-                    provider=getattr(
-                        self.state, "current_provider", None,
-                    ),
-                    csv_dump=getattr(self.state, "csv_dump", False),
-                    horizon_cstr_keys=_horizon_keys,
-                )
+                # A roll of a planning stage of a market design writes no outputs: the result tables are the
+                # realization's (_run_model._market_clock).
+                if not is_planning_stage(self.state.solve, complete_solve_name):
+                    write_outputs_for_solve(
+                        sol,
+                        work_folder=self.state.paths.work_folder,
+                        solve_name=complete_solve_name,
+                        prior_handoff=prior,
+                        writer_state=writer_state,
+                        flex_data=data,
+                        is_first_solve=_is_first,
+                        scale_the_objective=effective_obj_scale,
+                        provider=getattr(
+                            self.state, "current_provider", None,
+                        ),
+                        csv_dump=getattr(self.state, "csv_dump", False),
+                        horizon_cstr_keys=_horizon_keys,
+                    )
             except Exception as exc:  # noqa: BLE001
                 # item 163 §3.5 / owner Q3: ERROR, not WARNING — the runner
                 # logger is pinned at ERROR (see RunnerState construction),

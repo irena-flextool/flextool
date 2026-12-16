@@ -58,6 +58,7 @@ from flextool.engine.solve._realized_overlap import (
     warn_realized_invest_overlaps,
 )
 from flextool.engine.input._solve_state import compute_level_key
+from flextool.engine.input._market_config import is_planning_stage
 
 # Native solve-tree expansion + stochastic branching + timeline helpers.
 from flextool.engine.solve._recursive_solve import (
@@ -1768,31 +1769,34 @@ def native_run_model(state, solver) -> int:
         # ``capture_post_solve`` constructor — nothing reads from disk
         # to overwrite that handoff.
         if state.handoffs is not None:
-            last_captured_solve = complete_solve[solve]
-            state.last_captured_solve = last_captured_solve
-            carry_router.record(solve, state.handoffs.get(last_captured_solve))
-            _record_roll_starts(_rolling_storage, solve, state.handoffs.get(last_captured_solve))
-            _record_scope_starts(_rolling_storage, solve, state.handoffs.get(last_captured_solve),
-                                 period__branch_lists[solve])
-            _record_usage(_rolling_storage, _instance_of[solve], state.handoffs.get(last_captured_solve),
-                          period__branch_lists[solve])
-            if _first_step is not None and _time_index.position(*_first_step) == _model_start:
-                _record_model_start(_rolling_storage, state.handoffs.get(last_captured_solve), _routed_state,
+            _own_handoff = state.handoffs.get(complete_solve[solve])
+            # A roll of a planning stage of a market design (not its realization) is never a predecessor: the next
+            # sub-solves continue from the realized state (the sequential handoff and the routed carriers of the
+            # realization rolls, _market_clock).
+            _planning = is_planning_stage(state.solve, complete_solve[solve])
+            if not _planning:
+                last_captured_solve = complete_solve[solve]
+                state.last_captured_solve = last_captured_solve
+                carry_router.record(solve, _own_handoff)
+            _record_roll_starts(_rolling_storage, solve, _own_handoff)
+            _record_scope_starts(_rolling_storage, solve, _own_handoff, period__branch_lists[solve])
+            _record_usage(_rolling_storage, _instance_of[solve], _own_handoff, period__branch_lists[solve])
+            if (not _planning and _first_step is not None
+                    and _time_index.position(*_first_step) == _model_start):
+                _record_model_start(_rolling_storage, _own_handoff, _routed_state,
                                     level=carry_router.nesting_level(solve))
-            _check_borrowed_start(_rolling_storage, solve, complete_solve[solve],
-                                  state.handoffs.get(last_captured_solve))
+            _check_borrowed_start(_rolling_storage, solve, complete_solve[solve], _own_handoff)
             log_plan_shortfall(solve=solve, complete_solve_name=complete_solve[solve],
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
-                               handoff=state.handoffs.get(last_captured_solve))
+                               handoff=_own_handoff)
             # The solve's own (produced) handoff goes to the ``produced_handoff/*`` keys: the ``handoff/*`` keys
             # keep the carriers this solve consumed, so a LP rebuilt from the post-solve Provider (or from its csv
             # dump) is the LP that was solved — not one that starts from the solve's own end state.  The dump still
             # shows the final cumulative totals of the roll (``produced_handoff/cumulative_commodity.csv``).  The
             # next iteration's translator reads ``state.handoffs`` directly.
-            _latest_handoff = state.handoffs.get(last_captured_solve)
-            if _latest_handoff is not None:
+            if _own_handoff is not None:
                 _provider_translators.translate_produced_handoff_to_provider(
-                    _latest_handoff, sub_solve_provider,
+                    _own_handoff, sub_solve_provider,
                 )
 
         # ---- Scaling report — handled by the orchestrator.

@@ -178,3 +178,31 @@ def test_without_reserves_the_decision_types_are_online_and_flow(tmp_path) -> No
     (tmp_path / "b").mkdir()
     msg = _error(tmp_path / "b", extensions=only)  # day_ahead fixes reserve -> all
     assert "solve 'day_ahead'" in msg and "decision type 'reserve'" in msg
+
+
+def test_what_a_stage_needs_to_run(tmp_path) -> None:
+    """A stage runs on its own period_timeset; the realization realizes its realized_periods; a stage is deterministic
+    (stochastic stages come with the stochastic stage clock)."""
+    branches = api.Map(["p1"], [api.Map(["b"], [api.Map(["t1"], [api.Map(["yes"], [1.0], index_name="realized")],
+                                                       index_name="analysis_time")], index_name="branch")],
+                       index_name="period")
+    msg = _error(tmp_path, intraday={"period_timeset": None, "stochastic_branches": branches},
+                 real_time={"realized_periods": None})
+    assert "solve 'intraday'" in msg and "no period_timeset" in msg
+    assert "solve 'intraday'" in msg and "stochastic_branches" in msg
+    assert "solve 'real_time'" in msg and "no realized_periods" in msg
+
+
+def test_a_contained_market_design_stops(tmp_path) -> None:
+    msg = _error(tmp_path, model_solves=("other",), other={"contains_solves": T.arr(["market"])})
+    assert "solve 'market'" in msg and "contained in another solve" in msg
+
+
+def test_the_stages_run_with_their_design(tmp_path) -> None:
+    """solves_in_run lists the stages after their design; a stage without solve_mode rolls; the stages have their
+    timesets."""
+    cfg = _load(tmp_path)
+    assert cfg.solves_in_run() == ["market", "day_ahead", "intraday", "real_time"]
+    assert cfg.solves_in_run(stages=False) == ["market"]
+    assert cfg.solve_modes["real_time"] == "rolling_window"
+    assert cfg.timesets_used_by_solves["real_time"] == [("p1", "full")]

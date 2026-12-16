@@ -62,6 +62,7 @@ import logging
 from collections import namedtuple
 from typing import TYPE_CHECKING
 
+from flextool.engine.input._market_config import MARKET_DESIGN
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     SolveResult,
@@ -809,6 +810,9 @@ class RecursiveSolveBuilder:
         5. Dispatch to :meth:`_process_rolling_solve` or
            :meth:`_process_single_solve`.
 
+        A market design (``solve_mode`` ``market_design``) is expanded by its stage clock instead
+        (``_run_model._market_clock.expand_market_design``).
+
         Args:
             solve: Solve name to process.
             parent_info: ParentSolveInfo (top-level call uses
@@ -820,6 +824,11 @@ class RecursiveSolveBuilder:
             duration: Hours of duration to cover (rolling-window child
                 only).
         """
+        if self.state.solve.solve_modes.get(solve) == MARKET_DESIGN:
+            # Lazy import: the stage clock lives in the _run_model package, which imports this module.
+            from flextool.engine.solve._run_model._market_clock import expand_market_design
+
+            return expand_market_design(self, solve, parent_info)
         new_name = solve
         if new_name not in self.state.solve.real_solves:
             self.state.solve.real_solves.append(new_name)

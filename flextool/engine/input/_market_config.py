@@ -131,6 +131,25 @@ def market_design(cfg, solve: str) -> MarketDesign | None:
     return MarketDesign(name=solve, stages=tuple(stages))
 
 
+def stages_of_designs(cfg, designs) -> list[str]:
+    """The stage solves of the market designs among *designs* (``solve_mode`` ``market_design``), in order."""
+    stages = getattr(cfg, "market_stages", None) or {}
+    out: list[str] = []
+    for design in designs:
+        if design in stages and cfg.solve_modes.get(design) == MARKET_DESIGN:
+            out += [s for s in stages[design] if s not in out]
+    return out
+
+
+def is_planning_stage(cfg, solve: str) -> bool:
+    """Whether *solve* is a stage of a market design other than its realization (its last stage): a planning stage,
+    whose rolls realize nothing and hand no start state to a later roll."""
+    for design, stages in (getattr(cfg, "market_stages", None) or {}).items():
+        if cfg.solve_modes.get(design) == MARKET_DESIGN and solve in stages[:-1]:
+            return True
+    return False
+
+
 def _authored(db: "DatabaseMapping", parameter: str) -> set[str]:
     """The solves with a value of the ``solve`` parameter *parameter*."""
     return {row["entity_name"] for row in db.find_parameter_values(
@@ -165,7 +184,8 @@ def _fixes_everything(fixes: dict[str, str] | None, types: tuple[str, ...]) -> b
 
 
 def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[str], invest: set[str],
-                    rp_timesets: set[str], timesets: dict[str, set[str]], types: tuple[str, ...]) -> list[str]:
+                    rp_timesets: set[str], timesets: dict[str, set[str]], types: tuple[str, ...],
+                    stochastic: set[str]) -> list[str]:
     """The problems of the stage solve *stage* of *design* on its own (not against the other stages)."""
     where = f"solve '{stage}' (a stage of market design '{design}')"
     problems: list[str] = []
@@ -181,6 +201,11 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
         problems.append(f"{where} has contains_solves: a stage contains no solves")
     if stage in invest:
         problems.append(f"{where} has invest_periods or realized_invest_periods: a stage decides no investments")
+    if stage not in timesets:
+        problems.append(f"{where} has no period_timeset: a stage needs its own period_timeset (the periods and "
+                        "timesets it runs on)")
+    if stage in stochastic:
+        problems.append(f"{where} has stochastic_branches: a market stage is deterministic in this version")
     rp = sorted(timesets.get(stage, set()) & rp_timesets)
     if rp:
         problems.append(f"{where} has period_timeset on timeset(s) {', '.join(rp)} with "
@@ -220,7 +245,7 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     integrity of ``market_stages``, ``fixes`` and the stage timing.  ``market_stages`` on a solve that is no market
     design is ignored with a log line."""
     # Without model.solves FlexTool runs the sole solve of the database, which is no market design with stages.
-    in_run = set(cfg.solves_in_run()) if cfg.model_solve else set()
+    in_run = set(cfg.solves_in_run(stages=False)) if cfg.model_solve else set()
     for solve in sorted(set(cfg.market_stages) & in_run):
         if cfg.solve_modes.get(solve) != MARKET_DESIGN and cfg.logger is not None:
             cfg.logger.info("solve '%s' has market_stages but solve_mode %s, not market_design: they are ignored",
@@ -235,6 +260,10 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     invest = _authored(db, "invest_periods") | _authored(db, "realized_invest_periods")
     rp_timesets = _representative_timesets(db)
     timesets = _stage_timesets(db)
+    stochastic = _authored(db, "stochastic_branches")
+    realized = _authored(db, "realized_periods")
+    contained = {c for children in cfg.contains_solves.values()
+                 for c in ([children] if isinstance(children, str) else children or [])}
     problems: list[str] = []
     if ALL in groups:
         problems.append(f"group '{ALL}': '{ALL}' means every entity in fixes of a market stage, rename the group")
@@ -247,6 +276,9 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
         if cfg.contains_solves.get(design):
             problems.append(f"solve '{design}' is a market design with contains_solves: a market design contains "
                             "no solves, its stages are in market_stages")
+        if design in contained:
+            problems.append(f"solve '{design}' is a market design contained in another solve (contains_solves): "
+                            "in this version a market design runs from model.solves")
         seen: set[str] = set()
         valid: list[str] = []
         for stage in stages:
@@ -257,7 +289,8 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             if stage not in solves:
                 problems.append(f"solve '{design}': market_stages names '{stage}', which is no solve")
                 continue
-            own = _stage_problems(cfg, design, stage, groups, in_run, invest, rp_timesets, timesets, types)
+            own = _stage_problems(cfg, design, stage, groups, in_run, invest, rp_timesets, timesets, types,
+                                  stochastic)
             problems += own
             if not own:
                 valid.append(stage)
@@ -275,6 +308,8 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             where = f"solve '{last}' (the last stage of market design '{design}', its realization)"
             if cfg.lead_time.get(last, 0.0) != 0.0:
                 problems.append(f"{where} has lead_time {cfg.lead_time[last]:g}: the realization has no lead time")
+            if last not in realized:
+                problems.append(f"{where} has no realized_periods: give the periods it realizes (the run's results)")
             if not _fixes_everything(cfg.fixes.get(last), types):
                 problems.append(f"{where} has fixes {cfg.fixes[last]}: the realization fixes everything, leave "
                                 f"fixes without a value or give every decision type ({', '.join(types)}) '{ALL}'")

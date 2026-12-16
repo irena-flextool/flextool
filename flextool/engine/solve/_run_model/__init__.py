@@ -40,6 +40,8 @@ Modules
   its checks before solving and the exemption from seeing every period under co2_max_total.
 * ``_run_timelines`` — run-scoped timelines: the realization-roll plans, the realized-branch projection, the run's
   time steps and existing cohorts.
+* ``_market_clock`` — the stage clock of a market design: the rolls of its stages merged by (decision time, rank in
+  ``market_stages``), called from the solve-tree walk (``RecursiveSolveBuilder.define_solve_recursive``).
 """
 from __future__ import annotations
 

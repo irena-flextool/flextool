@@ -16,8 +16,14 @@ them.
   horizon covers its lead time and fixing window, the fixing windows leave no gap, the realization has no lead time
   and fixes everything, and a stage is not in `model.solves`, contains no solves, decides no investments and runs on
   no representative periods.  In Excel, `market_stages` is on the `solve` sheet, the timing on `rolling_parameters`
-  and the fixes on the new sheet `solve_fixes`.  FlexTool does not run a market design yet: this release adds the
-  data and its checks; the stage clock and the fixes follow.
+  and the fixes on the new sheet `solve_fixes`.
+- **Market stages run on one clock.** A market design runs the rolls of its stages in the order of their decision
+  times (hours from the first step of the design solve; at one time, in `market_stages` order).  Each roll starts
+  from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
+  left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
+  `period_timeset` on the design's time steps and the realization its `realized_periods`.  The stages fix nothing
+  yet and write no results of their own yet; a market design contained in another solve and stochastic stages are
+  refused for now.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 
