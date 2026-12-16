@@ -37,6 +37,7 @@ from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._value_list_cases import add_commit, make_lost_defaults, repair_part_b, sql
 from tests.update_flextool.test_v83_startup_method import NEW, OLD_UNIT_STARTUP
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import resolve_description
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SCHEMA = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"
@@ -51,7 +52,7 @@ DEV_V82_OPERATIONS_TEXT = (
 
 def _shipped_texts() -> dict[tuple[str, str], str]:
     data = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    return {(r[0], r[1]): r[4] for r in data["parameter_definitions"]}
+    return {(r[0], r[1]): resolve_description(r[4]) for r in data["parameter_definitions"]}
 
 
 def _copy(url: str, folder: Path, name: str = "db.sqlite") -> str:

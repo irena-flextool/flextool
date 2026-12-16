@@ -45,6 +45,7 @@ from tests.db_utils import as_written_now, before_v87_text, name_at_v85, name_no
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import resolve_description
 
 OLD = tuple(v82.V82_PARAMETER_RENAMES)
 NEW = tuple(v82.V82_PARAMETER_RENAMES.values())
@@ -77,7 +78,7 @@ def _state(url: str) -> dict:
 
 def _shipped() -> dict[tuple[str, str], str]:
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        return {(r[0], r[1]): r[4] for r in json.load(f)["parameter_definitions"]}
+        return {(r[0], r[1]): resolve_description(r[4]) for r in json.load(f)["parameter_definitions"]}
 
 
 def _model_entity(db) -> str:

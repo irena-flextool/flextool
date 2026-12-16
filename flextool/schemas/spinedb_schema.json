@@ -1585,7 +1585,12 @@
       "startup_method",
       "no_startup",
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      {
+        "base": "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.",
+        "variants": {
+          "transfer_physics": "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group."
+        }
+      },
       "tech_advanced"
     ],
     [
@@ -7012,6 +7017,16 @@
   "extensions": {
     "registry": [
       [
+        "reserves",
+        "Reserves",
+        []
+      ],
+      [
+        "transfer_physics",
+        "Transfer physics",
+        []
+      ],
+      [
         "user_constraints",
         "User constraints",
         []
@@ -7021,6 +7036,30 @@
       [
         "constraint",
         "user_constraints"
+      ],
+      [
+        "reserve",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__connection__node",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__group",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__storage",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__unit__node",
+        "reserves"
+      ],
+      [
+        "upDown",
+        "reserves"
       ]
     ],
     "parameter_definitions": [
@@ -7053,6 +7092,16 @@
         "connection",
         "constraint_retired_capacity_coeff",
         "user_constraints"
+      ],
+      [
+        "connection",
+        "is_DC",
+        "transfer_physics"
+      ],
+      [
+        "connection",
+        "reactance",
+        "transfer_physics"
       ],
       [
         "connection__node",
@@ -7088,6 +7137,126 @@
         "constraint",
         "sense",
         "user_constraints"
+      ],
+      [
+        "group",
+        "base_MVA",
+        "transfer_physics"
+      ],
+      [
+        "group",
+        "candidate_precapacity_to_avoid_big_m",
+        "transfer_physics"
+      ],
+      [
+        "group",
+        "has_non_synchronous",
+        "reserves"
+      ],
+      [
+        "group",
+        "non_synchronous_limit",
+        "reserves"
+      ],
+      [
+        "group",
+        "penalty_non_synchronous",
+        "reserves"
+      ],
+      [
+        "group",
+        "reference_node",
+        "transfer_physics"
+      ],
+      [
+        "group",
+        "transfer_method",
+        "transfer_physics"
+      ],
+      [
+        "reserve__upDown__connection__node",
+        "increase_reserve_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__connection__node",
+        "large_failure_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__connection__node",
+        "max_share",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__connection__node",
+        "reliability",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__group",
+        "increase_reserve_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__group",
+        "penalty_reserve",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__group",
+        "reservation",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__group",
+        "reserve_duration",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__group",
+        "reserve_method",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__storage",
+        "increase_reserve_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__storage",
+        "large_failure_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__storage",
+        "max_share",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__storage",
+        "reliability",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__unit__node",
+        "increase_reserve_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__unit__node",
+        "large_failure_ratio",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__unit__node",
+        "max_share",
+        "reserves"
+      ],
+      [
+        "reserve__upDown__unit__node",
+        "reliability",
+        "reserves"
       ],
       [
         "storage",
@@ -7145,6 +7314,11 @@
         "user_constraints"
       ],
       [
+        "storage",
+        "is_non_synchronous",
+        "reserves"
+      ],
+      [
         "unit",
         "constraint_capacity_coeff",
         "user_constraints"
@@ -7183,6 +7357,11 @@
         "unit__outputNode",
         "constraint_flow_coeff",
         "user_constraints"
+      ],
+      [
+        "unit__outputNode",
+        "is_non_synchronous",
+        "reserves"
       ]
     ],
     "parameter_value_lists": [
@@ -7202,6 +7381,51 @@
         "user_constraints"
       ],
       [
+        "has_DC",
+        "yes",
+        "transfer_physics"
+      ],
+      [
+        "reserve_methods",
+        "all",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "dynamic_and_large_failure",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "dynamic_only",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "large_failure_only",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "no_reserve",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "timeseries_and_dynamic",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "timeseries_and_large_failure",
+        "reserves"
+      ],
+      [
+        "reserve_methods",
+        "timeseries_only",
+        "reserves"
+      ],
+      [
         "senses",
         "equal",
         "user_constraints"
@@ -7215,12 +7439,51 @@
         "senses",
         "less_than",
         "user_constraints"
+      ],
+      [
+        "transfer_methods_group",
+        "dc_power_flow_with_angles",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "exclusive_mip",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "no_losses_no_variable_cost",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "regular",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "unidirectional",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "use_connection_transfer_methods",
+        "transfer_physics"
+      ],
+      [
+        "transfer_methods_group",
+        "variable_cost_only",
+        "transfer_physics"
       ]
     ],
     "parameter_groups": [
       [
         "constraint",
         "user_constraints"
+      ],
+      [
+        "reserve",
+        "reserves"
       ]
     ]
   }

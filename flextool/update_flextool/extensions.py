@@ -44,7 +44,8 @@ class Extension:
 
     ``classes`` tags those entity classes, every definition on them and every relationship class that has one of
     them as a dimension (with its definitions).  ``definition_patterns`` tags the definitions whose name matches a
-    pattern (``fnmatch``) on any class; ``value_lists`` every entry of those lists; ``value_list_entries`` single
+    pattern (``fnmatch``) on any class; ``definitions`` single ``(class, name)`` definitions (where the same name
+    on another class is core); ``value_lists`` every entry of those lists; ``value_list_entries`` single
     ``(list, value)`` entries of a list that is otherwise core.  A parameter group whose definitions all belong
     to one extension belongs to it."""
     name: str
@@ -52,6 +53,7 @@ class Extension:
     depends_on: tuple[str, ...] = ()
     classes: tuple[str, ...] = ()
     definition_patterns: tuple[str, ...] = ()
+    definitions: tuple[tuple[str, str], ...] = ()
     value_lists: tuple[str, ...] = ()
     value_list_entries: tuple[tuple[str, str], ...] = ()
 
@@ -63,6 +65,22 @@ EXTENSIONS: tuple[Extension, ...] = (
         classes=("constraint",),
         definition_patterns=("constraint_*_coeff",),
         value_lists=("constraint_period_methods", "senses"),
+    ),
+    Extension(
+        name="reserves",
+        title="Reserves",
+        classes=("reserve", "upDown"),
+        definition_patterns=("has_non_synchronous", "non_synchronous_limit", "penalty_non_synchronous",
+                             "is_non_synchronous"),
+        value_lists=("reserve_methods",),
+    ),
+    Extension(
+        name="transfer_physics",
+        title="Transfer physics",
+        definitions=(("connection", "is_DC"), ("connection", "reactance"), ("group", "base_MVA"),
+                     ("group", "reference_node"), ("group", "transfer_method"),
+                     ("group", "candidate_precapacity_to_avoid_big_m")),
+        value_lists=("transfer_methods_group", "has_DC"),
     ),
 )
 
@@ -80,10 +98,20 @@ class DescriptionVariants:
     texts: Mapping[str, str]
 
 
-#: The descriptions that differ by the installed extensions.  None yet: no core description names an item of the user
-#: constraints extension.  ``tests/update_flextool/test_extension_descriptions.py`` checks the resolved descriptions of
-#: every combination of extensions.
-DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = ()
+#: The descriptions that differ by the installed extensions.  ``tests/update_flextool/test_extension_descriptions.py``
+#: checks the resolved descriptions of every combination of extensions.
+DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
+    DescriptionVariants("connection", "startup_method", ("transfer_physics",), {"": (
+        "[choice] Whether the connection has online capacity, and of which kind.\n"
+        "- `no_startup` (default): the connection has **no** online capacity.\n"
+        "- `linear`: **any share** of the capacity can be online.\n"
+        "- `integer`: only **whole units** are online, a MIP that is slower to solve.\n"
+        "- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic "
+        "solve.\n"
+        "- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic "
+        "solve.\n"
+        "- The online capacity **limits** the flows and reserves in both directions, with no minimum load.")}),
+)
 
 
 class ExtensionTagError(ValueError):
@@ -152,6 +180,13 @@ def tag_section(schema: Mapping[str, Any], extensions: Iterable[Extension] = EXT
         for pattern in ext.definition_patterns:
             if (ext.name, pattern) not in matched:
                 raise ExtensionTagError(f"extension {ext.name!r}: pattern {pattern!r} matches no definition")
+    present = {(row[0], row[1]) for row in schema["parameter_definitions"]}
+    for ext in extensions:
+        for key in ext.definitions:
+            if key not in present:
+                raise ExtensionTagError(f"extension {ext.name!r} names definition {key[0]}.{key[1]}, not in the "
+                                        "schema")
+            _set_tag(definition_tags, key, ext.name, "definition")
 
     # A parameter group whose definitions all belong to one extension belongs to it.
     group_tags: dict[str, set[str | None]] = {}

@@ -30,12 +30,20 @@ from flextool.update_flextool.extensions import (
     FIRST_VERSION,
     METADATA_PREFIX,
     add_extensions,
+    extension_names,
     read_installed,
 )
 from flextool.update_flextool.initialize_database import initialize_database
 
 UC = "user_constraints"
+RES = "reserves"
+TP = "transfer_physics"
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
+
+
+def _every(version: int) -> dict[str, str]:
+    """The installed-list rows of a database with every extension, written at *version*."""
+    return {METADATA_PREFIX + name: str(version) for name in (RES, TP, UC)}
 
 
 def _quiet(fn, *args, **kwargs):
@@ -113,10 +121,12 @@ def _copy(src: Path, tmp_path: Path, name: str = "db.sqlite") -> Path:
 
 
 def test_new_database_has_every_extension_by_default(full_db) -> None:
-    assert _metadata(full_db) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    assert extension_names() == (RES, TP, UC)
+    assert _metadata(full_db) == _every(FLEXTOOL_DB_VERSION)
     have = _schema_of(full_db)
-    assert "constraint" in have["classes"]
-    assert ("unit", "constraint_capacity_coeff") in have["definitions"]
+    assert {"constraint", "reserve", "upDown", "reserve__upDown__storage"} <= have["classes"]
+    assert {("unit", "constraint_capacity_coeff"), ("group", "non_synchronous_limit"), ("connection", "reactance"),
+            ("group", "transfer_method")} <= have["definitions"]
     assert schema_differs_ro(full_db) is False
 
 
@@ -126,8 +136,16 @@ def test_core_only_database_lacks_the_user_constraint_items(core_db) -> None:
     assert not {d for d in have["definitions"] if d[0] == "constraint" or d[1].startswith("constraint_")}
     assert not {m for m in have["members"] if m[0] in ("senses", "constraint_period_methods")}
     assert "constraint" not in have["groups"]  # the group whose definitions are all user constraints
+    # nor reserves nor transfer physics
+    assert not {"reserve", "upDown", "reserve__upDown__group", "reserve__upDown__storage"} & have["classes"]
+    assert not {("group", "non_synchronous_limit"), ("storage", "is_non_synchronous"), ("connection", "is_DC"),
+                ("connection", "reactance"), ("group", "transfer_method"), ("group", "base_MVA")} & have["definitions"]
+    assert not {m for m in have["members"] if m[0] in ("reserve_methods", "transfer_methods_group", "has_DC")}
+    assert "reserve" not in have["groups"]
     # core stays
-    assert {("unit", "efficiency"), ("node", "inflow"), ("model", "version")} <= have["definitions"]
+    assert {("unit", "efficiency"), ("node", "inflow"), ("model", "version"), ("connection", "transfer_method"),
+            ("group", "has_inertia")} <= have["definitions"]
+    assert any(m[0] == "transfer_methods" for m in have["members"])  # the connection's list stays
     assert _metadata(core_db) == {}
     # not stale: it matches core + its (empty) installed list
     assert schema_differs_ro(core_db) is False
@@ -161,8 +179,11 @@ def test_adding_the_extension_gives_the_full_schema(core_db, full_db, tmp_path) 
     path = _copy(core_db, tmp_path)
     added = _quiet(add_extensions, str(path), [UC])
     assert added == {UC}
-    assert _schema_of(path) == _schema_of(full_db)
     assert _metadata(path) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    assert schema_differs_ro(path) is False
+    assert _quiet(add_extensions, str(path), [RES, TP]) == {RES, TP}
+    assert _schema_of(path) == _schema_of(full_db)
+    assert _metadata(path) == _every(FLEXTOOL_DB_VERSION)
     assert schema_differs_ro(path) is False
     before = _schema_of(path)
     assert _quiet(add_extensions, str(path), [UC]) == set()  # already installed: nothing to do
@@ -205,7 +226,7 @@ def test_upgrade_marks_every_extension_installed(v86_schema_db_url, tmp_path) ->
     _quiet(migrate_database, str(path), up_to=FIRST_VERSION - 1, keep_copy=False)
     at_87 = _schema_rows(path)
     _quiet(migrate_database, str(path), up_to=FIRST_VERSION, keep_copy=False)
-    assert _metadata(path) == {METADATA_PREFIX + UC: str(FIRST_VERSION)}
+    assert _metadata(path) == _every(FIRST_VERSION)
     # step 88 changes no class, definition (with its default, type and description), list member or group
     rows = _schema_rows(path)
     assert {k: v for k, v in rows.items() if k != "version"} == {k: v for k, v in at_87.items() if k != "version"}
@@ -286,14 +307,14 @@ def test_command_line_creates_lists_and_adds(tmp_path, capsys) -> None:
 
     every, core = tmp_path / "every.sqlite", tmp_path / "core.sqlite"
     assert _quiet(main, ["new", str(every)]) == 0
-    assert _metadata(every) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    assert _metadata(every) == _every(FLEXTOOL_DB_VERSION)
     assert _quiet(main, ["new", str(core), "--core-only"]) == 0
     assert _metadata(core) == {}
     assert _quiet(main, ["new", str(core)]) == 1  # exists
     capsys.readouterr()
     assert main(["list", str(core)]) == 0
     assert f"[ ] {UC}" in capsys.readouterr().out
-    assert _quiet(main, ["add", str(core), UC]) == 0
+    assert _quiet(main, ["add", str(core), UC, RES, TP]) == 0
     assert main(["list", str(core)]) == 0
     assert f"[x] {UC}" in capsys.readouterr().out
     assert _schema_of(core) == _schema_of(every)

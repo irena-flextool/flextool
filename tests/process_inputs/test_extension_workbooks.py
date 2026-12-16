@@ -11,8 +11,9 @@ Hand-derived expectations, from ``extensions.EXTENSIONS`` (user constraints: the
 - a core-only database has no definition named ``constraint*`` and no ``constraint`` class, so its workbook has no
   sheet that names one (the per-class sheets follow the database; the ``unpack_map_params`` sheets
   ``unit_constraint_c``, ``storage_constraint_c`` ... must too) and no ``flextool_extension`` row;
-- a database with every extension writes the row ``flextool_extension:user_constraints`` with the data version it was
-  written at (88), and its workbook comes back with ``{user_constraints}``; the core-only one comes back core only;
+- a database with every extension writes the rows ``flextool_extension:<name>`` (reserves, transfer_physics,
+  user_constraints) with the data version they were written at (88), and its workbook comes back with all three; the
+  core-only one comes back core only;
 - the unit ``u`` with ``constraint_capacity_coeff`` (``c1`` | 2) in alternative ``Base``: imported from a workbook
   that lists no extension, the target gets user constraints, the log line names the ``constraint`` class (the entity
   ``c1``) and ``unit.constraint_capacity_coeff``, and the value is there.
@@ -33,6 +34,7 @@ from flextool.update_flextool.extensions import METADATA_PREFIX
 from flextool.update_flextool.initialize_database import initialize_database
 
 UC = "user_constraints"
+EVERY = frozenset({"reserves", "transfer_physics", UC})
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
 
@@ -113,11 +115,11 @@ def test_full_export_carries_the_installed_list(workbooks) -> None:
     texts = _sheet_texts(workbooks["full"])
     assert "unit_constraint_c" in texts
     info = detect_excel_format(workbooks["full"])
-    assert info.version == FLEXTOOL_DB_VERSION and info.extensions == {UC}
+    assert info.version == FLEXTOOL_DB_VERSION and info.extensions == EVERY
     assert detect_excel_format(workbooks["core"]).extensions == frozenset()
 
 
-@pytest.mark.parametrize("name, installed", [("core", {}), ("full", {UC: str(FLEXTOOL_DB_VERSION)})])
+@pytest.mark.parametrize("name, installed", [("core", {}), ("full", dict.fromkeys(EVERY, str(FLEXTOOL_DB_VERSION)))])
 def test_round_trip_keeps_the_extensions(workbooks, tmp_path, name, installed) -> None:
     from flextool.process_inputs.workbook_import import import_workbook
 

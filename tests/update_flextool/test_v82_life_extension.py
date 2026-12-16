@@ -32,6 +32,7 @@ from tests.db_utils import as_v85_writes, as_written_now, name_at_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import import_sections
 
 NAMES = ("life_extension_cost", "life_extension_years")
 CLASSES = ("unit", "connection", "node")
@@ -59,7 +60,7 @@ def _state(url: str) -> dict:
 
 def _shipped() -> dict[tuple[str, str], tuple]:
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+        schema = import_sections(json.load(f))  # each description as a database with every extension has it
     types: dict[tuple[str, str], list] = {}
     for cls, name, typ, rank in schema["parameter_types"]:
         types.setdefault((cls, name), []).append((typ, rank))

@@ -132,7 +132,8 @@ def test_the_guard_finds_a_base_naming_an_extension_item() -> None:
     row = next(r for r in schema["parameter_definitions"] if r[:2] == ["unit", "efficiency"])
     row[4] = "Weighted by `conversion_flow_coeff` and `constraint_flow_coeff`."
     assert _guard_failures(schema, shipped_tags()) == [
-        "unit.efficiency with core only names ['constraint_flow_coeff']"]
+        f"unit.efficiency with {combination} names ['constraint_flow_coeff']"
+        for combination in ("core only", "reserves", "transfer_physics", "reserves+transfer_physics")]
     row[4] = {"base": "Weighted by `conversion_flow_coeff`.",
               "variants": {UC: "Weighted by `conversion_flow_coeff` and `constraint_flow_coeff`."}}
     assert _guard_failures(schema, shipped_tags()) == []
@@ -140,7 +141,7 @@ def test_the_guard_finds_a_base_naming_an_extension_item() -> None:
     two = copy.deepcopy(schema)
     two_row = next(r for r in two["parameter_definitions"] if r[:2] == ["unit", "efficiency"])
     two_row[4] = {"base": "b", "variants": {"other+" + UC: "x"}}
-    assert _object_failures(two, {UC: (), "other": ()}) == [
+    assert _object_failures(two, {**shipped_tags().dependencies, "other": ()}) == [
         f"unit/efficiency: variants ['other+{UC}'], wanted ['other', 'other+{UC}', '{UC}']"]
 
 

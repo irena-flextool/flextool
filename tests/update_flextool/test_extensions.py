@@ -31,6 +31,8 @@ from flextool.update_flextool.extensions import (
 )
 
 UC = "user_constraints"
+RES = "reserves"
+TP = "transfer_physics"
 
 
 def _schema() -> dict:
@@ -39,8 +41,8 @@ def _schema() -> dict:
 
 def test_user_constraint_items_are_tagged() -> None:
     tags = shipped_tags()
-    assert tags.dependencies == {UC: ()}
-    assert tags.classes == {"constraint": UC}
+    assert tags.dependencies == {UC: (), RES: (), TP: ()}
+    assert {cls for cls, ext in tags.classes.items() if ext == UC} == {"constraint"}
     for item in [("constraint", "sense"), ("constraint", "constant"), ("constraint", "constraint_period_method"),
                  ("unit", "constraint_capacity_coeff"), ("unit", "constraint_online_coeff"),
                  ("connection", "constraint_invested_capacity_coeff"),
@@ -60,7 +62,59 @@ def test_user_constraint_items_are_tagged() -> None:
         ("constraint_period_methods", "per_timestep"), ("constraint_period_methods", "period_total"),
         ("constraint_period_methods", "window_total")}
     # the parameter group of the constraint class holds only user-constraint definitions
-    assert tags.parameter_groups == {"constraint": UC}
+    assert tags.parameter_groups["constraint"] == UC
+
+
+def test_reserve_items_are_tagged() -> None:
+    """Reserves (design §2): the ``reserve`` and ``upDown`` classes with every reserve relationship and its
+    parameters, the ``reserve_methods`` list and the non-synchronous limits."""
+    tags = shipped_tags()
+    assert {cls for cls, ext in tags.classes.items() if ext == RES} == {
+        "reserve", "upDown", "reserve__upDown__group", "reserve__upDown__unit__node",
+        "reserve__upDown__connection__node", "reserve__upDown__storage"}
+    for item in [("reserve__upDown__group", "reserve_method"), ("reserve__upDown__group", "penalty_reserve"),
+                 ("reserve__upDown__group", "reservation"), ("reserve__upDown__storage", "max_share"),
+                 ("reserve__upDown__unit__node", "large_failure_ratio"),
+                 ("reserve__upDown__connection__node", "reliability"),
+                 ("group", "has_non_synchronous"), ("group", "non_synchronous_limit"),
+                 ("group", "penalty_non_synchronous"), ("unit__outputNode", "is_non_synchronous"),
+                 ("storage", "is_non_synchronous")]:
+        assert tags.definitions[item] == RES, item
+    assert {e for e, ext in tags.value_list_entries.items() if ext == RES} == {
+        ("reserve_methods", m) for m in ("no_reserve", "timeseries_only", "dynamic_only", "large_failure_only",
+                                         "timeseries_and_dynamic", "timeseries_and_large_failure",
+                                         "dynamic_and_large_failure", "all")}
+    assert tags.parameter_groups["reserve"] == RES
+    # inertia and the solve-detail reduction entries are not reserves
+    for item in [("group", "has_inertia"), ("group", "inertia_limit"), ("unit__outputNode", "inertia_constant")]:
+        assert item not in tags.definitions, item
+    assert ("reduce_system_detail_methods", "reserves") not in tags.value_list_entries
+    assert "network" not in tags.parameter_groups
+
+
+def test_transfer_physics_items_are_tagged() -> None:
+    """Transfer physics (design §2): DC power flow; the group's ``transfer_method`` with its own list, while the
+    connection's ``transfer_method`` and its list stay core."""
+    tags = shipped_tags()
+    assert {d for d, ext in tags.definitions.items() if ext == TP} == {
+        ("connection", "is_DC"), ("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
+        ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m")}
+    assert TP not in tags.classes.values()
+    assert ("connection", "transfer_method") not in tags.definitions
+    assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_with_angles")] == TP
+    assert tags.value_list_entries[("transfer_methods_group", "regular")] == TP
+    assert tags.value_list_entries[("has_DC", "yes")] == TP
+    assert ("transfer_methods", "regular") not in tags.value_list_entries
+
+
+def test_a_single_definition_rule_tags_only_that_class() -> None:
+    schema = {"entity_classes": [["a", []], ["b", []]],
+              "parameter_definitions": [["a", "p", None, None, "", None], ["b", "p", None, None, "", None]],
+              "parameter_value_lists": []}
+    section = tag_section(schema, (Extension("ext_a", "A", definitions=(("a", "p"),)),))
+    assert section["parameter_definitions"] == [["a", "p", "ext_a"]]
+    with pytest.raises(ExtensionTagError, match="names definition a.q"):
+        tag_section(schema, (Extension("ext_a", "A", definitions=(("a", "q"),)),))
 
 
 def test_every_coeff_on_every_class_is_tagged() -> None:
@@ -117,13 +171,17 @@ def test_rules_class_dimensions_conflicts_and_dependencies() -> None:
 
 
 def test_uninstalled_items() -> None:
-    nothing = uninstalled_items([UC])
-    assert not (nothing.classes or nothing.definitions or nothing.value_list_entries)
-    missing = uninstalled_items([])
+    nothing = uninstalled_items([UC, RES, TP])
+    assert not (nothing.classes or nothing.definitions or nothing.value_list_entries or nothing.parameter_groups)
+    missing = uninstalled_items([RES, TP])
     assert missing.classes == {"constraint"}
     assert ("constraint", "sense") in missing.definitions and ("unit", "efficiency") not in missing.definitions
     assert ("senses", "equal") in missing.value_list_entries
     assert missing.parameter_groups == {"constraint"}
+    core = uninstalled_items([])
+    assert core.classes >= {"constraint", "reserve", "upDown", "reserve__upDown__storage"}
+    assert ("group", "reactance") not in core.definitions and ("connection", "reactance") in core.definitions
+    assert core.parameter_groups == {"constraint", "reserve"}
 
 
 def test_tags_never_reach_a_database(schema_db_url: str) -> None:

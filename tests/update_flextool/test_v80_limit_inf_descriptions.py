@@ -39,6 +39,7 @@ from tests.db_utils import before_v86_text, before_v87_text, json_to_db, names_b
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import import_sections
 
 RENAMED = {("group", old): ("group", new) for old, new in v80.V80_CAPACITY_MARGIN_RENAMES.items()}
 #: Stored before the step: (alternative index, parameter, value) on group stoch_g.
@@ -77,7 +78,7 @@ def _shipped() -> tuple[dict, dict[str, list[str]]]:
     edited is the 4.8.0 one (:func:`tests.db_utils.before_v86_text`), a text v87 edited the one before it
     (:func:`tests.db_utils.before_v87_text`)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+        schema = import_sections(json.load(f))  # each description as a database with every extension has it
     lists: dict[str, list[str]] = {}
     for name, value in schema["parameter_value_lists"]:
         lists.setdefault(name, []).append(value)

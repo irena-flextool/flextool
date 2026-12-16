@@ -64,6 +64,7 @@ from tests.db_utils import as_v85_writes, before_v87_text, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import import_sections
 
 
 PREFIX = m.BEHAVIOUR_CHANGE_MARKER_PREFIX
@@ -150,7 +151,7 @@ def _shipped() -> dict:
     its text is unchanged).  What v87 edited (the window_total sentences of ``constraint_period_method``) is undone
     (:func:`tests.db_utils.before_v87_text`)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+        schema = import_sections(json.load(f))  # each description as a database with every extension has it
     v83_back = {key: old for key, (old, _new) in v83._v83_superseded_texts().items()}
     later = {key: "".join(sentences)
              for key, sentences in {**v80._v80_suffixes(), **v80._v80_piecewise_sentences()}.items()}

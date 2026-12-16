@@ -26,6 +26,7 @@ from flextool.update_flextool.db_migration.runner import VERSION_TEXT
 
 from tests.update_flextool._rerun import v75b_url
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import resolve_description
 
 
 ABSENT = ("unit", "min_load")  # deleted before the step: it must not be re-created
@@ -77,7 +78,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 def _shipped() -> dict[tuple[str, str], str]:
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        return {(row[0], row[1]): row[4] for row in json.load(f)["parameter_definitions"]}
+        return {(row[0], row[1]): resolve_description(row[4]) for row in json.load(f)["parameter_definitions"]}
 
 
 def _bracket(text: str) -> str:
