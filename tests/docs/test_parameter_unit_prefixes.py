@@ -18,13 +18,16 @@ from flextool.engine.autoscale._quantity_types import (
     UNIT_OVERRIDES,
     QuantityType,
 )
+from flextool.update_flextool.extensions import resolve_description
 
 
 def _definitions() -> dict[tuple[str, str], str]:
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     # Keyed like PARAMETER_TYPES: (parameter, class).
-    return {(row[1], row[0]): row[4] or "" for row in schema["parameter_definitions"]}
+    # A description with extension variants: the text of a database with every extension (the variants keep its
+    # unit bracket; tests/docs/test_description_layout.py checks the layout of each).
+    return {(row[1], row[0]): resolve_description(row[4]) or "" for row in schema["parameter_definitions"]}
 
 
 DEFINITIONS = _definitions()

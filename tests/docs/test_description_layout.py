@@ -131,8 +131,18 @@ def _schema() -> dict:
 
 
 SCHEMA = _schema()
-DEFINITIONS = {f"{row[0]}.{row[1]}": row[4] or "" for row in SCHEMA["parameter_definitions"]}
-CLASSES = {row[0]: row[2] or "" for row in SCHEMA["entity_classes"] if row[2]}
+
+
+def _texts(key: str, description) -> dict[str, str]:
+    """``{key: text}`` of one description; one key per text of a description with extension variants
+    (``key[base]``, ``key[<ext>+<ext>]``): every text a database can get is laid out."""
+    if not isinstance(description, dict):
+        return {key: description or ""}
+    return {f"{key}[base]": description["base"]} | {f"{key}[{k}]": t for k, t in description["variants"].items()}
+
+
+DEFINITIONS = {k: t for row in SCHEMA["parameter_definitions"] for k, t in _texts(f"{row[0]}.{row[1]}", row[4]).items()}
+CLASSES = {k: t for row in SCHEMA["entity_classes"] if row[2] for k, t in _texts(row[0], row[2]).items()}
 
 
 @pytest.mark.parametrize("key", sorted(DEFINITIONS))
