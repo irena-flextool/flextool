@@ -132,10 +132,8 @@ def test_the_guard_finds_a_base_naming_an_extension_item() -> None:
     row = next(r for r in schema["parameter_definitions"] if r[:2] == ["unit", "efficiency"])
     row[4] = "Weighted by `conversion_flow_coeff` and `constraint_flow_coeff`."
     assert _guard_failures(schema, shipped_tags()) == [
-        f"unit.efficiency with {combination} names ['constraint_flow_coeff']"
-        for combination in ("core only", "complex_investments", "reserves", "transfer_physics",
-                            "complex_investments+reserves", "complex_investments+transfer_physics",
-                            "reserves+transfer_physics", "complex_investments+reserves+transfer_physics")]
+        f"unit.efficiency with {variant_key(combination) or 'core only'} names ['constraint_flow_coeff']"
+        for combination in extensions._combinations(sorted(set(shipped_tags().dependencies) - {UC}))]
     row[4] = {"base": "Weighted by `conversion_flow_coeff`.",
               "variants": {UC: "Weighted by `conversion_flow_coeff` and `constraint_flow_coeff`."}}
     assert _guard_failures(schema, shipped_tags()) == []

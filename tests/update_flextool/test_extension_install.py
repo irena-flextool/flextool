@@ -39,12 +39,14 @@ UC = "user_constraints"
 RES = "reserves"
 TP = "transfer_physics"
 CI = "complex_investments"
+ST = "stochastics"
+CS = "complex_solves"
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
 
 def _every(version: int) -> dict[str, str]:
     """The installed-list rows of a database with every extension, written at *version*."""
-    return {METADATA_PREFIX + name: str(version) for name in (CI, RES, TP, UC)}
+    return {METADATA_PREFIX + name: str(version) for name in (CI, CS, RES, ST, TP, UC)}
 
 
 def _quiet(fn, *args, **kwargs):
@@ -122,7 +124,7 @@ def _copy(src: Path, tmp_path: Path, name: str = "db.sqlite") -> Path:
 
 
 def test_new_database_has_every_extension_by_default(full_db) -> None:
-    assert extension_names() == (CI, RES, TP, UC)
+    assert extension_names() == (CI, CS, RES, ST, TP, UC)
     assert _metadata(full_db) == _every(FLEXTOOL_DB_VERSION)
     have = _schema_of(full_db)
     assert {"constraint", "reserve", "upDown", "reserve__upDown__storage"} <= have["classes"]
@@ -205,6 +207,48 @@ def test_core_only_database_has_plain_investment_only(core_db, full_db, tmp_path
     assert fields(path) == fields(with_ci)
 
 
+def test_core_only_database_has_no_stochastics_or_complex_solves(core_db, full_db, tmp_path) -> None:
+    """A core-only database keeps rolling and nested solves and the plain storage bindings, and has none of the
+    stochastic or complex-solve items; adding them gives the shipped entries of ``storage_binding_methods`` in the
+    shipped order."""
+    have = _schema_of(core_db)
+    assert not {("solve", "stochastic_branches"), ("solve", "dispatch_realization_method"),
+                ("solve", "invest_solve_branching_method"), ("group", "include_stochastics"),
+                ("solve", "decomposition"), ("solve", "benders_max_iter"), ("group", "decomposition_method"),
+                ("timeset", "representative_period_weights"), ("solve", "representative_period_storage_window"),
+                ("group", "use_for_representative_periods"), ("solve", "reduce_system_detail_method"),
+                ("solve", "reduce_unit_detail_method"), ("solve", "plans_to_lower_solve_periods")} & have["definitions"]
+    assert {("solve", "contains_solves"), ("solve", "solve_mode"), ("solve", "rolling_solve_horizon"),
+            ("solve", "realized_periods"), ("storage", "storage_nested_method"),
+            ("timeset", "timeset_weights")} <= have["definitions"]
+    assert not {m for m in have["members"] if m[0] in ("dispatch_realization_methods", "invest_solve_branching_methods",
+                                                      "decomposition_schemes", "decomposition_methods",
+                                                      "reduce_system_detail_methods", "reduce_unit_detail_methods")}
+    full_binding = _list_entries(full_db, "storage_binding_methods")
+    assert _list_entries(core_db, "storage_binding_methods") == [v for v in full_binding
+                                                                 if not v.endswith("_blended_weights")]
+    path = _copy(core_db, tmp_path)
+    assert _quiet(add_extensions, str(path), [CS, ST]) == {CS, ST}
+    assert _list_entries(path, "storage_binding_methods") == full_binding
+
+
+def test_representative_periods_tool_installs_complex_solves(core_db, tmp_path, capsys) -> None:
+    """The representative-periods tool writes ``representative_period_weights`` into a core-only database: it first
+    installs complex solves and says so."""
+    from spinedb_api import Map
+
+    from flextool.representative_periods.preprocess import _write_results_to_db
+    path = _copy(core_db, tmp_path)
+    _write_results_to_db(f"sqlite:///{path.as_posix()}", "rp", "rp_alt", "y2020",
+                         Map(["t0001"], [24.0]), Map(["t0001"], [Map(["t0001"], [1.0])]), {})
+    assert "Installed the extension Complex solves (complex_solves): the representative periods need it." in (
+        capsys.readouterr().out)
+    with open_database_mapping(f"sqlite:///{path.as_posix()}") as db:
+        assert read_installed(db) == {CS}
+        assert [v["entity_name"] for v in db.get_items("parameter_value")
+                if v["parameter_definition_name"] == "representative_period_weights"] == ["rp"]
+
+
 def test_selection_for_a_data_template_is_refused(tmp_path) -> None:
     template = package_data_path("schemas/canonical_databases/howto_demand.json")
     with pytest.raises(ValueError, match="selection"):
@@ -235,7 +279,7 @@ def test_adding_the_extension_gives_the_full_schema(core_db, full_db, tmp_path) 
     assert added == {UC}
     assert _metadata(path) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
     assert schema_differs_ro(path) is False
-    assert _quiet(add_extensions, str(path), [RES, TP, CI]) == {RES, TP, CI}
+    assert _quiet(add_extensions, str(path), [RES, TP, CI, ST, CS]) == {RES, TP, CI, ST, CS}
     assert _schema_of(path) == _schema_of(full_db)
     assert _metadata(path) == _every(FLEXTOOL_DB_VERSION)
     assert schema_differs_ro(path) is False
@@ -368,7 +412,7 @@ def test_command_line_creates_lists_and_adds(tmp_path, capsys) -> None:
     capsys.readouterr()
     assert main(["list", str(core)]) == 0
     assert f"[ ] {UC}" in capsys.readouterr().out
-    assert _quiet(main, ["add", str(core), UC, RES, TP, CI]) == 0
+    assert _quiet(main, ["add", str(core), UC, RES, TP, CI, ST, CS]) == 0
     assert main(["list", str(core)]) == 0
     assert f"[x] {UC}" in capsys.readouterr().out
     assert _schema_of(core) == _schema_of(every)
@@ -426,7 +470,7 @@ def test_leaving_out_extensions_of_a_new_database(full_db, tmp_path) -> None:
 
     path = _copy(full_db, tmp_path)
     with open_database_mapping(f"sqlite:///{path}") as db:
-        assert remove_from_new(db, [RES, TP, CI]) == {RES, TP, CI}
+        assert remove_from_new(db, [RES, TP, CI, ST, CS]) == {RES, TP, CI, ST, CS}
         db.commit_session("left out")
     expected = tmp_path / "uc.sqlite"
     _quiet(initialize_database, str(SCHEMA), str(expected), extensions=(UC,))

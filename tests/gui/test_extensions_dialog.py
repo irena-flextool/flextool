@@ -3,7 +3,8 @@ dialog of an input source (right-click → Database extensions…).
 
 Expected schema items follow the tag table of the extensions (``docs/terminal_workflow.md``, Database extensions):
 user constraints = the ``constraint`` class; reserves = the ``reserve`` and ``upDown`` classes; transfer physics =
-``connection.reactance`` among others; complex investments = ``unit.lifetime_method`` among others;
+``connection.reactance`` among others; complex investments = ``unit.lifetime_method`` among others; stochastics =
+``solve.stochastic_branches`` among others; complex solves = ``solve.decomposition`` among others;
 ``unit.efficiency`` is core.
 
 Run headless (no Tk on the live display):
@@ -29,7 +30,7 @@ from flextool.gui.dialogs.extensions_dialog import (
 )
 from flextool.update_flextool.initialize_database import initialize_database
 
-EVERY = ("complex_investments", "reserves", "transfer_physics", "user_constraints")
+EVERY = ("complex_investments", "complex_solves", "reserves", "stochastics", "transfer_physics", "user_constraints")
 SCHEMA = str(package_data_path("schemas/spinedb_schema.json"))
 
 
@@ -104,6 +105,8 @@ def test_add_empty_database_gets_the_chosen_extensions(tmp_path, monkeypatch, qu
     assert ("unit", "efficiency") in _definitions(db)
     assert (("connection", "reactance") in _definitions(db)) is ("transfer_physics" in choice)
     assert (("unit", "lifetime_method") in _definitions(db)) is ("complex_investments" in choice)
+    assert (("solve", "stochastic_branches") in _definitions(db)) is ("stochastics" in choice)
+    assert (("solve", "decomposition") in _definitions(db)) is ("complex_solves" in choice)
     assert _installed(db) == installed
 
 
@@ -167,9 +170,9 @@ def test_the_new_database_choice_opens_with_every_extension_and_core_only_gives_
     dialog = NewDatabaseExtensionsDialog(root, "new.sqlite")
     assert _ticked(dialog.rows) == set(EVERY) and _enabled(dialog.rows) == set(EVERY)
     dialog.rows.boxes["reserves"].invoke()                  # untick one
-    assert _ticked(dialog.rows) == {"complex_investments", "transfer_physics", "user_constraints"}
+    assert _ticked(dialog.rows) == set(EVERY) - {"reserves"}
     dialog.create()
-    assert dialog.result == ("complex_investments", "transfer_physics", "user_constraints")
+    assert dialog.result == tuple(name for name in EVERY if name != "reserves")
     dialog = NewDatabaseExtensionsDialog(root, "new.sqlite")
     [b for b in _buttons(dialog) if b.cget("text") == "Core only"][0].invoke()
     dialog.create()
@@ -201,7 +204,7 @@ def test_the_extensions_dialog_adds_the_ticked_extension(root, tmp_path, caplog)
     assert _installed(db) == {"user_constraints"} and "constraint" in _classes(db)
     assert "reserve" not in _classes(db)
     assert _ticked(dialog.rows) == {"user_constraints"}
-    assert _enabled(dialog.rows) == {"complex_investments", "reserves", "transfer_physics"}
+    assert _enabled(dialog.rows) == set(EVERY) - {"user_constraints"}
     assert any("user_constraints" in record.getMessage() for record in caplog.records)
     dialog.cancel()
 

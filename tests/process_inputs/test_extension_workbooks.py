@@ -34,7 +34,7 @@ from flextool.update_flextool.extensions import METADATA_PREFIX
 from flextool.update_flextool.initialize_database import initialize_database
 
 UC = "user_constraints"
-EVERY = frozenset({"complex_investments", "reserves", "transfer_physics", UC})
+EVERY = frozenset({"complex_investments", "complex_solves", "reserves", "stochastics", "transfer_physics", UC})
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
 

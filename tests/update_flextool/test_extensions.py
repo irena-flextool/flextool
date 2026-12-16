@@ -34,6 +34,8 @@ UC = "user_constraints"
 RES = "reserves"
 TP = "transfer_physics"
 CI = "complex_investments"
+ST = "stochastics"
+CS = "complex_solves"
 
 
 def _schema() -> dict:
@@ -42,7 +44,7 @@ def _schema() -> dict:
 
 def test_user_constraint_items_are_tagged() -> None:
     tags = shipped_tags()
-    assert tags.dependencies == {UC: (), RES: (), TP: (), CI: ()}
+    assert tags.dependencies == {UC: (), RES: (), TP: (), CI: (), ST: (), CS: ()}
     assert {cls for cls, ext in tags.classes.items() if ext == UC} == {"constraint"}
     for item in [("constraint", "sense"), ("constraint", "constant"), ("constraint", "constraint_period_method"),
                  ("unit", "constraint_capacity_coeff"), ("unit", "constraint_online_coeff"),
@@ -86,10 +88,10 @@ def test_reserve_items_are_tagged() -> None:
                                          "timeseries_and_dynamic", "timeseries_and_large_failure",
                                          "dynamic_and_large_failure", "all")}
     assert tags.parameter_groups["reserve"] == RES
-    # inertia and the solve-detail reduction entries are not reserves
+    # inertia is not reserves; the solve-detail reduction entries are complex solves (one tag per item)
     for item in [("group", "has_inertia"), ("group", "inertia_limit"), ("unit__outputNode", "inertia_constant")]:
         assert item not in tags.definitions, item
-    assert ("reduce_system_detail_methods", "reserves") not in tags.value_list_entries
+    assert tags.value_list_entries[("reduce_system_detail_methods", "reserves")] == CS
     assert "network" not in tags.parameter_groups
 
 
@@ -159,6 +161,44 @@ def test_complex_investment_items_are_tagged() -> None:
     assert tags.parameter_groups["retirement"] == CI and "investment" not in tags.parameter_groups
 
 
+def test_stochastic_and_complex_solve_items_are_tagged() -> None:
+    """Stochastics: the branches, the realization and branching methods, the group's ``include_stochastics``.
+    Complex solves: Benders, representative periods (with the ``*_blended_weights`` entries of
+    ``storage_binding_methods``), the solve-level detail reduction (every entry, also those naming parts of other
+    extensions) and ``plans_to_lower_solve_periods``.  Rolling and nested solves stay core; neither extension
+    depends on the other."""
+    tags = shipped_tags()
+    assert tags.titles[ST] == "Stochastics" and tags.titles[CS] == "Complex solves"
+    assert tags.dependencies[ST] == () and tags.dependencies[CS] == ()
+    assert {ST, CS}.isdisjoint(tags.classes.values())
+    for item in [("solve", "stochastic_branches"), ("solve", "dispatch_realization_method"),
+                 ("solve", "invest_solve_branching_method"), ("group", "include_stochastics")]:
+        assert tags.definitions[item] == ST, item
+    for item in [("solve", "decomposition"), ("solve", "benders_max_iter"), ("solve", "benders_tolerance"),
+                 ("solve", "benders_in_out_weight"), ("group", "decomposition_method"),
+                 ("timeset", "representative_period_weights"), ("solve", "representative_period_storage_window"),
+                 ("group", "use_for_representative_periods"), ("solve", "reduce_system_detail_method"),
+                 ("solve", "reduce_unit_detail_method"), ("solve", "plans_to_lower_solve_periods")]:
+        assert tags.definitions[item] == CS, item
+    for item in [("solve", "contains_solves"), ("solve", "solve_mode"), ("solve", "rolling_solve_horizon"),
+                 ("solve", "rolling_solve_jump"), ("solve", "realized_periods"), ("solve", "realized_invest_periods"),
+                 ("solve", "new_stepduration"), ("timeset", "timeset_weights"), ("storage", "storage_nested_method"),
+                 ("group", "co2_max_nested_method"), ("unit", "startup_method")]:
+        assert item not in tags.definitions, item
+    for lst, ext in (("dispatch_realization_methods", ST), ("invest_solve_branching_methods", ST),
+                     ("decomposition_schemes", CS), ("decomposition_methods", CS),
+                     ("reduce_system_detail_methods", CS), ("reduce_unit_detail_methods", CS)):
+        assert {e for (name, _), e in tags.value_list_entries.items() if name == lst} == {ext}, lst
+    assert tags.value_list_entries[("reduce_system_detail_methods", "reserves")] == CS
+    assert tags.value_list_entries[("reduce_system_detail_methods", "dc_power_flow")] == CS
+    binding = {v: e for (name, v), e in tags.value_list_entries.items() if name == "storage_binding_methods"}
+    assert binding == {v: CS for v in ("bind_forward_only_blended_weights", "bind_within_period_blended_weights",
+                                       "bind_within_solve_blended_weights")}
+    assert ("startup_methods", "linear_fix_in_uc") not in tags.value_list_entries
+    assert ("co2_max_nested_methods", "cap_from_upper_level") not in tags.value_list_entries
+    assert "solve_advanced" not in tags.parameter_groups
+
+
 def test_a_single_definition_rule_tags_only_that_class() -> None:
     schema = {"entity_classes": [["a", []], ["b", []]],
               "parameter_definitions": [["a", "p", None, None, "", None], ["b", "p", None, None, "", None]],
@@ -223,9 +263,9 @@ def test_rules_class_dimensions_conflicts_and_dependencies() -> None:
 
 
 def test_uninstalled_items() -> None:
-    nothing = uninstalled_items([UC, RES, TP, CI])
+    nothing = uninstalled_items([UC, RES, TP, CI, ST, CS])
     assert not (nothing.classes or nothing.definitions or nothing.value_list_entries or nothing.parameter_groups)
-    missing = uninstalled_items([RES, TP, CI])
+    missing = uninstalled_items([RES, TP, CI, ST, CS])
     assert missing.classes == {"constraint"}
     assert ("constraint", "sense") in missing.definitions and ("unit", "efficiency") not in missing.definitions
     assert ("senses", "equal") in missing.value_list_entries

@@ -17,6 +17,7 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
+from flextool.update_flextool.extensions import resolve_description
 from flextool.update_flextool.initialize_database import initialize_database
 from tests.update_flextool._rerun import snapshot
 
@@ -52,7 +53,7 @@ def test_price_takes_stochastic_time(v86_url, tmp_path) -> None:
     assert tuple(after["parameter_type_list"]) == ("float", "1d_map", "3d_map")
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
     shipped = next(r for r in schema["parameter_definitions"] if r[:2] == ["commodity", "price"])
-    assert after["description"] == shipped[4]
+    assert after["description"] == resolve_description(shipped[4])  # an upgraded database has every extension
     ranks = sorted((kind, rank) for cls, name, kind, rank in schema["parameter_types"]
                    if (cls, name) == ("commodity", "price"))
     assert ranks == [("float", 0), ("map", 1), ("map", 3)]

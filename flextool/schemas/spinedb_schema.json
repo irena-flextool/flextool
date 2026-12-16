@@ -1233,7 +1233,12 @@
       "price",
       null,
       null,
-      "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price is read **per forecast** when a node of the commodity is in an `include_stochastics` group.\n- Constant, period, time or stochastic time.",
+      {
+        "base": "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price needs the extension **stochastics**.\n- Constant, period or time.",
+        "variants": {
+          "stochastics": "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price is read **per forecast** when a node of the commodity is in an `include_stochastics` group.\n- Constant, period, time or stochastic time."
+        }
+      },
       "basics"
     ],
     [
@@ -1865,7 +1870,12 @@
       "co2_max_nested_method",
       "evenly_over_time",
       "co2_max_nested_methods",
-      "[choice] How a rolling solve splits the group's CO2 limits over its rolls.\n- `evenly_over_time` (default): each roll uses the part of the limit its horizon **reaches by hours**.\n- `cap_from_upper_level`: each roll uses the CO2 that the **upper solve planned** up to the roll's end.\n- Each roll **subtracts** what earlier rolls emitted.\n- A solve with **representative periods** cannot hand such a plan.",
+      {
+        "base": "[choice] How a rolling solve splits the group's CO2 limits over its rolls.\n- `evenly_over_time` (default): each roll uses the part of the limit its horizon **reaches by hours**.\n- `cap_from_upper_level`: each roll uses the CO2 that the **upper solve planned** up to the roll's end.\n- Each roll **subtracts** what earlier rolls emitted.\n- The upper solve hands its plan only with the extension **complex solves**.",
+        "variants": {
+          "complex_solves": "[choice] How a rolling solve splits the group's CO2 limits over its rolls.\n- `evenly_over_time` (default): each roll uses the part of the limit its horizon **reaches by hours**.\n- `cap_from_upper_level`: each roll uses the CO2 that the **upper solve planned** up to the roll's end.\n- Each roll **subtracts** what earlier rolls emitted.\n- A solve with **representative periods** cannot hand such a plan."
+        }
+      },
       "emission"
     ],
     [
@@ -3134,7 +3144,12 @@
       "storage_binding_method",
       "bind_forward_only",
       "storage_binding_methods",
-      "[choice] How the storage state is carried over the timeline and from roll to roll.\n- `bind_forward_only` (default): the state is carried **forward**, without a cycle.\n- `bind_within_timeblock`: the state **cycles** within each timeblock.\n- `bind_within_period`: the state **cycles** within each period.\n- `bind_within_solve`: the state **cycles** over the whole solve.\n- `bind_forward_only_blended_weights`: works as `bind_forward_only` on **representative periods**.\n- `bind_within_period_blended_weights`: works as `bind_within_period` on **representative periods**.\n- `bind_within_solve_blended_weights`: works as `bind_within_solve` on **representative periods**.\n- `bind_intraperiod_blocks`: the state is **constant** within each aggregated block.",
+      {
+        "base": "[choice] How the storage state is carried over the timeline and from roll to roll.\n- `bind_forward_only` (default): the state is carried **forward**, without a cycle.\n- `bind_within_timeblock`: the state **cycles** within each timeblock.\n- `bind_within_period`: the state **cycles** within each period.\n- `bind_within_solve`: the state **cycles** over the whole solve.\n- `bind_intraperiod_blocks`: the state is **constant** within each aggregated block.\n- The methods for **representative periods** need the extension **complex solves**.",
+        "variants": {
+          "complex_solves": "[choice] How the storage state is carried over the timeline and from roll to roll.\n- `bind_forward_only` (default): the state is carried **forward**, without a cycle.\n- `bind_within_timeblock`: the state **cycles** within each timeblock.\n- `bind_within_period`: the state **cycles** within each period.\n- `bind_within_solve`: the state **cycles** over the whole solve.\n- `bind_forward_only_blended_weights`: works as `bind_forward_only` on **representative periods**.\n- `bind_within_period_blended_weights`: works as `bind_within_period` on **representative periods**.\n- `bind_within_solve_blended_weights`: works as `bind_within_solve` on **representative periods**.\n- `bind_intraperiod_blocks`: the state is **constant** within each aggregated block."
+        }
+      },
       "storage"
     ],
     [
@@ -3166,7 +3181,12 @@
       "storage_nested_method",
       "fix_nothing",
       "storage_nested_method",
-      "[choice] How the storage in a lower solve follows the plan of the upper solve (nested solves).\n- `fix_nothing` (default): the storage does **not follow** the plan.\n- `fix_quantity`: the storage ends each horizon **at the planned level**.\n- `follow_quantity`: the storage ends **at least at** the plan, or pays `storage_nested_shortfall_penalty`.\n- `fix_usage`: the storage **uses at most** what the upper solve used.\n- `fix_price`: the end state gets the **upper solve's price** and needs `storage_state_reference_price`.",
+      {
+        "base": "[choice] How the storage in a lower solve follows the plan of the upper solve (nested solves).\n- `fix_nothing` (default): the storage does **not follow** the plan.\n- `fix_quantity`: the storage ends each horizon **at the planned level**.\n- `follow_quantity`: the storage ends **at least at** the plan, or pays `storage_nested_shortfall_penalty`.\n- `fix_usage`: the storage **uses at most** what the upper solve used.\n- `fix_price`: the end state gets the **upper solve's price** and needs `storage_state_reference_price`.\n- The upper solve hands its plan only with the extension **complex solves**.",
+        "variants": {
+          "complex_solves": "[choice] How the storage in a lower solve follows the plan of the upper solve (nested solves).\n- `fix_nothing` (default): the storage does **not follow** the plan.\n- `fix_quantity`: the storage ends each horizon **at the planned level**.\n- `follow_quantity`: the storage ends **at least at** the plan, or pays `storage_nested_shortfall_penalty`.\n- `fix_usage`: the storage **uses at most** what the upper solve used.\n- `fix_price`: the end state gets the **upper solve's price** and needs `storage_state_reference_price`."
+        }
+      },
       "storage"
     ],
     [
@@ -3334,7 +3354,12 @@
       "timeset_weights",
       null,
       null,
-      "[-] Weight of each time step in costs, energy and demand scaling.\n- The weights are **normalised** per period.\n- Forecast branches use the weights of **their period**.\n- It cannot be set **together with** `representative_period_weights`.\n- Index: time step, value: weight.",
+      {
+        "base": "[-] Weight of each time step in costs, energy and demand scaling.\n- The weights are **normalised** per period.\n- Forecast branches use the weights of **their period**.\n- Index: time step, value: weight.",
+        "variants": {
+          "complex_solves": "[-] Weight of each time step in costs, energy and demand scaling.\n- The weights are **normalised** per period.\n- Forecast branches use the weights of **their period**.\n- It cannot be set **together with** `representative_period_weights`.\n- Index: time step, value: weight."
+        }
+      },
       "timeline"
     ],
     [
@@ -7137,8 +7162,18 @@
         []
       ],
       [
+        "complex_solves",
+        "Complex solves",
+        []
+      ],
+      [
         "reserves",
         "Reserves",
+        []
+      ],
+      [
+        "stochastics",
+        "Stochastics",
         []
       ],
       [
@@ -7370,8 +7405,18 @@
       ],
       [
         "group",
+        "decomposition_method",
+        "complex_solves"
+      ],
+      [
+        "group",
         "has_non_synchronous",
         "reserves"
+      ],
+      [
+        "group",
+        "include_stochastics",
+        "stochastics"
       ],
       [
         "group",
@@ -7442,6 +7487,11 @@
         "group",
         "transfer_method",
         "transfer_physics"
+      ],
+      [
+        "group",
+        "use_for_representative_periods",
+        "complex_solves"
       ],
       [
         "model",
@@ -7547,6 +7597,61 @@
         "reserve__upDown__unit__node",
         "reliability",
         "reserves"
+      ],
+      [
+        "solve",
+        "benders_in_out_weight",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "benders_max_iter",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "benders_tolerance",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "decomposition",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "dispatch_realization_method",
+        "stochastics"
+      ],
+      [
+        "solve",
+        "invest_solve_branching_method",
+        "stochastics"
+      ],
+      [
+        "solve",
+        "plans_to_lower_solve_periods",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "reduce_system_detail_method",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "reduce_unit_detail_method",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "representative_period_storage_window",
+        "complex_solves"
+      ],
+      [
+        "solve",
+        "stochastic_branches",
+        "stochastics"
       ],
       [
         "storage",
@@ -7687,6 +7792,11 @@
         "storage",
         "retire_min_total",
         "complex_investments"
+      ],
+      [
+        "timeset",
+        "representative_period_weights",
+        "complex_solves"
       ],
       [
         "unit",
@@ -7866,6 +7976,41 @@
         "complex_investments"
       ],
       [
+        "decomposition_methods",
+        "benders_regional",
+        "complex_solves"
+      ],
+      [
+        "decomposition_methods",
+        "none",
+        "complex_solves"
+      ],
+      [
+        "decomposition_schemes",
+        "benders",
+        "complex_solves"
+      ],
+      [
+        "decomposition_schemes",
+        "none",
+        "complex_solves"
+      ],
+      [
+        "dispatch_realization_methods",
+        "deterministic",
+        "stochastics"
+      ],
+      [
+        "dispatch_realization_methods",
+        "separate_dispatch",
+        "stochastics"
+      ],
+      [
+        "dispatch_realization_methods",
+        "within_solve",
+        "stochastics"
+      ],
+      [
         "end_of_life_methods",
         "closest_seam",
         "complex_investments"
@@ -8016,6 +8161,21 @@
         "complex_investments"
       ],
       [
+        "invest_solve_branching_methods",
+        "investments_after_reveal_period",
+        "stochastics"
+      ],
+      [
+        "invest_solve_branching_methods",
+        "investments_at_reveal_period",
+        "stochastics"
+      ],
+      [
+        "invest_solve_branching_methods",
+        "operations_only",
+        "stochastics"
+      ],
+      [
         "lifetime_methods",
         "no_reinvestment",
         "complex_investments"
@@ -8029,6 +8189,81 @@
         "lifetime_methods",
         "reinvest_choice",
         "complex_investments"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "dc_power_flow",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "inertia",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "inertia_non_synchronous",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "non_synchronous",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "none",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "reserves",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "reserves_inertia_non_synchronous",
+        "complex_solves"
+      ],
+      [
+        "reduce_system_detail_methods",
+        "reserves_inertia_non_synchronous_dc_power_flow",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "integers",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "integers_min_limits",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "integers_ramps",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "integers_ramps_min_limits",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "none",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "online",
+        "complex_solves"
+      ],
+      [
+        "reduce_unit_detail_methods",
+        "online_ramps",
+        "complex_solves"
       ],
       [
         "reserve_methods",
@@ -8084,6 +8319,21 @@
         "senses",
         "less_than",
         "user_constraints"
+      ],
+      [
+        "storage_binding_methods",
+        "bind_forward_only_blended_weights",
+        "complex_solves"
+      ],
+      [
+        "storage_binding_methods",
+        "bind_within_period_blended_weights",
+        "complex_solves"
+      ],
+      [
+        "storage_binding_methods",
+        "bind_within_solve_blended_weights",
+        "complex_solves"
       ],
       [
         "transfer_methods_group",

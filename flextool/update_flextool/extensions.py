@@ -96,6 +96,25 @@ EXTENSIONS: tuple[Extension, ...] = (
             "retire_no_limit", "retire_period", "retire_total", "retire_period_total", "invest_retire_no_limit",
             "invest_retire_period", "invest_retire_total", "invest_retire_period_total", "cumulative_limits")),
     ),
+    Extension(
+        name="stochastics",
+        title="Stochastics",
+        definition_patterns=("stochastic_branches", "dispatch_realization_method", "invest_solve_branching_method",
+                             "include_stochastics"),
+        value_lists=("dispatch_realization_methods", "invest_solve_branching_methods"),
+    ),
+    Extension(
+        name="complex_solves",
+        title="Complex solves",
+        definition_patterns=("decomposition", "decomposition_method", "benders_*", "representative_period_*",
+                             "use_for_representative_periods", "reduce_system_detail_method",
+                             "reduce_unit_detail_method", "plans_to_lower_solve_periods"),
+        value_lists=("decomposition_schemes", "decomposition_methods", "reduce_system_detail_methods",
+                     "reduce_unit_detail_methods"),
+        value_list_entries=tuple(("storage_binding_methods", value) for value in (
+            "bind_forward_only_blended_weights", "bind_within_period_blended_weights",
+            "bind_within_solve_blended_weights")),
+    ),
 )
 
 
@@ -147,6 +166,8 @@ def _invest_cost_core(unit: str, what: str, extra: str = "") -> str:
 
 
 _CI = ("complex_investments",)
+_ST = ("stochastics",)
+_CS = ("complex_solves",)
 
 
 #: The descriptions that differ by the installed extensions.  ``tests/update_flextool/test_extension_descriptions.py``
@@ -212,6 +233,37 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
     DescriptionVariants("solve", "invest_periods", _CI, {"": (
         "[name] Periods in which the solve can decide investments.\n"
         "- Array, or a 2-D map.")}),
+    DescriptionVariants("commodity", "price", _ST, {"": (
+        "[CUR/MWh or other unit] Price of the commodity.\n"
+        "- A stochastic-time price needs the extension **stochastics**.\n"
+        "- Constant, period or time.")}),
+    DescriptionVariants("storage", "storage_binding_method", _CS, {"": (
+        "[choice] How the storage state is carried over the timeline and from roll to roll.\n"
+        "- `bind_forward_only` (default): the state is carried **forward**, without a cycle.\n"
+        "- `bind_within_timeblock`: the state **cycles** within each timeblock.\n"
+        "- `bind_within_period`: the state **cycles** within each period.\n"
+        "- `bind_within_solve`: the state **cycles** over the whole solve.\n"
+        "- `bind_intraperiod_blocks`: the state is **constant** within each aggregated block.\n"
+        "- The methods for **representative periods** need the extension **complex solves**.")}),
+    DescriptionVariants("timeset", "timeset_weights", _CS, {"": (
+        "[-] Weight of each time step in costs, energy and demand scaling.\n"
+        "- The weights are **normalised** per period.\n"
+        "- Forecast branches use the weights of **their period**.\n"
+        "- Index: time step, value: weight.")}),
+    DescriptionVariants("storage", "storage_nested_method", _CS, {"": (
+        "[choice] How the storage in a lower solve follows the plan of the upper solve (nested solves).\n"
+        "- `fix_nothing` (default): the storage does **not follow** the plan.\n"
+        "- `fix_quantity`: the storage ends each horizon **at the planned level**.\n"
+        "- `follow_quantity`: the storage ends **at least at** the plan, or pays `storage_nested_shortfall_penalty`.\n"
+        "- `fix_usage`: the storage **uses at most** what the upper solve used.\n"
+        "- `fix_price`: the end state gets the **upper solve's price** and needs `storage_state_reference_price`.\n"
+        "- The upper solve hands its plan only with the extension **complex solves**.")}),
+    DescriptionVariants("group", "co2_max_nested_method", _CS, {"": (
+        "[choice] How a rolling solve splits the group's CO2 limits over its rolls.\n"
+        "- `evenly_over_time` (default): each roll uses the part of the limit its horizon **reaches by hours**.\n"
+        "- `cap_from_upper_level`: each roll uses the CO2 that the **upper solve planned** up to the roll's end.\n"
+        "- Each roll **subtracts** what earlier rolls emitted.\n"
+        "- The upper solve hands its plan only with the extension **complex solves**.")}),
 )
 
 

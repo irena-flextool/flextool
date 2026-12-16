@@ -346,6 +346,25 @@ def _build_weights_map(
     return Map(outer_keys, outer_values, index_name="base_period")
 
 
+def _install_complex_solves(db_url: str) -> None:
+    """Install the database extension *complex solves* (it holds ``representative_period_weights``) into the
+    database at *db_url* when it lacks it, and say so.  A database at an older data version than this FlexTool's
+    has every extension (it is migrated before it runs)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.extensions import install_into, shipped_tags
+    from flextool.update_flextool.frozen import read_db_version_ro, sqlite_path_from
+
+    path = sqlite_path_from(db_url)
+    if path is None or read_db_version_ro(path) != FLEXTOOL_DB_VERSION:
+        return
+    with open_database_mapping(db_url) as db:
+        added = install_into(db, ["complex_solves"])
+        if added:
+            db.commit_session("Added the extension complex_solves for representative periods")
+    for name in sorted(added):
+        print(f"Installed the extension {shipped_tags().titles[name]} ({name}): the representative periods need it.")
+
+
 def _write_results_to_db(
     db_url: str,
     timeset_name: str,
@@ -398,12 +417,8 @@ def _write_results_to_db(
                 f"Clear stale representative periods before rewrite: {timeset_name}"
             )
 
+    _install_complex_solves(db_url)
     with open_database_mapping(db_url) as db:
-        # Ensure parameter definition exists for representative_period_weights
-        parameter_definitions = [
-            ("timeset", "representative_period_weights"),
-        ]
-
         # Create alternative
         description = (
             alternative_description
@@ -449,7 +464,6 @@ def _write_results_to_db(
 
         count, errors = import_data(
             db,
-            parameter_definitions=parameter_definitions,
             alternatives=alternatives,
             entities=entities,
             parameter_values=parameter_values,
@@ -460,17 +474,6 @@ def _write_results_to_db(
             for err in errors:
                 print(f"  DB import error: {err}")
             raise RuntimeError(f"Failed to write results: {len(errors)} errors")
-
-        # Tag the lazily-created parameter so it lands under the
-        # solve_advanced group in group-filtered exports.  No-op on
-        # pre-v44 DBs that don't have parameter_groups yet.
-        if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
-            db.add_update_item(
-                "parameter_definition",
-                entity_class_name="timeset",
-                name="representative_period_weights",
-                parameter_group_name="solve_advanced",
-            )
 
         db.commit_session(f"Add representative periods: {timeset_name}")
         print(f"Wrote {count} items to database")

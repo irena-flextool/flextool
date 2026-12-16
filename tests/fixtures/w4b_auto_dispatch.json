@@ -9038,7 +9038,15 @@
       "88"
     ],
     [
+      "flextool_extension:complex_solves",
+      "88"
+    ],
+    [
       "flextool_extension:reserves",
+      "88"
+    ],
+    [
+      "flextool_extension:stochastics",
       "88"
     ],
     [
