@@ -36,6 +36,12 @@ from typing import TYPE_CHECKING, Any
 import spinedb_api as api
 
 from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.engine.input._market_config import (
+    MarketDesign,
+    check_market_designs,
+    market_design,
+    read_market_parameters,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import sqlite_url_string
 
@@ -271,6 +277,11 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "reduce_unit_detail_method",
     "reduce_system_detail_method",
     "rp_storage_window",
+    "market_stages",
+    "decision_offset",
+    "lead_time",
+    "fixing_duration",
+    "fixes",
     "use_row_scaling",
     "scale_the_objective",
     "solver_configs",
@@ -512,6 +523,15 @@ class SolveConfig:
         # solve-name → representative_period_storage_window (hours; the window of the representative-period
         # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
         self.rp_storage_window: dict = rp_storage_window if rp_storage_window is not None else {}
+
+        # The market-stage parameters (``_market_config.MARKET_FIELDS``), solve-name -> authored value, only the
+        # solves that author them: ``market_stages`` of a market design, the timing and ``fixes`` of its stages.
+        # Resolved with their defaults by :meth:`market_design_for`.
+        self.market_stages: dict[str, list[str]] = {}
+        self.decision_offset: dict[str, float] = {}
+        self.lead_time: dict[str, float] = {}
+        self.fixing_duration: dict[str, float] = {}
+        self.fixes: dict[str, dict[str, str]] = {}
 
         # Computed fields — populated by load_from_db after construction.
         self.roll_counter: dict[str, int] = {}
@@ -868,6 +888,8 @@ class SolveConfig:
         # them, so each solve it stands for gets every parameter of its database solve, whatever the order of
         # the reads.
         obj.database_solves = list(solves_temp)
+        for name, values in read_market_parameters(db).items():
+            setattr(obj, name, values)
         obj.roll_counter = obj.make_roll_counter()
         obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():
@@ -888,6 +910,7 @@ class SolveConfig:
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()
         obj._check_rolling_times()
+        check_market_designs(obj, db)
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()
@@ -1906,6 +1929,11 @@ class SolveConfig:
                 f"solve '{solve_name}': representative_period_storage_window = '{raw}' is not a positive number of "
                 "hours (leave it empty to bound each representative block whole).")
         return value
+
+    def market_design_for(self, solve_name: str) -> MarketDesign | None:
+        """The market design of *solve_name* (``solve_mode`` ``market_design``) with its stages and every default
+        resolved (``_market_config.market_design``), ``None`` for any other solve."""
+        return market_design(self, solve_name)
 
     def benders_config_for(self, solve_name: str) -> tuple[int, float, float]:
         """Resolve ``(max_iter, tol, in_out_weight)`` for *solve_name*.

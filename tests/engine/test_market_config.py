@@ -1,0 +1,154 @@
+"""Market designs are read and checked when the input is read (``specs/market_simulation/design.md`` §2–3).
+
+``SolveConfig.load_from_db`` reads the market-stage parameters and stops with an error naming the solve and the
+parameter for each rule of §3.  Databases are built from the schema JSON (``tests/engine/_tiny_model_db.py``);
+nothing is solved.  Spec: ``specs/market_simulation/m1a/spec.md``.
+
+The valid design (the example of design.md §2, hours): ``market`` runs ``day_ahead`` (jump 24, horizon 36,
+decision_offset 12, lead_time 12, fixing_duration 24, fixes online -> thermal, reserve -> all), ``intraday`` (jump 1,
+horizon 6, lead_time 1, fixes flow -> thermal) and ``real_time`` (jump 1, horizon 1, no solve_mode: a stage rolls).
+It passes every rule: the intervals 24, 1, 1 nest (24 / 1 = 24); the horizons cover lead + fixing window (36 >= 12 +
+24, 6 >= 1 + 1 (fixing = the jump), 1 >= 0 + 1); every fixing window is at least the jump; the last stage has no
+lead time and no fixes (= everything).
+"""
+from __future__ import annotations
+
+import pytest
+import spinedb_api as api
+
+from flextool.engine.input._market_config import ALL, DECISION_TYPES
+from flextool.engine.input._solve_config import SolveConfig
+from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.engine import _tiny_model_db as T
+
+
+def _solves(**changes: dict) -> dict[str, dict]:
+    """The valid design; ``changes`` = ``{solve: {parameter: value or None (removed)}}``."""
+    roll = {"solve_mode": "rolling_window"}
+    solves = {
+        "market": T.dispatch_solve(solve_mode="market_design",
+                                   market_stages=T.arr(["day_ahead", "intraday", "real_time"])),
+        "day_ahead": T.dispatch_solve(**roll, rolling_solve_jump=24.0, rolling_solve_horizon=36.0,
+                                      decision_offset=12.0, lead_time=12.0, fixing_duration=24.0,
+                                      fixes=T.tmap({"online": "thermal", "reserve": ALL}, "decision_type")),
+        "intraday": T.dispatch_solve(**roll, rolling_solve_jump=1.0, rolling_solve_horizon=6.0, lead_time=1.0,
+                                     fixes=T.tmap({"flow": "thermal"}, "decision_type")),
+        "real_time": {**T.dispatch_solve(rolling_solve_jump=1.0, rolling_solve_horizon=1.0)},
+        "other": T.dispatch_solve(),
+    }
+    del solves["real_time"]["solve_mode"]
+    for solve, params in changes.items():
+        for par, value in params.items():
+            if value is None:
+                solves[solve].pop(par, None)
+            else:
+                solves[solve][par] = value
+    return solves
+
+
+def _load(tmp_path, *, model_solves=("market",), groups=("thermal",), **changes) -> SolveConfig:
+    url = T.build_db(tmp_path, _solves(**changes), model_solves=list(model_solves), groups=tuple(groups))
+    return SolveConfig.load_from_db_url(url, T.SCENARIO)
+
+
+def _error(tmp_path, **kwargs) -> str:
+    with pytest.raises(FlexToolConfigError) as err:
+        _load(tmp_path, **kwargs)
+    return str(err.value)
+
+
+def test_the_valid_design_loads_with_its_defaults(tmp_path) -> None:
+    design = _load(tmp_path).market_design_for("market")
+    assert [s.name for s in design.stages] == ["day_ahead", "intraday", "real_time"]
+    day_ahead, intraday, real_time = design.stages
+    assert (day_ahead.jump, day_ahead.horizon, day_ahead.decision_offset, day_ahead.lead_time,
+            day_ahead.fixing_duration) == (24.0, 36.0, 12.0, 12.0, 24.0)
+    assert day_ahead.fixes == {"online": "thermal", "reserve": ALL}
+    # No decision_offset / fixing_duration: 0 and the jump (1 h).
+    assert (intraday.decision_offset, intraday.lead_time, intraday.fixing_duration) == (0.0, 1.0, 1.0)
+    assert intraday.fixes == {"flow": "thermal"}
+    # No fixes: every decision type for every entity; no lead_time: 0.
+    assert real_time.fixes == dict.fromkeys(DECISION_TYPES, ALL) and real_time.lead_time == 0.0
+    assert design.realization is real_time
+
+
+def test_a_solve_that_is_no_market_design_has_none(tmp_path) -> None:
+    assert _load(tmp_path).market_design_for("other") is None
+
+
+def test_intervals_that_do_not_nest_stop(tmp_path) -> None:
+    # 24 / 5 is not whole (intraday: 6 >= 1 + 5 still holds).
+    msg = _error(tmp_path, intraday={"rolling_solve_jump": 5.0})
+    assert "solve 'market'" in msg and "rolling_solve_jump" in msg
+    assert "'day_ahead' (24 h)" in msg and "'intraday' (5 h)" in msg
+
+
+def test_a_horizon_shorter_than_lead_plus_fixing_stops(tmp_path) -> None:
+    msg = _error(tmp_path, day_ahead={"rolling_solve_horizon": 30.0})  # 30 < 12 + 24
+    assert "solve 'day_ahead'" in msg and "rolling_solve_horizon (30 h)" in msg and "lead_time (12 h)" in msg
+
+
+def test_a_fixing_window_shorter_than_the_jump_stops(tmp_path) -> None:
+    msg = _error(tmp_path, day_ahead={"fixing_duration": 12.0})  # 12 < 24: gaps between the windows
+    assert "solve 'day_ahead'" in msg and "fixing_duration (12 h)" in msg and "rolling_solve_jump (24 h)" in msg
+
+
+def test_a_realization_with_a_lead_time_stops(tmp_path) -> None:
+    # horizon 2 >= 1 + 1, so only the lead time is wrong.
+    msg = _error(tmp_path, real_time={"lead_time": 1.0, "rolling_solve_horizon": 2.0})
+    assert "solve 'real_time'" in msg and "realization" in msg and "lead_time 1" in msg
+
+
+def test_a_realization_that_does_not_fix_everything_stops(tmp_path) -> None:
+    msg = _error(tmp_path, real_time={"fixes": T.tmap({"online": "thermal"}, "decision_type")})
+    assert "solve 'real_time'" in msg and "realization" in msg and "fixes" in msg
+
+
+@pytest.mark.parametrize("fixes", [{}, dict.fromkeys(DECISION_TYPES, ALL)])
+def test_a_realization_with_empty_or_all_fixes_loads(tmp_path, fixes) -> None:
+    value = api.Map(list(fixes), list(fixes.values()), index_type=str, index_name="decision_type")
+    cfg = _load(tmp_path, real_time={"fixes": value})
+    assert cfg.market_design_for("market").realization.fixes == fixes
+
+
+def test_a_stage_in_model_solves_stops(tmp_path) -> None:
+    msg = _error(tmp_path, model_solves=("market", "real_time"))
+    assert "solve 'real_time'" in msg and "model.solves" in msg
+
+
+def test_a_stage_with_contains_solves_stops(tmp_path) -> None:
+    msg = _error(tmp_path, intraday={"contains_solves": T.arr(["other"])})
+    assert "solve 'intraday'" in msg and "contains_solves" in msg
+
+
+def test_a_stage_with_investments_stops(tmp_path) -> None:
+    msg = _error(tmp_path, intraday={"invest_periods": T.arr(["p1"])})
+    assert "solve 'intraday'" in msg and "invest_periods" in msg
+
+
+def test_a_stage_on_representative_periods_stops(tmp_path) -> None:
+    msg = _error(tmp_path, intraday={"period_timeset": T.tmap({"p1": "rp"}, "period")})
+    assert "solve 'intraday'" in msg and "rp" in msg and "representative_period_weights" in msg
+
+
+def test_a_group_named_all_stops_a_market_design(tmp_path) -> None:
+    msg = _error(tmp_path, groups=("thermal", ALL))
+    assert "group 'all'" in msg
+
+
+def test_a_group_named_all_is_fine_without_a_market_design(tmp_path) -> None:
+    cfg = _load(tmp_path, model_solves=("other",), groups=("thermal", ALL))
+    assert cfg.market_design_for("other") is None
+
+
+def test_integrity_of_the_stages_and_fixes(tmp_path) -> None:
+    msg = _error(tmp_path, market={"market_stages": T.arr(["day_ahead", "nope", "real_time", "real_time"])},
+                 day_ahead={"fixes": T.tmap({"commitment": "thermal", "online": "hydro"}, "decision_type")})
+    assert "market_stages names 'nope', which is no solve" in msg
+    assert "market_stages lists 'real_time' twice" in msg
+    assert "decision type 'commitment'" in msg and "fixes names 'hydro' for online, which is no group" in msg
+
+
+def test_a_market_design_without_stages_stops(tmp_path) -> None:
+    msg = _error(tmp_path, market={"market_stages": None})
+    assert "solve 'market'" in msg and "no market_stages" in msg

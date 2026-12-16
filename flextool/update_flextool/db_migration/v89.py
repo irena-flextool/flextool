@@ -1,0 +1,109 @@
+"""Data version 89 (FlexTool 4.9.0): market stages.  One step, :func:`_migrate_v89_schema_batch`, all of it in the
+extension *complex solves* (``common.extension_installed``): the ``solve_mode`` member ``market_design``, the
+definitions ``solve.market_stages`` (the stages of a market design), ``decision_offset``, ``lead_time``,
+``fixing_duration`` and ``fixes`` (the timing and the fixes of a stage), and the ``solve_mode`` description naming
+``market_design`` (where it is the shipped 4.8.0 text).  No value is written: results do not change.  A database
+without complex solves gets nothing.  The step is run by ``db_migration``."""
+from __future__ import annotations
+
+from flextool.update_flextool.extensions import read_installed, resolve_description
+from flextool.update_flextool.db_migration.common import (
+    _append_list_members,
+    _commit_step,
+    _ensure_parameter_group,
+    _pdef_or_none,
+    _replace_text_pairs,
+    extension_installed,
+)
+
+#: The extension of every item of the step.
+V89_EXTENSION = "complex_solves"
+
+_MARKET_STAGES_TEXT = (
+    "[name] Market stages of a `market_design` solve, in the order they run at one clock time.\n"
+    "- Each stage is a **rolling** solve that is not in `model.solves`.\n"
+    "- The **last** stage is the realization: it fixes everything and has no `lead_time`.\n"
+    "- Array.")
+_DECISION_OFFSET_TEXT = (
+    "[hours] First decision time of a market stage, from the first step of its market design.\n"
+    "- An offset of 12 is 12:00 only if the timeline **starts at midnight**.\n"
+    "- **No value** means 0.\n"
+    "- Constant.")
+_LEAD_TIME_TEXT = (
+    "[hours] Time from a market stage's decision to the start of the delivery it fixes.\n"
+    "- **No value** means 0: the delivery starts at the decision.\n"
+    "- The **last** stage has none.\n"
+    "- Constant.")
+_FIXING_DURATION_TEXT = (
+    "[hours] How long the fixes of a market stage hold from the delivery start.\n"
+    "- **No value** means the stage's `rolling_solve_jump`.\n"
+    "- It must be **at least** the `rolling_solve_jump`, so that the fixes leave no gap.\n"
+    "- Constant.")
+_FIXES_FIRST = "[name] What a market stage fixes for the later stages: a group of entities or **all** per decision type.\n"
+_FIXES_LAST = ("- **No value** means every decision type for **all**, and an empty map fixes nothing.\n"
+               "- Index: decision type, value: group name or **all**.")
+#: The ``fixes`` description: the reserve decision type needs the extension reserves (the core text is the base,
+#: in ``extensions.DESCRIPTION_VARIANTS``).
+_FIXES_TEXT = {"base": _FIXES_FIRST + "- Decision types: `online` and `flow`.\n" + _FIXES_LAST,
+               "variants": {"reserves": _FIXES_FIRST + "- Decision types: `online`, `reserve` and `flow`.\n"
+                                        + _FIXES_LAST}}
+
+#: ``(name, description, type list)`` of the step's ``solve`` definitions (parameter group ``solve_advanced``); a
+#: description with variants is written as the variant of the database's installed extensions.
+V89_DEFINITIONS: tuple[tuple[str, "str | dict", tuple[str, ...]], ...] = (
+    ("market_stages", _MARKET_STAGES_TEXT, ("array",)),
+    ("decision_offset", _DECISION_OFFSET_TEXT, ("float",)),
+    ("lead_time", _LEAD_TIME_TEXT, ("float",)),
+    ("fixing_duration", _FIXING_DURATION_TEXT, ("float",)),
+    ("fixes", _FIXES_TEXT, ("1d_map",)),
+)
+_GROUP = ("solve_advanced", "b56f6f", 87)
+
+#: The list member the step adds.
+V89_LIST_MEMBERS: dict[str, tuple[str, ...]] = {"solve_mode": ("market_design",)}
+
+_SOLVE_MODE_OLD = (
+    "[choice] Whether the solve is one problem or a sequence of rolling windows.\n"
+    "- `single_solve` (default): the solve is **one** problem.\n"
+    "- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.")
+#: The ``solve_mode`` description of a database with complex solves (the core text is :data:`_SOLVE_MODE_OLD`, in
+#: ``extensions.DESCRIPTION_VARIANTS``).
+SOLVE_MODE_TEXT = (
+    "[choice] Whether the solve is one problem, a sequence of rolling windows or a market design.\n"
+    "- `single_solve` (default): the solve is **one** problem.\n"
+    "- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.\n"
+    "- `market_design`: the solve runs the **market stages** of `market_stages` on one clock.")
+V89_TEXTS: dict[tuple[str, str], tuple[str, str]] = {("solve", "solve_mode"): (_SOLVE_MODE_OLD, SOLVE_MODE_TEXT)}
+
+
+def v89_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
+    """``(definitions, list members)`` the v89 step adds: what a database at 89 with complex solves must have."""
+    return {("solve", name) for name, *_rest in V89_DEFINITIONS}, dict(V89_LIST_MEMBERS)
+
+
+def _v89_definitions(db) -> None:
+    """The v89 definitions and list member a database with complex solves lacks (an existing definition keeps its
+    fields; no value is written).  Idempotent; no commit."""
+    if not extension_installed(db, V89_EXTENSION) or not db.get_item("entity_class", name="solve"):
+        return
+    for name, text, types in V89_DEFINITIONS:
+        if _pdef_or_none(db, "solve", name) is not None:
+            continue
+        _ensure_parameter_group(db, *_GROUP)
+        db.add_parameter_definition(entity_class_name="solve", name=name, parameter_type_list=types,
+                                    parameter_group_name=_GROUP[0],
+                                    description=resolve_description(text, read_installed(db)))
+    for name, members in V89_LIST_MEMBERS.items():
+        if db.get_item("parameter_value_list", name=name):
+            _append_list_members(db, name, members)
+
+
+def _migrate_v89_schema_batch(db) -> None:
+    """All schema changes of database version 89 (v88 -> v89), in one step committed at the end; each part is
+    idempotent and runs only with complex solves: the market-stage definitions and ``solve_mode`` member, then the
+    ``solve_mode`` description naming ``market_design`` (by text alone: a description the user edited is kept)."""
+    _v89_definitions(db)
+    if extension_installed(db, V89_EXTENSION):
+        _replace_text_pairs(db, V89_TEXTS)
+    _commit_step(db, "v89: market stages (solve_mode market_design, solve.market_stages, decision_offset, "
+                     "lead_time, fixing_duration, fixes)")

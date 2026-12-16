@@ -1660,7 +1660,7 @@
       "model",
       "version",
       [
-        "88.0",
+        "89.0",
         "float"
       ],
       null,
@@ -1992,6 +1992,14 @@
     ],
     [
       "solve",
+      "decision_offset",
+      null,
+      null,
+      "[hours] First decision time of a market stage, from the first step of its market design.\n- An offset of 12 is 12:00 only if the timeline **starts at midnight**.\n- **No value** means 0.\n- Constant.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "decomposition",
       [
         "\"none\"",
@@ -2014,6 +2022,22 @@
     ],
     [
       "solve",
+      "fixes",
+      null,
+      null,
+      "[name] What a market stage fixes for the later stages: a group of entities or **all** per decision type.\n- Decision types: `online`, `reserve` and `flow`.\n- **No value** means every decision type for **all**, and an empty map fixes nothing.\n- Index: decision type, value: group name or **all**.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "fixing_duration",
+      null,
+      null,
+      "[hours] How long the fixes of a market stage hold from the delivery start.\n- **No value** means the stage's `rolling_solve_jump`.\n- It must be **at least** the `rolling_solve_jump`, so that the fixes leave no gap.\n- Constant.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "invest_periods",
       null,
       null,
@@ -2029,6 +2053,22 @@
       ],
       "invest_solve_branching_methods",
       "[choice] Which investment decisions the forecast branches of an investment solve share.\n- `operations_only` (default): the investments of **every period** are one plan for all branches.\n- `investments_after_reveal_period`: the investments up to and including the **reveal period** are shared.\n- `investments_at_reveal_period`: the investments **before** the reveal period are shared.\n- The **reveal period** is the period where the forecasts start.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "lead_time",
+      null,
+      null,
+      "[hours] Time from a market stage's decision to the start of the delivery it fixes.\n- **No value** means 0: the delivery starts at the decision.\n- The **last** stage has none.\n- Constant.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "market_stages",
+      null,
+      null,
+      "[name] Market stages of a `market_design` solve, in the order they run at one clock time.\n- Each stage is a **rolling** solve that is not in `model.solves`.\n- The **last** stage is the realization: it fixes everything and has no `lead_time`.\n- Array.",
       "solve_advanced"
     ],
     [
@@ -2144,7 +2184,7 @@
         "str"
       ],
       "solve_mode",
-      "[choice] Whether the solve is one problem or a sequence of rolling windows.\n- `single_solve` (default): the solve is **one** problem.\n- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.",
+      "[choice] Whether the solve is one problem, a sequence of rolling windows or a market design.\n- `single_solve` (default): the solve is **one** problem.\n- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.\n- `market_design`: the solve runs the **market stages** of `market_stages` on one clock.",
       "solve_basics"
     ],
     [
@@ -5150,6 +5190,12 @@
     ],
     [
       "solve",
+      "decision_offset",
+      "float",
+      0
+    ],
+    [
+      "solve",
       "decomposition",
       "str",
       0
@@ -5158,6 +5204,18 @@
       "solve",
       "dispatch_realization_method",
       "str",
+      0
+    ],
+    [
+      "solve",
+      "fixes",
+      "map",
+      1
+    ],
+    [
+      "solve",
+      "fixing_duration",
+      "float",
       0
     ],
     [
@@ -5177,6 +5235,18 @@
       "invest_solve_branching_method",
       "str",
       0
+    ],
+    [
+      "solve",
+      "lead_time",
+      "float",
+      0
+    ],
+    [
+      "solve",
+      "market_stages",
+      "array",
+      1
     ],
     [
       "solve",
@@ -7779,6 +7849,13 @@
       "solve_mode",
       [
         "\"rolling_window\"",
+        "str"
+      ]
+    ],
+    [
+      "solve_mode",
+      [
+        "\"market_design\"",
         "str"
       ]
     ],

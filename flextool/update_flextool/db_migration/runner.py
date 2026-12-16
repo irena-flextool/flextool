@@ -30,7 +30,9 @@ from flextool.update_flextool.db_migration.head import (
 from flextool.update_flextool.db_migration.v85 import _migrate_v85_schema_batch
 from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
+from flextool.update_flextool.db_migration.v87 import _v87_definitions
 from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
+from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
 from flextool.update_flextool.db_migration.v01_v25 import (
     _migrate_v12,
     _migrate_v13,
@@ -584,6 +586,11 @@ def _apply_step(db, next_version: int) -> None:
         _migrate_v87_schema_batch(db)
     elif next_version == 88:
         _migrate_v88_schema_batch(db)
+    elif next_version == 89:
+        # The 4.8.0 refresh: the v87 definitions a file stamped 88 by a 4.8.0 pre-release build lacks (the walk from
+        # 88 runs only step 89), as _refresh_v84_release before step 85.
+        _v87_definitions(db)
+        _migrate_v89_schema_batch(db)
     else:
         print("Version invalid")
 

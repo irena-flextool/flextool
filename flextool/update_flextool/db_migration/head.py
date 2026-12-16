@@ -11,29 +11,21 @@ from flextool.update_flextool.db_migration.common import _append_list_members, _
 from flextool.update_flextool.extensions import extension_names, read_installed_ro, uninstalled_items
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
-from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch, _v87_definitions, v87_head_additions
-from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
+from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch, _v89_definitions, v89_head_additions
 
 
-def _rerun_v87_v88(db) -> None:
-    """Steps 87 and 88, the unreleased steps of 4.8.0, run again on the master template."""
-    _migrate_v87_schema_batch(db)
-    _migrate_v88_schema_batch(db)
-
-
-#: The unreleased schema steps of the current data version.  The template sync reruns them on the master template, so
-#: that schema entries appended to their tables after the version was first stamped reach the shipped schema (a
-#: database at the current version is otherwise not migrated again).  4.8.0 has two: 87 (its tables) and 88.
-RERUNNABLE_HEAD_STEP: dict[int, Callable] = {88: _rerun_v87_v88}
+#: The unreleased schema step of the current data version.  The template sync reruns it on the master template, so
+#: that schema entries appended to its tables after the version was first stamped reach the shipped schema (a
+#: database at the current version is otherwise not migrated again).  4.9.0 has one: 89.
+RERUNNABLE_HEAD_STEP: dict[int, Callable] = {89: _migrate_v89_schema_batch}
 
 
 def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the schema steps of the current release add: what a database at that version
-    must have (on the classes it has, of the extensions it has).  4.8.0 ends with step 88, which adds no definition;
-    its refresh is the one of step 87 (:func:`v87.v87_head_additions`)."""
-    if FLEXTOOL_DB_VERSION != 88:
+    """``(definitions, list members)`` the schema step of the current release adds: what a database at that version
+    must have (on the classes it has, of the extensions it has): those of step 89 (:func:`v89.v89_head_additions`)."""
+    if FLEXTOOL_DB_VERSION != 89:
         return set(), {}
-    return v87_head_additions()
+    return v89_head_additions()
 
 
 def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set], frozenset[str]] | None:
@@ -121,13 +113,13 @@ def _head_schema_missing_ro(path) -> bool:
 
 def _head_superseded() -> dict[tuple[str, str], list[tuple[str | None, str]]]:
     """The superseded shipped ``(default, description)`` pairs that the refresh of the current data version replaces,
-    per definition.  None at 88: no 4.8.0 shipped pair is superseded other than through step 87."""
+    per definition.  None at 89: no 4.9.0 shipped pair is superseded."""
     return {}
 
 
 def _head_superseded_texts() -> dict[tuple[str, str], tuple[str, str]]:
     """``{(class, name): (old, new)}``: the superseded shipped descriptions that the refresh of the current data
-    version replaces by text alone, whatever the default.  None at 88."""
+    version replaces by text alone, whatever the default.  None at 89."""
     return {}
 
 
@@ -182,11 +174,11 @@ def _head_defaults_stale_ro(path) -> bool:
 
 
 def _refresh_head_schema(db) -> None:
-    """Bring a database at the current data version to the schema of its release's steps: the v87 definitions it
-    lacks (:func:`v87._v87_definitions`; an existing definition keeps its fields, no value is written; nothing of an
-    extension it lacks).  Idempotent."""
-    if FLEXTOOL_DB_VERSION == 88:
-        _v87_definitions(db)
+    """Bring a database at the current data version to the schema of its release's step: the v89 definitions and
+    list member it lacks (:func:`v89._v89_definitions`; an existing definition keeps its fields, no value is written;
+    nothing of an extension it lacks).  Idempotent."""
+    if FLEXTOOL_DB_VERSION == 89:
+        _v89_definitions(db)
 
 
 def _refresh_v84_release(db) -> None:

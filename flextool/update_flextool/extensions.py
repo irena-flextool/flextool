@@ -109,11 +109,14 @@ EXTENSIONS: tuple[Extension, ...] = (
         definition_patterns=("decomposition", "decomposition_method", "benders_*", "representative_period_*",
                              "use_for_representative_periods", "reduce_system_detail_method",
                              "reduce_unit_detail_method"),
+        # The market stages (data version 89).
+        definitions=tuple(("solve", name) for name in (
+            "market_stages", "decision_offset", "lead_time", "fixing_duration", "fixes")),
         value_lists=("decomposition_schemes", "decomposition_methods", "reduce_system_detail_methods",
                      "reduce_unit_detail_methods"),
         value_list_entries=tuple(("storage_binding_methods", value) for value in (
             "bind_forward_only_blended_weights", "bind_within_period_blended_weights",
-            "bind_within_solve_blended_weights")),
+            "bind_within_solve_blended_weights")) + (("solve_mode", "market_design"),),
     ),
 )
 
@@ -245,6 +248,15 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
         "- `bind_within_solve`: the state **cycles** over the whole solve.\n"
         "- `bind_intraperiod_blocks`: the state is **constant** within each aggregated block.\n"
         "- The methods for **representative periods** need the extension **complex solves**.")}),
+    DescriptionVariants("solve", "solve_mode", _CS, {"": (
+        "[choice] Whether the solve is one problem or a sequence of rolling windows.\n"
+        "- `single_solve` (default): the solve is **one** problem.\n"
+        "- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.")}),
+    DescriptionVariants("solve", "fixes", ("reserves",), {"": (
+        "[name] What a market stage fixes for the later stages: a group of entities or **all** per decision type.\n"
+        "- Decision types: `online` and `flow`.\n"
+        "- **No value** means every decision type for **all**, and an empty map fixes nothing.\n"
+        "- Index: decision type, value: group name or **all**.")}),
     DescriptionVariants("timeset", "timeset_weights", _CS, {"": (
         "[-] Weight of each time step in costs, energy and demand scaling.\n"
         "- The weights are **normalised** per period.\n"

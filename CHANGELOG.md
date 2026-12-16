@@ -1,3 +1,24 @@
+## Release 4.9.0 (unreleased) — market stages (data version 89)
+
+Data version 89 adds the parameters of market stages to the extension *complex solves*. It writes no value: a
+migrated database solves the same model with the same results, and a database without complex solves gets none of
+them.
+
+### New features
+
+- **Market stages: the data of a market design (day-ahead, intraday, real time).** A solve with the new
+  `solve_mode` `market_design` lists its stages in `market_stages`, in the order they run at one clock time; the
+  last stage is the realization.  A stage is a rolling solve (`rolling_solve_jump` is its decision interval,
+  `rolling_solve_horizon` its look-ahead) with the new `decision_offset` (hours from the first step of the market
+  design to its first decision), `lead_time` (from a decision to the delivery it fixes), `fixing_duration` (how long
+  the fixes hold; no value means the jump) and `fixes` (a map from decision type `online`, `reserve` or `flow` to a
+  group name or *all*).  The input is checked when it is read: the decision intervals of the stages nest, a stage's
+  horizon covers its lead time and fixing window, the fixing windows leave no gap, the realization has no lead time
+  and fixes everything, and a stage is not in `model.solves`, contains no solves, decides no investments and runs on
+  no representative periods.  In Excel, `market_stages` is on the `solve` sheet, the timing on `rolling_parameters`
+  and the fixes on the new sheet `solve_fixes`.  FlexTool does not run a market design yet: this release adds the
+  data and its checks; the stage clock and the fixes follow.
+
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 
 Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four; a tester's v85, v86 or v87 copy gets the later ones). With

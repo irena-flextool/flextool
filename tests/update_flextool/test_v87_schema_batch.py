@@ -6,7 +6,8 @@ A database at 86 with a constraint ``c`` (sense less_than, constant 5 in alterna
 * the two definitions exist with no default, the value types float and map ranks 1-3, the group ``constraint`` and
   the description of the shipped schema;
 * no value is written (``c`` keeps its two values, and has no fee);
-* the step run again changes nothing; a database at 87 without a fee definition gets it back from the refresh.
+* the step run again changes nothing; a database at 88 (4.8.0) without a fee definition gets it back from the 4.8.0
+  refresh that runs before step 89.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from spinedb_api import to_database
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
-from flextool.update_flextool.db_migration.head import _head_schema_missing_ro, _refresh_head_schema
+from flextool.update_flextool.db_migration.runner import _stage_version
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
 
 from tests.update_flextool._rerun import snapshot
@@ -76,19 +77,19 @@ def test_rerun_changes_nothing(migrated, tmp_path) -> None:
     assert snapshot(copy) == before
 
 
-def test_head_refresh_adds_the_87_definitions(migrated, tmp_path) -> None:
+def test_the_release_refresh_adds_the_87_definitions(migrated, tmp_path) -> None:
+    """A database stamped 88 by a 4.8.0 pre-release build without the fee definitions gets them when it migrates
+    on (the walk from 88 runs only step 89, which the 4.8.0 refresh precedes)."""
     copy = tmp_path / "head.sqlite"
     shutil.copy(migrated.removeprefix("sqlite:///"), copy)
     with open_database_mapping(f"sqlite:///{copy}") as db:
         for name in _FEES:
             db.remove_item("parameter_definition",
                            db.get_item("parameter_definition", entity_class_name="constraint", name=name)["id"])
-        db.commit_session("drop the 87 additions")
-    assert _head_schema_missing_ro(copy)
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        _refresh_head_schema(db)
-        db.commit_session("refresh")
-    assert not _head_schema_missing_ro(copy)
+        _stage_version(db, 88)
+        db.commit_session("drop the 87 additions, stamp 88")
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(f"sqlite:///{copy}", keep_copy=False)
     with open_database_mapping(f"sqlite:///{copy}") as db:
         for name in _FEES:
             assert db.get_item("parameter_definition", entity_class_name="constraint", name=name)
