@@ -1096,11 +1096,22 @@ def _drive_cascade(
                 self.state.solve.reduce_system_detail_for(complete_solve_name),
             )
             # Obligations carried in from an earlier solve (minimum up-time, realization pins) yield to an
-            # outage that solve did not see (W-0592), judged on the reduced data and after the coarse frames.
+            # outage that solve did not see (W-0592), judged on the reduced data and after the coarse frames.  A
+            # roll of a market stage first lowers the fixes of its design to its own data (flex_data._fix_caps; the
+            # ledger keeps the lowered values, _run_model) and afterwards leaves out the minimum up / down time
+            # rows between fixed values.
             from flextool.engine.preprocess.flex_data import carried_obligations_yield_to_outages
+            from flextool.engine.preprocess.flex_data._fix_caps import (
+                market_fixes_yield_to_stage_data, market_min_time_rows_between_fixes)
+            _market = getattr(self.state, "current_market_roll", None)
+            self.state.current_fix_lowered = (
+                market_fixes_yield_to_stage_data(
+                    data, f"{_market.stage} decided at {_market.decision:g} h", _market.stage, _unit_level)
+                if _market is not None else None)
             carried_obligations_yield_to_outages(
-                data, _roll_label(complete_solve_name, getattr(self.state, "current_roll_index", None)),
-                _unit_level)
+                data, _roll_label(complete_solve_name, getattr(self.state, "current_roll_index", None)), _unit_level)
+            if _market is not None:
+                market_min_time_rows_between_fixes(data)
             _reduce_base = re.sub(r"_roll_\d+$", "", complete_solve_name)
             if _reduce_report.warnings:
                 _warned = self.__dict__.setdefault("_reduce_detail_warned", set())

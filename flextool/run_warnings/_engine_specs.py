@@ -1279,6 +1279,28 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
+        code="W-0599",
+        message="fixes of earlier market stages lowered to the data of '{solve}'",
+        title="Market stage: a fix lowered to the stage's data",
+        topic=_SOLVES,
+        severity=NOTE,
+        body=(
+            "A stage of a market design holds the units online and the flows that earlier stages fixed, but its own "
+            "data allow less at some time steps: a lower `availability` or profile (a newer forecast), an outage "
+            "that leaves fewer units able to run at their `min_load`, or a fix averaged onto a step of another "
+            "length. FlexTool lowers each such fix to what the stage allows, keeping its sign: a flow to the "
+            "capacity times availability or to the profile limit, the units online to the units available, and "
+            "where a unit's fixed flow is below the `min_load` of its fixed units online, the units online to those "
+            "the flow can keep running (and the flow to what they can produce). A flow fix below a `lower_limit` "
+            "or `fixed` profile is released: the stage decides it. A lowered fix stays lowered for the later "
+            "stages. The run log gives each lowered fix: the roll, the time step, the value before and after, and "
+            "the limit.\n\n"
+            "**How to fix:** nothing, if the later stage's data are meant to differ. Otherwise check the "
+            "`availability`, the profiles and the step lengths (`new_stepduration`) of the stages, or keep the "
+            "entity out of the stage's `fixes` group (for example wind and solar units)."
+        ),
+    ),
+    WarningSpec(
         code="W-0653",
         message="compliance fee 0 makes the flow group's flow limit free",
         title="Compliance fee 0 on a flow-group limit",

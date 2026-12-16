@@ -201,6 +201,24 @@ class FixLedger:
                          .sort([*keys, "period", "step"]))
         return out
 
+    def lower(self, lowered: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
+        """Keep the fixes a roll whose steps are *steps* lowered to its data (``flex_data._fix_caps``:
+        ``{decision type: [keys…, period, step, before, after]}``): each clock step a lowered step covers is scaled by
+        after / before, so the step's duration-weighted mean becomes the lowered value and no later roll reads the
+        earlier value (a fix is lowered, never raised again; signs kept)."""
+        if not lowered:
+            return
+        cover = self._cover(steps).select("period", "step", "slot")
+        for kind, frame in lowered.items():
+            if frame is None or frame.height == 0:
+                continue
+            keys = list(KEYS[kind])
+            factor = (frame.join(cover, on=["period", "step"], how="inner")
+                      .select(*keys, "slot", pl.when(pl.col("before") != 0.0)
+                              .then(pl.col("after") / pl.col("before")).otherwise(0.0).alias("__k")))
+            self.rows[kind] = (self.rows[kind].join(factor, on=[*keys, "slot"], how="left")
+                               .select(*keys, "slot", (pl.col("value") * pl.col("__k").fill_null(1.0)).alias("value")))
+
     def expire(self, hour: float) -> None:
         """Drop the rows of the clock steps that end at or before *hour* (no later roll starts before it)."""
         ended = self._clock.filter(pl.col("start") + pl.col("duration") <= hour + _EPS).select("slot")

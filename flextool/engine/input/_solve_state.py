@@ -229,6 +229,11 @@ class RunnerState:
     # online variables (``SolveHandoff.online_left_out``, set by ``_run_model`` with the routing): only their carried
     # ramp flow starts cold; any other missing online carry raises.
     current_carry_online_left_out: frozenset = frozenset()
+    # The current sub-solve's roll of a market stage (``_market_clock.StageRoll``, set by ``_run_model``; ``None`` for
+    # any other sub-solve) and the fixes the cascade lowered to its data when it loaded it (``flex_data._fix_caps``),
+    # which ``_run_model`` hands to the fix ledger after the roll solves.
+    current_market_roll: object | None = None
+    current_fix_lowered: dict | None = None
     # Per-level Provider cache — keyed by :func:`compute_level_key`.
     # The orchestration loop populates this so sub-solves at the same
     # "level" (matching LP matrix shape) share a :class:`FlexDataProvider`.

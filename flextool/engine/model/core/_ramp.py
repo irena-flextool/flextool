@@ -57,6 +57,9 @@ def _eq_ramp(b: _Build) -> None:
     #   SU[b] = mean share over b of a unit started at b's start: ml + ½·ρ_b while ρ_b ≤ 1 − ml, else
     #   1 − (1 − ml)²/(2·ρ_b), ρ_b = ramp_speed_up · 60 · Δ_b, ml the mean over b (SD′[b⁻] likewise with the down
     #   speed over b⁻: the exact mean of a linear ramp that reaches full load within the step).
+    # In a roll of a market stage a link row is not built where the arc's flow is fixed (p_fix_flow, after the
+    #   lowering of flex_data._fix_caps) at both (d,t) and (d′,t′): the stage that fixed them respected the ramp, a
+    #   lowered fix may not (design.md §4 rule 2).  A row between a fixed and a free step, and a carried row, stay.
     # Steps without a predecessor, on arcs that hold reserve in that direction there (prundt):
     #   R↑ ≤ ρ·c·cap (up),  −R↓ ≥ −ρ·c·cap (down),  ρ = ramp_speed · 60 · step_duration[d,t] < 1;
     #   cap = v_online[p,d,t] for units with online variables, built units otherwise.
@@ -126,10 +129,31 @@ def _eq_ramp(b: _Build) -> None:
             rows = pl.concat(parts) if parts else None
         else:
             rows = _ramp_rows(d, idx_set, ramp_speed, side, dir_, link, carry)
+        rows = _without_rows_between_fixes(d, rows)
         for name, family_rows in ((f"ramp_{side}_{dir_}_constraint", rows),
                                   (f"ramp_{side}_{dir_}_reserve_coarse", room_rows)):
             if family_rows is not None and family_rows.height > 0:
                 _ramp_family(b, name, family_rows, idx_set, ramp_speed, side, up, keys)
+
+
+def _without_rows_between_fixes(d, rows: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """*rows* (:func:`_ramp_rows` columns) without the ``link`` rows whose arc has a market fix (``p_fix_flow``) at
+    both the step and its ramp predecessor (EQ. header of :func:`_eq_ramp`)."""
+    fix = getattr(d, "p_fix_flow", None)
+    if rows is None or rows.height == 0 or fix is None or fix.frame.height == 0:
+        return rows
+    keys = ["p", "source", "sink"]
+    fixed = fix.frame.select(*(pl.col(k).cast(pl.Utf8).alias(f"_{k}") for k in (*keys, "d", "t")))
+    utf8 = _utf8_keys(rows.lazy(), [*keys, "d", "t"]).collect()
+    both = (utf8.filter(pl.col("__kind") == "link")
+            .join(fixed, on=[f"_{k}" for k in (*keys, "d", "t")], how="semi")
+            .join(fixed.rename({"_d": "__d_prev", "_t": "__t_prev"}),
+                  on=[*(f"_{k}" for k in keys), "__d_prev", "__t_prev"], how="semi"))
+    if both.height == 0:
+        return rows
+    cols = [f"_{k}" for k in (*keys, "d", "t")]
+    return (utf8.join(both.select(cols), on=cols, how="anti", maintain_order="left")
+            .select(rows.columns))
 
 
 def _ramp_cost_rows(b: _Build) -> pl.DataFrame:

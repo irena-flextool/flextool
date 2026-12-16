@@ -284,7 +284,9 @@ def _eq_flow_fix(b: _Build) -> None:
     # arc of a connection — or a unit's arcs from a node when it has no output; the duration-weighted mean of the
     # fixed flows over the step).  Only declared v_flow cells are fixed.  A coarse process keeps the solve's step
     # where its fix covers part of a coarse step or changes within it (flex_data.coarse_pin_varies), so one row per
-    # coarse step holds.  The fix is not lowered to what the stage's own data allow (market simulation M2).
+    # coarse step holds.  Before the build each fix is lowered to what the roll's own data allow (capacity ×
+    # availability, profile limits, an indirect unit's output sum, the capacity of the fixed units online after min
+    # load; flex_data._fix_caps) and released below a lower-limit or fixed profile.
     d = b.d
     fix = getattr(d, "p_fix_flow", None)
     if not b.has_proc or fix is None or fix.frame.height == 0:

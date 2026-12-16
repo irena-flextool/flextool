@@ -1618,7 +1618,7 @@ def native_run_model(state, solver) -> int:
         # variables starts the ramp and the commitment of those units cold (preprocess._reduce_detail).
         state.current_carry_online_left_out = _step_carriers["online_left_out"]
         # A roll of a market stage holds the unexpired fixes of the earlier planning rolls that cover its steps.
-        _market_roll = state.solve.market_rolls.get(solve)
+        _market_roll = state.current_market_roll = state.solve.market_rolls.get(solve)
         if _ledgers is not None:
             _fixes = None
             if _market_roll is not None:
@@ -1793,6 +1793,11 @@ def native_run_model(state, solver) -> int:
                 last_captured_solve = complete_solve[solve]
                 state.last_captured_solve = last_captured_solve
                 carry_router.record(solve, _own_handoff)
+            if _market_roll is not None:
+                # The fixes this roll lowered stay lowered (_fix_ledger.FixLedger.lower), then a planning roll
+                # writes its own.
+                _ledgers[_market_roll.design].lower(state.current_fix_lowered, active_time_lists[solve])
+                state.current_fix_lowered = None
             if _planning:
                 _ledgers[_market_roll.design].write(
                     _market_roll, getattr(_own_handoff, "stage_schedule", None), active_time_lists[solve])

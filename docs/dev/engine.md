@@ -1633,9 +1633,22 @@ holds none, since the level provider is reused): a market roll reads the fixes o
 row, the duration-weighted mean, after dropping the rows that end by its decision time.  The loaders add the online
 fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole unit unless integers are relaxed) and read `p_fix_flow`
 (`flow_fix_eq`; a coarse process whose fix varies within a coarse step keeps the solve's step,
-`coarse_pin_varies`).  A fix is not lowered yet (M2: capping the frames before the build, dropping rows, a slack on
-`flow_fix_eq`); the W-0592 outage rule for pins (`carried_obligations_yield_to_outages`) already applies to the online
-fixes.
+`coarse_pin_varies`).
+
+**Lowering** (`preprocess/flex_data/_fix_caps.py`, design §4 rules 1–2).  The cascade, on a market roll
+(`SolveState.current_market_roll`, set by `native_run_model`), after `apply_reduce_detail` and the coarse frames:
+`market_fixes_yield_to_stage_data` lowers `p_fix_flow` / `p_fix_online` in place to the roll's own data in one pass
+(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an unpriced upper / fixed profile, an indirect unit's fixed output sum
+≤ `maxOutputSum`, released below a lower / fixed profile; online: ≤ the units built and `online_limit_cells`, whole
+units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
+units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in
+`SolveState.current_fix_lowered`; `carried_obligations_yield_to_outages` follows (its pin cut then only acts on
+separate_dispatch pins, a market fix being capped already; its up-time carry cut stays); then
+`market_min_time_rows_between_fixes` trims the min up / down look-backs whose start-ups or shut-downs follow from
+fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
+steps.  After the roll solves `native_run_model` calls `FixLedger.lower` (each covered clock step × after / before),
+so later rolls read the lowered value (one-way).  M2b adds the storage forward check as a further step of
+`market_fixes_yield_to_stage_data` and the node-penalty slack as a term of `flow_fix_eq`.
 
 ## Public API
 

@@ -569,6 +569,10 @@ def add_constraints(b: "_Build") -> None:
         #   A start-up within this solve keeps its full minimum up-time (the solve sees the outage), except a start-up
         #   at a realization pin kept before the unit's first blocked pinned step: uptime_lookback holds no term of it
         #   at and after that step (its up-time ends at the outage, as the pinned commitment did not see it).
+        # In a roll of a market stage, no row at (p,d,t) where p's units online are fixed (p_fix_online) at t, at every
+        #   step of its look-back and at the online predecessor of each (dt_ramp_link / dt_online_wrap; a carried or
+        #   free start is known): its start-ups follow from fixed values only, which the fixing stage respected and a
+        #   lowered fix may not (flex_data._fix_caps.market_min_time_rows_between_fixes; also minimum_downtime).
         # A coarse process: rows and look-back only at the first fine steps of its coarse steps (its only start-ups),
         #   so elapsed(b′ → b) = Σ of the coarse durations from b′ up to b: a start-up counts while the steps since
         #   its start last less than min_uptime, i.e. min_uptime in whole coarse steps, rounded up.  A row whose
@@ -653,7 +657,9 @@ def add_constraints(b: "_Build") -> None:
     # reduce_unit_detail_method integers*) to the parent's commitment; the units online of linear and integer
     # processes are not pinned (p_fix_online has none: the realization re-decides them with the realized data).
     # In a roll of a market stage, pins the units online of any online process an earlier planning roll of its design
-    # fixed (solve._fix_ledger, the fixes `online`), whatever its startup_method.
+    # fixed (solve._fix_ledger, the fixes `online`), whatever its startup_method, lowered before the build to the
+    # units the roll's data allow (the units built and N below; whole units unless integers are relaxed) and to
+    # those a fixed flow keeps above min load (flex_data._fix_caps), so the outage rule below does not cut them.
     # At a free start of the realization (its roll 0, a single-solve realization,
     # a period that does not continue the previous one) its units online are free like the parent's; a free start
     # relaxes any predecessor the parent had, so the pinned commitment stays feasible.  A later roll carries the

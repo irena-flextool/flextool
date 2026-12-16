@@ -32,9 +32,17 @@ them.
   The flows fixed are those into a node (a unit's outputs, both directions of a connection; a unit without an output:
   its inputs), so storage follows from its fixed charge and discharge.  Stages with other step lengths share the
   fixes by the duration-weighted mean over each step (energy is kept; a unit with integer start-ups takes the nearest
-  whole count); a step only partly inside a fixing window is not fixed.  In this version a fix the later stage's own
-  data cannot meet (less capacity or water than the fixing stage saw) makes its solve infeasible; `reserve` fixes
-  nothing yet, and a stage with `decomposition` `benders` is refused.
+  whole count); a step only partly inside a fixing window is not fixed.  `reserve` fixes nothing yet, and a stage
+  with `decomposition` `benders` is refused.
+- **A fix a later market stage cannot meet is lowered to its data.**  Before a stage roll is solved, each fixed flow
+  and units online is lowered, per entity and time step, to what that stage's own data allow, keeping its sign: a
+  flow to its capacity times `availability` or to its profile limit (a lower wind forecast), the units online to the
+  units available (an outage), and where a unit's fixed flow is below the `min_load` of its fixed units online, the
+  units online to those the flow keeps running and the flow to what they produce.  A flow fix below a `lower_limit`
+  or `fixed` profile is released.  A lowered fix stays lowered for the later stages; the run log lists each one
+  (note W-0599).  Ramp limits and minimum up / down times between two fixed time steps are not enforced; they apply
+  where a fixed time step meets a free one.  A storage that cannot follow its fixed flows still makes the solve
+  infeasible in this version.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 
