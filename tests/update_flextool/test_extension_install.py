@@ -342,3 +342,24 @@ def test_unknown_listed_extension_is_stale(full_db, tmp_path) -> None:
         db.add_item("metadata", name=METADATA_PREFIX + "from_a_newer_flextool", value="99")
         db.commit_session("newer")
     assert schema_differs_ro(path) is True
+
+
+@pytest.mark.parametrize("selection", [(), (RES,)])
+def test_matpower_import_always_installs_transfer_physics(tmp_path, selection) -> None:
+    """``flextool-read-matpower`` writes DC power-flow values (``reactance``, ``base_MVA``, ``reference_node``, the
+    group's ``transfer_method``), so the database gets transfer physics whatever the selection."""
+    from flextool.process_inputs.read_matpower import (
+        MatpowerBranch, MatpowerBus, MatpowerCase, MatpowerGen, create_flextool_db_from_matpower,
+    )
+
+    case = MatpowerCase(
+        name="two_bus", base_mva=100.0,
+        buses=[MatpowerBus(1, 3, 0.0, 0.0), MatpowerBus(2, 1, 50.0, 0.0)],
+        generators=[MatpowerGen(1, 100.0, 0.0, 1, [0.0, 20.0, 0.0])],
+        branches=[MatpowerBranch(1, 2, 0.0, 0.1, 80.0, 0.0, 1)])
+    path = tmp_path / "case.sqlite"
+    _quiet(create_flextool_db_from_matpower, case, str(path), extensions=selection)
+    assert {name[len(METADATA_PREFIX):] for name in _metadata(path)} == {TP, *selection}
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        values = {(v["entity_class_name"], v["parameter_definition_name"]) for v in db.get_items("parameter_value")}
+    assert {("connection", "reactance"), ("group", "base_MVA"), ("group", "transfer_method")} <= values

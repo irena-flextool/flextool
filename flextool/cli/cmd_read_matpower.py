@@ -12,7 +12,8 @@ from flextool.update_flextool.extensions import add_selection_arguments, selecti
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Import a MATPOWER .m file into a FlexTool Spine DB "
-        "with DC power flow enabled.",
+        "with DC power flow enabled.  The database always has the transfer "
+        "physics extension, whatever --core-only or --extensions say.",
     )
     parser.add_argument(
         "matpower_file",

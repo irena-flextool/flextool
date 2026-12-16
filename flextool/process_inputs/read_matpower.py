@@ -252,7 +252,8 @@ def create_flextool_db_from_matpower(
         ``schemas/spinedb_schema.json`` relative to the project root.
     extensions : tuple of str or None
         The database extensions of the new database (``initialize_database``):
-        ``None`` every extension, ``()`` core only.
+        ``None`` every extension, ``()`` core only.  Transfer physics is
+        always installed: the case is a DC power flow.
 
     Returns
     -------
@@ -264,6 +265,8 @@ def create_flextool_db_from_matpower(
         template_json = str(package_data_path("schemas/spinedb_schema.json"))
 
     # Step 1: Initialize from template and migrate to latest schema
+    if extensions is not None:
+        extensions = tuple(sorted(set(extensions) | {"transfer_physics"}))
     initialize_database(template_json, db_path, extensions=extensions)
     migrate_database(db_path, keep_copy=False)
 
