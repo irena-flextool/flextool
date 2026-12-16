@@ -11,8 +11,8 @@ lists they empty) and parameter groups — and whose installed list names only t
   ``constraint_period_methods``;
 - without reserves: ``reserve``, ``upDown`` and the four ``reserve__upDown__*`` classes, the non-synchronous
   limits, ``reserve_methods``;
-- without transfer physics: ``is_DC``, ``reactance``, ``base_MVA``, ``reference_node``, the group's
-  ``transfer_method`` with ``transfer_methods_group``, ``candidate_precapacity_to_avoid_big_m``;
+- without transfer physics: ``reactance``, ``base_MVA``, ``reference_node``, the group's ``transfer_method`` with
+  ``transfer_methods_group``, ``candidate_precapacity_to_avoid_big_m`` (the connection's ``is_DC`` is core);
 - without complex investments: the retirement and cumulative limits, ``lifetime_method``, ``end_of_life_method``,
   life extension, ``net_salvage_value``, construction lead time, ``payback_time``, the group investment limits,
   capacity and energy margins, their lists, and the retire / invest_retire / cumulative_limits entries of
@@ -146,9 +146,9 @@ def test_twins_lack_the_extensions(twins) -> None:
                 ("storage", "is_non_synchronous")} & definitions
     assert not {e for e in entries if e[0] == "reserve_methods"}
     classes, definitions, entries = _schema_of(twins[(TP,)])
-    assert not {("connection", "is_DC"), ("connection", "reactance"), ("group", "base_MVA"),
+    assert not {("connection", "reactance"), ("group", "base_MVA"),
                 ("group", "transfer_method"), ("group", "reference_node")} & definitions
-    assert ("connection", "transfer_method") in definitions
+    assert {("connection", "transfer_method"), ("connection", "is_DC")} <= definitions
     assert not {e for e in entries if e[0] == "transfer_methods_group"}
     classes, definitions, entries = _schema_of(twins[(CI,)])
     assert not {("unit", "retire_max_total"), ("unit", "lifetime_method"), ("storage", "payback_time"),

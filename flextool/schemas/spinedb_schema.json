@@ -7205,11 +7205,6 @@
       ],
       [
         "connection",
-        "is_DC",
-        "transfer_physics"
-      ],
-      [
-        "connection",
         "life_extension_cost",
         "complex_investments"
       ],

@@ -98,8 +98,10 @@ def test_transfer_physics_items_are_tagged() -> None:
     connection's ``transfer_method`` and its list stay core."""
     tags = shipped_tags()
     assert {d for d, ext in tags.definitions.items() if ext == TP} == {
-        ("connection", "is_DC"), ("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
+        ("connection", "reactance"), ("group", "base_MVA"), ("group", "reference_node"),
         ("group", "transfer_method"), ("group", "candidate_precapacity_to_avoid_big_m")}
+    # is_DC is core (owner decision): it feeds the non-synchronous limit (reserves) as well as the group override
+    assert ("connection", "is_DC") not in tags.definitions
     assert TP not in tags.classes.values()
     assert ("connection", "transfer_method") not in tags.definitions
     assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_with_angles")] == TP

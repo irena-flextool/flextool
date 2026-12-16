@@ -139,13 +139,13 @@ def test_core_only_database_lacks_the_user_constraint_items(core_db) -> None:
     assert "constraint" not in have["groups"]  # the group whose definitions are all user constraints
     # nor reserves nor transfer physics
     assert not {"reserve", "upDown", "reserve__upDown__group", "reserve__upDown__storage"} & have["classes"]
-    assert not {("group", "non_synchronous_limit"), ("storage", "is_non_synchronous"), ("connection", "is_DC"),
-                ("connection", "reactance"), ("group", "transfer_method"), ("group", "base_MVA")} & have["definitions"]
+    assert not {("group", "non_synchronous_limit"), ("storage", "is_non_synchronous"), ("connection", "reactance"),
+                ("group", "transfer_method"), ("group", "base_MVA")} & have["definitions"]
     assert not {m for m in have["members"] if m[0] in ("reserve_methods", "transfer_methods_group", "has_DC")}
     assert "reserve" not in have["groups"]
     # core stays
     assert {("unit", "efficiency"), ("node", "inflow"), ("model", "version"), ("connection", "transfer_method"),
-            ("group", "has_inertia")} <= have["definitions"]
+            ("connection", "is_DC"), ("group", "has_inertia")} <= have["definitions"]
     assert any(m[0] == "transfer_methods" for m in have["members"])  # the connection's list stays
     assert _metadata(core_db) == {}
     # not stale: it matches core + its (empty) installed list

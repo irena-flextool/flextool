@@ -365,9 +365,9 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   extension is a named part of the schema: `user_constraints` (the `constraint` class with its parameters and every
   `constraint_*_coeff` parameter), `reserves` (the `reserve` and `upDown` classes, every `reserve__upDown__*`
   relationship with its parameters, and the non-synchronous limits: `has_non_synchronous`, `non_synchronous_limit`,
-  `penalty_non_synchronous`, `is_non_synchronous`) and `transfer_physics` (DC power flow: `is_DC`, `reactance`,
+  `penalty_non_synchronous`, `is_non_synchronous`) and `transfer_physics` (DC power flow: `reactance`,
   `base_MVA`, `reference_node`, the group's `transfer_method` and `candidate_precapacity_to_avoid_big_m`; the
-  connection's `transfer_method` is core). `flextool-extensions new DB --core-only` (or `--extensions
+  connection's `transfer_method` and `is_DC` are core). `flextool-extensions new DB --core-only` (or `--extensions
   NAME...`) creates a database without them, `flextool-extensions add DB NAME` adds one later and
   `flextool-extensions list DB` shows which a database has. A database without an extension runs as one with it in
   which none of its parameters has a value. A new database still has every extension unless it is created with

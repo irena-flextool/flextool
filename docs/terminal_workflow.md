@@ -529,7 +529,7 @@ has a value. The extensions:
 |---|---|
 | `user_constraints` | The `constraint` class with its parameters, and every `constraint_*_coeff` parameter of units, connections, storages and their flows |
 | `reserves` | The `reserve` and `upDown` classes, the `reserve__upDown__group`, `reserve__upDown__unit__node`, `reserve__upDown__connection__node` and `reserve__upDown__storage` classes with their parameters, and the non-synchronous limits (`has_non_synchronous`, `non_synchronous_limit`, `penalty_non_synchronous`, `is_non_synchronous`) |
-| `transfer_physics` | DC power flow: the connection's `is_DC` and `reactance`, the group's `transfer_method`, `base_MVA`, `reference_node` and `candidate_precapacity_to_avoid_big_m` (the connection's `transfer_method` is core) |
+| `transfer_physics` | DC power flow: the connection's `reactance`, the group's `transfer_method`, `base_MVA`, `reference_node` and `candidate_precapacity_to_avoid_big_m` (the connection's `transfer_method` and `is_DC` are core) |
 
 A database upgraded from an earlier FlexTool, and the example databases, have every extension. A new database has
 every extension unless it is created with fewer:

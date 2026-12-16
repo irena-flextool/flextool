@@ -66,7 +66,7 @@ The objectives below assume no `social_discount_rate` (0).
 
 ## How to create a non-synchronous limit
 
-The non-synchronous limits need the database extension *reserves* (`reserves`), and `is_DC` the extension *transfer physics* (`transfer_physics`); the example databases have both (see [Database extensions](../terminal_workflow.md#database-extensions)).
+The non-synchronous limits need the database extension *reserves* (`reserves`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 **(non_sync_and_curtailment.sqlite)**
 ***(scenario: non_sync)***
