@@ -297,11 +297,12 @@ def _shipped_definition(db, cls: str, name: str) -> dict | None:
     database, never had the node original either)."""
     from flextool._resources import package_data_path
     from flextool.update_flextool.db_migration.common import _append_list_members
+    from flextool.update_flextool.extensions import resolve_description
 
     schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
     for row in schema["parameter_definitions"]:
         if row[0] == cls and row[1] == name:
-            fields = {"description": row[4],
+            fields = {"description": resolve_description(row[4]),  # a database at 85 has every extension
                       "parameter_type_list": tuple(t[2] if t[2] != "map" else f"{t[3]}d_map"
                                                    for t in schema["parameter_types"] if t[0] == cls and t[1] == name)}
             if row[5]:

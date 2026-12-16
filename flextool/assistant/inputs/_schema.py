@@ -1,7 +1,8 @@
 """The parameters as this FlexTool defines them: the shipped ``schemas/spinedb_schema.json`` (P0-D9).
 
 ``describe_parameter``, the units and the notes read the shipped schema, not the user's database, so they describe
-the parameters of the installed FlexTool even for a database that is older or newer.
+the parameters of the installed FlexTool even for a database that is older or newer.  The descriptions are those of a
+database with every extension; ``extension`` names the extension a class or parameter belongs to (``None``: core).
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ class SchemaParameter:
     value_list: str | None
     description: str
     group: str | None
+    extension: str | None = None     # the extension it belongs to (``extensions.shipped_tags``), None: core
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,7 @@ class SchemaClass:
     dimensions: tuple[str, ...]
     description: str | None
     active_by_default: bool
+    extension: str | None = None
 
 
 @dataclass(frozen=True)
@@ -42,12 +45,17 @@ class ShippedSchema:
 @functools.cache
 def shipped_schema() -> ShippedSchema:
     from flextool._resources import package_data_path
+    from flextool.update_flextool.extensions import resolve_description, shipped_tags
 
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         data = json.load(f)
-    classes = {row[0]: SchemaClass(row[0], tuple(row[1] or ()), row[2], bool(row[4]))
+    tags = shipped_tags()
+    classes = {row[0]: SchemaClass(row[0], tuple(row[1] or ()), resolve_description(row[2]), bool(row[4]),
+                                   tags.classes.get(row[0]))
                for row in data["entity_classes"]}
-    parameters = {(row[0], row[1]): SchemaParameter(row[0], row[1], row[2], row[3], row[4] or "", row[5])
+    parameters = {(row[0], row[1]): SchemaParameter(row[0], row[1], row[2], row[3],
+                                                    resolve_description(row[4]) or "", row[5],
+                                                    tags.definitions.get((row[0], row[1])))
                   for row in data["parameter_definitions"]}
     types: dict[tuple[str, str], list[tuple[str, int]]] = {}
     for cls, name, type_name, rank in data["parameter_types"]:

@@ -12,7 +12,6 @@ from flextool.update_flextool.extensions import (
     extension_names,
     import_sections,
     selection_from_args,
-    uninstalled_items,
     with_dependencies,
     without_items,
     write_installed,
@@ -39,7 +38,7 @@ def initialize_database(json_template, database_name="new_database.sqlite", exte
             installed = with_dependencies(extension_names() if extensions is None else extensions)
         except ValueError as exc:
             raise ValueError(f"{exc}; FlexTool has the extensions {', '.join(extension_names())}") from None
-        template = without_items(template, uninstalled_items(installed))
+        template = without_items(template, installed)
     elif extensions is not None:
         raise ValueError(f"{json_template} is not FlexTool's schema: an extension selection applies only to a new "
                          "database made from schemas/spinedb_schema.json")

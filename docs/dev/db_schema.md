@@ -45,6 +45,15 @@ required definition), the shared adders of `common.py` skip the items of extensi
 `tests/update_flextool/test_extension_install.py` runs every step after 88, the head refresh and a migration on a
 core-only database and checks that its schema does not grow.
 
+A description that names an item of an extension has variants: in this file the description is
+`{"base": text, "variants": {"<ext>+<ext>": text}}` (keys sorted, joined by `+`; the base is the text for none of
+the extensions it names).  The rule is `extensions.DESCRIPTION_VARIANTS` (the texts of every combination but the full
+one, which is the text the migration writes and the sync takes from the migrated template).  Every reader of the
+description column resolves it (`extensions.resolve_description`; `import_sections(template, installed)` for a
+whole template); `install_into` rewrites a present description that still has the variant of the old list.
+`tests/update_flextool/test_extension_descriptions.py` checks, for every combination of the extensions, that no
+description a database gets names (in backticks) an item that database lacks.
+
 The current target version is the integer constant `FLEXTOOL_DB_VERSION`
 in [`flextool/update_flextool/__init__.py`](https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/__init__.py).
 The same constant is read at write time by
@@ -232,6 +241,8 @@ A typical workflow when introducing a new parameter or entity class:
    new definition on an extension's class is tagged by the class rule.
    A step part that adds or changes an extension's items runs under
    `if extension_installed(db, "<name>", requires=[...]):` (`common.py`).
+   A core description that names an extension's item gets a rule in
+   `DESCRIPTION_VARIANTS` (the guard test names the ones that need it).
 6. Add a test if the migration is non-trivial — see
    [`testing.md`](testing.md) for where to put it.
 

@@ -135,10 +135,11 @@ def _description_diffs(path: Path) -> dict[tuple[str, str], str]:
     schema's (definitions the schema lacks are left out)."""
     from flextool._resources import package_data_path
 
+    from flextool.update_flextool.extensions import resolve_description
     from tests.update_flextool._rerun import snapshot
 
-    with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        shipped = {(row[0], row[1]): row[4] for row in json.load(f)["parameter_definitions"]}
+    with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:  # every extension: old DBs
+        shipped = {(row[0], row[1]): resolve_description(row[4]) for row in json.load(f)["parameter_definitions"]}
     return {key: fields[3] for key, fields in snapshot(path)["definitions"].items()
             if key in shipped and fields[3] != shipped[key]}
 

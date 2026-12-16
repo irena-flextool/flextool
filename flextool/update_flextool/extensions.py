@@ -17,6 +17,9 @@ engine readers fall back to the shipped schema for a class or definition the dat
   into a database at the current data version (:func:`install_into`).  Data version 88 marks every extension
   installed in an upgraded database (:data:`FIRST_VERSION`); from then on the migration gates on the list
   (``db_migration.common.extension_installed``).
+* A description that names items of extensions has variants (:data:`DESCRIPTION_VARIANTS`): the shipped schema holds
+  ``{"base": text, "variants": {"<ext>+<ext>": text}}`` in place of the text, and every reader resolves it for the
+  extensions a database has (:func:`resolve_description`; :func:`import_sections` for a whole template).
 """
 from __future__ import annotations
 
@@ -62,6 +65,25 @@ EXTENSIONS: tuple[Extension, ...] = (
         value_lists=("constraint_period_methods", "senses"),
     ),
 )
+
+
+@dataclass(frozen=True)
+class DescriptionVariants:
+    """The texts of one description that names items of *extensions*: of a parameter definition, or of the entity
+    class itself when *parameter* is ``None``.  *texts* has one text per combination of *extensions* (key
+    :func:`variant_key`, ``""``: the base, for a database with none of them) except all of them together: that text
+    is the one the migration writes into a database with every extension, and ``sync_master_json_template`` takes
+    it from the migrated template (:func:`attach_variants`)."""
+    entity_class: str
+    parameter: str | None
+    extensions: tuple[str, ...]
+    texts: Mapping[str, str]
+
+
+#: The descriptions that differ by the installed extensions.  None yet: no core description names an item of the user
+#: constraints extension.  ``tests/update_flextool/test_extension_descriptions.py`` checks the resolved descriptions of
+#: every combination of extensions.
+DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = ()
 
 
 class ExtensionTagError(ValueError):
@@ -160,10 +182,85 @@ def tag_section(schema: Mapping[str, Any], extensions: Iterable[Extension] = EXT
     }
 
 
-def import_sections(template: Mapping[str, Any]) -> dict[str, Any]:
-    """*template* without the ``extensions`` section, for ``spinedb_api.import_data``: the tags never go into a
-    database."""
-    return {key: value for key, value in template.items() if key != SCHEMA_KEY}
+def variant_key(names: Iterable[str]) -> str:
+    """The key of the description variant for the extensions *names*: sorted, joined by ``+`` (``""``: none)."""
+    return "+".join(sorted(set(names)))
+
+
+def _variant_extensions(description: Mapping[str, Any]) -> frozenset[str]:
+    return frozenset(name for key in description.get("variants", {}) for name in key.split("+"))
+
+
+def resolve_description(description: Any, installed: Iterable[str] | None = None) -> Any:
+    """The text of a shipped description for a database with the extensions *installed* (``None``: every
+    extension): a text (or ``None``) as it is; a ``{"base", "variants"}`` object its variant for the installed
+    extensions among those it names (the base for none of them)."""
+    if not isinstance(description, Mapping):
+        return description
+    named = _variant_extensions(description)
+    key = variant_key(named if installed is None else named & set(installed))
+    return description["variants"][key] if key else description["base"]
+
+
+#: The column of the description in a row of the shipped schema's sections.
+_DESCRIPTION_COLUMN = {"entity_classes": 2, "parameter_definitions": 4}
+
+
+def _resolved_rows(rows, column: int, installed: Iterable[str] | None) -> list:
+    out = []
+    for row in rows:
+        if len(row) > column and isinstance(row[column], Mapping):
+            row = list(row)
+            row[column] = resolve_description(row[column], installed)
+        out.append(row)
+    return out
+
+
+def import_sections(template: Mapping[str, Any], installed: Iterable[str] | None = None) -> dict[str, Any]:
+    """*template* for ``spinedb_api.import_data``: without the ``extensions`` section (the tags never go into a
+    database) and with each description resolved for the extensions *installed* (:func:`resolve_description`;
+    ``None``: every extension)."""
+    installed = None if installed is None else frozenset(installed)
+    out = {key: value for key, value in template.items() if key != SCHEMA_KEY}
+    for section, column in _DESCRIPTION_COLUMN.items():
+        if section in out:
+            out[section] = _resolved_rows(out[section], column, installed)
+    return out
+
+
+def attach_variants(data: dict[str, Any], rules: Iterable[DescriptionVariants] = DESCRIPTION_VARIANTS,
+                    extensions: Iterable[Extension] = EXTENSIONS) -> None:
+    """Replace in *data* (the sections of the migrated template, every extension installed) the description of each
+    rule by its ``{"base", "variants"}`` object; the text *data* has is the variant of all the rule's extensions.
+    Raises :class:`ExtensionTagError` for a rule of an unknown extension, one whose texts miss a combination or have
+    another key, or one naming a description *data* lacks."""
+    known = {e.name for e in extensions}
+    for rule in rules:
+        what = f"{rule.entity_class}.{rule.parameter}" if rule.parameter else f"class {rule.entity_class}"
+        unknown = set(rule.extensions) - known
+        if unknown or not rule.extensions:
+            raise ExtensionTagError(f"description variants of {what}: unknown extensions {sorted(unknown)}")
+        full = variant_key(rule.extensions)
+        wanted = {variant_key(c) for c in _combinations(rule.extensions)} - {full}
+        if set(rule.texts) != wanted:
+            raise ExtensionTagError(f"description variants of {what}: texts for {sorted(wanted)} wanted (the one of "
+                                    f"{full!r} comes from the migration), got {sorted(rule.texts)}")
+        section = "parameter_definitions" if rule.parameter else "entity_classes"
+        column = _DESCRIPTION_COLUMN[section]
+        rows = [row for row in data[section] if row[0] == rule.entity_class
+                and (rule.parameter is None or row[1] == rule.parameter)]
+        if len(rows) != 1 or not isinstance(rows[0][column], str):
+            raise ExtensionTagError(f"description variants of {what}: the schema has no text description of it")
+        variants = {key: text for key, text in rule.texts.items() if key} | {full: rows[0][column]}
+        rows[0][column] = {"base": rule.texts[""], "variants": dict(sorted(variants.items()))}
+
+
+def _combinations(names: Iterable[str]) -> list[tuple[str, ...]]:
+    """Every combination of *names*, the empty one included."""
+    from itertools import combinations
+
+    names = sorted(set(names))
+    return [c for n in range(len(names) + 1) for c in combinations(names, n)]
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +385,18 @@ def shipped_definition_default(entity_class: str, parameter: str) -> Any:
     return from_database(*to_database(raw))
 
 
+def shipped_description(entity_class: str, parameter: str | None = None,
+                        installed: Iterable[str] | None = None) -> str | None:
+    """The shipped description of definition *entity_class*.*parameter* (of the class itself when *parameter* is
+    ``None``) for a database with the extensions *installed* (``None``: every extension); ``None`` when the schema
+    lacks it or it has none."""
+    if parameter is None:
+        row = next((r for r in _shipped()["entity_classes"] if r[0] == entity_class), None)
+        return resolve_description(row[2], installed) if row is not None else None
+    row = next((r for r in _shipped()["parameter_definitions"] if r[0] == entity_class and r[1] == parameter), None)
+    return resolve_description(row[4], installed) if row is not None else None
+
+
 # ---------------------------------------------------------------------------
 # The installed list of a database
 # ---------------------------------------------------------------------------
@@ -332,25 +441,32 @@ def _definition_rows_kept(rows, items: SchemaItems):
     return [row for row in rows if (row[0], row[1]) not in items.definitions and row[0] not in items.classes]
 
 
-def without_items(template: Mapping[str, Any], items: SchemaItems) -> dict[str, Any]:
-    """The import sections of the shipped schema *template* without *items*: their classes (with the entities of
-    those classes), definitions (with their types), value-list entries and parameter groups.  A list whose every
-    entry is left out is gone."""
-    out = dict(import_sections(template))
-    out["entity_classes"] = [row for row in template["entity_classes"] if row[0] not in items.classes]
-    out["entities"] = [row for row in template.get("entities", []) if row[0] not in items.classes]
-    out["parameter_definitions"] = _definition_rows_kept(template["parameter_definitions"], items)
-    out["parameter_types"] = _definition_rows_kept(template.get("parameter_types", []), items)
-    out["parameter_value_lists"] = [row for row in template["parameter_value_lists"]
+def without_items(template: Mapping[str, Any], installed: Iterable[str]) -> dict[str, Any]:
+    """The import sections of the shipped schema *template* for a new database with core and the extensions
+    *installed* (dependencies included): without the classes (with their entities), definitions (with their types),
+    value-list entries and parameter groups of the other extensions, each description resolved for *installed*.  A
+    list whose every entry is left out is gone."""
+    installed = frozenset(installed)
+    items = uninstalled_items(installed)
+    out = import_sections(template, installed)
+    out["entity_classes"] = [row for row in out["entity_classes"] if row[0] not in items.classes]
+    out["entities"] = [row for row in out.get("entities", []) if row[0] not in items.classes]
+    out["parameter_definitions"] = _definition_rows_kept(out["parameter_definitions"], items)
+    out["parameter_types"] = _definition_rows_kept(out.get("parameter_types", []), items)
+    out["parameter_value_lists"] = [row for row in out["parameter_value_lists"]
                                     if (row[0], row[1]) not in items.value_list_entries]
-    out["parameter_groups"] = [row for row in template.get("parameter_groups", [])
+    out["parameter_groups"] = [row for row in out.get("parameter_groups", [])
                                if row[0] not in items.parameter_groups]
     return out
 
 
-def only_items(template: Mapping[str, Any], items: SchemaItems) -> dict[str, list]:
+def only_items(template: Mapping[str, Any], items: SchemaItems, installed: Iterable[str] | None = None
+               ) -> dict[str, list]:
     """The rows of the shipped schema *template* that are *items* (a definition with its types; the entities of a
-    class), in the schema's order, for ``spinedb_api.import_data``."""
+    class), in the schema's order, each description resolved for the extensions *installed* (``None``: every
+    extension), for ``spinedb_api.import_data``."""
+    template = import_sections(template, installed)
+
     def defs(rows):
         return [row for row in rows if (row[0], row[1]) in items.definitions]
 
@@ -399,15 +515,34 @@ def install_into(db, names: Iterable[str]) -> frozenset[str]:
                         definitions=before.definitions - after.definitions,
                         value_list_entries=before.value_list_entries - after.value_list_entries,
                         parameter_groups=before.parameter_groups - after.parameter_groups)
-    rows = only_items(_shipped(), _missing(items, _present_items(db)))
+    rows = only_items(_shipped(), _missing(items, _present_items(db)), have | wanted)
     if any(rows.values()):
-        # Descriptions as the shipped rows give them (database extensions phase 1 task 3 resolves their variants
-        # here and rewrites the present definitions that the new extensions change).
         _num, errors = import_data(db, **rows)
         if errors:
             raise ExtensionInstallError("Adding " + ", ".join(sorted(wanted - have)) + " failed: "
                                         + "; ".join(str(e) for e in errors))
+    _rewrite_descriptions(db, have, have | wanted)
     return write_installed(db, wanted)
+
+
+def _rewrite_descriptions(db, before: frozenset[str], after: frozenset[str]) -> None:
+    """Rewrite the descriptions with variants that differ between the installed extensions *before* and *after*, of
+    the classes and definitions an open ``DatabaseMapping`` has: where it has the variant of *before* (a text the
+    user edited is kept)."""
+    shipped = _shipped()
+    for row in shipped["entity_classes"]:
+        if isinstance(row[2], Mapping):
+            old, new = resolve_description(row[2], before), resolve_description(row[2], after)
+            item = db.get_item("entity_class", name=row[0]) if old != new else None
+            if item and item["description"] == old:
+                db.update_item("entity_class", id=item["id"], description=new)
+    for row in shipped["parameter_definitions"]:
+        if isinstance(row[4], Mapping):
+            old, new = resolve_description(row[4], before), resolve_description(row[4], after)
+            item = (db.get_item("parameter_definition", entity_class_name=row[0], name=row[1])
+                    if old != new else None)
+            if item and item["description"] == old:
+                db.update_item("parameter_definition", id=item["id"], description=new)
 
 
 def add_extensions(database: str, names: Iterable[str]) -> frozenset[str]:

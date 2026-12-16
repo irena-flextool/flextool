@@ -26,4 +26,6 @@
   that adds or changes an extension's items runs under `common.extension_installed(db, name, requires=...)`; new
   definitions and list members go through the shared adders of `common.py` (they skip uninstalled extensions).
   `test_extension_install.py` runs every step after 88 and the head refresh on a core-only database: its schema
-  must not grow.
+  must not grow.  A description naming an extension's item gets variants (`DESCRIPTION_VARIANTS`; the shipped JSON
+  then holds `{"base", "variants"}` in place of the text): read the description column of the shipped schema only
+  through `resolve_description` / `import_sections`; `test_extension_descriptions.py` is the guard.
