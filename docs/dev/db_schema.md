@@ -33,7 +33,7 @@ Its `extensions` section tags each class, definition, value-list entry and param
 database extension (one extension per item; untagged items are core) and lists each extension's dependencies.  It
 is generated from the rules in `flextool/update_flextool/extensions.py` (`EXTENSIONS`: classes, definition name
 patterns, single `(class, name)` definitions, whole value lists and single entries) and never imported into a
-database (`extensions.import_sections`).  The extensions: `user_constraints`, `reserves`, `transfer_physics`.
+database (`extensions.import_sections`).  The extensions: `user_constraints`, `reserves`, `transfer_physics`, `complex_investments`.
 
 A database records its extensions as `flextool_extension:<name>` metadata (value: the data version they were
 written at).  `initialize_database(schema, db, extensions=None)` writes core and the chosen extensions (`None`:

@@ -1342,7 +1342,12 @@
       "constraint_retired_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] Coefficient of the capacity retired in user constraints.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MW] Coefficient of the capacity retired in user constraints.\n- It is **zero** without the extension **complex investments**, which has the retirements.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MW] Coefficient of the capacity retired in user constraints.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [
@@ -2761,7 +2766,12 @@
       "constraint_energy_retired_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MWh] Coefficient of the energy capacity retired in user constraints.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MWh] Coefficient of the energy capacity retired in user constraints.\n- It is **zero** without the extension **complex investments**, which has the retirements.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MWh] Coefficient of the energy capacity retired in user constraints.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [
@@ -2785,7 +2795,12 @@
       "constraint_flow_retired_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] Coefficient of the flow capacity retired in user constraints.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MW] Coefficient of the flow capacity retired in user constraints.\n- It is **zero** without the extension **complex investments**, which has the retirements.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MW] Coefficient of the flow capacity retired in user constraints.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [
@@ -3386,7 +3401,12 @@
       "constraint_retired_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] Coefficient of the capacity retired in user constraints.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MW] Coefficient of the capacity retired in user constraints.\n- It is **zero** without the extension **complex investments**, which has the retirements.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MW] Coefficient of the capacity retired in user constraints.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [

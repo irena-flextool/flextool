@@ -186,6 +186,15 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
           ("unit", "constraint_in_construction_capacity_coeff", "MW", "capacity"),
           ("connection", "constraint_in_construction_capacity_coeff", "MW", "capacity"),
           ("storage", "constraint_energy_in_construction_capacity_coeff", "MWh", "energy capacity"))),
+    *(DescriptionVariants(cls, name, _CI, {"": (
+        f"[unit of the constraint per {unit}] Coefficient of the {what} retired in user constraints.\n"
+        "- It is **zero** without the extension **complex investments**, which has the retirements.\n"
+        "- Index: constraint name, value: coefficient.")})
+      for cls, name, unit, what in (
+          ("unit", "constraint_retired_capacity_coeff", "MW", "capacity"),
+          ("connection", "constraint_retired_capacity_coeff", "MW", "capacity"),
+          ("storage", "constraint_energy_retired_capacity_coeff", "MWh", "energy capacity"),
+          ("storage", "constraint_flow_retired_capacity_coeff", "MW", "flow capacity"))),
     DescriptionVariants("solve", "invest_periods", _CI, {"": (
         "[name] Periods in which the solve can decide investments.\n"
         "- Array, or a 2-D map.")}),

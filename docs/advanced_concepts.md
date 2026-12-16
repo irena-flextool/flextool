@@ -23,6 +23,8 @@ Most penalties scale with the duration of the violation -- a 3-hour violation co
 
 ### Capacity margin penalty
 
+The capacity margin and its penalty need the database extension *complex investments and retirements* (`complex_investments`) (see [Database extensions](terminal_workflow.md#database-extensions)).
+
 The capacity margin penalty is different from the others: it represents the cost of not having sufficient installed capacity. It is analogous to an investment cost (CUR/kW) but is NOT annualized over a lifetime like actual investments. Instead, it applies as a lump cost per period. This means a `penalty_capacity_margin` of 1000 CUR/kW is much more expensive than an `invest_cost` of 1000 CUR/kW (which would be annualized to roughly 50-100 CUR/kW/year depending on lifetime and discount rate). Set the penalty to reflect the annual cost of capacity shortfall, not the total investment cost.
 
 ## Economic Modelling
@@ -87,6 +89,8 @@ so the payments are worth exactly `invest_cost` at the `discount_rate` whatever 
 1000, discount rate 5 % and payback time 10 years give 129.50 a year paid at year ends (offset 1) and 129.50 / 1.05 =
 123.34 a year paid at year starts (offset 0); both are worth 1000 when discounted at 5 % from the moment the capacity
 comes online. The same factor sizes the level salvage credit (below).
+
+`lifetime_method`, `payback_time`, `end_of_life_method` and `net_salvage_value` need the database extension *complex investments and retirements* (`complex_investments`) (see [Database extensions](terminal_workflow.md#database-extensions)). Without it the plant behaves as with *reinvest_choice*, no `payback_time` (the annuity is over `lifetime_technical`) and no salvage value.
 
 With `lifetime_method` *reinvest_choice* or *no_reinvestment* the plant pays a level yearly cost over its real lifetime: the present value of the `payback_time` annual payments, discounted at the model `social_discount_rate`, spread evenly over the `lifetime_technical` years, `annual_payment · G(payback_time) / G(lifetime_technical)` with `G(x)` the discounted sum of x years (a fractional last year counts its fraction). It is paid for each year the capacity is in service, from the year it starts to operate to its end of life as `end_of_life_method` rounds it: a 12-year plant whose life is rounded to 10 years pays the yearly cost of the 12-year plant for 10 years, and one rounded to 15 years for 15. The price does not depend on when the plant is built or on the period lengths. `payback_time` and `discount_rate` set only its size: with `discount_rate` equal to `social_discount_rate` the yearly cost is the annuity over `lifetime_technical` whatever the payback time, with a `discount_rate` above it a shorter payback time is cheaper, and below it dearer (see [real vs nominal values](#real-vs-nominal-values)). With *reinvest_automatic* the plant is replaced at its end of life by a new plant with the values of the period the replacement comes online, each plant paying its own level yearly cost (its salvage value netted in) for its years in service, to the end of the model horizon; with constant values, `payback_time` equal to `lifetime_technical` and no `net_salvage_value` this is the annual payment in every year. Years after the model horizon are not counted.
 
