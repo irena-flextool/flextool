@@ -31,8 +31,9 @@ used in the Excel layer) reads its categorisation from here.
 
 Its `extensions` section tags each class, definition, value-list entry and parameter group that belongs to a
 database extension (one extension per item; untagged items are core) and lists each extension's dependencies.  It
-is generated from the rules in `flextool/update_flextool/extensions.py` (`EXTENSIONS`) and never imported into a
-database (`extensions.import_sections`).
+is generated from the rules in `flextool/update_flextool/extensions.py` (`EXTENSIONS`: classes, definition name
+patterns, single `(class, name)` definitions, whole value lists and single entries) and never imported into a
+database (`extensions.import_sections`).  The extensions: `user_constraints`, `reserves`, `transfer_physics`.
 
 A database records its extensions as `flextool_extension:<name>` metadata (value: the data version they were
 written at).  `initialize_database(schema, db, extensions=None)` writes core and the chosen extensions (`None`:
@@ -53,6 +54,12 @@ description column resolves it (`extensions.resolve_description`; `import_sectio
 whole template); `install_into` rewrites a present description that still has the variant of the old list.
 `tests/update_flextool/test_extension_descriptions.py` checks, for every combination of the extensions, that no
 description a database gets names (in backticks) an item that database lacks.
+
+A self-describing workbook of data version 88 or later keeps its extensions on import whatever the import path:
+the import plan tells the importer its target is new (`--new-target`), and
+`write_self_describing_to_db.settle_workbook_extensions` installs what the workbook lists or holds data of into a
+target at the current version, and leaves the rest out of a target the v25 template and the pre-migration through 88
+gave every extension (`extensions.remove_from_new`, which refuses an extension whose items hold data).
 
 The current target version is the integer constant `FLEXTOOL_DB_VERSION`
 in [`flextool/update_flextool/__init__.py`](https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/__init__.py).

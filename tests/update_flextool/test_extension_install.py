@@ -363,3 +363,26 @@ def test_matpower_import_always_installs_transfer_physics(tmp_path, selection) -
     with open_database_mapping(f"sqlite:///{path}") as db:
         values = {(v["entity_class_name"], v["parameter_definition_name"]) for v in db.get_items("parameter_value")}
     assert {("connection", "reactance"), ("group", "base_MVA"), ("group", "transfer_method")} <= values
+
+
+def test_leaving_out_extensions_of_a_new_database(full_db, tmp_path) -> None:
+    """``remove_from_new`` on a database with every extension and no data gives the schema of one created with the
+    rest; it refuses an extension whose items hold data."""
+    from flextool.update_flextool.extensions import ExtensionInstallError, remove_from_new
+
+    path = _copy(full_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        assert remove_from_new(db, [RES, TP]) == {RES, TP}
+        db.commit_session("left out")
+    expected = tmp_path / "uc.sqlite"
+    _quiet(initialize_database, str(SCHEMA), str(expected), extensions=(UC,))
+    assert _schema_of(path) == _schema_of(expected)
+    assert _metadata(path) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    assert schema_differs_ro(path) is False
+
+    held = _copy(full_db, tmp_path, "held.sqlite")
+    with open_database_mapping(f"sqlite:///{held}") as db:
+        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
+        db.commit_session("data")
+        with pytest.raises(ExtensionInstallError, match="reserve primary"):
+            remove_from_new(db, [RES])

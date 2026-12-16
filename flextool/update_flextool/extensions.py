@@ -602,6 +602,54 @@ def _rewrite_descriptions(db, before: frozenset[str], after: frozenset[str]) -> 
                 db.update_item("parameter_definition", id=item["id"], description=new)
 
 
+def remove_schema_items(db, items: SchemaItems) -> None:
+    """Remove *items* from an open ``DatabaseMapping`` (not committed): the definitions, the classes with everything
+    on them (entities, definitions, values), the value-list entries and the lists they empty, the parameter groups.
+    The installed list is not touched."""
+    db.remove_items("parameter_definition", *[d["id"] for d in db.get_items("parameter_definition")
+                                              if (d["entity_class_name"], d["name"]) in items.definitions
+                                              and d["entity_class_name"] not in items.classes])
+    db.remove_items("entity_class", *[c["id"] for c in db.get_items("entity_class") if c["name"] in items.classes])
+    entries = [v for v in db.get_items("list_value")
+               if (v["parameter_value_list_name"], v["parsed_value"]) in items.value_list_entries]
+    db.remove_items("list_value", *[v["id"] for v in entries])
+    emptied = ({v["parameter_value_list_name"] for v in entries}
+               - {v["parameter_value_list_name"] for v in db.get_items("list_value")})
+    db.remove_items("parameter_value_list", *[lst["id"] for lst in db.get_items("parameter_value_list")
+                                              if lst["name"] in emptied])
+    db.remove_items("parameter_group", *[g["id"] for g in db.get_items("parameter_group")
+                                         if g["name"] in items.parameter_groups])
+
+
+def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
+    """Take the extensions *names* out of an open ``DatabaseMapping`` that FlexTool has just built and that holds no
+    data of them (an import's target, before the import writes): their classes (with the entities the shipped schema
+    gives them), definitions, value-list entries (and the lists they empty), parameter groups and installed-list
+    rows; not committed.  Removing an extension from a database in use is not supported: a parameter value of these
+    items, or an entity of their classes the schema does not ship, raises :class:`ExtensionInstallError`.  An
+    extension that a remaining installed one depends on is kept.  Returns the extensions removed."""
+    have = read_installed(db)
+    names = frozenset(names) & have
+    names -= with_dependencies((have - names) & set(extension_names()))
+    if not names:
+        return frozenset()
+    items = _missing(uninstalled_items(have - names), uninstalled_items(have))
+    shipped_entities = {(row[0], row[1]) for row in _shipped().get("entities", [])}
+    held = sorted({f"{v['entity_class_name']}.{v['parameter_definition_name']}" for v in db.get_items("parameter_value")
+                   if v["entity_class_name"] in items.classes
+                   or (v["entity_class_name"], v["parameter_definition_name"]) in items.definitions})
+    held += sorted({f"{e['entity_class_name']} {e['name']}" for e in db.get_items("entity")
+                    if e["entity_class_name"] in items.classes
+                    and (e["entity_class_name"], e["name"]) not in shipped_entities})
+    if held:
+        raise ExtensionInstallError(f"{', '.join(sorted(names))} cannot be left out: the database has "
+                                    f"{', '.join(held)}.")
+    remove_schema_items(db, items)
+    db.remove_items("metadata", *[md["id"] for md in db.get_items("metadata")
+                                  if md["name"] in {METADATA_PREFIX + name for name in names}])
+    return names
+
+
 def add_extensions(database: str, names: Iterable[str]) -> frozenset[str]:
     """Add the extensions *names* (and their dependencies) to the database file or URL *database* and commit.  The
     database must be at this FlexTool's data version (migrate it first) and not frozen.  Returns the extensions

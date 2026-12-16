@@ -963,13 +963,26 @@ def merge_behaviour_marker_values(stored: str, restored: str) -> str:
     return json.dumps(merged)
 
 
-def install_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], listed: Iterable[str] = ()
-                                ) -> frozenset[str]:
-    """Install into the database *db_url* the extensions that the workbook lists (*listed*) or whose classes,
-    parameters or value-list entries (a choice its sheets give) its sheets hold, when the database is at this FlexTool's data version and lacks them (a
-    database below data version 88 has every extension).  Prints one line per extension installed; returns them."""
+def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], listed: Iterable[str] | None,
+                               *, new_target: bool = False) -> frozenset[str]:
+    """Give the database *db_url* the extensions that the workbook lists (*listed*: the workbook's installed list,
+    ``None`` for a workbook from before the list) or whose classes, parameters or value-list entries (a choice its
+    sheets give) its sheets hold.
+
+    - A database at this FlexTool's data version gets those it lacks (installed; a database below data version 88
+      has every extension).
+    - With *new_target* (the import plan built the database for this import, :mod:`workbook_import`) and a list in
+      the workbook, a database at data version 88 or later leaves out the other extensions: a workbook of an
+      earlier data version than this FlexTool's is imported into the v25 template migrated up to its version, which
+      has every extension, and gets its own extensions here.
+
+    Prints one line per extension the database gets because of the workbook; returns the extensions installed or
+    kept so."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.extensions import install_into, items_by_extension, read_installed, shipped_tags
+    from flextool.update_flextool.extensions import (
+        FIRST_VERSION, install_into, items_by_extension, read_installed, remove_from_new, shipped_tags,
+        with_dependencies,
+    )
 
     classes: set[str] = set()
     definitions: set[tuple[str, str]] = set()
@@ -988,28 +1001,34 @@ def install_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], l
             classes.update(ec.class_name for ec in sheet.metadata.entity_classes)
     needed = items_by_extension(classes, definitions, choices)
     known = set(shipped_tags().dependencies)
-    listed = set(listed) & known
-    if not needed and not listed:
+    listed = None if listed is None else set(listed) & known
+    if not needed and not listed and not (new_target and listed is not None):
         return frozenset()
     with open_database_mapping(db_url, create=False) as db:
         version_item = db.get_item("parameter_definition", entity_class_name="model", name="version")
         version = from_database(version_item["default_value"], version_item["default_type"]) if version_item else None
-        if version is None or int(float(version)) != FLEXTOOL_DB_VERSION:
+        version = None if version is None else int(float(version))
+        if version is None or version < FIRST_VERSION:
             return frozenset()
-        wanted = (set(needed) | listed) - read_installed(db)
-        added = install_into(db, wanted) if wanted else frozenset()
-        if added:
-            db.commit_session("Installed extensions the workbook uses: " + ", ".join(sorted(added)))
+        have = read_installed(db)
+        wanted = set(needed) | (listed or set())
+        added = install_into(db, wanted - have) if version == FLEXTOOL_DB_VERSION and wanted - have else frozenset()
+        kept = removed = frozenset()
+        if new_target and listed is not None:
+            removed = remove_from_new(db, have - with_dependencies(wanted))
+            kept = (have - removed) - with_dependencies(listed)
+        if added or removed:
+            db.commit_session("The extensions of the workbook: " + (", ".join(sorted(read_installed(db))) or "none"))
     titles = shipped_tags().titles
-    for name in sorted(added):
+    for name in sorted(added | kept):
         if name in needed:
             why = "the workbook has data of " + ", ".join(needed[name])
-        elif name in listed:
+        elif listed and name in listed:
             why = "the workbook lists it"
         else:
             why = "an extension the workbook uses needs it"
         print(f"Installed the extension {titles.get(name, name)} ({name}): {why}.")
-    return added
+    return added | kept
 
 
 def restore_behaviour_markers(db_url: str, markers: list[tuple[str, str]]) -> None:

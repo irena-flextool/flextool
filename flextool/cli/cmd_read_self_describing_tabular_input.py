@@ -5,8 +5,8 @@ import argparse
 from flextool.process_inputs.read_self_describing_excel import read_behaviour_markers, read_self_describing_excel
 from flextool.process_inputs import detect_excel_format
 from flextool.process_inputs.write_self_describing_to_db import (
-    install_workbook_extensions,
     restore_behaviour_markers,
+    settle_workbook_extensions,
     write_sheet_data_to_db,
 )
 
@@ -36,6 +36,14 @@ def main() -> None:
             "alternatives, scenarios and parameter values)"
         ),
     )
+    parser.add_argument(
+        "--new-target",
+        action="store_true",
+        help=(
+            "The target database was just created for this import (as the import plan does): it keeps only the "
+            "database extensions the workbook lists or has data of"
+        ),
+    )
     args = parser.parse_args()
 
     print(f"Reading Excel: {args.xlsx_path}")
@@ -45,8 +53,9 @@ def main() -> None:
     total_links = sum(len(s.link_entities) for s in sheets)
     print(f"Parsed {len(sheets)} sheets: {total_records} records, {total_links} links")
 
-    # A database at this FlexTool's version gets the extensions the workbook lists or holds values of.
-    install_workbook_extensions(args.target_db_url, sheets, detect_excel_format(args.xlsx_path).extensions or ())
+    # The database gets the extensions the workbook lists or holds values of (a new target: only those).
+    settle_workbook_extensions(args.target_db_url, sheets, detect_excel_format(args.xlsx_path).extensions,
+                               new_target=args.new_target)
     print(f"Writing to database: {args.target_db_url}")
     write_sheet_data_to_db(
         sheets, args.target_db_url,

@@ -34,6 +34,7 @@ from flextool.update_flextool.extensions import (
     METADATA_PREFIX,
     extension_names,
     read_installed,
+    remove_schema_items,
     uninstalled_items,
     write_installed,
 )
@@ -65,21 +66,7 @@ def _without(url: str, removed: tuple[str, ...]) -> None:
     keep = set(extension_names()) - set(removed)
     items = uninstalled_items(keep)
     with open_database_mapping(url) as db:
-        definitions = [d["id"] for d in db.get_items("parameter_definition")
-                       if (d["entity_class_name"], d["name"]) in items.definitions
-                       and d["entity_class_name"] not in items.classes]
-        db.remove_items("parameter_definition", *definitions)
-        db.remove_items("entity_class", *[c["id"] for c in db.get_items("entity_class")
-                                          if c["name"] in items.classes])
-        entries = [v for v in db.get_items("list_value")
-                   if (v["parameter_value_list_name"], v["parsed_value"]) in items.value_list_entries]
-        db.remove_items("list_value", *[v["id"] for v in entries])
-        emptied = {v["parameter_value_list_name"] for v in entries}
-        left = {v["parameter_value_list_name"] for v in db.get_items("list_value")}
-        db.remove_items("parameter_value_list", *[lst["id"] for lst in db.get_items("parameter_value_list")
-                                                  if lst["name"] in emptied - left])
-        db.remove_items("parameter_group", *[g["id"] for g in db.get_items("parameter_group")
-                                             if g["name"] in items.parameter_groups])
+        remove_schema_items(db, items)
         db.remove_items("metadata", *[md["id"] for md in db.get_items("metadata")
                                       if md["name"] in {METADATA_PREFIX + name for name in removed}])
         write_installed(db, keep)

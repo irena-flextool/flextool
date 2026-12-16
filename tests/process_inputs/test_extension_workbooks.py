@@ -162,3 +162,53 @@ def test_values_of_an_uninstalled_extension_install_it(workbooks, tmp_path, capf
         (value,) = [v["parsed_value"] for v in db.get_items("parameter_value")
                     if v["parameter_definition_name"] == "constraint_capacity_coeff"]
     assert list(value.indexes) == ["c1"] and list(value.values) == [2.0]
+
+
+def _definitions(path: Path) -> set[tuple[str, str]]:
+    con = sqlite3.connect(path)
+    try:
+        return set(con.execute("SELECT c.name, d.name FROM parameter_definition d "
+                               "JOIN entity_class c ON c.id = d.entity_class_id"))
+    finally:
+        con.close()
+
+
+@pytest.fixture
+def one_version_later(monkeypatch):
+    """The import plan as a FlexTool one data version later makes it: a workbook of this version is an older one,
+    imported into the v25 template migrated up to its version (which has every extension), then migrated."""
+    from flextool.process_inputs import workbook_import
+
+    monkeypatch.setattr(workbook_import, "CURRENT_FLEXTOOL_DB_VERSION", FLEXTOOL_DB_VERSION + 1)
+
+
+def test_an_older_core_only_workbook_stays_core_only(workbooks, tmp_path, one_version_later) -> None:
+    from flextool.process_inputs.workbook_import import V25_TEMPLATE, import_workbook, plan_workbook_import
+
+    plan = plan_workbook_import(workbooks["core"])
+    assert (plan.template, plan.pre_migrate_to, plan.migrate_after) == (V25_TEMPLATE, FLEXTOOL_DB_VERSION, True)
+    assert "--new-target" in plan.import_args(workbooks["core"], "sqlite:///x.sqlite")
+    target = tmp_path / "back.sqlite"
+    import_workbook(workbooks["core"], target)
+    assert _installed(target) == {}
+    assert not {"constraint", "reserve", "upDown", "reserve__upDown__group"} & _classes(target)
+    have = _definitions(target)
+    assert not {("connection", "reactance"), ("group", "transfer_method"), ("group", "non_synchronous_limit")} & have
+    assert {("unit", "efficiency"), ("connection", "transfer_method")} <= have
+
+
+def test_an_older_workbook_keeps_the_extension_it_has_data_of(workbooks, tmp_path, one_version_later,
+                                                              capfd) -> None:
+    """The full workbook without its list: user constraints stay (the workbook has their data) and say so; the
+    other extensions are left out."""
+    from flextool.process_inputs.workbook_import import import_workbook
+
+    xlsx = tmp_path / "no_list.xlsx"
+    _drop_extension_rows(workbooks["full"], xlsx)
+    target = tmp_path / "back.sqlite"
+    import_workbook(xlsx, target)
+    assert ("Installed the extension User constraints (user_constraints): the workbook has data of constraint, "
+            "unit.constraint_capacity_coeff.") in capfd.readouterr().out
+    assert _installed(target) == {UC: "88"}
+    assert "constraint" in _classes(target) and "reserve" not in _classes(target)
+    assert ("connection", "reactance") not in _definitions(target)

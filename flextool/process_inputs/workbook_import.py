@@ -11,7 +11,9 @@ pipeline for the command line and Spine Toolbox (``flextool-read-tabular-input``
   the workbook lists (``ExcelFormatInfo.extensions``; a workbook from before the list: every extension).  The
   importer installs any further extension whose values the workbook holds.
 - An older self-describing workbook imports into the v25 base migrated up to the workbook's version, then
-  migrates to the current one.
+  migrates to the current one.  Its importer is told the target is new (``--new-target``): a workbook of data
+  version 88 or later then leaves out the extensions it neither lists nor holds values of (the pre-migration
+  through 88 marked every extension), so it keeps its extensions as a current workbook does.
 - A FlexTool 3.x specification workbook (and a folder of its CSV files) imports into the v25 base, then migrates.
 - A FlexTool 2.x ``.xlsm``: its importer initialises the database from its own frozen import template and
   migrates the result itself (no template here, so the importer knows the file is its own).
@@ -60,7 +62,7 @@ class WorkbookImportPlan:
     def import_args(self, source: Path | str, db_url: str, *, csv: bool = False) -> list[str]:
         """The import module's arguments for *source* (a workbook, or with *csv* a folder of 3.x CSV files)."""
         if self.module.endswith("cmd_read_self_describing_tabular_input"):
-            return [str(source), db_url, "--keep-entities"]
+            return [str(source), db_url, "--keep-entities", "--new-target"]
         if self.module.endswith("cmd_read_tabular_input"):
             flag = "--csv-directory-path" if csv else "--tabular-file-path"
             return [db_url, flag, str(source), "--migration-follows"]
