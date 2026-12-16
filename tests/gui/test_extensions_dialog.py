@@ -232,3 +232,9 @@ def test_a_full_or_frozen_database_offers_nothing_to_add(root, tmp_path):
     assert _ticked(dialog.rows) == {"reserves"} and _enabled(dialog.rows) == set()
     assert dialog.add_button.instate(["disabled"]) and "frozen" in dialog.reason.cget("text")
     dialog.cancel()
+
+
+def test_the_docs_button_names_a_heading_of_the_gui_page():
+    page, _, anchor = extensions_dialog.DOCS.partition("#")
+    text = (Path(__file__).resolve().parents[2] / "docs" / page).read_text(encoding="utf-8")
+    assert anchor == "database-extensions" and "\n### Database extensions\n" in text

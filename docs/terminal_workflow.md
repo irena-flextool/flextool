@@ -553,7 +553,7 @@ other imports create databases with every extension, except a FlexTool Excel wor
 of the database it was exported from and adds any extension whose data it holds ([Excel as input/output](excel_interface.md#round-trip-and-version-control)). A later upgrade of the database changes only the extensions it
 has. A description that mentions parameters of an extension reads differently in a database without it, and adding
 the extension updates it (unless it was edited). The AI assistant's tools say when a class or parameter belongs to
-an extension the input source does not have.
+an extension the input source does not have. The GUI does the same: see [Database extensions in the GUI](flextool_gui_interface.md#database-extensions).
 
 ### Freeze a released database
 

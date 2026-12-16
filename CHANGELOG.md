@@ -379,8 +379,10 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   extensions; importing the workbook gives the database the same extensions, and installs an extension whose data a
   workbook holds without listing it (the import log names it). A workbook from a FlexTool before 4.8.0 imports with
   every extension. The AI assistant's input tools report a class or parameter of an extension the input source lacks
-  (`describe_parameter` names the extension of a parameter). See "Database extensions" in the terminal workflow
-  documentation.
+  (`describe_parameter` names the extension of a parameter). In the GUI, **Add → empty database** and **Add →
+  empty Excel** ask which extensions the new file gets (every extension ticked), and right-click a `.sqlite` input
+  source → **Database extensions…** lists the database's extensions and adds the ticked ones. See "Database
+  extensions" in the terminal workflow and the GUI documentation.
 - **Converting existing storages: `flextool-flatten-storages`.** The upgrade keeps every old storage as a
   *node_is_the_storage* storage. The new command converts the ones a built-in storage can carry exactly: a
   storage node with one connection becomes a built-in storage on the other node, and so does one with a charging and

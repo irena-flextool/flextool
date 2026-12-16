@@ -99,6 +99,21 @@ When a frozen source is older than this FlexTool (or has an older SpineDB schema
 
 Editing a frozen database in the database editor is not prevented; a frozen database is protected from migration only.
 
+### Database extensions
+
+Some parts of the data structure are extensions — user constraints, reserves and transfer physics (DC power flow) —
+that a database has only when it uses them; the table in [Database extensions](terminal_workflow.md#database-extensions)
+lists what each holds. A database without an extension runs as one with it in which none of its parameters has a
+value. Upgraded databases, the example databases and the tutorial seed have every extension.
+
+Right-click a `.sqlite` source → **Database extensions…** lists FlexTool's extensions with their titles and what each
+needs: the ones the database has are ticked and greyed. Tick the ones to add and press **Add**: FlexTool writes their
+classes, parameters and value-list entries into the database (as `flextool-extensions add` does) and the log says
+what was added. Ticking an extension ticks the ones it needs. An extension cannot be removed. **Add** is disabled,
+with the reason below the list, when the database has every extension, is frozen, or is not at this FlexTool's data
+version (refresh the input sources to upgrade it first); a database with uncommitted changes in the database editor
+asks you to commit or discard them first.
+
 Excel input is described in [Excel interface](excel_interface.md); the Spine database editor is described in [Spine database](spine_database.md).
 
 ### Copy an input file into the project
@@ -112,9 +127,15 @@ copy another name, type it in the section's **New name** field before you click 
 with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
 update it as Excel; an older `.sqlite` is migrated when the list is refreshed (above).
 
-### Add empty FlexTool input Excel
+### Add an empty FlexTool input database or Excel
 
-When you choose **Add → empty Excel**, the **parameter-group picker** dialog opens. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently `timeline`, `model`, `solve_basics`, `basics`) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. Bulk-action buttons select all, select required only, or clear all. The highlight colour adapts to the active dark / light theme.
+**Add → empty database** and **Add → empty Excel** first ask which [extensions](#database-extensions) the new file
+gets: every extension is ticked (as for `flextool-extensions new`); **Core only** unticks them all, and ticking an
+extension ticks the ones it needs. **Cancel** creates nothing. An Excel file made this way lists its extensions and
+has only their sheets; importing it gives the database the same extensions. Add more later with **Database
+extensions…**.
+
+After the extensions, **Add → empty Excel** opens the **parameter-group picker** dialog. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently `timeline`, `model`, `solve_basics`, `basics`) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. Bulk-action buttons select all, select required only, or clear all. The highlight colour adapts to the active dark / light theme.
 
 See [Excel interface](excel_interface.md) for the resulting file structure.
 
