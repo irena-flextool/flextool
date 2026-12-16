@@ -528,6 +528,8 @@ has a value. The extensions:
 | Extension | What it holds |
 |---|---|
 | `user_constraints` | The `constraint` class with its parameters, and every `constraint_*_coeff` parameter of units, connections, storages and their flows |
+| `reserves` | The `reserve` and `upDown` classes, the `reserve__upDown__group`, `reserve__upDown__unit__node`, `reserve__upDown__connection__node` and `reserve__upDown__storage` classes with their parameters, and the non-synchronous limits (`has_non_synchronous`, `non_synchronous_limit`, `penalty_non_synchronous`, `is_non_synchronous`) |
+| `transfer_physics` | DC power flow: the connection's `is_DC` and `reactance`, the group's `transfer_method`, `base_MVA`, `reference_node` and `candidate_precapacity_to_avoid_big_m` (the connection's `transfer_method` is core) |
 
 A database upgraded from an earlier FlexTool, and the example databases, have every extension. A new database has
 every extension unless it is created with fewer:
@@ -545,7 +547,8 @@ extension in the database (a `flextool_extension:<name>` row of its `metadata` t
 A parameter the database already has keeps its fields; only a description that mentions the added extension's parameters is updated, and only where it is still FlexTool's text. The database must be at this FlexTool's version (migrate
 it first) and not frozen. An extension cannot be removed. `python -m flextool.update_flextool.initialize_database
 flextool/schemas/spinedb_schema.json NEW.sqlite` and `flextool-read-matpower` (with its default template) take the same
-`--core-only` and `--extensions` options (they apply only to FlexTool's schema, not to another template); the
+`--core-only` and `--extensions` options (they apply only to FlexTool's schema, not to another template;
+`flextool-read-matpower` always adds `transfer_physics`, since the case is a DC power flow); the
 other imports create databases with every extension, except a FlexTool Excel workbook, which keeps the extensions
 of the database it was exported from and adds any extension whose data it holds ([Excel as input/output](excel_interface.md#round-trip-and-version-control)). A later upgrade of the database changes only the extensions it
 has. A description that mentions parameters of an extension reads differently in a database without it, and adding

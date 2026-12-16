@@ -170,7 +170,7 @@ The time a full storage lasts at full power is `unit_size_energy` × √`efficie
   model feasible. A storage with only positive inflow can only spill, one with only negative inflow can only leave
   it unserved.
 - `is_non_synchronous` - [yes/no] whether the discharge counts as non-synchronous in the non-synchronous limits of
-  the groups of the storage's node. Default no.
+  the groups of the storage's node. Default no. Needs the *reserves* extension.
 
 `node_is_the_storage` takes none of these parameters except `availability` (an error names them).
 

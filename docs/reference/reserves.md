@@ -1,5 +1,7 @@
 # Reserves
 
+The reserve classes and parameters on this page need the database extension *reserves* (`reserves`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)). The non-synchronous limits of groups (`has_non_synchronous`, `non_synchronous_limit`, `penalty_non_synchronous`) and `is_non_synchronous` belong to the same extension.
+
 The user defines reserve categories through `reserve` entity. Reserves are reservations of capacity (either upward or downward) and that capacity will not therefore be available for other use (flowing energy or commodities). There are three different ways how a reserve requirement can be calculated: timeseries, large_failure and dynamic. 
 
 - Timeseries requires that the user provides a pre-defined time series for the amount of reserve to be procured in each time step. 

@@ -164,6 +164,9 @@ User constraints need the database extension *user constraints* (`user_constrain
 **Storage in m³.** A *node_is_the_storage* storage is in its node's unit, here the water's. `unit_size_energy` is in m³ here, and for `invest_cost_energy` enter the cost per m³ ÷ 1000 (as per kWh for an MWh storage), the same rule as for RO.
 
 ## How to add a reserve
+
+Reserves need the database extension *reserves* (`reserves`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 **(examples.sqlite: scenario network_coal_wind_reserve)**
 
 In FlexTool, reserves are defined for a group of nodes. If there is a need to have a reserve requirement for a single node, it needs its own group. Therefore, when creating a reserve, the first step is to add a new `group` (e.g. *electricity*) with all member nodes (e.g. *west*, *east* and *north*) using the `group__node` entity. Then, a new reserve categories can be added (e.g. *primary*) to the `reserve` entity. 

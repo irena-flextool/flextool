@@ -362,18 +362,23 @@ upgraded database, which keeps every class and parameter it had. It changes no p
 ### New features
 
 - **Database extensions: a new database can leave out the parts of the data structure it does not use.** An
-  extension is a named part of the schema; the first one is `user_constraints` (the `constraint` class with its
-  parameters and every `constraint_*_coeff` parameter). `flextool-extensions new DB --core-only` (or `--extensions
+  extension is a named part of the schema: `user_constraints` (the `constraint` class with its parameters and every
+  `constraint_*_coeff` parameter), `reserves` (the `reserve` and `upDown` classes, every `reserve__upDown__*`
+  relationship with its parameters, and the non-synchronous limits: `has_non_synchronous`, `non_synchronous_limit`,
+  `penalty_non_synchronous`, `is_non_synchronous`) and `transfer_physics` (DC power flow: `is_DC`, `reactance`,
+  `base_MVA`, `reference_node`, the group's `transfer_method` and `candidate_precapacity_to_avoid_big_m`; the
+  connection's `transfer_method` is core). `flextool-extensions new DB --core-only` (or `--extensions
   NAME...`) creates a database without them, `flextool-extensions add DB NAME` adds one later and
   `flextool-extensions list DB` shows which a database has. A database without an extension runs as one with it in
   which none of its parameters has a value. A new database still has every extension unless it is created with
   `--core-only` or `--extensions` (also on `python -m flextool.update_flextool.initialize_database` and
-  `flextool-read-matpower`); upgraded databases and the examples have every extension. The database records its
+  `flextool-read-matpower`, which always installs `transfer_physics`); upgraded databases and the examples have
+  every extension. The database records its
   extensions as `flextool_extension:<name>` rows of its `metadata` table, and an upgrade changes only the extensions
   a database has. An Excel export writes only the sheets of the parameters the database has and lists its
   extensions; importing the workbook gives the database the same extensions, and installs an extension whose data a
-  workbook holds without listing it (the import log names it). Workbooks from earlier versions import with every
-  extension. The AI assistant's input tools report a class or parameter of an extension the input source lacks
+  workbook holds without listing it (the import log names it). A workbook from a FlexTool before 4.8.0 imports with
+  every extension. The AI assistant's input tools report a class or parameter of an extension the input source lacks
   (`describe_parameter` names the extension of a parameter). See "Database extensions" in the terminal workflow
   documentation.
 - **Converting existing storages: `flextool-flatten-storages`.** The upgrade keeps every old storage as a

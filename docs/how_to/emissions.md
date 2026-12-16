@@ -65,6 +65,9 @@ The objectives below assume no `social_discount_rate` (0).
 - The limit has no slack. If the system cannot meet a trajectory, the model meets it by leaving demand unserved (the node's upward slack at `penalty_up`; with `penalty_method` *off* on the node, the model is infeasible instead), so check the slack results of a tight trajectory.
 
 ## How to create a non-synchronous limit
+
+The non-synchronous limits need the database extension *reserves* (`reserves`), and `is_DC` the extension *transfer physics* (`transfer_physics`); the example databases have both (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 **(non_sync_and_curtailment.sqlite)**
 ***(scenario: non_sync)***
 
