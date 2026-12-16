@@ -346,7 +346,8 @@ def build_netload_matrix(
                 f"  Net-load: aggregation unit '{group}' has VRE capacity but "
                 f"no demand (time-varying or scalar) — its net load is pure "
                 f"negative VRE. Define a region-group "
-                f"(use_for_representative_periods) to co-locate demand and VRE."
+                f"(use_for_representative_periods, in the database extension "
+                f"complex_solves) to co-locate demand and VRE."
             )
 
         series = demand - vre_supply

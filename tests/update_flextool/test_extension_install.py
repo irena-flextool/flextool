@@ -249,6 +249,28 @@ def test_representative_periods_tool_installs_complex_solves(core_db, tmp_path, 
                 if v["parameter_definition_name"] == "representative_period_weights"] == ["rp"]
 
 
+def test_representative_periods_tool_asks_to_migrate_a_database_without_the_definition(full_db, tmp_path) -> None:
+    """A database at an older data version that lacks ``representative_period_weights`` (before data version 77)
+    stops the tool with the command that migrates it; nothing is written."""
+    from spinedb_api import Map
+
+    from flextool.representative_periods.preprocess import _write_results_to_db
+    path = _copy(full_db, tmp_path)
+    url = f"sqlite:///{path.as_posix()}"
+    with open_database_mapping(url) as db:
+        version = db.get_item("parameter_definition", entity_class_name="model", name="version")
+        raw, value_type = to_database(76.0)
+        db.update_item("parameter_definition", id=version["id"], default_value=raw, default_type=value_type)
+        db.remove_item("parameter_definition", db.get_item("parameter_definition", entity_class_name="timeset",
+                                                          name="representative_period_weights")["id"])
+        db.commit_session("as before data version 77")
+    with pytest.raises(RuntimeError, match="data version 76.*flextool-migrate-database"):
+        _write_results_to_db(url, "rp", "rp_alt", "y2020", Map(["t0001"], [24.0]),
+                             Map(["t0001"], [Map(["t0001"], [1.0])]), {})
+    with open_database_mapping(url) as db:
+        assert not db.get_items("parameter_value")
+
+
 def test_selection_for_a_data_template_is_refused(tmp_path) -> None:
     template = package_data_path("schemas/canonical_databases/howto_demand.json")
     with pytest.raises(ValueError, match="selection"):

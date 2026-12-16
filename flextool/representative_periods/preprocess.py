@@ -348,14 +348,22 @@ def _build_weights_map(
 
 def _install_complex_solves(db_url: str) -> None:
     """Install the database extension *complex solves* (it holds ``representative_period_weights``) into the
-    database at *db_url* when it lacks it, and say so.  A database at an older data version than this FlexTool's
-    has every extension (it is migrated before it runs)."""
+    database at *db_url* when it lacks it, and say so.  A database at an older data version has every extension
+    once it has the definition at all; one without the definition must be migrated first (raises ``RuntimeError``
+    naming the command)."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
     from flextool.update_flextool.extensions import install_into, shipped_tags
     from flextool.update_flextool.frozen import read_db_version_ro, sqlite_path_from
 
     path = sqlite_path_from(db_url)
-    if path is None or read_db_version_ro(path) != FLEXTOOL_DB_VERSION:
+    version = None if path is None else read_db_version_ro(path)
+    if version != FLEXTOOL_DB_VERSION:
+        with open_database_mapping(db_url) as db:
+            defined = db.get_item("parameter_definition", entity_class_name="timeset",
+                                  name="representative_period_weights")
+        if not defined:
+            raise RuntimeError(f"The database is at data version {version}, without representative_period_weights: "
+                               f"migrate it first (flextool-migrate-database {path or db_url}).")
         return
     with open_database_mapping(db_url) as db:
         added = install_into(db, ["complex_solves"])

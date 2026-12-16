@@ -1234,7 +1234,7 @@
       null,
       null,
       {
-        "base": "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price needs the extension **stochastics**.\n- Constant, period or time.",
+        "base": "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price is read **per forecast** only with the extension **stochastics**.\n- Constant, period, time or stochastic time.",
         "variants": {
           "stochastics": "[CUR/MWh or other unit] Price of the commodity.\n- A stochastic-time price is read **per forecast** when a node of the commodity is in an `include_stochastics` group.\n- Constant, period, time or stochastic time."
         }

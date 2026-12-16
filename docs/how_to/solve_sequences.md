@@ -61,6 +61,13 @@ See [Slack and penalty values](../results.md#slack-and-penalty-values).
 
 ## How to make an LP investment and a detailed dispatch check
 
+Representative periods (`representative_period_weights`, the `*_blended_weights` storage binding methods,
+`representative_period_storage_window`, `use_for_representative_periods`), the detail reduction of a solve
+(`reduce_unit_detail_method`, `reduce_system_detail_method`) and `plans_to_lower_solve_periods` need the database
+extension *complex solves* (`complex_solves`), which the example databases have (see
+[Database extensions](../terminal_workflow.md#database-extensions)); the representative-periods tool installs it into
+a database that lacks it.
+
 Unit commitment (`startup_method` *integer*), min loads, ramps and reserves make an investment solve slow, and an
 investment solve over many periods or a long sample may not finish at all. A common way out is to make the
 investment solve an LP with less detail and then check the plan with a dispatch solve that has all the detail.
@@ -103,12 +110,7 @@ solve that realizes operations leaves a feature out, its cells of that feature a
 A multi-year plan often makes the investments on representative periods (a few sample weeks per milestone year)
 and then checks each milestone with an hourly dispatch of the whole year (8760 h). FlexTool passes the investment
 decisions of a period to the period of the same name in the solves that follow, so the dispatch solves see the
-capacity built up to their milestone. There are two ways to set this up. Representative periods
-(`representative_period_weights`, the `*_blended_weights` storage binding methods, `representative_period_storage_window`,
-`use_for_representative_periods`), the detail reduction of a solve (`reduce_unit_detail_method`,
-`reduce_system_detail_method`) and `plans_to_lower_solve_periods` need the database extension *complex solves*
-(`complex_solves`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions));
-the representative-periods tool installs it into a database that lacks it.
+capacity built up to their milestone. There are two ways to set this up.
 
 **Sequential: one dispatch solve per milestone.** List the solves in the `model` parameter `solves`, the
 investment solve first: for example [*invest_rp*, *dispatch_2030*, *dispatch_2040*, *dispatch_2050*].

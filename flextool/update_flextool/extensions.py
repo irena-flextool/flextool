@@ -235,8 +235,8 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
         "- Array, or a 2-D map.")}),
     DescriptionVariants("commodity", "price", _ST, {"": (
         "[CUR/MWh or other unit] Price of the commodity.\n"
-        "- A stochastic-time price needs the extension **stochastics**.\n"
-        "- Constant, period or time.")}),
+        "- A stochastic-time price is read **per forecast** only with the extension **stochastics**.\n"
+        "- Constant, period, time or stochastic time.")}),
     DescriptionVariants("storage", "storage_binding_method", _CS, {"": (
         "[choice] How the storage state is carried over the timeline and from roll to roll.\n"
         "- `bind_forward_only` (default): the state is carried **forward**, without a cycle.\n"

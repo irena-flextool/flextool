@@ -1422,8 +1422,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "limit for the group. Each roll then gets the part of the limit its horizon reaches by hours "
             "(*evenly_over_time*). The debug log names the periods per group.\n\n"
             "**How to fix:** list the periods in the `plans_to_lower_solve_periods` of the solve that contains this "
-            "solve (one without representative periods that is not rolling), or set `co2_max_nested_method` to "
-            "*evenly_over_time*."
+            "solve (one without representative periods that is not rolling; the parameter needs the database "
+            "extension *complex solves*), or set `co2_max_nested_method` to *evenly_over_time*."
         ),
     ),
     WarningSpec(

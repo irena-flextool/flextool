@@ -1,6 +1,6 @@
 # Stochastic examples
 
-Two small models in `stochastics.sqlite` that put the stochastic settings side by side: the realization methods of a stochastic rolling dispatch, and the investment choices of a stochastic investment solve. [Stochastics](stochastics.md) explains every setting used here.
+Two small models in `stochastics.sqlite` that put the stochastic settings side by side: the realization methods of a stochastic rolling dispatch, and the investment choices of a stochastic investment solve. [Stochastics](stochastics.md) explains every setting used here; they need the database extension *stochastics* (`stochastics`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 ## How to compare the realization methods of a stochastic rolling dispatch
 **(stochastics.sqlite scenarios: rolling_deterministic, rolling_within_solve, rolling_separate_dispatch, rolling_perfect_within_solve, rolling_perfect_separate_dispatch)**
