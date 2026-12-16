@@ -27,6 +27,7 @@ from flextool.update_flextool.fixture_schema import (
     section_diffs,
     sync_schema_sections,
 )
+from flextool.update_flextool.extensions import import_sections
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -51,9 +52,10 @@ def _fixture(**data_sections) -> dict:
 
 @pytest.mark.parametrize("fmt", ["packed", "decoded"])
 def test_schema_sections_decode_back_to_the_schema_json(fmt: str) -> None:
-    """The DB route keeps every class, list, group, definition and type of the schema JSON."""
+    """The DB route keeps every class, list, group, definition and type of the schema JSON (each description as a
+    database with every extension has it)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        raw = json.load(f)
+        raw = import_sections(json.load(f))
     assert normalise_sections(schema_sections(fmt), fmt) == normalise_sections(raw, "raw")
 
 
