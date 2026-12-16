@@ -365,9 +365,15 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   extension is a named part of the schema: `user_constraints` (the `constraint` class with its parameters and every
   `constraint_*_coeff` parameter), `reserves` (the `reserve` and `upDown` classes, every `reserve__upDown__*`
   relationship with its parameters, and the non-synchronous limits: `has_non_synchronous`, `non_synchronous_limit`,
-  `penalty_non_synchronous`, `is_non_synchronous`) and `transfer_physics` (DC power flow: `reactance`,
+  `penalty_non_synchronous`, `is_non_synchronous`), `transfer_physics` (DC power flow: `reactance`,
   `base_MVA`, `reference_node`, the group's `transfer_method` and `candidate_precapacity_to_avoid_big_m`; the
-  connection's `transfer_method` and `is_DC` are core). `flextool-extensions new DB --core-only` (or `--extensions
+  connection's `transfer_method` and `is_DC` are core) and `complex_investments` (complex investments and
+  retirements: the *retire_…*, *invest_retire_…* and *cumulative_limits* methods, the retirement limits, the
+  cumulative capacities, `lifetime_method`, `end_of_life_method`, life extension, `net_salvage_value`, construction
+  lead time, `payback_time`, every group investment limit with the group's `invest_method`, the capacity margin and
+  the energy margin; plain investment, `lifetime_technical`, the discount rates and the ages of existing capacity are
+  core: without the extension, capacity retires at the end of its `lifetime_technical` and the model decides how
+  much new capacity to build). `flextool-extensions new DB --core-only` (or `--extensions
   NAME...`) creates a database without them, `flextool-extensions add DB NAME` adds one later and
   `flextool-extensions list DB` shows which a database has. A database without an extension runs as one with it in
   which none of its parameters has a value. A new database still has every extension unless it is created with

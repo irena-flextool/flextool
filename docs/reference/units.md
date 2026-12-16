@@ -65,6 +65,8 @@ A unit with `conversion_method` *piecewise_linear* takes its fuel use from a par
 
 ## Investment parameters for capacity expansion
 
+Plain investment is core: `invest_method` *not_allowed*, *invest_no_limit*, *invest_period*, *invest_total* and *invest_period_total*, the investment costs and limits, `existing`, `virtual_unitsize`, `discount_rate`, `lifetime_technical`, `age_at_model_start` and `build_year`. The *retire_…*, *invest_retire_…* and *cumulative_limits* methods, the retirement limits, `cumulative_max_capacity` / `cumulative_min_capacity`, `lifetime_method`, `end_of_life_method`, `net_salvage_value`, `life_extension_cost` / `life_extension_years`, `construction_lead_time` / `construction_lead_time_method` and `payback_time` need the database extension *complex investments and retirements* (`complex_investments`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)). Without it, capacity retires at the end of its `lifetime_technical` and the model decides how much new capacity to build (the default `lifetime_method`), and the investment cost is annualised over `lifetime_technical`.
+
 With `virtual_unitsize`, investment and retirement limits stay in MW; the amounts are not whole units.
 
 - `invest_method` - Choice of investment method: either *not_allowed* or then a combination of 

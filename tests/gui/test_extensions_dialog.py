@@ -3,7 +3,8 @@ dialog of an input source (right-click → Database extensions…).
 
 Expected schema items follow the tag table of the extensions (``docs/terminal_workflow.md``, Database extensions):
 user constraints = the ``constraint`` class; reserves = the ``reserve`` and ``upDown`` classes; transfer physics =
-``connection.reactance`` among others; ``unit.efficiency`` is core.
+``connection.reactance`` among others; complex investments = ``unit.lifetime_method`` among others;
+``unit.efficiency`` is core.
 
 Run headless (no Tk on the live display):
     xvfb-run -a ~/venv-spi/bin/python -m pytest tests/gui/test_extensions_dialog.py -q --run-gui -n 0
@@ -28,7 +29,7 @@ from flextool.gui.dialogs.extensions_dialog import (
 )
 from flextool.update_flextool.initialize_database import initialize_database
 
-EVERY = ("reserves", "transfer_physics", "user_constraints")
+EVERY = ("complex_investments", "reserves", "transfer_physics", "user_constraints")
 SCHEMA = str(package_data_path("schemas/spinedb_schema.json"))
 
 
@@ -102,6 +103,7 @@ def test_add_empty_database_gets_the_chosen_extensions(tmp_path, monkeypatch, qu
     assert present <= _classes(db) and not absent & _classes(db)
     assert ("unit", "efficiency") in _definitions(db)
     assert (("connection", "reactance") in _definitions(db)) is ("transfer_physics" in choice)
+    assert (("unit", "lifetime_method") in _definitions(db)) is ("complex_investments" in choice)
     assert _installed(db) == installed
 
 
@@ -165,9 +167,9 @@ def test_the_new_database_choice_opens_with_every_extension_and_core_only_gives_
     dialog = NewDatabaseExtensionsDialog(root, "new.sqlite")
     assert _ticked(dialog.rows) == set(EVERY) and _enabled(dialog.rows) == set(EVERY)
     dialog.rows.boxes["reserves"].invoke()                  # untick one
-    assert _ticked(dialog.rows) == {"transfer_physics", "user_constraints"}
+    assert _ticked(dialog.rows) == {"complex_investments", "transfer_physics", "user_constraints"}
     dialog.create()
-    assert dialog.result == ("transfer_physics", "user_constraints")
+    assert dialog.result == ("complex_investments", "transfer_physics", "user_constraints")
     dialog = NewDatabaseExtensionsDialog(root, "new.sqlite")
     [b for b in _buttons(dialog) if b.cget("text") == "Core only"][0].invoke()
     dialog.create()
@@ -199,7 +201,7 @@ def test_the_extensions_dialog_adds_the_ticked_extension(root, tmp_path, caplog)
     assert _installed(db) == {"user_constraints"} and "constraint" in _classes(db)
     assert "reserve" not in _classes(db)
     assert _ticked(dialog.rows) == {"user_constraints"}
-    assert _enabled(dialog.rows) == {"reserves", "transfer_physics"}
+    assert _enabled(dialog.rows) == {"complex_investments", "reserves", "transfer_physics"}
     assert any("user_constraints" in record.getMessage() for record in caplog.records)
     dialog.cancel()
 

@@ -381,6 +381,8 @@ need editing by hand. Logs may name the internal parts, for example `battery|sta
 
 ## Investment and data for storages
 
+The retirements, cumulative limits, `lifetime_method`, end of life, life extension, `net_salvage_value`, construction lead time and `payback_time` need the database extension *complex investments and retirements* (`complex_investments`) (see [Database extensions](../terminal_workflow.md#database-extensions)); plain investment is core, as for [units](units.md#investment-parameters-for-capacity-expansion).
+
 - `invest_method` - Whether the storage may invest and retire: either *not_allowed* or then a combination of 
     - *invest* and/or *retire* 
     - investment limits for each *period* and/or for all periods (*total*) or *no_limit*. A *period* method needs `invest_max_period` (and `retire_max_period` when it retires), a *total* method `invest_max_total` (and `retire_max_total`): 0 forbids, `inf` sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional

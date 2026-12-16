@@ -52,7 +52,7 @@ Connections can transfer energy between two nodes. Parameters for the connection
 
 ## Investment parameters for connections
 
-These are the same as for units, see [here](units.md#investment-parameters-for-capacity-expansion)
+These are the same as for units, see [here](units.md#investment-parameters-for-capacity-expansion) (also which of them need the database extension *complex investments and retirements*).
 
 ## connection__node (per-endpoint properties)
 

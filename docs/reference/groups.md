@@ -6,6 +6,8 @@ Flow aggregation (flow limits and aggregated flow outputs) lives on a separate [
 
 ## Capacity limits for storages, units and connections
 
+The group investment limits of this section and the capacity margin need the database extension *complex investments and retirements* (`complex_investments`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 - `invest_method` - How the group limits investment and retirement of its members (a value list of its own, `group_invest_methods`). *not_active* (default): the group sets no limits. *invest* / *retire* / *invest_retire*: which decisions the limits apply to; *_period* uses the `…_period` limits, *_total* the `…_total` limits, *_period_total* both; *no_limit*: no limits even if values are set; *cumulative_limits* uses the cumulative capacity limits. A method that reads a maximum needs it: `invest_max_period` / `retire_max_period` for a *period* method, `invest_max_total` / `retire_max_total` for a *total* method, `cumulative_max_capacity` and / or `cumulative_min_capacity` for *cumulative_limits*; 0 forbids, `inf` sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional. Before database version 77 *not_active* was called *not_allowed*; the upgrade renames stored values, and a database that still holds *not_allowed* for a group stops the run with an error.
 - `invest_max_total` / `invest_min_total` - [MW or MWh] Largest allowed / smallest required total investment of the group over all solves, summed over its units and connections (MW) and storages (MWh: `group__storage`, or `group__node` of a storage's node; a storage counts once). Every investment decision counts; retirements do not reduce it. Constant.
 - `invest_max_period` / `invest_min_period` - [MW or MWh] Largest allowed / smallest required capacity coming online in each period, summed over the group's members (units and connections in MW, storages in MWh). With a construction lead time, the investment is decided earlier. Constant or period. A period map must give a value for every period in which capacity of the solve comes online: its investment periods, or with a construction lead time the periods the investments start to operate in (a missing period is an error). For a maximum, `inf` means no limit in that period (a constant `inf`: in no period) and its row is left out; for a minimum, 0 or `-inf` means no minimum. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. The opposite infinity (`-inf` for a maximum, `inf` for a minimum) is an error.
@@ -38,6 +40,8 @@ The group's `transfer_method`, `base_MVA`, `reference_node` and `candidate_preca
 
 
 ### The capacity margin
+
+The capacity margin (`capacity_margin_method`, `capacity_margin_absolute`, `capacity_margin_relative`, `penalty_capacity_margin`) needs the database extension *complex investments and retirements* (`complex_investments`).
 
 At every time step of an investment period of a solve that is not rolling, the capacity margin row of a group asks:
 
