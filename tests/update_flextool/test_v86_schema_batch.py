@@ -39,6 +39,7 @@ from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX, migrate_database
 from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch, plan_lifetime_method
+from flextool.update_flextool.extensions import import_sections
 
 from tests.update_flextool._rerun import snapshot
 
@@ -196,9 +197,10 @@ def test_co2_max_nested_method(migrated) -> None:
 
 def test_definitions_match_the_schema(migrated) -> None:
     """Every definition the step adds, renames or edits has the default, list and description of the shipped schema
-    (the migrated 4.8.0 texts become the data version 86 ones)."""
+    (the migrated 4.8.0 texts become the data version 86 ones; a database below 88 has every extension, so each
+    description is the shipped text for every extension)."""
     url, _printed = migrated
-    schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+    schema = import_sections(json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8")))
     keys = [(cls, name) for cls in ("unit", "connection") for name in (
         "existing", "lifetime_method", "lifetime_technical", "age_at_model_start", "build_year", "net_salvage_value")]
     keys += [("storage", name) for name in (
