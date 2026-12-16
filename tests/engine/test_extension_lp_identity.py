@@ -120,7 +120,8 @@ def test_twins_lack_the_extensions(twins) -> None:
     assert ("connection", "transfer_method") in definitions
     assert not {e for e in entries if e[0] == "transfer_methods_group"}
     classes, definitions, _ = _schema_of(twins[(UC, RES, TP)])
-    assert not {"constraint", "reserve"} & classes and ("group", "reactance") not in definitions
+    assert not {"constraint", "reserve"} & classes
+    assert not {("connection", "reactance"), ("group", "transfer_method")} & definitions
     assert ("unit", "efficiency") in definitions        # core stays
     for removed, url in twins.items():
         with open_database_mapping(url) as db:

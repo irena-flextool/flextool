@@ -180,7 +180,8 @@ def test_uninstalled_items() -> None:
     assert missing.parameter_groups == {"constraint"}
     core = uninstalled_items([])
     assert core.classes >= {"constraint", "reserve", "upDown", "reserve__upDown__storage"}
-    assert ("group", "reactance") not in core.definitions and ("connection", "reactance") in core.definitions
+    assert {("connection", "reactance"), ("group", "transfer_method")} <= core.definitions
+    assert ("connection", "transfer_method") not in core.definitions
     assert core.parameter_groups == {"constraint", "reserve"}
 
 

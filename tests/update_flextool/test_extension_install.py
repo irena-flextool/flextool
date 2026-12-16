@@ -377,6 +377,15 @@ def test_leaving_out_extensions_of_a_new_database(full_db, tmp_path) -> None:
     expected = tmp_path / "uc.sqlite"
     _quiet(initialize_database, str(SCHEMA), str(expected), extensions=(UC,))
     assert _schema_of(path) == _schema_of(expected)
+    # every field too (a list default is a row id, which differs between the two databases): the description of
+    # connection.startup_method no longer names dc_power_flow_with_angles
+    def fields(db_path: Path) -> dict[str, set]:
+        rows = {k: v for k, v in _schema_rows(db_path).items() if k != "version"}
+        rows["definitions"] = {row[:2] + (None,) + row[3:] if row[3] == "list_value_ref" else row
+                               for row in rows["definitions"]}
+        return rows
+
+    assert fields(path) == fields(expected)
     assert _metadata(path) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
     assert schema_differs_ro(path) is False
 

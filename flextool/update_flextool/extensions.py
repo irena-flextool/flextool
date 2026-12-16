@@ -625,7 +625,8 @@ def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
     """Take the extensions *names* out of an open ``DatabaseMapping`` that FlexTool has just built and that holds no
     data of them (an import's target, before the import writes): their classes (with the entities the shipped schema
     gives them), definitions, value-list entries (and the lists they empty), parameter groups and installed-list
-    rows; not committed.  Removing an extension from a database in use is not supported: a parameter value of these
+    rows, and the descriptions with variants rewritten for the extensions left (where FlexTool's text); not
+    committed.  Removing an extension from a database in use is not supported: a parameter value of these
     items, or an entity of their classes the schema does not ship, raises :class:`ExtensionInstallError`.  An
     extension that a remaining installed one depends on is kept.  Returns the extensions removed."""
     have = read_installed(db)
@@ -645,6 +646,7 @@ def remove_from_new(db, names: Iterable[str]) -> frozenset[str]:
         raise ExtensionInstallError(f"{', '.join(sorted(names))} cannot be left out: the database has "
                                     f"{', '.join(held)}.")
     remove_schema_items(db, items)
+    _rewrite_descriptions(db, have, have - names)
     db.remove_items("metadata", *[md["id"] for md in db.get_items("metadata")
                                   if md["name"] in {METADATA_PREFIX + name for name in names}])
     return names

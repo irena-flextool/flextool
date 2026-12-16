@@ -195,6 +195,8 @@ def test_an_older_core_only_workbook_stays_core_only(workbooks, tmp_path, one_ve
     have = _definitions(target)
     assert not {("connection", "reactance"), ("group", "transfer_method"), ("group", "non_synchronous_limit")} & have
     assert {("unit", "efficiency"), ("connection", "transfer_method")} <= have
+    # the description a core-only database gets: no DC power-flow bullet
+    assert "dc_power_flow_with_angles" not in _description(target, "connection", "startup_method")
 
 
 def test_an_older_workbook_keeps_the_extension_it_has_data_of(workbooks, tmp_path, one_version_later,
@@ -212,3 +214,51 @@ def test_an_older_workbook_keeps_the_extension_it_has_data_of(workbooks, tmp_pat
     assert _installed(target) == {UC: "88"}
     assert "constraint" in _classes(target) and "reserve" not in _classes(target)
     assert ("connection", "reactance") not in _definitions(target)
+
+
+def _description(path: Path, cls: str, name: str) -> str:
+    con = sqlite3.connect(path)
+    try:
+        (text,) = con.execute("SELECT d.description FROM parameter_definition d JOIN entity_class c "
+                              "ON c.id = d.entity_class_id WHERE c.name = ? AND d.name = ?", (cls, name)).fetchone()
+    finally:
+        con.close()
+    return text
+
+
+def test_an_older_workbook_keeps_reserves_it_has_data_of(tmp_path, one_version_later, capfd) -> None:
+    """A workbook (no list) with the reserve ``primary`` and its ``reserve__upDown__group`` *primary--up--g*
+    (``reservation`` 10): reserves stay with the ``upDown`` entities up and down, and the log says why; user
+    constraints and transfer physics are left out."""
+    from flextool.process_inputs.workbook_import import import_workbook
+
+    url = _db(tmp_path / "res.sqlite")
+    with open_database_mapping(url) as db:
+        db.add_entity(entity_class_name="group", entity_byname=("g",))
+        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
+        db.add_entity(entity_class_name="reserve__upDown__group", entity_byname=("primary", "up", "g"))
+        value, type_ = to_database(10.0)
+        db.add_parameter_value(entity_class_name="reserve__upDown__group", entity_byname=("primary", "up", "g"),
+                               parameter_definition_name="reservation", alternative_name="Base",
+                               value=value, type=type_)
+        db.commit_session("reserve")
+    xlsx = tmp_path / "res_no_list.xlsx"
+    _drop_extension_rows(_export(url, tmp_path / "res.xlsx"), xlsx)
+    target = tmp_path / "back.sqlite"
+    import_workbook(xlsx, target)
+    out = capfd.readouterr().out
+    assert "Installed the extension Reserves (reserves): the workbook has data of " in out
+    assert "reserve__upDown__group.reservation" in out
+    assert _installed(target) == {"reserves": "88"}
+    assert {"reserve", "upDown", "reserve__upDown__group"} <= _classes(target)
+    assert not {"constraint"} & _classes(target)
+    assert ("connection", "reactance") not in _definitions(target)
+    con = sqlite3.connect(target)
+    try:
+        updown = {r[0] for r in con.execute("SELECT e.name FROM entity e JOIN entity_class c "
+                                            "ON c.id = e.class_id WHERE c.name = 'upDown'")}
+        (reservation,) = con.execute("SELECT count(*) FROM parameter_value v JOIN parameter_definition d "
+                                     "ON d.id = v.parameter_definition_id WHERE d.name = 'reservation'").fetchone()
+    finally:
+        con.close()
+    assert updown == {"up", "down"} and reservation == 1
