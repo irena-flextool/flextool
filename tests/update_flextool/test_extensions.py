@@ -128,10 +128,12 @@ def test_uninstalled_items() -> None:
 
 def test_tags_never_reach_a_database(schema_db_url: str) -> None:
     """``initialize_database`` imports the shipped schema without its extension section (it would be an unknown
-    ``import_data`` keyword); the new database has every class and no tag anywhere."""
+    ``import_data`` keyword); the new database has every class and no tag anywhere: the only metadata that names
+    an extension is its installed list."""
     with open_database_mapping(schema_db_url) as db:
         assert "constraint" in {c["name"] for c in db.get_items("entity_class")}
-        assert not [md for md in db.get_items("metadata") if UC in str(md["name"]) + str(md["value"])]
+        assert [md["name"] for md in db.get_items("metadata") if UC in str(md["name"]) + str(md["value"])] == [
+            METADATA_PREFIX + UC]
     assert SCHEMA_KEY not in import_sections(_schema())
 
 
@@ -140,8 +142,12 @@ def _copy(url: str, path: Path) -> str:
     return f"sqlite:///{path.resolve().as_posix()}"
 
 
-def test_installed_list_round_trip(schema_db_url: str, tmp_path: Path) -> None:
-    url = _copy(schema_db_url, tmp_path / "db.sqlite")
+def test_installed_list_round_trip(tmp_path: Path) -> None:
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    path = tmp_path / "db.sqlite"
+    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), str(path), extensions=())
+    url = f"sqlite:///{path.resolve().as_posix()}"
     with open_database_mapping(url) as db:
         assert read_installed(db) == frozenset()
         assert write_installed(db, [UC]) == {UC}

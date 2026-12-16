@@ -1,0 +1,248 @@
+"""Installing extensions: a new database with core only, a selection or every extension; adding an extension later;
+the introducing data version 88; the migration never adding what an uninstalled extension owns.
+
+Design: ``specs/extensions/design.md`` §4 (adding writes the extension's items from the shipped schema, no history
+replayed), §5 (steps run an extension's part only when the list has it; a missing definition of an installed
+extension stops the migration; the introducing version marks every extension installed), §11 (the head refresh and
+the shared adders re-added definitions; the stale checks compared with the full schema) and §12 (the command-line
+default is every extension).  Spec: ``specs/release_4.8.0/ext2/spec.md``.
+
+The only extension so far is user constraints: the ``constraint`` class, every ``constraint_*_coeff`` and the lists
+``senses`` / ``constraint_period_methods`` (``extensions.EXTENSIONS``).
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import shutil
+import sqlite3
+from pathlib import Path
+
+import pytest
+from spinedb_api import to_database
+
+from flextool._resources import package_data_path
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import FlexToolMigrationError, migrate_database
+from flextool.update_flextool.db_migration.head import schema_differs_ro
+from flextool.update_flextool.extensions import (
+    FIRST_VERSION,
+    METADATA_PREFIX,
+    add_extensions,
+    read_installed,
+)
+from flextool.update_flextool.initialize_database import initialize_database
+
+UC = "user_constraints"
+SCHEMA = package_data_path("schemas/spinedb_schema.json")
+
+
+def _quiet(fn, *args, **kwargs):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return fn(*args, **kwargs)
+
+
+def _schema_of(path: Path) -> dict[str, set]:
+    """Classes, definitions ``(class, name)``, list members ``(list, stored value)`` and parameter groups."""
+    con = sqlite3.connect(path)
+    try:
+        return {
+            "classes": {r[0] for r in con.execute("SELECT name FROM entity_class")},
+            "definitions": set(con.execute("SELECT c.name, d.name FROM parameter_definition d "
+                                           "JOIN entity_class c ON c.id = d.entity_class_id")),
+            "members": set(con.execute("SELECT l.name, v.value FROM list_value v "
+                                       "JOIN parameter_value_list l ON l.id = v.parameter_value_list_id")),
+            "groups": {r[0] for r in con.execute("SELECT name FROM parameter_group")},
+        }
+    finally:
+        con.close()
+
+
+def _metadata(path: Path) -> dict[str, str]:
+    con = sqlite3.connect(path)
+    try:
+        return {name: value for name, value in con.execute("SELECT name, value FROM metadata")
+                if name.startswith(METADATA_PREFIX)}
+    finally:
+        con.close()
+
+
+@pytest.fixture(scope="module")
+def full_db(tmp_path_factory) -> Path:
+    path = tmp_path_factory.mktemp("ext_full") / "full.sqlite"
+    _quiet(initialize_database, str(SCHEMA), str(path))
+    return path
+
+
+@pytest.fixture(scope="module")
+def core_db(tmp_path_factory) -> Path:
+    path = tmp_path_factory.mktemp("ext_core") / "core.sqlite"
+    _quiet(initialize_database, str(SCHEMA), str(path), extensions=())
+    return path
+
+
+def _copy(src: Path, tmp_path: Path, name: str = "db.sqlite") -> Path:
+    dst = tmp_path / name
+    shutil.copy(src, dst)
+    return dst
+
+
+def test_new_database_has_every_extension_by_default(full_db) -> None:
+    assert _metadata(full_db) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    have = _schema_of(full_db)
+    assert "constraint" in have["classes"]
+    assert ("unit", "constraint_capacity_coeff") in have["definitions"]
+    assert schema_differs_ro(full_db) is False
+
+
+def test_core_only_database_lacks_the_user_constraint_items(core_db) -> None:
+    have = _schema_of(core_db)
+    assert "constraint" not in have["classes"]
+    assert not {d for d in have["definitions"] if d[0] == "constraint" or d[1].startswith("constraint_")}
+    assert not {m for m in have["members"] if m[0] in ("senses", "constraint_period_methods")}
+    assert "constraint" not in have["groups"]  # the group whose definitions are all user constraints
+    # core stays
+    assert {("unit", "efficiency"), ("node", "inflow"), ("model", "version")} <= have["definitions"]
+    assert _metadata(core_db) == {}
+    # not stale: it matches core + its (empty) installed list
+    assert schema_differs_ro(core_db) is False
+
+
+def test_selection_for_a_data_template_is_refused(tmp_path) -> None:
+    template = package_data_path("schemas/canonical_databases/howto_demand.json")
+    with pytest.raises(ValueError, match="selection"):
+        _quiet(initialize_database, str(template), str(tmp_path / "x.sqlite"), extensions=())
+
+
+def test_unknown_extension_is_refused(tmp_path) -> None:
+    with pytest.raises(ValueError, match="no_such"):
+        _quiet(initialize_database, str(SCHEMA), str(tmp_path / "x.sqlite"), extensions=("no_such",))
+
+
+def test_full_database_with_its_list_removed_is_stale(full_db, tmp_path) -> None:
+    """The list decides, not the items: a database at the current version with the user-constraint items but no
+    list entry has items its list does not explain."""
+    path = _copy(full_db, tmp_path)
+    con = sqlite3.connect(path)
+    try:
+        con.execute("DELETE FROM metadata WHERE name LIKE ?", (METADATA_PREFIX + "%",))
+        con.commit()
+    finally:
+        con.close()
+    assert schema_differs_ro(path) is True
+
+
+def test_adding_the_extension_gives_the_full_schema(core_db, full_db, tmp_path) -> None:
+    path = _copy(core_db, tmp_path)
+    added = _quiet(add_extensions, str(path), [UC])
+    assert added == {UC}
+    assert _schema_of(path) == _schema_of(full_db)
+    assert _metadata(path) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
+    assert schema_differs_ro(path) is False
+    before = _schema_of(path)
+    assert _quiet(add_extensions, str(path), [UC]) == set()  # already installed: nothing to do
+    assert _schema_of(path) == before
+
+
+def test_adding_keeps_an_edited_description(core_db, tmp_path) -> None:
+    """A definition the database already has (here a user-constraint coefficient a user re-created with his own
+    text) keeps its fields."""
+    path = _copy(core_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        db.add_parameter_definition(entity_class_name="unit", name="constraint_capacity_coeff", description="mine")
+        db.commit_session("hand edit")
+    _quiet(add_extensions, str(path), [UC])
+    con = sqlite3.connect(path)
+    try:
+        (text,) = con.execute("SELECT d.description FROM parameter_definition d JOIN entity_class c "
+                              "ON c.id = d.entity_class_id WHERE c.name = 'unit' "
+                              "AND d.name = 'constraint_capacity_coeff'").fetchone()
+    finally:
+        con.close()
+    assert text == "mine"
+
+
+def test_adding_refuses_an_older_database(core_db, tmp_path) -> None:
+    path = _copy(core_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
+        value, typ = to_database(float(FLEXTOOL_DB_VERSION - 1))
+        db.update_item("parameter_definition", id=pdef["id"], default_value=value, default_type=typ)
+        db.commit_session("older")
+    with pytest.raises(ValueError, match="migrate"):
+        _quiet(add_extensions, str(path), [UC])
+
+
+def test_upgrade_marks_every_extension_installed(v86_schema_db_url, tmp_path) -> None:
+    """A database of an earlier version (here 86, through 87) gets every extension, written at data version 88,
+    and the full schema: an existing user sees no change."""
+    path = _copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), tmp_path)
+    _quiet(migrate_database, str(path), keep_copy=False)
+    assert _metadata(path) == {METADATA_PREFIX + UC: str(FIRST_VERSION)}
+    assert schema_differs_ro(path) is False
+
+
+def test_migration_on_a_core_only_database_adds_nothing(core_db, tmp_path) -> None:
+    """Guard: every step from the introducing version on, the head refresh and a whole migration leave a core-only
+    database's schema as it is."""
+    from flextool.update_flextool.db_migration.common import _commit_step
+    from flextool.update_flextool.db_migration.head import _refresh_head_schema
+    from flextool.update_flextool.db_migration.runner import _apply_step
+
+    path = _copy(core_db, tmp_path)
+    before = _schema_of(path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        for version in range(FIRST_VERSION + 1, FLEXTOOL_DB_VERSION + 1):
+            _quiet(_apply_step, db, version)
+        _refresh_head_schema(db)
+        _commit_step(db, "guard")
+    assert _schema_of(path) == before
+    _quiet(migrate_database, str(path), keep_copy=False)
+    assert _schema_of(path) == before
+    assert _metadata(path) == {}
+
+
+def test_shared_adders_skip_uninstalled_items(core_db, tmp_path) -> None:
+    """The adders later steps use: a user-constraint definition, list member or group is not written into a
+    database whose list lacks user constraints."""
+    from flextool.update_flextool.db_migration.common import (
+        _append_list_members,
+        _commit_step,
+        _ensure_parameter_group,
+        _upsert_definition,
+        add_parameters_manual,
+        add_value_list_manual,
+    )
+
+    path = _copy(core_db, tmp_path)
+    before = _schema_of(path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        _upsert_definition(db, FLEXTOOL_DB_VERSION + 1, "unit", "constraint_capacity_coeff", description="x")
+        _append_list_members(db, "senses", ["equal"])
+        _ensure_parameter_group(db, "constraint", "a36784", 70)
+        _quiet(add_parameters_manual, db, [["unit", "constraint_online_coeff", None, None, "x"]])
+        _quiet(add_value_list_manual, db, [["senses", "less_than"]])
+        _commit_step(db, "adders")
+    assert _schema_of(path) == before
+
+
+def test_missing_definition_of_installed_extension_stops(full_db, tmp_path) -> None:
+    from flextool.update_flextool.db_migration.common import extension_installed
+
+    path = _copy(full_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        assert extension_installed(db, UC, requires=[("constraint", "sense")]) is True
+        db.remove_item("parameter_definition",
+                       db.get_item("parameter_definition", entity_class_name="constraint", name="sense")["id"])
+        with pytest.raises(FlexToolMigrationError, match="constraint.sense"):
+            extension_installed(db, UC, requires=[("constraint", "sense")])
+
+
+def test_core_only_part_is_skipped(core_db, tmp_path) -> None:
+    from flextool.update_flextool.db_migration.common import extension_installed
+
+    path = _copy(core_db, tmp_path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        assert extension_installed(db, UC, requires=[("constraint", "sense")]) is False
+        assert read_installed(db) == frozenset()

@@ -1,6 +1,6 @@
-## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85, 86 and 87)
+## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 
-Data versions 85, 86 and 87 (an upgrade from 4.7 runs all three; a tester's v85 or v86 copy gets the later ones). With
+Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four; a tester's v85, v86 or v87 copy gets the later ones). With
 data version 85 a migrated database solves the same model (the exceptions, printed by the migration, are below), and
 the numbers of its results do not change, but the storage results move to tables of their own and results of FlexTool
 4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit profiles,
@@ -16,6 +16,9 @@ Data version 87 adds parameters and the `constraint_period_method` value *window
 `is_enabled` by entity alternatives, and widens the allowed value types of `commodity.price`: a database migrated
 from 86 solves the same model, and a model without the new values solves the same LP as with data version 86, except
 a chain of solves that splits a period between its solves (see Behaviour changes).
+
+Data version 88 introduces database extensions (see New features): it records every extension as installed in the
+upgraded database, which keeps every class and parameter it had. It changes no parameter and no result.
 
 ### Behaviour changes — read before upgrading
 
@@ -358,6 +361,16 @@ a chain of solves that splits a period between its solves (see Behaviour changes
 
 ### New features
 
+- **Database extensions: a new database can leave out the parts of the data structure it does not use.** An
+  extension is a named part of the schema; the first one is `user_constraints` (the `constraint` class with its
+  parameters and every `constraint_*_coeff` parameter). `flextool-extensions new DB --core-only` (or `--extensions
+  NAME...`) creates a database without them, `flextool-extensions add DB NAME` adds one later and
+  `flextool-extensions list DB` shows which a database has. A database without an extension runs as one with it in
+  which none of its parameters has a value. A new database still has every extension unless it is created with
+  `--core-only` or `--extensions` (also on `python -m flextool.update_flextool.initialize_database` and
+  `flextool-read-matpower`); upgraded databases and the examples have every extension. The database records its
+  extensions as `flextool_extension:<name>` rows of its `metadata` table, and an upgrade changes only the extensions
+  a database has. See "Database extensions" in the terminal workflow documentation.
 - **Converting existing storages: `flextool-flatten-storages`.** The upgrade keeps every old storage as a
   *node_is_the_storage* storage. The new command converts the ones a built-in storage can carry exactly: a
   storage node with one connection becomes a built-in storage on the other node, and so does one with a charging and

@@ -6,6 +6,7 @@ from flextool.process_inputs.read_matpower import (
     create_flextool_db_from_matpower,
     read_matpower,
 )
+from flextool.update_flextool.extensions import add_selection_arguments, selection_from_args
 
 
 def main() -> None:
@@ -37,6 +38,7 @@ def main() -> None:
         help="Path to FlexTool master template JSON "
         "(default: schemas/spinedb_schema.json relative to cwd)",
     )
+    add_selection_arguments(parser)
     args = parser.parse_args()
 
     print(f"Reading MATPOWER file: {args.matpower_file}")
@@ -54,6 +56,7 @@ def main() -> None:
         scenario_name=args.scenario_name,
         alternative_name=args.alternative_name,
         template_json=args.template_json,
+        extensions=selection_from_args(args),
     )
     print(f"Import complete! Database URL: {url}")
     print(

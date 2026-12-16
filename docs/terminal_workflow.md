@@ -71,6 +71,7 @@ in the same process; their `_run.log` holds only FlexTool's own console output.
 | Script | CLI module | Purpose |
 |---|---|---|
 | `migrate_database.py` | `flextool.cli.cmd_migrate_database` | Upgrade DB schema to latest version |
+| &mdash; | `flextool.cli.cmd_extensions` (`flextool-extensions`) | Create a new database with a choice of extensions, list and add extensions ([Database extensions](#database-extensions)) |
 | &mdash; | `flextool.cli.cmd_export_to_tabular` | Export Spine DB &rarr; Excel (.xlsx) |
 | `update_flextool.py` | `flextool.cli.cmd_update_flextool` | Git pull + project migration |
 | &mdash; | `flextool.cli.cmd_time_runs` (`flextool-time-runs`) | Time scenario runs phase by phase ([Check that exercises run fast enough](#check-that-exercises-run-fast-enough)) |
@@ -84,6 +85,7 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 | `flextool-gui` | `flextool.gui.__main__:main` |
 | `flextool-read-old` | `flextool.cli.cmd_read_old_flextool:main` |
 | `flextool-migrate-database` | `flextool.cli.cmd_migrate_database:main` |
+| `flextool-extensions` | `flextool.cli.cmd_extensions:main` (create a new database with core only or a choice of extensions, list and add extensions: [Database extensions](#database-extensions)) |
 | `flextool-freeze` | `flextool.cli.cmd_freeze_database:main` |
 | `flextool-repair-value-list` | `flextool.cli.cmd_repair_value_list:main` (repair a database that warning W-0490 names, and restore method parameter defaults an old upgrade left empty: [Repairing a value list](#repairing-a-value-list-w-0490)) |
 | `flextool-flatten-storages` | `flextool.cli.cmd_flatten_storages:main` (convert old storages, a storage node with one connection or with a charging and / or a discharging unit, into built-in storages in a copy of the database: [Converting existing storages](reference/storages.md#converting-existing-storages)) |
@@ -516,6 +518,35 @@ A migration is all or nothing. Before the first step it copies the database to `
 The model run (`flextool-run`, `run_flextool.py`, `python -m flextool.cli.cmd_run_flextool`) does not run a database that is not at the current FlexTool version: it stops with a message naming this command. With `--migrate` it migrates the database first, the same way as this command: a frozen database is not migrated, and the run stops with the frozen message and exit code 2. Runs started at the same time with `--migrate` on one database migrate it once: the migration holds a lock on `<database>.migrate.lock` next to the database (the file is removed when the migration ends; the FlexTool window also removes one left by a crash or by FlexTool 4.7 and older when no one holds it), and the other runs print "Waiting for another migration of <database> ...", wait for it and then find the database current. Every in-place migration takes this lock: this command, the Toolbox **Migrate database** tool, the FlexTool window's refresh, `--migrate` and `execute_flextool_workflow.py`. A database that is already current does not wait for the lock and gets no lock file. On Windows a run waits for the lock at most 10 minutes (set `FLEXTOOL_MIGRATION_LOCK_TIMEOUT` to a number of seconds to change it; it is not read on Linux or macOS) and then stops with a message naming the lock file. A file system without file locks (some network mounts) stops the migration with a message: copy the database to a local folder. On a network folder that several machines share, the lock may only coordinate runs on one machine (CIFS, NFS mounted with `local_lock`): start the migration from one machine first. The settings databases (`--settings-db-url`, the output database) are not migrated. `execute_flextool_workflow.py` migrates the input database before it runs the model, the FlexTool window migrates its input sources when it refreshes them, and the Spine Toolbox workflow runs its **Migrate database** tool before FlexTool.
 
 A frozen database older than this FlexTool (or at the current version but with an older SpineDB schema) is refused with exit code 2 and a message naming the two options: `--copy-to NEW.sqlite` migrates a copy (the copy is not frozen; it records the label, the old version and the SHA-256 of the frozen file it was made from) and `--allow-migrate-frozen` migrates the frozen file itself. A frozen database that is already current, or newer than this FlexTool, is left unchanged, also with `--allow-migrate-frozen`. If FlexTool cannot read the file to check for the marker (another program holds a lock on it), it does not migrate it and says so. `flextool-update` skips frozen databases and lists them, and `execute_flextool_workflow.py` stops on one.
+
+### Database extensions
+
+Some parts of the data structure are extensions: a database has them only when it uses them, so that it lists fewer
+classes and parameters. A database without an extension runs as a database with it in which none of its parameters
+has a value. The extensions:
+
+| Extension | What it holds |
+|---|---|
+| `user_constraints` | The `constraint` class with its parameters, and every `constraint_*_coeff` parameter of units, connections, storages and their flows |
+
+A database upgraded from an earlier FlexTool, and the example databases, have every extension. A new database has
+every extension unless it is created with fewer:
+
+```bash
+flextool-extensions new input.sqlite                                  # every extension
+flextool-extensions new input.sqlite --core-only                      # no extension
+flextool-extensions new input.sqlite --extensions user_constraints    # these (and the ones they need)
+flextool-extensions list input.sqlite                                 # [x] installed, [ ] not
+flextool-extensions add input.sqlite user_constraints                 # add later
+```
+
+`add` writes the extension's classes, parameters and value-list entries as this FlexTool has them, and records the
+extension in the database (a `flextool_extension:<name>` row of its `metadata` table, which travels with the file).
+A parameter the database already has keeps its description. The database must be at this FlexTool's version (migrate
+it first) and not frozen. An extension cannot be removed. `python -m flextool.update_flextool.initialize_database
+TEMPLATE.json NEW.sqlite` and `flextool-read-matpower` take the same `--core-only` and `--extensions` options; the
+other imports create databases with every extension. A later upgrade of the database changes only the extensions it
+has.
 
 ### Freeze a released database
 

@@ -229,6 +229,7 @@ def create_flextool_db_from_matpower(
     scenario_name: str = "dc_opf_test",
     alternative_name: str = "base",
     template_json: str | None = None,
+    extensions: tuple[str, ...] | None = None,
 ) -> str:
     """Create a FlexTool Spine DB from parsed MATPOWER data.
 
@@ -249,6 +250,9 @@ def create_flextool_db_from_matpower(
     template_json : str or None
         Path to the FlexTool template JSON. If None, uses the default
         ``schemas/spinedb_schema.json`` relative to the project root.
+    extensions : tuple of str or None
+        The database extensions of the new database (``initialize_database``):
+        ``None`` every extension, ``()`` core only.
 
     Returns
     -------
@@ -260,7 +264,7 @@ def create_flextool_db_from_matpower(
         template_json = str(package_data_path("schemas/spinedb_schema.json"))
 
     # Step 1: Initialize from template and migrate to latest schema
-    initialize_database(template_json, db_path)
+    initialize_database(template_json, db_path, extensions=extensions)
     migrate_database(db_path, keep_copy=False)
 
     url = sqlite_url_string(db_path)
