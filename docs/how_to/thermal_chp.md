@@ -20,7 +20,7 @@ The heating systems tend to have some level of storage capability, so one could 
 
 Then the *coal_chp* `unit` is made with a high `efficiency` parameter, since CHP units convert fuel energy to power and heat at high overall rates. In FlexTool, `efficiency` is a property of the unit - it demarcates at what rate the sum of inputs is converted to the sum of outputs. However, without any additional constraints, the `unit` is free to choose in what proportion to use inputs and in what proportion to use outputs. In units with only one input and output, this freedom does not exist, but in here, the *coal_chp* needs to be constrained as otherwise the unit could produce only electricity and no heat at 90% efficiency, which is not feasible. 
 
-This CHP plant is an another example where the user defined `constraint` (see [user constraints](../reference/user_constraints.md)) is used to achieve the desired behaviour. In a backpressure CHP, heat and power outputs are fixed - increase one of them, and you must also increase the other. In an extraction CHP plant the relation is more complicated - there is an allowed operating area between heat and power. Both can be represented in FlexTool, but here a backpressure example is given. An extraction plant would require two or more *greater_than* and/or *less_than* `constraints` to define an operating area: the extraction CHP of [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination) is built this way. The shipped *coal_chp_extraction* alternative takes another way: it makes *coal_chp_fix* inactive (an entity alternative) and shapes the operating area with `conversion_flow_coeff` and `capacity_max_coeff` on the outputs, as the next paragraph explains.
+This CHP plant is an another example where the user defined `constraint` (see [user constraints](../reference/user_constraints.md)) is used to achieve the desired behaviour. In a backpressure CHP, heat and power outputs are fixed - increase one of them, and you must also increase the other. In an extraction CHP plant the relation is more complicated - there is an allowed operating area between heat and power. Both can be represented in FlexTool, but here a backpressure example is given. An extraction plant would require two or more *greater_than* and/or *less_than* `constraints` to define an operating area: the extraction CHP of [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination) is built this way. The shipped *coal_chp_extraction* alternative takes another way: it makes *coal_chp_fix* inactive (an entity alternative) and shapes the operating area with `conversion_flow_coeff` and `capacity_max_coeff` on the outputs, as the next paragraph explains. User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 For extraction CHP specifically, the `unit__inputNode` / `unit__outputNode` coefficients interact. `conversion_flow_coeff` multiplies into the edge's contribution in the conversion equation (`conversion_indirect`) — a higher coefficient means more input energy per unit of that edge's output, so a premium electricity output might use `conversion_flow_coeff = 2` while a byproduct heat output uses `0.2`. The unit capacity caps the sum of the outputs, and `capacity_max_coeff` on an output adds a per-output upper cap. With a minimum load (`min_load` plus a `startup_method`), the floor `electricity + heat >= min_load × online capacity` applies once, to the sum of the outputs, so both the pure-condensing mode (heat = 0) and the pure-heat mode (electricity = 0) remain available while online with the default coefficients. Only if an output must carry part of the minimum load on its own, set `capacity_min_coeff` on that output (e.g. 1 on electricity: `electricity >= min_load × online capacity`, which rules out the pure-heat mode). On the inputs, `input_share_max` limits the share of the full-load input a single input may supply (default 1: no effective limit) and `input_share_min` sets the smallest share of the current input an input must supply while the unit runs (default 0). Without the capacity-coefficient split, each output would be capped individually at `conversion_flow_coeff × capacity`, which prevents the model from using the full operating envelope.
 
@@ -49,6 +49,8 @@ Again, the negative value can be turned positive by arranging it to the right si
 ![Add CHP](../img/tutorial/coal_chp.png)
 
 ## How to model cogeneration with desalination
+
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 **(examples.sqlite scenarios: desal_backpressure, desal_extraction, desal_ro_invest, desal_water_storage)**
 ***init - west - coal - desal_system - (one desalination alternative)***
@@ -346,6 +348,8 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 
 ### Option 2: user constraint on one flow
 
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 **(examples.sqlite scenario: must_run_constraint_one)**
 ***init - west - coal - wind - must_run_system - must_run_constraint_one***
 
@@ -354,6 +358,8 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 **What it does.** In every time step, the flow from *coal_plant* to *west* is at least 150 MW. The `constant` is in MW (the unit of the flow times its coefficient). It can be a constant or a period map, not a time series. The floor does not follow investments; use a `constraint_capacity_coeff` term on the unit (see [user constraints](../reference/user_constraints.md)) if it should.
 
 ### Option 3: user constraint on a fleet's output
+
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 **(examples.sqlite scenario: must_run_fleet_output_floor)**
 ***init - west - coal - wind - must_run_system - must_run_fleet - must_run_fleet_output_floor***
@@ -381,6 +387,8 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 **What it does.** Many plants that run all the time do so because their other product is needed. Here *coal_chp* must make 300 MW of heat for the *heat* node, and *coal_chp_fix* ties its electricity to half of the heat. So it makes 150 MW of electricity in every hour, although wind could cover the whole electricity demand. Model the demand that makes the plant run instead of forcing its output, when you know that demand. The heat demand, not an artificial floor, is then what makes the plant run, and the heat node's price shows what it costs. A water demand works the same way: see [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination).
 
 ### Option 6: user constraint on the units online
+
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 **(examples.sqlite scenario: must_run_fleet_two_online)**
 ***init - west - coal - wind - must_run_system - must_run_fleet - must_run_fleet_two_online***

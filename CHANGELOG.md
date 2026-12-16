@@ -370,7 +370,12 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   `--core-only` or `--extensions` (also on `python -m flextool.update_flextool.initialize_database` and
   `flextool-read-matpower`); upgraded databases and the examples have every extension. The database records its
   extensions as `flextool_extension:<name>` rows of its `metadata` table, and an upgrade changes only the extensions
-  a database has. See "Database extensions" in the terminal workflow documentation.
+  a database has. An Excel export writes only the sheets of the parameters the database has and lists its
+  extensions; importing the workbook gives the database the same extensions, and installs an extension whose data a
+  workbook holds without listing it (the import log names it). Workbooks from earlier versions import with every
+  extension. The AI assistant's input tools report a class or parameter of an extension the input source lacks
+  (`describe_parameter` names the extension of a parameter). See "Database extensions" in the terminal workflow
+  documentation.
 - **Converting existing storages: `flextool-flatten-storages`.** The upgrade keeps every old storage as a
   *node_is_the_storage* storage. The new command converts the ones a built-in storage can carry exactly: a
   storage node with one connection becomes a built-in storage on the other node, and so does one with a charging and

@@ -546,8 +546,11 @@ A parameter the database already has keeps its description. The database must be
 it first) and not frozen. An extension cannot be removed. `python -m flextool.update_flextool.initialize_database
 flextool/schemas/spinedb_schema.json NEW.sqlite` and `flextool-read-matpower` (with its default template) take the same
 `--core-only` and `--extensions` options (they apply only to FlexTool's schema, not to another template); the
-other imports create databases with every extension. A later upgrade of the database changes only the extensions it
-has.
+other imports create databases with every extension, except a FlexTool Excel workbook, which keeps the extensions
+of the database it was exported from and adds any extension whose data it holds ([Excel as input/output](excel_interface.md#round-trip-and-version-control)). A later upgrade of the database changes only the extensions it
+has. A description that mentions parameters of an extension reads differently in a database without it, and adding
+the extension updates it (unless it was edited). The AI assistant's tools say when a class or parameter belongs to
+an extension the input source does not have.
 
 ### Freeze a released database
 

@@ -232,6 +232,14 @@ as a meaningful diff. That makes Excel a reasonable medium for PR-based
 review of model data — reviewers can open the workbook, flip through the
 sheets, and compare two checked-in versions side by side.
 
+The workbook keeps the database's extensions (see
+[Database extensions](terminal_workflow.md#database-extensions)): the export writes only the sheets of the
+parameters the database has, and lists its extensions on the navigate sheet below the version
+(`flextool_extension:<name>` rows). The import gives the new database exactly those extensions. A workbook that
+holds data of an extension it does not list (a sheet copied from another workbook) gets that extension too, and the
+import log says so: `Installed the extension User constraints (user_constraints): the workbook has data of ...`.
+Workbooks from before FlexTool 4.8.0 import with every extension.
+
 ## Limitations
 
 - Very large time-series sheets (tens of thousands of rows) render slowly

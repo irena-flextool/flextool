@@ -76,6 +76,7 @@ class ParameterRecord:
     allowed_shapes: str               # the catalogue's wording (see the module docstring)
     group: str | None
     quantity_type: str | None         # PARAMETER_TYPES in words ("price per energy"), None when not registered
+    extension: str | None = None      # the database extension it belongs to (its name), None: core
 
 
 #: What each entity class is, in plain words for the people who gather a model's data (the schema's own class
@@ -250,6 +251,7 @@ def parameter_record(entity_class: str, parameter: str) -> ParameterRecord:
         allowed_shapes=shapes,
         group=definition.group,
         quantity_type=_quantity_type(entity_class, parameter),
+        extension=definition.extension,
     )
 
 
@@ -328,6 +330,8 @@ def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
         "- The same table as an Excel data dictionary, with the parameters a database uses:",
         "  `python -m flextool.docs_build --xlsx catalogue.xlsx --input-db input_data.sqlite`",
         "  (see [Make a data dictionary for your model](how_to/outputs.md#how-to-make-a-data-dictionary-for-your-model)).",
+        "- A class or parameter of a database extension says so: a database has it only with that extension",
+        "  (see [Database extensions](terminal_workflow.md#database-extensions)).",
         "",
     ]
     by_class: dict[str, list[ParameterRecord]] = {}
@@ -338,14 +342,29 @@ def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
         description = class_description(cls)
         if description:
             out += [escape_cell(description), ""]
+        class_extension = shipped_schema().classes[cls].extension
+        if class_extension is not None:
+            out += [f"{_needs_extension(class_extension)} (with its parameters).", ""]
         out += ["| parameter | unit | allowed shapes | default | allowed values | group | definition |",
                 "|---|---|---|---|---|---|---|"]
         for r in rows:
             cells = [f"`{r.parameter}`", r.unit or "", r.allowed_shapes, default_text(r.default),
                      ", ".join(r.value_list or ()), r.group or "", r.definition]
-            out.append("| " + " | ".join([*(escape_cell(c) for c in cells[:-1]), description_cell(cells[-1])]) + " |")
+            definition = description_cell(cells[-1])
+            if r.extension is not None and r.extension != class_extension:
+                definition += f"<br>{_needs_extension(r.extension)}."
+            out.append("| " + " | ".join([*(escape_cell(c) for c in cells[:-1]), definition]) + " |")
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _needs_extension(name: str) -> str:
+    """"Needs the <title> extension" of the database extension *name*, linked to the terminal workflow's section."""
+    from flextool.update_flextool.extensions import shipped_tags
+
+    title = shipped_tags().titles.get(name, name)
+    return (f"Needs the database extension *{title}* (`{name}`, see "
+            "[Database extensions](terminal_workflow.md#database-extensions))")
 
 
 # ---------------------------------------------------------------------------
