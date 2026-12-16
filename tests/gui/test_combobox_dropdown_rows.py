@@ -7,7 +7,6 @@ tests need ``--run-gui`` (under ``xvfb-run -a``); the work area is faked so the 
 """
 from __future__ import annotations
 
-import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 from types import SimpleNamespace
@@ -45,22 +44,21 @@ def test_never_zero_rows() -> None:
     assert dropdown_rows(0, 800, 22) == 1
 
 
+@pytest.fixture(scope="module")
+def sv_ttk_theme() -> str:
+    return "light"
+
+
 @pytest.fixture
-def combo():
-    root = tk.Tk()
-    try:
-        import sv_ttk
-        sv_ttk.set_theme("light", root)
-    except Exception:  # the theme is optional for the rule; the GUI uses it
-        pass
-    root.geometry("+100+300")
-    cb = ttk.Combobox(root, state="readonly", values=[f"project_{i:02d}" for i in range(35)])
+def combo(sv_ttk_root):
+    sv_ttk_root.geometry("+100+300")
+    cb = ttk.Combobox(sv_ttk_root, state="readonly", values=[f"project_{i:02d}" for i in range(35)])
     cb.pack()
-    root.update()
+    sv_ttk_root.update()
     try:
         yield cb
     finally:
-        root.destroy()
+        cb.destroy()
 
 
 def _row_px(cb: ttk.Combobox) -> int:
