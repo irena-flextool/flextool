@@ -165,8 +165,8 @@ def test_stochastic_and_complex_solve_items_are_tagged() -> None:
     """Stochastics: the branches, the realization and branching methods, the group's ``include_stochastics``.
     Complex solves: Benders, representative periods (with the ``*_blended_weights`` entries of
     ``storage_binding_methods``), the solve-level detail reduction (every entry, also those naming parts of other
-    extensions) and ``plans_to_lower_solve_periods``.  Rolling and nested solves stay core; neither extension
-    depends on the other."""
+    extensions).  Rolling and nested solves stay core, also the plans an upper solve hands down
+    (``plans_to_lower_solve_periods``); neither extension depends on the other."""
     tags = shipped_tags()
     assert tags.titles[ST] == "Stochastics" and tags.titles[CS] == "Complex solves"
     assert tags.dependencies[ST] == () and tags.dependencies[CS] == ()
@@ -178,12 +178,13 @@ def test_stochastic_and_complex_solve_items_are_tagged() -> None:
                  ("solve", "benders_in_out_weight"), ("group", "decomposition_method"),
                  ("timeset", "representative_period_weights"), ("solve", "representative_period_storage_window"),
                  ("group", "use_for_representative_periods"), ("solve", "reduce_system_detail_method"),
-                 ("solve", "reduce_unit_detail_method"), ("solve", "plans_to_lower_solve_periods")]:
+                 ("solve", "reduce_unit_detail_method")]:
         assert tags.definitions[item] == CS, item
     for item in [("solve", "contains_solves"), ("solve", "solve_mode"), ("solve", "rolling_solve_horizon"),
                  ("solve", "rolling_solve_jump"), ("solve", "realized_periods"), ("solve", "realized_invest_periods"),
                  ("solve", "new_stepduration"), ("timeset", "timeset_weights"), ("storage", "storage_nested_method"),
-                 ("group", "co2_max_nested_method"), ("unit", "startup_method")]:
+                 ("group", "co2_max_nested_method"), ("solve", "plans_to_lower_solve_periods"),
+                 ("unit", "startup_method")]:
         assert item not in tags.definitions, item
     for lst, ext in (("dispatch_realization_methods", ST), ("invest_solve_branching_methods", ST),
                      ("decomposition_schemes", CS), ("decomposition_methods", CS),

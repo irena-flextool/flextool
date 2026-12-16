@@ -103,7 +103,7 @@ Timesets pick one or more sections from the `timeline` to form a `timeset`. Each
   - Nested solve sequence parameters:
 
     - *contains_solves*: Array of solves that are run with after this solve using the realized data of this solve. Read 'How to use Nested Rolling window solves (investments and long term storage)'
-    - *plans_to_lower_solve_periods*: (extension *complex solves*) Array of periods for which this solve hands its plans to the solves it contains (the planned storage levels; called `fix_storage_periods` before FlexTool 4.8.0). The same periods also hand the planned CO2 of the groups with `co2_max_nested_method` *cap_from_upper_level* (see [Groups](groups.md)). In a stochastic solve its steps in these periods are shared by all forecasts. The storage handoff carries any subset of three metrics — `fix_storage_quantity`, `fix_storage_price`, `fix_storage_usage` — selected per storage by the storage parameter `storage_nested_method`.
+    - *plans_to_lower_solve_periods*: Array of periods for which this solve hands its plans to the solves it contains (the planned storage levels; called `fix_storage_periods` before FlexTool 4.8.0). The same periods also hand the planned CO2 of the groups with `co2_max_nested_method` *cap_from_upper_level* (see [Groups](groups.md)). In a stochastic solve its steps in these periods are shared by all forecasts. The storage handoff carries any subset of three metrics — `fix_storage_quantity`, `fix_storage_price`, `fix_storage_usage` — selected per storage by the storage parameter `storage_nested_method`.
   
   - Stochastic parameters (extension *stochastics*, see [Database extensions](../terminal_workflow.md#database-extensions)):
 

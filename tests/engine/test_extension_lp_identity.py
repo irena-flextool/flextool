@@ -3,8 +3,7 @@
 Design: ``specs/extensions/design.md`` §1, §7, §11, §12.  The full database is ``tests/fixtures/tests.json`` (built
 and migrated by the session ``test_db_url``) without its values of the complex-investments, stochastics and
 complex-solves definitions (*plain*: its investment scenarios set ``lifetime_method`` *reinvest_automatic*, which
-takes the default *reinvest_choice* there, so they become plain investments; the nested storage solve
-``storage_fullYear_6h`` lists no ``plans_to_lower_solve_periods``, so its battery plan is not handed down), and with
+takes the default *reinvest_choice* there, so they become plain investments), and with
 the rolling dispatch ``dispatch_fullYear_roll`` shortened to fewer rolls (horizon 36 h, jump 24 h); each twin is a copy of it from which every item the shipped schema tags with the
 removed extensions is taken out — their classes (with entities and values), definitions, value-list entries (and the
 lists they empty) and parameter groups — and whose installed list names only the other extensions:
@@ -25,7 +24,8 @@ lists they empty) and parameter groups — and whose installed list names only t
 - without complex solves: Benders (``decomposition``, ``benders_*``, the group's ``decomposition_method``),
   representative periods (``representative_period_weights``, ``representative_period_storage_window``,
   ``use_for_representative_periods``, the ``*_blended_weights`` entries of ``storage_binding_methods``), the
-  solve-level detail reduction and ``plans_to_lower_solve_periods`` (``contains_solves`` and the rolling solve stay);
+  solve-level detail reduction (``contains_solves``, ``plans_to_lower_solve_periods`` and the rolling solve stay, so
+  the nested storage solve ``storage_fullYear_6h`` still hands its battery plan to the rolling dispatch);
 - core only: all of them.
 
 Each scenario below has no value of the removed extensions, so its twin is the full database with those parameters
@@ -40,7 +40,8 @@ retirement (``v_divest_p`` columns, the ``maxDivest_entity_total`` row), ``capac
 (``capacityMargin`` rows) and ``wind_battery_invest_lifetime_renew`` (a 5-year wind lifetime, ``lifetime_method``
 *reinvest_automatic*) an LP other than the plain one (the default *reinvest_choice*), the stochastic 2-day dispatch
 its forecast branches (``v_flow`` columns of more than one period), the LH2 investment its Benders decomposition and
-``lh2_three_region_rp_invest`` its representative periods (``rp_inter_period_*`` rows).  An age of the existing
+``lh2_three_region_rp_invest`` its representative periods (``rp_inter_period_*`` rows); the nested chain hands the
+battery plan (``node_balance_fix_quantity_eq_lower`` rows) also without complex solves.  An age of the existing
 ``coal_plant`` of ``multi_year`` (500 MW, ``lifetime_technical`` 30) still runs on the full database and ends that
 capacity earlier: ``age_at_model_start`` 25, or ``build_year`` 1995 with ``model.start_year`` 2020, builds the same
 LP, other than the plain one (age 0, new at the model start).
@@ -67,7 +68,8 @@ from tests.engine import _solve_copy_models as scm
 UC, RES, TP, CI = "user_constraints", "reserves", "transfer_physics", "complex_investments"
 ST, CS = "stochastics", "complex_solves"
 ALL = (CI, CS, RES, ST, TP, UC)
-#: The nested chain invest -> storage -> rolling dispatch.
+#: The nested chain invest -> storage -> rolling dispatch; the storage solve hands its battery plan
+#: (``plans_to_lower_solve_periods``, ``storage_nested_method`` *fix_quantity*).
 NESTED = "multi_fullYear_battery_nested_24h_invest_one_solve"
 
 #: ``(removed extensions, scenario of the plain database with no value of them)``: a plain investment chain over four
@@ -210,18 +212,17 @@ def test_twins_lack_the_extensions(twins) -> None:
     classes, definitions, entries = _schema_of(twins[(CS,)])
     assert not {("solve", "decomposition"), ("solve", "benders_max_iter"), ("group", "decomposition_method"),
                 ("timeset", "representative_period_weights"), ("group", "use_for_representative_periods"),
-                ("solve", "reduce_system_detail_method"), ("solve", "reduce_unit_detail_method"),
-                ("solve", "plans_to_lower_solve_periods")} & definitions
+                ("solve", "reduce_system_detail_method"), ("solve", "reduce_unit_detail_method")} & definitions
     assert {("solve", "contains_solves"), ("solve", "rolling_solve_horizon"), ("solve", "stochastic_branches"),
-            ("storage", "storage_nested_method")} <= definitions
+            ("solve", "plans_to_lower_solve_periods"), ("storage", "storage_nested_method")} <= definitions
     assert not {e for e in entries if e[0] in ("reduce_system_detail_methods", "decomposition_schemes")}
     assert not {e for e in entries if e[0] == "storage_binding_methods" and e[1].endswith("_blended_weights")}
     assert ("storage_binding_methods", "bind_within_period") in entries
     classes, definitions, _ = _schema_of(twins[ALL])
     assert not {"constraint", "reserve"} & classes
     assert not {("connection", "reactance"), ("group", "transfer_method"), ("unit", "lifetime_method"),
-                ("solve", "stochastic_branches"), ("solve", "plans_to_lower_solve_periods")} & definitions
-    assert ("unit", "efficiency") in definitions        # core stays
+                ("solve", "stochastic_branches"), ("solve", "decomposition")} & definitions
+    assert {("unit", "efficiency"), ("solve", "plans_to_lower_solve_periods")} <= definitions        # core stays
     for removed, url in twins.items():
         with open_database_mapping(url) as db:
             assert not set(removed) & read_installed(db)
@@ -237,6 +238,14 @@ def test_lp_byte_identical_without_the_extension(removed: tuple[str, ...], scena
     for (solve, mps_full, off_full), (_, mps_twin, off_twin) in zip(built_full, built_twin):
         assert mps_full.read_bytes() == mps_twin.read_bytes(), solve
         assert off_full == off_twin, solve
+
+
+def test_nested_chain_hands_its_plan_without_complex_solves(full_builds) -> None:
+    """The rolling dispatch under ``storage_fullYear_6h`` holds the battery at the planned level: the plan is
+    handed down although the twins ``(CS,)`` and core-but-user-constraints (byte-identical to this build) lack
+    complex solves."""
+    rows = [r for _, mps, _ in full_builds[NESTED] for r in scm.lp_snapshot().parse_mps(mps).rows]
+    assert any(r.startswith("node_balance_fix_quantity_eq_lower[") for r in rows)
 
 
 def test_user_constraint_runs_on_the_full_database(full_builds) -> None:

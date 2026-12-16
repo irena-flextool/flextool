@@ -108,7 +108,7 @@ EXTENSIONS: tuple[Extension, ...] = (
         title="Complex solves",
         definition_patterns=("decomposition", "decomposition_method", "benders_*", "representative_period_*",
                              "use_for_representative_periods", "reduce_system_detail_method",
-                             "reduce_unit_detail_method", "plans_to_lower_solve_periods"),
+                             "reduce_unit_detail_method"),
         value_lists=("decomposition_schemes", "decomposition_methods", "reduce_system_detail_methods",
                      "reduce_unit_detail_methods"),
         value_list_entries=tuple(("storage_binding_methods", value) for value in (
@@ -250,20 +250,6 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
         "- The weights are **normalised** per period.\n"
         "- Forecast branches use the weights of **their period**.\n"
         "- Index: time step, value: weight.")}),
-    DescriptionVariants("storage", "storage_nested_method", _CS, {"": (
-        "[choice] How the storage in a lower solve follows the plan of the upper solve (nested solves).\n"
-        "- `fix_nothing` (default): the storage does **not follow** the plan.\n"
-        "- `fix_quantity`: the storage ends each horizon **at the planned level**.\n"
-        "- `follow_quantity`: the storage ends **at least at** the plan, or pays `storage_nested_shortfall_penalty`.\n"
-        "- `fix_usage`: the storage **uses at most** what the upper solve used.\n"
-        "- `fix_price`: the end state gets the **upper solve's price** and needs `storage_state_reference_price`.\n"
-        "- The upper solve hands its plan only with the extension **complex solves**.")}),
-    DescriptionVariants("group", "co2_max_nested_method", _CS, {"": (
-        "[choice] How a rolling solve splits the group's CO2 limits over its rolls.\n"
-        "- `evenly_over_time` (default): each roll uses the part of the limit its horizon **reaches by hours**.\n"
-        "- `cap_from_upper_level`: each roll uses the CO2 that the **upper solve planned** up to the roll's end.\n"
-        "- Each roll **subtracts** what earlier rolls emitted.\n"
-        "- The upper solve hands its plan only with the extension **complex solves**.")}),
 )
 
 

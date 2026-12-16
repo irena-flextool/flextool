@@ -63,7 +63,7 @@ See [Slack and penalty values](../results.md#slack-and-penalty-values).
 
 Representative periods (`representative_period_weights`, the `*_blended_weights` storage binding methods,
 `representative_period_storage_window`, `use_for_representative_periods`), the detail reduction of a solve
-(`reduce_unit_detail_method`, `reduce_system_detail_method`) and `plans_to_lower_solve_periods` need the database
+(`reduce_unit_detail_method`, `reduce_system_detail_method`) need the database
 extension *complex solves* (`complex_solves`), which the example databases have (see
 [Database extensions](../terminal_workflow.md#database-extensions)); the representative-periods tool installs it into
 a database that lacks it.
@@ -227,7 +227,7 @@ Considerations on storage parameters:
 
 The basic rolling solve can have problems in dealing with long term storage and with investments. If the model only sees a few weeks to the future, it really can't see how much energy should be stored in long term storages. Problems with investments can also be serious: If the first roll is really windy, the model would overinvest in wind power that is not profitable in the later rolls. Similarly, if the model is allowed to retire capacity, it might retire something that is actually needed in the later rolls. 
 
-Nested solve sequences can first solve the investments and long-term storage levels and pass them to the dispatch solve. Nested solves (`contains_solves`) and rolling solves are core; the storage levels and CO2 plans an upper solve hands down (`plans_to_lower_solve_periods`) need the database extension *complex solves* (`complex_solves`) (see [Database extensions](../terminal_workflow.md#database-extensions)): without it the investments are passed down, but no storage or CO2 plan. Both storage solve and dispatch solve can be rolling solves. The dispatch solves can then send the end storage values to the investment and long-term storage solves as start values to reduce the error of these solves.
+Nested solve sequences can first solve the investments and long-term storage levels and pass them to the dispatch solve. Both storage solve and dispatch solve can be rolling solves. The dispatch solves can then send the end storage values to the investment and long-term storage solves as start values to reduce the error of these solves.
 
 When to use nested solves?
 

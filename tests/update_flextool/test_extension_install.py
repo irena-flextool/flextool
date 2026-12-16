@@ -208,18 +208,19 @@ def test_core_only_database_has_plain_investment_only(core_db, full_db, tmp_path
 
 
 def test_core_only_database_has_no_stochastics_or_complex_solves(core_db, full_db, tmp_path) -> None:
-    """A core-only database keeps rolling and nested solves and the plain storage bindings, and has none of the
-    stochastic or complex-solve items; adding them gives the shipped entries of ``storage_binding_methods`` in the
-    shipped order."""
+    """A core-only database keeps rolling and nested solves (with the plans an upper solve hands down) and the plain
+    storage bindings, and has none of the stochastic or complex-solve items; adding them gives the shipped entries of
+    ``storage_binding_methods`` in the shipped order."""
     have = _schema_of(core_db)
     assert not {("solve", "stochastic_branches"), ("solve", "dispatch_realization_method"),
                 ("solve", "invest_solve_branching_method"), ("group", "include_stochastics"),
                 ("solve", "decomposition"), ("solve", "benders_max_iter"), ("group", "decomposition_method"),
                 ("timeset", "representative_period_weights"), ("solve", "representative_period_storage_window"),
                 ("group", "use_for_representative_periods"), ("solve", "reduce_system_detail_method"),
-                ("solve", "reduce_unit_detail_method"), ("solve", "plans_to_lower_solve_periods")} & have["definitions"]
+                ("solve", "reduce_unit_detail_method")} & have["definitions"]
     assert {("solve", "contains_solves"), ("solve", "solve_mode"), ("solve", "rolling_solve_horizon"),
-            ("solve", "realized_periods"), ("storage", "storage_nested_method"),
+            ("solve", "realized_periods"), ("solve", "plans_to_lower_solve_periods"),
+            ("storage", "storage_nested_method"), ("group", "co2_max_nested_method"),
             ("timeset", "timeset_weights")} <= have["definitions"]
     assert not {m for m in have["members"] if m[0] in ("dispatch_realization_methods", "invest_solve_branching_methods",
                                                       "decomposition_schemes", "decomposition_methods",

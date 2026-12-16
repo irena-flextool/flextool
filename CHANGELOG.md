@@ -372,9 +372,8 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   `complex_solves` (Benders decomposition: `decomposition`, `benders_*`, the group's `decomposition_method`;
   representative periods: `representative_period_weights`, `representative_period_storage_window`,
   `use_for_representative_periods`, the `*_blended_weights` storage binding methods; the detail reduction of a solve:
-  `reduce_unit_detail_method`, `reduce_system_detail_method`; and `plans_to_lower_solve_periods`, so without it an
-  upper solve hands no storage or CO2 plan to the solves it contains; rolling and nested solves are core; the
-  representative-periods tool installs it into a database that lacks it) and `complex_investments` (complex investments and
+  `reduce_unit_detail_method`, `reduce_system_detail_method`; rolling and nested solves are core, with the storage
+  and CO2 plans an upper solve hands down (`plans_to_lower_solve_periods`); the representative-periods tool installs it into a database that lacks it) and `complex_investments` (complex investments and
   retirements: the *retire_…*, *invest_retire_…* and *cumulative_limits* methods, the retirement limits, the
   cumulative capacities, `lifetime_method`, `end_of_life_method`, life extension, `net_salvage_value`, construction
   lead time, `payback_time`, the age of existing capacity (`age_at_model_start`, `build_year` and the
