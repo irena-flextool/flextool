@@ -367,7 +367,14 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   relationship with its parameters, and the non-synchronous limits: `has_non_synchronous`, `non_synchronous_limit`,
   `penalty_non_synchronous`, `is_non_synchronous`), `transfer_physics` (DC power flow: `reactance`,
   `base_MVA`, `reference_node`, the group's `transfer_method` and `candidate_precapacity_to_avoid_big_m`; the
-  connection's `transfer_method` and `is_DC` are core) and `complex_investments` (complex investments and
+  connection's `transfer_method` and `is_DC` are core), `stochastics` (the solve's `stochastic_branches`,
+  `dispatch_realization_method` and `invest_solve_branching_method`, the group's `include_stochastics`),
+  `complex_solves` (Benders decomposition: `decomposition`, `benders_*`, the group's `decomposition_method`;
+  representative periods: `representative_period_weights`, `representative_period_storage_window`,
+  `use_for_representative_periods`, the `*_blended_weights` storage binding methods; the detail reduction of a solve:
+  `reduce_unit_detail_method`, `reduce_system_detail_method`; and `plans_to_lower_solve_periods`, so without it an
+  upper solve hands no storage or CO2 plan to the solves it contains; rolling and nested solves are core; the
+  representative-periods tool installs it into a database that lacks it) and `complex_investments` (complex investments and
   retirements: the *retire_…*, *invest_retire_…* and *cumulative_limits* methods, the retirement limits, the
   cumulative capacities, `lifetime_method`, `end_of_life_method`, life extension, `net_salvage_value`, construction
   lead time, `payback_time`, the age of existing capacity (`age_at_model_start`, `build_year` and the

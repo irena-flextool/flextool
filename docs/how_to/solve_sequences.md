@@ -103,7 +103,12 @@ solve that realizes operations leaves a feature out, its cells of that feature a
 A multi-year plan often makes the investments on representative periods (a few sample weeks per milestone year)
 and then checks each milestone with an hourly dispatch of the whole year (8760 h). FlexTool passes the investment
 decisions of a period to the period of the same name in the solves that follow, so the dispatch solves see the
-capacity built up to their milestone. There are two ways to set this up.
+capacity built up to their milestone. There are two ways to set this up. Representative periods
+(`representative_period_weights`, the `*_blended_weights` storage binding methods, `representative_period_storage_window`,
+`use_for_representative_periods`), the detail reduction of a solve (`reduce_unit_detail_method`,
+`reduce_system_detail_method`) and `plans_to_lower_solve_periods` need the database extension *complex solves*
+(`complex_solves`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions));
+the representative-periods tool installs it into a database that lacks it.
 
 **Sequential: one dispatch solve per milestone.** List the solves in the `model` parameter `solves`, the
 investment solve first: for example [*invest_rp*, *dispatch_2030*, *dispatch_2040*, *dispatch_2050*].
@@ -220,7 +225,7 @@ Considerations on storage parameters:
 
 The basic rolling solve can have problems in dealing with long term storage and with investments. If the model only sees a few weeks to the future, it really can't see how much energy should be stored in long term storages. Problems with investments can also be serious: If the first roll is really windy, the model would overinvest in wind power that is not profitable in the later rolls. Similarly, if the model is allowed to retire capacity, it might retire something that is actually needed in the later rolls. 
 
-Nested solve sequences can first solve the investments and long-term storage levels and pass them to the dispatch solve. Both storage solve and dispatch solve can be rolling solves. The dispatch solves can then send the end storage values to the investment and long-term storage solves as start values to reduce the error of these solves.
+Nested solve sequences can first solve the investments and long-term storage levels and pass them to the dispatch solve. Nested solves (`contains_solves`) and rolling solves are core; the storage levels and CO2 plans an upper solve hands down (`plans_to_lower_solve_periods`) need the database extension *complex solves* (`complex_solves`) (see [Database extensions](../terminal_workflow.md#database-extensions)): without it the investments are passed down, but no storage or CO2 plan. Both storage solve and dispatch solve can be rolling solves. The dispatch solves can then send the end storage values to the investment and long-term storage solves as start values to reduce the error of these solves.
 
 When to use nested solves?
 

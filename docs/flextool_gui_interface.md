@@ -101,7 +101,7 @@ Editing a frozen database in the database editor is not prevented; a frozen data
 
 ### Database extensions
 
-Some parts of the data structure are extensions — user constraints, reserves, transfer physics (DC power flow) and complex investments and retirements —
+Some parts of the data structure are extensions — user constraints, reserves, transfer physics (DC power flow), complex investments and retirements, stochastics and complex solves (Benders, representative periods, the detail reduction of a solve and nested plans) —
 that a database has only when it uses them; the table in [Database extensions](terminal_workflow.md#database-extensions)
 lists what each holds. A database without an extension runs as one with it in which none of its parameters has a
 value. Upgraded databases, the example databases and the tutorial seed have every extension.
