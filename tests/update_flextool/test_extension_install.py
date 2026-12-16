@@ -7,8 +7,8 @@ extension stops the migration; the introducing version marks every extension ins
 the shared adders re-added definitions; the stale checks compared with the full schema) and §12 (the command-line
 default is every extension).  Spec: ``specs/release_4.8.0/ext2/spec.md``.
 
-The only extension so far is user constraints: the ``constraint`` class, every ``constraint_*_coeff`` and the lists
-``senses`` / ``constraint_period_methods`` (``extensions.EXTENSIONS``).
+The extensions are user constraints, reserves, transfer physics and complex investments (``extensions.EXTENSIONS``);
+complex investments splits the core list ``invest_methods`` by entry (spec ``specs/release_4.8.0/ext_phase4``).
 """
 from __future__ import annotations
 
@@ -38,12 +38,13 @@ from flextool.update_flextool.initialize_database import initialize_database
 UC = "user_constraints"
 RES = "reserves"
 TP = "transfer_physics"
+CI = "complex_investments"
 SCHEMA = package_data_path("schemas/spinedb_schema.json")
 
 
 def _every(version: int) -> dict[str, str]:
     """The installed-list rows of a database with every extension, written at *version*."""
-    return {METADATA_PREFIX + name: str(version) for name in (RES, TP, UC)}
+    return {METADATA_PREFIX + name: str(version) for name in (CI, RES, TP, UC)}
 
 
 def _quiet(fn, *args, **kwargs):
@@ -121,7 +122,7 @@ def _copy(src: Path, tmp_path: Path, name: str = "db.sqlite") -> Path:
 
 
 def test_new_database_has_every_extension_by_default(full_db) -> None:
-    assert extension_names() == (RES, TP, UC)
+    assert extension_names() == (CI, RES, TP, UC)
     assert _metadata(full_db) == _every(FLEXTOOL_DB_VERSION)
     have = _schema_of(full_db)
     assert {"constraint", "reserve", "upDown", "reserve__upDown__storage"} <= have["classes"]
@@ -149,6 +150,59 @@ def test_core_only_database_lacks_the_user_constraint_items(core_db) -> None:
     assert _metadata(core_db) == {}
     # not stale: it matches core + its (empty) installed list
     assert schema_differs_ro(core_db) is False
+
+
+#: The ``invest_methods`` entries of a core-only database, in their order: plain investment (design §12).
+CORE_INVEST_METHODS = ["not_allowed", "invest_no_limit", "invest_period", "invest_total", "invest_period_total"]
+#: The entries complex investments adds after them.
+CI_INVEST_METHODS = ["retire_no_limit", "retire_period", "retire_total", "retire_period_total", "invest_retire_no_limit",
+                     "invest_retire_period", "invest_retire_total", "invest_retire_period_total", "cumulative_limits"]
+
+
+def _list_entries(path: Path, name: str) -> list[str]:
+    """The entries of the value list *name* of the database at *path*, in their index order."""
+    from spinedb_api import from_database
+
+    con = sqlite3.connect(path)
+    try:
+        return [from_database(value, typ) for value, typ in con.execute(
+            "SELECT v.value, v.type FROM list_value v JOIN parameter_value_list l ON l.id = v.parameter_value_list_id "
+            "WHERE l.name = ? ORDER BY v.\"index\"", (name,))]
+    finally:
+        con.close()
+
+
+def test_core_only_database_has_plain_investment_only(core_db, full_db, tmp_path) -> None:
+    """A core-only database keeps the plain-investment entries of ``invest_methods`` (with the core defaults) and
+    none of the complex-investment items; adding the extension appends the other entries in the shipped order and
+    gives every field of the full database."""
+    assert _list_entries(core_db, "invest_methods") == CORE_INVEST_METHODS
+    have = _schema_of(core_db)
+    assert not {m for m in have["members"] if m[0] in ("group_invest_methods", "lifetime_methods",
+                                                      "end_of_life_methods", "construction_lead_time_methods",
+                                                      "capacity_margin_methods", "energy_margin_methods")}
+    assert not {("unit", "lifetime_method"), ("unit", "retire_max_total"), ("storage", "payback_time"),
+                ("group", "invest_method"), ("group", "capacity_margin_method"), ("node", "energy_margin_method"),
+                ("connection", "cumulative_max_capacity")} & have["definitions"]
+    assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
+            ("unit", "age_at_model_start"), ("storage", "invest_forced"), ("solve", "invest_periods")
+            } <= have["definitions"]
+    assert {"investment", "retirement"} <= have["groups"]  # retirement keeps the ages of existing capacity
+    assert _list_entries(full_db, "invest_methods") == CORE_INVEST_METHODS + CI_INVEST_METHODS
+
+    path = _copy(core_db, tmp_path)
+    assert _quiet(add_extensions, str(path), [CI]) == {CI}
+    assert _list_entries(path, "invest_methods") == CORE_INVEST_METHODS + CI_INVEST_METHODS
+    with_ci = tmp_path / "ci.sqlite"
+    _quiet(initialize_database, str(SCHEMA), str(with_ci), extensions=(CI,))
+
+    def fields(db_path: Path) -> dict[str, set]:  # a list default is a row id, which differs between databases
+        rows = {k: v for k, v in _schema_rows(db_path).items() if k != "version"}
+        rows["definitions"] = {row[:2] + (None,) + row[3:] if row[3] == "list_value_ref" else row
+                               for row in rows["definitions"]}
+        return rows
+
+    assert fields(path) == fields(with_ci)
 
 
 def test_selection_for_a_data_template_is_refused(tmp_path) -> None:
@@ -181,7 +235,7 @@ def test_adding_the_extension_gives_the_full_schema(core_db, full_db, tmp_path) 
     assert added == {UC}
     assert _metadata(path) == {METADATA_PREFIX + UC: str(FLEXTOOL_DB_VERSION)}
     assert schema_differs_ro(path) is False
-    assert _quiet(add_extensions, str(path), [RES, TP]) == {RES, TP}
+    assert _quiet(add_extensions, str(path), [RES, TP, CI]) == {RES, TP, CI}
     assert _schema_of(path) == _schema_of(full_db)
     assert _metadata(path) == _every(FLEXTOOL_DB_VERSION)
     assert schema_differs_ro(path) is False
@@ -314,7 +368,7 @@ def test_command_line_creates_lists_and_adds(tmp_path, capsys) -> None:
     capsys.readouterr()
     assert main(["list", str(core)]) == 0
     assert f"[ ] {UC}" in capsys.readouterr().out
-    assert _quiet(main, ["add", str(core), UC, RES, TP]) == 0
+    assert _quiet(main, ["add", str(core), UC, RES, TP, CI]) == 0
     assert main(["list", str(core)]) == 0
     assert f"[x] {UC}" in capsys.readouterr().out
     assert _schema_of(core) == _schema_of(every)
@@ -372,7 +426,7 @@ def test_leaving_out_extensions_of_a_new_database(full_db, tmp_path) -> None:
 
     path = _copy(full_db, tmp_path)
     with open_database_mapping(f"sqlite:///{path}") as db:
-        assert remove_from_new(db, [RES, TP]) == {RES, TP}
+        assert remove_from_new(db, [RES, TP, CI]) == {RES, TP, CI}
         db.commit_session("left out")
     expected = tmp_path / "uc.sqlite"
     _quiet(initialize_database, str(SCHEMA), str(expected), extensions=(UC,))

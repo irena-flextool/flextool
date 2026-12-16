@@ -82,6 +82,21 @@ EXTENSIONS: tuple[Extension, ...] = (
                      ("group", "candidate_precapacity_to_avoid_big_m")),
         value_lists=("transfer_methods_group", "has_DC"),
     ),
+    Extension(
+        name="complex_investments",
+        title="Complex investments and retirements",
+        definition_patterns=("retire_m*_period", "retire_m*_total", "cumulative_m*_capacity", "lifetime_method",
+                             "end_of_life_method", "life_extension_*", "net_salvage_value",
+                             "construction_lead_time*", "payback_time", "capacity_margin_*",
+                             "penalty_capacity_margin", "energy_margin_*"),
+        definitions=(("group", "invest_method"), ("group", "invest_max_period"), ("group", "invest_max_total"),
+                     ("group", "invest_min_period"), ("group", "invest_min_total")),
+        value_lists=("group_invest_methods", "lifetime_methods", "end_of_life_methods",
+                     "construction_lead_time_methods", "capacity_margin_methods", "energy_margin_methods"),
+        value_list_entries=tuple(("invest_methods", value) for value in (
+            "retire_no_limit", "retire_period", "retire_total", "retire_period_total", "invest_retire_no_limit",
+            "invest_retire_period", "invest_retire_total", "invest_retire_period_total", "cumulative_limits")),
+    ),
 )
 
 
@@ -98,6 +113,43 @@ class DescriptionVariants:
     texts: Mapping[str, str]
 
 
+def _invest_method_core(what: str, extra: str = "") -> str:
+    """The core text of ``invest_method`` of *what* (unit, connection, storage): the plain investment methods."""
+    return (f"[choice] Whether the {what} may invest, and with which limits.\n"
+            f"- `not_allowed` (default): the {what} **cannot** invest.\n"
+            "- `invest_period`, `invest_total`, `invest_period_total`: the **limits** apply per period, in total or "
+            "both.\n"
+            f"- `invest_no_limit`: the {what} invests **without limits**.\n"
+            + extra
+            + "- Retirements and cumulative limits need the extension **complex investments**.")
+
+
+def _invest_max_total_core(unit: str) -> str:
+    return (f"[{unit}] Largest total investment over all solves.\n"
+            "- **Every decision counts**, also reinvestments and capacity no longer in service.\n"
+            "- **Works only** with an `invest_method` that has total limits.\n"
+            "- Constant.")
+
+
+def _lifetime_technical_core(what: str, costs: str) -> str:
+    return (f"[years] How long the {what} operates.\n"
+            "- **At the end** of it the capacity retires, and the model decides how much new capacity to build.\n"
+            "- **No value** means the capacity never reaches an end of life.\n"
+            f"- The investment {costs} **annualised** over it.\n"
+            "- Constant or period.")
+
+
+def _invest_cost_core(unit: str, what: str, extra: str = "") -> str:
+    return (f"[{unit}] Overnight investment cost of new {what}.\n"
+            "- **Include** the construction-time costs and their interest.\n"
+            "- It is **annualised** over `lifetime_technical` with `discount_rate`.\n"
+            + extra
+            + "- Constant or period, and the value of the period when the capacity comes online is used.")
+
+
+_CI = ("complex_investments",)
+
+
 #: The descriptions that differ by the installed extensions.  ``tests/update_flextool/test_extension_descriptions.py``
 #: checks the resolved descriptions of every combination of extensions.
 DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
@@ -111,6 +163,33 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
         "- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic "
         "solve.\n"
         "- The online capacity **limits** the flows and reserves in both directions, with no minimum load.")}),
+    DescriptionVariants("unit", "invest_method", _CI, {"": _invest_method_core("unit")}),
+    DescriptionVariants("connection", "invest_method", _CI, {"": _invest_method_core("connection")}),
+    DescriptionVariants("storage", "invest_method", _CI, {"": _invest_method_core(
+        "storage", "- The limits count the **energy capacity**, and the flow capacity follows the same method.\n")}),
+    DescriptionVariants("unit", "invest_max_total", _CI, {"": _invest_max_total_core("MW")}),
+    DescriptionVariants("connection", "invest_max_total", _CI, {"": _invest_max_total_core("MW")}),
+    DescriptionVariants("storage", "invest_max_total", _CI, {"": _invest_max_total_core("MWh")}),
+    DescriptionVariants("unit", "lifetime_technical", _CI, {"": _lifetime_technical_core("capacity", "cost is")}),
+    DescriptionVariants("connection", "lifetime_technical", _CI, {"": _lifetime_technical_core("capacity",
+                                                                                                "cost is")}),
+    DescriptionVariants("storage", "lifetime_technical", _CI, {"": _lifetime_technical_core("storage capacity",
+                                                                                             "costs are")}),
+    DescriptionVariants("unit", "invest_cost", _CI, {"": _invest_cost_core("CUR/kW", "capacity")}),
+    DescriptionVariants("connection", "invest_cost", _CI, {"": _invest_cost_core("CUR/kW", "capacity")}),
+    DescriptionVariants("storage", "invest_cost_energy", _CI, {"": _invest_cost_core(
+        "CUR/kWh", "energy capacity", "- The flow capacity has **its own** cost, `invest_cost_flow`.\n")}),
+    *(DescriptionVariants(cls, name, _CI, {"": (
+        f"[unit of the constraint per {unit}] Coefficient of the {what} in construction in user constraints.\n"
+        "- It is **zero** without the extension **complex investments**, which has the construction lead time.\n"
+        "- Index: constraint name, value: coefficient.")})
+      for cls, name, unit, what in (
+          ("unit", "constraint_in_construction_capacity_coeff", "MW", "capacity"),
+          ("connection", "constraint_in_construction_capacity_coeff", "MW", "capacity"),
+          ("storage", "constraint_energy_in_construction_capacity_coeff", "MWh", "energy capacity"))),
+    DescriptionVariants("solve", "invest_periods", _CI, {"": (
+        "[name] Periods in which the solve can decide investments.\n"
+        "- Array, or a 2-D map.")}),
 )
 
 

@@ -1313,7 +1313,12 @@
       "constraint_in_construction_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] Coefficient of the capacity in construction in user constraints.\n- It is **zero** without a `construction_lead_time`.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MW] Coefficient of the capacity in construction in user constraints.\n- It is **zero** without the extension **complex investments**, which has the construction lead time.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MW] Coefficient of the capacity in construction in user constraints.\n- It is **zero** without a `construction_lead_time`.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [
@@ -1425,7 +1430,12 @@
       "invest_cost",
       null,
       null,
-      "[CUR/kW] Overnight investment cost of new capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `payback_time` with `discount_rate`.\n- Constant or period, and the value of the period when the capacity comes online is used.",
+      {
+        "base": "[CUR/kW] Overnight investment cost of new capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `lifetime_technical` with `discount_rate`.\n- Constant or period, and the value of the period when the capacity comes online is used.",
+        "variants": {
+          "complex_investments": "[CUR/kW] Overnight investment cost of new capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `payback_time` with `discount_rate`.\n- Constant or period, and the value of the period when the capacity comes online is used."
+        }
+      },
       "investment"
     ],
     [
@@ -1441,7 +1451,12 @@
       "invest_max_total",
       null,
       null,
-      "[MW] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- To limit the **capacity in service**, use `cumulative_max_capacity`.\n- Constant.",
+      {
+        "base": "[MW] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- Constant.",
+        "variants": {
+          "complex_investments": "[MW] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- To limit the **capacity in service**, use `cumulative_max_capacity`.\n- Constant."
+        }
+      },
       "investment"
     ],
     [
@@ -1449,7 +1464,12 @@
       "invest_method",
       "not_allowed",
       "invest_methods",
-      "[choice] Whether the connection may invest and retire, and with which limits.\n- `not_allowed` (default): the connection **cannot** invest or retire.\n- `invest_...`, `retire_...`, `invest_retire_...`: the connection may **invest**, **retire** or both.\n- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n- `..._no_limit`: the connection invests or retires **without limits**.\n- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service.",
+      {
+        "base": "[choice] Whether the connection may invest, and with which limits.\n- `not_allowed` (default): the connection **cannot** invest.\n- `invest_period`, `invest_total`, `invest_period_total`: the **limits** apply per period, in total or both.\n- `invest_no_limit`: the connection invests **without limits**.\n- Retirements and cumulative limits need the extension **complex investments**.",
+        "variants": {
+          "complex_investments": "[choice] Whether the connection may invest and retire, and with which limits.\n- `not_allowed` (default): the connection **cannot** invest or retire.\n- `invest_...`, `retire_...`, `invest_retire_...`: the connection may **invest**, **retire** or both.\n- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n- `..._no_limit`: the connection invests or retires **without limits**.\n- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service."
+        }
+      },
       "investment"
     ],
     [
@@ -1505,7 +1525,12 @@
       "lifetime_technical",
       null,
       null,
-      "[years] How long the capacity operates.\n- `lifetime_method` says what happens **at the end** of it.\n- **No value** means the capacity never reaches an end of life.\n- Without `payback_time`, the investment cost is **annualised** over it.\n- Constant or period.",
+      {
+        "base": "[years] How long the capacity operates.\n- **At the end** of it the capacity retires, and the model decides how much new capacity to build.\n- **No value** means the capacity never reaches an end of life.\n- The investment cost is **annualised** over it.\n- Constant or period.",
+        "variants": {
+          "complex_investments": "[years] How long the capacity operates.\n- `lifetime_method` says what happens **at the end** of it.\n- **No value** means the capacity never reaches an end of life.\n- Without `payback_time`, the investment cost is **annualised** over it.\n- Constant or period."
+        }
+      },
       "investment"
     ],
     [
@@ -2486,7 +2511,12 @@
       "invest_periods",
       null,
       null,
-      "[name] Periods in which the solve can decide investments.\n- With a `construction_lead_time`, the capacity comes online **later**.\n- Array, or a 2-D map.",
+      {
+        "base": "[name] Periods in which the solve can decide investments.\n- Array, or a 2-D map.",
+        "variants": {
+          "complex_investments": "[name] Periods in which the solve can decide investments.\n- With a `construction_lead_time`, the capacity comes online **later**.\n- Array, or a 2-D map."
+        }
+      },
       "solve_basics"
     ],
     [
@@ -2710,7 +2740,12 @@
       "constraint_energy_in_construction_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MWh] Coefficient of the energy capacity in construction in user constraints.\n- It is **zero** without a `construction_lead_time`.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MWh] Coefficient of the energy capacity in construction in user constraints.\n- It is **zero** without the extension **complex investments**, which has the construction lead time.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MWh] Coefficient of the energy capacity in construction in user constraints.\n- It is **zero** without a `construction_lead_time`.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [
@@ -2846,7 +2881,12 @@
       "invest_cost_energy",
       null,
       null,
-      "[CUR/kWh] Overnight investment cost of new energy capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `payback_time` with `discount_rate`.\n- The flow capacity has **its own** cost, `invest_cost_flow`.\n- Constant or period, and the value of the period when the capacity comes online is used.",
+      {
+        "base": "[CUR/kWh] Overnight investment cost of new energy capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `lifetime_technical` with `discount_rate`.\n- The flow capacity has **its own** cost, `invest_cost_flow`.\n- Constant or period, and the value of the period when the capacity comes online is used.",
+        "variants": {
+          "complex_investments": "[CUR/kWh] Overnight investment cost of new energy capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `payback_time` with `discount_rate`.\n- The flow capacity has **its own** cost, `invest_cost_flow`.\n- Constant or period, and the value of the period when the capacity comes online is used."
+        }
+      },
       "investment"
     ],
     [
@@ -2878,7 +2918,12 @@
       "invest_max_total",
       null,
       null,
-      "[MWh] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- To limit the **capacity in service**, use `cumulative_max_capacity`.\n- Constant.",
+      {
+        "base": "[MWh] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- Constant.",
+        "variants": {
+          "complex_investments": "[MWh] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- To limit the **capacity in service**, use `cumulative_max_capacity`.\n- Constant."
+        }
+      },
       "investment"
     ],
     [
@@ -2886,7 +2931,12 @@
       "invest_method",
       "not_allowed",
       "invest_methods",
-      "[choice] Whether the storage may invest and retire, and with which limits.\n- `not_allowed` (default): the storage **cannot** invest or retire.\n- `invest_...`, `retire_...`, `invest_retire_...`: the storage may **invest**, **retire** or both.\n- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n- `..._no_limit`: the storage invests or retires **without limits**.\n- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service.\n- The limits count the **energy capacity**, and the flow capacity follows the same method.",
+      {
+        "base": "[choice] Whether the storage may invest, and with which limits.\n- `not_allowed` (default): the storage **cannot** invest.\n- `invest_period`, `invest_total`, `invest_period_total`: the **limits** apply per period, in total or both.\n- `invest_no_limit`: the storage invests **without limits**.\n- The limits count the **energy capacity**, and the flow capacity follows the same method.\n- Retirements and cumulative limits need the extension **complex investments**.",
+        "variants": {
+          "complex_investments": "[choice] Whether the storage may invest and retire, and with which limits.\n- `not_allowed` (default): the storage **cannot** invest or retire.\n- `invest_...`, `retire_...`, `invest_retire_...`: the storage may **invest**, **retire** or both.\n- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n- `..._no_limit`: the storage invests or retires **without limits**.\n- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service.\n- The limits count the **energy capacity**, and the flow capacity follows the same method."
+        }
+      },
       "investment"
     ],
     [
@@ -2942,7 +2992,12 @@
       "lifetime_technical",
       null,
       null,
-      "[years] How long the storage capacity operates.\n- `lifetime_method` says what happens **at the end** of it.\n- **No value** means the capacity never reaches an end of life.\n- Without `payback_time`, the investment costs are **annualised** over it.\n- Constant or period.",
+      {
+        "base": "[years] How long the storage capacity operates.\n- **At the end** of it the capacity retires, and the model decides how much new capacity to build.\n- **No value** means the capacity never reaches an end of life.\n- The investment costs are **annualised** over it.\n- Constant or period.",
+        "variants": {
+          "complex_investments": "[years] How long the storage capacity operates.\n- `lifetime_method` says what happens **at the end** of it.\n- **No value** means the capacity never reaches an end of life.\n- Without `payback_time`, the investment costs are **annualised** over it.\n- Constant or period."
+        }
+      },
       "investment"
     ],
     [
@@ -3302,7 +3357,12 @@
       "constraint_in_construction_capacity_coeff",
       null,
       null,
-      "[unit of the constraint per MW] Coefficient of the capacity in construction in user constraints.\n- It is **zero** without a `construction_lead_time`.\n- Index: constraint name, value: coefficient.",
+      {
+        "base": "[unit of the constraint per MW] Coefficient of the capacity in construction in user constraints.\n- It is **zero** without the extension **complex investments**, which has the construction lead time.\n- Index: constraint name, value: coefficient.",
+        "variants": {
+          "complex_investments": "[unit of the constraint per MW] Coefficient of the capacity in construction in user constraints.\n- It is **zero** without a `construction_lead_time`.\n- Index: constraint name, value: coefficient."
+        }
+      },
       "constraint"
     ],
     [
@@ -3430,7 +3490,12 @@
       "invest_cost",
       null,
       null,
-      "[CUR/kW] Overnight investment cost of new capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `payback_time` with `discount_rate`.\n- Constant or period, and the value of the period when the capacity comes online is used.",
+      {
+        "base": "[CUR/kW] Overnight investment cost of new capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `lifetime_technical` with `discount_rate`.\n- Constant or period, and the value of the period when the capacity comes online is used.",
+        "variants": {
+          "complex_investments": "[CUR/kW] Overnight investment cost of new capacity.\n- **Include** the construction-time costs and their interest.\n- It is **annualised** over `payback_time` with `discount_rate`.\n- Constant or period, and the value of the period when the capacity comes online is used."
+        }
+      },
       "investment"
     ],
     [
@@ -3446,7 +3511,12 @@
       "invest_max_total",
       null,
       null,
-      "[MW] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- To limit the **capacity in service**, use `cumulative_max_capacity`.\n- Constant.",
+      {
+        "base": "[MW] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- Constant.",
+        "variants": {
+          "complex_investments": "[MW] Largest total investment over all solves.\n- **Every decision counts**, also reinvestments and capacity no longer in service.\n- **Works only** with an `invest_method` that has total limits.\n- To limit the **capacity in service**, use `cumulative_max_capacity`.\n- Constant."
+        }
+      },
       "investment"
     ],
     [
@@ -3454,7 +3524,12 @@
       "invest_method",
       "not_allowed",
       "invest_methods",
-      "[choice] Whether the unit may invest and retire, and with which limits.\n- `not_allowed` (default): the unit **cannot** invest or retire.\n- `invest_...`, `retire_...`, `invest_retire_...`: the unit may **invest**, **retire** or both.\n- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n- `..._no_limit`: the unit invests or retires **without limits**.\n- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service.",
+      {
+        "base": "[choice] Whether the unit may invest, and with which limits.\n- `not_allowed` (default): the unit **cannot** invest.\n- `invest_period`, `invest_total`, `invest_period_total`: the **limits** apply per period, in total or both.\n- `invest_no_limit`: the unit invests **without limits**.\n- Retirements and cumulative limits need the extension **complex investments**.",
+        "variants": {
+          "complex_investments": "[choice] Whether the unit may invest and retire, and with which limits.\n- `not_allowed` (default): the unit **cannot** invest or retire.\n- `invest_...`, `retire_...`, `invest_retire_...`: the unit may **invest**, **retire** or both.\n- `..._period`, `..._total`, `..._period_total`: the **limits** apply per period, in total or both.\n- `..._no_limit`: the unit invests or retires **without limits**.\n- `cumulative_limits`: `cumulative_min_capacity` and `cumulative_max_capacity` **bound** the capacity in service."
+        }
+      },
       "investment"
     ],
     [
@@ -3502,7 +3577,12 @@
       "lifetime_technical",
       null,
       null,
-      "[years] How long the capacity operates.\n- `lifetime_method` says what happens **at the end** of it.\n- **No value** means the capacity never reaches an end of life.\n- Without `payback_time`, the investment cost is **annualised** over it.\n- Constant or period.",
+      {
+        "base": "[years] How long the capacity operates.\n- **At the end** of it the capacity retires, and the model decides how much new capacity to build.\n- **No value** means the capacity never reaches an end of life.\n- The investment cost is **annualised** over it.\n- Constant or period.",
+        "variants": {
+          "complex_investments": "[years] How long the capacity operates.\n- `lifetime_method` says what happens **at the end** of it.\n- **No value** means the capacity never reaches an end of life.\n- Without `payback_time`, the investment cost is **annualised** over it.\n- Constant or period."
+        }
+      },
       "investment"
     ],
     [
@@ -7017,6 +7097,11 @@
   "extensions": {
     "registry": [
       [
+        "complex_investments",
+        "Complex investments and retirements",
+        []
+      ],
+      [
         "reserves",
         "Reserves",
         []
@@ -7095,13 +7180,83 @@
       ],
       [
         "connection",
+        "construction_lead_time",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "construction_lead_time_method",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "cumulative_max_capacity",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "cumulative_min_capacity",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "end_of_life_method",
+        "complex_investments"
+      ],
+      [
+        "connection",
         "is_DC",
         "transfer_physics"
       ],
       [
         "connection",
+        "life_extension_cost",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "life_extension_years",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "lifetime_method",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "net_salvage_value",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "payback_time",
+        "complex_investments"
+      ],
+      [
+        "connection",
         "reactance",
         "transfer_physics"
+      ],
+      [
+        "connection",
+        "retire_max_period",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "retire_max_total",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "retire_min_period",
+        "complex_investments"
+      ],
+      [
+        "connection",
+        "retire_min_total",
+        "complex_investments"
       ],
       [
         "connection__node",
@@ -7150,13 +7305,68 @@
       ],
       [
         "group",
+        "capacity_margin_absolute",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "capacity_margin_method",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "capacity_margin_relative",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "cumulative_max_capacity",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "cumulative_min_capacity",
+        "complex_investments"
+      ],
+      [
+        "group",
         "has_non_synchronous",
         "reserves"
       ],
       [
         "group",
+        "invest_max_period",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "invest_max_total",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "invest_method",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "invest_min_period",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "invest_min_total",
+        "complex_investments"
+      ],
+      [
+        "group",
         "non_synchronous_limit",
         "reserves"
+      ],
+      [
+        "group",
+        "penalty_capacity_margin",
+        "complex_investments"
       ],
       [
         "group",
@@ -7170,8 +7380,43 @@
       ],
       [
         "group",
+        "retire_max_period",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "retire_max_total",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "retire_min_period",
+        "complex_investments"
+      ],
+      [
+        "group",
+        "retire_min_total",
+        "complex_investments"
+      ],
+      [
+        "group",
         "transfer_method",
         "transfer_physics"
+      ],
+      [
+        "node",
+        "energy_margin_adder",
+        "complex_investments"
+      ],
+      [
+        "node",
+        "energy_margin_method",
+        "complex_investments"
+      ],
+      [
+        "node",
+        "energy_margin_multiplier",
+        "complex_investments"
       ],
       [
         "reserve__upDown__connection__node",
@@ -7315,8 +7560,78 @@
       ],
       [
         "storage",
+        "construction_lead_time",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "construction_lead_time_method",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "cumulative_max_capacity",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "cumulative_min_capacity",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "end_of_life_method",
+        "complex_investments"
+      ],
+      [
+        "storage",
         "is_non_synchronous",
         "reserves"
+      ],
+      [
+        "storage",
+        "life_extension_cost",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "life_extension_years",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "lifetime_method",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "net_salvage_value",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "payback_time",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "retire_max_period",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "retire_max_total",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "retire_min_period",
+        "complex_investments"
+      ],
+      [
+        "storage",
+        "retire_min_total",
+        "complex_investments"
       ],
       [
         "unit",
@@ -7349,6 +7664,76 @@
         "user_constraints"
       ],
       [
+        "unit",
+        "construction_lead_time",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "construction_lead_time_method",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "cumulative_max_capacity",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "cumulative_min_capacity",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "end_of_life_method",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "life_extension_cost",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "life_extension_years",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "lifetime_method",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "net_salvage_value",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "payback_time",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "retire_max_period",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "retire_max_total",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "retire_min_period",
+        "complex_investments"
+      ],
+      [
+        "unit",
+        "retire_min_total",
+        "complex_investments"
+      ],
+      [
         "unit__inputNode",
         "constraint_flow_coeff",
         "user_constraints"
@@ -7366,6 +7751,21 @@
     ],
     "parameter_value_lists": [
       [
+        "capacity_margin_methods",
+        "absolute",
+        "complex_investments"
+      ],
+      [
+        "capacity_margin_methods",
+        "none",
+        "complex_investments"
+      ],
+      [
+        "capacity_margin_methods",
+        "relative_of_peak_demand",
+        "complex_investments"
+      ],
+      [
         "constraint_period_methods",
         "per_timestep",
         "user_constraints"
@@ -7381,9 +7781,189 @@
         "user_constraints"
       ],
       [
+        "construction_lead_time_methods",
+        "closest_seam",
+        "complex_investments"
+      ],
+      [
+        "construction_lead_time_methods",
+        "immediate",
+        "complex_investments"
+      ],
+      [
+        "construction_lead_time_methods",
+        "next_seam",
+        "complex_investments"
+      ],
+      [
+        "construction_lead_time_methods",
+        "previous_seam",
+        "complex_investments"
+      ],
+      [
+        "end_of_life_methods",
+        "closest_seam",
+        "complex_investments"
+      ],
+      [
+        "end_of_life_methods",
+        "next_seam",
+        "complex_investments"
+      ],
+      [
+        "end_of_life_methods",
+        "previous_seam",
+        "complex_investments"
+      ],
+      [
+        "energy_margin_methods",
+        "inflow_adder",
+        "complex_investments"
+      ],
+      [
+        "energy_margin_methods",
+        "inflow_multiplier",
+        "complex_investments"
+      ],
+      [
+        "energy_margin_methods",
+        "none",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "cumulative_limits",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_no_limit",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_period",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_period_total",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_retire_no_limit",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_retire_period",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_retire_period_total",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_retire_total",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "invest_total",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "not_active",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "retire_no_limit",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "retire_period",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "retire_period_total",
+        "complex_investments"
+      ],
+      [
+        "group_invest_methods",
+        "retire_total",
+        "complex_investments"
+      ],
+      [
         "has_DC",
         "yes",
         "transfer_physics"
+      ],
+      [
+        "invest_methods",
+        "cumulative_limits",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "invest_retire_no_limit",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "invest_retire_period",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "invest_retire_period_total",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "invest_retire_total",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "retire_no_limit",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "retire_period",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "retire_period_total",
+        "complex_investments"
+      ],
+      [
+        "invest_methods",
+        "retire_total",
+        "complex_investments"
+      ],
+      [
+        "lifetime_methods",
+        "no_reinvestment",
+        "complex_investments"
+      ],
+      [
+        "lifetime_methods",
+        "reinvest_automatic",
+        "complex_investments"
+      ],
+      [
+        "lifetime_methods",
+        "reinvest_choice",
+        "complex_investments"
       ],
       [
         "reserve_methods",

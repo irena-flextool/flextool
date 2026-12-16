@@ -33,6 +33,7 @@ from flextool.update_flextool.extensions import (
 UC = "user_constraints"
 RES = "reserves"
 TP = "transfer_physics"
+CI = "complex_investments"
 
 
 def _schema() -> dict:
@@ -41,7 +42,7 @@ def _schema() -> dict:
 
 def test_user_constraint_items_are_tagged() -> None:
     tags = shipped_tags()
-    assert tags.dependencies == {UC: (), RES: (), TP: ()}
+    assert tags.dependencies == {UC: (), RES: (), TP: (), CI: ()}
     assert {cls for cls, ext in tags.classes.items() if ext == UC} == {"constraint"}
     for item in [("constraint", "sense"), ("constraint", "constant"), ("constraint", "constraint_period_method"),
                  ("unit", "constraint_capacity_coeff"), ("unit", "constraint_online_coeff"),
@@ -105,6 +106,51 @@ def test_transfer_physics_items_are_tagged() -> None:
     assert tags.value_list_entries[("transfer_methods_group", "regular")] == TP
     assert tags.value_list_entries[("has_DC", "yes")] == TP
     assert ("transfer_methods", "regular") not in tags.value_list_entries
+
+
+def test_complex_investment_items_are_tagged() -> None:
+    """Complex investments and retirements (design §12, owner-approved split): retirements, lifetimes and end of
+    life, life extension, salvage value, lead time, payback time, cumulative and group limits, capacity and energy
+    margins are the extension; plain investment stays core, and the ``invest_methods`` list is split by entry."""
+    tags = shipped_tags()
+    assert tags.titles[CI] == "Complex investments and retirements"
+    assert CI not in tags.classes.values()
+    for cls in ("unit", "connection", "storage"):
+        for name in ("retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total",
+                     "cumulative_max_capacity", "cumulative_min_capacity", "lifetime_method", "end_of_life_method",
+                     "life_extension_cost", "life_extension_years", "net_salvage_value", "construction_lead_time",
+                     "construction_lead_time_method", "payback_time"):
+            assert tags.definitions[(cls, name)] == CI, (cls, name)
+        for name in ("invest_method", "invest_max_period", "invest_max_total", "invest_min_period",
+                     "invest_min_total", "lifetime_technical", "discount_rate", "age_at_model_start", "build_year"):
+            assert (cls, name) not in tags.definitions, (cls, name)
+    for name in ("invest_method", "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
+                 "retire_max_total", "cumulative_max_capacity", "capacity_margin_method",
+                 "capacity_margin_absolute", "capacity_margin_relative", "penalty_capacity_margin"):
+        assert tags.definitions[("group", name)] == CI, name
+    for name in ("energy_margin_method", "energy_margin_adder", "energy_margin_multiplier"):
+        assert tags.definitions[("node", name)] == CI, name
+    for item in [("unit", "invest_cost"), ("connection", "invest_cost"), ("storage", "invest_cost_energy"),
+                 ("storage", "invest_cost_flow"), ("storage", "invest_forced"), ("unit", "existing"),
+                 ("storage", "number_of_existing_storages"), ("unit", "virtual_unitsize"),
+                 ("model", "social_discount_rate"), ("model", "discount_offset_investment"),
+                 ("model", "discount_offset_operations"), ("solve", "invest_periods"),
+                 ("solve", "realized_invest_periods")]:
+        assert item not in tags.definitions, item
+    split = {value: tags.value_list_entries.get(("invest_methods", value)) for value in (
+        "not_allowed", "invest_no_limit", "invest_period", "invest_total", "invest_period_total", "retire_no_limit",
+        "retire_period", "retire_total", "retire_period_total", "invest_retire_no_limit", "invest_retire_period",
+        "invest_retire_total", "invest_retire_period_total", "cumulative_limits")}
+    assert [v for v, ext in split.items() if ext is None] == [
+        "not_allowed", "invest_no_limit", "invest_period", "invest_total", "invest_period_total"]
+    assert [v for v, ext in split.items() if ext == CI] == [
+        "retire_no_limit", "retire_period", "retire_total", "retire_period_total", "invest_retire_no_limit",
+        "invest_retire_period", "invest_retire_total", "invest_retire_period_total", "cumulative_limits"]
+    for lst in ("group_invest_methods", "lifetime_methods", "end_of_life_methods", "construction_lead_time_methods",
+                "capacity_margin_methods", "energy_margin_methods"):
+        assert {ext for (name, _), ext in tags.value_list_entries.items() if name == lst} == {CI}, lst
+    # the retirement group also holds the core ages of existing capacity; the investment group core costs
+    assert "retirement" not in tags.parameter_groups and "investment" not in tags.parameter_groups
 
 
 def test_a_single_definition_rule_tags_only_that_class() -> None:
@@ -171,9 +217,9 @@ def test_rules_class_dimensions_conflicts_and_dependencies() -> None:
 
 
 def test_uninstalled_items() -> None:
-    nothing = uninstalled_items([UC, RES, TP])
+    nothing = uninstalled_items([UC, RES, TP, CI])
     assert not (nothing.classes or nothing.definitions or nothing.value_list_entries or nothing.parameter_groups)
-    missing = uninstalled_items([RES, TP])
+    missing = uninstalled_items([RES, TP, CI])
     assert missing.classes == {"constraint"}
     assert ("constraint", "sense") in missing.definitions and ("unit", "efficiency") not in missing.definitions
     assert ("senses", "equal") in missing.value_list_entries

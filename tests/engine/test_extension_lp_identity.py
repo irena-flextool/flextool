@@ -1,7 +1,9 @@
 """A database without an extension builds the same LP as the full database.
 
-Design: ``specs/extensions/design.md`` §1, §7, §11.  The full database is ``tests/fixtures/tests.json`` (built and
-migrated by the session ``test_db_url``); each twin is a copy from which every item the shipped schema tags with the
+Design: ``specs/extensions/design.md`` §1, §7, §11, §12.  The full database is ``tests/fixtures/tests.json`` (built
+and migrated by the session ``test_db_url``) without its values of the complex-investments definitions (*plain*: its
+investment scenarios set ``lifetime_method`` *reinvest_automatic*, which takes the default *reinvest_choice* there,
+so they become plain investments); each twin is a copy of it from which every item the shipped schema tags with the
 removed extensions is taken out — their classes (with entities and values), definitions, value-list entries (and the
 lists they empty) and parameter groups — and whose installed list names only the other extensions:
 
@@ -11,6 +13,10 @@ lists they empty) and parameter groups — and whose installed list names only t
   limits, ``reserve_methods``;
 - without transfer physics: ``is_DC``, ``reactance``, ``base_MVA``, ``reference_node``, the group's
   ``transfer_method`` with ``transfer_methods_group``, ``candidate_precapacity_to_avoid_big_m``;
+- without complex investments: the retirement and cumulative limits, ``lifetime_method``, ``end_of_life_method``,
+  life extension, ``net_salvage_value``, construction lead time, ``payback_time``, the group investment limits,
+  capacity and energy margins, their lists, and the retire / invest_retire / cumulative_limits entries of
+  ``invest_methods`` (the list keeps not_allowed, invest_no_limit, invest_period, invest_total, invest_period_total);
 - core only: all of them.
 
 Each scenario below has no value of the removed extensions, so its twin is the full database with those parameters
@@ -19,8 +25,11 @@ schema).
 
 On the full database, the scenarios that use an extension still build it: ``coal_chp`` has the user constraint
 ``coal_chp_fix`` (``process_constraint_equal`` rows), ``network_coal_wind_reserve`` the upward reserve of its group
-(``reserveBalance_timeseries_eq`` rows) and the case-14 ``dc_opf_test`` its DC power flow (``dc_flow_eq`` rows and one
-``dc_reference_angle_eq``).
+(``reserveBalance_timeseries_eq`` rows), the case-14 ``dc_opf_test`` its DC power flow (``dc_flow_eq`` rows and one
+``dc_reference_angle_eq``), ``coal_retire`` (``invest_method`` *retire_total* with ``retire_max_total``) its
+retirement (``v_divest_p`` columns, the ``maxDivest_entity_total`` row), ``capacity_margin`` its capacity margin
+(``capacityMargin`` rows) and ``wind_battery_invest_lifetime_renew`` (a 5-year wind lifetime, ``lifetime_method``
+*reinvest_automatic*) an LP other than the plain one (the default *reinvest_choice*).
 """
 from __future__ import annotations
 
@@ -35,23 +44,27 @@ from flextool.update_flextool.extensions import (
     extension_names,
     read_installed,
     remove_schema_items,
+    shipped_tags,
     uninstalled_items,
     write_installed,
 )
 from tests.engine import _solve_copy_models as scm
 
-UC, RES, TP = "user_constraints", "reserves", "transfer_physics"
+UC, RES, TP, CI = "user_constraints", "reserves", "transfer_physics", "complex_investments"
 
-#: ``(removed extensions, scenario of tests.json with no value of them)``: an investment chain with retirements over
-#: four periods (no extension), a network dispatch with reserves (no user constraint, no DC power flow) and a CHP
-#: with a user constraint (no reserve).
+#: ``(removed extensions, scenario of the plain database with no value of them)``: a plain investment chain over four
+#: periods and a plain two-period investment (no extension), a network dispatch with reserves (no user constraint,
+#: no DC power flow) and a CHP with a user constraint (no reserve).
 CASES = (
     ((UC,), "multi_year"),
     ((UC,), "network_coal_wind_reserve"),
     ((RES,), "multi_year"),
     ((RES,), "coal_chp"),
     ((TP,), "network_coal_wind_reserve"),
-    ((UC, RES, TP), "multi_year"),
+    ((CI,), "multi_year"),
+    ((CI,), "y2020_2029_2x5y"),
+    ((CI, UC, RES, TP), "multi_year"),
+    ((CI, UC, RES, TP), "y2020_2029_2x5y"),
 )
 
 
@@ -80,22 +93,40 @@ def _schema_of(url: str) -> tuple[set, set, set]:
                 {(v["parameter_value_list_name"], v["parsed_value"]) for v in db.get_items("list_value")})
 
 
+def _without_values_of(url: str, extension: str) -> None:
+    """Remove from the database at *url* every parameter value of a definition tagged *extension* (the definitions
+    stay)."""
+    definitions = shipped_tags().definitions
+    with open_database_mapping(url) as db:
+        db.remove_items("parameter_value", *[v["id"] for v in db.get_items("parameter_value")
+                                             if definitions.get((v["entity_class_name"],
+                                                                 v["parameter_definition_name"])) == extension])
+        db.commit_session(f"Removed the values of {extension}")
+
+
 @pytest.fixture(scope="module")
-def twins(test_db_url: str, tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[str, ...], str]:
+def plain_db(test_db_url: str, tmp_path_factory: pytest.TempPathFactory) -> str:
+    """The full database without its values of the complex-investments definitions."""
+    url = _copy(test_db_url, tmp_path_factory.mktemp("ext_plain") / "plain.sqlite")
+    _without_values_of(url, CI)
+    return url
+
+
+@pytest.fixture(scope="module")
+def twins(plain_db: str, tmp_path_factory: pytest.TempPathFactory) -> dict[tuple[str, ...], str]:
     folder = tmp_path_factory.mktemp("ext_twin")
     out = {}
     for n, removed in enumerate(sorted({removed for removed, _ in CASES})):
-        out[removed] = _copy(test_db_url, folder / f"twin_{n}.sqlite")
+        out[removed] = _copy(plain_db, folder / f"twin_{n}.sqlite")
         _without(out[removed], removed)
     return out
 
 
 @pytest.fixture(scope="module")
-def full_builds(test_db_url: str, tmp_path_factory: pytest.TempPathFactory) -> dict[str, list]:
-    """The LPs of each scenario of :data:`CASES` built from the full database, once."""
+def full_builds(plain_db: str, tmp_path_factory: pytest.TempPathFactory) -> dict[str, list]:
+    """The LPs of each scenario of :data:`CASES` built from the plain full database, once."""
     folder = tmp_path_factory.mktemp("ext_full")
-    full = _copy(test_db_url, folder / "full.sqlite")
-    return {scenario: scm.run_capturing(full, scenario, folder / scenario)[0]
+    return {scenario: scm.run_capturing(plain_db, scenario, folder / scenario)[0]
             for scenario in sorted({scenario for _, scenario in CASES})}
 
 
@@ -119,9 +150,18 @@ def test_twins_lack_the_extensions(twins) -> None:
                 ("group", "transfer_method"), ("group", "reference_node")} & definitions
     assert ("connection", "transfer_method") in definitions
     assert not {e for e in entries if e[0] == "transfer_methods_group"}
-    classes, definitions, _ = _schema_of(twins[(UC, RES, TP)])
+    classes, definitions, entries = _schema_of(twins[(CI,)])
+    assert not {("unit", "retire_max_total"), ("unit", "lifetime_method"), ("storage", "payback_time"),
+                ("group", "invest_method"), ("group", "invest_max_total"), ("group", "capacity_margin_method"),
+                ("node", "energy_margin_method"), ("connection", "construction_lead_time")} & definitions
+    assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
+            ("storage", "invest_forced"), ("model", "social_discount_rate")} <= definitions
+    assert {v for lst, v in entries if lst == "invest_methods"} == {
+        "not_allowed", "invest_no_limit", "invest_period", "invest_total", "invest_period_total"}
+    assert not {e for e in entries if e[0] in ("lifetime_methods", "group_invest_methods", "capacity_margin_methods")}
+    classes, definitions, _ = _schema_of(twins[(CI, UC, RES, TP)])
     assert not {"constraint", "reserve"} & classes
-    assert not {("connection", "reactance"), ("group", "transfer_method")} & definitions
+    assert not {("connection", "reactance"), ("group", "transfer_method"), ("unit", "lifetime_method")} & definitions
     assert ("unit", "efficiency") in definitions        # core stays
     for removed, url in twins.items():
         with open_database_mapping(url) as db:
@@ -148,6 +188,27 @@ def test_user_constraint_runs_on_the_full_database(full_builds) -> None:
 def test_reserves_run_on_the_full_database(full_builds) -> None:
     rows = scm.lp_snapshot().parse_mps(full_builds["network_coal_wind_reserve"][0][1]).rows
     assert any(r.startswith("reserveBalance_timeseries_eq") for r in rows)
+
+
+@pytest.fixture(scope="module")
+def original_builds(test_db_url: str, tmp_path_factory: pytest.TempPathFactory) -> dict[str, list]:
+    """The LPs of the scenarios that use complex investments, built from the full database as it is."""
+    folder = tmp_path_factory.mktemp("ext_original")
+    full = _copy(test_db_url, folder / "full.sqlite")
+    return {scenario: scm.run_capturing(full, scenario, folder / scenario)[0]
+            for scenario in ("coal_retire", "capacity_margin", "wind_battery_invest_lifetime_renew")}
+
+
+def test_complex_investments_run_on_the_full_database(original_builds, plain_db: str, tmp_path: Path) -> None:
+    retire = scm.lp_snapshot().parse_mps(original_builds["coal_retire"][0][1])
+    assert any(c.startswith("v_divest_p[") for c in retire.cols)
+    assert any(r.startswith("maxDivest_entity_total") for r in retire.rows)
+    margin = scm.lp_snapshot().parse_mps(original_builds["capacity_margin"][0][1]).rows
+    assert any(r.startswith("capacityMargin[") for r in margin)
+    # reinvest_automatic (the full database) and the default reinvest_choice (plain) build different LPs
+    plain, _ = scm.run_capturing(plain_db, "wind_battery_invest_lifetime_renew", tmp_path / "plain")
+    assert ([mps.read_bytes() for _, mps, _ in original_builds["wind_battery_invest_lifetime_renew"]]
+            != [mps.read_bytes() for _, mps, _ in plain])
 
 
 def test_dc_power_flow_runs_on_the_full_database(case14_db_url: str, tmp_path: Path) -> None:
