@@ -41,6 +41,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
   vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
                                        flow_fix_eq); × unitsize = MW
+  vq_reserve_fix[p,r,ud,n,d,t]         the part of a market stage's reserve award a roll cannot hold (declared
+                                       with reserve_fix_eq); × unitsize = MW                  [_reserve_market]
                                        (units online, start-ups, reserves, directions, angles and the inertia /
                                        non-synchronous slacks of coarse entities: one column per coarse step)
   v_trade[c,n,d,i]                     commodity bought in tier i; × commodity unitsize = MWh [_commodity_ladder]
@@ -93,6 +95,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       reserveBalance_*, reserve_total_upper, reserve_process_*, connection_reserve_*,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
+                      reserve_fix_eq (the reserve awards a market stage holds) + its slack penalty
+                      [_reserve_market];
                       investment floors, cumulative, group and flow-group limits [_cumulative_invest];
                       commodity_ladder_balance, ladder_tier_cap_* + tier costs [_commodity_ladder]
   Stochastic ties     non_anticipativity_* (dispatch, then investment) [_non_anticipativity]

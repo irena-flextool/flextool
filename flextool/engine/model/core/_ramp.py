@@ -60,8 +60,10 @@ def _eq_ramp(b: _Build) -> None:
     # In a roll of a market stage a link row is not built where the arc's flow is fixed (p_fix_flow, after the
     #   lowering of flex_data._fix_caps) at both (d,t) and (d′,t′): the stage that fixed them respected the ramp, a
     #   lowered fix may not (design.md §4 rule 2).  A row between a fixed and a free step, and a carried row, stay.
-    #   With the row goes its reserve term: a reserve held on such an arc is not limited by the ramp room there (a
-    #   reserve is not fixed before market simulation M3).
+    #   Where the arc (of a fine process) holds reserve in the row's direction at (d,t) (prundt, as R↑ / R↓ below) and
+    #   ρ̄ < 1, the row is kept as a reserve-only row: R↑ ≤ ρ̄·c·cap (up), −R↓ ≥ −ρ̄·c·cap (down), the form of a step
+    #   without a predecessor with the link's ρ̄; the fixed flow change is left out (it may itself exceed the room
+    #   after a lowering or an averaging), so the reserve is limited by the whole room.
     # Steps without a predecessor, on arcs that hold reserve in that direction there (prundt):
     #   R↑ ≤ ρ·c·cap (up),  −R↓ ≥ −ρ·c·cap (down),  ρ = ramp_speed · 60 · step_duration[d,t] < 1;
     #   cap = v_online[p,d,t] for units with online variables, built units otherwise.
@@ -131,16 +133,19 @@ def _eq_ramp(b: _Build) -> None:
             rows = pl.concat(parts) if parts else None
         else:
             rows = _ramp_rows(d, idx_set, ramp_speed, side, dir_, link, carry)
-        rows = _without_rows_between_fixes(d, rows)
+        rows = _without_rows_between_fixes(b, rows, dir_)
         for name, family_rows in ((f"ramp_{side}_{dir_}_constraint", rows),
                                   (f"ramp_{side}_{dir_}_reserve_coarse", room_rows)):
             if family_rows is not None and family_rows.height > 0:
                 _ramp_family(b, name, family_rows, idx_set, ramp_speed, side, up, keys)
 
 
-def _without_rows_between_fixes(d, rows: "pl.DataFrame | None") -> "pl.DataFrame | None":
+def _without_rows_between_fixes(b: _Build, rows: "pl.DataFrame | None", dir_: str) -> "pl.DataFrame | None":
     """*rows* (:func:`_ramp_rows` columns) without the ``link`` rows whose arc has a market fix (``p_fix_flow``) at
-    both the step and its ramp predecessor (EQ. header of :func:`_eq_ramp`)."""
+    both the step and its ramp predecessor; such a row of a fine process's arc that holds reserve in direction
+    *dir_* at the step (and has ρ̄ < 1) becomes a reserve-only row (``__kind`` ``reserve``; EQ. header of
+    :func:`_eq_ramp`)."""
+    d = b.d
     fix = getattr(d, "p_fix_flow", None)
     if rows is None or rows.height == 0 or fix is None or fix.frame.height == 0:
         return rows
@@ -154,8 +159,33 @@ def _without_rows_between_fixes(d, rows: "pl.DataFrame | None") -> "pl.DataFrame
     if both.height == 0:
         return rows
     cols = [f"_{k}" for k in (*keys, "d", "t")]
-    return (utf8.join(both.select(cols), on=cols, how="anti", maintain_order="left")
-            .select(rows.columns))
+    kept = utf8.join(both.select(cols), on=cols, how="anti", maintain_order="left")
+    held = _reserve_held(b, both, dir_)
+    if held.height > 0:
+        kept = pl.concat([kept, held.with_columns(__kind=pl.lit("reserve"), __d_prev=pl.lit(None, pl.Utf8),
+                                                  __t_prev=pl.lit(None, pl.Utf8))
+                          .select(kept.columns)])
+    return kept.select(rows.columns)
+
+
+def _reserve_held(b: _Build, links: pl.DataFrame, dir_: str) -> pl.DataFrame:
+    """The *links* (Utf8 helper columns ``_p, _source, _sink, _d, _t``) of fine processes whose arc holds reserve
+    in direction *dir_* at the step — at its sink in the same direction, at its source in the opposite one
+    (``prundt``) — with ρ̄ < 1."""
+    prundt = getattr(b.d, "prundt", None)
+    links = links.filter(pl.col("__room") < 1.0)
+    if prundt is None or prundt.height == 0 or links.height == 0:
+        return links.head(0)
+    if b.has_coarse_proc:
+        links = _coarse_flows.split_arcs(b, links)[0]
+    held = prundt.select(pl.col("p").cast(pl.Utf8).alias("_p"), pl.col("ud").cast(pl.Utf8).alias("_ud"),
+                         pl.col("n").cast(pl.Utf8).alias("_rn"), pl.col("d").cast(pl.Utf8).alias("_d"),
+                         pl.col("t").cast(pl.Utf8).alias("_t"))
+    at_sink = held.filter(pl.col("_ud") == dir_).select("_p", pl.col("_rn").alias("_sink"), "_d", "_t").unique()
+    at_source = held.filter(pl.col("_ud") != dir_).select("_p", pl.col("_rn").alias("_source"), "_d", "_t").unique()
+    return pl.concat([links.join(at_sink, on=["_p", "_sink", "_d", "_t"], how="semi"),
+                      links.join(at_source, on=["_p", "_source", "_d", "_t"], how="semi")]).unique(
+        subset=["_p", "_source", "_sink", "_d", "_t"], keep="first", maintain_order=True)
 
 
 def _ramp_cost_rows(b: _Build) -> pl.DataFrame:

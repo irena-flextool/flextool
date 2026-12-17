@@ -179,7 +179,7 @@ RESERVE_FIELDS: tuple[str, ...] = (
     "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
     "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
     "p_process_reserve_upDown_node_large_failure_ratio_value",
-    "p_process_reserve_upDown_node_increase_reserve_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve", "reserve_released_dt",
 )
 INERTIA_FIELDS: tuple[str, ...] = (
     "groupInertia", "process_sink_inertia", "process_source_inertia", "pdtGroup_inertia_limit",

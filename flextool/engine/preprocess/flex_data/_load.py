@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _reserve
+from flextool.engine.model import _reserve_market
 from flextool.engine.model import _delay
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _commodity_ladder
@@ -871,6 +872,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Reserves of groups without nodes in the solve are left out (with a warning).  After every producer
         # of the reserve sets and parameters, and of group_node.
         _reserve.drop_groups_without_nodes(flex_data)
+        if db_reader is not None:
+            # A fixed reserve award of a market stage keeps its v_reserve columns whatever the roll's own requirement
+            # (prundt and the active relationships come from the DB overlay).
+            _reserve_market.keep_fixed_providers(flex_data)
 
         # The margin of a relative_of_peak_demand capacity-margin group: capacity_margin_relative times its peak demand, in
         # pdGroup_capacity_margin with the absolute groups' MW.  After the direct-parameter pass (the share) and

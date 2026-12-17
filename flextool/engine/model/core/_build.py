@@ -9,6 +9,7 @@ from flextool.engine.model import _non_anticipativity
 from flextool.engine.model import _online
 from flextool.engine.model import _period_rows
 from flextool.engine.model import _reserve
+from flextool.engine.model import _reserve_market
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
 from flextool.engine.model import _storage_ties
@@ -189,6 +190,8 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _group_slack.objective_terms,
         _reserve.add_constraints,
         _reserve.objective_terms,
+        _reserve_market.add_constraints,  # market-stage reserve awards
+        _reserve_market.objective_terms,
         _cumulative_invest.add_constraints,
         _cumulative_invest.objective_terms,
         _commodity_ladder.add_constraints,

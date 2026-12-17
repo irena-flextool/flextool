@@ -16,10 +16,12 @@ units (units online; MW).  A stage step covers the clock steps that start inside
 * **reading** fixes a step only when every clock step it covers has a row, to the duration-weighted mean
   ``Σ value · Δ_clock / Δ_step`` (the energy of a flow, the unit-hours of the units online).
 
-Decision types: ``online`` (``[process, …]``: the processes of the group with units online in the planning roll) and
+Decision types: ``online`` (``[process, …]``: the processes of the group with units online in the planning roll),
 ``flow`` (``[process, source, sink, …]``: the arcs into a node of the group's units and connections — a unit's outputs,
 every arc of a connection — or, for a unit with no output, its arcs from a node; the signed flow of a 2-way 1-variable
-arc).  A group selects through ``group__unit`` and ``group__connection`` (``input/group__process``).
+arc) and ``reserve`` (``[process, reserve, upDown, node, …]``: the reserve awards ``v_reserve`` of the group's units and
+connections, MW; ``p_fix_reserve`` → ``reserve_fix_eq``, ``model._reserve_market``).  A group selects through
+``group__unit`` and ``group__connection`` (``input/group__process``).
 """
 from __future__ import annotations
 
@@ -33,11 +35,13 @@ from flextool.engine.preprocess import _provider_keys as K
 if TYPE_CHECKING:
     from flextool.engine.solve._run_model._market_clock import StageRoll
 
-ONLINE, FLOW = "online", "flow"
+ONLINE, FLOW, RESERVE = "online", "flow", "reserve"
 #: The entity key of each decision type the ledger holds.
-KEYS: dict[str, tuple[str, ...]] = {ONLINE: ("process",), FLOW: ("process", "source", "sink")}
+KEYS: dict[str, tuple[str, ...]] = {ONLINE: ("process",), FLOW: ("process", "source", "sink"),
+                                    RESERVE: ("process", "reserve", "upDown", "node")}
 #: The provider key each decision type reaches a roll through.
-PROVIDER_KEYS: dict[str, str] = {ONLINE: K.SOLVE_DATA_MARKET_FIX_ONLINE, FLOW: K.SOLVE_DATA_MARKET_FIX_FLOW}
+PROVIDER_KEYS: dict[str, str] = {ONLINE: K.SOLVE_DATA_MARKET_FIX_ONLINE, FLOW: K.SOLVE_DATA_MARKET_FIX_FLOW,
+                                 RESERVE: K.SOLVE_DATA_MARKET_FIX_RESERVE}
 #: Tolerance of the hour comparisons (hours are sums of float step durations).
 _EPS = 1e-9
 
@@ -82,8 +86,8 @@ def stage_schedule(sol, flex_data, fixes: dict[str, str],
     """``{decision type: frame}`` of a solved planning roll's decisions that its *fixes* (decision type → group or
     ``all``; members from *group_process*, ``input/group__process``) select, on every step of the roll: ``online`` ``[process, period, step, value]`` (units online, rounded
     as the realization pins are: ``snap_carried_online``) and ``flow`` ``[process, source, sink, period, step,
-    value]`` (MW: ``(v_flow − v_flow_back) · unitsize``).  A decision type it does not fix (or ``reserve``, M3) is
-    absent."""
+    value]`` (MW: ``(v_flow − v_flow_back) · unitsize``) and ``reserve`` ``[process, reserve, upDown, node, period,
+    step, value]`` (MW: ``v_reserve · unitsize``).  A decision type it does not fix is absent."""
     from flextool.engine.output._coarse_flows import var_is_integer, var_values
     from flextool.engine.preprocess.flex_data._handoff_inputs import snap_carried_online
 
@@ -103,7 +107,23 @@ def stage_schedule(sol, flex_data, fixes: dict[str, str],
         out[ONLINE] = pl.concat(parts) if parts else empty_fixes(ONLINE)
     if FLOW in fixes:
         out[FLOW] = _flow_schedule(sol, flex_data, _members(group_process, fixes[FLOW]), var_values)
+    if RESERVE in fixes:
+        out[RESERVE] = _reserve_schedule(sol, flex_data, _members(group_process, fixes[RESERVE]), var_values)
     return out
+
+
+def _reserve_schedule(sol, flex_data, members: "list[str] | None", var_values) -> pl.DataFrame:
+    awards = var_values(sol, flex_data, "v_reserve")
+    if awards is None or awards.height == 0:
+        return empty_fixes(RESERVE)
+    awards = _utf8(awards, ("p", "r", "ud", "n", "d", "t"))
+    if members is not None:
+        awards = awards.filter(pl.col("p").is_in(members))
+    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
+    return (awards.join(unitsize, on="p", how="left")
+            .select(pl.col("p").alias("process"), pl.col("r").alias("reserve"), pl.col("ud").alias("upDown"),
+                    pl.col("n").alias("node"), pl.col("d").alias("period"), pl.col("t").alias("step"),
+                    (pl.col("value").cast(pl.Float64) * pl.col("__us").fill_null(1.0)).alias("value")))
 
 
 def _flow_schedule(sol, flex_data, members: "list[str] | None", var_values) -> pl.DataFrame:
@@ -258,12 +278,13 @@ class FixLedger:
 def report_fix_slack(sol, flex_data, roll: str, stage: str) -> None:
     """Note W-0700 (``run_log`` details) for each fixed flow of the solved market roll *roll* of the stage *stage*
     that its last-resort slack broke (``vq_flow_fix`` above its noise floor): the fix, what the roll held and the
-    node whose penalty priced the difference.  A broken fix is not written back to the ledger (the next roll judges
-    it again)."""
+    node whose penalty priced the difference; note W-0701 for each reserve award its slack broke
+    (``vq_reserve_fix``).  A broken fix is not written back to the ledger (the next roll judges it again)."""
     from flextool import run_warnings
     from flextool.engine.output._coarse_flows import var_values
     from flextool.engine.output._solution_noise import family_threshold
 
+    _report_reserve_slack(sol, flex_data, roll, stage)
     values = var_values(sol, flex_data, "vq_flow_fix")
     fix = getattr(flex_data, "p_fix_flow", None)
     if values is None or values.height == 0 or fix is None:
@@ -292,14 +313,56 @@ def report_fix_slack(sol, flex_data, roll: str, stage: str) -> None:
                       details={p: "\n".join(text) for p, text in lines.items()})
 
 
-def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None") -> None:
-    """Put the fixes of a sub-solve (``FixLedger.read``; ``None``: none) under the market provider keys.  Every
-    sub-solve of a run with a market design gets them, so a level provider reused by the next sub-solve holds no
-    stale fixes."""
+def _report_reserve_slack(sol, flex_data, roll: str, stage: str) -> None:
+    """Note W-0701 (``run_log`` details) for each reserve award of the roll that ``vq_reserve_fix`` broke."""
+    from flextool import run_warnings
+    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._solution_noise import family_threshold
+
+    values = var_values(sol, flex_data, "vq_reserve_fix")
+    fix = getattr(flex_data, "p_fix_reserve", None)
+    if values is None or values.height == 0 or fix is None:
+        return
+    keys = ("p", "r", "ud", "n", "d", "t")
+    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
+    used = (_utf8(values.select(*keys, pl.col("value").cast(pl.Float64)), keys)
+            .join(unitsize, on="p", how="left")
+            .with_columns((pl.col("value") * pl.col("__us").fill_null(1.0)).alias("__mw"),
+                          (family_threshold(sol, "vq_reserve_fix") * pl.col("__us").fill_null(1.0)).alias("__floor"))
+            .filter(pl.col("__mw") > pl.max_horizontal(pl.col("__floor"), pl.lit(1e-6)))
+            .join(_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64).alias("__fix")), keys),
+                  on=list(keys), how="inner")
+            .sort(list(keys)))
+    if used.height == 0:
+        return
+    lines: dict[str, list[str]] = {}
+    for row in used.iter_rows(named=True):
+        lines.setdefault(row["p"], []).append(
+            f"{roll}: step ({row['d']}, {row['t']}) {row['p']} {row['r']} {row['ud']} at {row['n']}: fixed "
+            f"{row['__fix']:.6g} MW, held {row['__fix'] - row['__mw']:.6g} MW ({row['__mw']:.6g} MW at the reserve "
+            "penalty)")
+    run_warnings.note("W-0701", sorted(lines), solve=stage, run_log=True,
+                      details={p: "\n".join(text) for p, text in lines.items()})
+
+
+def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None",
+                     released_steps: "pl.DataFrame | None" = None) -> None:
+    """Put the fixes of a sub-solve (``FixLedger.read``; ``None``: none) under the market provider keys, and the
+    steps where a reserve with ``realization_release_method`` ``release`` is released (*released_steps* ``[period,
+    step]``: the realized steps of a roll of a design's realization; ``None``: none).  Every sub-solve of a run with a
+    market design gets them, so a level provider reused by the next sub-solve holds no stale fixes."""
     for kind, key in PROVIDER_KEYS.items():
         frame = (fixes or {}).get(kind)
         provider.put(key, frame if frame is not None else empty_fixes(kind))
+    provider.put(K.SOLVE_DATA_MARKET_RESERVE_RELEASE, released_steps if released_steps is not None
+                 else pl.DataFrame(schema={"period": pl.Utf8, "step": pl.Utf8}))
 
 
-__all__ = ["FLOW", "FixLedger", "ONLINE", "empty_fixes", "fixed_arcs", "put_market_fixes", "report_fix_slack",
-           "stage_schedule"]
+def realized_steps(time_list: dict) -> pl.DataFrame:
+    """``[period, step]`` of an active time list ``{period: [entry, ...]}`` (the realized steps of a roll)."""
+    rows = [(str(period), str(entry.timestep)) for period, entries in time_list.items() for entry in entries]
+    return pl.DataFrame(rows, schema={"period": pl.Utf8, "step": pl.Utf8}, orient="row")
+
+
+__all__ = ["FLOW", "FixLedger", "ONLINE", "RESERVE", "empty_fixes", "fixed_arcs", "put_market_fixes",
+           "realized_steps", "report_fix_slack", "stage_schedule"]

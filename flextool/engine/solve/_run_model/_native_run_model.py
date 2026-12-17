@@ -59,7 +59,7 @@ from flextool.engine.solve._realized_overlap import (
 )
 from flextool.engine.input._solve_state import compute_level_key
 from flextool.engine.input._market_config import designs_in_run, is_planning_stage
-from flextool.engine.solve._fix_ledger import FixLedger, put_market_fixes
+from flextool.engine.solve._fix_ledger import FixLedger, put_market_fixes, realized_steps
 from flextool.engine.solve._run_model._market_clock import active_time, clock_steps
 
 # Native solve-tree expansion + stochastic branching + timeline helpers.
@@ -1624,7 +1624,9 @@ def native_run_model(state, solver) -> int:
             if _market_roll is not None:
                 _ledgers[_market_roll.design].expire(_market_roll.decision)
                 _fixes = _ledgers[_market_roll.design].read(active_time_lists[solve])
-            put_market_fixes(sub_solve_provider, _fixes)
+            # A realization roll releases the reserves with realization_release_method release at its realized steps.
+            put_market_fixes(sub_solve_provider, _fixes, realized_steps(realized_time_lists.get(solve, {}))
+                             if _market_roll is not None and _market_roll.realization else None)
         # Phase 5b — external overrides shadow handoff via the
         # ``override/*`` Provider layer.  The callable is set by
         # external code wrapping the runner (file-watch / ZeroMQ /

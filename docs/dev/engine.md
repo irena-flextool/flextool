@@ -1665,6 +1665,22 @@ the source for a negative 2-way fix; `penalty_down` of the source of a unit with
 off); after the roll solves `report_fix_slack` notes each use (W-0700).  Coarse nodes, blocks, representative and
 cyclic storages and the storage end rows are left to the slack.
 
+**Reserves** (design §4 "Reserve", `m3/spec.md`).  The ledger's third decision type `reserve` keys
+(process, reserve, upDown, node) in MW (`stage_schedule`: `v_reserve · unitsize`); it reaches a roll as
+`solve_data/market_fix_reserve` → `p_fix_reserve` (`model/_reserve_market.load_fix`, from `_reserve.load_data`).  A
+roll whose own data demand no reserve of (r, ud) has no `v_reserve` columns for it (`demanded_reserves` prunes
+`prundt`): `_reserve_market.keep_fixed_providers` (end of the load) adds the fixed relationships × dt back.  The
+lowering caps an award to `max_share · c · existing_count · availability · unitsize` (`_fix_caps._reserve_caps`;
+`lowered["reserve"]`); `reserve_fix_eq` holds `v_reserve + vq_reserve_fix = R / unitsize`, the slack priced at the
+largest `penalty_reserve` of the reserve's groups at the node (`report_fix_slack` → W-0701).  The requirement rows are
+the roll's own.  A realization roll gets its realized steps in `solve_data/market_reserve_release`
+(`put_market_fixes`); with `input/reserve__release_method` (`reserve.realization_release_method`) the loader makes
+`reserve_released_dt` (r, d, t): `_reserve_market.requirement_over` drops those cells from the requirement rows (and
+the requirement report), and `reserve_fix_eq` holds every award there at 0.  `_ramp._without_rows_between_fixes`
+keeps a dropped link row of a fine arc that holds reserve in the row's direction as a reserve-only row (`__kind`
+`reserve`, the link's ρ̄; the fixed flow change left out).  The storage forward check is unchanged: a free flow is
+already a range up to its full capacity, and an award's storage energy is left to the slack.
+
 ## Public API
 
 `flextool.engine`'s public surface (`__init__.py` `__all__`; the package-level

@@ -22,7 +22,7 @@ from polar_high.engine import Var
 
 from flextool.engine.input._axis_enums import rename_to_axis, schema_dtype
 from flextool.engine.preprocess._provider_io import _provider_key
-from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _retire_built
+from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _reserve_market, _retire_built
 from flextool.engine.model._common import (
     _connection_procs, _drop_uncapped, _entity_rows, _has_rows, _indirect_input_cap, _utf8_keys, _var_view,
 )
@@ -113,6 +113,9 @@ def load_data(inp: Path | str, sd: Path | str, dt: pl.DataFrame | None = None, *
             res_only = res_only.join(dt, on=["d", "t"], how="inner")
         out["pdtReserve_upDown_group_reservation"] = Param(("r", "ud", "g", "d", "t"), res_only)
 
+    # A market stage's fixed reserve awards and a realization's released reserves (_reserve_market).
+    out["reserve_released_dt"] = _reserve_market.load_release(provider)
+    out["p_fix_reserve"] = _reserve_market.load_fix(provider, out["reserve_released_dt"])
     return out
 
 
@@ -706,6 +709,7 @@ def add_constraints(b: "_Build") -> None:
     # reserve_sum[r,ud,g,d,t] + vq_term[r,ud,g,d,t]  ≥ reservation[r,ud,g,d,t]
     #   ∀ (r,ud,g) ∈ reserve_upDown_group_method_timeseries, (d,t) ∈ dt
     #   reserve_sum is replaced by v_reserve_total for (r,ud,g) ∈ rug_total
+    #   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
     # Reserve held for a group covers its authored reservation timeseries,
     # or the shortfall is penalised.  RHS 0 when no reservation is authored.
     # Reserve of every provider counts at full MW (no efficiency slope).
@@ -721,7 +725,8 @@ def add_constraints(b: "_Build") -> None:
         if lhs_vq is not None:
             lhs_terms["vq_term"] = lhs_vq
         lhs_terms |= _reserve_terms(ts_rug)
-        m.add_cstr("reserveBalance_timeseries_eq", over=ts_rug.join(d.dt, how="cross"), sense=">=",
+        m.add_cstr("reserveBalance_timeseries_eq", over=_reserve_market.requirement_over(d, ts_rug.join(d.dt, how="cross")),
+                   sense=">=",
                    lhs_terms=lhs_terms, rhs_terms={"demand": rhs})
 
     # ─── EQ. ─── reserveBalance_dynamic_eq ───────────────────────────────────
@@ -746,6 +751,7 @@ def add_constraints(b: "_Build") -> None:
     #   σ       = slope[p,d,t] on an arc of eff_out, else 1 (the reverse flow arrives as in nodeBalance_eq)
     #   section term only for min_load_efficiency units with online variables (v_online_linear / _integer)
     #   reserve_sum is replaced by v_reserve_total for (r,ud,g) ∈ rug_total
+    #   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
     # The requirement grows with the flows into and out of the group's nodes
     # (e.g. variable generation and consumption), in the upward and the downward
     # rows alike: the ratio stands for the flow's variability, which can go
@@ -803,7 +809,8 @@ def add_constraints(b: "_Build") -> None:
         if lhs_vq is not None:
             lhs_terms["vq_term"] = Where(lhs_vq, dyn_rug)
         lhs_terms |= _reserve_terms(dyn_rug)
-        m.add_cstr("reserveBalance_dynamic_eq", over=dyn_rug.join(d.dt, how="cross"), sense=">=",
+        m.add_cstr("reserveBalance_dynamic_eq", over=_reserve_market.requirement_over(d, dyn_rug.join(d.dt, how="cross")),
+                   sense=">=",
                    lhs_terms=lhs_terms, rhs_terms=rhs_terms)
 
     # ─── EQ. ─── reserveBalance_up_n_1_eq / reserveBalance_down_n_1_eq ───────
@@ -826,6 +833,7 @@ def add_constraints(b: "_Build") -> None:
     #             (r,ud,g) ∈ reserve_upDown_group_method_n_1 with ud = up / down
     #   fail_g  = (r,ud,g,f): f in lfr_g with a flow (v_flow or v_flow_back) into (up) / out of (down) a node of g
     #   ratio   = large_failure_ratio;   f is the row dim p_fail;   eff_out, section, σ as in the dynamic row
+    #   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
     # Reserve covers the loss of each large process f separately (the largest
     # failure binds): upward reserve the loss of its output into the group,
     # downward reserve the loss of its consumption from the group.  The
@@ -882,7 +890,7 @@ def add_constraints(b: "_Build") -> None:
                         lhs_terms["reserve_own_neg"] = -Sum(
                             Where(v_reserve * p_unitsize * d.p_process_reserve_upDown_node_reliability, pruna_own),
                             over=("p", "n"))
-            m.add_cstr(name, over=fail_g.join(d.dt, how="cross"), sense=">=",
+            m.add_cstr(name, over=_reserve_market.requirement_over(d, fail_g.join(d.dt, how="cross")), sense=">=",
                        lhs_terms=lhs_terms, rhs_terms=failure_terms)
 
     # ─── EQ. ─── reserve_total_upper ─────────────────────────────────────────
@@ -1718,7 +1726,8 @@ def _ratio_flows(flows: pl.DataFrame, rel: pl.DataFrame, ratio, kinds: tuple[str
 def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
     """``(r, ud, g, method, f, d, t, need)``: the right-hand side of every reserve requirement row of the solve at
     the solution, one row per LP row (``method`` timeseries / dynamic / n_1; ``f`` the failing process of an n-1
-    row, else null), Utf8 keys, need in MW.  None when the solve has no reserve requirement.
+    row, else null; none at the cells a market realization releases), Utf8 keys, need in MW.  None when the solve
+    has no reserve requirement.
 
         timeseries: need = reservation (0 where none is authored)
         dynamic:    need = Σ_{(p,n) ∈ irr_g} flow[p,n] · increase_reserve_ratio[p,r,ud,n] + group_demand
@@ -1781,7 +1790,8 @@ def reserve_requirement_rows(d, sol) -> "pl.DataFrame | None":
         if failing is not None:
             fail = _plus(fail, failing.rename({"p": "f"}), [*_GROUP_STEP, "f"])
         rows.append(fail.select(row_cols))
-    return pl.concat(rows) if rows else None
+    # No row where a market realization releases the reserve (_reserve_market).
+    return _reserve_market.requirement_over(d, pl.concat(rows)) if rows else None
 
 
 def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame] | None":

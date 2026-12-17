@@ -1,8 +1,8 @@
 ## Release 4.9.0 (unreleased) — market stages (data version 89)
 
-Data version 89 adds the parameters of market stages to the extension *complex solves*. It writes no value: a
-migrated database solves the same model with the same results, and a database without complex solves gets none of
-them.
+Data version 89 adds the parameters of market stages to the extension *complex solves*, and the reserve parameter
+`realization_release_method` to the extension *reserves*. It writes no value: a migrated database solves the same
+model with the same results, and a database without these extensions gets none of them.
 
 ### New features
 
@@ -32,8 +32,8 @@ them.
   The flows fixed are those into a node (a unit's outputs, both directions of a connection; a unit without an output:
   its inputs), so storage follows from its fixed charge and discharge.  Stages with other step lengths share the
   fixes by the duration-weighted mean over each step (energy is kept; a unit with integer start-ups takes the nearest
-  whole count); a step only partly inside a fixing window is not fixed.  `reserve` fixes nothing yet, and a stage
-  with `decomposition` `benders` is refused.
+  whole count); a step only partly inside a fixing window is not fixed.  A stage with `decomposition` `benders` is
+  refused.
 - **A fix a later market stage cannot meet is lowered to its data.**  Before a stage roll is solved, each fixed flow
   and units online is lowered, per entity and time step, to what that stage's own data allow, keeping its sign: a
   flow to its capacity times `availability` or to its profile limit (a lower wind forecast), the units online to the
@@ -54,6 +54,17 @@ them.
   conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it (nor below the
   minimum load of fixed units online), and pays for the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit without an output
   takes from) — no new parameter.  The run log lists each such fix with what was held (note W-0700).
+- **Market stages fix reserve awards; the realization can release them.**  `fixes` `reserve` fixes the reserve each
+  unit or connection of the group holds (per reserve, direction and node) for the later stages, which hold the award
+  whatever their own requirement: more than they need is still held, and a higher requirement is met by the other
+  providers or left short.  An award is lowered to what the unit can hold in the stage (`max_share` of its capacity
+  times `availability`, note W-0599); one the stage still cannot hold (because of the flow or units online it also
+  holds, a ramp limit, a storage's energy) costs the reserve's `penalty_reserve` for the difference (note W-0701).
+  The new reserve parameter `realization_release_method` (extension *reserves*; `keep` by default) set to `release`
+  makes the realization drop the requirement and the awards of that reserve at its realized time steps, so the
+  capacity the earlier stages held back produces energy.  A ramp limit between two time steps whose flows are both
+  fixed still limits the reserve held on that flow (by the whole ramp room).  In Excel the parameter is on the new
+  sheet `reserve`.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 

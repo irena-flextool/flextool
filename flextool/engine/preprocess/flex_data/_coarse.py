@@ -344,7 +344,8 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
 def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:
     """The coarse processes of ``steps`` ``(p, d, b_first, t)`` with a coarse step whose units online are pinned
     (``p_fix_online``: the realization solve takes the committed units online of its parent, a market stage the fixes
-    of its design) or whose flows are fixed (``p_fix_flow``, a market stage) on only part of the step, or to values
+    of its design) or whose flows or reserve awards are fixed (``p_fix_flow``, ``p_fix_reserve``, a market stage) on
+    only part of the step, or to values
     that change within the step.  The fine model pins each step to its own value; one value per
     coarse step could only take a mean (fractional for integer units) or pin the free steps too.  Such a process
     keeps the solve's step."""
@@ -355,7 +356,8 @@ def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:
     st = steps.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "b_first", "t")))
     out: set[str] = set()
     # One entry per pinned variable family, keyed by its non-(d, t) axes; a pin of another family is added here.
-    for name, keys in (("p_fix_online", ("p",)), ("p_fix_flow", ("p", "source", "sink"))):
+    for name, keys in (("p_fix_online", ("p",)), ("p_fix_flow", ("p", "source", "sink")),
+                       ("p_fix_reserve", ("p", "r", "ud", "n"))):
         pin = _param_frame(getattr(flex_data, name, None))
         if pin is None or pin.height == 0:
             continue

@@ -584,6 +584,12 @@ _PARAMETER_SPECS: list[dict] = [
         "header": "reserve,upDown,group,method",
         "filename": "input/reserve__upDown__group__method.csv",
     },
+    # Whether the realization of a market design releases the reserve (keep / release; model._reserve_market).
+    {
+        "cl_pars": [("reserve", "realization_release_method")],
+        "header": "reserve,method",
+        "filename": "input/reserve__release_method.csv",
+    },
     # --- solve ---
     {
         "cl_pars": [("solve", "solver")],

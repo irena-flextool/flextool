@@ -13,7 +13,7 @@ the registry merges them.
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
-* W-0700 the last-resort slack of the market-stage fixes
+* W-0700, W-0701 the last-resort slack of the market-stage fixes: :mod:`flextool.run_warnings._market_specs`
 * W-06xx behaviour-change notices (their texts: :mod:`flextool.run_warnings._behaviour_specs`)
 * W-0660, W-0663, W-0664, W-0667, W-0668 the time windows: :mod:`flextool.run_warnings._window_specs`
 """
@@ -30,6 +30,7 @@ from flextool.run_warnings._engine_topics import (
     _STORAGE,
     _WARM,
 )
+from flextool.run_warnings._market_specs import MARKET_SPECS
 from flextool.run_warnings._window_specs import WINDOW_SPECS
 from flextool.run_warnings.registry import NOTE, WarningSpec
 
@@ -1299,31 +1300,14 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "until the level stays within them; where the storage also has flows the stage decides freely, or "
             "several fixed flows could be lowered, the flow and online fixes of the storage's units and connections "
             "are released "
-            "for the rest of their fixing window. A lowered fix stays lowered for the later stages. The run log "
+            "for the rest of their fixing window. A fixed reserve award is lowered to what the unit or connection "
+            "can hold in the stage (`max_share` of its capacity times `availability`). A lowered fix stays lowered "
+            "for the later stages. The run log "
             "gives each lowered or released fix: the roll, the time step, the value before and after, and the "
             "limit.\n\n"
             "**How to fix:** nothing, if the later stage's data are meant to differ. Otherwise check the "
             "`availability`, the profiles and the step lengths (`new_stepduration`) of the stages, or keep the "
             "entity out of the stage's `fixes` group (for example wind and solar units)."
-        ),
-    ),
-    WarningSpec(
-        code="W-0700",
-        message="fixes of earlier market stages broken at the node penalty in '{solve}'",
-        title="Market stage: a fix held only in part",
-        topic=_SOLVES,
-        severity=NOTE,
-        body=(
-            "A stage of a market design could not hold a flow that an earlier stage fixed, even after lowering the "
-            "fixes to the stage's own data: something the lowering does not look at limits the flow, such as a "
-            "user constraint, a flow group limit, a connection's capacity shared with other flows or the end "
-            "level of a storage. The stage then moves the flow from the fix towards zero (never past it, nor below the "
-            "minimum load of units whose online the stage also holds) and pays "
-            "for the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit "
-            "without an output takes from), as for energy not served there. The run log gives each such fix: the "
-            "roll, the time step, the fixed flow, the flow held and the node whose penalty priced it.\n\n"
-            "**How to fix:** check the user constraints and limits that involve the fixed units and connections, "
-            "or keep them out of the stage's `fixes` group."
         ),
     ),
     WarningSpec(
@@ -1495,4 +1479,4 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "level realised before it."
         ),
     ),
-) + WINDOW_SPECS + BEHAVIOUR_SPECS
+) + WINDOW_SPECS + BEHAVIOUR_SPECS + MARKET_SPECS

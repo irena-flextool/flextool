@@ -60,9 +60,14 @@ SOLVE_DATA_FIX_STORAGE_USAGE = "solve_data/fix_storage_usage"
 SOLVE_DATA_P_ENTITY_PRE_EXISTING = "solve_data/p_entity_pre_existing"
 # The fixes a roll of a market stage holds, read from the fix ledger of its design (solve._fix_ledger):
 # units online [process, period, step, value] (p_fix_online) and flows in MW [process, source, sink, period, step,
-# value] (p_fix_flow).  Put for every sub-solve of a run with a market design (empty when it holds none).
+# value] (p_fix_flow) and reserve awards in MW [process, reserve, upDown, node, period, step, value]
+# (p_fix_reserve).  Put for every sub-solve of a run with a market design (empty when it holds none).
 SOLVE_DATA_MARKET_FIX_ONLINE = "solve_data/market_fix_online"
 SOLVE_DATA_MARKET_FIX_FLOW = "solve_data/market_fix_flow"
+SOLVE_DATA_MARKET_FIX_RESERVE = "solve_data/market_fix_reserve"
+# [period, step]: the realized steps of a roll of a market design's realization stage, where a reserve with
+# realization_release_method release is released (reserve_released_dt); empty for any other sub-solve.
+SOLVE_DATA_MARKET_RESERVE_RELEASE = "solve_data/market_reserve_release"
 SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
 SOLVE_DATA_P_ENTITY_DIVESTED = "solve_data/p_entity_divested"
 SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"

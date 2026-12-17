@@ -44,6 +44,8 @@ COARSE_VARS: dict[str, str] = {
     "vq_profile_flow_above": "copy", "vq_profile_flow_below": "copy",
     # the slack of a coarse process's market flow fix: a level per coarse step, as its flow
     "vq_flow_fix": "copy",
+    # the slack of a coarse process's market reserve award: a level per coarse step, as its reserve
+    "vq_reserve_fix": "copy",
 }
 
 #: The variables of :data:`COARSE_VARS` that are not keyed by a process -> whose coarse steps they take: the

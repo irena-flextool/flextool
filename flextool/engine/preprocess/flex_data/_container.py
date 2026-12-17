@@ -783,6 +783,14 @@ class FlexData:
     p_process_reserve_upDown_node_max_share: Param | None = None        # (p, r, ud, n)
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
+    # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier
+    # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_reserve``), without the
+    # released cells; ``reserve_fix_eq`` (``model._reserve_market``).
+    p_fix_reserve: Param | None = None
+    # (r, d, t), Utf8: the reserves a realization roll of a market design releases at its realized steps
+    # (``realization_release_method`` release; provider keys ``input/reserve__release_method``,
+    # ``solve_data/market_reserve_release``): no requirement rows there, the awards held at 0.
+    reserve_released_dt: pl.DataFrame | None = None
 
     # ─── Cumulative / group-invest / min-invest (read by _cumulative_invest) ─
     # Sets

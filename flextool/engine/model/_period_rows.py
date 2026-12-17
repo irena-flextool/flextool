@@ -142,7 +142,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "ramp_sink_up_constraint", "ramp_sink_up_reserve_coarse", "ramp_source_down_constraint",
     "ramp_source_down_reserve_coarse", "ramp_source_up_constraint", "ramp_source_up_reserve_coarse",
     "reserveBalance_down_n_1_eq", "reserveBalance_dynamic_eq", "reserveBalance_timeseries_eq",
-    "reserveBalance_up_n_1_eq", "reserve_process_downward", "reserve_process_downward_coarse",
+    "reserveBalance_up_n_1_eq", "reserve_fix_eq", "reserve_process_downward", "reserve_process_downward_coarse",
     "reserve_process_upward", "reserve_process_upward_coarse", "reserve_storage_down_headroom",
     "reserve_storage_down_headroom_coarse", "reserve_storage_up_floor", "reserve_storage_up_floor_coarse",
     "reserve_total_upper", "rp_block_max_state", "rp_block_state_max", "rp_block_state_min",

@@ -25,6 +25,10 @@ separate_dispatch pin above an outage, W-0592):
      So Σ F ≥ min_load · n′ and F ≤ κ · n′: ``minFlow_minload`` and ``maxFlow_online`` both hold.  An indirect
      unit's inputs are not fixed: they follow the lowered outputs and units online through its conversion.
 
+   * *reserve caps* — a reserve award ≤ the reserve capability ``max_share · c · existing_count · availability ·
+     unitsize`` (``reserve_process_*`` with availability; c the input-side capacity factor; no ``max_share``: 0).
+     Its coupling with the flow and online of the same unit is left to the slack of ``reserve_fix_eq``.
+
    A coarse process is judged on the Δt-weighted means of its limits over each coarse step (its rows are).  The
    lowered cells are noted (W-0599) and returned, so the fix ledger keeps the lowered value (one-way).
 2. :func:`market_min_time_rows_between_fixes` leaves out the minimum up / down time rows whose start-ups or
@@ -55,6 +59,7 @@ _TOL = 1e-6
 _ARC = ["p", "source", "sink"]
 _FLOW = [*_ARC, "d", "t"]
 _ONLINE = ["p", "d", "t"]
+_RESERVE = ["p", "r", "ud", "n", "d", "t"]
 
 
 def _rows(param: "Param | None") -> "pl.DataFrame | None":
@@ -131,7 +136,8 @@ class _Lowering:
 
     def record(self, frame: pl.DataFrame, keys: list[str], unit: str, why: str) -> None:
         for row in frame.iter_rows(named=True):
-            entity = row["p"] if keys == _ONLINE else f"{row['p']} ({row['source']} -> {row['sink']})"
+            entity = (row["p"] if keys == _ONLINE else f"{row['p']} {row['r']} {row['ud']} at {row['n']}"
+                      if keys == _RESERVE else f"{row['p']} ({row['source']} -> {row['sink']})")
             after = "released" if row.get("__after") is None else f"{row['__after']:.6g} {unit}"
             self.lines.setdefault(row["p"], []).append(
                 f"step ({row['d']}, {row['t']}) {entity}: {row['__before']:.6g} -> {after} ({why})")
@@ -388,16 +394,60 @@ def _output_floor_units(fd: "FlexData", flows: pl.DataFrame, arcs: pl.DataFrame,
     return floors if floors.height > 0 else None
 
 
+def _reserve_caps(fd: "FlexData", awards: pl.DataFrame, log: _Lowering) -> pl.DataFrame:
+    """*awards* ``(p, r, ud, n, d, t, value, __before)`` MW lowered to the reserve capability of each provider
+    (module docstring); an award of a cell the stage does not declare (no ``prundt`` row) is left as it is (it
+    holds nothing)."""
+    from flextool.engine.model._reserve import _input_capacity_factor
+
+    prundt = getattr(fd, "prundt", None)
+    count = _dt_frame(getattr(fd, "p_process_existing_count", None), fd, "__count")
+    if prundt is None or prundt.height == 0 or awards.height == 0:
+        return awards
+    marked = prundt.with_columns(pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in _RESERVE)
+    idx = (marked.join(_utf8(awards.select(_RESERVE)).rename({k: f"__{k}" for k in _RESERVE}),
+                       on=[f"__{k}" for k in _RESERVE], how="semi")
+           .select(prundt.columns))
+    if idx.height == 0:
+        return awards
+    cells = _utf8(idx.select(_RESERVE))
+    share = getattr(fd, "p_process_reserve_upDown_node_max_share", None)
+    if share is not None and share.frame.height > 0:
+        cells = cells.join(_utf8(share.frame.select("p", "r", "ud", "n", pl.col("value").cast(pl.Float64)
+                                                    .alias("__share"))), on=["p", "r", "ud", "n"], how="left")
+    else:
+        cells = cells.with_columns(__share=pl.lit(None, pl.Float64))
+    c = _input_capacity_factor(fd, idx)
+    if c is not None:
+        c_frame = c.frame.collect() if isinstance(c.frame, pl.LazyFrame) else c.frame
+        cells = cells.join(_utf8(c_frame.select("p", "n", "d", "t", pl.col("value").cast(pl.Float64).alias("__c"))),
+                           on=["p", "n", "d", "t"], how="left")
+    else:
+        cells = cells.with_columns(__c=pl.lit(1.0))
+    cells = cells.join(_availability(fd, cells.select("p").unique()), on=_ONLINE, how="left")
+    cells = (cells.join(count, on=_ONLINE, how="left") if count is not None
+             else cells.with_columns(__count=pl.lit(None, pl.Float64)))
+    cap = (cells.join(_per_unit(fd), on="p", how="left")
+           .select(*_RESERVE, (pl.col("__share").fill_null(0.0) * pl.col("__c").fill_null(1.0)
+                               * pl.col("__count").fill_null(0.0) * pl.col("av").fill_null(1.0)
+                               * pl.col("us").fill_null(1.0)).alias("cap")))
+    cap = _coarse_mean(cap, ["p", "r", "ud", "n"], fd)
+    return _apply(awards, cap, _RESERVE, log, "MW", "reserve capability")
+
+
 def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
                                      unit_level: str = "none") -> "dict[str, pl.DataFrame] | None":
     """Lower the market fixes of the roll *roll* of the stage *stage* (``p_fix_flow``, ``p_fix_online``) to what
-    its data allow (module docstring); note W-0599.  Returns, for the fix ledger, ``{"lowered": {"flow": [process,
-    source, sink, period, step, before, after], "online": [process, period, step, before, after]}, "released":
+    its data allow (module docstring); note W-0599.  The reserve awards (``p_fix_reserve``) are lowered to the reserve
+    capability.  Returns, for the fix ledger, ``{"lowered": {"flow": [process, source, sink, period, step, before,
+    after], "online": [process, period, step, before, after], "reserve": [process, reserve, upDown, node, period,
+    step, before, after]}, "released":
     {"flow": [process, source, sink, period, step], "online": [process, period, step]}}`` (``FixLedger.lower``;
     ``FixLedger.release``: the storage fixes released for the rest of their window, at their first released step),
     ``None`` when nothing is lowered or released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
     flow0, online0 = _rows(getattr(fd, "p_fix_flow", None)), _rows(getattr(fd, "p_fix_online", None))
-    if flow0 is None and online0 is None:
+    reserve0 = _rows(getattr(fd, "p_fix_reserve", None))
+    if flow0 is None and online0 is None and reserve0 is None:
         return None
     log = _Lowering()
     flows = (_utf8(flow0).select(*_FLOW, pl.col("value").cast(pl.Float64)) if flow0 is not None
@@ -416,8 +466,14 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
             or not checked.select("value").equals(flows.select("value"))):
         # A lowered discharge may fall below the min load of fixed units online: the coupling again.
         flows, online = _min_load(fd, checked, checked_online, units, unit_level, log)
+    awards = None
+    if reserve0 is not None:
+        awards = _reserve_caps(fd, _utf8(reserve0).select(*_RESERVE, pl.col("value").cast(pl.Float64))
+                               .with_columns(__before=pl.col("value")), log)
     if not log.lines:
         return None
+    if awards is not None:
+        fd.p_fix_reserve = Param(tuple(_RESERVE), awards.select(*_RESERVE, "value"))
     if flow0 is not None:
         fd.p_fix_flow = Param(tuple(_FLOW), flows.select(*_FLOW, "value")) if flows.height > 0 else None
     if online0 is not None:
@@ -431,7 +487,9 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
                 .select(*keys, "__before", "value")
                 .rename({"p": "process", "d": "period", "t": "step", "__before": "before", "value": "after"}))
 
-    return {"lowered": {"flow": lowered(flows, _FLOW), "online": lowered(online, _ONLINE)},
+    return {"lowered": {"flow": lowered(flows, _FLOW), "online": lowered(online, _ONLINE),
+                        "reserve": (lowered(awards, _RESERVE).rename({"r": "reserve", "ud": "upDown", "n": "node"})
+                                    if awards is not None else None)},
             "released": {"flow": released.rename({"p": "process", "d": "period", "t": "step"}),
                          "online": released_online.rename({"p": "process", "d": "period", "t": "step"})}}
 
