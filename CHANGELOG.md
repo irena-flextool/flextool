@@ -70,7 +70,8 @@ model with the same results, and a database without these extensions gets none o
   solves the forecasts made at its decision time and fixes only what they all share: what its `fixes` select (units
   online, reserve awards, flows) is the same in every forecast from the decision to the end of its jump or of its
   fixing window, whichever is later — no new parameter — while the rest (storage use, the units it does not fix) is
-  decided per forecast.  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
+  decided per forecast (also a flow with a `lower_limit` or `fixed` profile, and a time step an earlier fix holds
+  already).  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
   ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
   each forecast.  A day-ahead stage over forecasts with a real-time stage gives the same results as the equivalent
   rolling `separate_dispatch` solve.

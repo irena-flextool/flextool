@@ -364,12 +364,14 @@ def on_realized_cells(frames: "dict[str, pl.DataFrame] | None", labels: dict[str
             for kind, frame in frames.items()}
 
 
-def schedule_on_timeline(schedule: "dict[str, pl.DataFrame] | None", steps: dict,
-                         labels: dict[str, str]) -> "dict[str, pl.DataFrame] | None":
+def schedule_on_timeline(schedule: "dict[str, pl.DataFrame] | None", steps: dict, labels: dict[str, str],
+                         held: "dict[str, pl.DataFrame] | None" = None) -> "dict[str, pl.DataFrame] | None":
     """The *schedule* (:func:`stage_schedule`) of a planning roll with the active time list *steps* on the realized
     timeline: a fan's values are those of its reference forecast (the first forecast period in sorted order, as
     ``model._non_anticipativity.reference_forecasts``) under the fan's period label.  Over the delivery window the
-    forecasts hold the same values (the stage's tie covers it, ``m4/spec.md``)."""
+    forecasts hold the same values (the stage's tie covers it, ``m4/spec.md``), except where the roll held a fix of
+    an earlier roll (*held*, :meth:`FixLedger.read` on the realized timeline): there each forecast may have lowered
+    its own copy, so those cells are left out and the earlier fix stays in the ledger."""
     if schedule is None or not labels:
         return schedule
     reference: dict[str, str] = {}
@@ -378,9 +380,16 @@ def schedule_on_timeline(schedule: "dict[str, pl.DataFrame] | None", steps: dict
             reference.setdefault(labels[period], period)
     keep = [p for p in (str(p) for p in steps) if p not in labels] + list(reference.values())
     rename = {forecast: label for label, forecast in reference.items()}
-    return {kind: frame.filter(pl.col("period").cast(pl.Utf8).is_in(keep))
-            .with_columns(pl.col("period").cast(pl.Utf8).replace(rename))
-            for kind, frame in schedule.items()}
+    out: dict[str, pl.DataFrame] = {}
+    for kind, frame in schedule.items():
+        frame = (frame.filter(pl.col("period").cast(pl.Utf8).is_in(keep))
+                 .with_columns(pl.col("period").cast(pl.Utf8).replace(rename)))
+        before = (held or {}).get(kind)
+        if before is not None and before.height > 0:
+            cols = [*KEYS[kind], "period", "step"]
+            frame = frame.join(_utf8(before.select(cols), tuple(cols)), on=cols, how="anti")
+        out[kind] = frame
+    return out
 
 
 def spread_to_periods(fixes: "dict[str, pl.DataFrame] | None", steps: dict,

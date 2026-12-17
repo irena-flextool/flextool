@@ -410,9 +410,9 @@ def emit_market_ties(cells: "pl.DataFrame | None", fixes: "dict[str, str] | None
     group), the decision types the stage fixes and the group (or ``all``) of each (the role ``market``,
     ``model._non_anticipativity.na_role``).  Header-only for every other sub-solve, so a Provider shared by the
     sub-solves of a level never keeps a previous roll's ties."""
-    _emit(provider, "solve_data/market_tie_cells.csv",
+    _emit(provider, f"{K.SOLVE_DATA_MARKET_TIE_CELLS}.csv",
           cells if cells is not None else _to_utf8_frame(("period", "step"), []))
-    _emit(provider, "solve_data/market_ties.csv",
+    _emit(provider, f"{K.SOLVE_DATA_MARKET_TIES}.csv",
           _to_utf8_frame(("kind", "group"), sorted((fixes or {}).items()) if cells is not None else []))
 
 

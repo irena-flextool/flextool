@@ -1649,13 +1649,13 @@ def native_run_model(state, solver) -> int:
         # A stochastic roll reads the realized timeline of its design at its steps and holds each fix in every
         # forecast (_fix_ledger.on_timeline / spread_to_periods).
         _labels = forecast_labels(period__branch_lists.get(solve, []))
+        _held_fixes = None
         if _ledgers is not None:
             _fixes = None
             if _market_roll is not None:
                 _ledgers[_market_roll.design].expire(_market_roll.decision)
-                _fixes = spread_to_periods(
-                    _ledgers[_market_roll.design].read(on_timeline(active_time_lists[solve], _labels)),
-                    active_time_lists[solve], _labels)
+                _held_fixes = _ledgers[_market_roll.design].read(on_timeline(active_time_lists[solve], _labels))
+                _fixes = spread_to_periods(_held_fixes, active_time_lists[solve], _labels)
             # A realization roll releases the reserves with realization_release_method release at its realized steps.
             put_market_fixes(sub_solve_provider, _fixes, realized_steps(realized_time_lists.get(solve, {}))
                              if _market_roll is not None and _market_roll.realization else None)
@@ -1838,10 +1838,10 @@ def native_run_model(state, solver) -> int:
                 state.current_fix_lowered = None
             if _planning:
                 # A stochastic planning roll writes its reference forecast under the fan's label (tied over the
-                # delivery window).
+                # delivery window), not the cells an earlier fix held (each forecast may have lowered its own copy).
                 _ledgers[_market_roll.design].write(
                     _market_roll, schedule_on_timeline(getattr(_own_handoff, "stage_schedule", None),
-                                                       active_time_lists[solve], _labels), _timeline)
+                                                       active_time_lists[solve], _labels, _held_fixes), _timeline)
             _record_roll_starts(_rolling_storage, solve, _own_handoff)
             _record_scope_starts(_rolling_storage, solve, _own_handoff, period__branch_lists[solve])
             _record_usage(_rolling_storage, _instance_of[solve], _own_handoff, period__branch_lists[solve])

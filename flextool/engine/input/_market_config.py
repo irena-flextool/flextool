@@ -328,6 +328,13 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
                 problems.append(f"{where} has lead_time {cfg.lead_time[last]:g}: the realization has no lead time")
             if last not in realized:
                 problems.append(f"{where} has no realized_periods: give the periods it realizes (the run's results)")
+            delayed = sorted(str(u) for u in (getattr(cfg, "delay_durations", None) or {}))
+            if (delayed and last in _authored(db, "stochastic_branches")
+                    and str(cfg.dispatch_realization_method.get(last) or "").strip().lower() == "within_solve"):
+                problems.append(f"{where} is stochastic (within_solve) in a model with delayed units "
+                                f"({', '.join(delayed)}): its rolls cannot realize their jumps with the realized "
+                                "branch and look ahead with forecasts in this version; make the realization stage "
+                                "deterministic")
             if not _fixes_everything(cfg.fixes.get(last), types):
                 problems.append(f"{where} has fixes {cfg.fixes[last]}: the realization fixes everything, leave "
                                 f"fixes without a value or give every decision type ({', '.join(types)}) '{ALL}'")

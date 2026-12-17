@@ -118,8 +118,7 @@ def na_role(d) -> str:
     """
     if getattr(d, "na_online_fix_in_uc", False):
         return "uc_only"
-    ties = getattr(d, "na_market_ties", None)
-    return "market" if ties is not None and ties.height > 0 else "full"
+    return "market" if getattr(d, "na_market_ties", None) is not None else "full"
 
 
 def _stochastic_nodes(d) -> "pl.DataFrame | None":
@@ -475,15 +474,23 @@ def _add_flow_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
     #   ∀ (p,s,k) fixed arcs (the arcs into a node; a unit with no output: its arcs from a node) of the processes the
     #     stage fixes the flows of, (d,b) ∈ forecast star, (d,t) ∈ tied steps, (p,s,k,d,t) and (p,s,k,b,t) declared
     #     v_flow cells (a coarse process: the first fine step of each coarse step), (p,s,k,d,t) and (p,s,k,b,t) ∉
-    #     p_fix_flow; v_flow_back only on the 2-way 1-variable arcs (twoway1var_arcs)
+    #     p_fix_flow, (p,s,k) ∉ process_profile_lower ∪ process_profile_fixed; v_flow_back only on the 2-way
+    #     1-variable arcs (twoway1var_arcs)
     #   role market only (na_role: a roll of a stochastic planning stage of a market design)
     # The flows a stage fixes for the later stages are the same in every forecast over its jump or its fixing
     # window, whichever ends later (solve_data/market_tie_cells): the signed flow, as flow_fix_eq holds it.  A cell
-    # an earlier stage's fix holds already is held in every forecast by that fix (flow_fix_eq).
+    # an earlier stage's fix holds already is held in every forecast by that fix (flow_fix_eq).  An arc with a
+    # lower-limit or fixed profile is not tied: its forecasts' floors differ (a tie could be infeasible), and a later
+    # stage releases a fix below its own floor anyway (flex_data._fix_caps).
     keys = ["p", "source", "sink", "d", "t"]
     arcs = fixed_arcs(d.process_source_sink)
     if only is not None:
         arcs = arcs.filter(pl.col("p").is_in(only["p"].to_list()))
+    for kind in ("lower", "fixed"):
+        floor = getattr(d, f"process_profile_{kind}", None)
+        if _has_rows(floor):
+            arcs = arcs.join(floor.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink"))).unique(),
+                             on=["p", "source", "sink"], how="anti")
     if arcs.height == 0:
         return
     cells = (_utf8_keys(_coarse_flows.domain(b, b.pss_dt.select(keys)).lazy(), ("p", "source", "sink"))

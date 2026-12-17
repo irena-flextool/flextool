@@ -1135,12 +1135,14 @@ def _na_online_fix_in_uc(sd: Path, *, provider: "object | None" = None) -> bool:
 def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":
     """``(kind, p)`` Utf8 of ``solve_data/market_ties`` (``emit_market_ties``: the decision types the stage of a
     stochastic planning roll fixes, each with its group) with each group resolved to its units and connections
-    (``input/group__process``), p null for ``all``; ``None`` when the solve is no such roll."""
+    (``input/group__process``), p null for ``all``; no rows for a group without units and connections (nothing is
+    tied); ``None`` when the solve is no such roll."""
     from flextool.engine.input._market_config import ALL
+    from flextool.engine.preprocess import _provider_keys as K
 
-    if provider is None or not provider.has("solve_data/market_ties"):
+    if provider is None or not provider.has(K.SOLVE_DATA_MARKET_TIES):
         return None
-    ties = provider.get("solve_data/market_ties")
+    ties = provider.get(K.SOLVE_DATA_MARKET_TIES)
     if ties is None or ties.height == 0:
         return None
     ties = ties.select(pl.col("kind").cast(pl.Utf8), pl.col("group").cast(pl.Utf8))

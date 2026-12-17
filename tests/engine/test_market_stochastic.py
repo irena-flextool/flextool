@@ -205,3 +205,92 @@ def test_reserve_awards_are_tied_and_held_in_every_forecast(tmp_path):
     assert fixed.select("d", "t").rows() == [("p1", "t02"), ("p1_high", "t03"), ("p1_low", "t03")]
     by_step = dict(zip(award["t"].to_list(), award["value"].to_list()))
     assert fixed["value"].to_list() == pytest.approx([by_step["t02"], by_step["t03"], by_step["t03"]])
+
+
+def test_a_group_without_units_ties_nothing(tmp_path):
+    """``fixes`` names a group with only a node: the stage fixes nothing, so its forecasts are tied nowhere (not
+    every decision, as a solve without a market role would)."""
+    def case():
+        entities, values, active = wind_case()
+        return [*entities, ("group", "nodes_only"), ("group__node", ("nodes_only", "elec"))], values, active
+
+    steps = run(tmp_path, case, {"market": design("da", "rt"), "da": da(fixes=fixes("online", "nodes_only")),
+                                 "rt": rt()}, ["market"])
+    data = steps["da_roll_0"].flex_data
+    assert data.na_market_ties is not None and data.na_market_ties.height == 0
+    assert tied_cells(steps["da_roll_0"]) == []
+
+
+def test_an_arc_with_a_fixed_profile_is_not_tied(tmp_path):
+    """wind follows a ``fixed`` profile (0.5 / 0 by forecast): its flow cannot be one value in both forecasts and a
+    later stage releases a fix below its own fixed profile anyway, so it is not tied; coal's flow is."""
+    def case():
+        entities, values, active = wind_case()
+        values = [v for v in values if v[:3] != ("unit__node__profile", ("wind", "elec", "wp"), "profile_method")]
+        return entities, [*values, ("unit__node__profile", ("wind", "elec", "wp"), "profile_method", "fixed")], active
+
+    steps = run(tmp_path, case, {"market": design("da", "rt"),
+                                 "da": da(fixes=tmap({"online": "all", "flow": "all"}, "decision_type")),
+                                 "rt": rt()}, ["market"])
+    rows = row_terms(build(steps["da_roll_0"].flex_data), "non_anticipativity_flow")
+    assert {name.split("[")[1].split(",")[0] for name in rows} == {"coal", "gas"}
+
+
+def lowered_case():
+    """wind (upper limit) and gas only; forecasts ``a_low`` / ``b_high`` (``a_low`` sorts first: the reference
+    forecast): 0.4 / 0.6 made at t01, 0.2 / 0.6 made at t05; realized 0.5."""
+    def made(values: dict[str, float]) -> api.Map:
+        return api.Map(list(TIMES), [tmap({t: values[at] for t in STEPS[STEPS.index(at):]}) for at in TIMES],
+                       index_name="analysis_time")
+
+    series_of = {"a_low": {"t01": 0.4, "t05": 0.2}, "b_high": {"t01": 0.6, "t05": 0.6}, "real": {"t01": 0.5,
+                                                                                                "t05": 0.5}}
+    profile = api.Map(list(series_of), [made(v) for v in series_of.values()], index_name="branch")
+    entities = [("unit", "gas"), ("unit", "wind"), ("unit__outputNode", ("gas", "elec")),
+                ("unit__outputNode", ("wind", "elec")), ("profile", "wp"), ("unit__node__profile", ("wind", "elec", "wp")),
+                ("group", "res"), ("group__unit", ("res", "wind")), ("group", "sg"), ("group__unit", ("sg", "wind"))]
+    values = [("node", "elec", "inflow", series([-100.0] * 8)),
+              ("unit", "gas", "existing", 100.0), ("unit", "gas", "efficiency", 1.0),
+              ("unit__outputNode", ("gas", "elec"), "other_operational_cost", 30.0),
+              ("unit", "wind", "existing", 100.0), ("unit", "wind", "efficiency", 1.0),
+              ("profile", "wp", "profile", profile),
+              ("unit__node__profile", ("wind", "elec", "wp"), "profile_method", "upper_limit"),
+              ("group", "sg", "include_stochastics", "yes")]
+    return entities, values, [("unit", "gas"), ("unit", "wind"), ("profile", "wp")]
+
+
+def lowered_branches() -> api.Map:
+    def made(realized: str, weight: float) -> api.Map:
+        return api.Map(list(TIMES), [api.Map([realized], [weight], index_name="realized") for _ in TIMES],
+                       index_name="analysis_time")
+
+    return api.Map(["p1"], [api.Map(["a_low", "b_high", "real"], [made("no", 1.0), made("no", 1.0),
+                                                                  made("yes", 0.0)], index_name="branch")],
+                   index_name="period")
+
+
+def test_a_fix_lowered_in_one_forecast_is_not_written_back(tmp_path):
+    """da (jump 4, horizon 8, fixing 6) fixes the wind flow.  da0 ties t01..t06: wind ≤ 40 MW in ``a_low`` → 40.
+    da1 holds 40 at t05, t06; its ``a_low`` (0.2 from t05) lowers its own copy to 20, ``b_high`` keeps 40.  The
+    ledger keeps 40 there (a forecast's lowering is its own), so real time (0.5 realized) holds wind 40 at t05."""
+    solves = {"market": design("da", "rt"),
+              "da": {**stage(4.0, 8.0, fixes=fixes("flow", "res"), stochastic_branches=lowered_branches(),
+                             dispatch_realization_method="within_solve"), "fixing_duration": 6.0},
+              "rt": {**stage(1.0, 1.0, stochastic_branches=lowered_branches())}}
+    steps = run(tmp_path, lowered_case, solves, ["market"])
+    fixed = utf8(steps["da_roll_1"].flex_data.p_fix_flow.frame).sort("d", "t")
+    assert fixed.filter(pl.col("d") == "p1_a_low")["value"].to_list() == pytest.approx([20.0, 20.0])
+    assert fixed.filter(pl.col("d") == "p1_b_high")["value"].to_list() == pytest.approx([40.0, 40.0])
+    assert utf8(steps["rt_roll_4"].flex_data.p_fix_flow.frame)["value"].to_list() == pytest.approx([40.0])
+
+
+def test_a_stochastic_realization_stage_with_delayed_units_stops(tmp_path):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    def case():
+        entities, values, active = wind_case()
+        return entities, [*values, ("unit", "gas", "delay", 1.0)], active
+
+    with pytest.raises(FlexToolConfigError, match="solve 'rt'.*delayed units"):
+        run(tmp_path, case, {"market": design("da", "rt"), "da": da(),
+                             "rt": rt(4.0, 6.0, dispatch_realization_method="within_solve")}, ["market"])
