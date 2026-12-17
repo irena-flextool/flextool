@@ -1794,9 +1794,11 @@ def native_run_model(state, solver) -> int:
                 state.last_captured_solve = last_captured_solve
                 carry_router.record(solve, _own_handoff)
             if _market_roll is not None:
-                # The fixes this roll lowered stay lowered (_fix_ledger.FixLedger.lower), then a planning roll
-                # writes its own.
-                _ledgers[_market_roll.design].lower(state.current_fix_lowered, active_time_lists[solve])
+                # The fixes this roll lowered stay lowered (_fix_ledger.FixLedger.lower), those it released for the
+                # rest of their window go (FixLedger.release), then a planning roll writes its own.
+                _yielded = state.current_fix_lowered or {}
+                _ledgers[_market_roll.design].lower(_yielded.get("lowered"), active_time_lists[solve])
+                _ledgers[_market_roll.design].release(_yielded.get("released"), active_time_lists[solve])
                 state.current_fix_lowered = None
             if _planning:
                 _ledgers[_market_roll.design].write(

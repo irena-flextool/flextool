@@ -136,9 +136,11 @@ class FixLedger:
             {"slot": list(range(len(clock))), "start": [c[2] for c in clock], "duration": [c[3] for c in clock]},
             schema={"slot": pl.Int64, "start": pl.Float64, "duration": pl.Float64})
         self._slot_of = {(period, step): i for i, (period, step, _s, _d) in enumerate(clock)}
-        #: ``{decision type: [keys…, slot, value]}``.
+        #: ``{decision type: [keys…, slot, value, until]}``: ``until`` the end (hour) of the delivery window of the
+        #: roll that wrote the row (:meth:`release`).
         self.rows: dict[str, pl.DataFrame] = {
-            kind: pl.DataFrame(schema={**dict.fromkeys(KEYS[kind], pl.Utf8), "slot": pl.Int64, "value": pl.Float64})
+            kind: pl.DataFrame(schema={**dict.fromkeys(KEYS[kind], pl.Utf8), "slot": pl.Int64, "value": pl.Float64,
+                                       "until": pl.Float64})
             for kind in KEYS}
 
     def _cover(self, steps: dict, low: float = float("-inf"), high: float = float("inf")) -> pl.DataFrame:
@@ -174,7 +176,8 @@ class FixLedger:
         for kind, frame in schedule.items():
             keys = list(KEYS[kind])
             new = (frame.join(cover, on=["period", "step"], how="inner")
-                   .select(*keys, "slot", pl.col("value").cast(pl.Float64)))
+                   .select(*keys, "slot", pl.col("value").cast(pl.Float64),
+                           pl.lit(float(roll.delivery_end)).alias("until")))
             if new.height == 0:
                 continue
             kept = self.rows[kind].join(new.select(*keys, "slot"), on=[*keys, "slot"], how="anti")
@@ -217,7 +220,33 @@ class FixLedger:
                       .select(*keys, "slot", pl.when(pl.col("before") != 0.0)
                               .then(pl.col("after") / pl.col("before")).otherwise(0.0).alias("__k")))
             self.rows[kind] = (self.rows[kind].join(factor, on=[*keys, "slot"], how="left")
-                               .select(*keys, "slot", (pl.col("value") * pl.col("__k").fill_null(1.0)).alias("value")))
+                               .select(*keys, "slot", (pl.col("value") * pl.col("__k").fill_null(1.0)).alias("value"),
+                                       "until"))
+
+    def release(self, released: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
+        """Drop the fixes a roll whose steps are *steps* released for the rest of their window (a storage whose level
+        cannot follow its fixes, ``flex_data._fix_storage``: ``{decision type: [keys…, period, step]}``, the first
+        released step of each key): per key, the rows from the clock step of that step up to the latest window end
+        (``until``) of its rows there.  A later write (a later window) holds again."""
+        if not released:
+            return
+        cover = self._cover(steps).select("period", "step", "slot")
+        for kind, frame in released.items():
+            if frame is None or frame.height == 0:
+                continue
+            keys = list(KEYS[kind])
+            rows = self.rows[kind].join(self._clock.select("slot", "start"), on="slot", how="left")
+            first = (frame.join(cover, on=["period", "step"], how="inner")
+                     .join(self._clock.select("slot", "start"), on="slot", how="inner")
+                     .group_by(keys).agg(pl.col("start").min().alias("__from"), pl.col("slot").alias("__slots")))
+            ends = (first.explode("__slots").rename({"__slots": "slot"})
+                    .join(rows.select(*keys, "slot", "until"), on=[*keys, "slot"], how="inner")
+                    .group_by(keys).agg(pl.col("until").max().alias("__until")))
+            window = first.select(*keys, "__from").join(ends, on=keys, how="inner")
+            drop = (rows.join(window, on=keys, how="inner")
+                    .filter((pl.col("start") >= pl.col("__from") - _EPS) & (pl.col("start") < pl.col("__until") - _EPS))
+                    .select(*keys, "slot"))
+            self.rows[kind] = self.rows[kind].join(drop, on=[*keys, "slot"], how="anti")
 
     def expire(self, hour: float) -> None:
         """Drop the rows of the clock steps that end at or before *hour* (no later roll starts before it)."""

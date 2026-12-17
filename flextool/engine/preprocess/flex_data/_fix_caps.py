@@ -31,7 +31,12 @@ separate_dispatch pin above an outage, W-0592):
    shut-downs follow from fixed values only (the fixing stage respected them; a lowered value may not).  The ramp
    rows between two fixed flows are left out where they are built (``model.core._ramp``).
 
-The storage forward check (market simulation M2b) is a further step of :func:`market_fixes_yield_to_stage_data`.
+After the min load coupling :func:`flex_data._fix_storage.storage_forward_check` follows each storage's level
+forward from the realized start (design §4 rule 3): a discharge (charge) that would take it below its minimum (above
+its maximum) is lowered, or, where flows at the storage are free or several fixed arcs could be lowered, the fixes of
+the storage's processes are released for the rest of their window; the min load coupling then runs again on the
+lowered flows.  The per-output floor of a multi-output unit (``capacity_min_coeff``) is part of the min load
+coupling: n′ ≤ F_k / (min_load · capacity_min_coeff_k · unitsize) on each fixed output k.
 """
 from __future__ import annotations
 
@@ -323,9 +328,12 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
     minload = _set(getattr(fd, "process_minload", None))
     if ml is not None and minload is not None and "min_limits" not in unit_parts(unit_level):
         ml = _coarse_mean(ml.join(minload, on="p", how="semi"), ["p"], fd).rename({"cap": "__ml"})
-        sums = sums.join(ml.filter(pl.col("__ml") > 0.0), on=_ONLINE, how="inner")
+        ml = ml.filter(pl.col("__ml") > 0.0)
+        sums = sums.join(ml, on=_ONLINE, how="inner")
     else:
+        ml = pl.DataFrame(schema={**dict.fromkeys(_ONLINE, pl.Utf8), "__ml": pl.Float64})
         sums = sums.head(0).with_columns(__ml=pl.lit(None, pl.Float64))
+    floors = _output_floor_units(fd, flows, arcs, n_arcs, us, ml)
     # Only the processes that keep online variables in this solve: a fix of one whose online the solve's
     # reduce_unit_detail_method leaves out holds nothing (online_fix_eq has no cell for it).
     held = online.join(units.select(*_ONLINE, "integer"), on=_ONLINE, how="inner").with_columns(__n=_held())
@@ -338,6 +346,10 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
                                                                      pl.col("__n").alias("__units"))
     cells = pl.concat([cells, fixed_online.join(cells.select(_ONLINE), on=_ONLINE, how="anti")],
                       how="vertical_relaxed")
+    if floors is not None:
+        cells = (cells.join(floors, on=_ONLINE, how="left")
+                 .with_columns(pl.min_horizontal("__units", _whole(pl.col("__floor"))).alias("__units"))
+                 .drop("__floor"))
     lower = cells.filter(pl.col("__n").is_not_null()
                          & (pl.col("__units") < pl.col("__n") - _TOL * pl.max_horizontal(pl.lit(1.0), pl.col("__n"))))
     if lower.height > 0:
@@ -356,12 +368,34 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
     return flows, online
 
 
+def _output_floor_units(fd: "FlexData", flows: pl.DataFrame, arcs: pl.DataFrame, n_arcs: pl.DataFrame,
+                        us: pl.DataFrame, ml: pl.DataFrame) -> "pl.DataFrame | None":
+    """``(p, d, t, __floor)``: the units online the fixed outputs of a multi-output unit keep above their per-output
+    floor (``minFlow_output_floor``: F_k ≥ n · min_load · capacity_min_coeff_k · unitsize), n ≤ min_k F_k /
+    (min_load · capacity_min_coeff_k · unitsize) over its fixed outputs k; ``None`` without any."""
+    cmin = getattr(fd, "p_process_sink_min_capacity_coef", None)
+    if cmin is None or cmin.frame.height == 0 or ml.height == 0:
+        return None
+    multi = arcs.join(n_arcs.filter(pl.col("__n") >= 2).select("p"), on="p", how="semi")
+    coef = (_utf8(cmin.frame.select("p", "sink", pl.col("value").cast(pl.Float64).alias("__c")))
+            .filter(pl.col("__c") > 0.0).join(multi, on=["p", "sink"], how="inner"))
+    if coef.height == 0:
+        return None
+    floors = (flows.join(coef.select(*_ARC, "__c"), on=_ARC, how="inner").join(us, on="p", how="left")
+              .join(ml, on=_ONLINE, how="inner")
+              .group_by(_ONLINE).agg((pl.col("value") / pl.col("us").fill_null(1.0)
+                                      / (pl.col("__ml") * pl.col("__c"))).min().alias("__floor")))
+    return floors if floors.height > 0 else None
+
+
 def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
                                      unit_level: str = "none") -> "dict[str, pl.DataFrame] | None":
     """Lower the market fixes of the roll *roll* of the stage *stage* (``p_fix_flow``, ``p_fix_online``) to what
-    its data allow (module docstring); note W-0599.  Returns the lowered cells ``{"flow": [process, source, sink,
-    period, step, before, after], "online": [process, period, step, before, after]}`` for the fix ledger
-    (``FixLedger.lower``), ``None`` when nothing is lowered.  Released cells are not in it."""
+    its data allow (module docstring); note W-0599.  Returns, for the fix ledger, ``{"lowered": {"flow": [process,
+    source, sink, period, step, before, after], "online": [process, period, step, before, after]}, "released":
+    {"flow": [process, source, sink, period, step]}}`` (``FixLedger.lower``; ``FixLedger.release``: the storage fixes
+    released for the rest of their window, at their first released step), ``None`` when nothing is lowered or
+    released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
     flow0, online0 = _rows(getattr(fd, "p_fix_flow", None)), _rows(getattr(fd, "p_fix_online", None))
     if flow0 is None and online0 is None:
         return None
@@ -376,6 +410,11 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
     units = _online_units(fd, unit_level)
     online = _online_caps(online, units, log)
     flows, online = _min_load(fd, flows, online, units, unit_level, log)
+    from flextool.engine.preprocess.flex_data._fix_storage import storage_forward_check
+    checked, released = storage_forward_check(fd, flows, online, log)
+    if released.height > 0 or not checked.select("value").equals(flows.select("value")):
+        # A lowered discharge may fall below the min load of fixed units online: the coupling again.
+        flows, online = _min_load(fd, checked, online, units, unit_level, log)
     if not log.lines:
         return None
     if flow0 is not None:
@@ -391,7 +430,8 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
                 .select(*keys, "__before", "value")
                 .rename({"p": "process", "d": "period", "t": "step", "__before": "before", "value": "after"}))
 
-    return {"flow": lowered(flows, _FLOW), "online": lowered(online, _ONLINE)}
+    return {"lowered": {"flow": lowered(flows, _FLOW), "online": lowered(online, _ONLINE)},
+            "released": {"flow": released.rename({"p": "process", "d": "period", "t": "step"})}}
 
 
 def market_min_time_rows_between_fixes(fd: "FlexData") -> None:

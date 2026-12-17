@@ -230,8 +230,9 @@ class RunnerState:
     # ramp flow starts cold; any other missing online carry raises.
     current_carry_online_left_out: frozenset = frozenset()
     # The current sub-solve's roll of a market stage (``_market_clock.StageRoll``, set by ``_run_model``; ``None`` for
-    # any other sub-solve) and the fixes the cascade lowered to its data when it loaded it (``flex_data._fix_caps``),
-    # which ``_run_model`` hands to the fix ledger after the roll solves.
+    # any other sub-solve) and the fixes the cascade lowered to its data or released when it loaded it
+    # (``flex_data._fix_caps``: ``{"lowered": …, "released": …}``), which ``_run_model`` hands to the fix ledger after
+    # the roll solves.
     current_market_roll: object | None = None
     current_fix_lowered: dict | None = None
     # Per-level Provider cache — keyed by :func:`compute_level_key`.
