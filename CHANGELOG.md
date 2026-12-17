@@ -38,11 +38,22 @@ them.
   and units online is lowered, per entity and time step, to what that stage's own data allow, keeping its sign: a
   flow to its capacity times `availability` or to its profile limit (a lower wind forecast), the units online to the
   units available (an outage), and where a unit's fixed flow is below the `min_load` of its fixed units online, the
-  units online to those the flow keeps running and the flow to what they produce.  A flow fix below a `lower_limit`
-  or `fixed` profile is released.  A lowered fix stays lowered for the later stages; the run log lists each one
-  (note W-0599).  Ramp limits and minimum up / down times between two fixed time steps are not enforced; they apply
-  where a fixed time step meets a free one.  A storage that cannot follow its fixed flows still makes the solve
-  infeasible in this version.
+  units online to those the flow keeps running and the flow to what they produce (also where a fixed output is below
+  its `capacity_min_coeff` share of that minimum).  A flow fix below a `lower_limit` or `fixed` profile is released.
+  A lowered fix stays lowered for the later stages; the run log lists each one (note W-0599).  Ramp limits and
+  minimum up / down times between two fixed time steps are not enforced; they apply where a fixed time step meets a
+  free one.
+- **A storage follows its fixed flows only as far as its level allows.**  A stage starts from the realized storage
+  level, so before a roll is solved the level of each storage whose charge or discharge is fixed is followed forward
+  (inflow, self-discharge and efficiencies included): a fixed discharge that would take it below its minimum (a
+  charge above its maximum) is lowered to what the level allows; where the storage also has flows the stage decides
+  freely, or several fixed flows could be lowered, the fixes of the storage's units and connections are released for
+  the rest of their fixing window.  The run log lists them (note W-0599).
+- **A fix that a stage still cannot hold costs the node's penalty.**  What the lowering does not see (a user
+  constraint, a flow group limit, a connection capacity shared with other flows, a storage's end level) may still
+  conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it, and pays for
+  the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit without an output
+  takes from) — no new parameter.  The run log lists each such fix with what was held (note W-0700).
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 

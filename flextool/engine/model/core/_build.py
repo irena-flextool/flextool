@@ -58,6 +58,7 @@ from flextool.engine.model.core._storage_holding import _eq_storage_holding
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._objective import (
     _obj_balance_slack,
+    _obj_flow_fix_slack,
     _obj_co2_price,
     _obj_co2_price_noEff,
     _obj_commodity,
@@ -167,6 +168,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _profile_fees.add_constraints,
         # ── core objective terms ──
         _obj_balance_slack,
+        _obj_flow_fix_slack,
         _obj_commodity,
         _obj_co2_price,
         _obj_co2_price_noEff,

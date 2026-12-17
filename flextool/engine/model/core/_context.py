@@ -322,6 +322,10 @@ class _Build:
     vq_state_up: Var | None = None
     vq_state_down: Var | None = None
     vq_follow_quantity_short: Var | None = None
+    # The last-resort slack of a market stage's flow fixes (core._flows._eq_flow_fix; on every fine step of a coarse
+    # process) and its price per cell: penalty of the node the fixed arc feeds × unitsize (CUR/MWh per unit).
+    vq_flow_fix: Var | None = None
+    flow_fix_price: Param | None = None
     # The shortfall price (CUR/MWh) of each vq_follow_quantity_short cell (_storage_links._follow_price).
     follow_price: Param | None = None
     v_state: Var | None = None

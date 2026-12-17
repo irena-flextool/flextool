@@ -255,6 +255,43 @@ class FixLedger:
             self.rows[kind] = rows.join(ended, on="slot", how="anti")
 
 
+def report_fix_slack(sol, flex_data, roll: str, stage: str) -> None:
+    """Note W-0700 (``run_log`` details) for each fixed flow of the solved market roll *roll* of the stage *stage*
+    that its last-resort slack broke (``vq_flow_fix`` above its noise floor): the fix, what the roll held and the
+    node whose penalty priced the difference.  A broken fix is not written back to the ledger (the next roll judges
+    it again)."""
+    from flextool import run_warnings
+    from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._solution_noise import family_threshold
+
+    values = var_values(sol, flex_data, "vq_flow_fix")
+    fix = getattr(flex_data, "p_fix_flow", None)
+    if values is None or values.height == 0 or fix is None:
+        return
+    keys = ("p", "source", "sink", "d", "t")
+    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
+    used = (_utf8(values.select(*keys, pl.col("value").cast(pl.Float64)), keys)
+            .join(unitsize, on="p", how="left")
+            .with_columns((pl.col("value") * pl.col("__us").fill_null(1.0)).alias("__mw"),
+                          (family_threshold(sol, "vq_flow_fix") * pl.col("__us").fill_null(1.0)).alias("__floor"))
+            .filter(pl.col("__mw") > pl.max_horizontal(pl.col("__floor"), pl.lit(1e-6)))
+            .join(_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64).alias("__fix")), keys), on=list(keys),
+                  how="inner")
+            .sort(list(keys)))
+    if used.height == 0:
+        return
+    lines: dict[str, list[str]] = {}
+    for row in used.iter_rows(named=True):
+        fixed, mw = row["__fix"], row["__mw"]
+        node = row["source"] if row["sink"] == row["p"] or fixed < 0.0 else row["sink"]
+        held = fixed - mw if fixed > 0.0 else fixed + mw
+        lines.setdefault(row["p"], []).append(
+            f"{roll}: step ({row['d']}, {row['t']}) {row['p']} ({row['source']} -> {row['sink']}): fixed {fixed:.6g} "
+            f"MW, held {held:.6g} MW ({mw:.6g} MW at the penalty of {node})")
+    run_warnings.note("W-0700", sorted(lines), solve=stage, run_log=True,
+                      details={p: "\n".join(text) for p, text in lines.items()})
+
+
 def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None") -> None:
     """Put the fixes of a sub-solve (``FixLedger.read``; ``None``: none) under the market provider keys.  Every
     sub-solve of a run with a market design gets them, so a level provider reused by the next sub-solve holds no
@@ -264,4 +301,5 @@ def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None") -> None:
         provider.put(key, frame if frame is not None else empty_fixes(kind))
 
 
-__all__ = ["FLOW", "FixLedger", "ONLINE", "empty_fixes", "fixed_arcs", "put_market_fixes", "stage_schedule"]
+__all__ = ["FLOW", "FixLedger", "ONLINE", "empty_fixes", "fixed_arcs", "put_market_fixes", "report_fix_slack",
+           "stage_schedule"]

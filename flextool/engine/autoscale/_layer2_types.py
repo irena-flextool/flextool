@@ -223,6 +223,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # The last-resort slack of a market stage's flow fix (flextool/engine/model/core/_flows.py _flow_fix_slack), in
+    # units of unitsize as v_flow.
+    "vq_flow_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
 
     # ── Benders (Option C) hand-built master families.  The hand master
     # (``master="hand"``) is built AUTOSCALE-OFF, so Layer 2 never scales

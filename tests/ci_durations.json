@@ -387,6 +387,7 @@
  "tests/engine/test_market_config.py": 30.0,
  "tests/engine/test_market_fixes.py": 70.0,
  "tests/engine/test_market_lowering.py": 60.0,
+ "tests/engine/test_market_storage.py": 45.0,
  "tests/engine/test_max_flow_unconstrained_override.py": 9.9,
  "tests/engine/test_meta_provider_invariants.py": 27.3,
  "tests/engine/test_minload_per_unit.py": 98.7,

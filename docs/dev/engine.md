@@ -1647,8 +1647,21 @@ separate_dispatch pins, a market fix being capped already; its up-time carry cut
 `market_min_time_rows_between_fixes` trims the min up / down look-backs whose start-ups or shut-downs follow from
 fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
 steps.  After the roll solves `native_run_model` calls `FixLedger.lower` (each covered clock step × after / before),
-so later rolls read the lowered value (one-way).  M2b adds the storage forward check as a further step of
-`market_fixes_yield_to_stage_data` and the node-penalty slack as a term of `flow_fix_eq`.
+so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
+multi-output unit (`capacity_min_coeff`).
+
+**Storages and the last resort** (design §4 rules 3–4).  After the min-load coupling
+`flex_data._fix_storage.storage_forward_check` follows each forward-chained storage state node from its carried
+(`roll_continue_state`) or `fix_start` level with the recursion of `nodeBalance_eq`
+(`S_t = (S⁻·(1 − β) + inflow + Σ c·x·Δt) / (1 + α)`, free arcs as ranges, bounds from `maxState` and the hard state
+profiles): one fixed discharge (charge) and nothing free → lowered to keep the level in bounds; otherwise the fixes of
+every process with an arc at the node are released from that step and `FixLedger.release` drops them up to the end of
+their window (ledger rows keep `until`, the writer's delivery end); the min-load coupling then runs again.  The cascade's
+`current_fix_lowered` is `{"lowered": …, "released": …}`.  `flow_fix_eq` carries `vq_flow_fix` ∈ [0, |F| / unitsize]
+(sign of F), priced in `_obj_flow_fix_slack` at the penalty of the node the arc feeds (`penalty_up` of the sink, of
+the source for a negative 2-way fix; `penalty_down` of the source of a unit with no output; none where that side is
+off); after the roll solves `report_fix_slack` notes each use (W-0700).  Coarse nodes, blocks, representative and
+cyclic storages and the storage end rows are left to the slack.
 
 ## Public API
 

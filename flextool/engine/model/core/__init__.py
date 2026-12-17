@@ -39,6 +39,8 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_exact_forward[p,d,t]               exclusive_mip connection forward (a built-in storage's [_exact]
                                        charging), binary
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
+  vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
+                                       flow_fix_eq); × unitsize = MW
                                        (units online, start-ups, reserves, directions, angles and the inertia /
                                        non-synchronous slacks of coarse entities: one column per coarse step)
   v_trade[c,n,d,i]                     commodity bought in tier i; × commodity unitsize = MWh [_commodity_ladder]
@@ -83,7 +85,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       storage_state_end_match[_share] (forward chains whose start the solve decides);
                       storage_state_solve_horizon_reference_value
   Profiles            profile_flow_{upper_limit,lower_limit,fixed}
-  Objective           balance slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
+  Objective           balance slack penalty, flow-fix slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
                       ramp cost, storage reference price, invest/divest annuities, existing fixed cost (optional
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]

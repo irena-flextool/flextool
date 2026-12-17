@@ -273,12 +273,14 @@ def _eq_max_output_sum(b: _Build) -> None:
 
 
 def _eq_flow_fix(b: _Build) -> None:
-    """The flows a roll of a market stage holds (``p_fix_flow``)."""
+    """The flows a roll of a market stage holds (``p_fix_flow``), each with its last-resort slack."""
     # ─── EQ. ─── flow_fix_eq ─────────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t] = p_fix_flow[p,s,k,d,t] / unitsize[p]
-    #   ∀ (p,s,k,d,t) ∈ pss_dt with a p_fix_flow value (a coarse process: the first fine step of each coarse step)
-    # v_flow_back only on the 2-way 1-variable arcs (twoway1var_arcs): their signed flow is fixed.
+    # v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t] + sign(F)·vq_flow_fix[p,s,k,d,t] = F[p,s,k,d,t] / unitsize[p]
+    #   ∀ (p,s,k,d,t) ∈ pss_dt with a p_fix_flow value F (MW; a coarse process: the first fine step of each coarse
+    #   step)
+    # v_flow_back only on the 2-way 1-variable arcs (twoway1var_arcs): their signed flow is fixed; vq_flow_fix only
+    # where F ≠ 0 and the node the arc feeds has a penalty on that side (VAR. vq_flow_fix).
     # In a roll of a market stage, holds the flows (MW) an earlier planning roll of its design fixed for this step
     # (solve._fix_ledger: the arcs into a node of the units and connections its fixes select — a unit's outputs, every
     # arc of a connection — or a unit's arcs from a node when it has no output; the duration-weighted mean of the
@@ -286,7 +288,10 @@ def _eq_flow_fix(b: _Build) -> None:
     # where its fix covers part of a coarse step or changes within it (flex_data.coarse_pin_varies), so one row per
     # coarse step holds.  Before the build each fix is lowered to what the roll's own data allow (capacity ×
     # availability, profile limits, an indirect unit's output sum, the capacity of the fixed units online after min
-    # load; flex_data._fix_caps) and released below a lower-limit or fixed profile.
+    # load and per-output floors, a storage's level followed forward from its realized start; flex_data._fix_caps,
+    # flex_data._fix_storage) and released below a lower-limit or fixed profile or where a storage cannot follow
+    # its fixes.  What those rules do not see (user constraints, flow-group limits, connection couplings, storage
+    # end rows) the slack takes: it can only bring the flow from the fix towards 0, never past it or across 0.
     d = b.d
     fix = getattr(d, "p_fix_flow", None)
     if not b.has_proc or fix is None or fix.frame.height == 0:
@@ -309,8 +314,97 @@ def _eq_flow_fix(b: _Build) -> None:
         back = over.join(b.twoway1var_arcs, on=("p", "source", "sink"), how="semi")
         if back.height > 0:
             lhs["flow_back_neg"] = -Where(b.v_flow_back, back)
+    lhs.update(_flow_fix_slack(b, rows))
     b.m.add_cstr("flow_fix_eq", over=over, sense="==", lhs_terms=lhs,
                  rhs_terms={"target": Param(tuple(keys), rows)})
+
+
+def _flow_fix_slack(b: _Build, rows: pl.DataFrame) -> dict:
+    """The ``vq_flow_fix`` terms of ``flow_fix_eq`` over ``rows`` (its cells with the fix in unitsize units); sets
+    ``b.vq_flow_fix`` (on every fine step: ``_coarse_flows.alias``) and ``b.flow_fix_price``."""
+    d = b.d
+    keys = ["p", "source", "sink", "d", "t"]
+    slack = rows.filter(pl.col("value").abs() > 1e-12)
+    if slack.height == 0:
+        return {}
+    # The node the fixed arc feeds and the penalty side: the sink of an arc into a node (up: less flow there is a
+    # shortfall), the source of a negative fix (a 2-way flow from the sink); a unit with no output (k = p) takes from
+    # s: down (less taken is a surplus there).
+    feed = slack.with_columns(
+        pl.when(pl.col("sink").cast(pl.Utf8) == pl.col("p").cast(pl.Utf8)).then(pl.col("source").cast(pl.Utf8))
+        .when(pl.col("value") < 0.0).then(pl.col("source").cast(pl.Utf8))
+        .otherwise(pl.col("sink").cast(pl.Utf8)).alias("__n"),
+        pl.when(pl.col("sink").cast(pl.Utf8) == pl.col("p").cast(pl.Utf8)).then(pl.lit("down"))
+        .otherwise(pl.lit("up")).alias("__side"))
+    prices = []
+    for side in ("up", "down"):
+        penalty = getattr(d, f"p_penalty_{side}", None)
+        if penalty is None:
+            continue
+        frame = penalty.frame.select(pl.col("n").cast(pl.Utf8).alias("__n"), pl.col("d").cast(pl.Utf8).alias("_d"),
+                                     pl.col("t").cast(pl.Utf8).alias("_t"), pl.col("value").cast(pl.Float64)
+                                     .alias("__pen"))
+        off = getattr(d, f"nodeBalance_penalty_{side}_off", None)
+        if off is not None and off.height > 0:
+            frame = frame.join(off.select(pl.col("n").cast(pl.Utf8).alias("__n")), on="__n", how="anti")
+        prices.append(frame.with_columns(__side=pl.lit(side)))
+    if not prices:
+        return {}
+    unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
+                                         pl.col("value").cast(pl.Float64).alias("__us"))
+    priced = (_utf8_keys(feed.lazy(), keys)
+              .join(pl.concat(prices).lazy(), on=["__n", "_d", "_t", "__side"], how="inner")
+              .join(unitsize.lazy(), on="_p", how="left")
+              .select(*keys, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price"))
+              .collect())
+    if priced.height == 0:
+        return {}
+    cells = priced.select(keys)
+    # Every fine step of a coarse process's fixed coarse step (the alias index): the cost sums its fine steps.
+    fine = cells
+    if b.has_coarse_proc:
+        arcs = cells.select("p", "source", "sink").unique()
+        with_b = _coarse_flows._step_of(b, b.pss_dt.select(keys).join(arcs, on=["p", "source", "sink"], how="semi"))
+        t_dtype = cells.schema["t"]
+        fine = (with_b.with_columns(pl.coalesce(pl.col("b_first").cast(t_dtype, strict=False), pl.col("t"))
+                                    .alias("__t"))
+                .join(cells.rename({"t": "__t"}), on=["p", "source", "sink", "d", "__t"], how="semi")
+                .select(keys))
+    # ─── VAR. ─── vq_flow_fix ────────────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # 0 ≤ vq_flow_fix[p,s,k,d,t] ≤ |F[p,s,k,d,t]| / unitsize[p]
+    #   ∀ (p,s,k,d,t) a flow_fix_eq row with F ≠ 0 whose fed node n has a penalty on side σ (penalty_method not off
+    #   there): n = k, σ = up on an arc into a node with F > 0; n = s, σ = up for F < 0 (a 2-way 1-variable arc's flow
+    #   from k to s); n = s, σ = down on the arc of a unit with no output (k = p)
+    # The part of a market stage's flow fix the roll cannot hold, in units of unitsize: the last resort after the
+    # lowering rules (flex_data._fix_caps).  A coarse process has one column per coarse step, held over its fine
+    # steps (_coarse_flows.alias), as its flow.
+    bound = Param(tuple(keys), priced.select(*keys, pl.col("value").abs().alias("value")))
+    var = b.m.add_var("vq_flow_fix", tuple(keys), _coarse_flows.domain(b, fine), lower=0.0, upper=bound)
+    b.vq_flow_fix = _coarse_flows.alias(b, var, fine)
+    price_rows = fine.join(priced.select("p", "source", "sink", "d", "t", "__price")
+                           if not b.has_coarse_proc else
+                           _price_on_fine(b, priced, keys), on=keys, how="inner")
+    b.flow_fix_price = Param(tuple(keys), price_rows.rename({"__price": "value"}))
+    positive = priced.filter(pl.col("value") > 0.0).select(keys)
+    negative = priced.filter(pl.col("value") < 0.0).select(keys)
+    terms: dict = {}
+    if positive.height > 0:
+        terms["fix_slack"] = Where(var, positive)
+    if negative.height > 0:
+        terms["fix_slack_neg"] = -Where(var, negative)
+    return terms
+
+
+def _price_on_fine(b: _Build, priced: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+    """``priced`` (the slack's price on each first fine step of a coarse step) on every fine step of its step."""
+    t_dtype = priced.schema["t"]
+    with_b = _coarse_flows._step_of(b, b.pss_dt.select(keys).join(priced.select("p", "source", "sink").unique(),
+                                                                  on=["p", "source", "sink"], how="semi"))
+    return (with_b.with_columns(pl.coalesce(pl.col("b_first").cast(t_dtype, strict=False), pl.col("t")).alias("__t"))
+            .join(priced.select(*keys[:4], pl.col("t").alias("__t"), "__price"),
+                  on=["p", "source", "sink", "d", "__t"], how="inner")
+            .select(*keys, "__price"))
 
 
 # ---------------------------------------------------------------------------
