@@ -1,0 +1,207 @@
+"""Stochastic market stages: a stochastic stage fixes only what all its forecasts share, over its jump or its fixing
+window, whichever ends later (``specs/market_simulation/m4/spec.md``, hand derivations there).
+
+Tiny models built from the schema JSON (never a checked-in ``.sqlite``), with the helpers of ``test_market_fixes``.
+Timeline t01..t08, 1 h, one period p1; node ``elec`` (penalty 10 000 CUR/MWh both ways), demand 0 at t01 and 100 MW
+after.  ``coal`` 100 MW (one unit, integer online, min load 0.5), 10 CUR/MWh, start-up 40 CUR/MW (4 000); ``gas``
+100 MW at 30 CUR/MWh without online variables; ``wind`` 100 MW with an upper-limit profile, in the group ``sg`` with
+``include_stochastics``: forecasts ``high`` 0.5 and ``low`` 0 (weight 1 each) and the realized ``real`` 0.25, made at
+t01 and t05.  Group ``thermal`` = {coal}.
+"""
+from __future__ import annotations
+
+import polars as pl
+import pytest
+import spinedb_api as api
+
+from tests.engine._lp_rows import row_terms
+from tests.engine._unit_db import build, utf8
+from tests.engine.test_market_fixes import STEPS, design, fixes, online_of, run, series, stage, tmap
+
+pytestmark = pytest.mark.solver
+
+FORECAST = {"high": 0.5, "low": 0.0}
+REAL = 0.25
+TIMES = ("t01", "t05")
+#: The objective of a sub-solve is in CUR × 8 760 / 8 (eight hours represent a year).
+YEAR = 8760.0 / 8.0
+
+
+def _profile(times: tuple[str, ...] = TIMES) -> api.Map:
+    def made(value: float) -> api.Map:
+        return api.Map(list(times), [tmap({t: value for t in STEPS[STEPS.index(at):]}) for at in times],
+                       index_name="analysis_time")
+
+    names = [*FORECAST, "real"]
+    return api.Map(names, [made(FORECAST.get(b, REAL)) for b in names], index_name="branch")
+
+
+def branches(times: tuple[str, ...] = TIMES) -> api.Map:
+    def made(realized: str, weight: float) -> api.Map:
+        return api.Map(list(times), [api.Map([realized], [weight], index_name="realized") for _ in times],
+                       index_name="analysis_time")
+
+    return api.Map(["p1"], [api.Map(["high", "low", "real"], [made("no", 1.0), made("no", 1.0), made("yes", 0.0)],
+                                    index_name="branch")], index_name="period")
+
+
+def wind_case(startup_method: str = "integer", times: tuple[str, ...] = TIMES):
+    entities = [("unit", "coal"), ("unit", "gas"), ("unit", "wind"), ("unit__outputNode", ("coal", "elec")),
+                ("unit__outputNode", ("gas", "elec")), ("unit__outputNode", ("wind", "elec")), ("profile", "wp"),
+                ("unit__node__profile", ("wind", "elec", "wp")), ("group", "thermal"),
+                ("group__unit", ("thermal", "coal")), ("group", "sg"), ("group__unit", ("sg", "wind"))]
+    values = [("node", "elec", "inflow", series([0.0] + [-100.0] * 7)),
+              ("unit", "coal", "existing", 100.0), ("unit", "coal", "efficiency", 1.0),
+              ("unit", "coal", "startup_method", startup_method), ("unit", "coal", "startup_cost", 40.0),
+              ("unit", "coal", "min_load", 0.5),
+              ("unit__outputNode", ("coal", "elec"), "other_operational_cost", 10.0),
+              ("unit", "gas", "existing", 100.0), ("unit", "gas", "efficiency", 1.0),
+              ("unit__outputNode", ("gas", "elec"), "other_operational_cost", 30.0),
+              ("unit", "wind", "existing", 100.0), ("unit", "wind", "efficiency", 1.0),
+              ("profile", "wp", "profile", _profile(times)),
+              ("unit__node__profile", ("wind", "elec", "wp"), "profile_method", "upper_limit"),
+              ("group", "sg", "include_stochastics", "yes")]
+    return entities, values, [("unit", "coal"), ("unit", "gas"), ("unit", "wind"), ("profile", "wp")]
+
+
+def separate_dispatch_case():
+    return wind_case("integer_fix_in_uc")
+
+
+def da(jump: float = 4.0, horizon: float = 4.0, **extra) -> dict:
+    return {**stage(jump, horizon, fixes=fixes("online", "thermal"), stochastic_branches=branches(),
+                    dispatch_realization_method="within_solve"), **extra}
+
+
+def rt(jump: float = 1.0, horizon: float = 1.0, **extra) -> dict:
+    return {**stage(jump, horizon, stochastic_branches=branches()), **extra}
+
+
+def tied_cells(step, family: str = "non_anticipativity_online_integer") -> list[str]:
+    """The steps of the rows of *family* in the LP of a solved sub-solve (rebuilt from its data)."""
+    return sorted(name[:-1].split(",")[-1] for name in row_terms(build(step.flex_data), family))
+
+
+@pytest.fixture(scope="module")
+def tied_run(tmp_path_factory) -> dict:
+    return run(tmp_path_factory.mktemp("tied"), wind_case, {"market": design("da", "rt"), "da": da(), "rt": rt()},
+               ["market"])
+
+
+def test_the_forecasts_share_the_fixed_units_online(tied_run):
+    """Per forecast coal would stay off under ``high`` (4 000 + 1 500 > 4 500 of gas) and start under ``low``
+    (4 000 + 3 000 < 9 000); tied, the expected 4 000 + 2 250 < 6 750 starts it in both: online 0, 1, 1, 1 in each
+    forecast, objective 6 250."""
+    step = tied_run["da_roll_0"]
+    for forecast in ("p1_high", "p1_low"):
+        rows = utf8(step.solution.value("v_online_integer")).filter((pl.col("p") == "coal")
+                                                                    & (pl.col("d") == forecast)).sort("t")
+        assert rows["value"].round(6).to_list() == [0.0, 1.0, 1.0, 1.0], forecast
+    assert step.obj / YEAR == pytest.approx(6250.0)
+    assert tied_cells(step) == ["t01", "t02", "t03", "t04"]
+
+
+def test_real_time_holds_the_shared_decision(tied_run):
+    """rt alone would run gas at t02 (4 000 > 20 · 75); it holds coal online from t02 (start-up 4 000 + 750)."""
+    on = {t: online_of(s, "coal")[t] for name, s in tied_run.items() if name.startswith("rt_roll_")
+          for t in online_of(s, "coal")}
+    assert on == dict(zip(STEPS, [0.0] + [1.0] * 7))
+    assert tied_run["rt_roll_1"].obj / YEAR == pytest.approx(4750.0)
+
+
+def test_a_fixing_window_longer_than_the_jump_extends_the_tie(tmp_path):
+    """da jump 4, horizon 8, fixing 6: da0 ties t01..t06; da1 (t05..t08, its tie cut at the clock end) holds t05 and
+    t06 by da0's fix, so it ties only t07 and t08 (a fixed cell is held in every forecast by its fix)."""
+    steps = run(tmp_path, wind_case, {"market": design("da", "rt"), "da": da(horizon=8.0, fixing_duration=6.0),
+                                      "rt": rt()}, ["market"])
+    assert tied_cells(steps["da_roll_0"]) == STEPS[:6]
+    assert tied_cells(steps["da_roll_1"]) == STEPS[6:]
+    assert sorted(utf8(steps["da_roll_1"].flex_data.p_fix_online.frame)["d"].unique().to_list()) == [
+        "p1_high", "p1_low"]
+
+
+def test_a_fixing_window_as_long_as_the_jump_ties_the_jump(tmp_path):
+    steps = run(tmp_path, wind_case, {"market": design("da", "rt"), "da": da(horizon=8.0), "rt": rt()}, ["market"])
+    assert tied_cells(steps["da_roll_0"]) == STEPS[:4]
+
+
+def _objectives(steps: dict, prefix: str) -> list[float]:
+    return [round(s.obj / YEAR, 6) for name, s in steps.items() if name.startswith(prefix)]
+
+
+@pytest.mark.parametrize("horizon", [4.0, 6.0])
+def test_two_stages_reproduce_separate_dispatch(tmp_path, horizon):
+    """The rolling separate_dispatch solve (coal ``integer_fix_in_uc``) is the design [da (within_solve, fixes the
+    units online of thermal), rt (the same jump and horizon)]: rt is deterministic when the horizon ends with the jump,
+    else a within_solve realization stage looking ahead with the forecasts made at the end of its jump."""
+    uc = {"solve_mode": "rolling_window", **stage(4.0, horizon, stochastic_branches=branches(),
+                                                  dispatch_realization_method="separate_dispatch")}
+    reference = run(tmp_path / "sd", separate_dispatch_case, {"uc": uc}, ["uc"])
+    real_time = rt(4.0, horizon) if horizon == 4.0 else rt(4.0, horizon, dispatch_realization_method="within_solve")
+    market = run(tmp_path / "md", wind_case, {"market": design("da", "rt"), "da": da(horizon=horizon),
+                                              "rt": real_time}, ["market"])
+    assert _objectives(market, "da_roll_") == _objectives(reference, "uc_roll_")
+    assert _objectives(market, "rt_roll_") == _objectives(reference, "uc__realized_dispatch_roll_")
+    assert len(_objectives(market, "rt_roll_")) == 2
+
+
+def test_a_stage_with_separate_dispatch_stops(tmp_path):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError, match="solve 'da'.*separate_dispatch"):
+        run(tmp_path, wind_case, {"market": design("da", "rt"),
+                                  "da": da(dispatch_realization_method="separate_dispatch"), "rt": rt()}, ["market"])
+
+
+def test_a_fixed_flow_is_the_same_in_every_forecast(tmp_path):
+    """da also fixes the flows of thermal: the coal flow F is one value in both forecasts (t02..t04).  Online, F ≥ 50
+    (min load) and F ≤ 50 under ``high`` (residual 50, more spills at 10 000): F = 50, gas 50 under ``low``:
+    4 000 + 3 · 500 + 0.5 · 3 · 1 500 = 7 750 > 6 750 = 0.5 · 3 · (1 500 + 3 000) with coal off.  So coal stays
+    off, its flow 0 in both forecasts; rt holds it (gas 75 MW at t02: 2 250)."""
+    two = tmap({"online": "thermal", "flow": "thermal"}, "decision_type")
+    steps = run(tmp_path, wind_case, {"market": design("da", "rt"), "da": da(fixes=two), "rt": rt()}, ["market"])
+    step = steps["da_roll_0"]
+    assert step.obj / YEAR == pytest.approx(6750.0)
+    assert tied_cells(step, "non_anticipativity_flow") == STEPS[:4]
+    assert tied_cells(step) == STEPS[:4]
+    flows = utf8(step.solution.value("v_flow")).filter(pl.col("p") == "coal")
+    assert flows["value"].abs().max() == pytest.approx(0.0, abs=1e-9)
+    assert steps["rt_roll_1"].obj / YEAR == pytest.approx(2250.0)
+    assert utf8(steps["rt_roll_1"].flex_data.p_fix_flow.frame)["value"].to_list() == [0.0]
+
+
+def reserve_case():
+    """wind_case with forecasts made every hour and the upward reserve ``primary`` at ``elec`` (group ``area``,
+    10 MW, penalty 50 CUR/MWh) that coal and gas can both provide (max_share 1)."""
+    entities, values, active = wind_case(times=tuple(STEPS))
+    entities += [("reserve", "primary"), ("group", "area"), ("group__node", ("area", "elec")),
+                 ("reserve__upDown__group", ("primary", "up", "area")),
+                 ("reserve__upDown__unit__node", ("primary", "up", "coal", "elec")),
+                 ("reserve__upDown__unit__node", ("primary", "up", "gas", "elec"))]
+    values += [("reserve__upDown__group", ("primary", "up", "area"), "reserve_method", "timeseries_only"),
+               ("reserve__upDown__group", ("primary", "up", "area"), "reservation", series([10.0] * 8)),
+               ("reserve__upDown__group", ("primary", "up", "area"), "penalty_reserve", 50.0),
+               ("reserve__upDown__unit__node", ("primary", "up", "coal", "elec"), "max_share", 1.0),
+               ("reserve__upDown__unit__node", ("primary", "up", "gas", "elec"), "max_share", 1.0)]
+    return entities, values, active
+
+
+def test_reserve_awards_are_tied_and_held_in_every_forecast(tmp_path):
+    """da fixes the reserve awards of thermal: only coal's awards are tied across its forecasts (gas is not fixed),
+    over t01..t04.  The realization stage looks ahead (within_solve, jump 1, horizon 2): each roll holds coal's award
+    at its realized step (the period label) and at the next step in each forecast copy, at the value da fixed."""
+    every = tuple(STEPS)
+    real_time = rt(1.0, 2.0, stochastic_branches=branches(every), dispatch_realization_method="within_solve")
+    steps = run(tmp_path, reserve_case, {"market": design("da", "rt"),
+                                         "da": da(fixes=fixes("reserve", "thermal"),
+                                                  stochastic_branches=branches(every)),
+                                         "rt": real_time}, ["market"])
+    rows = row_terms(build(steps["da_roll_0"].flex_data), "non_anticipativity_reserve")
+    assert sorted(name[:-1].split(",")[-1] for name in rows) == STEPS[:4]
+    assert all(name.startswith("non_anticipativity_reserve[coal,") for name in rows)
+    award = utf8(steps["da_roll_0"].solution.value("v_reserve")).filter(
+        (pl.col("p") == "coal") & (pl.col("d") == "p1_high")).sort("t")
+    fixed = utf8(steps["rt_roll_1"].flex_data.p_fix_reserve.frame).sort("d", "t")
+    assert fixed.select("d", "t").rows() == [("p1", "t02"), ("p1_high", "t03"), ("p1_low", "t03")]
+    by_step = dict(zip(award["t"].to_list(), award["value"].to_list()))
+    assert fixed["value"].to_list() == pytest.approx([by_step["t02"], by_step["t03"], by_step["t03"]])

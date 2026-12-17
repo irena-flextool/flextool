@@ -298,7 +298,9 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
     pairs the column of a forecast's coarse step with the reference forecast's column at the same step, which is
     one value per step only where both forecasts cut the tied steps into the same coarse steps.  Such a process
     keeps the solve's step.  Under the ``uc_only`` role (solve (1) of separate_dispatch,
-    ``_non_anticipativity.na_role``) only the units online of the ``_fix_in_uc`` processes are tied."""
+    ``_non_anticipativity.na_role``) only the units online of the ``_fix_in_uc`` processes are tied; under the
+    ``market`` role (a roll of a stochastic planning stage) the units online, reserve awards and flows of the processes
+    its stage fixes."""
     from flextool.engine.model._non_anticipativity import na_role, reference_forecasts
 
     d = flex_data
@@ -308,13 +310,16 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
     forecasts = [(a, f) for a, f in reference_forecasts(d) if len(f) >= 2]
     if not forecasts:
         return set()
-    if na_role(d) == "uc_only":
+    role = na_role(d)
+    if role == "uc_only":
         procs = _frame_values(d.process_online, "p") & _frame_values(d.process_online_fix_in_uc, "p")
+    elif role == "market":
+        procs = _market_tied_processes(d)
     else:
         procs = _frame_values(d.process_online, "p") | _frame_values(
             getattr(d, "process_reserve_upDown_node_active", None), "p")
     gn, gs = structural_group_node(d), d.groupStochastic
-    if na_role(d) != "uc_only" and all(f is not None and f.height > 0 for f in (gn, gs, d.nodeBalance)):
+    if role == "full" and all(f is not None and f.height > 0 for f in (gn, gs, d.nodeBalance)):
         nodes = (_frame_values(gn.join(gs.select("g").unique(), on="g", how="semi"), "n")
                  & _frame_values(d.nodeBalance, "n"))
         arcs = pss.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "source", "sink")))
@@ -339,6 +344,22 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
              .join(ref, on=["p", "d_ref", "t"], how="left")
              .filter(pl.col("__b_ref").is_null() | (pl.col("__b_ref") != pl.col("b_first"))))
     return set(part["p"].to_list()) | set(other["p"].to_list())
+
+
+def _market_tied_processes(d: "FlexData") -> set[str]:
+    """The processes a roll of a stochastic planning stage ties a decision of (``na_market_ties``; a decision type
+    of every process: the online processes, the reserve providers or every process)."""
+    ties = d.na_market_ties
+    every = {"online": _frame_values(d.process_online, "p"),
+             "reserve": _frame_values(getattr(d, "process_reserve_upDown_node_active", None), "p"),
+             "flow": _frame_values(d.process_source_sink, "p")}
+    procs: set[str] = set()
+    for kind, names in every.items():
+        rows = ties.filter(pl.col("kind") == kind)
+        if rows.height == 0:
+            continue
+        procs |= names if rows["p"].null_count() > 0 else names & _frame_values(rows, "p")
+    return procs
 
 
 def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:

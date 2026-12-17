@@ -181,15 +181,12 @@ def test_without_reserves_the_decision_types_are_online_and_flow(tmp_path) -> No
 
 
 def test_what_a_stage_needs_to_run(tmp_path) -> None:
-    """A stage runs on its own period_timeset; the realization realizes its realized_periods; a stage is deterministic
-    (stochastic stages come with the stochastic stage clock)."""
-    branches = api.Map(["p1"], [api.Map(["b"], [api.Map(["t1"], [api.Map(["yes"], [1.0], index_name="realized")],
-                                                       index_name="analysis_time")], index_name="branch")],
-                       index_name="period")
-    msg = _error(tmp_path, intraday={"period_timeset": None, "stochastic_branches": branches},
+    """A stage runs on its own period_timeset; the realization realizes its realized_periods; a stage is no
+    separate_dispatch solve (the design dispatches separately through its stages)."""
+    msg = _error(tmp_path, intraday={"period_timeset": None, "dispatch_realization_method": "separate_dispatch"},
                  real_time={"realized_periods": None})
     assert "solve 'intraday'" in msg and "no period_timeset" in msg
-    assert "solve 'intraday'" in msg and "stochastic_branches" in msg
+    assert "solve 'intraday'" in msg and "dispatch_realization_method separate_dispatch" in msg
     assert "solve 'real_time'" in msg and "no realized_periods" in msg
 
 

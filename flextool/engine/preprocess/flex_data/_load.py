@@ -710,6 +710,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             except pl.exceptions.NoDataError:
                 flex_data.realized_invest_periods = []
         flex_data.na_online_fix_in_uc = _na_online_fix_in_uc(sd, provider=provider)
+        flex_data.na_market_ties = _na_market_ties(provider)
         # ``node__storage_nested_method`` lives in solve_data/ for
         # cascade solves; fall back to input/ if not yet copied.  Explicit
         # ``is None`` chain (DataFrame is non-truthy in polars).
@@ -1129,6 +1130,30 @@ def _na_online_fix_in_uc(sd: Path, *, provider: "object | None" = None) -> bool:
         return False
     return (frame is not None and "value" in frame.columns
             and "yes" in frame["value"].cast(pl.Utf8).to_list())
+
+
+def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":
+    """``(kind, p)`` Utf8 of ``solve_data/market_ties`` (``emit_market_ties``: the decision types the stage of a
+    stochastic planning roll fixes, each with its group) with each group resolved to its units and connections
+    (``input/group__process``), p null for ``all``; ``None`` when the solve is no such roll."""
+    from flextool.engine.input._market_config import ALL
+
+    if provider is None or not provider.has("solve_data/market_ties"):
+        return None
+    ties = provider.get("solve_data/market_ties")
+    if ties is None or ties.height == 0:
+        return None
+    ties = ties.select(pl.col("kind").cast(pl.Utf8), pl.col("group").cast(pl.Utf8))
+    members = (provider.get("input/group__process") if provider.has("input/group__process") else None)
+    every = ties.filter(pl.col("group") == ALL).select("kind", p=pl.lit(None, dtype=pl.Utf8))
+    named = ties.filter(pl.col("group") != ALL)
+    if members is not None and members.height > 0 and named.height > 0:
+        members = members.select(pl.all().cast(pl.Utf8))
+        members = members.select(pl.col(members.columns[0]).alias("group"), pl.col(members.columns[1]).alias("p"))
+        named = named.join(members, on="group", how="inner").select("kind", "p")
+    else:
+        named = every.clear()
+    return pl.concat([every, named]).unique().sort("kind", "p", nulls_last=True)
 
 
 def _overlay_handoff(flex_data: "FlexData", handoff,

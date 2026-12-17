@@ -184,9 +184,10 @@ def emit_per_solve_sets(
     truth read back by ``_branch.dt_non_anticipativity_lf``:
 
     * ``None``  -> the committed window: ``realized_dispatch u
-      committed_in_fan u fix_storage`` (``committed_in_fan`` = the cells the
+      committed_in_fan u fix_storage u market_tie_cells`` (``committed_in_fan`` = the cells the
       solve commits inside its fan, keyed on the period label, which has no
-      dispatch of its own);
+      dispatch of its own; ``market_tie_cells`` = the label cells a roll of a
+      stochastic planning stage of a market design ties);
     * ``[]``    -> header-only (empty) set -> operations free from t0 (all
       four non_anticipativity_* families off): an investment solve with
       forecasts.
@@ -389,7 +390,11 @@ def emit_per_solve_sets(
                          ["period", "time"], provider=provider)
         b_df = _read_csv(solve_data_dir / "plan_timesteps.csv",
                          ["period", "time"], provider=provider)
-        for src in (a_df, c_df, b_df):
+        # A roll of a stochastic planning stage of a market design ties its fans' label cells up to the later of
+        # the end of its jump and the end of its fixing window (``solve_data/market_tie_cells``).
+        m_df = _read_csv(solve_data_dir / "market_tie_cells.csv",
+                         ["period", "time"], provider=provider)
+        for src in (a_df, c_df, b_df, m_df):
             for d, t in zip(src["period"].to_list(), src["time"].to_list()):
                 if d and t and (d, t) not in dtna_seen and d not in label_steps_own:
                     dtna_seen[(d, t)] = None

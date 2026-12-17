@@ -23,8 +23,7 @@ model with the same results, and a database without these extensions gets none o
   left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
   `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
   `rolling_duration` and decision times at starts of its time steps; the realization needs its `realized_periods`.
-  The stages write no results of their own yet; a market design contained in another solve and stochastic stages are
-  refused for now.
+  The stages write no results of their own yet; a market design contained in another solve is refused for now.
 - **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
   realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
   names (by `group__unit` and `group__connection`; `all`: every one) hold for its fixing window — from its decision
@@ -65,6 +64,16 @@ model with the same results, and a database without these extensions gets none o
   capacity the earlier stages held back produces energy.  A ramp limit between two time steps whose flows are both
   fixed still limits the reserve held on that flow (by the whole ramp room).  In Excel the parameter is on the new
   sheet `reserve`.
+- **Stochastic market stages.**  A stage with `stochastic_branches` and `dispatch_realization_method` `within_solve`
+  solves forecasts (without a method it reads only its `realized: yes` branch, as any solve; `separate_dispatch` on a
+  stage is refused: the stages are the separate dispatch).  Each roll of a stochastic stage other than the realization
+  solves the forecasts made at its decision time and fixes only what they all share: what its `fixes` select (units
+  online, reserve awards, flows) is the same in every forecast from the decision to the end of its jump or of its
+  fixing window, whichever is later — no new parameter — while the rest (storage use, the units it does not fix) is
+  decided per forecast.  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
+  ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
+  each forecast.  A day-ahead stage over forecasts with a real-time stage gives the same results as the equivalent
+  rolling `separate_dispatch` solve.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 

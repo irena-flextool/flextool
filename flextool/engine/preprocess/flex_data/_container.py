@@ -439,6 +439,10 @@ class FlexData:
     # True in solve (1) of separate_dispatch (``solve_data/na_online_fix_in_uc``): across the forecasts only the
     # units online of process_online_fix_in_uc are tied (model._non_anticipativity.na_role "uc_only").
     na_online_fix_in_uc: bool = False
+    # A roll of a stochastic planning stage of a market design (``solve_data/market_ties``): (kind, p) Utf8, the
+    # decision types its stage fixes (online, flow, reserve) and the process of each, p null for every process; across
+    # the forecasts only these are tied (model._non_anticipativity.na_role "market").  None for every other solve.
+    na_market_ties: pl.DataFrame | None = None
     # True when the solve's reduce_unit_detail_method relaxes integers (preprocess._reduce_detail): v_online_integer
     # and v_exact_forward are then declared continuous.  False (default): integer as authored.
     relax_integrality: bool = False

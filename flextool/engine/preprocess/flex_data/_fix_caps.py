@@ -435,6 +435,16 @@ def _reserve_caps(fd: "FlexData", awards: pl.DataFrame, log: _Lowering) -> pl.Da
     return _apply(awards, cap, _RESERVE, log, "MW", "reserve capability")
 
 
+def fixed_arcs(pss: pl.DataFrame) -> pl.DataFrame:
+    """``(p, source, sink)`` (Utf8) of the arcs a flow fix holds: the arcs into a node (sink not the process), and
+    the arcs from a node of a process that has none."""
+    arcs = _utf8(pss.select("p", "source", "sink")).unique()
+    into = arcs.filter(pl.col("sink") != pl.col("p"))
+    rest = (arcs.filter(pl.col("source") != pl.col("p"))
+            .join(into.select("p").unique(), on="p", how="anti"))
+    return pl.concat([into, rest]).unique().sort("p", "source", "sink")
+
+
 def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
                                      unit_level: str = "none") -> "dict[str, pl.DataFrame] | None":
     """Lower the market fixes of the roll *roll* of the stage *stage* (``p_fix_flow``, ``p_fix_online``) to what
@@ -539,4 +549,4 @@ def _without(frame: "pl.DataFrame | None", cells: pl.DataFrame) -> "pl.DataFrame
     return kept if kept.height > 0 else None
 
 
-__all__ = ["market_fixes_yield_to_stage_data", "market_min_time_rows_between_fixes"]
+__all__ = ["fixed_arcs", "market_fixes_yield_to_stage_data", "market_min_time_rows_between_fixes"]

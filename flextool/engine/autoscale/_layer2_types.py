@@ -767,6 +767,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "non_anticipativity_online_integer": CstrFamily(None),
     "non_anticipativity_online_linear": CstrFamily(None),
     "non_anticipativity_reserve": CstrFamily(None),
+    # The flows a roll of a stochastic planning stage of a market design fixes (role market).
+    "non_anticipativity_flow": CstrFamily(None),
 
     # ── Investment non-anticipativity (cross-branch invest/divest
     # equality). RHS = 0; skip per-row.

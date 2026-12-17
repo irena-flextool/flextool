@@ -79,6 +79,16 @@ def _top_level_solves(solve_cfg: Any) -> set[str]:
     return top
 
 
+def _is_realization_stage(solve_cfg: Any, solve: str) -> bool:
+    """Whether *solve* is the realization (last) stage of a market design the model runs: its rolls run on the
+    design's clock (``_run_model._market_clock``) from the top level, as the rolls of a top-level solve do."""
+    if not getattr(solve_cfg, "market_stages", None):
+        return False
+    from flextool.engine.input._market_config import designs_in_run
+
+    return any((solve_cfg.market_stages.get(d) or [None])[-1] == solve for d in designs_in_run(solve_cfg))
+
+
 def _contained_solves(solve_cfg: Any) -> set[str]:
     contained: set[str] = set()
     for children in (getattr(solve_cfg, "contains_solves", None) or {}).values():
@@ -97,7 +107,8 @@ def delayed_units(solve_cfg: Any) -> list[str]:
 def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool = False) -> RollMethod | None:
     """``"within_solve"`` or ``"separate_dispatch"`` when *solve* has realization rolls, else ``None``.
 
-    True only for a top-level solve (in ``model.solves``, neither nested in nor containing other solves) with an
+    True only for a top-level solve (in ``model.solves`` or the realization stage of a market design, neither nested
+    in nor containing other solves) with an
     explicit ``solve_mode`` ``rolling_window``, a non-empty ``stochastic_branches`` and
     ``dispatch_realization_method`` ``within_solve`` or ``separate_dispatch``, that has no author-declared
     realization solve
@@ -126,7 +137,9 @@ def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool =
     # Nested solves get no plan (D11): only a contained solve has a storage-usage fix from its parent
     # (node_storage_usage_fix_le / node_balance_fix_quantity_eq_lower), and its per-path cap is computed nowhere
     # (_nested_end_rows stops at the jump end).  Lifting this needs that cap first.
-    if solve not in _top_level_solves(solve_cfg) or solve in _contained_solves(solve_cfg):
+    if solve not in _top_level_solves(solve_cfg) and not _is_realization_stage(solve_cfg, solve):
+        return None
+    if solve in _contained_solves(solve_cfg):
         return None
     if (getattr(solve_cfg, "contains_solves", None) or {}).get(solve):
         return None

@@ -58,9 +58,18 @@ from flextool.engine.solve._realized_overlap import (
     warn_realized_invest_overlaps,
 )
 from flextool.engine.input._solve_state import compute_level_key
-from flextool.engine.input._market_config import designs_in_run, is_planning_stage
-from flextool.engine.solve._fix_ledger import FixLedger, put_market_fixes, realized_steps
-from flextool.engine.solve._run_model._market_clock import active_time, clock_steps
+from flextool.engine.input._market_config import designs_in_run, is_planning_stage, market_stage
+from flextool.engine.solve._fix_ledger import (
+    FixLedger,
+    forecast_labels,
+    on_realized_cells,
+    on_timeline,
+    put_market_fixes,
+    realized_steps,
+    schedule_on_timeline,
+    spread_to_periods,
+)
+from flextool.engine.solve._run_model._market_clock import active_time, clock_hours, clock_steps, tie_cells, tie_end
 
 # Native solve-tree expansion + stochastic branching + timeline helpers.
 from flextool.engine.solve._recursive_solve import (
@@ -393,6 +402,8 @@ def native_run_model(state, solver) -> int:
     _rdp_registry = getattr(state.solve, "realized_dispatch_parent", {}) or {}
     committed_in_fan_frames: dict[str, pl.DataFrame] = {}
     label_step_frames: dict[str, pl.DataFrame] = {}
+    market_tie_frames: dict[str, pl.DataFrame] = {}
+    _clock_hours: dict[str, dict] = {}
     for _s in all_solves:
         _times = fan_label_time_lists.get(_s)
         if _times is None:
@@ -405,6 +416,17 @@ def native_run_model(state, solver) -> int:
                 _times.plan, _cs, state.solve.plans_to_lower_solve_periods.get(_cs, [])),
         ]).unique(maintain_order=True)
         label_step_frames[_s] = solve_writers.derive_periods_steps(_times.active)
+        # A roll of a stochastic planning stage ties its forecasts from its decision time to the later of the end
+        # of its jump and the end of its fixing window (_market_clock.tie_end): what it fixes, all its forecasts
+        # share; a stage that fixes nothing ties nothing.
+        _roll = state.solve.market_rolls.get(_s)
+        _stage = market_stage(state.solve, _cs) if _roll is not None and not _roll.realization else None
+        if _stage is not None and _stage.fixes:
+            if _roll.design not in _clock_hours:
+                _clock_hours[_roll.design] = clock_hours(active_time(state, _roll.design))[0]
+            market_tie_frames[_s] = pl.DataFrame(
+                tie_cells(_times.active, _clock_hours[_roll.design], tie_end(_roll, _stage.jump)),
+                schema={"period": pl.Utf8, "step": pl.Utf8}, orient="row")
     realization_plans = {
         _s: _realization.build_realization_plan(
             _s, period__branch_lists.get(_s, []), _rdp_registry,
@@ -1152,6 +1174,11 @@ def native_run_model(state, solver) -> int:
             label_step_frames.get(solve),
             provider=sub_solve_provider,
         )
+        # A roll of a stochastic planning stage ties across its forecasts what its stage fixes (m4/spec.md).
+        solve_writers.emit_market_ties(
+            market_tie_frames.get(solve), (market_stage(state.solve, complete_solve[solve]).fixes
+                                           if solve in market_tie_frames else None),
+            provider=sub_solve_provider)
         # Solve (1) of separate_dispatch (single or rolling: the stochastic solve a realization solve follows) ties
         # across its forecasts only the units online of the _fix_in_uc units (``_non_anticipativity.na_role``).
         _plan = realization_plans.get(solve)
@@ -1619,11 +1646,16 @@ def native_run_model(state, solver) -> int:
         state.current_carry_online_left_out = _step_carriers["online_left_out"]
         # A roll of a market stage holds the unexpired fixes of the earlier planning rolls that cover its steps.
         _market_roll = state.current_market_roll = state.solve.market_rolls.get(solve)
+        # A stochastic roll reads the realized timeline of its design at its steps and holds each fix in every
+        # forecast (_fix_ledger.on_timeline / spread_to_periods).
+        _labels = forecast_labels(period__branch_lists.get(solve, []))
         if _ledgers is not None:
             _fixes = None
             if _market_roll is not None:
                 _ledgers[_market_roll.design].expire(_market_roll.decision)
-                _fixes = _ledgers[_market_roll.design].read(active_time_lists[solve])
+                _fixes = spread_to_periods(
+                    _ledgers[_market_roll.design].read(on_timeline(active_time_lists[solve], _labels)),
+                    active_time_lists[solve], _labels)
             # A realization roll releases the reserves with realization_release_method release at its realized steps.
             put_market_fixes(sub_solve_provider, _fixes, realized_steps(realized_time_lists.get(solve, {}))
                              if _market_roll is not None and _market_roll.realization else None)
@@ -1798,13 +1830,18 @@ def native_run_model(state, solver) -> int:
             if _market_roll is not None:
                 # The fixes this roll lowered stay lowered (_fix_ledger.FixLedger.lower), those it released for the
                 # rest of their window go (FixLedger.release), then a planning roll writes its own.
+                # A forecast's own lowering is not written back (_fix_ledger.on_realized_cells).
                 _yielded = state.current_fix_lowered or {}
-                _ledgers[_market_roll.design].lower(_yielded.get("lowered"), active_time_lists[solve])
-                _ledgers[_market_roll.design].release(_yielded.get("released"), active_time_lists[solve])
+                _timeline = on_timeline(active_time_lists[solve], _labels)
+                _ledgers[_market_roll.design].lower(on_realized_cells(_yielded.get("lowered"), _labels), _timeline)
+                _ledgers[_market_roll.design].release(on_realized_cells(_yielded.get("released"), _labels), _timeline)
                 state.current_fix_lowered = None
             if _planning:
+                # A stochastic planning roll writes its reference forecast under the fan's label (tied over the
+                # delivery window).
                 _ledgers[_market_roll.design].write(
-                    _market_roll, getattr(_own_handoff, "stage_schedule", None), active_time_lists[solve])
+                    _market_roll, schedule_on_timeline(getattr(_own_handoff, "stage_schedule", None),
+                                                       active_time_lists[solve], _labels), _timeline)
             _record_roll_starts(_rolling_storage, solve, _own_handoff)
             _record_scope_starts(_rolling_storage, solve, _own_handoff, period__branch_lists[solve])
             _record_usage(_rolling_storage, _instance_of[solve], _own_handoff, period__branch_lists[solve])

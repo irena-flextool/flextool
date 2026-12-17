@@ -402,6 +402,20 @@ def emit_na_online_fix_in_uc(uc_only: bool, *, provider) -> None:
           _to_utf8_frame(("value",), [("yes",)] if uc_only else []))
 
 
+def emit_market_ties(cells: "pl.DataFrame | None", fixes: "dict[str, str] | None", *, provider) -> None:
+    """Emit what a roll of a stochastic planning stage of a market design ties across its forecasts
+    (``specs/market_simulation/m4/spec.md``): ``solve_data/market_tie_cells`` (period, step), the cells of its fans'
+    period labels that start before the later of the end of its jump and the end of its fixing window (they join
+    the non-anticipativity window, ``_per_solve.emit_per_solve_sets``), and ``solve_data/market_ties`` (kind,
+    group), the decision types the stage fixes and the group (or ``all``) of each (the role ``market``,
+    ``model._non_anticipativity.na_role``).  Header-only for every other sub-solve, so a Provider shared by the
+    sub-solves of a level never keeps a previous roll's ties."""
+    _emit(provider, "solve_data/market_tie_cells.csv",
+          cells if cells is not None else _to_utf8_frame(("period", "step"), []))
+    _emit(provider, "solve_data/market_ties.csv",
+          _to_utf8_frame(("kind", "group"), sorted((fixes or {}).items()) if cells is not None else []))
+
+
 def _compute_first_and_last_periods(
     active_time_list: dict[str, list[tuple[str, ...]]],
     period__timesets_in_this_solve: list[tuple[str, str]],

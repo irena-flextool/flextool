@@ -1562,14 +1562,16 @@ Behaviours to know:
 
 The non-anticipativity constraints (`add_dispatch_constraints`
 in `_non_anticipativity.py`) close the LP back together at the anchor period across
-sibling branches — there are four families covering `v_state`,
-`v_online`, `v_reserve`, and `v_flow`. The implementation pins the
+sibling branches — the storage use (`v_flow` into a stochastic node), the first state and block
+starts (`v_state`), `v_online` and `v_reserve`; which of them a solve has is its role (`na_role`: `full`, `uc_only`
+for solve (1) of separate_dispatch, `market` for a roll of a stochastic planning stage, which adds
+`non_anticipativity_flow`). The implementation pins the
 sibling-branch variables via Var renaming (`d → b`) so the engine's
 join routes the same Var through two key columns at once.
 
 ### Realization rolls
 
-A top-level rolling solve with `stochastic_branches` and an explicit
+A top-level rolling solve (or the realization stage of a market design) with `stochastic_branches` and an explicit
 `dispatch_realization_method` `within_solve` or `separate_dispatch`
 (`_realization_tail.realization_roll_method`; not with an
 author-declared realization solve, nested solves or delayed units) is
@@ -1617,7 +1619,26 @@ does not record it in the `CarryRouter` and does not record the model-start stor
 starts from the realization's carriers.  Its rolling-storage instance bookkeeping (`_RollingStorage`, keyed by its
 own (stage, parent)) is kept.  A planning roll that no realization roll could use (delivery from the clock end, or
 after the last realization roll) is not made, so a design run ends with a realization roll.  Step 1b (the rolling
-separate_dispatch interleave) is independent of the stage clock.
+separate_dispatch interleave) is independent of the stage clock: a stage cannot be `separate_dispatch`
+(`_market_config`), so a market design never reaches it; the stage clock interleaves the stochastic and the realizing
+rolls at their own cadences instead.
+
+**Stochastic stages** (`m4/spec.md`).  A stage with `stochastic_branches` reads them by its
+`dispatch_realization_method` (deterministic: its realized branch).  A planning stage with `within_solve` fans out at
+each decision time (the plain rolling fan); `native_run_model` 3.1 puts its tie cells — the fan labels' steps from the
+decision to `_market_clock.tie_end` (the later of the jump end and the delivery end) — in
+`solve_data/market_tie_cells` (they join `dt_non_anticipativity`, `_per_solve`; not `committed_in_fan`, which feeds the
+committed-window check and the online carry of a predecessor) and the stage's `fixes` in `solve_data/market_ties`
+(`emit_market_ties`; FlexData `na_market_ties` (kind, p), p null for `all`).  Its role is `market`
+(`_non_anticipativity.na_role`): only the fixed decisions of the fixed processes are tied (online, reserve, and the new
+`non_anticipativity_flow` over `fixed_arcs`), never a cell an earlier fix already holds (`_without_fixed`: a fix
+lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
+(`_realization_tail.realization_roll_method` counts it as top level).  The ledger keeps the realized timeline: a
+stochastic roll reads it at its steps under their fan label (`_fix_ledger.on_timeline`) and puts each fix on every
+period with the step (`spread_to_periods`: the label and each forecast copy); a planning roll writes its reference
+forecast under the label (`schedule_on_timeline`); lowerings at forecast cells are not written back
+(`on_realized_cells`).  The realized-switch check and W-0508 skip planning stages (they realize nothing and decide
+with the forecasts made at their decision times).
 
 **The fix ledger** (`solve/_fix_ledger.py`, one `FixLedger` per design in `native_run_model`) carries what the
 planning stages fix.  It is not a handoff carrier: fixes outlive many rolls of faster stages, and planning rolls stay

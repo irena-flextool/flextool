@@ -143,6 +143,19 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
     return planned[:last + 1]
 
 
+def tie_end(roll: StageRoll, jump: float) -> float:
+    """The end (hour) of the non-anticipativity tie of a roll of a stochastic planning stage with the decision
+    interval *jump*: the later of the end of its jump and the end of its fixing window (``m4/spec.md``)."""
+    return max(roll.decision + jump, roll.delivery_end)
+
+
+def tie_cells(label_time: dict, hours: dict, end: float) -> list[tuple[str, str]]:
+    """``[(period label, step), ...]`` of the fan labels' steps (*label_time*, ``{label: [entry, ...]}`` before the
+    stochastic expansion) that start before *end* on the clock (*hours*, :func:`clock_hours`)."""
+    return [(str(p), str(e.timestep)) for p, entries in label_time.items() for e in entries
+            if hours[(str(p), str(e.timestep))] < end - _EPS]
+
+
 def active_time(state, solve: str) -> dict:
     """The active time list ``{period: [entry, ...]}`` of *solve* in the run of *state*; of a market design solve,
     its clock (:func:`clock_steps`)."""
@@ -211,4 +224,5 @@ def _planning_period_total_off(sc, design: "MarketDesign", names: dict[str, list
                 sc.period_total_off_solves.add(name)
 
 
-__all__ = ["PlannedRoll", "StageRoll", "active_time", "clock_hours", "clock_steps", "expand_market_design", "plan_stage_rolls"]
+__all__ = ["PlannedRoll", "StageRoll", "active_time", "clock_hours", "clock_steps", "expand_market_design",
+           "plan_stage_rolls", "tie_cells", "tie_end"]

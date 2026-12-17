@@ -1,7 +1,8 @@
 """Non-anticipativity: decisions taken before a forecast is revealed are equal in every forecast branch.
 
 Owns the dispatch ties non_anticipativity_storage_use, _storage_state_first, _rp_block_start,
-_online_{integer,linear} and _reserve, which hold over the tied steps dt_non_anticipativity between the forecast
+_online_{integer,linear}, _reserve and _flow (the last only for a roll of a stochastic planning stage of a market
+design), which hold over the tied steps dt_non_anticipativity between the forecast
 branches of each anchor period (which of them a solve has is its role, :func:`na_role`), and the investment ties
 non_anticipativity_{invest,divest}_{p,n}, which hold over the window pd_non_anticipativity of a recourse-investment
 solve (the ties of the retirements of model-built capacity, non_anticipativity_divest_built_{p,n}, are
@@ -11,10 +12,11 @@ _retire_built's).  The module declares no variables.
 from typing import TYPE_CHECKING
 
 import polars as pl
+from polar_high import Where
 
 from flextool.engine.input._axis_enums import align_join_dtypes, cast_dim
 from flextool.engine.model import _balance_terms, _coarse_flows, _extend, _retire_built
-from flextool.engine.model._common import _has_rows, _var_view
+from flextool.engine.model._common import _has_rows, _utf8_keys, _var_view
 from flextool.engine.model._online import online_rows
 from flextool.engine.preprocess.params._branch import forecast_star_pairs
 
@@ -107,10 +109,17 @@ def na_role(d) -> str:
     forecast; the realization solve decides them again.  The free start level of a ``bind_forward_only`` stochastic
     node is the present state, so ``storage_state_fan_start`` still ties it; a cyclic node's level
     (``bind_within_period`` / ``bind_within_solve``) is part of its cycle and stays per forecast.  ``"full"``: every
-    dispatch tie.  The investment ties
+    dispatch tie.  ``"market"`` (``d.na_market_ties``, from ``solve_data/market_ties``): a roll of a stochastic
+    planning stage of a market design ties what its stage fixes for the later stages (``fixes``): the units online,
+    reserve awards and signed flows of the fixed arcs of the processes of each fixed decision type, except where the
+    roll holds a fix of an earlier stage already (that fix holds every forecast); like ``uc_only`` it ties no storage
+    use, first state or block start (a later stage decides them again).  The investment ties
     (:func:`add_invest_constraints`) do not depend on the role.
     """
-    return "uc_only" if getattr(d, "na_online_fix_in_uc", False) else "full"
+    if getattr(d, "na_online_fix_in_uc", False):
+        return "uc_only"
+    ties = getattr(d, "na_market_ties", None)
+    return "market" if ties is not None and ties.height > 0 else "full"
 
 
 def _stochastic_nodes(d) -> "pl.DataFrame | None":
@@ -183,10 +192,10 @@ def _state_first_cells(star, tie_dt, stoch_nodes, v_state) -> "pl.DataFrame | No
 
 def storage_state_first_cells(b: "_Build") -> "pl.DataFrame | None":
     """``(n, d, b, t)``: the rows non_anticipativity_storage_state_first has in this build (the same guards as
-    :func:`add_dispatch_constraints`); None when it has none (always under the ``uc_only`` role).
+    :func:`add_dispatch_constraints`); None when it has none (always under the ``uc_only`` and ``market`` roles).
     ``model.core._storage_state._eq_storage_state_fan_start`` leaves the root pairs these rows tie out."""
     d = b.d
-    if na_role(d) == "uc_only":
+    if na_role(d) != "full":
         return None
     if not _has_rows(d.period_branch_full) or not _has_rows(d.dt_non_anticipativity):
         return None
@@ -197,9 +206,10 @@ def storage_state_first_cells(b: "_Build") -> "pl.DataFrame | None":
 
 
 def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
-                     only: "pl.DataFrame | None" = None) -> None:
+                     only: "pl.DataFrame | None" = None, fixed: "pl.DataFrame | None" = None) -> None:
     """The units-online ties non_anticipativity_online_{integer,linear}: of every online process when ``only`` is
-    None, else (``(p,)`` with rows, the ``uc_only`` role's process_online_fix_in_uc) of just those processes."""
+    None, else (``(p,)`` with rows, the ``uc_only`` role's process_online_fix_in_uc, the ``market`` role's fixed
+    processes) of just those processes; without the cells ``(p, d, t)`` of ``fixed`` on either side."""
     d, m = b.d, b.m
 
     # ─── EQ. ─── non_anticipativity_online_{integer,linear} ──────────────────
@@ -208,13 +218,18 @@ def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
     #   ∀ p ∈ process_online_{integer,linear}, (d,b) ∈ forecast star, (d,t) ∈ tied steps,
     #     (p,d,t) and (p,b,t) ∈ p_online_dt
     #   role uc_only (na_role, solve (1) of separate_dispatch): only p ∈ process_online_fix_in_uc
+    #   role market (na_role, a roll of a stochastic planning stage): only p the stage fixes the units online of,
+    #     (p,d,t) and (p,b,t) ∉ p_fix_online
     # Units online are the same in every forecast over the tied steps, the committed section decided before the
     # forecast is known (inside a fan: the committed cells of its period label, solve_data/committed_in_fan).
     # With no tied step (an investment solve, whose forecasts operate each on their own from the reveal, or a rolling
     # fan only in the look-ahead) they are free.
     # Solve (1) of separate_dispatch commits only what its realization solve takes over (the fix_online pins of the
     # _fix_in_uc units); the realization solve decides the other units online again with the realized data, so
-    # they are free per forecast here.
+    # they are free per forecast here.  A roll of a stochastic planning stage of a market design likewise ties only
+    # the units online it fixes for the later stages, over its jump or its fixing window, whichever ends later
+    # (solve_data/market_tie_cells); a cell it holds by an earlier stage's fix is held in every forecast by that fix
+    # (online_fix_eq), which may be lowered per forecast.
     # A coarse process (processCoarse) is tied once per coarse step, at its first fine step: it is coarse only where
     # each of its coarse steps is wholly tied or wholly untied and both forecasts have the same coarse steps
     # (flex_data.coarse_tie_straddles).
@@ -241,6 +256,7 @@ def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
             # A coarse process: one row per wholly tied coarse step, at its first fine step (the rows of the other
             # fine steps tie the same two columns).
             over = over.join(online_rows(b, kind).select("p", "d", "t"), on=["p", "d", "t"], how="semi")
+        over = _without_fixed(over, fixed, ("p",))
         if over.height > 0:
             m.add_cstr(
                 f"non_anticipativity_online_{kind}",
@@ -261,14 +277,17 @@ def add_dispatch_constraints(b: "_Build") -> None:
     star, tie_dt = _forecast_star(d)
     if star is None or not _has_rows(tie_dt):
         return
-    if na_role(d) == "uc_only":
+    role = na_role(d)
+    if role == "uc_only":
         # No _fix_in_uc process (None: _projection._AUTHORITATIVE_SETS): nothing is tied.
         if _has_rows(d.process_online_fix_in_uc):
             _add_online_ties(b, star, tie_dt, d.process_online_fix_in_uc)
         return
+    if role == "market":
+        _add_market_ties(b, star, tie_dt)
+        return
     m = b.m
     v_state = b.v_state
-    v_reserve = b.v_reserve
     stoch_nodes = _stochastic_nodes(d)
 
     # ─── EQ. ─── non_anticipativity_storage_use ──────────────────────────────
@@ -394,16 +413,121 @@ def add_dispatch_constraints(b: "_Build") -> None:
 
     _add_online_ties(b, star, tie_dt)
 
+    _add_reserve_ties(b, star, tie_dt)
+
+
+def _without_fixed(over: pl.DataFrame, fixed: "pl.DataFrame | None", keys: "tuple[str, ...]") -> pl.DataFrame:
+    """The tie rows ``over`` (``keys``, ``d``, ``b``, ``t``) without those whose forecast ``d`` or reference
+    forecast ``b`` holds a fix at the step (``fixed``: ``keys``, ``d``, ``t``)."""
+    if fixed is None or fixed.height == 0 or over.height == 0:
+        return over
+    cols = [*keys, "d", "t"]
+    held = fixed.select([pl.col(c).cast(pl.Utf8).alias(f"__{c}") for c in cols]).unique()
+    tagged = over.with_columns([pl.col(c).cast(pl.Utf8).alias(f"__{c}") for c in (*keys, "d", "b", "t")])
+    free = (tagged.join(held, on=[f"__{c}" for c in cols], how="anti")
+            .join(held.rename({"__d": "__b"}), on=[f"__{c}" for c in (*keys, "b", "t")], how="anti"))
+    return free.select(over.columns)
+
+
+def _market_selection(ties: pl.DataFrame, kind: str) -> "tuple[bool, pl.DataFrame | None]":
+    """``(tied, only)`` of decision type *kind* under the ``market`` role (``d.na_market_ties``): not tied, tied for
+    every process (``only`` None) or for the processes ``only`` ``(p,)``."""
+    rows = ties.filter(pl.col("kind") == kind)
+    if rows.height == 0:
+        return False, None
+    if rows["p"].null_count() > 0:
+        return True, None
+    return True, rows.select(pl.col("p").cast(pl.Utf8)).unique()
+
+
+def _add_market_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame) -> None:
+    """The ties of a roll of a stochastic planning stage of a market design (role ``market``, :func:`na_role`): the
+    units online, reserve awards and flows of what its stage fixes, without the cells held by an earlier fix."""
+    d = b.d
+
+    def fixed(name: str) -> "pl.DataFrame | None":
+        param = getattr(d, name, None)
+        return param.frame if param is not None else None
+
+    tied, only = _market_selection(d.na_market_ties, "online")
+    if tied:
+        _add_online_ties(b, star, tie_dt, only if only is not None else None, fixed("p_fix_online"))
+    tied, only = _market_selection(d.na_market_ties, "reserve")
+    if tied:
+        _add_reserve_ties(b, star, tie_dt, only, fixed("p_fix_reserve"))
+    tied, only = _market_selection(d.na_market_ties, "flow")
+    if tied:
+        _add_flow_ties(b, star, tie_dt, only, fixed("p_fix_flow"))
+
+
+def _add_flow_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
+                   only: "pl.DataFrame | None", fixed: "pl.DataFrame | None") -> None:
+    """The flow ties non_anticipativity_flow of the ``market`` role."""
+    from flextool.engine.preprocess.flex_data._fix_caps import fixed_arcs
+
+    d, m = b.d, b.m
+    if b.v_flow is None or not _has_rows(d.process_source_sink) or b.pss_dt is None:
+        return
+
+    # ─── EQ. ─── non_anticipativity_flow ─────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # v_flow[p,s,k,d,t] − v_flow_back[p,s,k,d,t] − (v_flow[p,s,k,b,t] − v_flow_back[p,s,k,b,t]) = 0
+    #   ∀ (p,s,k) fixed arcs (the arcs into a node; a unit with no output: its arcs from a node) of the processes the
+    #     stage fixes the flows of, (d,b) ∈ forecast star, (d,t) ∈ tied steps, (p,s,k,d,t) and (p,s,k,b,t) declared
+    #     v_flow cells (a coarse process: the first fine step of each coarse step), (p,s,k,d,t) and (p,s,k,b,t) ∉
+    #     p_fix_flow; v_flow_back only on the 2-way 1-variable arcs (twoway1var_arcs)
+    #   role market only (na_role: a roll of a stochastic planning stage of a market design)
+    # The flows a stage fixes for the later stages are the same in every forecast over its jump or its fixing
+    # window, whichever ends later (solve_data/market_tie_cells): the signed flow, as flow_fix_eq holds it.  A cell
+    # an earlier stage's fix holds already is held in every forecast by that fix (flow_fix_eq).
+    keys = ["p", "source", "sink", "d", "t"]
+    arcs = fixed_arcs(d.process_source_sink)
+    if only is not None:
+        arcs = arcs.filter(pl.col("p").is_in(only["p"].to_list()))
+    if arcs.height == 0:
+        return
+    cells = (_utf8_keys(_coarse_flows.domain(b, b.pss_dt.select(keys)).lazy(), ("p", "source", "sink"))
+             .join(arcs.lazy().select(pl.col("p").alias("_p"), pl.col("source").alias("_source"),
+                                      pl.col("sink").alias("_sink")), on=["_p", "_source", "_sink"], how="semi")
+             .select(keys).collect())
+    if cells.height == 0:
+        return
+    over = (cells.join(star, on="d", how="inner")
+            .join(tie_dt, on=["d", "t"], how="inner")
+            .join(cells.rename({"d": "b"}), on=["p", "source", "sink", "b", "t"], how="semi")
+            .select("p", "source", "sink", "d", "b", "t").unique())
+    over = _without_fixed(over, fixed, ("p", "source", "sink"))
+    if over.height == 0:
+        return
+    lhs: dict = {"f_d": b.v_flow, "f_b": -_var_view(b.v_flow, "__naf", {"d": "b"})}
+    if b.v_flow_back is not None and _has_rows(b.twoway1var_arcs):
+        arcs_back = b.twoway1var_arcs.select("p", "source", "sink")
+        lhs["k_d"] = -Where(b.v_flow_back, arcs_back)
+        lhs["k_b"] = Where(_var_view(b.v_flow_back, "__nafk", {"d": "b"}), arcs_back)
+    m.add_cstr("non_anticipativity_flow", over=over.sort("p", "source", "sink", "d", "b", "t"), sense="==",
+               lhs_terms=lhs, rhs_terms={})
+
+
+def _add_reserve_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
+                      only: "pl.DataFrame | None" = None, fixed: "pl.DataFrame | None" = None) -> None:
+    """The reserve ties non_anticipativity_reserve: of every provider when ``only`` is None, else (``(p,)``, the
+    ``market`` role's fixed processes) of just those; without the cells of ``fixed`` on either side."""
     # ─── EQ. ─── non_anticipativity_reserve ──────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_reserve[p,r,ud,n,d,t] − v_reserve[p,r,ud,n,b,t] = 0
     #   ∀ (p,r,ud,n) ∈ process_reserve_upDown_node_active, (d,b) ∈ forecast star, (d,t) ∈ tied steps;
-    #     role full only (na_role)
+    #     role full; role market (na_role): only p the stage fixes the reserve awards of, (p,r,ud,n,d,t) and
+    #     (p,r,ud,n,b,t) ∉ p_fix_reserve
     # Reserve offered is the same in every forecast over the tied steps.  A coarse process is tied once per coarse step,
     # at its first fine step (coarse only where each coarse step is wholly tied or untied, as the units online).
-    if v_reserve is not None and _has_rows(d.process_reserve_upDown_node_active) \
+    d, m, v_reserve = b.d, b.m, b.v_reserve
+    providers = d.process_reserve_upDown_node_active
+    if only is not None and _has_rows(providers):
+        providers, keep = align_join_dtypes(providers, only.select("p"), ["p"])
+        providers = providers.join(keep, on="p", how="semi")
+    if v_reserve is not None and _has_rows(providers) \
             and _has_rows(d.reserve_upDown_group):
-        over = (d.process_reserve_upDown_node_active
+        over = (providers
                 .join(star, how="cross")
                 .join(tie_dt, on="d", how="inner")
                 .select("p", "r", "ud", "n", "d", "b", "t").unique())
@@ -411,6 +535,7 @@ def add_dispatch_constraints(b: "_Build") -> None:
             # A coarse process: one row per wholly tied coarse step, at its first fine step.
             keys = ["p", "r", "ud", "n", "d", "t"]
             over = over.join(b.prundt_rows.select(keys), on=keys, how="semi")
+        over = _without_fixed(over, fixed, ("p", "r", "ud", "n"))
         if over.height > 0:
             m.add_cstr(
                 "non_anticipativity_reserve",

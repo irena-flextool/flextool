@@ -198,8 +198,7 @@ def _fixes_everything(fixes: dict[str, str] | None, types: tuple[str, ...]) -> b
 
 
 def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[str], invest: set[str],
-                    rp_timesets: set[str], timesets: dict[str, set[str]], types: tuple[str, ...],
-                    stochastic: set[str]) -> list[str]:
+                    rp_timesets: set[str], timesets: dict[str, set[str]], types: tuple[str, ...]) -> list[str]:
     """The problems of the stage solve *stage* of *design* on its own (not against the other stages)."""
     where = f"solve '{stage}' (a stage of market design '{design}')"
     problems: list[str] = []
@@ -220,8 +219,10 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
                         "timesets it runs on)")
     if stage in cfg.rolling_times and float(cfg.rolling_times[stage][2]) != -1:
         problems.append(f"{where} has rolling_duration: a stage rolls over the time steps of its market design")
-    if stage in stochastic:
-        problems.append(f"{where} has stochastic_branches: a market stage is deterministic in this version")
+    if str(cfg.dispatch_realization_method.get(stage) or "").strip().lower() == "separate_dispatch":
+        problems.append(f"{where} has dispatch_realization_method separate_dispatch: a market design dispatches "
+                        "separately through its stages (a stochastic stage that fixes the units online and a "
+                        "realization stage), give the stage within_solve or deterministic")
     if cfg.decomposition_for(stage) == "benders":
         problems.append(f"{where} has decomposition benders: a stage decides no investments and writes its fixes "
                         "from a whole-model solution")
@@ -279,7 +280,6 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     invest = _authored(db, "invest_periods") | _authored(db, "realized_invest_periods")
     rp_timesets = _representative_timesets(db)
     timesets = _stage_timesets(db)
-    stochastic = _authored(db, "stochastic_branches")
     realized = _authored(db, "realized_periods")
     contained = {c for children in cfg.contains_solves.values()
                  for c in ([children] if isinstance(children, str) else children or [])}
@@ -308,8 +308,7 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             if stage not in solves:
                 problems.append(f"solve '{design}': market_stages names '{stage}', which is no solve")
                 continue
-            own = _stage_problems(cfg, design, stage, groups, in_run, invest, rp_timesets, timesets, types,
-                                  stochastic)
+            own = _stage_problems(cfg, design, stage, groups, in_run, invest, rp_timesets, timesets, types)
             problems += own
             if not own:
                 valid.append(stage)

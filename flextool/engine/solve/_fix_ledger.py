@@ -31,6 +31,7 @@ import polars as pl
 
 from flextool.engine.input._market_config import ALL
 from flextool.engine.preprocess import _provider_keys as K
+from flextool.engine.preprocess.flex_data._fix_caps import fixed_arcs
 
 if TYPE_CHECKING:
     from flextool.engine.solve._run_model._market_clock import StageRoll
@@ -69,16 +70,6 @@ def _members(group_process: "pl.DataFrame | None", group: str) -> "list[str] | N
         return []
     frame = group_process.select(pl.all().cast(pl.Utf8))
     return frame.filter(pl.col(frame.columns[0]) == group)[frame.columns[1]].to_list()
-
-
-def fixed_arcs(pss: pl.DataFrame) -> pl.DataFrame:
-    """``(p, source, sink)`` (Utf8) of the arcs a flow fix holds: the arcs into a node (sink not the process), and
-    the arcs from a node of a process that has none."""
-    arcs = _utf8(pss.select("p", "source", "sink"), ("p", "source", "sink")).unique()
-    into = arcs.filter(pl.col("sink") != pl.col("p"))
-    rest = (arcs.filter(pl.col("source") != pl.col("p"))
-            .join(into.select("p").unique(), on="p", how="anti"))
-    return pl.concat([into, rest]).unique().sort("p", "source", "sink")
 
 
 def stage_schedule(sol, flex_data, fixes: dict[str, str],
@@ -345,6 +336,69 @@ def _report_reserve_slack(sol, flex_data, roll: str, stage: str) -> None:
                       details={p: "\n".join(text) for p, text in lines.items()})
 
 
+def forecast_labels(period_branch: "list[tuple[str, str]]") -> dict[str, str]:
+    """``{forecast period: the period label of its fan}`` of a sub-solve's ``period__branch`` rows ``(period, branch
+    period)`` (empty for a deterministic sub-solve)."""
+    return {str(b): str(d) for d, b in period_branch if b != d}
+
+
+def on_timeline(steps: dict, labels: dict[str, str]) -> dict:
+    """The active time list *steps* ``{period: [entry, ...]}`` of a sub-solve on the realized timeline of its design:
+    each forecast copy under its period label (*labels*, :func:`forecast_labels`), each step once.  The ledger keeps
+    the realized timeline; a stochastic roll reads and writes it through this."""
+    out: dict = {}
+    for period, entries in steps.items():
+        have = out.setdefault(labels.get(str(period), str(period)), [])
+        seen = {e.timestep for e in have}
+        have.extend(e for e in entries if e.timestep not in seen)
+    return out
+
+
+def on_realized_cells(frames: "dict[str, pl.DataFrame] | None", labels: dict[str, str]) -> "dict | None":
+    """*frames* ``{decision type: [keys…, period, step, …]}`` without the rows of forecast copies: what a roll lowered
+    or released at a forecast's cell is that forecast's data, not the realized timeline's, and is not written back to
+    the ledger (the next roll judges the fix again)."""
+    if not frames or not labels:
+        return frames
+    return {kind: (frame.filter(~pl.col("period").cast(pl.Utf8).is_in(list(labels))) if frame is not None else None)
+            for kind, frame in frames.items()}
+
+
+def schedule_on_timeline(schedule: "dict[str, pl.DataFrame] | None", steps: dict,
+                         labels: dict[str, str]) -> "dict[str, pl.DataFrame] | None":
+    """The *schedule* (:func:`stage_schedule`) of a planning roll with the active time list *steps* on the realized
+    timeline: a fan's values are those of its reference forecast (the first forecast period in sorted order, as
+    ``model._non_anticipativity.reference_forecasts``) under the fan's period label.  Over the delivery window the
+    forecasts hold the same values (the stage's tie covers it, ``m4/spec.md``)."""
+    if schedule is None or not labels:
+        return schedule
+    reference: dict[str, str] = {}
+    for period in sorted(str(p) for p in steps):
+        if period in labels:
+            reference.setdefault(labels[period], period)
+    keep = [p for p in (str(p) for p in steps) if p not in labels] + list(reference.values())
+    rename = {forecast: label for label, forecast in reference.items()}
+    return {kind: frame.filter(pl.col("period").cast(pl.Utf8).is_in(keep))
+            .with_columns(pl.col("period").cast(pl.Utf8).replace(rename))
+            for kind, frame in schedule.items()}
+
+
+def spread_to_periods(fixes: "dict[str, pl.DataFrame] | None", steps: dict,
+                      labels: dict[str, str]) -> "dict[str, pl.DataFrame] | None":
+    """The *fixes* (:meth:`FixLedger.read`, on the realized timeline) on every period of the active time list *steps*
+    that holds the step: a period label (a realization roll's jump) and each forecast copy of it.  A fix holds in
+    every forecast."""
+    if fixes is None or not labels:
+        return fixes
+    cells = pl.DataFrame([(labels.get(str(p), str(p)), str(e.timestep), str(p)) for p, entries in steps.items()
+                          for e in entries], schema={"period": pl.Utf8, "step": pl.Utf8, "__period": pl.Utf8},
+                         orient="row")
+    return {kind: (frame.join(cells, on=["period", "step"], how="inner")
+                   .with_columns(pl.col("__period").alias("period")).drop("__period")
+                   .sort([*KEYS[kind], "period", "step"]))
+            for kind, frame in fixes.items()}
+
+
 def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None",
                      released_steps: "pl.DataFrame | None" = None) -> None:
     """Put the fixes of a sub-solve (``FixLedger.read``; ``None``: none) under the market provider keys, and the
@@ -364,5 +418,5 @@ def realized_steps(time_list: dict) -> pl.DataFrame:
     return pl.DataFrame(rows, schema={"period": pl.Utf8, "step": pl.Utf8}, orient="row")
 
 
-__all__ = ["FLOW", "FixLedger", "ONLINE", "RESERVE", "empty_fixes", "fixed_arcs", "put_market_fixes",
-           "realized_steps", "report_fix_slack", "stage_schedule"]
+__all__ = ["FLOW", "FixLedger", "ONLINE", "RESERVE", "empty_fixes", "fixed_arcs", "forecast_labels",
+           "on_realized_cells", "on_timeline", "put_market_fixes", "realized_steps", "report_fix_slack", "schedule_on_timeline", "spread_to_periods", "stage_schedule"]
