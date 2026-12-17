@@ -393,9 +393,9 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
     """Lower the market fixes of the roll *roll* of the stage *stage* (``p_fix_flow``, ``p_fix_online``) to what
     its data allow (module docstring); note W-0599.  Returns, for the fix ledger, ``{"lowered": {"flow": [process,
     source, sink, period, step, before, after], "online": [process, period, step, before, after]}, "released":
-    {"flow": [process, source, sink, period, step]}}`` (``FixLedger.lower``; ``FixLedger.release``: the storage fixes
-    released for the rest of their window, at their first released step), ``None`` when nothing is lowered or
-    released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
+    {"flow": [process, source, sink, period, step], "online": [process, period, step]}}`` (``FixLedger.lower``;
+    ``FixLedger.release``: the storage fixes released for the rest of their window, at their first released step),
+    ``None`` when nothing is lowered or released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
     flow0, online0 = _rows(getattr(fd, "p_fix_flow", None)), _rows(getattr(fd, "p_fix_online", None))
     if flow0 is None and online0 is None:
         return None
@@ -411,10 +411,11 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
     online = _online_caps(online, units, log)
     flows, online = _min_load(fd, flows, online, units, unit_level, log)
     from flextool.engine.preprocess.flex_data._fix_storage import storage_forward_check
-    checked, released = storage_forward_check(fd, flows, online, log)
-    if released.height > 0 or not checked.select("value").equals(flows.select("value")):
+    checked, checked_online, released, released_online = storage_forward_check(fd, flows, online, log)
+    if (released.height > 0 or released_online.height > 0
+            or not checked.select("value").equals(flows.select("value"))):
         # A lowered discharge may fall below the min load of fixed units online: the coupling again.
-        flows, online = _min_load(fd, checked, online, units, unit_level, log)
+        flows, online = _min_load(fd, checked, checked_online, units, unit_level, log)
     if not log.lines:
         return None
     if flow0 is not None:
@@ -431,7 +432,8 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
                 .rename({"p": "process", "d": "period", "t": "step", "__before": "before", "value": "after"}))
 
     return {"lowered": {"flow": lowered(flows, _FLOW), "online": lowered(online, _ONLINE)},
-            "released": {"flow": released.rename({"p": "process", "d": "period", "t": "step"})}}
+            "released": {"flow": released.rename({"p": "process", "d": "period", "t": "step"}),
+                         "online": released_online.rename({"p": "process", "d": "period", "t": "step"})}}
 
 
 def market_min_time_rows_between_fixes(fd: "FlexData") -> None:

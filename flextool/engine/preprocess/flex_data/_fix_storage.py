@@ -16,11 +16,17 @@ the ``fix_start`` energy) the level is followed step by step with the recursion 
     L_t = max(0, lower_limit / fixed state profile × availability × capacity)
     U_t = min(state_upper × state_unitsize, upper_limit / fixed profile × availability × capacity)
 
+The input from n of an indirect unit with one undelayed input whose outputs are all fixed follows from
+``conversion_indirect``: x_in · conv_in = Σ_k F_k · slope · conv_out_k (+ section · online · unitsize); with one
+output it is lowered through that output, with several it is "unclear which to lower".  Any other unfixed input is a
+free arc.
+
 The free terms make the reachable level an interval, propagated forward and clipped to [L_t, U_t].  Where it misses
-[L_t, U_t], with no free term at the step and one fixed arc discharging (charging), that fix is lowered by the
-deficit (excess) / (|c| · Δt), not below 0; otherwise the fixes of every process with an arc at n are released from
-that step for the rest of their window (the fix ledger drops them, ``FixLedger.release``) and the node is not checked
-further.  Nodes balanced per coarse step or block, representative-period and cyclic nodes are not checked; neither
+[L_t, U_t], with no free term at the step and one fixed arc (or single-output unit) discharging (charging), that fix
+is lowered by the deficit (excess) / (|c| · Δt), not below 0; otherwise the flow and online fixes of every process with
+an arc at n are released from that step on (in this roll: to the end of its horizon; in the fix ledger to the end of
+their window, ``FixLedger.release``) and the node is not followed further.  A lowering at one node changes another's
+flows (a unit between two storages): the nodes are followed again until a pass changes nothing.  Nodes balanced per coarse step or block, representative-period and cyclic nodes are not checked; neither
 are the storage end rows (anchor, closure, reference value): the last-resort slack of ``flow_fix_eq`` covers them.
 """
 from __future__ import annotations
@@ -147,121 +153,221 @@ def _arcs_at(fd: "FlexData", nodes: set[str]) -> dict[str, list[tuple[tuple[str,
     return out
 
 
+class _Data:
+    """The per-cell inputs of the check (``{keys: value}`` maps, Utf8 keys)."""
+
+    def __init__(self, fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, nodes: set[str]) -> None:
+        from flextool.engine.model._pdt_join import compute_nodeState_dt
+        from flextool.engine.model._self_discharge import loss_coefficients
+        from flextool.engine.model.core._flows import _max_flow_rhs
+        from flextool.engine.model.core._prepare import _two_way_one_var_arcs
+
+        self.dur = _cell_map(fd.p_step_duration, ["d", "t"])
+        self.inflow = _cell_map(getattr(fd, "p_inflow", None), ["n", "d", "t"])
+        self.slope = _cell_map(getattr(fd, "p_slope", None), ["p", "d", "t"])
+        self.section = _cell_map(getattr(fd, "p_section", None), ["p", "d", "t"])
+        self.unitsize = _cell_map(fd.p_unitsize, ["p"])
+        self.cap = {k: v * self.unitsize.get((k[0],), 1.0) for k, v in _cell_map(_max_flow_rhs(fd)[0], _FLOW).items()}
+        two_way = _two_way_one_var_arcs(fd)
+        self.two_way = set() if two_way is None else set(map(tuple, _utf8(two_way.select(_ARC)).iter_rows()))
+        self.mle = _names(getattr(fd, "process_min_load_eff", None), "p")
+        self.startup_nodes = _names(getattr(fd, "startup_to_balance", None))
+        loss = loss_coefficients(fd, compute_nodeState_dt(fd))
+        self.ab = ({} if loss is None else {(n, d, t): (a, b) for n, d, t, a, b in
+                                            _utf8(loss.frame.select("n", "d", "t", "alpha", "beta")).iter_rows()})
+        self.lower, self.upper = _bounds(fd, nodes)
+        self.value = {tuple(r[:5]): r[5] for r in flows.select(*_FLOW, "value").iter_rows()}
+        self.before = {tuple(r[:5]): r[5] for r in flows.select(*_FLOW, "__before").iter_rows()}
+        self.online = {tuple(r[:3]): r[3] for r in online.select("p", "d", "t", "value").iter_rows()}
+        self.online_before = {tuple(r[:3]): r[3] for r in online.select("p", "d", "t", "__before").iter_rows()}
+        self.derived = _derived_inputs(fd)
+
+    def step_terms(self, node: str, arcs: list, d: str, t: str) -> tuple[float, float, float, list]:
+        """``(fixed energy, free low, free high, [(flow keys, c per MW, MW), …])`` of *node* at (d, t), MWh."""
+        dt = self.dur.get((d, t), 1.0)
+        energy, free_lo, free_hi, fixed = 0.0, 0.0, 0.0, []
+        for arc, role in arcs:
+            p = arc[0]
+            c = 1.0 if role == "in" else -self.slope.get((p, d, t), 1.0) if role == "eff" else -1.0
+            key = (*arc, d, t)
+            draw = self._derived_draw(arc, c, d, t) if key not in self.value else None
+            if key in self.value:
+                energy += c * self.value[key] * dt
+                fixed.append(([key], c, self.value[key]))
+            elif draw is not None:
+                constant, outputs = draw
+                total = sum(k_c * self.value[k] for k, k_c in outputs)
+                energy += (constant + total) * dt
+                # One output: lowered as an arc of its own (c per MW of F); several: (c · F) = their total.
+                fixed.append(([outputs[0][0]], outputs[0][1], self.value[outputs[0][0]]) if len(outputs) == 1
+                             else ([k for k, _c in outputs], total, 1.0))
+            elif c != 0.0:
+                top = self.cap.get(key, math.inf)
+                ends = (c * (-top) * dt if arc in self.two_way else 0.0, c * top * dt)
+                free_lo += min(ends)
+                free_hi += max(ends)
+            if role == "eff" and p in self.mle and self.section.get((p, d, t), 0.0) != 0.0 and draw is None:
+                units = self.online.get((p, d, t))
+                if units is None:
+                    free_lo = -math.inf
+                else:
+                    energy -= self.section[(p, d, t)] * units * self.unitsize.get((p,), 1.0) * dt
+        if node in self.startup_nodes:
+            free_lo = -math.inf
+        return energy, free_lo, free_hi, fixed
+
+    def _derived_draw(self, arc: tuple, c: float, d: str, t: str) -> "tuple[float, list] | None":
+        """The input (MW at the node, × *c*) of an indirect unit with this one undelayed input whose outputs are all
+        fixed at (d, t), from ``conversion_indirect``: x_in · conv_in = Σ_k F_k · slope · conv_out_k + section ·
+        online · unitsize → ``(constant MW, [(output key, MW at the node per MW of F_k), …])``; ``None`` otherwise."""
+        spec = self.derived.get(arc)
+        if spec is None:
+            return None
+        conv_in, outputs = spec
+        p = arc[0]
+        keys = [((p, p, k, d, t), conv_out) for k, conv_out in outputs]
+        if not keys or any(key not in self.value for key, _c in keys):
+            return None
+        slope = self.slope.get((p, d, t), 1.0)
+        constant = 0.0
+        if p in self.mle and self.section.get((p, d, t), 0.0) != 0.0:
+            units = self.online.get((p, d, t))
+            if units is None:
+                return None
+            constant = c * self.section[(p, d, t)] * units * self.unitsize.get((p,), 1.0) / conv_in
+        return constant, [(key, c * slope * conv_out / conv_in) for key, conv_out in keys]
+
+
+def _derived_inputs(fd: "FlexData") -> dict[tuple, tuple[float, list]]:
+    """``{(p, n, p): (conv_in, [(output node, conv_out), …])}`` of the indirect units with one undelayed input."""
+    indirect = _names(getattr(fd, "process_indirect", None), "p") - _names(getattr(fd, "process_delayed", None), "p")
+    pss = getattr(fd, "process_source_sink", None)
+    if not indirect or pss is None:
+        return {}
+    arcs = _utf8(pss.select(_ARC)).filter(pl.col("p").is_in(sorted(indirect))).unique()
+    inputs = arcs.filter(pl.col("sink") == pl.col("p"))
+    outputs = arcs.filter(pl.col("source") == pl.col("p"))
+    conv_in = _cell_map(getattr(fd, "p_process_source_conversion_flow_coeff", None), ["p", "source"])
+    conv_out = _cell_map(getattr(fd, "p_process_sink_conversion_flow_coeff", None), ["p", "sink"])
+    out: dict[tuple, tuple[float, list]] = {}
+    for p, group in inputs.group_by("p"):
+        if group.height != 1:
+            continue
+        p = str(p[0])
+        n = group["source"][0]
+        cin = conv_in.get((p, n), 1.0)
+        if cin == 0.0:
+            continue
+        sinks = sorted(outputs.filter(pl.col("p") == p)["sink"].to_list())
+        out[(p, n, p)] = (cin, [(k, conv_out.get((p, k), 1.0)) for k in sinks])
+    return out
+
+
 def storage_forward_check(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame,
-                          log: "_Lowering") -> tuple[pl.DataFrame, pl.DataFrame]:
-    """*flows* ``(p, source, sink, d, t, value, __before)`` (MW) with the storage fixes lowered or released
-    (module docstring; recorded in *log*), and the released arcs ``(p, source, sink, d, t)`` at their first released
-    step."""
-    released_schema = dict.fromkeys(_FLOW, pl.Utf8)
+                          log: "_Lowering") -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
+    """*flows* ``(p, source, sink, d, t, value, __before)`` (MW) and *online* ``(p, d, t, value, __before)`` with the
+    storage fixes lowered or released (module docstring; recorded in *log*), and the released flow ``(p, source,
+    sink, d, t)`` and online ``(p, d, t)`` cells at their first released step."""
+    flow_schema = dict.fromkeys(_FLOW, pl.Utf8)
+    online_schema = dict.fromkeys(["p", "d", "t"], pl.Utf8)
+    nothing = (flows, online, pl.DataFrame(schema=flow_schema), pl.DataFrame(schema=online_schema))
     starts = _checked_nodes(fd)
     if not starts or flows.height == 0:
-        return flows, pl.DataFrame(schema=released_schema)
-    from flextool.engine.model._self_discharge import loss_coefficients
-    from flextool.engine.model.core._flows import _max_flow_rhs
-    from flextool.engine.model.core._prepare import _two_way_one_var_arcs
-
-    nodes = set(starts)
-    arcs_at = _arcs_at(fd, nodes)
-    fixed_arcs = set(map(tuple, flows.select(_ARC).unique().iter_rows()))
-    nodes = {n for n in nodes if any(arc in fixed_arcs for arc, _role in arcs_at[n])}
+        return nothing
+    arcs_at = _arcs_at(fd, set(starts))
+    fixed_procs = set(flows["p"].to_list())
+    nodes = {n for n in starts if any(arc[0] in fixed_procs for arc, _role in arcs_at[n])}
     if not nodes:
-        return flows, pl.DataFrame(schema=released_schema)
-    value = {tuple(r[:5]): r[5] for r in flows.select(*_FLOW, "value").iter_rows()}
-    before = {tuple(r[:5]): r[5] for r in flows.select(*_FLOW, "__before").iter_rows()}
-    dur = _cell_map(fd.p_step_duration, ["d", "t"])
-    inflow = _cell_map(getattr(fd, "p_inflow", None), ["n", "d", "t"])
-    slope = _cell_map(getattr(fd, "p_slope", None), ["p", "d", "t"])
-    section = _cell_map(getattr(fd, "p_section", None), ["p", "d", "t"])
-    unitsize = _cell_map(fd.p_unitsize, ["p"])
-    cap = {k: v * unitsize.get((k[0],), 1.0) for k, v in _cell_map(_max_flow_rhs(fd)[0], _FLOW).items()}
-    two_way = _two_way_one_var_arcs(fd)
-    two_way = set() if two_way is None else set(map(tuple, _utf8(two_way.select(_ARC)).iter_rows()))
-    online_fix = {tuple(r[:3]): r[3] for r in online.select("p", "d", "t", "value").iter_rows()}
-    mle = _names(getattr(fd, "process_min_load_eff", None), "p")
-    startup = getattr(fd, "startup_to_balance", None)
-    startup_nodes = _names(startup) if startup is not None else set()
-    loss = loss_coefficients(fd, getattr(fd, "nodeState_dt", None))
-    ab = ({} if loss is None else
-          {(n, d, t): (a, b) for n, d, t, a, b in _utf8(loss.frame.select("n", "d", "t", "alpha", "beta")).iter_rows()})
-    lower, upper = _bounds(fd, nodes)
-    lowered: list[tuple] = []
-    released: list[tuple] = []
-    released_lines: list[tuple] = []
-    for node in sorted(nodes):
-        steps = _chain(fd, node)
-        lo_s = hi_s = starts[node]
-        for i, (d, t) in enumerate(steps):
-            dt = dur.get((d, t), 1.0)
-            a, b = ab.get((node, d, t), (0.0, 0.0))
-            energy = inflow.get((node, d, t), 0.0)
-            free_lo = free_hi = 0.0
-            fixed: list[tuple[tuple, float, float]] = []
-            for arc, role in arcs_at[node]:
-                c = 1.0 if role == "in" else -slope.get((arc[0], d, t), 1.0) if role == "eff" else -1.0
-                key = (*arc, d, t)
-                if key in value:
-                    energy += c * value[key] * dt
-                    fixed.append((key, c, value[key]))
-                elif c != 0.0:
-                    top = cap.get(key, math.inf)
-                    ends = (c * (-top) * dt if arc in two_way else 0.0, c * top * dt)
-                    free_lo += min(ends)
-                    free_hi += max(ends)
-                if role == "eff" and arc[0] in mle and section.get((arc[0], d, t), 0.0) != 0.0:
-                    units = online_fix.get((arc[0], d, t))
-                    if units is None:
-                        free_lo = -math.inf
-                    else:
-                        energy -= section[(arc[0], d, t)] * units * unitsize.get((arc[0],), 1.0) * dt
-            if node in startup_nodes:
-                free_lo = -math.inf
-            has_free = free_lo < -_TOL or free_hi > _TOL
-            low, high = lower.get((node, d, t), 0.0), upper.get((node, d, t), math.inf)
-            lo = (lo_s * (1.0 - b) + energy + free_lo) / (1.0 + a)
-            hi = (hi_s * (1.0 - b) + energy + free_hi) / (1.0 + a)
-            short = low - hi if hi < low - _TOL * max(1.0, abs(low)) else 0.0
-            over = lo - high if lo > high + _TOL * max(1.0, abs(high)) else 0.0
-            if short > 0.0 or over > 0.0:
-                # The fixed arcs that move the level the wrong way: discharges when short, charges when over.
-                wrong = [f for f in fixed if (f[1] * f[2] < 0.0) == (short > 0.0) and f[1] * f[2] != 0.0]
-                if not has_free and len(wrong) == 1:
-                    key, c, f = wrong[0]
-                    new = math.copysign(max(abs(f) - (short + over) * (1.0 + a) / (abs(c) * dt), 0.0), f)
-                    value[key] = new
-                    lowered.append((*key, before[key], new, node, "below its minimum" if short > 0.0
-                                    else "above its maximum"))
-                    lo = hi = (lo_s * (1.0 - b) + energy + c * (new - f) * dt) / (1.0 + a)
-                else:
-                    procs = {arc[0] for arc, _role in arcs_at[node]}
-                    order = {step: j for j, step in enumerate(steps) if j >= i}
-                    first: dict[tuple, tuple[int, tuple]] = {}
-                    for key in sorted(k for k in value if k[0] in procs and (k[3], k[4]) in order):
-                        released_lines.append((*key, before[key], node))
-                        del value[key]
-                        pos = order[(key[3], key[4])]
-                        if key[:3] not in first or pos < first[key[:3]][0]:
-                            first[key[:3]] = (pos, key)
-                    released += [first[arc][1] for arc in sorted(first)]
-                    break
-            lo_s, hi_s = min(max(lo, low), high), max(min(hi, high), low)
-            hi_s = max(hi_s, lo_s)
-    return _result(flows, value, lowered, released, released_lines, log, released_schema)
+        return nothing
+    data = _Data(fd, flows, online, nodes)
+    lowered: dict[tuple, tuple[str, str]] = {}
+    released_flow: list[tuple] = []
+    released_online: list[tuple] = []
+    # A lowering at one node changes the flows of another (a unit between two storages): follow every node again
+    # until a pass changes nothing; a released node is not followed again.
+    for _pass in range(len(nodes) + 1):
+        changed = False
+        for node in sorted(nodes):
+            outcome = _follow(data, node, starts[node], arcs_at[node], _chain(fd, node), lowered)
+            if outcome is None:
+                continue
+            changed = True
+            if outcome == "lowered":
+                continue
+            nodes = nodes - {node}
+            flow_rel, online_rel = _release(data, node, arcs_at[node], _chain(fd, node), outcome, log)
+            released_flow += flow_rel
+            released_online += online_rel
+        if not changed:
+            break
+    for key, (node, why) in sorted(lowered.items()):
+        if key in data.value:
+            frame = pl.DataFrame([(*key, data.before[key], data.value[key])],
+                                 schema=[*_FLOW, "__before", "__after"], orient="row")
+            log.record(frame, _FLOW, "MW", f"storage {node} {why}")
+    kept = pl.DataFrame([(*k, v) for k, v in data.value.items()], schema={**flow_schema, "value": pl.Float64},
+                        orient="row")
+    kept_online = pl.DataFrame([(*k, v) for k, v in data.online.items()],
+                               schema={**online_schema, "value": pl.Float64}, orient="row")
+    return (flows.select(*_FLOW, "__before").join(kept, on=_FLOW, how="inner").select(*_FLOW, "value", "__before"),
+            online.select("p", "d", "t", "__before").join(kept_online, on=["p", "d", "t"], how="inner")
+            .select("p", "d", "t", "value", "__before"),
+            pl.DataFrame(released_flow, schema=flow_schema, orient="row"),
+            pl.DataFrame(released_online, schema=online_schema, orient="row"))
 
 
-def _result(flows: pl.DataFrame, value: dict, lowered: list, released: list, released_lines: list,
-            log: "_Lowering", released_schema: dict) -> tuple[pl.DataFrame, pl.DataFrame]:
-    for row in lowered:
-        frame = pl.DataFrame([row[:7]], schema=[*_FLOW, "__before", "__after"], orient="row")
-        log.record(frame, _FLOW, "MW", f"storage {row[7]} {row[8]}")
-    for row in released_lines:
-        frame = pl.DataFrame([(*row[:6], None)], schema={**dict.fromkeys(_FLOW, pl.Utf8), "__before": pl.Float64,
-                                                         "__after": pl.Float64}, orient="row")
-        log.record(frame, _FLOW, "MW", f"storage {row[6]} cannot follow its fixes")
-    kept = pl.DataFrame([(*k, v) for k, v in value.items()], schema={**dict.fromkeys(_FLOW, pl.Utf8),
-                                                                     "value": pl.Float64}, orient="row")
-    out = (flows.select(*_FLOW, "__before").join(kept, on=_FLOW, how="inner")
-           .select(*_FLOW, "value", "__before"))
-    return out, pl.DataFrame(released, schema=released_schema, orient="row")
+def _follow(data: _Data, node: str, start: float, arcs: list, steps: list, lowered: dict) -> "str | int | None":
+    """Follow *node*'s level over *steps*: ``None`` when it stays within its bounds, ``"lowered"`` after lowering a
+    fix (recorded in *lowered*), or the index of the step from which its fixes are released."""
+    lo_s = hi_s = start
+    did_lower = False
+    for i, (d, t) in enumerate(steps):
+        dt = data.dur.get((d, t), 1.0)
+        a, b = data.ab.get((node, d, t), (0.0, 0.0))
+        energy, free_lo, free_hi, fixed = data.step_terms(node, arcs, d, t)
+        energy += data.inflow.get((node, d, t), 0.0)
+        has_free = free_lo < -_TOL or free_hi > _TOL
+        low, high = data.lower.get((node, d, t), 0.0), data.upper.get((node, d, t), math.inf)
+        lo = (lo_s * (1.0 - b) + energy + free_lo) / (1.0 + a)
+        hi = (hi_s * (1.0 - b) + energy + free_hi) / (1.0 + a)
+        short = low - hi if hi < low - _TOL * max(1.0, abs(low)) else 0.0
+        over = lo - high if lo > high + _TOL * max(1.0, abs(high)) else 0.0
+        if short > 0.0 or over > 0.0:
+            # The fixed terms that move the level the wrong way: discharges when short, charges when over.
+            wrong = [f for f in fixed if f[1] * f[2] != 0.0 and (f[1] * f[2] < 0.0) == (short > 0.0)]
+            if has_free or len(wrong) != 1 or len(wrong[0][0]) != 1:
+                return i
+            (key,), c, f = wrong[0]
+            new = math.copysign(max(abs(f) - (short + over) * (1.0 + a) / (abs(c) * dt), 0.0), f)
+            data.value[key] = new
+            lowered[key] = (node, "below its minimum" if short > 0.0 else "above its maximum")
+            did_lower = True
+            lo = hi = (lo_s * (1.0 - b) + energy + c * (new - f) * dt) / (1.0 + a)
+        lo_s, hi_s = min(max(lo, low), high), max(min(hi, high), low)
+        hi_s = max(hi_s, lo_s)
+    return "lowered" if did_lower else None
+
+
+def _release(data: _Data, node: str, arcs: list, steps: list, first: int, log: "_Lowering") -> tuple[list, list]:
+    """Release, from ``steps[first]`` on, the flow and online fixes of every process with an arc at *node*; returns
+    the released flow and online cells at their first released step."""
+    procs = {arc[0] for arc, _role in arcs}
+    order = {step: j for j, step in enumerate(steps) if j >= first}
+    out = []
+    for cells, before, keys, unit, width in ((data.value, data.before, _FLOW, "MW", 5),
+                                             (data.online, data.online_before, ["p", "d", "t"], "units", 3)):
+        first_of: dict[tuple, tuple[int, tuple]] = {}
+        for key in sorted(k for k in cells if k[0] in procs and k[width - 2:] in order):
+            frame = pl.DataFrame([(*key, before[key], None)],
+                                 schema={**dict.fromkeys(keys, pl.Utf8), "__before": pl.Float64,
+                                         "__after": pl.Float64}, orient="row")
+            log.record(frame, keys, unit, f"storage {node} cannot follow its fixes")
+            del cells[key]
+            pos = order[key[width - 2:]]
+            if key[:-2] not in first_of or pos < first_of[key[:-2]][0]:
+                first_of[key[:-2]] = (pos, key)
+        out.append([first_of[k][1] for k in sorted(first_of)])
+    return out[0], out[1]
 
 
 __all__ = ["storage_forward_check"]

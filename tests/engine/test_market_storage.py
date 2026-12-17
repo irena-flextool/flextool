@@ -20,9 +20,11 @@ from tests.engine.test_market_lowering import _cells, _gas
 pytestmark = pytest.mark.solver
 
 
-def _reservoir(pump: bool):
+def _reservoir(pump: bool, loss: float = 0.0, aux: bool = False, min_load: float = 0.0):
     """``res`` 50 MWh full at the start (fix_start 1), forward only; ``hydro`` res → elec 100 MW in group
-    ``hydro``; demand 30, 50, 50, 150, then 50.  *pump*: ``pump`` elec → res 10 MW at 5 CUR/MWh (free)."""
+    ``hydro``; demand 30, 50, 50, 150, then 50.  *pump*: ``pump`` elec → res 10 MW at 5 CUR/MWh (free).  *loss*:
+    res's self_discharge_loss per hour.  *aux*: hydro also feeds node ``aux`` (no demand), which makes it a
+    multi-output (indirect) unit.  *min_load*: hydro has integer start-ups and this min load."""
     g_ent, g_val = _gas()
     entities = [("unit", "hydro"), ("node", "res"), ("unit__inputNode", ("hydro", "res")),
                 ("unit__outputNode", ("hydro", "elec")), ("group", "hydro"), ("group__unit", ("hydro", "hydro")),
@@ -30,6 +32,13 @@ def _reservoir(pump: bool):
     values = [("node", "elec", "inflow", series([-30.0, -50.0, -50.0, -150.0, -50.0, -50.0, -50.0, -50.0])),
               ("unit", "hydro", "existing", 100.0), ("unit", "hydro", "efficiency", 1.0), *g_val]
     active = [("unit", "gas"), ("unit", "hydro"), ("node", "res"), ("storage", "res")]
+    if aux:
+        entities += [("node", "aux"), ("unit__outputNode", ("hydro", "aux"))]
+        values += [("node", "aux", "node_type", "balance"), ("node", "aux", "penalty_up", 10000.0),
+                   ("node", "aux", "penalty_down", 10000.0)]
+        active.append(("node", "aux"))
+    if min_load:
+        values += [("unit", "hydro", "startup_method", "integer"), ("unit", "hydro", "min_load", min_load)]
     if pump:
         entities += [("unit", "pump"), ("unit__inputNode", ("pump", "elec")), ("unit__outputNode", ("pump", "res"))]
         values += [("unit", "pump", "existing", 10.0), ("unit", "pump", "efficiency", 1.0),
@@ -38,6 +47,8 @@ def _reservoir(pump: bool):
     res = {"unit_size_energy": 50.0, "number_of_existing_storages": 1.0, "storage_binding_method": "bind_forward_only",
            "storage_start_end_method": "fix_start", "storage_state_start": 1.0, "penalty_up": 20000.0,
            "penalty_down": 20000.0}
+    if loss:
+        res["self_discharge_loss"] = loss
     values += [("node", "res", k, v) for k, v in res.items() if k not in NODE_PARAMETERS]
     s_entities, s_values = storage_rows("res", **{k: v for k, v in res.items() if k in NODE_PARAMETERS})
     entities += [tuple(e) for e in s_entities]
@@ -50,10 +61,13 @@ def _intraday() -> dict:
     return stage(4.0, 6.0, lead_time=1.0, fixing_duration=4.0, fixes=fixes("flow", "hydro"))
 
 
-def _run_reservoir(tmp_path, pump: bool):
-    solves = {"market": design("id", "rt"), "rt": stage(1.0, 1.0), "id": _intraday()}
+def _run_reservoir(tmp_path, pump: bool, decisions: str = "flow", **case):
+    intraday = _intraday()
+    if decisions != "flow":
+        intraday["fixes"] = tmap(dict.fromkeys(decisions.split(","), "hydro"), "decision_type")
+    solves = {"market": design("id", "rt"), "rt": stage(1.0, 1.0), "id": intraday}
     with capture_coded() as got:
-        steps = run(tmp_path, lambda: _reservoir(pump), solves, ["market"])
+        steps = run(tmp_path, lambda: _reservoir(pump, **case), solves, ["market"])
     return steps, got
 
 
@@ -83,6 +97,39 @@ def test_a_storage_with_a_free_flow_releases_its_fixes_for_the_rest_of_the_windo
         zip(STEPS, [30.0, 0.0, 0.0, 20.0, 0.0, 0.0, 0.0, 0.0]))
     assert "step (p1, t04) hydro (res -> elec): 50 -> released (storage res cannot follow its fixes)" in got.detail(
         "W-0599", "hydro")
+
+
+def test_the_check_follows_the_self_discharge(tmp_path):
+    """res loses 10 % per hour: h = ln 1.1, a step keeps S·e^{−h} + k·E with k = (1 − e^{−h}) / h (nodeBalance_eq).
+    rt0 runs hydro 30: S1 = 50/1.1 − 30k; t02, t03 idle: S3 = S1/1.1²; rt3 can discharge F with S3/1.1 − kF = 0."""
+    import math
+
+    steps, _got = _run_reservoir(tmp_path, pump=False, loss=0.1)
+    h = math.log(1.1)
+    k = (1.0 - 1.0 / 1.1) / h
+    s1 = 50.0 / 1.1 - 30.0 * k
+    expected = s1 / 1.1 ** 3 / k
+    assert realized(steps, "rt", lambda s: flow_mw(s, "hydro"))["t01"] == 30.0
+    assert _cells(steps["rt_roll_3"].flex_data.p_fix_flow)["t04"] == pytest.approx(expected, abs=1e-5)
+
+
+def test_a_storage_drained_by_a_multi_output_unit_is_released(tmp_path):
+    """hydro also feeds ``aux`` (fixed 0): an indirect unit whose input from res follows its two fixed outputs.  At
+    rt3 the draw 50 exceeds the 20 MWh left and the unit has several outputs: its fixes are released (t04, t05)."""
+    steps, got = _run_reservoir(tmp_path, pump=False, aux=True)
+    assert _cells(steps["rt_roll_3"].flex_data.p_fix_flow) == {}
+    assert _cells(steps["rt_roll_4"].flex_data.p_fix_flow) == {}
+    assert realized(steps, "rt", lambda s: flow_mw(s, "hydro"))["t04"] == 20.0
+    assert "storage res cannot follow its fixes" in got.detail("W-0599", "hydro")
+
+
+def test_a_release_also_frees_the_units_online(tmp_path):
+    """id fixes hydro's online too (integer, min load 0.25): online 1 at t04 only.  The release at rt3 (pump free)
+    drops the online fixes of t04 and t05 with the flows."""
+    steps, _got = _run_reservoir(tmp_path, pump=True, decisions="flow,online", min_load=0.25)
+    assert _cells(steps["rt_roll_2"].flex_data.p_fix_online) == {"t03": 0.0}
+    assert _cells(steps["rt_roll_3"].flex_data.p_fix_online) == {}
+    assert _cells(steps["rt_roll_4"].flex_data.p_fix_online) == {}
 
 
 def _linked():

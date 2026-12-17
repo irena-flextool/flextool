@@ -19,6 +19,8 @@ W-0500..W-0599  ``flextool/run_warnings/_engine_specs.py``             the engin
 W-0600..W-0699  ``flextool/run_warnings/_behaviour_specs.py``          behaviour-change notices (merged into
                                                                        ``ENGINE_SPECS``; their texts are also
                                                                        read by ``engine/_behaviour_changes``)
+W-0700..W-0999  ``flextool/run_warnings/_engine_specs.py``             the engine, continued (W-070x: the
+                                                                       fixes of market stages)
 ==============  =====================================================  =======================================
 
 Each module states its sub-ranges; the codes of all of them are merged into :data:`WARNINGS`.

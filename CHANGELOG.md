@@ -47,12 +47,12 @@ them.
   level, so before a roll is solved the level of each storage whose charge or discharge is fixed is followed forward
   (inflow, self-discharge and efficiencies included): a fixed discharge that would take it below its minimum (a
   charge above its maximum) is lowered to what the level allows; where the storage also has flows the stage decides
-  freely, or several fixed flows could be lowered, the fixes of the storage's units and connections are released for
-  the rest of their fixing window.  The run log lists them (note W-0599).
+  freely, or several fixed flows could be lowered, the flow and online fixes of the storage's units and connections
+  are released for the rest of their fixing window.  The run log lists them (note W-0599).
 - **A fix that a stage still cannot hold costs the node's penalty.**  What the lowering does not see (a user
   constraint, a flow group limit, a connection capacity shared with other flows, a storage's end level) may still
-  conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it, and pays for
-  the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit without an output
+  conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it (nor below the
+  minimum load of fixed units online), and pays for the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit without an output
   takes from) — no new parameter.  The run log lists each such fix with what was held (note W-0700).
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
