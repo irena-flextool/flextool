@@ -86,10 +86,9 @@ V89_RESERVE_EXTENSION = "reserves"
 RELEASE_LIST = ("realization_release_methods", ("keep", "release"))
 RELEASE_TEXT = (
     "[choice] Whether the realization of a market design keeps or releases the reserve that earlier stages fixed.\n"
-    "- `keep` (default): the realization **holds** the fixed reserve awards and meets the requirement.\n"
-    "- `release`: at its realized time steps the realization drops the requirement and the awards, so the held "
-    "capacity can **produce energy**.\n"
-    "- Only the realization (the last market stage) releases; other solves ignore it.")
+    "- `keep` (default): the realization **holds** the fixed awards and meets the requirement.\n"
+    "- `release`: at its realized steps the requirement and the awards go, so the capacity **produces energy**.\n"
+    "- Only the last market stage releases, and other solves ignore it.")
 _RESERVE_GROUP = ("reserve", "7aaeb0", 40)
 
 
