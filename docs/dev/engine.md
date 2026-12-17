@@ -1638,7 +1638,7 @@ fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole un
 **Lowering** (`preprocess/flex_data/_fix_caps.py`, design §4 rules 1–2).  The cascade, on a market roll
 (`SolveState.current_market_roll`, set by `native_run_model`), after `apply_reduce_detail` and the coarse frames:
 `market_fixes_yield_to_stage_data` lowers `p_fix_flow` / `p_fix_online` in place to the roll's own data in one pass
-(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an unpriced upper / fixed profile, an indirect unit's fixed output sum
+(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit), an indirect unit's fixed output sum
 ≤ `maxOutputSum`, released below a lower / fixed profile; online: ≤ the units built and `online_limit_cells`, whole
 units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
 units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in

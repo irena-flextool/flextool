@@ -60,6 +60,8 @@ def _eq_ramp(b: _Build) -> None:
     # In a roll of a market stage a link row is not built where the arc's flow is fixed (p_fix_flow, after the
     #   lowering of flex_data._fix_caps) at both (d,t) and (d′,t′): the stage that fixed them respected the ramp, a
     #   lowered fix may not (design.md §4 rule 2).  A row between a fixed and a free step, and a carried row, stay.
+    #   With the row goes its reserve term: a reserve held on such an arc is not limited by the ramp room there (a
+    #   reserve is not fixed before market simulation M3).
     # Steps without a predecessor, on arcs that hold reserve in that direction there (prundt):
     #   R↑ ≤ ρ·c·cap (up),  −R↓ ≥ −ρ·c·cap (down),  ρ = ramp_speed · 60 · step_duration[d,t] < 1;
     #   cap = v_online[p,d,t] for units with online variables, built units otherwise.

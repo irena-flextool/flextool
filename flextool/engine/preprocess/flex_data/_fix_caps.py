@@ -11,9 +11,9 @@ separate_dispatch pin above an outage, W-0592):
    keeping its sign (never raising it), in one pass whose result is consistent:
 
    * *flow caps* — |F| ≤ the arc's ``maxFlow`` RHS (existing × capacity coefficient × availability; the same bound
-     on the reverse of a 2-way 1-variable arc); F > 0 ≤ an unpriced ``upper_limit`` / ``fixed`` profile ×
+     on the reverse of a 2-way 1-variable arc); F > 0 ≤ an ``upper_limit`` / ``fixed`` profile ×
      availability × existing; the fixed outputs of an indirect unit ≤ its ``maxOutputSum`` (scaled down together).
-     A flow fix below an unpriced ``lower_limit`` profile or a ``fixed`` profile is released there (the stage
+     A flow fix below a ``lower_limit`` or ``fixed`` profile is released there (the stage
      decides it): it could only be met by raising it;
    * *online caps* — ≤ the units built and ≤ the units the derated capacity holds at min load
      (``params._mintime.online_limit_cells``, the W-0592 limit); whole units for an integer unit unless the solve
@@ -150,7 +150,7 @@ def _apply(frame: pl.DataFrame, cap: pl.DataFrame, keys: list[str], log: _Loweri
 
 
 def _profile_cells(fd: "FlexData", flows: pl.DataFrame, kind: str) -> "pl.DataFrame | None":
-    """``(p, source, sink, d, t, cap)`` (MW) of the unpriced profile rows of *kind* (``upper`` / ``lower`` /
+    """``(p, source, sink, d, t, cap)`` (MW) of the profile rows of *kind* (``upper`` / ``lower`` /
     ``fixed``) on the fixed arcs: profile × availability × existing × unitsize, coarse processes at their means."""
     idx = getattr(fd, f"process_profile_{kind}", None)
     prof = getattr(fd, "p_profile_value", None)
@@ -159,11 +159,6 @@ def _profile_cells(fd: "FlexData", flows: pl.DataFrame, kind: str) -> "pl.DataFr
         return None
     fcol = "f" if "f" in idx.columns else "profile"
     idx = _utf8(idx.select(*_ARC, pl.col(fcol).alias("f")))
-    priced = getattr(fd, "process_profile_priced", None)
-    if priced is not None and priced.height > 0:
-        pcol = "f" if "f" in priced.columns else "profile"
-        idx = idx.join(_utf8(priced.select(*_ARC, pl.col(pcol).alias("f"))), on=[*_ARC, "f"],
-                       how="anti")
     idx = idx.join(flows.select(_ARC).unique(), on=_ARC, how="semi")
     if idx.height == 0:
         return None
@@ -195,10 +190,15 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
         cap = _profile_cells(fd, flows, kind)
         if cap is not None:
             flows = _apply(flows, cap, _FLOW, log, "MW", why)
+    # A 2-way 1-variable arc fixes its net flow v_flow − v_flow_back; its profile binds v_flow: no floor to release.
+    twoway = getattr(fd, "process_source_sink_2way_1var", None)
+    twoway = _utf8(twoway.select(_ARC)) if twoway is not None and twoway.height > 0 else None
     for kind, why in (("lower", "below the lower-limit profile"), ("fixed", "below the fixed profile")):
         floor = _profile_cells(fd, flows, kind)
         if floor is None:
             continue
+        if twoway is not None:
+            floor = floor.join(twoway, on=_ARC, how="anti")
         below = (flows.join(floor, on=_FLOW, how="inner")
                  .filter(pl.col("value") < pl.col("cap") - _TOL * pl.max_horizontal(pl.lit(1.0), pl.col("cap").abs())))
         if below.height > 0:
@@ -210,6 +210,8 @@ def _flow_caps(fd: "FlexData", flows: pl.DataFrame, log: _Lowering) -> pl.DataFr
         arcs = _utf8(sum_arcs.select(_ARC))
         existing = (_utf8(fue.frame).join(arcs, on=_ARC, how="semi")
                     .group_by("p", "d").agg(pl.col("value").max().alias("__ex")))
+        if neg is not None and neg.height > 0:
+            existing = existing.join(_utf8(neg.select("p", "d")), on=["p", "d"], how="anti")
         cap = (existing.join(_availability(fd, existing.select("p").unique()), on=["p", "d"], how="inner")
                .join(us, on="p", how="left")
                .select(*_ONLINE, (pl.col("__ex") * pl.col("av") * pl.col("us").fill_null(1.0)).alias("cap")))
@@ -269,11 +271,17 @@ def _online_caps(online: pl.DataFrame, units: "pl.DataFrame | None", log: _Lower
     joined = online.join(units, on=_ONLINE, how="left").with_columns(pl.col("integer").fill_null(False))
     hit = pl.col("cap").is_not_null() & (_held() > _whole(pl.col("cap")) + _TOL * pl.max_horizontal(
         pl.lit(1.0), pl.col("cap")))
-    joined = joined.with_columns(__hit=hit, __new=pl.when(hit).then(_whole(pl.col("cap"))).otherwise(pl.col("value")))
+    # A whole-unit fix whose mean is above the limit but rounds to a count within it holds that count: it is stored
+    # as the count (the LP is the same), so the outage rule (cells_over_limit, on the stored value) finds nothing to
+    # cut; not a lowering (the ledger keeps the mean: __before follows).
+    held = pl.col("cap").is_not_null() & ~hit & pl.col("integer") & _over("value", "cap")
+    joined = joined.with_columns(__hit=hit, __new=pl.when(hit).then(_whole(pl.col("cap")))
+                                 .when(held).then(_held()).otherwise(pl.col("value")))
     lowered = joined.filter(pl.col("__hit"))
     if lowered.height > 0:
         log.record(lowered.with_columns(pl.col("__new").alias("__after")), _ONLINE, "units", "units available")
-    return joined.select(*_ONLINE, pl.col("__new").alias("value"), "__before")
+    return joined.select(*_ONLINE, pl.col("__new").alias("value"),
+                         pl.when(held).then(pl.col("__new")).otherwise(pl.col("__before")).alias("__before"))
 
 
 def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: "pl.DataFrame | None",
@@ -285,17 +293,23 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
     from flextool.engine.model._unit_floors import unit_measured_arcs
     from flextool.engine.preprocess._reduce_detail import unit_parts
 
-    measured = unit_measured_arcs(fd)
-    if units is None or measured is None or flows.height == 0:
+    if units is None or flows.height == 0:
         return flows, online
-    arcs = _utf8(measured.select(_ARC)).join(units.select("p").unique(), on="p", how="semi")
-    if arcs.height == 0:
+    online_p = units.select("p").unique()
+    measured = unit_measured_arcs(fd)
+    arcs = (_utf8(measured.select(_ARC)).join(online_p, on="p", how="semi") if measured is not None
+            else pl.DataFrame(schema=dict.fromkeys(_ARC, pl.Utf8)))
+    # The fixed arcs of an online process without an output measure (a connection): maxFlow_online on each arc.
+    other = flows.select(_ARC).unique().join(online_p, on="p", how="semi").join(arcs.select("p").unique(), on="p",
+                                                                                 how="anti")
+    cap_arcs = pl.concat([arcs, other])
+    if cap_arcs.height == 0:
         return flows, online
     us = _per_unit(fd)
     coef = getattr(fd, "p_arc_max_cap_coef", None)
-    coef = (_utf8(_coef_factor(arcs, coef, _ARC).frame).select(*_ARC, pl.col("value").alias("coef"))
-            if coef is not None else arcs.with_columns(coef=pl.lit(1.0)))
-    kappa = coef.group_by("p").agg(pl.col("coef").sum().alias("kappa"))
+    coef = (_utf8(_coef_factor(cap_arcs, coef, _ARC).frame).select(*_ARC, pl.col("value").alias("coef"))
+            if coef is not None else cap_arcs.with_columns(coef=pl.lit(1.0)))
+    kappa = coef.join(arcs, on=_ARC, how="semi").group_by("p").agg(pl.col("coef").sum().alias("kappa"))
     indirect = _set(getattr(fd, "process_indirect", None))
     if indirect is not None:
         kappa = kappa.with_columns(pl.when(pl.col("p").is_in(indirect["p"].implode()))
@@ -312,9 +326,9 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
         sums = sums.join(ml.filter(pl.col("__ml") > 0.0), on=_ONLINE, how="inner")
     else:
         sums = sums.head(0).with_columns(__ml=pl.lit(None, pl.Float64))
-    held = online.join(units.select(*_ONLINE, "integer"), on=_ONLINE, how="left").with_columns(
-        pl.col("integer").fill_null(False))
-    held = held.with_columns(__n=_held())
+    # Only the processes that keep online variables in this solve: a fix of one whose online the solve's
+    # reduce_unit_detail_method leaves out holds nothing (online_fix_eq has no cell for it).
+    held = online.join(units.select(*_ONLINE, "integer"), on=_ONLINE, how="inner").with_columns(__n=_held())
     cells = (sums.join(units, on=_ONLINE, how="inner")
              .join(held.select(*_ONLINE, "__n"), on=_ONLINE, how="left")
              .with_columns(pl.coalesce("__n", _whole(pl.col("cap"))).alias("__hi"))
@@ -334,7 +348,7 @@ def _min_load(fd: "FlexData", flows: pl.DataFrame, online: pl.DataFrame, units: 
     units_at = cells.select(*_ONLINE, "__units").join(us, on="p", how="left")
     arc_cap = (coef.join(units_at, on="p", how="inner")
                .select(*_FLOW, (pl.col("coef") * pl.col("__units") * pl.col("us").fill_null(1.0)).alias("cap")))
-    flows = _apply(flows, arc_cap, _FLOW, log, "MW", "capacity of the units online")
+    flows = _apply(flows, arc_cap, _FLOW, log, "MW", "capacity of the units online", signed=True)
     if indirect is not None:
         sum_cap = (units_at.join(kappa.join(indirect, on="p", how="semi"), on="p", how="inner")
                    .select(*_ONLINE, (pl.col("kappa") * pl.col("__units") * pl.col("us").fill_null(1.0)).alias("cap")))

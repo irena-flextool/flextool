@@ -206,3 +206,20 @@ def test_min_time_rows_between_fixed_online_are_left_out():
 
     assert rows_left(["t1", "t2", "t3"]) == ["t4"]
     assert rows_left(["t2", "t3"]) == steps
+
+
+def test_a_whole_unit_fix_that_rounds_within_the_limit_is_stored_as_its_count():
+    """A 3 h step reads an hourly integer fix 0, 0, 1 as 0.333 (held as 0 units) where the outage limit is 0 units:
+    nothing is lowered, but the stored fix becomes 0 so the outage rule (W-0592, on the stored value) does not
+    release the later fixes; the ledger keeps the mean (before = after)."""
+    from flextool.engine.preprocess.flex_data._fix_caps import _Lowering, _online_caps
+
+    online = pl.DataFrame({"p": ["coal", "coal"], "d": ["p1", "p1"], "t": ["t01", "t04"], "value": [1 / 3, 1.25]})
+    online = online.with_columns(__before=pl.col("value"))
+    units = pl.DataFrame({"p": ["coal", "coal"], "d": ["p1", "p1"], "t": ["t01", "t04"], "cap": [0.0, 1.2],
+                          "integer": [True, True]})
+    log = _Lowering()
+    out = _online_caps(online, units, log)
+    assert out["value"].to_list() == [0.0, 1.0]
+    assert out["__before"].to_list() == out["value"].to_list()
+    assert log.lines == {}
