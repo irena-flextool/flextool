@@ -220,6 +220,7 @@ sheet_order:
   - flowGroup_connection_node
   - flowGroup_storage
   - flowGroup_unit_node
+  - reserve
   - reserve_connection_node_c
   - reserve_group_c
   - reserve_group_p
@@ -324,6 +325,7 @@ navigate_groups:
   - name: "Reserves"
     color: "F8CBAD"
     rows:
+      - [reserve]
       - [reserve_connection_node_c, reserve_group_p, reserve_group_t, reserve_group_s]
       - [reserve_group_c]
       - [reserve_unit_node_c]

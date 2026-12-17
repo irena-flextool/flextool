@@ -70,7 +70,7 @@ def test_user_constraint_items_are_tagged() -> None:
 
 def test_reserve_items_are_tagged() -> None:
     """Reserves (design §2): the ``reserve`` and ``upDown`` classes with every reserve relationship and its
-    parameters, the ``reserve_methods`` list and the non-synchronous limits."""
+    parameters, the ``reserve_methods`` and ``realization_release_methods`` lists and the non-synchronous limits."""
     tags = shipped_tags()
     assert {cls for cls, ext in tags.classes.items() if ext == RES} == {
         "reserve", "upDown", "reserve__upDown__group", "reserve__upDown__unit__node",
@@ -86,7 +86,9 @@ def test_reserve_items_are_tagged() -> None:
     assert {e for e, ext in tags.value_list_entries.items() if ext == RES} == {
         ("reserve_methods", m) for m in ("no_reserve", "timeseries_only", "dynamic_only", "large_failure_only",
                                          "timeseries_and_dynamic", "timeseries_and_large_failure",
-                                         "dynamic_and_large_failure", "all")}
+                                         "dynamic_and_large_failure", "all")} | {
+        ("realization_release_methods", m) for m in ("keep", "release")}
+    assert tags.definitions[("reserve", "realization_release_method")] == RES
     assert tags.parameter_groups["reserve"] == RES
     # inertia is not reserves; the solve-detail reduction entries are complex solves (one tag per item)
     for item in [("group", "has_inertia"), ("group", "inertia_limit"), ("unit__outputNode", "inertia_constant")]:

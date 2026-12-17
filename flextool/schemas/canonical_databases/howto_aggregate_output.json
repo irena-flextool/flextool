@@ -2104,6 +2104,17 @@
       "basics"
     ],
     [
+      "reserve",
+      "realization_release_method",
+      [
+        "\"keep\"",
+        "str"
+      ],
+      "realization_release_methods",
+      "[choice] Whether the realization of a market design keeps or releases the reserve that earlier stages fixed.\n- `keep` (default): the realization **holds** the fixed reserve awards and meets the requirement.\n- `release`: at its realized time steps the realization drops the requirement and the awards, so the held capacity can **produce energy**.\n- Only the realization (the last market stage) releases; other solves ignore it.",
+      "reserve"
+    ],
+    [
       "reserve__upDown__connection__node",
       "increase_reserve_ratio",
       null,
@@ -5344,6 +5355,12 @@
       3
     ],
     [
+      "reserve",
+      "realization_release_method",
+      "str",
+      0
+    ],
+    [
       "reserve__upDown__connection__node",
       "increase_reserve_ratio",
       "float",
@@ -7895,6 +7912,20 @@
       "ramp_methods",
       [
         "\"none\"",
+        "str"
+      ]
+    ],
+    [
+      "realization_release_methods",
+      [
+        "\"keep\"",
+        "str"
+      ]
+    ],
+    [
+      "realization_release_methods",
+      [
+        "\"release\"",
         "str"
       ]
     ],

@@ -94,3 +94,24 @@ def test_a_core_only_database_at_88_gets_nothing(tmp_path) -> None:
     _quiet(migrate_database, str(path), keep_copy=False)
     assert _market_items(path) == before
     assert schema_differs_ro(path) is False
+
+
+def _release_items(path: Path) -> tuple[set[str], object]:
+    """``(members of realization_release_methods, default of reserve.realization_release_method)``."""
+    from spinedb_api import from_database
+
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        members = {lv["parsed_value"] for lv in db.find_list_values(parameter_value_list_name="realization_release_methods")}
+        pdef = db.get_item("parameter_definition", entity_class_name="reserve", name="realization_release_method")
+        default = from_database(pdef["default_value"], pdef["default_type"]) if pdef else None
+    return members, default
+
+
+def test_a_database_with_reserves_gets_the_reserve_release(v86_schema_db_url, tmp_path) -> None:
+    """Step 89's part in the extension reserves: the list keep / release and the definition, default keep."""
+    path = tmp_path / "db.sqlite"
+    shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
+    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    assert _release_items(path) == (set(), None)
+    _quiet(migrate_database, str(path), keep_copy=False)
+    assert _release_items(path) == ({"keep", "release"}, "keep")

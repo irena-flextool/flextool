@@ -159,8 +159,9 @@ class TestBuildSheetSpecs:
         # takes a stochastic-time map (102).  The CO2-cap fees of group add their ladder sheets
         # group_fee_above_co2_max_period and group_fee_above_co2_max_total; their constants and period maps go to
         # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).  Database version 89:
-        # the map solve.fixes of the market stages adds solve_fixes (106).
-        assert 55 <= count <= 106, f"Expected 55-106 sheets, got {count}"
+        # the map solve.fixes of the market stages adds solve_fixes (106), the reserve parameter
+        # realization_release_method the sheet reserve (107).
+        assert 55 <= count <= 107, f"Expected 55-107 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}
@@ -1561,6 +1562,11 @@ def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, l
         put("day_ahead", "lead_time", 12.0)
         put("day_ahead", "fixing_duration", 24.0)
         put("day_ahead", "fixes", Map(["online", "reserve"], ["thermal", "all"], index_name="decision_type"))
+        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
+        v, t = to_database("release")
+        db.add_parameter_value(entity_class_name="reserve", entity_byname=("primary",),
+                               parameter_definition_name="realization_release_method", alternative_name="base",
+                               value=v, type=t)
         db.commit_session("market stages")
 
     xlsx = out / "rt.xlsx"
@@ -1572,8 +1578,9 @@ def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, l
     write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
     result: dict = {}
     with open_database_mapping(f"sqlite:///{rt}") as db:
-        for p in db.get_parameter_value_items(entity_class_name="solve"):
-            result[(p["entity_byname"][0], p["parameter_definition_name"])] = from_database(p["value"], p["type"])
+        for cls in ("solve", "reserve"):
+            for p in db.get_parameter_value_items(entity_class_name=cls):
+                result[(p["entity_byname"][0], p["parameter_definition_name"])] = from_database(p["value"], p["type"])
     return result, sheet_names
 
 
@@ -1581,7 +1588,8 @@ def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, l
 class TestMarketStagesRoundTrip:
     """The market-stage parameters (design ``specs/market_simulation/design.md`` §8) survive an Excel round trip:
     ``market_stages`` (an array, on the ``solve`` sheet), the timing floats (on ``rolling_parameters``) and
-    ``fixes`` (a map decision type -> group name, on its own sheet ``solve_fixes``)."""
+    ``fixes`` (a map decision type -> group name, on its own sheet ``solve_fixes``); the reserve's
+    ``realization_release_method`` (on the sheet ``reserve``)."""
 
     def test_the_fixes_have_their_own_sheet(self, market_round_trip) -> None:
         assert "solve_fixes" in market_round_trip[1]
@@ -1600,3 +1608,7 @@ class TestMarketStagesRoundTrip:
         fixes = market_round_trip[0][("day_ahead", "fixes")]
         assert dict(zip(fixes.indexes, fixes.values)) == {"online": "thermal", "reserve": "all"}
         assert fixes.index_name == "decision_type"
+
+    def test_the_reserve_release_survives(self, market_round_trip) -> None:
+        assert "reserve" in market_round_trip[1]
+        assert market_round_trip[0][("primary", "realization_release_method")] == "release"

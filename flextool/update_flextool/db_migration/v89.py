@@ -1,16 +1,21 @@
-"""Data version 89 (FlexTool 4.9.0): market stages.  One step, :func:`_migrate_v89_schema_batch`, all of it in the
-extension *complex solves* (``common.extension_installed``): the ``solve_mode`` member ``market_design``, the
+"""Data version 89 (FlexTool 4.9.0): market stages.  One step, :func:`_migrate_v89_schema_batch`, each part in its
+extension (``common.extension_installed``).  In *complex solves*: the ``solve_mode`` member ``market_design``, the
 definitions ``solve.market_stages`` (the stages of a market design), ``decision_offset``, ``lead_time``,
 ``fixing_duration`` and ``fixes`` (the timing and the fixes of a stage), and the ``solve_mode`` description naming
-``market_design`` (where it is the shipped 4.8.0 text).  No value is written: results do not change.  A database
-without complex solves gets nothing.  The step is run by ``db_migration``."""
+``market_design`` (where it is the shipped 4.8.0 text).  In *reserves*: the value list
+``realization_release_methods`` and the definition ``reserve.realization_release_method`` (whether the realization of
+a market design releases the reserve; default ``keep``).  No value is written: results do not change.  A database
+without the extensions gets nothing.  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.extensions import read_installed, resolve_description
+from spinedb_api import to_database
+
 from flextool.update_flextool.db_migration.common import (
     _append_list_members,
     _commit_step,
     _ensure_parameter_group,
+    _import_value_lists_checked,
     _pdef_or_none,
     _replace_text_pairs,
     extension_installed,
@@ -75,13 +80,27 @@ SOLVE_MODE_TEXT = (
     "- `market_design`: the solve runs the **market stages** of `market_stages` on one clock.")
 V89_TEXTS: dict[tuple[str, str], tuple[str, str]] = {("solve", "solve_mode"): (_SOLVE_MODE_OLD, SOLVE_MODE_TEXT)}
 
+#: The extension of the reserve release items.
+V89_RESERVE_EXTENSION = "reserves"
+#: The value list of ``reserve.realization_release_method`` and its members, in order.
+RELEASE_LIST = ("realization_release_methods", ("keep", "release"))
+RELEASE_TEXT = (
+    "[choice] Whether the realization of a market design keeps or releases the reserve that earlier stages fixed.\n"
+    "- `keep` (default): the realization **holds** the fixed reserve awards and meets the requirement.\n"
+    "- `release`: at its realized time steps the realization drops the requirement and the awards, so the held "
+    "capacity can **produce energy**.\n"
+    "- Only the realization (the last market stage) releases; other solves ignore it.")
+_RESERVE_GROUP = ("reserve", "7aaeb0", 40)
+
 
 def v89_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the v89 step adds: what a database at 89 with complex solves must have."""
-    return {("solve", name) for name, *_rest in V89_DEFINITIONS}, dict(V89_LIST_MEMBERS)
+    """``(definitions, list members)`` the v89 step adds: what a database at 89 with complex solves and reserves must
+    have."""
+    return ({("solve", name) for name, *_rest in V89_DEFINITIONS} | {("reserve", "realization_release_method")},
+            {**V89_LIST_MEMBERS, RELEASE_LIST[0]: RELEASE_LIST[1]})
 
 
-def _v89_definitions(db) -> None:
+def _v89_solve_definitions(db) -> None:
     """The v89 definitions and list member a database with complex solves lacks (an existing definition keeps its
     fields; no value is written).  Idempotent; no commit."""
     if not extension_installed(db, V89_EXTENSION) or not db.get_item("entity_class", name="solve"):
@@ -98,12 +117,38 @@ def _v89_definitions(db) -> None:
             _append_list_members(db, name, members)
 
 
+def _v89_reserve_definitions(db) -> None:
+    """The value list ``realization_release_methods`` and the definition ``reserve.realization_release_method`` a
+    database with reserves lacks (an existing definition keeps its fields; no value is written).  Idempotent; no
+    commit."""
+    if not extension_installed(db, V89_RESERVE_EXTENSION) or not db.get_item("entity_class", name="reserve"):
+        return
+    name, members = RELEASE_LIST
+    _import_value_lists_checked(db, [[name, member] for member in members])
+    if _pdef_or_none(db, "reserve", "realization_release_method") is not None:
+        return
+    _ensure_parameter_group(db, *_RESERVE_GROUP)
+    default_value, default_type = to_database(members[0])
+    db.add_parameter_definition(entity_class_name="reserve", name="realization_release_method",
+                                parameter_type_list=("str",), default_value=default_value, default_type=default_type,
+                                parameter_value_list_name=name, parameter_group_name=_RESERVE_GROUP[0],
+                                description=RELEASE_TEXT)
+
+
+def _v89_definitions(db) -> None:
+    """The v89 definitions and list members a database lacks, each of an extension it has (the head refresh and the
+    step).  Idempotent; no commit."""
+    _v89_solve_definitions(db)
+    _v89_reserve_definitions(db)
+
+
 def _migrate_v89_schema_batch(db) -> None:
     """All schema changes of database version 89 (v88 -> v89), in one step committed at the end; each part is
-    idempotent and runs only with complex solves: the market-stage definitions and ``solve_mode`` member, then the
-    ``solve_mode`` description naming ``market_design`` (by text alone: a description the user edited is kept)."""
+    idempotent and runs only with its extension: with complex solves the market-stage definitions and ``solve_mode``
+    member, then the ``solve_mode`` description naming ``market_design`` (by text alone: a description the user
+    edited is kept); with reserves the reserve release list and definition."""
     _v89_definitions(db)
     if extension_installed(db, V89_EXTENSION):
         _replace_text_pairs(db, V89_TEXTS)
     _commit_step(db, "v89: market stages (solve_mode market_design, solve.market_stages, decision_offset, "
-                     "lead_time, fixing_duration, fixes)")
+                     "lead_time, fixing_duration, fixes; reserve.realization_release_method)")

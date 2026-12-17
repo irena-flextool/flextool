@@ -567,6 +567,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('lead_time', 'solve'): QuantityType.DURATION,
     ('fixing_duration', 'solve'): QuantityType.DURATION,
     ('fixes', 'solve'): QuantityType.DIMENSIONLESS,
+    # Whether the realization of a market design releases the reserve (data version 89, keep / release).
+    ('realization_release_method', 'reserve'): QuantityType.DIMENSIONLESS,
     ('net_salvage_value', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Net salvage value: scrap value minus decommissioning cost, received once when capacity is retired.
     ('net_salvage_value', 'node'): QuantityType.PRICE_PER_STORAGE,

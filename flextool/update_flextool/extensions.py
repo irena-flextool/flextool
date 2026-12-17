@@ -72,7 +72,8 @@ EXTENSIONS: tuple[Extension, ...] = (
         classes=("reserve", "upDown"),
         definition_patterns=("has_non_synchronous", "non_synchronous_limit", "penalty_non_synchronous",
                              "is_non_synchronous"),
-        value_lists=("reserve_methods",),
+        # The reserve release of a market design's realization (data version 89): the definition is on reserve.
+        value_lists=("reserve_methods", "realization_release_methods"),
     ),
     Extension(
         name="transfer_physics",
