@@ -582,7 +582,7 @@ def _patch_chp_floor_linear(data: dict) -> dict:
 
 def _patch_chp_floor_integer(data: dict) -> dict:
     """As chp_floor_linear with integer (binary) online variables."""
-    return _chp_floor(data, "chp_floor_integer", "integer_fix_in_uc")
+    return _chp_floor(data, "chp_floor_integer", "integer")
 
 
 def _patch_reserve_dynamic_n1_down(data: dict) -> dict:
@@ -1299,7 +1299,7 @@ def _patch_ramp_chp_integer(data: dict) -> dict:
     """chp_floor_integer with ramp limits on coal_chp's fuel input and its
     electricity output: integer startup / shutdown capacity reduction on an
     output arc and on an indirect unit's input arc."""
-    data = _chp_floor(data, "ramp_chp_integer", "integer_fix_in_uc")
+    data = _chp_floor(data, "ramp_chp_integer", "integer")
     vals = (_ramp_on("unit__inputNode", ["coal_chp", "coal_market"], 0.002)
             + _ramp_on("unit__outputNode", ["coal_chp", "west"], 0.002))
     for cls, ent, param, val in vals:
@@ -1621,10 +1621,10 @@ def _patch_rp_stoch_first_period(data: dict) -> dict:
 
 
 def _patch_rsd_storage_reserve(data: dict) -> dict:
-    """Rolling ``separate_dispatch`` with a storage node in the stochastic group (``hydro_reservoir`` made a
-    storage), an upward reserve on ``demand_node`` offered by the hydro, coal and gas units, and a linear-online unit
-    (``gas_plant``): the ties of each roll's stochastic solve (storage use, first state, reserve, linear units online)
-    and the realization rolls after them."""
+    """The two-stage market design of ``rolling_separate_dispatch`` with a storage node in the stochastic group
+    (``hydro_reservoir`` made a storage), an upward reserve on ``demand_node`` offered by the hydro, coal and gas
+    units, and a linear-online unit (``gas_plant``, out of the group ``fix_in_uc`` whose units online the stochastic
+    stage fixes): the ties of each roll of the stochastic stage and the realization rolls after them."""
     ents, vals = _reserve("rr", "up", "res_g",
                           [("unit", "hydro_plant", "demand_node"),
                            ("unit", "coal_plant", "demand_node"),
@@ -1639,7 +1639,8 @@ def _patch_rsd_storage_reserve(data: dict) -> dict:
         data, name="rsd_storage_reserve", base="rolling_separate_dispatch",
         entities=[["group", "res_g"], ["group__node", ["res_g", "demand_node"]], *hydro[0]] + ents,
         values=vals + hydro[1] + [["node", "hydro_reservoir", "node_type", "balance"],
-                                  ["unit", "gas_plant", "startup_method", "linear"]])
+                                  ["unit", "gas_plant", "startup_method", "linear"]],
+        inactive=[["group__unit", ["fix_in_uc", "gas_plant"]]])
 
 
 def _patch_nested_rolling_storage_uc(data: dict) -> dict:
@@ -1823,7 +1824,7 @@ def _patch_conn_online_regular(data: dict) -> dict:
 def _patch_conn_online_regular_mip(data: dict) -> dict:
     """Two-way (regular) west_east with binary online variables."""
     return _overlay(data, name="conn_online_regular_mip", base=_NET,
-                    values=_conn_startup("west_east", "integer_fix_in_uc"))
+                    values=_conn_startup("west_east", "integer"))
 
 
 def _patch_conn_online_1var(data: dict) -> dict:
@@ -1978,7 +1979,7 @@ def _patch_conn_online_stoch(data: dict) -> dict:
             ["connection", "dn_north", "existing", 100.0], ["connection", "dn_north", "efficiency", 0.95],
             ["connection", "dn_north2", "transfer_method", "regular"],
             ["connection", "dn_north2", "existing", 100.0], ["connection", "dn_north2", "efficiency", 0.9]]
-    vals += _conn_startup("dn_north", "linear") + _conn_startup("dn_north2", "integer_fix_in_uc", 5.0)
+    vals += _conn_startup("dn_north", "linear") + _conn_startup("dn_north2", "integer", 5.0)
     return _overlay(data, name="conn_online_stoch", base="2_day_stochastic_dispatch", entities=ents,
                     values=vals)
 
@@ -1996,7 +1997,7 @@ def _patch_conn_online_1var_mip(data: dict) -> dict:
     eu, vu = _reserve("ru", "up", "electricity", [("connection", "west_east", "west")], reservation=100.0)
     ed, vd = _reserve("rd", "down", "electricity", [("connection", "west_east", "west")], reservation=100.0)
     return _overlay(data, name="conn_online_1var_mip", base=_NET, entities=eu + ed,
-                    values=vu + vd + _conn_startup("west_east", "integer_fix_in_uc") + [
+                    values=vu + vd + _conn_startup("west_east", "integer") + [
                         ["connection", "west_east", "transfer_method", "no_losses_no_variable_cost"]])
 
 

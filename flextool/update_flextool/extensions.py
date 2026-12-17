@@ -182,10 +182,6 @@ DESCRIPTION_VARIANTS: tuple[DescriptionVariants, ...] = (
         "- `no_startup` (default): the connection has **no** online capacity.\n"
         "- `linear`: **any share** of the capacity can be online.\n"
         "- `integer`: only **whole units** are online, a MIP that is slower to solve.\n"
-        "- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic "
-        "solve.\n"
-        "- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic "
-        "solve.\n"
         "- The online capacity **limits** the flows and reserves in both directions, with no minimum load.")}),
     DescriptionVariants("unit", "invest_method", _CI, {"": _invest_method_core("unit")}),
     DescriptionVariants("connection", "invest_method", _CI, {"": _invest_method_core("connection")}),

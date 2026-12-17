@@ -8,8 +8,7 @@ solve entirely and lets the engine AUTOMATICALLY register the
 deterministic realized-dispatch sibling ``stoch_rd__realized_dispatch``:
 an investment solve whose ``stochastic_branches`` has a ``realized: yes``
 branch reaching its realized periods gets a realization solve without any
-``dispatch_realization_method`` (an investment solve does not read it; a
-``separate_dispatch`` there is ignored with warning W-0640).
+``dispatch_realization_method`` (an investment solve does not read it).
 
 Transforms applied to the W8.1 spec (so the two never drift):
 

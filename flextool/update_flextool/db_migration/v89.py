@@ -4,8 +4,10 @@ definitions ``solve.market_stages`` (the stages of a market design), ``decision_
 ``fixing_duration`` and ``fixes`` (the timing and the fixes of a stage), and the ``solve_mode`` description naming
 ``market_design`` (where it is the shipped 4.8.0 text).  In *reserves*: the value list
 ``realization_release_methods`` and the definition ``reserve.realization_release_method`` (whether the realization of
-a market design releases the reserve; default ``keep``).  No value is written: results do not change.  A database
-without the extensions gets nothing.  The step is run by ``db_migration``."""
+a market design releases the reserve; default ``keep``).  A database without the extensions gets nothing of these.
+Every database: ``dispatch_realization_method`` ``separate_dispatch`` becomes a two-stage market design and the
+``startup_methods`` members ``linear_fix_in_uc`` / ``integer_fix_in_uc`` their plain counterparts
+(:mod:`.v89_separate_dispatch`; the results stay the same).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.extensions import read_installed, resolve_description
@@ -19,6 +21,10 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _replace_text_pairs,
     extension_installed,
+)
+from flextool.update_flextool.db_migration.v89_separate_dispatch import (
+    install_for_separate_dispatch,
+    migrate_separate_dispatch,
 )
 
 #: The extension of every item of the step.
@@ -145,9 +151,14 @@ def _migrate_v89_schema_batch(db) -> None:
     """All schema changes of database version 89 (v88 -> v89), in one step committed at the end; each part is
     idempotent and runs only with its extension: with complex solves the market-stage definitions and ``solve_mode``
     member, then the ``solve_mode`` description naming ``market_design`` (by text alone: a description the user
-    edited is kept); with reserves the reserve release list and definition."""
+    edited is kept); with reserves the reserve release list and definition.  First the extensions a
+    ``separate_dispatch`` solve needs are installed, last such solves become market designs
+    (:mod:`.v89_separate_dispatch`)."""
+    install_for_separate_dispatch(db)
     _v89_definitions(db)
     if extension_installed(db, V89_EXTENSION):
         _replace_text_pairs(db, V89_TEXTS)
+    migrate_separate_dispatch(db)
     _commit_step(db, "v89: market stages (solve_mode market_design, solve.market_stages, decision_offset, "
-                     "lead_time, fixing_duration, fixes; reserve.realization_release_method)")
+                     "lead_time, fixing_duration, fixes; reserve.realization_release_method); separate_dispatch "
+                     "solves become market designs, startup_method _fix_in_uc members their plain ones")

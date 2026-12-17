@@ -319,6 +319,11 @@
   "entities": [
     [
       "group",
+      "fix_in_uc",
+      null
+    ],
+    [
+      "group",
       "stoch_g",
       null
     ],
@@ -340,6 +345,16 @@
     [
       "solve",
       "stoch_rd",
+      null
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
       null
     ],
     [
@@ -623,13 +638,6 @@
       "dispatch_realization_methods",
       [
         "IndpdGhpbl9zb2x2ZSI=",
-        "str"
-      ]
-    ],
-    [
-      "dispatch_realization_methods",
-      [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
         "str"
       ]
     ],
@@ -1553,21 +1561,7 @@
     [
       "startup_methods",
       [
-        "ImxpbmVhcl9maXhfaW5fdWMi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
         "ImludGVnZXIi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
         "str"
       ]
     ],
@@ -2447,7 +2441,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
       "tech_advanced"
     ],
     [
@@ -3690,7 +3684,7 @@
         "str"
       ],
       "dispatch_realization_methods",
-      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
       "solve_advanced"
     ],
     [
@@ -5285,7 +5279,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the units online that the stochastic solve chose.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the units online that the stochastic solve chose.",
+      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.",
       "tech_advanced"
     ],
     [
@@ -8878,10 +8872,10 @@
     [
       "solve",
       "stoch_rd",
-      "dispatch_realization_method",
+      "market_stages",
       [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
-        "str"
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJzdG9jaF9yZF91YyIsICJzdG9jaF9yZF9kaXNwYXRjaCJdfQ==",
+        "array"
       ],
       "init"
     ],
@@ -8910,7 +8904,7 @@
       "stoch_rd",
       "solve_mode",
       [
-        "InNpbmdsZV9zb2x2ZSI=",
+        "Im1hcmtldF9kZXNpZ24i",
         "str"
       ],
       "init"
@@ -8928,6 +8922,136 @@
     [
       "solve",
       "stoch_rd",
+      "years_represented",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCAxLjBdXX0=",
+        "map"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCAidHMxIl1dfQ==",
+        "map"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJwMjAzNSJdfQ==",
+        "array"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      "solve_mode",
+      [
+        "InNpbmdsZV9zb2x2ZSI=",
+        "str"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJybHoiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dfV1dfV0sIFsiaGlnaCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXX1dXX1dLCBbImxvdyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXX1dXX1dXX1dXX0=",
+        "map"
+      ],
+      "stoch"
+    ],
+    [
+      "solve",
+      "stoch_rd_dispatch",
+      "years_represented",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCAxLjBdXX0=",
+        "map"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
+      "fixes",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJvbmxpbmUiLCAiZml4X2luX3VjIl1dLCAiaW5kZXhfbmFtZSI6ICJkZWNpc2lvbl90eXBlIn0=",
+        "map"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCAidHMxIl1dfQ==",
+        "map"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJwMjAzNSJdfQ==",
+        "array"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
+      "solve_mode",
+      [
+        "InNpbmdsZV9zb2x2ZSI=",
+        "str"
+      ],
+      "init"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJybHoiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dfV1dfV0sIFsiaGlnaCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXX1dXX1dLCBbImxvdyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXX1dXX1dXX1dXX0=",
+        "map"
+      ],
+      "stoch"
+    ],
+    [
+      "solve",
+      "stoch_rd_uc",
       "years_represented",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicDIwMzUiLCAxLjBdXX0=",

@@ -338,6 +338,11 @@
       null
     ],
     [
+      "group",
+      "fix_in_uc",
+      null
+    ],
+    [
       "model",
       "flextool",
       null
@@ -375,6 +380,16 @@
     [
       "solve",
       "1week_rolling",
+      null
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
       null
     ],
     [
@@ -446,6 +461,22 @@
       [
         "add_stochastics",
         "wind_plant"
+      ],
+      null
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "coal_plant"
+      ],
+      null
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "gas_plant"
       ],
       null
     ],
@@ -524,6 +555,24 @@
     ]
   ],
   "entity_alternatives": [
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "coal_plant"
+      ],
+      "system",
+      true
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "gas_plant"
+      ],
+      "system",
+      true
+    ],
     [
       "node",
       [
@@ -798,13 +847,6 @@
       "dispatch_realization_methods",
       [
         "IndpdGhpbl9zb2x2ZSI=",
-        "str"
-      ]
-    ],
-    [
-      "dispatch_realization_methods",
-      [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
         "str"
       ]
     ],
@@ -1728,21 +1770,7 @@
     [
       "startup_methods",
       [
-        "ImxpbmVhcl9maXhfaW5fdWMi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
         "ImludGVnZXIi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
         "str"
       ]
     ],
@@ -2622,7 +2650,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
       "tech_advanced"
     ],
     [
@@ -3865,7 +3893,7 @@
         "str"
       ],
       "dispatch_realization_methods",
-      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
       "solve_advanced"
     ],
     [
@@ -5460,7 +5488,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the units online that the stochastic solve chose.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the units online that the stochastic solve chose.",
+      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.",
       "tech_advanced"
     ],
     [
@@ -9213,10 +9241,10 @@
     [
       "solve",
       "1week_rolling",
-      "dispatch_realization_method",
+      "market_stages",
       [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
-        "str"
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyIxd2Vla19yb2xsaW5nX3VjIiwgIjF3ZWVrX3JvbGxpbmdfZGlzcGF0Y2giXX0=",
+        "array"
       ],
       "1week_rolling"
     ],
@@ -9265,7 +9293,7 @@
       "1week_rolling",
       "solve_mode",
       [
-        "InJvbGxpbmdfd2luZG93Ig==",
+        "Im1hcmtldF9kZXNpZ24i",
         "str"
       ],
       "1week_rolling"
@@ -9273,6 +9301,156 @@
     [
       "solve",
       "1week_rolling",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInJlYWxpemVkIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMS4wXV19XSwgWyJ0MDA0OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDEuMF1dfV1dfV0sIFsidXBwZXIiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XSwgWyJ0MDA0OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XV19XSwgWyJsb3dlciIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dXX1dLCBbIm1pZCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dXX1dXX1dXX0=",
+        "map"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsICIxd2VlayJdXX0=",
+        "map"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJwZXJpb2QxIl19",
+        "array"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "rolling_solve_horizon",
+      [
+        "NDg=",
+        "float"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "rolling_solve_jump",
+      [
+        "MjQ=",
+        "float"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "solve_mode",
+      [
+        "InJvbGxpbmdfd2luZG93Ig==",
+        "str"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_dispatch",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInJlYWxpemVkIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMS4wXV19XSwgWyJ0MDA0OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDEuMF1dfV1dfV0sIFsidXBwZXIiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XSwgWyJ0MDA0OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XV19XSwgWyJsb3dlciIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dXX1dLCBbIm1pZCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dXX1dXX1dXX0=",
+        "map"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "fixes",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMSwgImRhdGEiOiBbWyJvbmxpbmUiLCAiZml4X2luX3VjIl1dLCAiaW5kZXhfbmFtZSI6ICJkZWNpc2lvbl90eXBlIn0=",
+        "map"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsICIxd2VlayJdXX0=",
+        "map"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJwZXJpb2QxIl19",
+        "array"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "rolling_solve_horizon",
+      [
+        "NDg=",
+        "float"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "rolling_solve_jump",
+      [
+        "MjQ=",
+        "float"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
+      "solve_mode",
+      [
+        "InJvbGxpbmdfd2luZG93Ig==",
+        "str"
+      ],
+      "1week_rolling"
+    ],
+    [
+      "solve",
+      "1week_rolling_uc",
       "stochastic_branches",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInJlYWxpemVkIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMS4wXV19XSwgWyJ0MDA0OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDEuMF1dfV1dfV0sIFsidXBwZXIiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XSwgWyJ0MDA0OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV19XV19XSwgWyJsb3dlciIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dXX1dLCBbIm1pZCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXX1dXX1dXX1dXX0=",
@@ -9445,7 +9623,7 @@
       "coal_plant",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "system"
@@ -9535,7 +9713,7 @@
       "gas_plant",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "system"

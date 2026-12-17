@@ -116,7 +116,8 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
         starts = sorted({hours[(str(p), str(e.timestep))] for p, entries in stage_time.items() for e in entries})
         k = 0
         while True:
-            decision = stage.decision_offset + k * stage.jump
+            # k = 0 apart: 0 · jump is nan for a stage that decides once (jump ONCE = inf).
+            decision = stage.decision_offset + (k * stage.jump if k else 0.0)
             k += 1
             if decision >= end - _EPS:
                 break

@@ -344,6 +344,11 @@
     ],
     [
       "group",
+      "fix_in_uc",
+      null
+    ],
+    [
+      "group",
       "invest_stochastic",
       null
     ],
@@ -434,6 +439,16 @@
     ],
     [
       "solve",
+      "dispatch_2030_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      null
+    ],
+    [
+      "solve",
       "invest_first",
       null
     ],
@@ -445,6 +460,16 @@
     [
       "solve",
       "rolling_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
       null
     ],
     [
@@ -608,6 +633,14 @@
       [
         "add_stochastics",
         "wind_plant"
+      ],
+      null
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "coal_units"
       ],
       null
     ],
@@ -799,6 +832,15 @@
       ],
       "rolling_demo",
       false
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "coal_units"
+      ],
+      "rolling_demo",
+      true
     ],
     [
       "node",
@@ -1170,13 +1212,6 @@
       "dispatch_realization_methods",
       [
         "IndpdGhpbl9zb2x2ZSI=",
-        "str"
-      ]
-    ],
-    [
-      "dispatch_realization_methods",
-      [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
         "str"
       ]
     ],
@@ -2100,21 +2135,7 @@
     [
       "startup_methods",
       [
-        "ImxpbmVhcl9maXhfaW5fdWMi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
         "ImludGVnZXIi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
         "str"
       ]
     ],
@@ -2994,7 +3015,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
       "tech_advanced"
     ],
     [
@@ -4237,7 +4258,7 @@
         "str"
       ],
       "dispatch_realization_methods",
-      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
       "solve_advanced"
     ],
     [
@@ -5832,7 +5853,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the units online that the stochastic solve chose.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the units online that the stochastic solve chose.",
+      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.",
       "tech_advanced"
     ],
     [
@@ -9965,10 +9986,10 @@
     [
       "solve",
       "dispatch_2030",
-      "dispatch_realization_method",
+      "market_stages",
       [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
-        "str"
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJkaXNwYXRjaF8yMDMwX3VjIiwgImRpc3BhdGNoXzIwMzBfZGlzcGF0Y2giXX0=",
+        "array"
       ],
       "invest_then_dispatch"
     ],
@@ -9997,7 +10018,7 @@
       "dispatch_2030",
       "solve_mode",
       [
-        "InNpbmdsZV9zb2x2ZSI=",
+        "Im1hcmtldF9kZXNpZ24i",
         "str"
       ],
       "invest_then_dispatch"
@@ -10015,6 +10036,136 @@
     [
       "solve",
       "dispatch_2030",
+      "years_represented",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCA1LjBdXSwgImluZGV4X25hbWUiOiAicGVyaW9kIn0=",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCAiaW52ZXN0X3RzX3kyMDMwIl1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJ5MjAzMCJdfQ==",
+        "array"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "solve_mode",
+      [
+        "InNpbmdsZV9zb2x2ZSI=",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJoaWdoIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsibG93IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsiYWN0dWFsIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dXSwgImluZGV4X25hbWUiOiAiYnJhbmNoIn1dXSwgImluZGV4X25hbWUiOiAicGVyaW9kIn0=",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "years_represented",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCA1LjBdXSwgImluZGV4X25hbWUiOiAicGVyaW9kIn0=",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "fixes",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sib25saW5lIiwgImZpeF9pbl91YyJdXSwgImluZGV4X25hbWUiOiAiZGVjaXNpb25fdHlwZSJ9",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCAiaW52ZXN0X3RzX3kyMDMwIl1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJ5MjAzMCJdfQ==",
+        "array"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "solve_mode",
+      [
+        "InNpbmdsZV9zb2x2ZSI=",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJoaWdoIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsibG93IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsiYWN0dWFsIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dXSwgImluZGV4X25hbWUiOiAiYnJhbmNoIn1dXSwgImluZGV4X25hbWUiOiAicGVyaW9kIn0=",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
       "years_represented",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieTIwMzAiLCA1LjBdXSwgImluZGV4X25hbWUiOiAicGVyaW9kIn0=",
@@ -10187,20 +10338,20 @@
       "rolling_dispatch",
       "dispatch_realization_method",
       [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
-        "str"
-      ],
-      "separate_dispatch"
-    ],
-    [
-      "solve",
-      "rolling_dispatch",
-      "dispatch_realization_method",
-      [
         "IndpdGhpbl9zb2x2ZSI=",
         "str"
       ],
       "within_solve"
+    ],
+    [
+      "solve",
+      "rolling_dispatch",
+      "market_stages",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJyb2xsaW5nX2Rpc3BhdGNoX3VjIiwgInJvbGxpbmdfZGlzcGF0Y2hfZGlzcGF0Y2giXX0=",
+        "array"
+      ],
+      "separate_dispatch"
     ],
     [
       "solve",
@@ -10255,6 +10406,16 @@
     [
       "solve",
       "rolling_dispatch",
+      "solve_mode",
+      [
+        "Im1hcmtldF9kZXNpZ24i",
+        "str"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch",
       "solver_mip_gap",
       [
         "MC4w",
@@ -10285,6 +10446,256 @@
     [
       "solve",
       "rolling_dispatch",
+      "years_represented",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIDEuMF0sIFsicGVyaW9kMiIsIDEuMF0sIFsicGVyaW9kMyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "dispatch_realization_method",
+      [
+        "ImRldGVybWluaXN0aWMi",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "within_solve"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsICJyb2xsX3RzX3BlcmlvZDEiXSwgWyJwZXJpb2QyIiwgInJvbGxfdHNfcGVyaW9kMiJdLCBbInBlcmlvZDMiLCAicm9sbF90c19wZXJpb2QzIl1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJwZXJpb2QxIiwgInBlcmlvZDIiLCAicGVyaW9kMyJdfQ==",
+        "array"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "rolling_solve_horizon",
+      [
+        "NDguMA==",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "rolling_solve_jump",
+      [
+        "MjQuMA==",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "solve_mode",
+      [
+        "InJvbGxpbmdfd2luZG93Ig==",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "solver_mip_gap",
+      [
+        "MC4w",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbImV4YWN0IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dLCBbImFjdHVhbCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XV0sICJpbmRleF9uYW1lIjogImJyYW5jaCJ9XSwgWyJwZXJpb2QyIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1siZXhhY3QiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDA3MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDk3IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsiYWN0dWFsIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwNzMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwOTciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dXSwgImluZGV4X25hbWUiOiAiYnJhbmNoIn1dLCBbInBlcmlvZDMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJleGFjdCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMTQ1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxNjkiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XSwgWyJhY3R1YWwiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDE0NSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE2OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV1dLCAiaW5kZXhfbmFtZSI6ICJicmFuY2gifV1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "perfect_forecast"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbImhpZ2giLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwNDkiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsibG93IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dLCBbImFjdHVhbCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XV0sICJpbmRleF9uYW1lIjogImJyYW5jaCJ9XSwgWyJwZXJpb2QyIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1siaGlnaCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDczIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwOTciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDEyMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XSwgWyJsb3ciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDA3MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDk3IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsiYWN0dWFsIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwNzMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwOTciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dXSwgImluZGV4X25hbWUiOiAiYnJhbmNoIn1dLCBbInBlcmlvZDMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJoaWdoIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAxNDUiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE2OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMTkzIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dLCBbImxvdyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMTQ1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxNjkiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XSwgWyJhY3R1YWwiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDE0NSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE2OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV1dLCAiaW5kZXhfbmFtZSI6ICJicmFuY2gifV1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "years_represented",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIDEuMF0sIFsicGVyaW9kMiIsIDEuMF0sIFsicGVyaW9kMyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "dispatch_realization_method",
+      [
+        "ImRldGVybWluaXN0aWMi",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "dispatch_realization_method",
+      [
+        "IndpdGhpbl9zb2x2ZSI=",
+        "str"
+      ],
+      "within_solve"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "fixes",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sib25saW5lIiwgImZpeF9pbl91YyJdXSwgImluZGV4X25hbWUiOiAiZGVjaXNpb25fdHlwZSJ9",
+        "map"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "period_timeset",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsICJyb2xsX3RzX3BlcmlvZDEiXSwgWyJwZXJpb2QyIiwgInJvbGxfdHNfcGVyaW9kMiJdLCBbInBlcmlvZDMiLCAicm9sbF90c19wZXJpb2QzIl1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "realized_periods",
+      [
+        "eyJ2YWx1ZV90eXBlIjogInN0ciIsICJkYXRhIjogWyJwZXJpb2QxIiwgInBlcmlvZDIiLCAicGVyaW9kMyJdfQ==",
+        "array"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "rolling_solve_horizon",
+      [
+        "NDguMA==",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "rolling_solve_jump",
+      [
+        "MjQuMA==",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "solve_mode",
+      [
+        "InJvbGxpbmdfd2luZG93Ig==",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "solver_mip_gap",
+      [
+        "MC4w",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbImV4YWN0IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dLCBbImFjdHVhbCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XV0sICJpbmRleF9uYW1lIjogImJyYW5jaCJ9XSwgWyJwZXJpb2QyIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1siZXhhY3QiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDA3MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDk3IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsiYWN0dWFsIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwNzMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwOTciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dXSwgImluZGV4X25hbWUiOiAiYnJhbmNoIn1dLCBbInBlcmlvZDMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJleGFjdCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMTQ1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAxLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxNjkiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMS4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XSwgWyJhY3R1YWwiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDE0NSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE2OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV1dLCAiaW5kZXhfbmFtZSI6ICJicmFuY2gifV1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "perfect_forecast"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "stochastic_branches",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbImhpZ2giLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDAwMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwNDkiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsibG93IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwMDEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDAyNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dLCBbImFjdHVhbCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDAxIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDI1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDQ5IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sieWVzIiwgMC4wXV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XV0sICJpbmRleF9uYW1lIjogImJyYW5jaCJ9XSwgWyJwZXJpb2QyIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1siaGlnaCIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMDczIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwOTciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDEyMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XSwgWyJsb3ciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDA3MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMDk3IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV0sIFsiYWN0dWFsIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAwNzMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAwOTciLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxMjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ5ZXMiLCAwLjBdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dXSwgImluZGV4X25hbWUiOiAiYnJhbmNoIn1dLCBbInBlcmlvZDMiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJoaWdoIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sidDAxNDUiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE2OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dLCBbInQwMTkzIiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV1dLCAiaW5kZXhfbmFtZSI6ICJhbmFseXNpc190aW1lIn1dLCBbImxvdyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInQwMTQ1IiwgeyJ0eXBlIjogIm1hcCIsICJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sibm8iLCAwLjVdXSwgImluZGV4X25hbWUiOiAicmVhbGl6ZWQifV0sIFsidDAxNjkiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJubyIsIDAuNV1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbIm5vIiwgMC41XV0sICJpbmRleF9uYW1lIjogInJlYWxpemVkIn1dXSwgImluZGV4X25hbWUiOiAiYW5hbHlzaXNfdGltZSJ9XSwgWyJhY3R1YWwiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgImRhdGEiOiBbWyJ0MDE0NSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE2OSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XSwgWyJ0MDE5MyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAiZGF0YSI6IFtbInllcyIsIDAuMF1dLCAiaW5kZXhfbmFtZSI6ICJyZWFsaXplZCJ9XV0sICJpbmRleF9uYW1lIjogImFuYWx5c2lzX3RpbWUifV1dLCAiaW5kZXhfbmFtZSI6ICJicmFuY2gifV1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
       "years_represented",
       [
         "eyJpbmRleF90eXBlIjogInN0ciIsICJkYXRhIjogW1sicGVyaW9kMSIsIDEuMF0sIFsicGVyaW9kMiIsIDEuMF0sIFsicGVyaW9kMyIsIDEuMF1dLCAiaW5kZXhfbmFtZSI6ICJwZXJpb2QifQ==",
@@ -10717,7 +11128,7 @@
       "coal_units",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "rolling_demo"
@@ -11048,7 +11459,7 @@
     ],
     [
       "invest_then_dispatch",
-      "The investment solve followed by a dispatch solve"
+      "The investment solve followed by a dispatch solve (a market design)"
     ],
     [
       "no_storage_override",
@@ -11064,7 +11475,7 @@
     ],
     [
       "separate_dispatch",
-      "dispatch_realization_method separate_dispatch"
+      "Market design: a stochastic stage commits the coal units, a realization stage dispatches"
     ],
     [
       "system",

@@ -51,10 +51,12 @@ LIST_DEFAULTS = {
 M1_ROWS = ("plain", "ft2_off", "explicit_some_scenarios", "masking_conflict", "pw_auto", "default_time")
 #: The lists at 83 (V4: part 1 appends ``none``, part 2 the three startup members without ``binary``, part 5
 #: ``deterministic``; part 4 deletes ``solver``).
+#: The lists as v83 leaves them, without the members v89 removes (linear_fix_in_uc, integer_fix_in_uc,
+#: separate_dispatch): a seed migrates to the current version.
 LISTS_AT_83 = {
     "minimum_time_methods": ["min_uptime", "min_downtime", "both", "none"],
-    "startup_methods": ["no_startup", "linear", "linear_fix_in_uc", "integer", "integer_fix_in_uc"],
-    "dispatch_realization_methods": ["within_solve", "separate_dispatch", "deterministic"],
+    "startup_methods": ["no_startup", "linear", "integer"],
+    "dispatch_realization_methods": ["within_solve", "deterministic"],
 }
 
 

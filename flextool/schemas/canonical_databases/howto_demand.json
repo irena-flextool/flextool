@@ -853,7 +853,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
       "tech_advanced"
     ],
     [
@@ -1892,7 +1892,7 @@
         "str"
       ],
       "dispatch_realization_methods",
-      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
       "solve_advanced"
     ],
     [
@@ -3148,7 +3148,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the units online that the stochastic solve chose.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the units online that the stochastic solve chose.",
+      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.",
       "tech_advanced"
     ],
     [
@@ -6903,13 +6903,6 @@
     [
       "dispatch_realization_methods",
       [
-        "\"separate_dispatch\"",
-        "str"
-      ]
-    ],
-    [
-      "dispatch_realization_methods",
-      [
         "\"deterministic\"",
         "str"
       ]
@@ -7827,21 +7820,7 @@
     [
       "startup_methods",
       [
-        "\"linear_fix_in_uc\"",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
         "\"integer\"",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
-        "\"integer_fix_in_uc\"",
         "str"
       ]
     ],

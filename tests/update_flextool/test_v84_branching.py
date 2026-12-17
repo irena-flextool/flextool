@@ -111,7 +111,8 @@ def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: 
         marker = [md for md in db.get_items("metadata")
                   if md["name"] == dm.BEHAVIOUR_CHANGE_MARKER_PREFIX + m.V84_MARKER]
     assert written == {("v", "base"): AFTER, ("v", "high"): OPS}
-    assert dispatch[("v", "base")] == "separate_dispatch"
+    # separate_dispatch did nothing on an investment solve; v89 writes within_solve (the same model) in its place.
+    assert dispatch[("v", "base")] == "within_solve"
     assert not names & set(m._V84_OLD_PARAMETERS) and m._V84_OLD_LIST not in lists
     (md,) = marker
     assert json.loads(md["value"]) == {"since": 84, "solves": ["d", "r", "v"]}

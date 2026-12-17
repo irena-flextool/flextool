@@ -39,8 +39,8 @@ from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._market_config import (
     MARKET_DESIGN,
     check_market_designs,
-    designs_in_run,
     read_market_parameters,
+    resolve_stage_modes,
     stages_of_designs,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
@@ -895,11 +895,9 @@ class SolveConfig:
         obj.database_solves = list(solves_temp)
         for name, values in read_market_parameters(db).items():
             setattr(obj, name, values)
-        # A market stage rolls: one without solve_mode is a rolling_window solve (check_market_designs refuses any
-        # other mode).
-        for stage in stages_of_designs(obj, designs_in_run(obj)):
-            if obj.solve_modes.get(stage) is None:
-                obj.solve_modes[stage] = "rolling_window"
+        # A market stage rolls: one without solve_mode is a rolling_window solve, a single_solve one decides once
+        # (check_market_designs refuses any other mode).
+        resolve_stage_modes(obj)
         obj.roll_counter = obj.make_roll_counter()
         obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():

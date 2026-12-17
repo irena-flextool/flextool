@@ -22,8 +22,8 @@ look ahead into the next period.  One balance node ``elec`` (unserved / excess e
 * ``wind_farm`` 650 MW, ``upper_limit`` profile ``wind_cf`` (stochastic, in group ``rolling_stochastic``);
 * ``coal_units``: 3 units of 100 MW (``existing`` 3, ``virtual_unitsize`` 100) on ``coal_supply`` (coal 12
   EUR/MWh), ``min_load_efficiency``: efficiency 0.4 at full load, 0.35 at ``min_load`` 0.4 (a unit online burns
-  fuel even at low output), ``startup_method`` ``integer_fix_in_uc``, ``startup_cost`` 50 EUR/MW (5000 EUR a unit
-  start), ``minimum_time_method`` ``min_uptime``, ``min_uptime`` 8 h;
+  fuel even at low output), ``startup_method`` ``integer``, ``startup_cost`` 50 EUR/MW (5000 EUR a unit start),
+  ``minimum_time_method`` ``min_uptime``, ``min_uptime`` 8 h, in the group ``fix_in_uc`` (``rolling_demo``);
 * ``gas_peaker``: 350 MW on ``gas_supply`` (gas 28 EUR/MWh), ``min_load_efficiency``: 0.35 at full load, 0.3 at
   ``min_load`` 0.2, ``startup_method`` ``linear``, ``startup_cost`` 5 EUR/MW;
 * ``battery``: a node with its storage (400 MWh), ``self_discharge_loss`` 0.0005 per hour, start 50 %
@@ -34,12 +34,14 @@ Wind (``wind_cf``, branch -> analysis time -> time): ``actual`` (``realized: yes
 given at each roll start for the 24 h of its jump (the series do not overlap).  At every roll start ``a`` two
 forecasts cover ``a`` .. ``a + 47`` (cut at the last step, so every roll's horizon is covered): a centre ``C = R +
 bias(a) x min(1, lead / 12)`` and ``high`` / ``low`` = ``C`` +/- ``(0.03 + 0.005 x lead)``, clipped to [0, 0.98]
-(lead = hours after ``a``).  The forecasts made at the start of a roll serve the ``separate_dispatch`` stochastic
-solve of that roll; the same forecasts, made at the end of the previous jump, serve the look-ahead of the
-previous roll.  Alternatives: ``rolling_demo`` (the model, forecasts ``high`` 0.5 / ``low`` 0.5 and ``actual``
-made at each roll start, ``dispatch_realization_method`` ``deterministic``); ``within_solve`` /
-``separate_dispatch`` (the method); ``perfect_forecast`` (one forecast ``exact``, weight 1, equal to ``R`` over its
-48 h).
+(lead = hours after ``a``).  The forecasts made at the start of a roll serve the roll of the stochastic market stage
+decided there; the same forecasts, made at the end of the previous jump, serve the look-ahead of the previous
+roll.  Alternatives: ``rolling_demo`` (the model, forecasts ``high`` 0.5 / ``low`` 0.5 and ``actual`` made at each
+roll start, ``dispatch_realization_method`` ``deterministic``); ``within_solve`` (the method); ``separate_dispatch``
+(``rolling_dispatch`` is a market design: the stage ``rolling_dispatch_uc`` solves the forecasts and fixes the
+units online of group ``fix_in_uc``, the realization stage ``rolling_dispatch_dispatch`` dispatches the actual wind;
+both copy the settings of ``rolling_dispatch``, with ``within_solve``); ``perfect_forecast`` (one forecast
+``exact``, weight 1, equal to ``R`` over its 48 h).
 
 **Investment under uncertainty.**  Timeline ``invest_hours`` t0001-t0008; periods ``y2030`` (t0001-t0004) and
 ``y2035`` (t0005-t0008), ``years_represented`` 5 each, ``social_discount_rate`` 0.  Node ``town`` (balance,
@@ -51,8 +53,9 @@ EUR/kW, ``discount_rate`` 0, ``lifetime_technical`` 10, no operating cost.  Solv
 [y2030] (y2035 is look-ahead), the forecasts made at y2030's first step.  Alternatives: ``invest_demo`` (the model,
 ``operations_only``); ``after_reveal_period`` (``invest_solve_branching_method``
 ``investments_after_reveal_period``); ``invest_then_dispatch`` (``model.solves`` [invest_first, dispatch_2030]:
-the investment solve without ``realized_periods`` and without the ``actual`` branch, then a dispatch solve of y2030
-with the forecasts and ``actual``, ``dispatch_realization_method`` ``separate_dispatch``).
+the investment solve without ``realized_periods`` and without the ``actual`` branch, then ``dispatch_2030``, a
+market design of y2030 whose single-solve stages ``dispatch_2030_uc`` (the forecasts, fixing the units online of
+``fix_in_uc``) and ``dispatch_2030_dispatch`` (``actual``) copy its settings, with ``within_solve``).
 """
 from __future__ import annotations
 
@@ -73,6 +76,10 @@ FIXTURE = REPO / "tests" / "fixtures" / "stochastics.json"
 
 # --- rolling dispatch ---------------------------------------------------------------------------------------------
 ROLL_SOLVE = "rolling_dispatch"
+#: The stages of a market design made of a solve (as the data version 89 upgrade names them): the stochastic stage
+#: that fixes the units online of ``FIXED_GROUP``, and the realization.
+STAGES = ("_uc", "_dispatch")
+FIXED_GROUP = "fix_in_uc"
 PERIODS = ("period1", "period2", "period3")
 PERIOD_HOURS = 72
 N_STEPS = len(PERIODS) * PERIOD_HOURS
@@ -118,11 +125,11 @@ SCENARIO_DESCRIPTIONS = {
 ALTERNATIVES = {
     "rolling_demo": "Rolling dispatch example: the model, the wind forecasts, dispatch_realization_method deterministic",
     "within_solve": "dispatch_realization_method within_solve",
-    "separate_dispatch": "dispatch_realization_method separate_dispatch",
+    "separate_dispatch": "Market design: a stochastic stage commits the coal units, a realization stage dispatches",
     "perfect_forecast": "One wind forecast equal to the actual wind",
     "invest_demo": "Investment example: the model and the demand forecasts (operations_only)",
     "after_reveal_period": "invest_solve_branching_method investments_after_reveal_period",
-    "invest_then_dispatch": "The investment solve followed by a dispatch solve",
+    "invest_then_dispatch": "The investment solve followed by a dispatch solve (a market design)",
 }
 
 #: The storage of node ``battery`` (named as the node) in ``rolling_demo``: 400 MWh, self-discharge 0.0005 per
@@ -133,7 +140,8 @@ BATTERY = storage_rows("battery", unit_size_energy=400.0, number_of_existing_sto
                        storage_state_reference_value=0.5)
 
 ROLL_ENTITIES = [
-    ("timeline", "hourly"), ("solve", ROLL_SOLVE), ("group", "rolling_stochastic"),
+    ("timeline", "hourly"), ("solve", ROLL_SOLVE), *(("solve", ROLL_SOLVE + s) for s in STAGES),
+    ("group", "rolling_stochastic"), ("group", FIXED_GROUP), ("group__unit", (FIXED_GROUP, "coal_units")),
     *(("timeset", f"roll_ts_{p}") for p in PERIODS),
     ("node", "elec"), ("node", "battery"), ("node", "coal_supply"), ("node", "gas_supply"),
     ("unit", "wind_farm"), ("unit", "coal_units"), ("unit", "gas_peaker"), ("connection", "battery_inverter"),
@@ -149,6 +157,7 @@ ROLL_ENTITIES = [
 ]
 INVEST_ENTITIES = [
     ("timeline", "invest_hours"), ("solve", "invest_plan"), ("solve", "invest_first"), ("solve", "dispatch_2030"),
+    *(("solve", "dispatch_2030" + s) for s in STAGES),
     ("group", "invest_stochastic"), *(("timeset", f"invest_ts_{p}") for p in INVEST_PERIODS),
     ("node", "town"), ("unit", "new_plant"),
     ("unit__outputNode", ("new_plant", "town")), ("group__node", ("invest_stochastic", "town")),
@@ -261,7 +270,6 @@ def _rolling_values() -> list:
         r("solve", ROLL_SOLVE, "stochastic_branches", _roll_branches([
             ("high", WEIGHTS["high"], "no"), ("low", WEIGHTS["low"], "no"), ("actual", 0.0, "yes")])),
         r("solve", ROLL_SOLVE, "dispatch_realization_method", _s("within_solve"), "within_solve"),
-        r("solve", ROLL_SOLVE, "dispatch_realization_method", _s("separate_dispatch"), "separate_dispatch"),
         r("solve", ROLL_SOLVE, "stochastic_branches", _roll_branches([("exact", 1.0, "no"), ("actual", 0.0, "yes")]),
           "perfect_forecast"),
         r("node", "elec", "node_type", _s("balance")),
@@ -288,7 +296,7 @@ def _rolling_values() -> list:
         r("unit", "coal_units", "min_load", _f(0.4)),
         r("unit", "coal_units", "conversion_method", _s("min_load_efficiency")),
         r("unit", "coal_units", "efficiency_at_min_load", _f(0.35)),
-        r("unit", "coal_units", "startup_method", _s("integer_fix_in_uc")),
+        r("unit", "coal_units", "startup_method", _s("integer")),
         r("unit", "coal_units", "startup_cost", _f(50.0)),
         r("unit", "coal_units", "minimum_time_method", _s("min_uptime")),
         r("unit", "coal_units", "min_uptime", _f(8.0)),
@@ -391,8 +399,24 @@ def _investment_values() -> list:
         v("solve", "dispatch_2030", "years_represented", _period_map({"y2030": YEARS}), "invest_then_dispatch"),
         v("solve", "dispatch_2030", "realized_periods", array(["y2030"]), "invest_then_dispatch"),
         v("solve", "dispatch_2030", "stochastic_branches", _invest_branches(("actual",)), "invest_then_dispatch"),
-        v("solve", "dispatch_2030", "dispatch_realization_method", _s("separate_dispatch"), "invest_then_dispatch"),
     ]
+
+
+def _market_design(rows: list, solve: str, alternative: str) -> list:
+    """*rows* with *solve* a two-stage market design in *alternative*: its ``solve_mode`` (in place of one there)
+    and ``market_stages``, and its stages, each a copy of every value of *solve* with ``within_solve`` in
+    *alternative*; the first stage solves the forecasts and fixes the units online of ``FIXED_GROUP``."""
+    stages = [solve + s for s in STAGES]
+    own = [row for row in rows if row[0] == "solve" and row[1] == solve]
+    out = [row for row in rows if row[:3] != ["solve", solve, "solve_mode"] or row[4] != alternative]
+    out += [["solve", solve, "solve_mode", _s("market_design"), alternative],
+           ["solve", solve, "market_stages", array(stages), alternative],
+           ["solve", stages[0], "fixes", pack(pmap([("online", FIXED_GROUP)], index_name="decision_type"), "map"),
+            alternative]]
+    for stage in stages:
+        out += [["solve", stage, *row[2:]] for row in own]
+        out.append(["solve", stage, "dispatch_realization_method", _s("within_solve"), alternative])
+    return out
 
 
 # --- merge into stochastics.json ----------------------------------------------------------------------------------
@@ -439,7 +463,11 @@ def build(source: Path = FIXTURE) -> dict:
     # The user constraint of the other scenarios is active by default; left in, every example solve would note
     # that it has no variable there (W-0004).
     spec["entity_alternatives"] += [["constraint", ["hydro_divide"], a, False] for a in ("rolling_demo", "invest_demo")]
-    spec["parameter_values"] += _rolling_values() + _investment_values()
+    spec["entity_alternatives"] += [["group__unit", [FIXED_GROUP, "coal_units"], "rolling_demo", True]]
+    rows = _rolling_values() + _investment_values()
+    for solve, alternative in ((ROLL_SOLVE, "separate_dispatch"), ("dispatch_2030", "invest_then_dispatch")):
+        rows = _market_design(rows, solve, alternative)
+    spec["parameter_values"] += rows
     return spec
 
 

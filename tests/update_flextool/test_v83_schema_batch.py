@@ -41,8 +41,11 @@ from flextool.update_flextool.extensions import resolve_description
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SCHEMA = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"
-STARTUP_MEMBERS = ["no_startup", "linear", "linear_fix_in_uc", "integer", "integer_fix_in_uc"]
-DISPATCH_MEMBERS = ["within_solve", "separate_dispatch", "deterministic"]
+#: The members after v83, at the current version: v89 removes linear_fix_in_uc, integer_fix_in_uc and
+#: separate_dispatch.
+V89_REMOVED = ("linear_fix_in_uc", "integer_fix_in_uc", "separate_dispatch")
+STARTUP_MEMBERS = ["no_startup", "linear", "integer"]
+DISPATCH_MEMBERS = ["within_solve", "deterministic"]
 #: The ``model.discount_offset_operations`` description a development build of v82 shipped (no 0-1 range).
 DEV_V82_OPERATIONS_TEXT = (
     "[years] Where in each year operating and fixed costs are weighed by social_discount_rate, counted from the start "
@@ -91,10 +94,11 @@ def _definition(db, cls: str, name: str) -> dict:
 
 
 def _add_values(db) -> None:
-    """A unit and a solve with values on the three lists v83 changes (none names a member a test removes)."""
+    """A unit and a solve with values on the three lists v83 changes (none names a member a test or a later step
+    removes)."""
     for cls, name, param, member in (("unit", "u1", "startup_method", "linear"),
                                      ("unit", "u1", "minimum_time_method", "min_uptime"),
-                                     ("solve", "s1", "dispatch_realization_method", "separate_dispatch")):
+                                     ("solve", "s1", "dispatch_realization_method", "within_solve")):
         if not db.get_item("entity", entity_class_name=cls, name=name):
             db.add_entity(entity_class_name=cls, name=name)
         raw, typ = to_database(member)
@@ -153,7 +157,7 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
 @pytest.mark.parametrize("default", ["null", "binary"])
 def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path, default: str) -> None:
     """A ``NULL`` and a ``binary`` ``unit.startup_method`` default both end with the new description (by text alone,
-    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc``."""
+    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc`` (v83), then ``integer`` (v89)."""
     url = _copy(v82_schema_db_url, tmp_path)
     if default == "null":
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
@@ -170,7 +174,7 @@ def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path
     with open_database_mapping(url) as db:
         pdef = _definition(db, "unit", "startup_method")
         assert pdef["description"] == as_written_now(("unit", "startup_method"), NEW[("unit", "startup_method")])
-        assert pdef["parsed_value"] == (None if default == "null" else "integer_fix_in_uc")
+        assert pdef["parsed_value"] == (None if default == "null" else "integer")
 
 
 def test_v75_seed_to_83_writes_within_solve(tmp_path: Path, tmp_path_factory) -> None:
@@ -273,7 +277,7 @@ def test_missing_member_at_83_is_not_current(v84_schema_db_url: str, tmp_path: P
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     with open_database_mapping(url) as db:
-        assert _members(db, name) == [x for x in before if x != member] + [member]
+        assert _members(db, name) == [x for x in before if x != member and x not in V89_REMOVED] + [member]
         if name == "dispatch_realization_methods":
             assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "within_solve"
     assert not head._head_schema_missing_ro(path)

@@ -3,7 +3,8 @@
 A *market design* is a solve with ``solve_mode`` ``market_design``; its ``market_stages`` name the stage solves in
 the order they run at one clock time, the last one being the realization (``specs/market_simulation/design.md``
 §2–3).  A stage is a rolling solve: its ``rolling_solve_jump`` is its decision interval and its
-``rolling_solve_horizon`` its look-ahead from the decision time; ``decision_offset`` (hours from the first step of
+``rolling_solve_horizon`` its look-ahead from the decision time; a stage with ``solve_mode`` ``single_solve``
+decides once, over the rest of the clock (:func:`resolve_stage_modes`).  ``decision_offset`` (hours from the first step of
 the design solve, no value = 0) is its first decision time, ``lead_time`` (no value = 0) the time from a decision
 to the delivery it fixes, ``fixing_duration`` (no value = the jump) how long the fixes hold, and ``fixes`` (decision
 type -> group name or ``all``; no value = every decision type for ``all``) what it fixes for the later stages.
@@ -14,6 +15,7 @@ the solve and the parameter; :func:`market_design` gives a design with every def
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -36,6 +38,9 @@ MARKET_FIELDS: tuple[str, ...] = ("market_stages", "decision_offset", "lead_time
 _FLOAT_FIELDS: tuple[str, ...] = ("decision_offset", "lead_time", "fixing_duration")
 #: Relative tolerance of the whole-multiple test of two decision intervals (hours are floats).
 _MULTIPLE_RTOL = 1e-9
+#: The decision interval and look-ahead (hours) of a stage with ``solve_mode`` ``single_solve``: it decides once, at
+#: its ``decision_offset``, with one roll over the rest of the clock (``m5/spec.md``).
+ONCE = math.inf
 
 
 @dataclass(frozen=True)
@@ -112,6 +117,26 @@ def _positive_rolling_times(cfg, stage: str) -> tuple[float | None, float | None
         return value if value is not None and value > 0.0 else None
 
     return positive(jump), positive(horizon)
+
+
+def resolve_stage_modes(cfg) -> None:
+    """Give each stage of a market design the model runs its rolling mode: a stage without ``solve_mode`` rolls
+    (``rolling_window``); one with ``single_solve`` decides once: ``rolling_window`` with jump and horizon
+    :data:`ONCE` (its ``rolling_solve_jump`` / ``rolling_solve_horizon`` are not read, as for any single solve).
+    :func:`check_market_designs` refuses any other mode."""
+    for stage in stages_of_designs(cfg, designs_in_run(cfg)):
+        mode = cfg.solve_modes.get(stage)
+        if mode is None:
+            cfg.solve_modes[stage] = "rolling_window"
+        elif mode == "single_solve":
+            cfg.solve_modes[stage] = "rolling_window"
+            duration = cfg.rolling_times[stage][2] if len(cfg.rolling_times.get(stage) or []) > 2 else -1
+            cfg.rolling_times[stage] = [ONCE, ONCE, duration]
+
+
+def decides_once(cfg, stage: str) -> bool:
+    """Whether *stage* (after :func:`resolve_stage_modes`) decides once over the rest of the clock."""
+    return _positive_rolling_times(cfg, stage)[0] == ONCE
 
 
 def market_design(cfg, solve: str) -> MarketDesign | None:
@@ -239,7 +264,7 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
         if value is not None and value < 0.0:
             problems.append(f"{where}: {name} is {value:g}, give a number of hours of at least 0")
     fixing = cfg.fixing_duration.get(stage)
-    if fixing is not None and jump is not None and fixing < jump:
+    if fixing is not None and jump is not None and jump != ONCE and fixing < jump:
         problems.append(f"{where}: fixing_duration ({fixing:g} h) is shorter than rolling_solve_jump ({jump:g} h), "
                         "so the fixes would leave gaps: make it at least the jump")
     if jump is not None and horizon is not None:
@@ -312,9 +337,11 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
             problems += own
             if not own:
                 valid.append(stage)
-        jumps = {s: _positive_rolling_times(cfg, s)[0] for s in valid}
-        for i, a in enumerate(valid):
-            for b in valid[i + 1:]:
+        # A stage that decides once (single_solve) has no interval to nest.
+        rolling = [s for s in valid if not decides_once(cfg, s)]
+        jumps = {s: _positive_rolling_times(cfg, s)[0] for s in rolling}
+        for i, a in enumerate(rolling):
+            for b in rolling[i + 1:]:
                 big, small = (a, b) if jumps[a] >= jumps[b] else (b, a)
                 if not _whole_multiple(jumps[big], jumps[small]):
                     problems.append(

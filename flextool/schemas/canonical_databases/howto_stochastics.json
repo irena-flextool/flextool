@@ -30,7 +30,7 @@
     ],
     [
       "invest_then_dispatch",
-      "The investment solve followed by a dispatch solve"
+      "The investment solve followed by a dispatch solve (a market design)"
     ],
     [
       "no_storage_override",
@@ -46,7 +46,7 @@
     ],
     [
       "separate_dispatch",
-      "dispatch_realization_method separate_dispatch"
+      "Market design: a stochastic stage commits the coal units, a realization stage dispatches"
     ],
     [
       "system",
@@ -81,6 +81,11 @@
     [
       "group",
       "add_stochastics",
+      null
+    ],
+    [
+      "group",
+      "fix_in_uc",
       null
     ],
     [
@@ -175,6 +180,16 @@
     ],
     [
       "solve",
+      "dispatch_2030_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      null
+    ],
+    [
+      "solve",
       "invest_first",
       null
     ],
@@ -186,6 +201,16 @@
     [
       "solve",
       "rolling_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      null
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
       null
     ],
     [
@@ -349,6 +374,14 @@
       [
         "add_stochastics",
         "wind_plant"
+      ],
+      null
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "coal_units"
       ],
       null
     ],
@@ -540,6 +573,15 @@
       ],
       "rolling_demo",
       false
+    ],
+    [
+      "group__unit",
+      [
+        "fix_in_uc",
+        "coal_units"
+      ],
+      "rolling_demo",
+      true
     ],
     [
       "node",
@@ -1446,7 +1488,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
       "tech_advanced"
     ],
     [
@@ -2485,7 +2527,7 @@
         "str"
       ],
       "dispatch_realization_methods",
-      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
       "solve_advanced"
     ],
     [
@@ -3741,7 +3783,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the units online that the stochastic solve chose.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the units online that the stochastic solve chose.",
+      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.",
       "tech_advanced"
     ],
     [
@@ -7496,13 +7538,6 @@
     [
       "dispatch_realization_methods",
       [
-        "\"separate_dispatch\"",
-        "str"
-      ]
-    ],
-    [
-      "dispatch_realization_methods",
-      [
         "\"deterministic\"",
         "str"
       ]
@@ -8420,21 +8455,7 @@
     [
       "startup_methods",
       [
-        "\"linear_fix_in_uc\"",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
         "\"integer\"",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
-        "\"integer_fix_in_uc\"",
         "str"
       ]
     ],
@@ -9347,10 +9368,10 @@
     [
       "solve",
       "dispatch_2030",
-      "dispatch_realization_method",
+      "market_stages",
       [
-        "\"separate_dispatch\"",
-        "str"
+        "{\"value_type\": \"str\", \"data\": [\"dispatch_2030_uc\", \"dispatch_2030_dispatch\"]}",
+        "array"
       ],
       "invest_then_dispatch"
     ],
@@ -9379,7 +9400,7 @@
       "dispatch_2030",
       "solve_mode",
       [
-        "\"single_solve\"",
+        "\"market_design\"",
         "str"
       ],
       "invest_then_dispatch"
@@ -9397,6 +9418,136 @@
     [
       "solve",
       "dispatch_2030",
+      "years_represented",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"y2030\", 5.0]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "dispatch_realization_method",
+      [
+        "\"within_solve\"",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "period_timeset",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"y2030\", \"invest_ts_y2030\"]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "realized_periods",
+      [
+        "{\"value_type\": \"str\", \"data\": [\"y2030\"]}",
+        "array"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "solve_mode",
+      [
+        "\"single_solve\"",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "stochastic_branches",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"y2030\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_dispatch",
+      "years_represented",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"y2030\", 5.0]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "dispatch_realization_method",
+      [
+        "\"within_solve\"",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "fixes",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"online\", \"fix_in_uc\"]], \"index_name\": \"decision_type\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "period_timeset",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"y2030\", \"invest_ts_y2030\"]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "realized_periods",
+      [
+        "{\"value_type\": \"str\", \"data\": [\"y2030\"]}",
+        "array"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "solve_mode",
+      [
+        "\"single_solve\"",
+        "str"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
+      "stochastic_branches",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"y2030\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "invest_then_dispatch"
+    ],
+    [
+      "solve",
+      "dispatch_2030_uc",
       "years_represented",
       [
         "{\"index_type\": \"str\", \"data\": [[\"y2030\", 5.0]], \"index_name\": \"period\"}",
@@ -9569,20 +9720,20 @@
       "rolling_dispatch",
       "dispatch_realization_method",
       [
-        "\"separate_dispatch\"",
-        "str"
-      ],
-      "separate_dispatch"
-    ],
-    [
-      "solve",
-      "rolling_dispatch",
-      "dispatch_realization_method",
-      [
         "\"within_solve\"",
         "str"
       ],
       "within_solve"
+    ],
+    [
+      "solve",
+      "rolling_dispatch",
+      "market_stages",
+      [
+        "{\"value_type\": \"str\", \"data\": [\"rolling_dispatch_uc\", \"rolling_dispatch_dispatch\"]}",
+        "array"
+      ],
+      "separate_dispatch"
     ],
     [
       "solve",
@@ -9637,6 +9788,16 @@
     [
       "solve",
       "rolling_dispatch",
+      "solve_mode",
+      [
+        "\"market_design\"",
+        "str"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch",
       "solver_mip_gap",
       [
         "0.0",
@@ -9667,6 +9828,256 @@
     [
       "solve",
       "rolling_dispatch",
+      "years_represented",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", 1.0], [\"period2\", 1.0], [\"period3\", 1.0]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "dispatch_realization_method",
+      [
+        "\"deterministic\"",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "dispatch_realization_method",
+      [
+        "\"within_solve\"",
+        "str"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "dispatch_realization_method",
+      [
+        "\"within_solve\"",
+        "str"
+      ],
+      "within_solve"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "period_timeset",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", \"roll_ts_period1\"], [\"period2\", \"roll_ts_period2\"], [\"period3\", \"roll_ts_period3\"]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "realized_periods",
+      [
+        "{\"value_type\": \"str\", \"data\": [\"period1\", \"period2\", \"period3\"]}",
+        "array"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "rolling_solve_horizon",
+      [
+        "48.0",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "rolling_solve_jump",
+      [
+        "24.0",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "solve_mode",
+      [
+        "\"rolling_window\"",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "solver_mip_gap",
+      [
+        "0.0",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "stochastic_branches",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"exact\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period2\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"exact\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period3\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"exact\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "perfect_forecast"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "stochastic_branches",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period2\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period3\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_dispatch",
+      "years_represented",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", 1.0], [\"period2\", 1.0], [\"period3\", 1.0]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "dispatch_realization_method",
+      [
+        "\"deterministic\"",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "dispatch_realization_method",
+      [
+        "\"within_solve\"",
+        "str"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "dispatch_realization_method",
+      [
+        "\"within_solve\"",
+        "str"
+      ],
+      "within_solve"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "fixes",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"online\", \"fix_in_uc\"]], \"index_name\": \"decision_type\"}",
+        "map"
+      ],
+      "separate_dispatch"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "period_timeset",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", \"roll_ts_period1\"], [\"period2\", \"roll_ts_period2\"], [\"period3\", \"roll_ts_period3\"]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "realized_periods",
+      [
+        "{\"value_type\": \"str\", \"data\": [\"period1\", \"period2\", \"period3\"]}",
+        "array"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "rolling_solve_horizon",
+      [
+        "48.0",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "rolling_solve_jump",
+      [
+        "24.0",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "solve_mode",
+      [
+        "\"rolling_window\"",
+        "str"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "solver_mip_gap",
+      [
+        "0.0",
+        "float"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "stochastic_branches",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"exact\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period2\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"exact\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period3\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"exact\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 1.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "perfect_forecast"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
+      "stochastic_branches",
+      [
+        "{\"index_type\": \"str\", \"data\": [[\"period1\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0001\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0025\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0049\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period2\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0073\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0097\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0121\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}], [\"period3\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"high\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"low\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"no\", 0.5]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}], [\"actual\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"t0145\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0169\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}], [\"t0193\", {\"type\": \"map\", \"index_type\": \"str\", \"data\": [[\"yes\", 0.0]], \"index_name\": \"realized\"}]], \"index_name\": \"analysis_time\"}]], \"index_name\": \"branch\"}]], \"index_name\": \"period\"}",
+        "map"
+      ],
+      "rolling_demo"
+    ],
+    [
+      "solve",
+      "rolling_dispatch_uc",
       "years_represented",
       [
         "{\"index_type\": \"str\", \"data\": [[\"period1\", 1.0], [\"period2\", 1.0], [\"period3\", 1.0]], \"index_name\": \"period\"}",
@@ -10099,7 +10510,7 @@
       "coal_units",
       "startup_method",
       [
-        "\"integer_fix_in_uc\"",
+        "\"integer\"",
         "str"
       ],
       "rolling_demo"
