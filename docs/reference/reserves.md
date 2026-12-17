@@ -16,7 +16,7 @@ Reserve requirement is defined for groups of nodes. This means that multiple nod
 
 For `reserve` entities:
 
-- `realization_release_method` - [choice] `keep` (default) or `release`. Only for a `market_design` solve (extension *complex solves*), whose earlier stages fix reserve awards (`fixes` `reserve`): with `keep` the realization (the last stage) holds the awards and meets the reserve requirement as the other stages do; with `release` the realization drops this reserve's requirement and holds its awards at zero at the time steps it realizes, so the capacity the earlier stages held back produces energy. The time steps a realization roll looks ahead past its realized ones keep the requirement and the awards. Other solves ignore it. Constant.
+- `realization_release_method` - [choice] `keep` (default) or `release`. Only for a `market_design` solve (extension *complex solves*): with `keep` the realization (the last stage) holds the awards and meets the reserve requirement as the other stages do; with `release` the realization drops this reserve's requirement and holds its awards at zero at the time steps it realizes, so the capacity the earlier stages held back (`fixes` `reserve`) produces energy; without such fixes the realization simply holds none of this reserve there. The time steps a realization roll looks ahead past its realized ones keep the requirement and the awards. Other solves ignore it. Constant.
 
 A stage holds a fixed reserve award whatever its own requirement for that reserve (more than it needs is still held; a higher requirement is met by the other providers or left short). See the market stage parameters in [Entities and time](entities_and_time.md) for how awards are lowered when a stage cannot hold them.
 

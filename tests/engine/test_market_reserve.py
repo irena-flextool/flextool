@@ -200,3 +200,20 @@ def test_a_ramp_row_between_two_fixed_steps_limits_the_reserve(tmp_path):
     assert [c for c in t02 if c.startswith("v_reserve")] != []
     down = row_terms(build(fd), "ramp_sink_down_constraint")
     assert {name.split(",")[-1].rstrip("]") for name in down} == {"t03"}
+
+
+def test_a_release_over_part_of_a_coarse_step_keeps_the_provider_fine():
+    """A coarse provider u (one 2 h step t01–t02) of a reserve the realization releases at t01 only: one award per
+    coarse step would also hold u's reserve at 0 at t02, which keeps its requirement — u keeps the solve's steps."""
+    from types import SimpleNamespace
+
+    from flextool.engine.preprocess.flex_data._coarse import coarse_pin_varies
+
+    prundt = pl.DataFrame({"p": ["u", "u"], "r": ["primary"] * 2, "ud": ["up"] * 2, "n": ["elec"] * 2,
+                           "d": ["p1"] * 2, "t": ["t01", "t02"]})
+    steps = pl.DataFrame({"p": ["u", "u"], "d": ["p1"] * 2, "b_first": ["t01"] * 2, "t": ["t01", "t02"]})
+    fd = SimpleNamespace(prundt=prundt, reserve_released_dt=pl.DataFrame({"r": ["primary"], "d": ["p1"],
+                                                                          "t": ["t01"]}))
+    assert coarse_pin_varies(fd, steps) == {"u"}
+    fd.reserve_released_dt = pl.DataFrame({"r": ["primary"] * 2, "d": ["p1"] * 2, "t": ["t01", "t02"]})
+    assert coarse_pin_varies(fd, steps) == set()

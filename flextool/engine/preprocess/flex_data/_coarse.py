@@ -344,8 +344,9 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
 def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:
     """The coarse processes of ``steps`` ``(p, d, b_first, t)`` with a coarse step whose units online are pinned
     (``p_fix_online``: the realization solve takes the committed units online of its parent, a market stage the fixes
-    of its design) or whose flows or reserve awards are fixed (``p_fix_flow``, ``p_fix_reserve``, a market stage) on
-    only part of the step, or to values
+    of its design) or whose flows or reserve awards are fixed (``p_fix_flow``, ``p_fix_reserve``, a market stage; a
+    reserve a market realization releases holds its awards at 0, ``reserve_released_dt``) on only part of the step,
+    or to values
     that change within the step.  The fine model pins each step to its own value; one value per
     coarse step could only take a mean (fractional for integer units) or pin the free steps too.  Such a process
     keeps the solve's step."""
@@ -357,8 +358,9 @@ def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:
     out: set[str] = set()
     # One entry per pinned variable family, keyed by its non-(d, t) axes; a pin of another family is added here.
     for name, keys in (("p_fix_online", ("p",)), ("p_fix_flow", ("p", "source", "sink")),
-                       ("p_fix_reserve", ("p", "r", "ud", "n"))):
-        pin = _param_frame(getattr(flex_data, name, None))
+                       ("p_fix_reserve", ("p", "r", "ud", "n")), ("reserve_released_dt", ("p", "r", "ud", "n"))):
+        pin = (_released_awards(flex_data) if name == "reserve_released_dt"
+               else _param_frame(getattr(flex_data, name, None)))
         if pin is None or pin.height == 0:
             continue
         pins = pin.select(*(pl.col(c).cast(pl.Utf8) for c in (*keys, "d", "t")), pl.col("value").cast(pl.Float64))
@@ -371,6 +373,19 @@ def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:
                 .filter(pl.col("__any") & ~pl.col("__all")))
         out |= set(part["p"].to_list()) | varies_within_coarse_steps(pins, st, keys)
     return out
+
+
+def _released_awards(flex_data: "FlexData") -> "pl.DataFrame | None":
+    """``(p, r, ud, n, d, t, value 0)``: the reserve awards a market realization holds at 0 where it releases the
+    reserve (``reserve_released_dt``, ``model._reserve_market``), as pins."""
+    released = getattr(flex_data, "reserve_released_dt", None)
+    prundt = getattr(flex_data, "prundt", None)
+    if released is None or released.height == 0 or prundt is None or prundt.height == 0:
+        return None
+    return (prundt.select(*(pl.col(c).cast(pl.Utf8) for c in ("p", "r", "ud", "n", "d", "t")))
+            .join(released.select(*(pl.col(c).cast(pl.Utf8) for c in ("r", "d", "t"))), on=["r", "d", "t"],
+                  how="inner")
+            .with_columns(value=pl.lit(0.0)))
 
 
 def _utf8_frame(frame: "pl.DataFrame | None", cols: tuple[str, ...]) -> "pl.DataFrame | None":
@@ -588,8 +603,8 @@ def _apply_coarse_process_frames(flex_data: "FlexData") -> None:
         why = ("the forecasts are tied (non-anticipativity) over only part of one of its coarse steps, and one "
                "value per coarse step would tie the whole step")
         kept.update({p: why for p in sorted(coarse_tie_straddles(flex_data, frames.process_coarse_step))})
-        why = ("its units online or flows are fixed (a commitment or a market-stage fix) over only part of one of "
-               "its coarse steps or to values that change within it")
+        why = ("its units online, flows or reserve awards are fixed (a commitment, a market-stage fix or a released "
+               "reserve) over only part of one of its coarse steps or to values that change within it")
         for p in sorted(coarse_pin_varies(flex_data, frames.process_coarse_step)):
             kept.setdefault(p, why)
         if kept:
