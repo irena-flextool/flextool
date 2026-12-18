@@ -17,6 +17,7 @@ module holds the config-time predicates that decide the registration and the per
 """
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
@@ -155,6 +156,51 @@ def configured_realization_solve(solve_cfg: Any, parent: str) -> str | None:
     if not set(committed) <= set(_realized_period_names(solve_cfg, follower)):
         return None
     return follower
+
+
+_ROLL_NAME = re.compile(r"^(?P<base>.+)_roll_(?P<idx>\d+)$")
+
+
+def interleave_realization_rolls(
+    order: list[str], realization_parent: Mapping[str, str], realized_time_lists: Mapping[str, dict],
+) -> tuple[list[str], dict[str, str], dict[str, dict]]:
+    """The run order with each roll of an author-declared rolling realization solve right after the roll it
+    realizes, the per-roll realization registry and the solve window of those rolls.
+
+    A rolling realization solve has the rolls of its stochastic solve (same ``rolling_times``), and the solve tree
+    lists the two solves' rolls one after the other.  Roll k of the realization solve must run after roll k of the
+    stochastic solve and before its roll k+1: every sub-solve continues from what the sub-solves before it realized,
+    in run order (``RealizedTimeline.state_at`` / ``total``), and the stochastic rolls realize nothing of their own
+    (their realization rolls do).  Its sequential predecessor, the stochastic roll, hands it the investment chain.
+
+    ``realization_parent``: realization solve → stochastic solve (``SolveConfig.realized_dispatch_parent``).
+    Returns the new order, ``{realization roll: stochastic roll}`` and ``{realization roll: a copy of its realized
+    window}`` (it solves its jump only: without forecasts after the jump its look-ahead has no data).  A roll
+    without a roll of the same index in the other solve keeps its place; single solves are left as they are.
+    """
+    rolls: dict[str, dict[int, str]] = {}
+    for name in order:
+        match = _ROLL_NAME.match(name)
+        if match:
+            rolls.setdefault(match.group("base"), {})[int(match.group("idx"))] = name
+    parents: dict[str, str] = {}
+    for realization, parent in realization_parent.items():
+        realization_rolls = rolls.get(realization) or {}
+        for idx, parent_roll in (rolls.get(parent) or {}).items():
+            if idx in realization_rolls:
+                parents[realization_rolls[idx]] = parent_roll
+    if not parents:
+        return list(order), {}, {}
+    follower = {parent_roll: roll for roll, parent_roll in parents.items()}
+    interleaved: list[str] = []
+    for name in order:
+        if name in parents:
+            continue
+        interleaved.append(name)
+        if name in follower:
+            interleaved.append(follower[name])
+    windows = {roll: copy.deepcopy(realized_time_lists[roll]) for roll in parents if roll in realized_time_lists}
+    return interleaved, parents, windows
 
 
 def lookahead_in_configured_realization(solve_cfg: Any, realization_solve: str, parent: str) -> str | None:

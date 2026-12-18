@@ -1509,39 +1509,29 @@ class SolveConfig:
         return {solve: parent for solve, (parent, _outer) in self.map2d_duplicate_of.items()}
 
     def derive_realization_solve(self, parent: str, sibling: str) -> None:
-        """Give the realization solve *sibling* of *parent* its per-solve settings (:meth:`derive_solve`): every
-        field of the parent except :data:`REALIZATION_SOLVE_DROPS`, with ``solve_modes`` set to the parent's mode
-        (``rolling_window`` or ``single_solve``) and ``realized_periods`` to the parent's realized window.  The
-        realization solve of a single solve has the parent's periods from its first to its last realized period
-        (:meth:`realization_window`): it dispatches no look-ahead period with the realized data (item 255).
+        """Give the realization solve *sibling* of the single solve *parent* its per-solve settings
+        (:meth:`derive_solve`): every field of the parent except :data:`REALIZATION_SOLVE_DROPS`, a ``single_solve``
+        with the parent's periods from its first to its last realized period (:meth:`realization_window`) and the
+        parent's realized periods among them: it dispatches no look-ahead period with the realized data (item 255).
+        The engine adds no realization solve to a rolling solve: each roll of a rolling ``within_solve`` solve is its
+        own realization roll (``_realization_tail``).
 
         Applied to the driving ``runner.state.solve`` (:meth:`spawn_realized_dispatch_sibling`) and to the outer
         cascade ``state.solve``, where the ``run()`` closure reads each solve's solver and scaling
         (``_orchestration._guards._spawn_realized_dispatch_siblings``): the sibling runs on its parent's solver,
         ``solver_arguments``, ``solver_mip_gap`` and ``scaling``."""
-        parent_mode = self.solve_modes.get(parent, "single_solve")
-        mode = "rolling_window" if parent_mode == "rolling_window" else "single_solve"
-        realized = copy.deepcopy(self.realized_periods.get(parent, []))
-        if mode == "single_solve":
-            # The realization of an investment solve starts at its reveal: the periods before it are the parent's.
-            window = {str(p) for p, _ts in SolveConfig.realization_window(self, parent)[0]}
-            realized = [t for t in realized if str(t[1]) in window]
+        # Only the committed periods: a look-ahead period dispatched with the realized data would let the committed
+        # periods' operation (storage) use information the stochastic solve did not have (item 255).  The
+        # realization of an investment solve starts at its reveal: the periods before it are the parent's.
+        timesets, years = SolveConfig.realization_window(self, parent)
+        window = {str(p) for p, _ts in timesets}
         overrides: dict[str, Any] = {
-            "solve_modes": mode,
-            "realized_periods": realized,
+            "solve_modes": "single_solve",
+            "realized_periods": [t for t in copy.deepcopy(self.realized_periods.get(parent, []))
+                                 if str(t[1]) in window],
+            "timesets_used_by_solves": timesets,
+            "solve_period_years_represented": years,
         }
-        if mode == "single_solve":
-            # Only the committed periods: a look-ahead period dispatched with the realized data would let the
-            # committed periods' operation (storage) use information the stochastic solve did not have (item
-            # 255).  A rolling sibling's rolls take the windows of the rolls they realize instead (``_run_model``
-            # step 1b): the whole horizon for a realization roll (``_realization_tail``), else the jump.
-            timesets, years = SolveConfig.realization_window(self, parent)
-            overrides["timesets_used_by_solves"] = timesets
-            overrides["solve_period_years_represented"] = years
-        # A rolling sibling needs a roll_counter entry (make_roll_counter ran at config load).
-        roll_counter = getattr(self, "roll_counter", None)
-        if mode == "rolling_window" and roll_counter is not None:
-            overrides["roll_counter"] = roll_counter.get(parent, 0)
         SolveConfig.derive_solve(self, parent, sibling, overrides=overrides, drops=REALIZATION_SOLVE_DROPS)
 
     def realization_window(self, parent: str) -> "tuple[list, list]":
@@ -1573,13 +1563,10 @@ class SolveConfig:
                  if str(row[0]) in span])
 
     def realization_reader_values(self, parent: str) -> dict[str, Any]:
-        """The ``solve`` parameter values the reader gives the realization solve of *parent* instead of the
-        parent's, for ``SpineDbReader.register_derived_solve(replace=...)``: for a single solve, ``period_timeset``
-        and ``years_represented`` of its first to last realized period (:meth:`realization_window`), as maps with the
-        index name ``period`` (as :meth:`copy_reader_values`); empty for a rolling solve (each roll of its
-        realization solve takes the window of the roll it realizes, ``_run_model`` step 1b)."""
-        if (getattr(self, "solve_modes", None) or {}).get(parent, "single_solve") == "rolling_window":
-            return {}
+        """The ``solve`` parameter values the reader gives the realization solve of the single solve *parent*
+        instead of the parent's, for ``SpineDbReader.register_derived_solve(replace=...)``: ``period_timeset`` and
+        ``years_represented`` of its first to last realized period (:meth:`realization_window`), as maps with the
+        index name ``period`` (as :meth:`copy_reader_values`)."""
         timesets, years = SolveConfig.realization_window(self, parent)
         return {
             "period_timeset": (api.Map([str(p) for p, _ in timesets], [str(ts) for _, ts in timesets],

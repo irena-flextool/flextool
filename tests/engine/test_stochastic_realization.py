@@ -503,6 +503,23 @@ def test_configured_realization_solve_is_registered_not_spawned() -> None:
     assert cfg.model_solve["m"] == ["p", "q"]
 
 
+def test_rolling_realization_solve_rolls_follow_the_rolls_they_realize() -> None:
+    """An author-declared rolling realization solve ``r`` of ``s``: roll k of ``r`` runs right after roll k of
+    ``s`` (so roll k+1 of ``s`` continues from what roll k of ``r`` realized), realizes that roll (per-roll parent)
+    and solves its realized window only.  ``r_roll_2`` has no roll of ``s`` to follow and keeps its place; a solve
+    without rolls stays where it is."""
+    from flextool.engine.solve._realization import interleave_realization_rolls
+    windows = {"r_roll_0": {"d1": ["t1"]}, "r_roll_1": {"d1": ["t2"]}, "r_roll_2": {"d1": ["t3"]}}
+    order, parents, active = interleave_realization_rolls(
+        ["s_roll_0", "s_roll_1", "r_roll_0", "r_roll_1", "r_roll_2", "x"], {"r": "s"}, windows)
+    assert order == ["s_roll_0", "r_roll_0", "s_roll_1", "r_roll_1", "r_roll_2", "x"]
+    assert parents == {"r_roll_0": "s_roll_0", "r_roll_1": "s_roll_1"}
+    assert active == {"r_roll_0": {"d1": ["t1"]}, "r_roll_1": {"d1": ["t2"]}}
+    assert active["r_roll_0"] is not windows["r_roll_0"]
+    # A single realization solve (no rolls) changes nothing.
+    assert interleave_realization_rolls(["p", "q", "x"], {"q": "p"}, {}) == (["p", "q", "x"], {}, {})
+
+
 def test_configured_solve_with_a_lookahead_period_warns(capsys) -> None:
     """An author-declared realization solve of a single solve that also holds a period the stochastic solve does
     not realize dispatches it with the realized data, information the stochastic solve did not have: registered as

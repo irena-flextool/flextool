@@ -124,10 +124,10 @@ def _split_params(trigger: str | None) -> tuple[str, ...]:
     return (trigger, "realized_invest_periods") if trigger == "invest_periods" else (trigger,)
 
 
-def _spec(trigger: str | None) -> dict:
+def _spec(trigger: str | None, mode: str = "rolling_window") -> dict:
     """Model A whose solve ``inv`` sets every schema solve parameter: the period lists over both periods (1-D),
-    except the :func:`_split_params` of *trigger*, the 2-D map ``{p1: [p1], p2: [p2]}``; solve_mode
-    rolling_window (the last row wins over model A's single_solve)."""
+    except the :func:`_split_params` of *trigger*, the 2-D map ``{p1: [p1], p2: [p2]}``; solve_mode *mode* (the
+    last row wins over model A's single_solve)."""
     spec = scm.model_a("split", split_params=_split_params(trigger),
                        solve_rows=_all_parameters() + [
                            ["plans_to_lower_solve_periods", scm.two_d({p: [p] for p in scm.PERIODS})
@@ -135,7 +135,7 @@ def _spec(trigger: str | None) -> dict:
     spec["entities"].append(["solve", "child", None])
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "inv", "solve_mode"]:
-            row[3] = scm.pack("rolling_window", "str")
+            row[3] = scm.pack(mode, "str")
     return spec
 
 
@@ -245,14 +245,16 @@ def test_a_split_solve_has_every_parameter_of_its_database_solve(tmp_path, trigg
 
 
 def test_the_realization_solve_has_every_parameter_except_the_dropped_ones(tmp_path):
-    """The realization solve gets every field of its parent except ``REALIZATION_SOLVE_DROPS`` (and the
-    never-copied ``solver_precommand``): solve_mode is the parent's (rolling_window here), its realized window is
-    the parent's; the solver, its arguments and gap, scaling, the detail levels, years_represented and the rolling
-    times are copied.  The reader half drops ``REALIZATION_SOLVE_DROPPED_PARAMS`` and copies every other row."""
+    """The realization solve (the engine adds one to a single solve only) gets every field of its parent except
+    ``REALIZATION_SOLVE_DROPS`` (and the never-copied ``solver_precommand``): solve_mode single_solve, its realized
+    window is the parent's (both periods realized here, so the whole period list); the solver, its arguments and
+    gap, scaling, the detail levels, years_represented and the rolling times are copied, and a field the parent has
+    no entry in (``roll_counter`` of a single solve) the realization solve has none in either.  The reader half
+    drops ``REALIZATION_SOLVE_DROPPED_PARAMS`` and copies every other row."""
     from flextool.engine.input._solve_config import NOT_COPIED_FIELDS, REALIZATION_SOLVE_DROPS
     from flextool.engine.input._spinedb_reader import SpineDbReader
 
-    sc, tc, reader = _load(_spec(None), tmp_path)
+    sc, tc, reader = _load(_spec(None, "single_solve"), tmp_path)
     parent, sibling = "inv", "inv__realized_dispatch"
     before = copy.deepcopy(sc.model_solve)
     sc.spawn_realized_dispatch_sibling(parent, sibling)
@@ -266,8 +268,9 @@ def test_the_realization_solve_has_every_parameter_except_the_dropped_ones(tmp_p
             if name in REALIZATION_SOLVE_DROPS or name in NOT_COPIED_FIELDS:
                 assert sibling not in values, (par, name)
             else:
-                assert values[sibling] == values[parent], (par, name)
-    assert sc.solve_modes[sibling] == "rolling_window"
+                assert (sibling in values) == (parent in values), (par, name)
+                assert values.get(sibling) == values.get(parent), (par, name)
+    assert sc.solve_modes[sibling] == "single_solve"
     parent_rows, rows = _reader_values(reader, parent), _reader_values(reader, sibling)
     assert set(rows) == set(parent_rows) - set(SpineDbReader.REALIZATION_SOLVE_DROPPED_PARAMS)
     assert all(rows[par] == parent_rows[par] for par in rows)

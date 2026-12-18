@@ -136,20 +136,20 @@ class _CapturingReader:
         self.calls.append((parent, sibling, dict(replace or {})))
 
 
-def _lookahead_parent(mode: str = "single_solve", realized=(("p2035", "p2035"),)) -> SolveConfig:
-    """A ``within_solve`` parent ``P`` over p2035 (realized) and a look-ahead p2040 (not realized), with a
+def _lookahead_parent(realized=(("p2035", "p2035"),)) -> SolveConfig:
+    """A ``within_solve`` single solve ``P`` over p2035 (realized) and a look-ahead p2040 (not realized), with a
     ``realized: yes`` branch at p2035, which reaches its committed window: the engine adds its realization solve
-    (a rolling one only in a model with delayed units: without, its rolls realize their own jumps)."""
+    (a rolling solve gets none: its rolls realize their own jumps)."""
     sc = object.__new__(SolveConfig)
     sc.model_solve = {"m": ["P"]}
     sc.contains_solves = {}
     sc.timesets_used_by_solves = {"P": [("p2035", "ts35"), ("p2040", "ts40")]}
     sc.solve_period_years_represented = {"P": [("p2035", 5.0), ("p2040", 10.0)]}
-    sc.solve_modes = {"P": mode}
+    sc.solve_modes = {"P": "single_solve"}
     sc.realized_periods = {"P": list(realized)}
     sc.dispatch_realization_method = {"P": "within_solve"}
     sc.stochastic_branches = {"P": [("p2035", "rlz", "t0001", "yes", 0.0), ("p2035", "a", "t0001", "no", 1.0)]}
-    sc.delay_durations = {"u": 1.0} if mode == "rolling_window" else {}
+    sc.delay_durations = {}
     sc.deterministic_branches = {}
     sc.invest_solve_branching_method = {}
     sc.invest_periods = {}
@@ -181,21 +181,6 @@ def test_single_solve_realization_has_the_realized_periods_only_in_both_halves()
     assert replace["period_timeset"].index_name == "period"
     assert list(replace["years_represented"].indexes) == ["p2035"]
     assert list(replace["years_represented"].values) == [5.0]
-
-
-def test_rolling_realization_keeps_the_parent_periods():
-    """A rolling parent's realization rolls (a model with delayed units) are trimmed to each roll's jump at run time
-    (``_run_model`` step 1b), so both halves copy the parent's periods unchanged."""
-    from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
-
-    sc = _lookahead_parent("rolling_window")
-    sc.roll_counter = {"P": 0}
-    reader = _CapturingReader()
-    _spawn_realized_dispatch_siblings(sc, reader, logger=None)
-    sib = "P__realized_dispatch"
-    assert sc.timesets_used_by_solves[sib] == sc.timesets_used_by_solves["P"]
-    assert sc.solve_period_years_represented[sib] == sc.solve_period_years_represented["P"]
-    assert reader.calls == [("P", sib, {})]
 
 
 def test_realization_of_realized_periods_with_a_gap_dispatches_the_span_and_reports_the_realized_ones():

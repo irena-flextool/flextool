@@ -4,33 +4,19 @@ from __future__ import annotations
 import copy
 import csv
 import os
-import re
 import time
 from collections import defaultdict
 from pathlib import Path
 
 import polars as pl
 
-# ---------------------------------------------------------------------------
-# Imports.  Per Phase 3 scope, we depend on legacy preprocessing /
-# solve_writer modules directly — Phase 2 covers the override hook that
-# intercepts the already-ported helpers.  Phases 4+ will retire the
-# remaining writers.
-# ---------------------------------------------------------------------------
-
 from flextool import run_record
 from flextool.engine.preprocess.emit._blocks import emit_block_data_for_solve
-# Step 2.5 — legacy preprocessing package deleted (item 15).  The per-
-# solve orchestrator now lives natively at
-# :mod:`flextool.engine.preprocess.emit._solve_time`.
 from flextool.engine.preprocess.emit import _solve_time as preprocessing_solve_time
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     FlexToolSolveError,
 )
-# Step 2.5 — solve_writers calls now resolve to the native polars
-# implementations.  The legacy disk-writing module remains in the tree
-# but is no longer called from the cascade.
 from flextool.engine.preprocess.emit import _solve_writers as solve_writers
 from flextool.engine.preprocess.emit._pdt_lookup import READ_FIRST_FLAT
 from flextool.engine.preprocess import _provider_keys
@@ -212,70 +198,15 @@ def native_run_model(state, solver) -> int:
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
 
     # ------------------------------------------------------------------
-    # 1b. A rolling realization solve — INTERLEAVE its rolls with the rolls of
-    # the stochastic solve it realizes, so the run order is
-    # ``[stoch_roll_0, real_roll_0, stoch_roll_1, real_roll_1, ...]``.  Such a
-    # realization solve (one the author declared, ``solve._realization``)
-    # mirrors its parent's rolls, so
-    # expansion produced two parallel per-roll sequences concatenated; zip
-    # them by roll index.  This gives, via the linear last_captured_solve
-    # chain: stoch_k's predecessor = real_{k-1} (it rolls forward on the
-    # realized dispatch), real_k's predecessor = stoch_k (the pin of the fixed
-    # capacity).  Also record the PER-ROLL realized_dispatch_parent so the W4c
-    # projection keys off the specific stochastic roll.  No-op for a single
-    # realization solve (no ``_roll_`` names), for plain rolling (no
-    # realized_dispatch_parent) and for a market design (its stage clock
-    # orders the rolls, ``_market_clock``).
-    _rdp = getattr(state.solve, "realized_dispatch_parent", {})
-    if _rdp:
-        _roll_re = re.compile(r"^(?P<base>.+)_roll_(?P<idx>\d+)$")
-        _by_base: dict = {}
-        for _nm in all_solves:
-            _m = _roll_re.match(_nm)
-            if _m:
-                _by_base.setdefault(_m.group("base"), {})[
-                    int(_m.group("idx"))] = _nm
-        _uc_to_disp: dict = {}
-        for _sib_base, _par_base in list(_rdp.items()):
-            _sib_rolls = _by_base.get(_sib_base)
-            _par_rolls = _by_base.get(_par_base)
-            if _sib_rolls and _par_rolls:
-                for _idx, _uc in _par_rolls.items():
-                    _dp = _sib_rolls.get(_idx)
-                    if _dp is not None:
-                        _uc_to_disp[_uc] = _dp
-                        _rdp[_dp] = _uc           # per-roll parent map
-                        # A realization roll here realizes ONLY its JUMP: its
-                        # SOLVE window is the realized (jump) time list instead
-                        # of the parent's full roll horizon (without forecasts
-                        # after the jump, the look-ahead has no realized data,
-                        # so solving it forced spurious unserved load).
-                        # ``realized_time_lists[_dp]`` here is the start→next-jump
-                        # slice (untrimmed at this point); copy it as the active
-                        # window.  The realized carry from roll to roll aligns on
-                        # the jump.
-                        if _dp in realized_time_lists:
-                            active_time_lists[_dp] = copy.deepcopy(
-                                realized_time_lists[_dp])
-        if _uc_to_disp:
-            _rebuilt: list = []
-            _emitted: set = set()
-            _disp_set = set(_uc_to_disp.values())
-            for _nm in all_solves:
-                if _nm in _emitted or _nm in _disp_set:
-                    continue
-                _rebuilt.append(_nm)
-                _emitted.add(_nm)
-                _dp = _uc_to_disp.get(_nm)
-                if _dp is not None:
-                    _rebuilt.append(_dp)
-                    _emitted.add(_dp)
-            # append any disp rolls not yet emitted (defensive; shouldn't happen)
-            for _dp in _disp_set:
-                if _dp not in _emitted:
-                    _rebuilt.append(_dp)
-                    _emitted.add(_dp)
-            all_solves = _rebuilt
+    # 1b. The rolls of an author-declared rolling realization solve run right after the rolls they realize, with
+    # their realized window as the solve window (_realization.interleave_realization_rolls); the per-roll pairs join
+    # the realization registry.  Every later step reads the registry as ``realization_parent``.
+    # ------------------------------------------------------------------
+    realization_parent: dict = getattr(state.solve, "realized_dispatch_parent", None) or {}
+    all_solves, _roll_parents, _roll_windows = _realization.interleave_realization_rolls(
+        all_solves, realization_parent, realized_time_lists)
+    realization_parent.update(_roll_parents)
+    active_time_lists.update(_roll_windows)
 
     # The periods of each sub-solve, before the stochastic pass names the periods of a fan by their branches.
     _sub_solve_periods = {_s: list(active_time_lists.get(_s) or {}) for _s in all_solves}
@@ -390,7 +321,6 @@ def native_run_model(state, solver) -> int:
     # and the trigger of the committed-window check.  The labels'
     # pre-stochastic steps are kept as ``label_steps``.
     # ------------------------------------------------------------------
-    _rdp_registry = getattr(state.solve, "realized_dispatch_parent", {}) or {}
     committed_in_fan_frames: dict[str, pl.DataFrame] = {}
     label_step_frames: dict[str, pl.DataFrame] = {}
     market_tie_frames: dict[str, pl.DataFrame] = {}
@@ -420,7 +350,7 @@ def native_run_model(state, solver) -> int:
                 schema={"period": pl.Utf8, "step": pl.Utf8}, orient="row")
     realization_plans = {
         _s: _realization.build_realization_plan(
-            _s, period__branch_lists.get(_s, []), _rdp_registry,
+            _s, period__branch_lists.get(_s, []), realization_parent,
             committed_in_fan=committed_in_fan_frames.get(_s))
         for _s in all_solves
     }
@@ -464,10 +394,9 @@ def native_run_model(state, solver) -> int:
     _dispatch_overlaps = resolve_realized_dispatch_overlap(
         realized_time_lists, _realized_period_names,
     )
-    _rdp_map = getattr(state.solve, "realized_dispatch_parent", {}) or {}
     warn_realized_dispatch_overlaps(
         _dispatch_overlaps,
-        silent_pairs={(_par, _sib) for _sib, _par in _rdp_map.items()},
+        silent_pairs={(_par, _sib) for _sib, _par in realization_parent.items()},
     )
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
@@ -503,7 +432,7 @@ def native_run_model(state, solver) -> int:
                            getattr(state, "input_source", None))
     # A solve instance whose total-capped groups all follow the plan of the solve that contains it, and which gets
     # that plan for every period it sees, is exempt: that solve still sees every period.
-    _co2_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, _rdp_map)
+    _co2_views = solve_period_views(all_solves, complete_solve, parent_roll, _sub_solve_periods, realization_parent)
     _co2_total = co2_total_groups(getattr(state, "cascade_input_provider", None), getattr(state, "input_source", None))
     check_co2_total_sees_all_periods(
         _co2_views, _co2_total, weightless_periods(state.solve.solve_period_years_represented),
@@ -511,54 +440,22 @@ def native_run_model(state, solver) -> int:
                                          getattr(state, "cascade_input_provider", None)))
 
     # ------------------------------------------------------------------
-    # 3.6 W4c — project each stochastic parameter onto the REALIZED branch
-    # for auto-spawned realized-dispatch siblings.
-    #
-    # A W4b realized-dispatch sibling (``<solve>__realized_dispatch``) is
-    # deterministic and drops ``stochastic_branches``, so the stochastic
-    # pass above leaves its ``solve_branch__time_branch_lists`` EMPTY.  The
-    # per-solve folds that collapse a stochastic 3d_map
-    # ``(branch, time_start, time) -> (d, t)`` — ``_profiles``'s
-    # ``_profile_stochastic_lf`` and ``_pdt_lookup.PdtLookup.get`` — then
-    # find no branch rows, drop the 3d_map, and the zero-fallback fills 0
-    # (wind -> 0 -> garbage).  Re-populate the sibling's branch rows from
-    # the parent's ALREADY-materialized realized-branch rows: the
-    # ``(p, p) in period__branch_lists[parent]`` predicate selects the
-    # realized self-rows (the SAME predicate ``derive_solve_branch_weight``
-    # uses at ``_solve_writers.py``) and excludes synthetic forecast
-    # rows (``<p>_high`` ...).  A MULTI-period realized window carries one
-    # realized-branch row per realized period (the continuation loop in
-    # ``_stochastic.py`` appends ``(period, realized_branch)`` for each), so
-    # the filter keeps each — the folds then select the realized branch
-    # unchanged, in every realized period.
-    #
-    # This is purely a scaffolding injection: no new var/cstr/param, no
-    # ``_param_shapes`` routing change, and the sibling stays
-    # NON-genuinely-stochastic (``is_genuinely_stochastic`` keys on
-    # ``period_branch_full`` / ``period_in_use_set``, which are unchanged
-    # here, NOT ``solve_branch__time_branch``) -> zero branch LP variables.
-    # Gated on ``realized_dispatch_parent`` so it is a strict no-op when no
-    # sibling is spawned (byte-parity on deterministic 2d-profile fixtures);
-    # parent-absent / parent-empty cases are handled gracefully.
+    # 3.6 A realization solve reads its parent's realized branch.  It is deterministic (no stochastic_branches), so
+    # the stochastic pass left its ``solve_branch__time_branch`` rows empty, and the folds of a stochastic 3d_map
+    # (``_profiles._profile_stochastic_lf``, ``_pdt_lookup.PdtLookup.get``) would drop the map and fill 0.  It takes
+    # its parent's rows of the realized branch (``project_realized_branch_time_branch_rows``: the ``(p, p)`` self
+    # rows of ``period__branch``, one per realized period), and stays non-stochastic (no branch variables).
     # ------------------------------------------------------------------
-    realized_dispatch_parent = getattr(
-        state.solve, "realized_dispatch_parent", {}
-    ) or {}
-    # A planned realization roll (``roll_tail_plan``) gets its realized branch from its plan (3.8) and keeps the
-    # forecast rows of its tail.
-    _planned = getattr(state.solve, "roll_tail_plan", None) or {}
-    for sibling, parent in realized_dispatch_parent.items():
-        if sibling not in solve_branch__time_branch_lists or sibling in _planned:
+    for sibling, parent in realization_parent.items():
+        if sibling not in solve_branch__time_branch_lists:
             continue
         if (
             parent not in solve_branch__time_branch_lists
             or parent not in period__branch_lists
         ):
             continue
-        # Cut to the sibling's own periods: a single solve's realization solve
-        # dispatches its realized periods only, a realization roll its jump
-        # (item 255).  The NA-tied online pin needs no cut: the model pins
-        # only the sibling's declared cells (online_fix_eq).
+        # Cut to the sibling's own periods: a single solve's realization solve dispatches its realized periods only,
+        # a realization roll its jump (item 255).
         _sibling_periods = set(active_time_lists.get(sibling, {}))
         solve_branch__time_branch_lists[sibling] = [
             row for row in project_realized_branch_time_branch_rows(
@@ -630,8 +527,8 @@ def native_run_model(state, solver) -> int:
             period__branch_lists[s], branch_start_time_lists.get(s))
         for s in period__branch_lists
     }
-    for sibling, parent in realized_dispatch_parent.items():
-        if sibling not in branch_time_start_lists or parent not in branch_time_start_lists or sibling in _planned:
+    for sibling, parent in realization_parent.items():
+        if sibling not in branch_time_start_lists or parent not in branch_time_start_lists:
             continue
         _sibling_periods = set(active_time_lists.get(sibling, {}))
         branch_time_start_lists[sibling] = [
@@ -718,14 +615,13 @@ def native_run_model(state, solver) -> int:
         timelines=state.timeline.timelines,
         original_timeline=state.timeline.original_timeline,
     )
-    _siblings = getattr(state.solve, "realized_dispatch_parent", {}) or {}
     _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
     _step_clock = StepClock(all_solves, active_time_lists, complete_solve, _time_index)
 
     # The sub-solves whose horizon holds the last step of the entire model (fix_end / fix_start_end pin the end
     # state in each of them, owner decision Q-c15f-D).
     storage_solve_at_model_end = _carry_routing.reaches_model_end(
-        all_solves, active_time_lists, period__branch_lists, siblings=_siblings, **_time_args)
+        all_solves, active_time_lists, period__branch_lists, siblings=realization_parent, **_time_args)
     # The representative-period solves whose base-period chain ends at the end of the model (fix_end pins the chain
     # end there, rp_inter_period_end_fix).
     storage_rp_chain_at_model_end = _rp_chain_reaches_model_end(
@@ -746,7 +642,7 @@ def native_run_model(state, solver) -> int:
     _rolling_storage = _RollingStorage()
     # The run's realized history on the step clock (_realized_timeline): the cascade writes each sub-solve's realized
     # part into it, a sub-solve reads what the sub-solves before it realized.
-    realized_timeline = RealizedTimeline(clock_from_time_index(_time_index), siblings=_siblings,
+    realized_timeline = RealizedTimeline(clock_from_time_index(_time_index), siblings=realization_parent,
                                          scope_of=_instance_of, parent_roll=parent_roll)
     state.realized_timeline = realized_timeline
 
@@ -1293,15 +1189,6 @@ def native_run_model(state, solver) -> int:
         first_of_nested_level = solve in state.solve.first_of_complete_solve
         last_of_nested_level = solve in state.solve.last_of_solve
 
-        # Phase 4.1j — the parent-to-child fix_storage hand-off is now
-        # carried exclusively by the typed ``handoff/*`` Provider keys
-        # seeded at iteration start by the parent-handoff translator
-        # (Phase 4.1e).  The legacy shutil.copy archive path and the
-        # in-memory carrier fallback that wrote to the now-dead
-        # ``solve_data/fix_storage_*`` Provider keys have been deleted;
-        # all downstream consumers (preprocess/flex_data/, params/_derived/,
-        # _arc_unions.py, _per_solve.py) consult ``handoff/*``.
-
         solve_writers.emit_solve_status(
             first_of_nested_level, last_of_nested_level,
             nested=True,
@@ -1468,37 +1355,23 @@ def native_run_model(state, solver) -> int:
         state.current_scale_solve_name = solve
         state.current_roll_index = i
 
-        # Per-solve preprocessing chain (still authoritative — the
-        # override hook intercepts already-ported helpers).  The prior
-        # SolveHandoff is fanned into ``handoff/<field>`` Provider keys
-        # via :func:`_provider_translators.translate_handoff_to_provider`
-        # so cascade consumers go through ``provider.get(K.HANDOFF_X)``
-        # — no ``prior_handoff`` parameter is threaded through the
-        # cascade (Phase 2 of specs/provider_consolidation.md).
-        prior_handoff = (
-            state.handoffs.get(last_captured_solve)
-            if state.handoffs is not None and last_captured_solve is not None
-            else None
-        )
-        # The sequential predecessor's handoff (a realization sibling's: its parent's, the PIN of its commitment and
-        # capacity).  The end states and running totals realized before this sub-solve come from the realized
-        # timeline below.
-        _is_dispatch_roll = solve in (getattr(state.solve, "realized_dispatch_parent", {}) or {})
-        _provider_translators.translate_handoff_to_provider(prior_handoff, sub_solve_provider)
-        # When nested, the parent solve's handoff supplies what the parent imposes on this sub-solve
-        # (PIN_FIELDS: realised investment / existing / divest, fixed online, the nested storage fix): a partial
-        # translate that lands after the sequential one.  The end states are not the parent's (a storage or
-        # investment parent realises no dispatch): they come from the realized timeline.
+        # The handoff this sub-solve continues (``handoff/<field>`` Provider keys, translate_handoff_to_provider):
+        # the investment chain and, nested, the storage plans.  A nested sub-solve takes its nesting parent's (what
+        # the parent imposes: the investments it realized, its storage plan); any other its sequential predecessor's
+        # (a realization solve: the solve it realizes, right before it).  Everything realized before this sub-solve
+        # (end states, running totals, window / holding / delay history) comes from the realized timeline below.
         parent_handoff = (
             state.handoffs.get(_parent_complete_for_carriers)
             if state.handoffs is not None and _parent_complete_for_carriers is not None
             else None
         )
-        if parent_handoff is not None and not _is_dispatch_roll:
-            _provider_translators.translate_handoff_to_provider(
-                parent_handoff, sub_solve_provider,
-                fields=_provider_translators.PIN_FIELDS,
-            )
+        if parent_handoff is not None and solve not in realization_parent:
+            _continued = parent_handoff
+        elif state.handoffs is not None and last_captured_solve is not None:
+            _continued = state.handoffs.get(last_captured_solve)
+        else:
+            _continued = None
+        _provider_translators.translate_handoff_to_provider(_continued, sub_solve_provider)
         # The end states realized before this sub-solve (storage level, units online, ramp flows, online history,
         # windows, holding) come from the run's realized timeline: the latest end realized before it at its nesting
         # level or deeper (RealizedTimeline.state_at; none → the sub-solve is the first of its level: storage starts
@@ -1676,12 +1549,8 @@ def native_run_model(state, solver) -> int:
                 complete_solve[solve],
             )
 
-        # Phase 4 (Gap F) — expose the upper-level (nesting) parent's
-        # complete solve name so ``_PolarHighCascadeSolver.run`` can look the
-        # parent's :class:`SolveHandoff` up out of ``state.handoffs`` and
-        # pass it to ``build_handoff_from_solution`` (which uses it to skip
-        # the workdir's ``fix_storage_{price,usage}.csv`` reads).  Resets
-        # to None for top-level solves.
+        # The nesting parent's complete solve name (None at the top level): ``_PolarHighCascadeSolver.run`` passes its
+        # SolveHandoff to ``build_handoff_from_solution``.
         _parent_solve = parent_roll.get(solve)
         state.current_parent_complete = (
             complete_solve.get(_parent_solve) if _parent_solve else None
@@ -1814,24 +1683,6 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_windows_to_provider(realized_timeline, solve, sub_solve_provider,
                                                                     produced=True)
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
-
-        # ---- Scaling report — handled by the orchestrator.
-        # The scale output is written by
-        # ``_orchestration._steps._write_scale_csv`` (called from
-        # the cascade post-solve path in ``_orchestration._cascade``).
-        # The duplicate native call site was removed in Tier 4
-        # Commit 4 since the orchestrator's call uses the modern
-        # ``flex_data`` / ``Solution`` API and emits the same
-        # ``solve_data/scaling_report.txt`` artifact with identical
-        # base-name deduplication.
-
-        # Phase 4.1l — the post-solve fix_storage carrier refresh that
-        # used to fan the wide ``SolveHandoff.fix_storage`` frame into
-        # per-metric ``solve_data/fix_storage_*`` Provider keys is
-        # retired.  The narrow ``handoff/fix_storage_{quantity,price,
-        # usage}`` keys are seeded directly by the iteration-start
-        # parent-handoff translator from the three narrow SolveHandoff
-        # fields; no post-solve fan-out is required.
 
     if len(state.solve.model_solve) > 1:
         message = (

@@ -3,20 +3,11 @@
 Home of the canonical :class:`SolveHandoff` dataclass — the typed
 record of "what one solve produced that the next solve(s) consume".
 Built post-solve by :func:`flextool.engine.preprocess.flex_data.build_handoff_from_solution`
-directly from the polar_high ``Solution`` object; consumed by the next
-sub-solve via the orchestrator's iteration-start translator
-(:func:`_provider_translators.translate_handoff_to_provider`) which
-fans each field into the Provider under a ``handoff/<field>`` key.
-
-Phase 3 of ``specs/provider_consolidation.md`` retired the legacy
-``capture_post_solve()`` disk-read constructor — the cascade was
-already using ``build_handoff_from_solution`` exclusively; the
-capture-from-disk function was dead code and has been removed,
-together with the three carrier fields it was the only populator
-for (``plan_timesteps``, ``ed_history_realized_first``,
-``edd_history``).  Consumers of those fields already fell through
-to Provider/CSV reads when the carrier was ``None`` (the universal
-state in the cascade path).
+directly from the polar_high ``Solution`` object.  A sub-solve takes one handoff whole: its nesting parent's when
+nested, else its sequential predecessor's (``solve._run_model``); the iteration-start translator
+(:func:`_provider_translators.translate_handoff_to_provider`) fans each field into the Provider under a
+``handoff/<field>`` key.  The carriers are the investment chain and the nested storage plans: parent→child plans and
+chain-cumulative decisions, not realized history.
 
 Carrier schemas (each is the on-disk equivalent's columns, renamed
 for in-memory uniformity — string keys + ``value`` for single-value
@@ -39,14 +30,7 @@ The running totals (``handoff/cumulative_co2``, ``cumulative_commodity``, ``cum_
 realized timeline (``solve._realized_timeline``) holds them and the cascade reads what was realized before each
 sub-solve.
 
-(Δ.1 — ``periods_already_emitted`` was previously listed here; it
-moved to ``_writer.OutputWriterState`` since it gates writer-
-side emission and isn't a true solver-handoff carrier.)
-
-The three ``fix_storage_*`` narrow carriers replaced the legacy
-single wide ``fix_storage`` field (retired in Phase 4.1l).  Each
-metric is independent, so a separate per-metric carrier matches the
-producer/consumer reality without NULL-padding columns.
+Each ``fix_storage_*`` metric is independent: the parent may hand any combination.
 
 ``realized_cohort`` / ``realized_retire`` carry the capacity a later solve starts from: each investment realized
 by the run as a cohort (its start of operation and end of life placed once, by the deciding solve) and the
@@ -183,13 +167,6 @@ class SolveHandoff:
     def is_empty(self) -> bool:
         """True when no carrier is populated."""
         return all(getattr(self, f) is None for f in self._FIELDS)
-
-
-# Phase 4.1i — ``write_fix_storage_files_from_handoff`` was retired
-# once all readers of ``solve_data/fix_storage_*`` migrated to the
-# per-metric ``handoff/*`` Provider keys seeded by the
-# iteration-start translator (Phases 4.1f–4.1h).  The wide → narrow
-# CSV fan-out has no consumers.
 
 
 __all__ = [
