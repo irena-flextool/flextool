@@ -283,6 +283,22 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
     return problems
 
 
+def _containers(cfg, solve: str) -> list[str]:
+    """The solves that contain *solve* through ``contains_solves``, nearest first (any depth)."""
+    parents: dict[str, list[str]] = {}
+    for parent, children in cfg.contains_solves.items():
+        for child in ([children] if isinstance(children, str) else children or []):
+            parents.setdefault(child, []).append(parent)
+    out: list[str] = []
+    todo = list(parents.get(solve, []))
+    while todo:
+        parent = todo.pop(0)
+        if parent not in out:
+            out.append(parent)
+            todo += parents.get(parent, [])
+    return out
+
+
 def check_market_designs(cfg, db: "DatabaseMapping") -> None:
     """Raise :class:`FlexToolConfigError` with every problem of the market designs the model runs
     (``model.solves`` and the solves they contain): the rules of ``specs/market_simulation/design.md`` §3 and the
@@ -319,7 +335,12 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
         if cfg.contains_solves.get(design):
             problems.append(f"solve '{design}' is a market design with contains_solves: a market design contains "
                             "no solves, its stages are in market_stages")
-        if design in contained:
+        investing = [s for s in _containers(cfg, design) if s in invest]
+        if investing:
+            problems.append(f"solve '{design}' is a market design inside the investment solve '{investing[0]}' "
+                            "(contains_solves): an investment solve decides only investments; run the market design "
+                            "as a solve of its own in model.solves after it")
+        elif design in contained:
             problems.append(f"solve '{design}' is a market design contained in another solve (contains_solves): "
                             "in this version a market design runs from model.solves")
         seen: set[str] = set()

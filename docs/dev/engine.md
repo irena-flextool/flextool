@@ -1666,8 +1666,14 @@ holds the steps after the jump, so the path of forecast f is the jump plus
 commitment against the forecasts that a separate realization keeps is a
 market design (a stochastic planning stage fixing `online` of a group, and
 a `within_solve` realization stage whose rolls are R_k on the stage clock;
-the data version 88 upgrade writes it for `separate_dispatch`). Single
-solves keep the realization solve over their realized periods.
+the data version 88 upgrade writes it for `separate_dispatch`, and for a
+`within_solve` solve whose added realization solve kept the units online of
+`_fix_in_uc` units: a single solve with a `realized: yes` branch, a rolling
+one in a model with delayed units). Single solves keep the realization solve
+over their realized periods.  A market design runs from `model.solves`
+(`check_market_designs`: one inside an investment solve is an input error
+naming both; any other nesting is refused too — the stage clock and the
+fixes are the realized timeline's of a top-level design).
 
 A split roll (a jump that ends inside a period) gives the base period both
 the jump steps and forecast copies after them, so per-period rows and

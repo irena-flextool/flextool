@@ -23,7 +23,8 @@ from tests.engine import _tiny_model_db as T
 
 
 def _solves(**changes: dict) -> dict[str, dict]:
-    """The valid design; ``changes`` = ``{solve: {parameter: value or None (removed)}}``."""
+    """The valid design; ``changes`` = ``{solve: {parameter: value or None (removed)}}`` (a new solve is a dispatch
+    solve with those values)."""
     roll = {"solve_mode": "rolling_window"}
     solves = {
         "market": T.dispatch_solve(solve_mode="market_design",
@@ -38,6 +39,7 @@ def _solves(**changes: dict) -> dict[str, dict]:
     }
     del solves["real_time"]["solve_mode"]
     for solve, params in changes.items():
+        solves.setdefault(solve, T.dispatch_solve())
         for par, value in params.items():
             if value is None:
                 solves[solve].pop(par, None)
@@ -204,6 +206,19 @@ def test_a_single_solve_stage_decides_once(tmp_path) -> None:
 def test_a_contained_market_design_stops(tmp_path) -> None:
     msg = _error(tmp_path, model_solves=("other",), other={"contains_solves": T.arr(["market"])})
     assert "solve 'market'" in msg and "contained in another solve" in msg
+
+
+def test_a_market_design_inside_an_investment_solve_stops(tmp_path) -> None:
+    """An investment solve decides only investments: the error names the design and the investment solve, also two
+    levels up (``inv`` contains ``mid``, which contains the design)."""
+    invest = {"invest_periods": T.arr(["p1"])}
+    msg = _error(tmp_path, model_solves=("other",), other={**invest, "contains_solves": T.arr(["market"])})
+    assert "solve 'market' is a market design inside the investment solve 'other'" in msg
+    assert "contained in another solve" not in msg
+    (tmp_path / "nested").mkdir()
+    msg = _error(tmp_path / "nested", model_solves=("inv",), inv={**invest, "contains_solves": T.arr(["mid"])},
+                 mid={"contains_solves": T.arr(["market"])})
+    assert "solve 'market' is a market design inside the investment solve 'inv'" in msg
 
 
 def test_the_stages_run_with_their_design(tmp_path) -> None:
