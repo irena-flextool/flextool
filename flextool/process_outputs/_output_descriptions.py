@@ -70,6 +70,21 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
              "summed over the periods, in Mt, they are CO2__).",
     "CO2_d_g": "Annual CO2 emissions of each group with node members, by period (a fuel counts in the groups of the "
                "node it leaves).",
+    "market_online_dt_e": "Units online each stage of a market design fixed for the later stages, on the time steps "
+                          "of the design solve (a step held by several rolls of a stage: the latest roll's).",
+    "market_flow_dt_eee": "Flows each stage of a market design fixed for the later stages (MW; the arcs into a "
+                          "node, a unit without an output: its inputs), on the time steps of the design solve.",
+    "market_reserve_dt_eppe": "Reserve awards each stage of a market design fixed for the later stages, on the time "
+                              "steps of the design solve.",
+    "market_prices_dt_e": "Node prices of each stage of a market design over its delivery windows (the shadow price "
+                          "of the stage's node balance; a later stage's price is a re-dispatch cost, not an "
+                          "imbalance price; empty for a stage with integer variables).",
+    "market_imbalance_online_dt_e": "Units online the realization of a market design ran minus the last units online "
+                                    "a stage fixed, at each realized time step.",
+    "market_imbalance_flow_dt_eee": "Flows the realization of a market design ran minus the last flows a stage fixed "
+                                    "(MW), at each realized time step.",
+    "market_imbalance_reserve_dt_eppe": "Reserve the realization of a market design held minus the last award a stage "
+                                        "fixed, at each realized time step.",
     "group_co2_plan_dt_gp": "The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method "
                             "cap_from_upper_level), per solve: planned (the upper solve's cumulative CO2 of the "
                             "period at the end of each step), realised (the cumulative realised CO2 of the period), "

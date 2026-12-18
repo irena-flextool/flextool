@@ -532,6 +532,12 @@ def write_outputs_for_solve(
     except Exception as exc:  # noqa: BLE001
         _logger.error("priced limits report failed for solve '%s': %s", solve_name, exc)
 
+    # The fixes of earlier market stages this roll's last-resort slacks broke, and their cost (the cost tables'
+    # fix slack penalty lines; a roll without such a slack writes nothing).
+    from flextool.engine.output._market_report import write_fix_slack_report
+
+    write_fix_slack_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
+
     try:
         write_all_handoffs(
             h, solve_name=roll_name, work_folder=work_folder,

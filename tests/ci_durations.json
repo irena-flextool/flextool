@@ -389,6 +389,7 @@
  "tests/engine/test_market_lowering.py": 60.0,
  "tests/engine/test_market_reserve.py": 90.0,
  "tests/engine/test_market_storage.py": 45.0,
+ "tests/engine/test_market_outputs.py": 40.0,
  "tests/engine/test_market_stochastic.py": 100.0,
  "tests/engine/test_max_flow_unconstrained_override.py": 9.9,
  "tests/engine/test_meta_provider_invariants.py": 27.3,

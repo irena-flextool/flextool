@@ -868,34 +868,10 @@ def build_handoff_from_solution(
             and {"period", "step"}.issubset(fs_steps_df.columns)
             and sol is not None
             and flex_data is not None):
-        from flextool.engine.output._prices import node_prices
+        from flextool.engine.output._prices import solution_node_prices
 
-        def _node_step_duals(family: str, step_col: str) -> "pl.DataFrame | None":
-            # Row names are ``"<family>[n,d,t]"``; ``constraint_dual`` exposes the comma-joined dims as one
-            # ``key`` column.  Split into (n, d, <step_col>), all Utf8.
-            try:
-                raw = sol.constraint_dual(family)
-            except KeyError:
-                return None
-            if raw is None or raw.height == 0 or "key" not in raw.columns:
-                return None
-            raw = raw.with_columns(pl.col("key").str.split_exact(",", 2).alias("_parts"))
-            return raw.select(
-                n=pl.col("_parts").struct.field("field_0").cast(pl.Utf8),
-                d=pl.col("_parts").struct.field("field_1").cast(pl.Utf8),
-                **{step_col: pl.col("_parts").struct.field("field_2").cast(pl.Utf8)},
-                dual=pl.col("dual"),
-            )
-
-        duals = {"nodeBalance_eq": _node_step_duals("nodeBalance_eq", "t")}
-        coarse_steps = getattr(flex_data, "node_coarse_step", None)
-        if coarse_steps is not None and coarse_steps.height > 0:
-            duals["nodeBalanceCoarse_eq"] = _node_step_duals("nodeBalanceCoarse_eq", "b_first")
-        block_time = getattr(flex_data, "period_block_time", None)
-        if block_time is not None and block_time.height > 0:
-            duals["nodeBalanceBlock_eq"] = _node_step_duals("nodeBalanceBlock_eq", "b_first")
         s_obj = 1.0 if scale_the_objective is None else float(scale_the_objective)
-        prices = node_prices(duals, flex_data, inv_scale=1.0 / s_obj)
+        prices = solution_node_prices(sol, flex_data, inv_scale=1.0 / s_obj)
         fs_steps_fp = (fs_steps_df
                        .select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
                        .unique())

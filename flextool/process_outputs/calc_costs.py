@@ -550,6 +550,11 @@ def compute_costs(par, s, v, r) -> None:
                         r.costPenalty_inertia_dt.sum(axis=1) +
                         r.costPenalty_non_synchronous_dt.sum(axis=1) +
                         r.costPenalty_reserve_upDown_dt.sum(axis=1))
+    # The last-resort slacks of the fixes of a market design's stages (out_market): only in a run that used one.
+    from flextool.process_outputs.out_market import fix_slack_cost_lines
+
+    for line in fix_slack_cost_lines(v, s.dt_realize_dispatch).values():
+        r.costPenalty_dt = r.costPenalty_dt.add(line, fill_value=0.0)
 
     r.cost_process_other_operational_cost_d = r.cost_process_other_operational_cost_dt.groupby('period').sum()
     r.cost_variable_d = r.cost_process_other_operational_cost_d.sum(axis=1)

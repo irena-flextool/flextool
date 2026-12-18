@@ -319,14 +319,16 @@ def _eq_flow_fix(b: _Build) -> None:
                  rhs_terms={"target": Param(tuple(keys), rows)})
 
 
-def _flow_fix_slack(b: _Build, rows: pl.DataFrame) -> dict:
-    """The ``vq_flow_fix`` terms of ``flow_fix_eq`` over ``rows`` (its cells with the fix in unitsize units); sets
-    ``b.vq_flow_fix`` (on every fine step: ``_coarse_flows.alias``) and ``b.flow_fix_price``."""
-    d = b.d
+def flow_fix_penalty(d, rows: pl.DataFrame) -> pl.DataFrame:
+    """``(p, source, sink, d, t, value, __price)`` of the cells of ``rows`` (``flow_fix_eq`` cells, ``value`` the fix in
+    unitsize units) that get a slack (VAR. vq_flow_fix): ``__price`` = penalty_σ[n,d,t] · unitsize[p] of the node n and
+    side σ the fixed arc feeds (OBJ. flow_fix_slack).  The model and the cost report (``engine.output.
+    _market_report``) price the slack with it."""
     keys = ["p", "source", "sink", "d", "t"]
     slack = rows.filter(pl.col("value").abs() > 1e-12)
+    empty = slack.head(0).with_columns(__price=pl.lit(None, pl.Float64))
     if slack.height == 0:
-        return {}
+        return empty
     # The node the fixed arc feeds and the penalty side: the sink of an arc into a node (up: less flow there is a
     # shortfall), the source of a negative fix (a 2-way flow from the sink); a unit with no output (k = p) takes from
     # s: down (less taken is a surplus there).
@@ -349,14 +351,21 @@ def _flow_fix_slack(b: _Build, rows: pl.DataFrame) -> dict:
             frame = frame.join(off.select(pl.col("n").cast(pl.Utf8).alias("__n")), on="__n", how="anti")
         prices.append(frame.with_columns(__side=pl.lit(side)))
     if not prices:
-        return {}
+        return empty
     unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
                                          pl.col("value").cast(pl.Float64).alias("__us"))
-    priced = (_utf8_keys(feed.lazy(), keys)
-              .join(pl.concat(prices).lazy(), on=["__n", "_d", "_t", "__side"], how="inner")
-              .join(unitsize.lazy(), on="_p", how="left")
-              .select(*keys, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price"))
-              .collect())
+    return (_utf8_keys(feed.lazy(), keys)
+            .join(pl.concat(prices).lazy(), on=["__n", "_d", "_t", "__side"], how="inner")
+            .join(unitsize.lazy(), on="_p", how="left")
+            .select(*keys, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price"))
+            .collect())
+
+
+def _flow_fix_slack(b: _Build, rows: pl.DataFrame) -> dict:
+    """The ``vq_flow_fix`` terms of ``flow_fix_eq`` over ``rows`` (its cells with the fix in unitsize units); sets
+    ``b.vq_flow_fix`` (on every fine step: ``_coarse_flows.alias``) and ``b.flow_fix_price``."""
+    keys = ["p", "source", "sink", "d", "t"]
+    priced = flow_fix_penalty(b.d, rows)
     if priced.height == 0:
         return {}
     cells = priced.select(keys)

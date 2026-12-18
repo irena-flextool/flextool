@@ -319,9 +319,10 @@ def test_realization_equals_the_rolling_solve_alone(two_stage, plain_rt):
 
 
 def test_planning_rolls_write_no_outputs(two_stage):
+    """A planning roll writes only its market parts (schedule, prices: engine.output._market_report), no results."""
     _steps, work = two_stage
     raw = work / "output_raw"
-    assert not list(raw.glob("*__da_roll_*.parquet"))
+    assert {p.name.split("__")[0] for p in raw.glob("*__da_roll_*.parquet")} <= {"market_schedule", "market_prices"}
     assert list(raw.glob("*__rt_roll_0.parquet"))
     order = (raw / "_solve_order.txt").read_text(encoding="utf-8").split()
     assert order == [f"rt_roll_{k}" for k in range(12)]

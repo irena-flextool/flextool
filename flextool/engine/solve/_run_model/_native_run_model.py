@@ -7,6 +7,7 @@ import os
 import re
 import time
 from collections import defaultdict
+from pathlib import Path
 
 import polars as pl
 
@@ -69,6 +70,7 @@ from flextool.engine.solve._fix_ledger import (
     schedule_on_timeline,
     spread_to_periods,
 )
+from flextool.engine.output._market_report import MarketReport
 from flextool.engine.solve._run_model._market_clock import active_time, clock_hours, clock_steps, tie_cells, tie_end
 
 # Native solve-tree expansion + stochastic branching + timeline helpers.
@@ -783,6 +785,10 @@ def native_run_model(state, solver) -> int:
     _ledgers: "dict[str, FixLedger] | None" = (
         {d: FixLedger(clock_steps(active_time(state, d))) for d in designs_in_run(state.solve)}
         if designs_in_run(state.solve) else None)
+    # The schedules, stage prices and imbalance of the market designs (engine.output._market_report).
+    _market_report = (MarketReport({d: clock_steps(active_time(state, d)) for d in _ledgers}, Path(wf) / "output_raw")
+                      if _ledgers is not None else None)
+    _run_order = {s: i for i, s in enumerate(all_solves)}
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
     # rolling continuations of one base solve; a key change marks a
@@ -1638,6 +1644,7 @@ def native_run_model(state, solver) -> int:
             _fixes = None
             if _market_roll is not None:
                 _ledgers[_market_roll.design].expire(_market_roll.decision)
+                _market_report.expire(_market_roll.design, _market_roll.decision)
                 _held_fixes = _ledgers[_market_roll.design].read(on_timeline(active_time_lists[solve], _labels))
                 _fixes = spread_to_periods(_held_fixes, active_time_lists[solve], _labels)
             # A realization roll releases the reserves with realization_release_method release at its realized steps.
@@ -1820,6 +1827,10 @@ def native_run_model(state, solver) -> int:
                 _ledgers[_market_roll.design].lower(on_realized_cells(_yielded.get("lowered"), _labels), _timeline)
                 _ledgers[_market_roll.design].release(on_realized_cells(_yielded.get("released"), _labels), _timeline)
                 state.current_fix_lowered = None
+            if _market_roll is not None:
+                # The roll's schedule, prices and imbalance (engine.output._market_report), before the ledger write.
+                _market_report.after_roll(solve, _run_order[solve], _market_roll, _own_handoff,
+                                          active_time_lists[solve], realized_time_lists.get(solve, {}), _labels)
             if _planning:
                 # A stochastic planning roll writes its reference forecast under the fan's label (tied over the
                 # delivery window), not the cells an earlier fix held (each forecast may have lowered its own copy).

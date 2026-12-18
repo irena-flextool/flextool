@@ -154,12 +154,13 @@ def _cells(b: "_Build") -> "pl.DataFrame | None":
     return cells if cells.height > 0 else None
 
 
-def _penalty(b: "_Build", cells: pl.DataFrame) -> pl.DataFrame:
-    """``(p, r, ud, n, d, t, value, __price)`` of the *cells* with an award > 0 whose reserve has a group at n: the
-    largest ``penalty_reserve`` of the reserve's groups at n (``reserve_penalty``) × unitsize."""
+def reserve_fix_penalty(d, cells: pl.DataFrame) -> pl.DataFrame:
+    """``(p, r, ud, n, d, t, value, __price)`` of the *cells* (``reserve_fix_eq`` cells, ``value`` the award in unitsize
+    units) with an award > 0 whose reserve has a group at n: the largest ``penalty_reserve`` of the reserve's groups at
+    n (``reserve_penalty``) × unitsize (OBJ. reserve_fix_slack).  The model and the cost report (``engine.output.
+    _market_report``) price the slack with it."""
     from flextool.engine.model._reserve import reserve_penalty
 
-    d = b.d
     pen = reserve_penalty(d)
     awards = cells.filter(pl.col("value") > 1e-12)
     if pen is None or awards.height == 0 or getattr(d, "group_node", None) is None:
@@ -215,7 +216,7 @@ def add_constraints(b: "_Build") -> None:
     # held at 0 and its requirement rows left out there (reserveBalance_*), so the capacity held back produces energy.
     over = cells.select(_KEYS)
     lhs: dict = {"reserve": Where(b.v_reserve, over)}
-    priced = _penalty(b, cells)
+    priced = reserve_fix_penalty(b.d, cells)
     if priced.height > 0:
         # ─── VAR. ─── vq_reserve_fix ─────────────────────────────────────────
         # ─────────────────────────────────────────────────────────────────────
@@ -250,4 +251,4 @@ def objective_terms(b: "_Build"):
 
 
 __all__ = ["RELEASE", "RELEASE_INPUT", "add_constraints", "keep_fixed_providers", "load_fix", "load_release",
-           "objective_terms", "requirement_over"]
+           "objective_terms", "requirement_over", "reserve_fix_penalty"]

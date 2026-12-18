@@ -147,6 +147,10 @@ class FixLedger:
             {"slot": list(range(len(clock))), "start": [c[2] for c in clock], "duration": [c[3] for c in clock]},
             schema={"slot": pl.Int64, "start": pl.Float64, "duration": pl.Float64})
         self._slot_of = {(period, step): i for i, (period, step, _s, _d) in enumerate(clock)}
+        #: ``[slot, period, step]`` of the clock steps.
+        self.cells = pl.DataFrame({"slot": list(range(len(clock))), "period": [str(c[0]) for c in clock],
+                                   "step": [str(c[1]) for c in clock]},
+                                  schema={"slot": pl.Int64, "period": pl.Utf8, "step": pl.Utf8})
         #: ``{decision type: [keys…, slot, value, until]}``: ``until`` the end (hour) of the delivery window of the
         #: roll that wrote the row (:meth:`release`).
         self.rows: dict[str, pl.DataFrame] = {
@@ -177,18 +181,28 @@ class FixLedger:
                         & (pl.col("start") >= low - _EPS) & (pl.col("start") < high - _EPS))
                 .select("period", "step", "slot", "duration", "step_duration"))
 
+    def on_clock(self, roll: "StageRoll", frames: "dict[str, pl.DataFrame]", steps: dict
+                 ) -> dict[str, pl.DataFrame]:
+        """*frames* ``{kind: [keys…, period, step, value]}`` of the roll *roll*, whose steps are *steps*, on the clock
+        steps of its delivery window: ``{kind: [keys…, slot, value]}``, each step's value on every clock step it
+        covers."""
+        cover = self._cover(steps, roll.delivery_start, roll.delivery_end).select("period", "step", "slot")
+        out: dict[str, pl.DataFrame] = {}
+        for kind, frame in frames.items():
+            keys = [c for c in frame.columns if c not in ("period", "step", "value")]
+            out[kind] = (frame.join(cover, on=["period", "step"], how="inner")
+                         .select(*keys, "slot", pl.col("value").cast(pl.Float64)))
+        return out
+
     def write(self, roll: "StageRoll", schedule: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
         """Take the *schedule* (:func:`stage_schedule`) of the planning roll *roll*, whose steps are *steps*, over
         its delivery window; a key and clock step written before is replaced."""
         if schedule is None:
             raise ValueError(f"fix ledger: the planning roll of stage '{roll.stage}' at {roll.decision:g} h has no "
                              "schedule (its solve gave no solution to fix from)")
-        cover = self._cover(steps, roll.delivery_start, roll.delivery_end).select("period", "step", "slot")
-        for kind, frame in schedule.items():
+        for kind, new in self.on_clock(roll, schedule, steps).items():
             keys = list(KEYS[kind])
-            new = (frame.join(cover, on=["period", "step"], how="inner")
-                   .select(*keys, "slot", pl.col("value").cast(pl.Float64),
-                           pl.lit(float(roll.delivery_end)).alias("until")))
+            new = new.select(*keys, "slot", "value", pl.lit(float(roll.delivery_end)).alias("until"))
             if new.height == 0:
                 continue
             kept = self.rows[kind].join(new.select(*keys, "slot"), on=[*keys, "slot"], how="anti")
