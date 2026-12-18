@@ -10,9 +10,10 @@ its parts to ``output_raw/`` as the run goes (``engine.solve._run_model``), one 
   delivery window (the design's time steps, ``_market_clock.DesignClock``; a stage step covers the clock steps that
   start in it);
 * ``market_prices__<roll>.parquet`` — every roll of a stage: the node prices of its LP (``_prices`` ``price_t``,
-  CUR/MWh) on the clock steps of its delivery window (a realization roll: its jump); none from an LP with integer
-  variables (no duals).  A stochastic roll's price at a step of a fan is the probability-weighted mean over the
-  forecasts (``pdt_branch_weight``);
+  CUR/MWh) on the clock steps of its delivery window (a realization roll: its jump); an LP with integer variables
+  (no duals) writes rows without a node and a price over its window, so that its steps have no price rather than an
+  earlier roll's.  A stochastic roll's price at a step of a fan is the probability-weighted mean over the forecasts
+  (``pdt_branch_weight``);
 * ``market_imbalance__<roll>.parquet`` — a realization roll: at its realized steps, its decision of each decision
   type a stage fixed minus the last fixed schedule — per clock step the latest write of any stage (by run order),
   as decided: the realized timeline's fixes, ``decided`` — whose duration-weighted mean over the step it takes when
@@ -20,7 +21,7 @@ its parts to ``output_raw/`` as the run goes (``engine.solve._run_model``), one 
 
 Rows carry the stage, its rank in ``market_stages``, the run order of the roll and the clock slot; a schedule or price
 of a clock step that several rolls of a stage hold (``fixing_duration`` longer than the jump) is the latest roll's
-(:func:`read_market_parts`).
+(:func:`read_market_parts`; a price: none when that roll has none).
 
 The write hook of a roll that writes results (``engine.output._writer.write_outputs_for_solve``) writes
 ``market_fix_slack__<roll>.parquet`` (:func:`write_fix_slack_report`): the part of each fix the roll's slack broke
@@ -155,12 +156,17 @@ class MarketReport:
     def prices(self, name: str, order: int, roll: "StageRoll", prices: "pl.DataFrame | None",
                steps: "dict | None" = None) -> None:
         """The node prices of the roll *name* (:func:`prices_on_timeline`, at *steps*; None: the steps the roll read
-        its fixes at) over its delivery window."""
-        if prices is None or prices.height == 0:
-            return
+        its fixes at) over its delivery window; without prices (no duals) one row per clock step without a node and a
+        price, which hides an earlier roll's price there (:func:`read_market_parts`)."""
         slots = self._slots(roll)
-        cells = [self._clocks[roll.design].cells[i] for i in slots]
-        frame = self._timeline.on_cells({"price": prices}, cells, steps=steps)["price"]
+        frame = None
+        if prices is not None and prices.height > 0:
+            cells = [self._clocks[roll.design].cells[i] for i in slots]
+            frame = self._timeline.on_cells({"price": prices}, cells, steps=steps)["price"]
+        if frame is None or frame.height == 0:
+            frame = pl.DataFrame({"node": [None] * len(slots), "cell": list(range(len(slots))),
+                                  "value": [None] * len(slots)},
+                                 schema={"node": pl.Utf8, "cell": pl.Int64, "value": pl.Float64})
         if frame.height > 0:
             self._write(PRICES_PREFIX, name, self._on_clock(frame, roll, name, order, slots))
 
@@ -190,12 +196,18 @@ class MarketReport:
                 *ENTITY_COLUMNS, "period", "time", "realized", "scheduled", "value"))
 
 
-def _latest(frames: list[pl.DataFrame], keys: list[str]) -> "pl.DataFrame | None":
+def _latest(frames: list[pl.DataFrame], keys: list[str], whole: "list[str] | None" = None) -> "pl.DataFrame | None":
+    """The rows of *frames* of the latest roll (``order``) per *keys*; with *whole*, the rows of the latest roll per
+    *whole* (a clock step) and without a null ``node`` (a roll without prices hides the earlier rolls' there)."""
     frames = [f for f in frames if f.height > 0]
     if not frames:
         return None
-    return (pl.concat(frames, how="vertical_relaxed").sort("order", maintain_order=True)
-            .unique(subset=keys, keep="last", maintain_order=True))
+    frame = pl.concat(frames, how="vertical_relaxed").sort("order", maintain_order=True)
+    if whole is not None:
+        frame = (frame.filter(pl.col("order") == pl.col("order").max().over(whole))
+                 .filter(pl.col("node").is_not_null()))
+        return frame if frame.height > 0 else None
+    return frame.unique(subset=keys, keep="last", maintain_order=True)
 
 
 def read_market_parts(output_dir: Path) -> dict[str, "pl.DataFrame | None"]:
@@ -206,7 +218,8 @@ def read_market_parts(output_dir: Path) -> dict[str, "pl.DataFrame | None"]:
             ("schedule", SCHEDULE_PREFIX, ["stage", "kind", *ENTITY_COLUMNS, "slot"], ["rank", "kind", "slot"]),
             ("prices", PRICES_PREFIX, ["stage", "node", "slot"], ["rank", "slot"]),
             ("imbalance", IMBALANCE_PREFIX, ["stage", "kind", *ENTITY_COLUMNS, "period", "time"], ["order"])):
-        frame = _latest([pl.read_parquet(p) for p in sorted(Path(output_dir).glob(f"{prefix}__*.parquet"))], keys)
+        frame = _latest([pl.read_parquet(p) for p in sorted(Path(output_dir).glob(f"{prefix}__*.parquet"))], keys,
+                        ["stage", "slot"] if kind == "prices" else None)
         out[kind] = frame.sort(order, maintain_order=True) if frame is not None else None
     return out
 

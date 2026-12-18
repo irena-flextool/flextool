@@ -168,6 +168,30 @@ def test_the_cost_tables_include_the_flow_fix_slack_and_add_up_to_the_objective(
     assert discounted.sum() * 1e6 == pytest.approx(objective, rel=1e-9)
 
 
+def test_the_reserve_schedule_and_the_reserve_fix_slack_cost_line(tmp_path):
+    """The award case of ``test_market_reserve`` (``test_an_award_the_fixed_flow_leaves_no_room_for_takes_the_slack``):
+    da (2 h steps) fixes coal's flow and its award of ``primary`` up at ``elec``, 20 MW in every step.  At t02 and t06
+    (availability 0.1) rt holds flow 10 and no award: the award's slack takes 10 MW at the reserve penalty 50.
+
+    * ``market_reserve__dt``: 20 MW at every clock step t01..t08;
+    * ``market_imbalance_reserve__dt``: realized − scheduled = 0 − 20 = −20 at t02, t06, 0 elsewhere;
+    * ``costs__dt`` ``reserve fix slack penalty``: 10 MW · 50 CUR/MWh · 1 h = 500 at t02, t06, 0 elsewhere."""
+    from tests.engine.test_market_reserve import OUTAGE, _run
+
+    steps = _run(tmp_path, OUTAGE, stage(1.0, 1.0), decisions={"reserve": "thermal", "flow": "thermal"})
+    folder = _write_outputs(tmp_path / "work", steps)
+    key = ("coal", "primary", "up", "elec")
+    schedule = pd.read_csv(folder / "market_reserve__dt.csv", header=[0, 1, 2, 3], index_col=[0, 1, 2])
+    assert [s for s, _p, _t in schedule.index] == ["da"] * 8
+    assert schedule[key].tolist() == [20.0] * 8
+    imbalance = pd.read_csv(folder / "market_imbalance_reserve__dt.csv", header=[0, 1, 2, 3], index_col=[0, 1, 2])
+    assert dict(zip([t for _s, _p, t in imbalance.index], imbalance[key].tolist())) == pytest.approx(
+        {t: (-20.0 if t in ("t02", "t06") else 0.0) for t in STEPS})
+    costs = _csv(folder, "costs__dt")
+    assert costs["reserve fix slack penalty"].tolist() == pytest.approx([0.0, 500.0, 0.0, 0.0] * 2)
+    assert "flow fix slack penalty" not in costs.columns
+
+
 # ---------------------------------------------------------------------------
 # Overlapping fixing windows and stochastic prices (pure)
 # ---------------------------------------------------------------------------
@@ -200,6 +224,24 @@ def test_overlapping_windows_take_the_latest_roll(tmp_path):
                    realization=True, jump_end=4.0)
     report.realization_roll("rt_roll_3", 9, rt, _flow({"t04": 15.0}), _ledger_time([("t04", 1.0)]))
     assert _series(read_market_parts(tmp_path)["imbalance"], stage="rt") == {"t04": -5.0}
+
+
+def test_a_roll_without_prices_leaves_its_steps_without_a_price(tmp_path):
+    """Overlapping windows (jump 2, fixing_duration 4): roll 0 has the price 10 over t01..t04, roll 1 (decided at 2,
+    window t03..t06) has integer variables, so no duals.  t03, t04 are roll 1's steps (the latest roll): they have no
+    price, not roll 0's 10; t01, t02 keep 10."""
+    from flextool.engine.output._market_report import MarketReport
+    from flextool.engine.solve._run_model._market_clock import StageRoll
+    from tests.engine.test_market_fixes import _ledger_time, _store
+
+    timeline, clock = _store(STEPS)
+    report = MarketReport({"m": clock}, timeline, tmp_path)
+    hourly = [(t, 1.0) for t in STEPS]
+    for k, prices in enumerate((pl.DataFrame({"node": "n", "period": "p1", "step": STEPS[:4], "value": 10.0}), None)):
+        roll = StageRoll(design="m", stage="id", rank=0, decision=2.0 * k, delivery_start=2.0 * k,
+                         delivery_end=2.0 * k + 4.0, realization=False, jump_end=2.0 * k + 2.0)
+        report.prices(f"id_roll_{k}", k, roll, prices, _ledger_time(hourly[2 * k:2 * k + 4]))
+    assert _series(read_market_parts(tmp_path)["prices"], stage="id") == {"t01": 10.0, "t02": 10.0}
 
 
 def test_a_stochastic_stage_price_is_the_probability_weighted_mean_over_its_forecasts():

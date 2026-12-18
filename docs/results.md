@@ -733,7 +733,9 @@ stage's latest roll that holds it. None of them is in the results database.
 - `market_prices__dt` (table `market_prices_dt_e`, `node`) — [CUR/MWh] the price of each stage: the shadow price of the
   node balance of each of its rolls (as `node_prices__dt`) over the roll's fixing window, the realization's over its
   jump (there it equals `node_prices__dt`). A stochastic stage gives the probability-weighted mean over its forecasts.
-  A stage with integer variables (`startup_method` *integer*) has no shadow prices, so no rows; a later stage that
+  A stage with integer variables (`startup_method` *integer*) has no shadow prices, so no rows (where a stage's
+  fixing windows overlap, a time step has the price of the latest roll that holds it, so none from a roll without
+  shadow prices, never an earlier roll's); a later stage that
   keeps the commitment fixed can drop the integers with `reduce_unit_detail_method` *integers*. The price of a later
   stage is the cost of re-dispatching the system with what the earlier stages fixed, not an imbalance price: FlexTool
   does not settle deviations.
