@@ -1149,8 +1149,8 @@ def _overlay_handoff(flex_data: "FlexData", handoff,
     * ``p_entity_divested (e,)``  ← ``divest_cumulative``.
     * ``p_fix_storage_quantity (n, d, t)``  ← ``fix_storage_quantity``.
 
-    ``p_roll_continue_state`` is not overlaid: the cascade routes the storage carry (the latest realised state at
-    the sub-solve's nesting level or deeper, ``solve._carry_routing``) into ``handoff/roll_end_state``, which the
+    ``p_roll_continue_state`` is not overlaid: the cascade puts the storage carry (the latest realised state at
+    the sub-solve's nesting level or deeper, ``RealizedTimeline.state_at``) into ``handoff/roll_end_state``, which the
     loader reads; the sequential predecessor's ``roll_end_state`` is not always that state.
 
     For each carrier, ``None`` on the handoff side leaves the FlexData
@@ -1197,8 +1197,8 @@ def _overlay_handoff(flex_data: "FlexData", handoff,
         overrides["p_entity_divested"] = (
             Param(("e",), df) if df.height > 0 else None)
 
-    # ``p_roll_continue_state`` is not overlaid: the storage carry is routed by the cascade
-    # (``solve._carry_routing``) into ``handoff/roll_end_state`` and read from there (the single source).
+    # ``p_roll_continue_state`` is not overlaid: the storage carry is put by the cascade
+    # (``RealizedTimeline.state_at``) into ``handoff/roll_end_state`` and read from there (the single source).
 
     # --- fix_storage_quantity → p_fix_storage_quantity (n, d, t) ---
     # Phase 4.1k — read the canonical narrow field

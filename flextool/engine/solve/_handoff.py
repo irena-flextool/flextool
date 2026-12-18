@@ -28,21 +28,15 @@ carriers, named metric columns for multi-value):
                             y_life, y_end, y_first_life_end, y_eol, period_eol, a_cap, pay, n_pay,
                             r_loan, a_salv, nsv_eol, root, parent, size]
     realized_retire        [entity, cohort, period, value]
-    roll_end_state         [node, value]
-    roll_end_online        [process, value]
-    roll_end_flow          [process, source, sink, period, step, duration, value]
-    roll_end_step          [period, step, duration]  (+ end_rank, end_root, end_index, end_branch once routed)
-    online_history         [process, period, step, startup, shutdown, duration, hours_to_end]
     fix_storage_quantity   [node, period, step, p_fix_storage_quantity]
     fix_storage_price      [node, period, step, p_fix_storage_price]
     fix_storage_usage      [node, period, step, p_fix_storage_usage]
-    window_start_state     [kind, entity, period, start, value]
-    window_realized        [kind, entity, period, start, value, hours, limit]
-    holding_history        [node, period, start, duration, q_in, q_out, baseline]
 
 The running totals (``handoff/cumulative_co2``, ``cumulative_commodity``, ``cum_sim_hours``,
-``cumulative_flowgroup``) are not carried by the handoff: the run's realized timeline
-(``solve._realized_timeline``) holds them and the cascade reads the total realized before each sub-solve.
+``cumulative_flowgroup``) and the end states (``handoff/roll_end_state``, ``roll_end_online``, ``roll_end_flow``,
+``roll_end_step``, ``online_history``, ``window_start_state``, ``window_realized``, ``holding_history``) are not
+carried by the handoff: the run's realized timeline (``solve._realized_timeline``) holds them and the cascade reads
+what was realized before each sub-solve.
 
 (Δ.1 — ``periods_already_emitted`` was previously listed here; it
 moved to ``_writer.OutputWriterState`` since it gates writer-
@@ -102,75 +96,6 @@ class SolveHandoff:
     # (from its decision period while the cohort is in service).  Producer / consumer as ``realized_cohort``.
     realized_retire: pl.DataFrame | None = None
 
-    # End-of-roll storage state for ``bind_forward_only`` carry-over.
-    # Producer: prior roll's v_state at its last (d, t).
-    # Consumer: next roll's nodeBalance_eq first-timestep term.
-    # File equivalent: solve_data/p_roll_continue_state.csv.
-    roll_end_state: pl.DataFrame | None = None
-
-    # Upward feedback carrier: nested dispatch sub-solve's realized
-    # end-of-horizon v_state routed UPWARD to its parent storage
-    # solve's next roll.  When a dispatch sub-solve completes, the
-    # parent storage solve's next roll prefers this realized state
-    # over its own previously-predicted state — closing the loop
-    # between the lower-information storage plan and the higher-
-    # information dispatch result.  Always-on for any storage→dispatch
-    # nesting; no opt-in flag (per specs/feature_fixes.md §1).
-    # Schema mirrors ``roll_end_state``: ``[node, value]``.
-    # Producer: dispatch sub-solve's roll_end_state (copy at handoff
-    # capture; no separate v_state extraction needed).
-    # Consumer: parent storage's continuation-roll
-    # ``p_roll_continue_state`` (preferred over sequential prior when
-    # available).
-    # No file equivalent (in-memory only).
-    upward_roll_end_state: pl.DataFrame | None = None
-
-    # End-of-roll committed online commitment for rolling unit-commitment
-    # carry-over — the online analog of ``roll_end_state``.  Carries the
-    # realized committed-jump-end ``v_online`` (unit-count space, NOT
-    # ×unitsize) per online process so the next roll's ``online_change``
-    # first-step row (``dt_online_carry``) sees the
-    # prior roll's commitment as its predecessor instead of the free start
-    # of a step without a carry.  Without it the roll's first step could
-    # choose its units online freely, with no start-up even when the unit
-    # was offline at the end of the previous roll.
-    # Producer: prior roll's v_online_{linear,integer} at its last
-    # realized (d, t).
-    # Consumer: next roll's ``p_roll_continue_online`` overlay (applied at
-    # the continuation roll's first step by ``_online.add_constraints``).
-    # Schema: ``[process, value]``.  No file equivalent (in-memory only).
-    roll_end_online: pl.DataFrame | None = None
-
-    # End-of-roll flow for the ramp carry-in: v_flow (units of unitsize) of every ramp-limited arc at the
-    # roll's last realized step, with that step and its duration.  The next roll's first step of a period
-    # ramps from it when that step precedes it, adjacent, in the un-rolled solve (``_load_ramp_carry``).
-    # Producer: ``flex_data._handoff_inputs._roll_end_flow``.  Consumer: next roll's ``p_roll_continue_flow`` /
-    # ``dt_ramp_carry`` (``model.core._ramp._eq_ramp``).  In-memory only.
-    # The carry is keyed on ``roll_end_step``: an override of ``roll_end_flow`` without ``roll_end_step`` is
-    # ignored, and one whose step differs from ``roll_end_step`` raises (``params._ramp_links.ramp_roll_carry``).
-    roll_end_flow: pl.DataFrame | None = None
-
-    # The roll's last realized step in time (with its duration): the step the next roll's first step ramps
-    # from (``_load_ramp_carry`` → ``dt_ramp_carry``, also read by the ramp output without ramp limits).
-    # Producer: ``flex_data._handoff_inputs._last_realized_step``.  In-memory only.  The carry routing
-    # (``solve._carry_routing.with_end_position``) adds where the step ends on the base timeline (``end_rank``,
-    # ``end_root``, ``end_index``, ``end_branch``), so a solve with other step lengths continues it by position; an
-    # override without those columns is matched by the step name only.
-    roll_end_step: pl.DataFrame | None = None
-
-    # The realized ``v_startup`` / ``v_shutdown`` per ``(process, period, step)`` that a minimum up / down time
-    # still covers after this solve: the last realized step and its predecessors on the timeline (along
-    # ``dt_ramp_link``), each with ``hours_to_end`` = hours from the start of the step to the end of the last
-    # realized step, kept while ``hours_to_end <`` the process's authored max min-up/down time.  Inside a
-    # forecasts-only fan the steps are those of the tied forecast.  The history this solve started from is extended
-    # when the solve continued from it.  Consumer: the next solve's ``uptime_carry`` / ``downtime_carry``
-    # (``_derived.online_mintime_carry_from_source``) at the steps that follow its ``dt_ramp_carry`` (the first steps
-    # that continue from this solve's last realized step); ``period`` / ``step`` are for inspection only.  Routed
-    # together with ``roll_end_step`` (solve._carry_routing); the consumer raises when the history does not end at
-    # the carried step.  Schema: ``[process, period, step, startup, shutdown, duration, hours_to_end]``.
-    # No file equivalent (in-memory only).
-    online_history: pl.DataFrame | None = None
-
     # OC1 #1 sub-slice (b) — a separate_dispatch PARENT's committed v_online
     # over the JUMP (the whole realized window), pinned into the realized-
     # dispatch SIBLING so the sibling dispatches realized conditions under
@@ -187,9 +112,9 @@ class SolveHandoff:
     # process_online_fix_in_uc processes over the jump, rounded
     # (``flex_data.snap_carried_online``: integer columns to whole units,
     # continuous ones within the solve's feasibility tolerance of 0 to 0), as
-    # are roll_end_online, online_history (whole-unit start-ups / shut-downs
-    # together: ``round_whole_unit_events``) and the roll_end_flow of a unit
-    # whose roll_end_online went to 0.
+    # are the carried units online, start-ups / shut-downs (whole-unit
+    # together: ``round_whole_unit_events``) and the ramp flow of a unit whose
+    # carried units online went to 0 (``RealizedEnd``).
     # Consumer: sibling's ``p_fix_online`` overlay (``online_fix_eq``).
     # Schema: ``[process, period, step, value]``.  No file equivalent.
     fix_online: pl.DataFrame | None = None
@@ -205,43 +130,6 @@ class SolveHandoff:
     fix_storage_quantity: pl.DataFrame | None = None
     fix_storage_price: pl.DataFrame | None = None
     fix_storage_usage: pl.DataFrame | None = None
-
-    # The state (MWh) at the start of the window that holds the last realized step, for every storage node (kind
-    # ``node``) and storage group (kind ``group``, the summed state of its storages) with a storage_balance_window:
-    # ``period`` the period (a branch period's: the period it branches from), ``start`` the window's start in hours
-    # after the period start.  A later solve that starts inside that window ends it at this state.  Routed per entity
-    # with the storage state (``solve._carry_routing.CarryRouter.window_start_state``).  Producer:
-    # ``model/core/_storage_windows.window_start_handoff``.
-    window_start_state: pl.DataFrame | None = None
-
-    # The realised part of the window that holds the last realized step, for every flow group with a window flow
-    # limit (kind ``max_window_flow`` / ``min_window_flow``) and user constraint with constraint_period_method
-    # window_total (kind ``window_total``), when the window does not end there: ``period`` / ``start`` as
-    # window_start_state, ``value`` the realised net flow (MWh) or the realised flow and online terms of the
-    # constraint (its unit times hours), ``hours`` the realised hours of the window and ``limit`` the value at the
-    # window's first step (MW, the constraint's constant; inf / -inf: no limit).  Routed per entity like
-    # window_start_state (``CarryRouter.window_realized``).  Producer: ``model/_window_rows_handoff``.
-    window_realized: pl.DataFrame | None = None
-    # What entered (``q_in``) and left (``q_out``) the state of each storage node a max holding time acts on (its own
-    # storage_max_advance_time / storage_max_delay_time or a group's) in the realised steps that end less than the
-    # longest holding time before the end of the last realized step (and the carried rows of earlier solves still
-    # inside it), MWh as at that end (decayed by the self-discharge since): ``period`` the base period, ``start`` /
-    # ``duration`` the step's hours on the step clock.  A later solve adds the part of them inside each step's
-    # holding window.  ``baseline``: the storage's baseline energy (MWh) in the period of the last realized step; a
-    # later solve that starts in another period moves the state by the change of the baseline (the seam).  Routed per
-    # node (``solve._carry_routing.CarryRouter.holding_history``).  Producer:
-    # ``model/core/_storage_holding_handoff.holding_history_handoff``.
-    holding_history: pl.DataFrame | None = None
-
-    # The producing solve's ``reduce_unit_detail_method`` (``"none"`` when not reduced) and the processes it left
-    # without online variables (every online process under ``online*``, those without a use under ``integers*``;
-    # ``preprocess._reduce_detail.online_gone``).  Routed with the roll-forward carriers
-    # (``solve._carry_routing.CarryRouter.step_carriers``): a solve that keeps online variables and continues from
-    # this producer gets a ramp-carry flow without an online carry for those processes, and starts only their ramp
-    # and commitment cold instead of raising (``preprocess._reduce_detail.cold_start_online_flow_carry``).  Not
-    # carriers: not in ``_FIELDS``.
-    unit_detail: str = "none"
-    online_left_out: frozenset = frozenset()
 
     # The storage level (MWh) each storage node's first step starts from: the carried state, the fix_start energy
     # (storage_state_start × capacity in service), the state of a cyclic node's wrap target, the free first state
@@ -300,10 +188,7 @@ class SolveHandoff:
 
     _FIELDS = (
         "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
-        "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
-        "roll_end_step", "online_history", "fix_online",
-        "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
-        "window_start_state", "window_realized", "holding_history",
+        "fix_online", "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
     )
 
     def is_empty(self) -> bool:

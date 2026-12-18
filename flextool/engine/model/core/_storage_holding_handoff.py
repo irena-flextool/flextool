@@ -1,5 +1,5 @@
 """The handoff of the max holding time: what entered and left each holding-time storage in the realised steps that a
-later solve's windows may still reach (``SolveHandoff.holding_history``; the rows are
+later solve's windows may still reach (``RealizedEnd.holding_history``; the rows are
 ``model/core/_storage_holding.py``)."""
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _state_flows(d, sol, nodes: list[str]) -> pl.DataFrame:
 
 
 def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None") -> "pl.DataFrame | None":
-    """``SolveHandoff.holding_history`` of a solved solve: for each storage node a max holding time acts on, the
+    """``RealizedEnd.holding_history`` of a solved solve: for each storage node a max holding time acts on, the
     steps on its state chain back from the last realized step ``last_step`` (period, step) that end less than its
     longest holding time (its own or a group's, in that period) before the end of that step, with what entered
     (``q_in``) and left (``q_out``) the state there as still in the state at the end of ``last_step`` (decayed by the

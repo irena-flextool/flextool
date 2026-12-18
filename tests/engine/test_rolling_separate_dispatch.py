@@ -449,7 +449,7 @@ def test_realized_trajectory_carries_dispatch_to_dispatch(chain):
     steps, _ = chain
 
     def _reo(k):   # realized end commitment handed off by disp_roll_k
-        h = steps[DISP.format(k=k)].handoff.roll_end_online
+        h = steps[DISP.format(k=k)].realized_end.roll_end_online
         g = h.filter(pl.col("process") == GAS) if h is not None else None
         return float(g["value"][0]) if g is not None and g.height else 0.0
 

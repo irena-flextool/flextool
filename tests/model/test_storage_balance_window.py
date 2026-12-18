@@ -256,7 +256,7 @@ def test_a5_rolling_continues_the_window(tmp_path_factory) -> None:
     assert s_single[16] == pytest.approx(22.222222222, abs=1e-6) and s_single[17] == pytest.approx(0.0, abs=1e-6)
     realized = [v for roll in rolls for v in _state_mwh(roll)[:12]]
     assert realized == pytest.approx(s_single, abs=1e-6)
-    carry = rolls[0].handoff.window_start_state
+    carry = rolls[0].realized_end.window_start_state
     assert carry.select("kind", "entity", "period", "start", "value").rows() == [("node", "S|state", "p2020", 0.0,
                                                                                  0.0)]
     assert cstr_over(build(rolls[1].flex_data), "storage_balance_window")["t"].to_list() == ["t0024"]
@@ -418,7 +418,7 @@ def test_a7_chain_continues_a_shortened_first_window(tmp_path_factory) -> None:
     steps = _steps(tmp_path_factory, "twa_a7", base[0] + part[0] + chain[0], base[1] + part[1] + chain[1])
     s1, s2 = steps["s1"], steps["s2"]
     assert _state_mwh(s1)[0] == pytest.approx(22.5, abs=1e-6)          # t0007
-    carry = s1.handoff.window_start_state.select("kind", "entity", "period", "value").rows()
+    carry = s1.realized_end.window_start_state.select("kind", "entity", "period", "value").rows()
     assert carry == [("node", "S|state", "p2020", pytest.approx(0.0, abs=1e-9))]
     s2_state = _state_mwh(s2)                                                    # t0013 ... t0048
     assert s2_state[24 - 13] == pytest.approx(0.0, abs=1e-6)                     # t0024: the window's start, 0

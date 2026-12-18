@@ -229,9 +229,9 @@ def test_full_storage_roll_after_an_online_dispatch_starts_cold(tmp_path_factory
     s1 = names.index("storage_fullYear_6h_roll_1")
     producer = steps[names[s1 - 1]]
     assert names[s1 - 1].startswith("dispatch_fullYear_roll_roll_")
-    assert producer.handoff.unit_detail == "online" and producer.handoff.roll_end_online is None
-    assert producer.handoff.online_left_out == frozenset({"coal_plant"})
-    assert "coal_plant" in producer.handoff.roll_end_flow["process"].to_list()
+    assert producer.realized_end.unit_detail == "online" and producer.realized_end.roll_end_online is None
+    assert producer.realized_end.online_left_out == frozenset({"coal_plant"})
+    assert "coal_plant" in producer.realized_end.roll_end_flow["process"].to_list()
     fd = steps["storage_fullYear_6h_roll_1"].flex_data
     assert {str(p) for p in fd.process_online["p"].to_list()} == {"coal_plant"}
     assert fd.dt_ramp_carry is not None and fd.dt_ramp_carry.height > 0
@@ -245,24 +245,22 @@ def test_full_storage_roll_after_an_online_dispatch_starts_cold(tmp_path_factory
     kept.p_roll_continue_flow = carried
     with pytest.raises(ValueError, match="no online carry"):
         check_online_ramp_carry(kept)
-    started, procs = cold_start_online_flow_carry(kept, producer.handoff.online_left_out)
+    started, procs = cold_start_online_flow_carry(kept, producer.realized_end.online_left_out)
     assert procs == ["coal_plant"] and started.p_roll_continue_flow is None
     check_online_ramp_carry(started)
 
 
-def test_carry_router_passes_the_producers_level() -> None:
-    """The routed carriers carry the producing solve's reduce_unit_detail_method; none without a producer."""
-    from flextool.engine.solve._carry_routing import CarryRouter
-    from flextool.engine.solve._handoff import SolveHandoff
+def test_carried_end_passes_the_producers_level() -> None:
+    """The carried end state carries the producing solve's reduce_unit_detail_method; none without a producer."""
+    from flextool.engine.solve._realized_timeline import RealizedEnd, RealizedTimeline
 
-    router = CarryRouter({})
-    router.start("a")
-    assert router.step_carriers("a", None)["unit_detail"] == "none"
-    h = SolveHandoff(roll_end_step=pl.DataFrame({"period": ["p"], "step": ["t1"], "duration": [1.0]}))
-    h.unit_detail = "online_ramps"
-    router.record("a", h)
-    router.start("b")
-    assert router.step_carriers("b", None)["unit_detail"] == "online_ramps"
+    timeline = RealizedTimeline(lambda _d, _t, _dur: None)
+    timeline.start("a")
+    assert timeline.state_at("a", None).unit_detail == "none"
+    timeline.write_end(RealizedEnd(roll_end_step=pl.DataFrame({"period": ["p"], "step": ["t1"], "duration": [1.0]}),
+                                   unit_detail="online_ramps"))
+    timeline.start("b")
+    assert timeline.state_at("b", None).unit_detail == "online_ramps"
 
 
 def test_every_solve_reduced_has_no_online_or_reserve_table(tmp_path_factory) -> None:

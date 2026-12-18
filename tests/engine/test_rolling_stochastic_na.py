@@ -249,7 +249,7 @@ def test_rolling_handoff_carries_trunk_committed_jump_end_storage(rolling_result
 
     for i, name in enumerate(names):
         s = steps[name]
-        res = s.handoff.roll_end_state
+        res = s.realized_end.roll_end_state
         assert res is not None, f"roll {name!r}: roll_end_state unexpectedly None"
         carried = {r["node"]: r["value"] for r in res.iter_rows(named=True)}
         assert _STORAGE_NODE in carried, (

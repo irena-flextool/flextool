@@ -1,5 +1,5 @@
 """The handoff of the window limits: the realised part of the window that holds the last realized step
-(``SolveHandoff.window_realized``), which a later solve that ends the window counts (``model/_window_rows.py``).
+(``RealizedEnd.window_realized``), which a later solve that ends the window counts (``model/_window_rows.py``).
 
 Per flow group with a window flow limit (kinds ``max_window_flow`` / ``min_window_flow``) and per user constraint with
 constraint_period_method window_total (kind ``window_total``), for the window that holds the last realized step and
@@ -178,7 +178,7 @@ def _constraint_parts(d, sol, at: pl.DataFrame) -> list[pl.DataFrame]:
 
 
 def window_realized_handoff(flex_data, sol, last_step: "tuple[str, str] | None") -> "pl.DataFrame | None":
-    """``SolveHandoff.window_realized`` of a solved solve (module docstring): the realised part of the window of each
+    """``RealizedEnd.window_realized`` of a solved solve (module docstring): the realised part of the window of each
     window limit that holds the last realized step ``last_step`` (period, step) and does not end there; None when
     there is none."""
     if (flex_data is None or sol is None or last_step is None

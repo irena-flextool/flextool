@@ -941,12 +941,12 @@ def cold_start_online_flow_carry(d: "FlexData", left_out: "set[str] | frozenset[
     their online variables out.
 
     For a solve that keeps online variables and continues from a solve whose ``reduce_unit_detail_method`` left
-    them out (``left_out``: the processes the producer had no online variables for, ``SolveHandoff.online_left_out``
+    them out (``left_out``: the processes the producer had no online variables for, ``RealizedEnd.online_left_out``
     — every online process under ``online*``, those without a use under ``integers*``): the producer realised the
     flows of their ramp arcs but no units online, so this solve gets a ramp-carry flow without an online carry,
     which ``params._ramp_links.check_online_ramp_carry_consistency`` refuses (the ramp split would read a false "0
     units online before").  Their carried flow is dropped instead, so their ramp and commitment start as at the
-    start of a solve (no ramp row, units online free at the first step).  The carry routing itself is unchanged.  Only the processes of ``left_out`` start cold: a
+    start of a solve (no ramp row, units online free at the first step).  The carried end state itself is unchanged.  Only the processes of ``left_out`` start cold: a
     process the producer kept online and still carries no online carry is a real inconsistency, and the check
     raises for it.  Returns the data (``d`` itself when nothing is dropped) and the sorted names of the processes
     that start cold.

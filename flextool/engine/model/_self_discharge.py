@@ -383,7 +383,7 @@ def self_discharge_energy(d, *, state: pl.DataFrame, rp_start: "pl.DataFrame | N
 
 def carried_nodes(d) -> "pl.DataFrame | None":
     """Storage nodes (n) with a realised state from before this solve (the nodes of ``p_roll_continue_state``): they
-    continue from it and are not pinned by fix_start.  The cascade routes the carry (``solve._carry_routing``): the
+    continue from it and are not pinned by fix_start.  The cascade carries it (``solve._realized_timeline.RealizedTimeline.state_at``): the
     latest state realised before the solve at its nesting level or deeper.  None in the first solve of the model and
     of each nested level (and in a single solve)."""
     carry = d.p_roll_continue_state

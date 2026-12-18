@@ -697,8 +697,8 @@ def native_run_model(state, solver) -> int:
     )
 
     # ------------------------------------------------------------------
-    # 4b. Storage carry routing (run-scoped): each sub-solve continues from the latest state realised before it at
-    # its nesting level or deeper (_carry_routing).
+    # 4b. The run's time index and realized timeline: each sub-solve continues from the latest end state realised
+    # before it at its nesting level or deeper (_realized_timeline.RealizedTimeline.state_at).
     # ------------------------------------------------------------------
     _time_args = dict(
         complete_solve=complete_solve,
@@ -710,12 +710,6 @@ def native_run_model(state, solver) -> int:
     _siblings = getattr(state.solve, "realized_dispatch_parent", {}) or {}
     _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
     _step_clock = StepClock(all_solves, active_time_lists, complete_solve, _time_index)
-    carry_router = _carry_routing.CarryRouter(
-        parent_roll,
-        siblings=_siblings,
-        position=_time_index.position,
-        end_of=_time_index.end_of,
-    )
 
     # The sub-solves whose horizon holds the last step of the entire model (fix_end / fix_start_end pin the end
     # state in each of them, owner decision Q-c15f-D).
@@ -742,7 +736,7 @@ def native_run_model(state, solver) -> int:
     # The run's realized history on the step clock (_realized_timeline): the cascade writes each sub-solve's realized
     # part into it, a sub-solve reads what the sub-solves before it realized.
     realized_timeline = RealizedTimeline(clock_from_time_index(_time_index), siblings=_siblings,
-                                         scope_of=_instance_of)
+                                         scope_of=_instance_of, parent_roll=parent_roll)
     state.realized_timeline = realized_timeline
 
     # ------------------------------------------------------------------
@@ -1480,40 +1474,15 @@ def native_run_model(state, solver) -> int:
             if state.handoffs is not None and last_captured_solve is not None
             else None
         )
-        # OC1 rolling separate_dispatch — a dispatch roll takes TWO sources:
-        # its PIN (commitment + fixed capacity) from its UC roll (the
-        # sequential predecessor), and its ROLL-FORWARD (realized trajectory)
-        # from the PREVIOUS dispatch roll.  The handoff dict is keyed by the
-        # COMPLETE name, and each roll overwrites its base slot, so the
-        # sibling's own complete-name slot still holds disp_{k-1}'s handoff
-        # until THIS roll overwrites it at solve end — that is the
-        # roll-forward source (None on the first dispatch roll).  Two PARTIAL
-        # translates (PIN_FIELDS / ROLL_FORWARD_FIELDS) compose without
-        # clobbering.  uc_k itself rolls forward on disp_{k-1} for free
-        # (its sequential predecessor IS disp_{k-1} in the interleaved order).
-        _rdp_map = getattr(state.solve, "realized_dispatch_parent", {}) or {}
-        _is_dispatch_roll = solve in _rdp_map
-        if _is_dispatch_roll:
-            _provider_translators.translate_handoff_to_provider(
-                prior_handoff, sub_solve_provider,
-                fields=_provider_translators.PIN_FIELDS,
-            )
-            _rf_handoff = (
-                state.handoffs.get(complete_solve[solve])
-                if state.handoffs is not None else None
-            )
-            _provider_translators.translate_handoff_to_provider(
-                _rf_handoff, sub_solve_provider,
-                fields=_provider_translators.ROLL_FORWARD_FIELDS,
-            )
-        else:
-            _provider_translators.translate_handoff_to_provider(
-                prior_handoff, sub_solve_provider,
-            )
+        # The sequential predecessor's handoff (a realization sibling's: its parent's, the PIN of its commitment and
+        # capacity).  The end states and running totals realized before this sub-solve come from the realized
+        # timeline below.
+        _is_dispatch_roll = solve in (getattr(state.solve, "realized_dispatch_parent", {}) or {})
+        _provider_translators.translate_handoff_to_provider(prior_handoff, sub_solve_provider)
         # When nested, the parent solve's handoff supplies what the parent imposes on this sub-solve
         # (PIN_FIELDS: realised investment / existing / divest, fixed online, the nested storage fix): a partial
-        # translate that lands after the sequential one.  The roll-forward carriers are not the parent's (a storage
-        # or investment parent realises no dispatch, so its frames are empty or stale): they are routed below.
+        # translate that lands after the sequential one.  The end states are not the parent's (a storage or
+        # investment parent realises no dispatch): they come from the realized timeline.
         parent_handoff = (
             state.handoffs.get(_parent_complete_for_carriers)
             if state.handoffs is not None and _parent_complete_for_carriers is not None
@@ -1524,15 +1493,13 @@ def native_run_model(state, solver) -> int:
                 parent_handoff, sub_solve_provider,
                 fields=_provider_translators.PIN_FIELDS,
             )
-        # The roll-forward carriers tied to the realised end are routed, not taken from the sequential / parent
-        # handoff: the latest state realised before this sub-solve at its nesting level or deeper (_carry_routing;
-        # none → the sub-solve is the first of its level: storage starts from fix_start, units online start free
-        # and ramps have no row at the first step).  Both storage keys hold the same frame; the override translate
-        # below still wins.
-        carry_router.start(solve)
-        # The running totals (CO2, ladder purchases, simulated hours, flow-group flow) that the sub-solves before
-        # this one realized, whatever their level (a realization sibling reads what its parent could), and the
-        # fix_usage storage use its solve instance realized so far.
+        # The end states realized before this sub-solve (storage level, units online, ramp flows, online history,
+        # windows, holding) come from the run's realized timeline: the latest end realized before it at its nesting
+        # level or deeper (RealizedTimeline.state_at; none → the sub-solve is the first of its level: storage starts
+        # from fix_start, units online start free and ramps have no row at the first step).  The running totals
+        # (CO2, ladder purchases, simulated hours, flow-group flow) are what the sub-solves before this one realized,
+        # whatever their level (a realization sibling reads what its parent could), and the fix_usage storage use its
+        # solve instance realized so far.  The override translate below still wins.
         realized_timeline.start(solve)
         _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, solve=solve)
         _usage_total = realized_timeline.total("storage_usage", solve=solve, scope=realized_timeline.scope(solve))
@@ -1540,7 +1507,7 @@ def native_run_model(state, solver) -> int:
                            {(d, n): v for n, d, v in _usage_total.select("node", "period", "value").iter_rows()})
         _first_step = _carry_routing.first_step(active_time_lists[solve])
         # A nested level starts the nodes its upper solve fixes from the upper plan (borrowed end ⇒ borrowed start):
-        # the shallower-state warning of the router does not name them.
+        # the shallower-state warning of the realized timeline does not name them.
         _upper_fixed = set()
         # The periods the upper solve hands its plans for to this solve (plans_to_lower_solve_periods, D20).
         _handed = (state.solve.plan_periods_handed(complete_solve[parent_roll[solve]], complete_solve[solve])
@@ -1556,7 +1523,8 @@ def native_run_model(state, solver) -> int:
                                parent=parent_roll.get(solve),
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
                                parent_handoff=parent_handoff, active_time_lists=active_time_lists)
-        _routed_state = carry_router.roll_end_state(solve, _first_step, quiet=_upper_fixed)
+        _carried = realized_timeline.state_at(solve, _first_step, quiet=_upper_fixed)
+        _routed_state = _carried.roll_end_state
         _is_rp_solve = any(ts in state.timeline.rp_weights for ts in active_timeset_names)
         if state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window" and not _is_rp_solve:
             _restore_methods(_rolling_storage, _level_key, sub_solve_provider)
@@ -1588,7 +1556,7 @@ def native_run_model(state, solver) -> int:
             _nested_rows += _sequence_match_rows(
                 provider=sub_solve_provider, routed_state=_routed_state, store=_rolling_storage,
                 at_model_end=storage_solve_at_model_end[i] or storage_rp_chain_at_model_end[i],
-                upper_fixed=_upper_fixed, solve=complete_solve[solve], level=carry_router.nesting_level(solve))
+                upper_fixed=_upper_fixed, solve=complete_solve[solve], level=realized_timeline.nesting_level(solve))
         # Rolling bind_within_solve: carry from roll to roll, the horizon-end anchor and the closing rolls' closure.
         _anchor_cyclic_in_rolling(
             state=state, solve=solve, complete_solve_name=complete_solve[solve], instance=_instance_of[solve],
@@ -1600,28 +1568,15 @@ def native_run_model(state, solver) -> int:
             if parent_handoff is not None else set(),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
-            extra_rows=_nested_rows, nested_any=_upper_fixed, level=carry_router.nesting_level(solve))
-        for _key in (_provider_keys.HANDOFF_ROLL_END_STATE, _provider_keys.HANDOFF_UPWARD_ROLL_END_STATE):
-            sub_solve_provider.put(
-                _key, _routed_state if _routed_state is not None
-                else _provider_translators._empty_handoff_frame(_key))
-        _windows = carry_router.window_start_state(solve, _first_step, quiet=_upper_fixed)
-        sub_solve_provider.put(_provider_keys.HANDOFF_WINDOW_START_STATE, _windows if _windows is not None else
-                               _provider_translators._empty_handoff_frame(_provider_keys.HANDOFF_WINDOW_START_STATE))
-        _realized = carry_router.window_realized(solve, _first_step, quiet=_upper_fixed)
-        sub_solve_provider.put(_provider_keys.HANDOFF_WINDOW_REALIZED, _realized if _realized is not None else
-                               _provider_translators._empty_handoff_frame(_provider_keys.HANDOFF_WINDOW_REALIZED))
-        _history = carry_router.holding_history(solve, _first_step, quiet=_upper_fixed)
-        sub_solve_provider.put(_provider_keys.HANDOFF_HOLDING_HISTORY, _history if _history is not None else
-                               _provider_translators._empty_handoff_frame(_provider_keys.HANDOFF_HOLDING_HISTORY))
-        _step_carriers = carry_router.step_carriers(solve, _first_step)
-        _provider_translators.translate_handoff_to_provider(
-            _carry_routing.RoutedCarriers(_step_carriers), sub_solve_provider,
-            fields=frozenset(_carry_routing.STEP_FIELDS),
-        )
-        # The processes the routed carriers' producer left without online variables: a solve that keeps online
+            extra_rows=_nested_rows, nested_any=_upper_fixed, level=realized_timeline.nesting_level(solve))
+        # The routed storage level as the cascade adjusted it (a nested level's borrowed start), the carried step
+        # with where it ends on the base timeline (a solve with other step lengths continues it by position).
+        _carried.roll_end_state = _routed_state
+        _carried.roll_end_step = _carry_routing.with_end_position(_carried.roll_end_step, _time_index.end_of)
+        _provider_translators.translate_end_to_provider(_carried, sub_solve_provider)
+        # The processes the carried end's producer left without online variables: a solve that keeps online
         # variables starts the ramp and the commitment of those units cold (preprocess._reduce_detail).
-        state.current_carry_online_left_out = _step_carriers["online_left_out"]
+        state.current_carry_online_left_out = _carried.online_left_out
         # Phase 5b — external overrides shadow handoff via the
         # ``override/*`` Provider layer.  The callable is set by
         # external code wrapping the runner (file-watch / ZeroMQ /
@@ -1783,13 +1738,12 @@ def native_run_model(state, solver) -> int:
         if state.handoffs is not None:
             last_captured_solve = complete_solve[solve]
             state.last_captured_solve = last_captured_solve
-            carry_router.record(solve, state.handoffs.get(last_captured_solve))
             _record_roll_starts(_rolling_storage, solve, state.handoffs.get(last_captured_solve))
             _record_scope_starts(_rolling_storage, solve, state.handoffs.get(last_captured_solve),
                                  period__branch_lists[solve])
             if _first_step is not None and _time_index.position(*_first_step) == _model_start:
                 _record_model_start(_rolling_storage, state.handoffs.get(last_captured_solve), _routed_state,
-                                    level=carry_router.nesting_level(solve))
+                                    level=realized_timeline.nesting_level(solve))
             _check_borrowed_start(_rolling_storage, solve, complete_solve[solve],
                                   state.handoffs.get(last_captured_solve))
             log_plan_shortfall(solve=solve, complete_solve_name=complete_solve[solve],
@@ -1805,6 +1759,8 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_produced_handoff_to_provider(
                     _latest_handoff, sub_solve_provider,
                 )
+            _provider_translators.translate_end_to_provider(realized_timeline.written(solve), sub_solve_provider,
+                                                            produced=True)
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
 
         # ---- Scaling report — handled by the orchestrator.

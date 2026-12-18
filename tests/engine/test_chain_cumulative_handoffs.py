@@ -7,7 +7,7 @@ actually populates:
 
 * ``realized_cohort`` — the chain-cumulative realized investments, one row per
   cohort (an investment decision); every carried cohort persists with its size.
-* ``roll_end_state`` — per-node end-of-roll storage state (battery).
+* ``roll_end_state`` — per-node end-of-roll storage state (battery), from the realized end.
 * ``cum_sim_hours`` — per-period simulated-hour totals of the run's realized
   timeline after each solve (grows by one row per realised period).
 
@@ -57,7 +57,7 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
         # Populated-by-design carriers.
         assert h.realized_cohort is not None, (
             f"{sub}: realized_cohort unexpectedly None")
-        assert h.roll_end_state is not None, (
+        assert sols[sub].realized_end.roll_end_state is not None, (
             f"{sub}: roll_end_state unexpectedly None (battery storage)")
         csh = totals[sub][K.HANDOFF_CUM_SIM_HOURS]
         assert csh is not None, (
@@ -102,7 +102,7 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
         prev = cur
 
         # roll_end_state — battery node only, per-roll v_state at last (d, t).
-        rs = h.roll_end_state
+        rs = sols[sub].realized_end.roll_end_state
         assert "node" in rs.columns and "value" in rs.columns, (
             f"{sub}: roll_end_state missing expected columns; got {rs.columns}")
         assert rs.height >= 1, (

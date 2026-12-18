@@ -233,7 +233,7 @@ def test_forecasts_continue_from_the_last_jump_step(tmp_path, monkeypatch, w_b, 
         ts._rows(d.dt_ramp_link, "d", "t", "d_previous", "t_previous"))
     first = list(steps.values())[0]
     assert _value(first.solution.value("v_state"), n="elec", d="p1", t="t01") == pytest.approx(state, abs=1e-9)
-    assert _value(first.handoff.roll_end_state, node="elec") == pytest.approx(state, abs=1e-9)
+    assert _value(first.realized_end.roll_end_state, node="elec") == pytest.approx(state, abs=1e-9)
     assert _objectives(steps) == pytest.approx(objectives, rel=1e-9, abs=1e-6)
     change = _storage_change(steps, tmp_path)
     assert change.node_state_change_dt.loc[("p1", "t01"), "elec"] == pytest.approx(state, abs=1e-9)

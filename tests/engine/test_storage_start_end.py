@@ -216,7 +216,7 @@ def _su(fd, node: str = "battery") -> float:
 
 def _realised_end(step, node: str = "battery") -> float:
     """State (MWh) of ``node`` at the solve's last realised step, read from its own solution."""
-    end = step.handoff.roll_end_step
+    end = step.realized_end.roll_end_step
     d, t = str(end["period"][0]), str(end["step"][0])
     v = utf8(step.solution.value("v_state")).filter((pl.col("n") == node) & (pl.col("d") == d) & (pl.col("t") == t))
     assert v.height == 1, (d, t)
@@ -359,7 +359,7 @@ def test_nested_multi_instance_levels_continue(tmp_path_factory):
 
 
 def _realised_end_period(step) -> str:
-    return str(step.handoff.roll_end_step["period"][0])
+    return str(step.realized_end.roll_end_step["period"][0])
 
 
 def test_two_chains_in_one_process_start_from_fix_start(tmp_path_factory):
@@ -458,7 +458,7 @@ def _rp_sequence(tmp_path_factory, alt: str, second_rp: bool) -> list:
 
 def _chain_end(step, node: str = "battery") -> float:
     """The level (MWh) of ``node``'s base-period chain at the end of the solve's last realised period."""
-    d = str(step.handoff.roll_end_step["period"][0])
+    d = str(step.realized_end.roll_end_step["period"][0])
     v = utf8(step.solution.value("v_state_inter")).filter((pl.col("n") == node) & (pl.col("d") == d)).sort("b")
     return float(v["value"][-1]) * _su(step.flex_data, node)
 
@@ -597,7 +597,7 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
     assert len(rolls) == 8
     ramp_checked = online_checked = 0
     for prev_name, name in zip(rolls, rolls[1:]):
-        prev, fd = steps[prev_name].handoff, steps[name].flex_data
+        prev, fd = steps[prev_name].realized_end, steps[name].flex_data
         assert _close(_rows(fd.p_roll_continue_online, ["p", "value"]),
                       _rows(prev.roll_end_online, ["process", "value"])), name
         online_checked += 1
@@ -626,14 +626,14 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
             want[d] = want.get(d, 0.0) + h
         got = _hours(totals[name][K.HANDOFF_CUM_SIM_HOURS])
         assert got == pytest.approx(want, abs=1e-9), name
-    assert any(steps[r].handoff.online_history is not None for r in rolls)
+    assert any(steps[r].realized_end.online_history is not None for r in rolls)
     if parent == "rolling":
         # The first roll under storage roll 1 and storage roll 1 itself (upward) continue from dispatch roll 3.
         names = list(steps)
         s1 = names.index("storage_fullYear_6h_roll_1")
         for name in (names[s1], names[s1 + 1]):
             assert _close(_rows(steps[name].flex_data.p_roll_continue_online, ["p", "value"]),
-                          _rows(steps[names[s1 - 1]].handoff.roll_end_online, ["process", "value"])), name
+                          _rows(steps[names[s1 - 1]].realized_end.roll_end_online, ["process", "value"])), name
 
 
 # ---------------------------------------------------------------------------

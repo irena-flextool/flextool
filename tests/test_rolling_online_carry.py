@@ -118,8 +118,8 @@ def _carried_value(step, unit: str) -> float | None:
 
 def _produced_value(step, unit: str) -> float | None:
     """The committed jump-end value this roll PRODUCED, or None."""
-    ho = getattr(step, "handoff", None)
-    frame = None if ho is None else getattr(ho, "roll_end_online", None)
+    end = getattr(step, "realized_end", None)
+    frame = None if end is None else end.roll_end_online
     if frame is None:
         return None
     row = frame.filter(pl.col("process").cast(pl.Utf8) == unit)

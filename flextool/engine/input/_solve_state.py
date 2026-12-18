@@ -229,7 +229,7 @@ class RunnerState:
     # solve iteration.
     current_provider: object | None = None
     # The processes the solve that produced the routed roll-forward carriers of the current sub-solve left without
-    # online variables (``SolveHandoff.online_left_out``, set by ``_run_model`` with the routing): only their carried
+    # online variables (``RealizedEnd.online_left_out``, set by ``_run_model`` from the carried end state): only their carried
     # ramp flow starts cold; any other missing online carry raises.
     current_carry_online_left_out: frozenset = frozenset()
     # Per-level Provider cache — keyed by :func:`compute_level_key`.

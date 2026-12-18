@@ -118,6 +118,10 @@ class OrchestrationStep:
         same ``keep_solutions`` gating as ``solution`` (Phase C.5):
         only the LAST step retains ``flex_data`` by default.  ``None``
         on the failed-load path.
+    realized_end : RealizedEnd | None
+        The end state the solve realized (``solve._realized_timeline.RealizedEnd``: storage level, units online, ramp
+        flows and their step, the online history, the window and holding states), as written to the run's realized
+        timeline.  None when the solve built no handoff.
     flex_data_provider : FlexDataProvider | None
         The per-sub-solve :class:`FlexDataProvider` populated by the
         cascade's writers.  Subject to the same ``keep_solutions``
@@ -136,6 +140,7 @@ class OrchestrationStep:
     warm_used: bool = False
     flex_data: "FlexData | None" = None
     flex_data_provider: "object | None" = None
+    realized_end: "object | None" = None
     is_benders: bool = False
     """True when this step was produced by the Benders region driver.  It
     carries a full :class:`Solution` when its final solve was accepted

@@ -189,7 +189,7 @@ def test_h4_rolling_carries_the_history(tmp_path_factory) -> None:
     rolls = list(_h3(tmp_path_factory, 2.0, rolling=True).values())
     realized = [v for roll in rolls for v in _state(roll, 200.0)[:4]][:24]
     assert realized == pytest.approx(_state(single, 200.0), abs=1e-6)
-    hist = rolls[0].handoff.holding_history
+    hist = rolls[0].realized_end.holding_history
     assert hist.select("node", "period").rows() == [("S|state", "p2020")] * 2
     assert hist.select("start", "duration", "q_in", "q_out").to_numpy().ravel().tolist() == pytest.approx(
         [2.0, 1.0, 30.0, 0.0, 3.0, 1.0, 30.0, 0.0], abs=1e-6)
@@ -371,7 +371,7 @@ def test_h10_forecasts_hold_their_own_windows(tmp_path_factory) -> None:
     assert rows.select("d", "t").rows() == [("period1", "t0168")]
     end = utf8(last.solution.value("v_state")).filter((pl.col("n") == "hydro_reservoir") & (pl.col("t") == "t0168"))
     assert float(end["value"][0]) * 5000.0 == pytest.approx(2500.0, abs=1e-5)
-    assert all(r.handoff.holding_history is not None for r in rolls[:-1])
+    assert all(r.realized_end.holding_history is not None for r in rolls[:-1])
 
 
 # ── H11: two periods, the seam ───────────────────────────────────────────────────────────────────────────────────

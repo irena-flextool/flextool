@@ -73,22 +73,14 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
     )
 
 
-# The two carrier FLOWS, as partial translates that never clobber each
-# other's keys: OC1 rolling separate_dispatch takes a dispatch roll's
-# ROLL-FORWARD (realized trajectory) from the previous dispatch roll and its
-# PIN (commitment + capacity) from its UC roll; a nested sub-solve takes only
-# the PIN from its parent (the roll-forward carriers tied to the realised end
-# are routed by solve._carry_routing; the running totals come from the run's
-# realized timeline, translate_totals_to_provider).  A new carrier (e.g. a realization pin of
-# another variable family) adds one row to SolveHandoff._FIELDS, to one of these
-# sets, to _FIELD_TO_KEY and to _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys
-# constant, a FlexData field with its loader, and for a pin its constraint (EQ.
-# header, CONSTRAINT_FAMILIES entry) and its _reduce_detail field list entry:
-# the full recipe is in docs/dev/architecture.md (realization solve carriers).
-ROLL_FORWARD_FIELDS: frozenset = frozenset((
-    "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
-    "roll_end_step", "online_history", "window_start_state", "window_realized", "holding_history",
-))
+# The carriers a nested sub-solve takes from its parent (PIN): a partial translate that lands after the sequential
+# one.  The end states realized before a sub-solve (storage level, units online, ramp flows, the online history, the
+# window and holding states) come from the run's realized timeline (translate_end_to_provider), as do the running
+# totals (translate_totals_to_provider).  A new carrier (e.g. a realization pin of another variable family) adds one
+# row to SolveHandoff._FIELDS, to PIN_FIELDS, to _FIELD_TO_KEY and to _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys
+# constant, a FlexData field with its loader, and for a pin its constraint (EQ. header, CONSTRAINT_FAMILIES entry)
+# and its _reduce_detail field list entry: the full recipe is in docs/dev/architecture.md (realization solve
+# carriers).
 PIN_FIELDS: frozenset = frozenset((
     "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
     "fix_online", "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
@@ -101,16 +93,7 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
     ("divest_cumulative",   K.HANDOFF_DIVEST_CUMULATIVE),
     ("realized_cohort",     K.HANDOFF_REALIZED_COHORT),
     ("realized_retire",     K.HANDOFF_REALIZED_RETIRE),
-    ("roll_end_state",      K.HANDOFF_ROLL_END_STATE),
-    ("upward_roll_end_state", K.HANDOFF_UPWARD_ROLL_END_STATE),
-    ("roll_end_online",     K.HANDOFF_ROLL_END_ONLINE),
-    ("roll_end_flow",       K.HANDOFF_ROLL_END_FLOW),
-    ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
-    ("online_history",      K.HANDOFF_ONLINE_HISTORY),
     ("fix_online",          K.HANDOFF_FIX_ONLINE),
-    ("window_start_state",  K.HANDOFF_WINDOW_START_STATE),
-    ("window_realized",     K.HANDOFF_WINDOW_REALIZED),
-    ("holding_history",     K.HANDOFF_HOLDING_HISTORY),
     ("fix_storage_quantity", K.HANDOFF_FIX_STORAGE_QUANTITY),
     ("fix_storage_price",    K.HANDOFF_FIX_STORAGE_PRICE),
     ("fix_storage_usage",    K.HANDOFF_FIX_STORAGE_USAGE),
@@ -129,12 +112,9 @@ def translate_handoff_to_provider(
     consumers can read unconditionally and check ``height > 0`` to
     decide whether prior-carrier data is available.
 
-    ``fields`` (OC1 rolling separate_dispatch): when given, only those
-    SolveHandoff field names are written — a PARTIAL translate that leaves
-    every other Provider key untouched.  Used to compose a dispatch roll's
-    handoff from two sources (pin from its UC roll + roll-forward from the
-    previous dispatch roll) without each full translate clobbering the
-    other's keys.  ``None`` (default) writes every field (the full translate).
+    ``fields``: when given, only those SolveHandoff field names are written — a PARTIAL translate that leaves
+    every other Provider key untouched (the parent's PIN_FIELDS of a nested sub-solve).  ``None`` (default) writes
+    every field (the full translate).
 
     The translated keys are listed in
     ``flextool.engine.preprocess._provider_keys`` under the ``HANDOFF_*``
@@ -163,6 +143,33 @@ def translate_produced_handoff_to_provider(handoff: "SolveHandoff", provider) ->
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key), frame)
+
+
+# ``RealizedEnd`` field (``solve._realized_timeline``) → its ``handoff/<field>`` Provider key(s): the storage level
+# goes to both storage keys (the upward key is the same state, read first by the storage loader).
+END_KEYS: tuple[tuple[str, str], ...] = (
+    ("roll_end_state",      K.HANDOFF_ROLL_END_STATE),
+    ("roll_end_state",      K.HANDOFF_UPWARD_ROLL_END_STATE),
+    ("roll_end_online",     K.HANDOFF_ROLL_END_ONLINE),
+    ("roll_end_flow",       K.HANDOFF_ROLL_END_FLOW),
+    ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
+    ("online_history",      K.HANDOFF_ONLINE_HISTORY),
+    ("window_start_state",  K.HANDOFF_WINDOW_START_STATE),
+    ("window_realized",     K.HANDOFF_WINDOW_REALIZED),
+    ("holding_history",     K.HANDOFF_HOLDING_HISTORY),
+)
+
+
+def translate_end_to_provider(end, provider, *, produced: bool = False) -> None:
+    """Write the frames of a ``RealizedEnd`` (``solve._realized_timeline``) as their ``handoff/<field>`` Provider
+    entries (an empty header-only frame where it holds none): the end state a sub-solve continues from
+    (``RealizedTimeline.state_at``), or with ``produced`` its own realized end under the ``produced_handoff/<field>``
+    keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
+    for field_name, key in END_KEYS:
+        frame = getattr(end, field_name, None) if end is not None else None
+        if frame is None:
+            frame = _empty_handoff_frame(key)
+        provider.put(K.produced_handoff_key(key) if produced else key, frame)
 
 
 # Running total of the run's realized timeline (``solve._realized_timeline.TOTALS``) → its ``handoff/<field>``

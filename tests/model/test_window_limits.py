@@ -281,7 +281,7 @@ def test_c4_rolling_carries_the_realised_part(tmp_path) -> None:
     assert len(rolls) == 4
     realized = [v for roll in rolls for v in _flows(roll, "cheap")[:12]]
     assert realized == pytest.approx(single, abs=1e-6)
-    carry = rolls[0].handoff.window_realized
+    carry = rolls[0].realized_end.window_realized
     assert carry.rows() == [("window_total", "c", "p1", 0.0, pytest.approx(120.0), pytest.approx(12.0), 160.0)]
     assert _rows(rolls[1], "process_constraint_less_than_window_total") == ["t0024"]
 
@@ -302,7 +302,7 @@ def test_c5_chain_carries_the_realised_part(tmp_path) -> None:
     assert single == pytest.approx(([10.0] * 16 + [0.0] * 8) * 2, abs=1e-6)
     s1, s2 = _run(_c5(12), tmp_path / "chain")
     assert _flows(s1, "cheap") + _flows(s2, "cheap") == pytest.approx(single, abs=1e-6)
-    assert s1.handoff.window_realized.rows() == [
+    assert s1.realized_end.window_realized.rows() == [
         ("max_window_flow", "fg", "p1", 0.0, pytest.approx(120.0), pytest.approx(12.0), pytest.approx(160.0 / 24.0))]
     assert _rows(s1, "maxWindow_flow") == []
     assert _rows(s2, "maxWindow_flow") == ["t0024", "t0048"]
@@ -319,7 +319,7 @@ def test_c5_chain_continues_a_shortened_first_window(tmp_path) -> None:
     s1, s2 = _run(spec, tmp_path / "chain")
     assert _flows(s1, "cheap") == pytest.approx([10.0] * 6, abs=1e-6)
     assert _flows(s2, "cheap") == pytest.approx([10.0] * 6 + [0.0] * 6 + [10.0] * 16 + [0.0] * 8, abs=1e-6)
-    assert s1.handoff.window_realized.select("kind", "entity", "period", "value", "hours").rows() == [
+    assert s1.realized_end.window_realized.select("kind", "entity", "period", "value", "hours").rows() == [
         ("max_window_flow", "fg", "p1", pytest.approx(60.0), pytest.approx(6.0))]
 
 
@@ -359,7 +359,7 @@ def test_c6_windows_follow_the_forecast_paths(tmp_path_factory) -> None:
         for f in forecasts:
             tail = coal.filter((pl.col("d") == f) & (pl.col("t") > "t0024") & (pl.col("t") <= "t0048"))
             assert jump + float(tail["value"].sum()) * size <= 960.0 + 1e-6
-        carry = rolls[0].handoff.window_realized
+        carry = rolls[0].realized_end.window_realized
         assert carry.select("kind", "entity", "period", "start", "hours").rows() == [
             ("max_window_flow", "fgw", "period1", 0.0, pytest.approx(24.0))]
         assert carry["value"][0] == pytest.approx(jump, abs=1e-6)
@@ -449,8 +449,8 @@ def test_c10_window_total_online_terms_follow_the_unit_detail(tmp_path) -> None:
     assert _cost(reduced, 48) == pytest.approx(4800.0, rel=1e-9)
     assert _rows(reduced, "process_constraint_less_than_window_total") == []
     rolls = _run(_c10("online", rolling=(12.0, 24.0)), tmp_path / "rolling")
-    assert all(roll.handoff.window_realized is None
-               or roll.handoff.window_realized.filter(pl.col("kind") == "window_total").height == 0 for roll in rolls)
+    assert all(roll.realized_end.window_realized is None
+               or roll.realized_end.window_realized.filter(pl.col("kind") == "window_total").height == 0 for roll in rolls)
 
 
 # ── C8: a roll that does not see the end of a window it realises a part of ───────────────────────────────────────

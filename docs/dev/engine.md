@@ -17,7 +17,7 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 | Add an optional model feature | [Where to start when…](#where-to-start-when), [Feature flags](#feature-flags-and-required-fields) |
 | Change a preprocess emit / derive | [Emitters](#emitters), [Vectorized per-roll emit](#vectorized-per-roll-emit), [FlexDataProvider](#flexdataprovider-and-override-translator) |
 | Change solve orchestration, warm start, Benders | [Per-solve pipeline](#per-solve-pipeline), [Solve modes](#solve-modes) |
-| Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Realized timeline](#realized-timeline-running-totals), [Storage carry routing](#storage-carry-routing-where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
+| Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Realized timeline](#realized-timeline-running-totals-end-states), [Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
 | Storage behaviour | [Worked example: storage](#worked-example-storage), [Where the storage chain ends](#where-the-storage-chain-ends), [RP coupling](#rp-blended-weights-inter-period-coupling) |
 | `reduce_*_detail_method` | [Solve-level detail reduction](#solve-level-detail-reduction) |
 | Axis dtypes and joins | [Enum-dtype axis convention](#enum-dtype-axis-convention), [Entity-union axis](#entity-union-axis) |
@@ -1121,19 +1121,10 @@ columns are those of the module docstring:
 | `realized_retire` | `[entity, cohort, period, value]` | Retired capacity per cohort and realised decision period, chain-cumulative; counts while the cohort is in service. |
 | `realized_commission` | `[entity, period, commission_period, value]` | Realised investments with a construction lead time (coming online / in construction in a later solve). |
 | `divest_cumulative` | `[entity, value]` | Cumulative divest per entity. |
-| `roll_end_state` | `[node, value]` | `v_state` × unitsize at the last realised step; the start of the sub-solves that continue from it ([Storage carry routing](#storage-carry-routing-where-a-sub-solves-storage-starts)). |
-| `upward_roll_end_state` | `[node, value]` | The same end state, copied by the producer: dispatch→storage upward feedback in nested cascades; a carrier and an override key. |
-| `roll_end_online` | `[process, value]` | Committed jump-end `v_online` (unit count) per online process; the next roll's `online_change` first step (`dt_online_carry`) sees the prior commitment instead of a free start, so a unit that stays committed pays no start-up across the boundary and one that was offline does. |
-| `roll_end_flow` | `[process, source, sink, period, step, duration, value]` | `v_flow` of every ramp-limited arc at the last realized step: the ramp carry-in (`p_roll_continue_flow`, `dt_ramp_carry`). Keyed on `roll_end_step`: an override without it is ignored, one with another step raises. |
-| `roll_end_step` | `[period, step, duration]` (+ `end_rank, end_root, end_index, end_branch` once routed) | The last realized step, the one the next solve's first step continues from; the routing adds its position on the base timeline. |
-| `online_history` | `[process, period, step, startup, shutdown, duration, hours_to_end]` | The realized `v_startup` / `v_shutdown` that a minimum up / down time still covers after the solve: the last realized step and its predecessors along `dt_ramp_link`, each with `hours_to_end` (hours from its start to the end of the last realized step); inside a forecasts-only fan under the tied forecast's steps. Rebuilt into `uptime_carry` / `downtime_carry` at the next solve's steps that follow its `dt_ramp_carry` and injected on the `minimum_uptime` RHS / `minimum_downtime` LHS. |
 | `fix_online` | `[process, period, step, value]` | A `separate_dispatch` parent's committed `v_online` over the jump (from a forecast branch, unit count), pinned into the realization solve (`p_fix_online`, `online_fix_eq_*`); only `process_online_fix_in_uc` processes. |
 | `fix_storage_quantity` | `[node, period, step, p_fix_storage_quantity]` | Parent-imposed storage quota (hard equality). |
 | `fix_storage_price` | `[node, period, step, p_fix_storage_price]` | Parent's storage dual fed into `p_storage_state_reference_price`. |
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
-| `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` the window's key `w_key`, hours from the first step of the base timeline (`model/_windows.py`).  Routed per (kind, entity) with the storage state (`CarryRouter.window_start_state`); a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
-| `window_realized` | `[kind, entity, period, start, value, hours, limit]` | The realised part of the window that holds the last realized step, per flow group with a window flow limit (`kind` max_window_flow / min_window_flow: the net flow, MWh) and per window_total user constraint (`kind` window_total: its flow and online terms), when the window does not end there: the realised hours and the limit at the window's first step (`model/_window_rows_handoff.py`).  Routed per (kind, entity) like `window_start_state`; the solve that ends the window counts it (`model/_window_rows.py`). |
-| `holding_history` | `[node, period, start, duration, q_in, q_out, baseline]` | What entered (`q_in`) and left (`q_out`) the state of each storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's), MWh as still in the state at the end of the last realized step, in the steps of its state chain that end less than its longest holding time before that end (and the carried rows of earlier solves still inside it); `start` / `duration` on the step clock.  Routed per node (`CarryRouter.holding_history`); a later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`); `baseline` (MWh) is the storage's baseline energy in the period of the last realized step, which a solve that starts in another period moves its carried state from (the seam, `seam_terms`). |
 
 **A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
 the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
@@ -1148,12 +1139,12 @@ plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  A 
 split period writes no `period_total` user-constraint row of it (W-0598); no such row anywhere is an error
 (`_realized_overlap.check_period_total_on_split_periods`).
 
-The other attributes are not carriers: `unit_detail` / `online_left_out`
-([Solve-level detail reduction](#solve-level-detail-reduction)), and
-`cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade (the `solve/_run_model/` package) reads
-for cyclic scopes and nested starts.
+The other attributes are not carriers: `cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade
+(the `solve/_run_model/` package) reads for cyclic scopes and nested starts.  The end states a later sub-solve
+continues from (storage level, units online, ramp flows, the online history, the window and holding states) and the
+running totals are not in the handoff: the run's realized timeline holds them (below).
 
-### Realized timeline (running totals)
+### Realized timeline (running totals, end states)
 
 The run's realized history lives in one run-scoped store, `solve/_realized_timeline.RealizedTimeline`
 (`state.realized_timeline`, built by `native_run_model`), keyed by clock time on the base timeline: a step is a
@@ -1182,6 +1173,27 @@ also the first, counts what earlier solves realized.  Run order, not the sub-sol
 solve may hold periods that earlier solves realized (a `co2_max_total` solve sees every period), and the realized
 cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
 settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
+
+**End states** (`RealizedEnd`): after each sub-solve the cascade builds its realized end
+(`flex_data/_realized_end.realized_end`, `_cascade._write_realized_end`; also after a Benders investment solve, which
+a final solve of the same sub-solve replaces) with the producer's `unit_detail` / `online_left_out`
+([Solve-level detail reduction](#solve-level-detail-reduction)) and writes it (`write_end`), placed at the start of
+its last realized step.  At the start of a sub-solve `native_run_model` reads `state_at(solve, first step)` once
+([Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts)) and puts it into the `handoff/*` keys
+(`translate_end_to_provider`; the storage level into both `handoff/roll_end_state` and
+`handoff/upward_roll_end_state`); after the solve its own end goes to `produced_handoff/*`.  The step
+(`OrchestrationStep.realized_end`) exposes it to tests.
+
+| Field | Columns | Meaning |
+|---|---|---|
+| `roll_end_state` | `[node, value]` | `v_state` × unitsize at the last realised step; the start of the sub-solves that continue from it ([Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts)). |
+| `roll_end_online` | `[process, value]` | Committed jump-end `v_online` (unit count) per online process; the next roll's `online_change` first step (`dt_online_carry`) sees the prior commitment instead of a free start, so a unit that stays committed pays no start-up across the boundary and one that was offline does. |
+| `roll_end_flow` | `[process, source, sink, period, step, duration, value]` | `v_flow` of every ramp-limited arc at the last realized step: the ramp carry-in (`p_roll_continue_flow`, `dt_ramp_carry`). Keyed on `roll_end_step`: an override without it is ignored, one with another step raises. |
+| `roll_end_step` | `[period, step, duration]` (+ `end_rank, end_root, end_index, end_branch` when read) | The last realized step, the one the next solve's first step continues from; `_carry_routing.with_end_position` adds its position on the base timeline when it is read. |
+| `online_history` | `[process, period, step, startup, shutdown, duration, hours_to_end]` | The realized `v_startup` / `v_shutdown` that a minimum up / down time still covers after the solve: the last realized step and its predecessors along `dt_ramp_link`, each with `hours_to_end` (hours from its start to the end of the last realized step); inside a forecasts-only fan under the tied forecast's steps. Rebuilt into `uptime_carry` / `downtime_carry` at the next solve's steps that follow its `dt_ramp_carry` and injected on the `minimum_uptime` RHS / `minimum_downtime` LHS. |
+| `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` the window's key `w_key`, hours from the first step of the base timeline (`model/_windows.py`).  Carried per (kind, entity) like the storage level; a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
+| `window_realized` | `[kind, entity, period, start, value, hours, limit]` | The realised part of the window that holds the last realized step, per flow group with a window flow limit (`kind` max_window_flow / min_window_flow: the net flow, MWh) and per window_total user constraint (`kind` window_total: its flow and online terms), when the window does not end there: the realised hours and the limit at the window's first step (`model/_window_rows_handoff.py`).  Carried per (kind, entity) like `window_start_state`; the solve that ends the window counts it (`model/_window_rows.py`). |
+| `holding_history` | `[node, period, start, duration, q_in, q_out, baseline]` | What entered (`q_in`) and left (`q_out`) the state of each storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's), MWh as still in the state at the end of the last realized step, in the steps of its state chain that end less than its longest holding time before that end (and the carried rows of earlier solves still inside it); `start` / `duration` on the step clock.  Carried per node with the storage level it belongs to; a later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`); `baseline` (MWh) is the storage's baseline energy in the period of the last realized step, which a solve that starts in another period moves its carried state from (the seam, `seam_terms`). |
 
 **Producer and transport.** `build_handoff_from_solution` (`flex_data/_handoff.py`)
 populates one `SolveHandoff` from the just-completed solve's `polar_high`
@@ -1355,28 +1367,32 @@ populated. The `OVERRIDE_*` siblings of `HANDOFF_FIX_STORAGE_QUANTITY` /
 `_PRICE` / `_USAGE` let the orchestrator inject parent-imposed values
 without re-solving the parent.
 
-### Storage carry routing (where a sub-solve's storage starts)
+### Where a sub-solve's storage starts
 
 `roll_end_state` is the state (MWh) at the last *realised* step of a
-sub-solve.  Which sub-solve's end state a later sub-solve continues
-from is decided in one place, `solve/_carry_routing.py`
-(`CarryRouter`, run-scoped, created in `_run_model.native_run_model`):
+sub-solve.  Which sub-solve's end a later sub-solve continues from is
+decided in one place, `RealizedTimeline.state_at`
+(`solve/_realized_timeline.py`, run-scoped, created in
+`_run_model.native_run_model`):
 
-- every realised end is appended to a registry with the sub-solve's
-  nesting level (0 at the top, +1 per `contains_solve`; an auto-spawned
-  realised-dispatch sibling takes its parent's level) and the position
-  of its realised end step in time;
-- a sub-solve continues, per node, from the latest entry recorded
-  before it started at its own level or deeper whose end lies before
-  its first step.  That gives the next roll, the next solve of a
-  sequence, the upward feedback (a storage roll continues from the
-  dispatch below it), and the first dispatch roll under a later
-  storage roll.  A sibling's cut-off is its parent's start, so it never
-  takes its parent's end-of-window state;
-- a level's first appearance has no entry: the node is "first" and
-  starts from `fix_start` (or free).
+- every realised end (`write_end`) is kept with the sub-solve's
+  nesting level (`nesting_level`: 0 at the top, +1 per `contains_solve`;
+  an auto-spawned realised-dispatch sibling takes its parent's level) and
+  the clock point where its last realised step starts;
+- a sub-solve continues, per node, from the latest end written before
+  it started at its own level or deeper that lies before its first
+  step (W-0502 names an end that does not).  That gives the next roll,
+  the next solve of a sequence, the upward feedback (a storage roll
+  continues from the dispatch below it), and the first dispatch roll
+  under a later storage roll.  A sibling's cut-off is its parent's
+  start, so it never takes its parent's end-of-window state, unless that
+  end lies before the sibling's first step (the realization of an
+  investment solve that starts at the reveal);
+- a level's first appearance has no end: the node is "first" and
+  starts from `fix_start` (or free); W-0503 names it when a shallower
+  level realised a state before it.
 
-At iteration start `_run_model` writes the routed frame into both
+At iteration start `_run_model` writes the carried frame into both
 `HANDOFF_ROLL_END_STATE` and `HANDOFF_UPWARD_ROLL_END_STATE` (after
 the sequential and parent translates, before the external override
 translate, so an override still wins).  In the model
@@ -1386,8 +1402,8 @@ representative-period nodes) and no `fix_start` pin; the others get
 `fix_start` (or the open first step).  `p_nested_solve_first` is not
 read by storage (it gates the divest history).
 
-`window_start_state` is routed by the same rule per (kind, entity): the window a sub-solve continues began in the
-solve whose state it continues; `holding_history` per node.
+`window_start_state` / `window_realized` are carried by the same rule per (kind, entity): the window a sub-solve
+continues began in the solve whose state it continues; `holding_history` per node, from the end its level comes from.
 
 **Time windows** (`model/_windows.py`): `solve/_run_model/_step_clock.py` writes the step clock of every sub-solve
 (`solve_data/step_clock`: each step's start and length in hours from the first step of its base timeline, on a
@@ -1410,20 +1426,20 @@ and starts at it (it joins `storage_fix_start` with its `storage_state_reference
 flow terms are `_balance_terms.balance_flow_terms(step_as=("d_back", "t_back"))`: the node balance's own terms
 indexed by the window member's step and weighted per (anchor, member) by the share and the self-discharge decay.
 
-The carriers tied to the realised end step (`STEP_FIELDS`:
-`roll_end_online`, `roll_end_flow`, `roll_end_step`, `online_history`)
-are routed by the same rule, taken whole from the latest entry with a
-realised step: the next dispatch roll continues the commitment, the
-ramp and the min up / down history from the dispatch realised last,
-also across a storage or investment solve in between.  The producer
-extends the min up / down history it was handed (the routed
-`handoff/online_history` its LP read) when its realized chain reaches
-the step that continued from it (its `dt_ramp_carry`), adding that
-step's `hours_to_end`.  A nested parent's handoff is
-translated only for `PIN_FIELDS` (realised investment / existing /
-divest, fixed online, the nested storage fix).  The running totals are
-not routed: they come from the run's realized timeline
-([Realized timeline](#realized-timeline-running-totals)), at any level.
+The step group of an end (`STEP_GROUP`: `roll_end_online`,
+`roll_end_flow`, `roll_end_step`, `online_history`, with `unit_detail` /
+`online_left_out`) is carried by the same rule, taken whole from the
+latest end with a realised step: the next dispatch roll continues the
+commitment, the ramp and the min up / down history from the dispatch
+realised last, also across a storage or investment solve in between.
+The producer extends the min up / down history the sub-solve read from
+the store (`RealizedTimeline.read`) when its realized chain reaches the
+step that continued from it (its `dt_ramp_carry`), adding that step's
+`hours_to_end`.  A nested parent's handoff is translated only for
+`PIN_FIELDS` (realised investment / existing / divest, fixed online,
+the nested storage fix).  The running totals come from the same store
+([Realized timeline](#realized-timeline-running-totals-end-states)), at
+any level.
 
 ### Where the storage chain ends
 

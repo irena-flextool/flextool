@@ -172,7 +172,7 @@ def test_within_solve_jump_one(within):
     rolls = list(steps.values())
     _check_realization_rolls(rolls, [p for _, p, _ in built])
     for r in range(3):
-        carry = rolls[r].handoff.roll_end_online.with_columns(pl.col("process").cast(pl.Utf8))
+        carry = rolls[r].realized_end.roll_end_online.with_columns(pl.col("process").cast(pl.Utf8))
         assert dict(carry.select("process", "value").rows()) == {"coal": pytest.approx(2.0, abs=1e-9)}, r
     assert srl._objectives(steps) == pytest.approx(REALIZATION, rel=1e-9)
 

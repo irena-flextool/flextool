@@ -22,6 +22,29 @@ increments that end by a point in time.
 
 **Series** (``write_series`` / :meth:`history`): values per cell (a power, an energy, an event count, a level) read
 back over any span at the reader's own steps through :func:`resample`, the one resolution mapper.
+
+**End states** (:class:`RealizedEnd`, ``write_end`` / :meth:`state_at`): what a sub-solve hands on at the end of its
+realized part — the storage level, the units online, the ramp-limited flows and their step, the start-ups / shut-downs
+a minimum up / down time still covers, the window and holding states — placed on the clock at the start of its last
+realized step.  A sub-solve continues from the latest end realized before it at its own nesting level or deeper
+(owner decision Q-c15e-B, with the nested clarification of 2026-10-25):
+
+* a later roll of a rolling solve continues from the previous roll, a later solve of a sequence from the previous
+  solve (``storage_start_end_method`` affects only the start of the whole model, reference/storages.md);
+* an upper-level solve continues from the dispatch solved below it (the upward feedback of how_to/solve_sequences.md);
+* a lower nested level starts from ``fix_start`` at its first appearance (nothing realized at its level or below yet),
+  later instances of the level continue from the latest end at that level or below; the upper solve supplies the end
+  of the lower horizon (the nested fix methods) and the start of the nodes it fixes that have no realized state yet
+  (``_run_model._nested_storage._borrow_upper_start``).
+
+``nesting_level`` counts the ``contains_solve`` hops above a sub-solve.  A realization sibling is at its parent's level
+and reads what its parent could, plus the end its parent realized when that ends before the sibling's first step (the
+realization of an investment solve starts at the reveal, ``SolveConfig.realization_window``).  An end that does not lie
+before the reader's first step is not used (W-0502); the first sub-solve of a level that a shallower level realized a
+state before is named (W-0503).  The storage level and the holding history go per node, the window states per (kind,
+entity), each from the latest end holding it; the step group (units online, ramp flows, the step, the online history,
+the producer's unit detail) whole from the latest end with a realized step: the next roll's unit commitment and ramps
+continue the dispatch realized last, also across a storage or investment solve in between.
 """
 from __future__ import annotations
 
@@ -79,6 +102,66 @@ TOTALS: dict[str, TotalSpec] = {
     "storage_usage": TotalSpec(keys=("node",), sums=("value",), scoped=True),
 }
 
+@dataclass
+class RealizedEnd:
+    """The end of a sub-solve's realized part (module docstring, *End states*).  Frames (Utf8 keys):
+
+    * ``roll_end_state`` ``[node, value]``: the storage level (MWh) at the end of the last realized step (a
+      representative-period node: its base-period chain at the end of the last realized period);
+    * ``roll_end_online`` ``[process, value]``: the units online at the last committed step (unit count);
+    * ``roll_end_flow`` ``[process, source, sink, period, step, duration, value]``: ``v_flow`` of the ramp-limited
+      arcs at the last realized step (units of unitsize);
+    * ``roll_end_step`` ``[period, step, duration]``: the last realized step, the one the next solve's first step
+      continues (``_carry_routing.with_end_position`` adds where it ends on the base timeline when read);
+    * ``online_history`` ``[process, period, step, startup, shutdown, duration, hours_to_end]``: the realized
+      start-ups / shut-downs a minimum up / down time still covers, ``hours_to_end`` from the step's start to the end
+      of the last realized step, the history the solve read continued;
+    * ``window_start_state`` / ``window_realized`` / ``holding_history``: as ``model/core/_storage_windows_handoff``,
+      ``model/_window_rows_handoff`` and ``model/core/_storage_holding_handoff`` produce them.
+
+    ``unit_detail`` / ``online_left_out``: the producer's ``reduce_unit_detail_method`` and the processes it left
+    without online variables (``preprocess._reduce_detail.online_gone``): a solve that keeps online variables starts
+    the ramp and the commitment of those processes cold."""
+    roll_end_state: "pl.DataFrame | None" = None
+    roll_end_online: "pl.DataFrame | None" = None
+    roll_end_flow: "pl.DataFrame | None" = None
+    roll_end_step: "pl.DataFrame | None" = None
+    online_history: "pl.DataFrame | None" = None
+    window_start_state: "pl.DataFrame | None" = None
+    window_realized: "pl.DataFrame | None" = None
+    holding_history: "pl.DataFrame | None" = None
+    unit_detail: str = "none"
+    online_left_out: frozenset = frozenset()
+
+    def end_step(self) -> "tuple[str, str] | None":
+        """``(period, step)`` of the last realized step; None when the solve realized none."""
+        step = self.roll_end_step
+        if step is None or step.height == 0:
+            return None
+        return str(step["period"][0]), str(step["step"][0])
+
+
+#: The step group of an end state: read whole from the latest end with a realized step.
+STEP_GROUP: tuple[str, ...] = ("roll_end_online", "roll_end_flow", "roll_end_step", "online_history")
+
+_WINDOW_START_SCHEMA = {"kind": pl.Utf8, "entity": pl.Utf8, "period": pl.Utf8, "start": pl.Float64,
+                        "value": pl.Float64}
+_WINDOW_REALIZED_COLUMNS = ("kind", "entity", "period", "start", "value", "hours", "limit")
+_HOLDING_SCHEMA = {"node": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "duration": pl.Float64,
+                   "q_in": pl.Float64, "q_out": pl.Float64, "baseline": pl.Float64}
+
+
+@dataclass(frozen=True)
+class _EndWrite:
+    seq: int                            # write order
+    writer: str
+    level: int
+    end_step: "tuple[str, str] | None"  # (period, step) of the last realized step
+    end: "TimePoint | None"             # where that step starts on the clock
+    state: "pl.DataFrame | None"        # roll_end_state with rows, else None
+    realized: RealizedEnd
+
+
 #: How a series value maps onto other steps (:func:`resample`).
 SERIES_KINDS = ("power", "energy", "event", "level")
 
@@ -97,14 +180,20 @@ class RealizedTimeline:
 
     ``place``: ``(period, step, duration) → Cell | None`` (:func:`clock_from_time_index`); ``siblings``: realization
     sibling sub-solve → its parent sub-solve (it reads what its parent could read); ``scope_of``: sub-solve → its
-    solve instance (scoped totals).
+    solve instance (scoped totals); ``parent_roll``: sub-solve → the sub-solve it is nested in (None at the top
+    level; :meth:`nesting_level`).
     """
 
     def __init__(self, place: Callable[[str, str, float], "Cell | None"], *, siblings: "dict | None" = None,
-                 scope_of: "dict | None" = None) -> None:
+                 scope_of: "dict | None" = None, parent_roll: "dict | None" = None) -> None:
         self._place = place
         self._siblings = dict(siblings or {})
         self._scope_of = dict(scope_of or {})
+        self._parent_roll = dict(parent_roll or {})
+        self._ends: list[_EndWrite] = []
+        self._read: dict[str, RealizedEnd] = {}
+        self._written: dict[str, RealizedEnd] = {}
+        self._warned: set = set()
         self._totals: dict[str, list[_Increment]] = {q: [] for q in TOTALS}
         self._series: dict[str, list[tuple[int, tuple, Cell, float]]] = {}
         self._seq = 0
@@ -128,6 +217,19 @@ class RealizedTimeline:
         parent's (the parent's rolls and the sibling's rolls realize one instance's hours, each once)."""
         parent = self._siblings.get(solve)
         return self._scope_of.get(parent if parent is not None and parent in self._scope_of else solve)
+
+    def nesting_level(self, solve: str) -> int:
+        """0 for a top-level sub-solve, +1 per contains_solve above it; a sibling takes its parent's level."""
+        parent = self._siblings.get(solve)
+        if parent is not None and parent != solve:
+            return self.nesting_level(parent)
+        level, seen = 0, {solve}
+        node = self._parent_roll.get(solve)
+        while node is not None and node not in seen:
+            seen.add(node)
+            level += 1
+            node = self._parent_roll.get(node)
+        return level
 
     # -- run order -----------------------------------------------------------------------------------------------
 
@@ -200,6 +302,184 @@ class RealizedTimeline:
             if k == tuple(keys) and c.base == base and seq < cutoff:
                 held = _supersede(held, c.start, c.duration, kind) + [(c.start, c.duration, v)]
         return resample(sorted(held), steps, kind)
+
+
+    # -- end states ----------------------------------------------------------------------------------------------
+
+    def write_end(self, end: "RealizedEnd | None", *, solve: "str | None" = None) -> None:
+        """Add the realized end ``end`` of ``solve`` (default: the sub-solve started last), when it realized a step,
+        a storage state or a window state.  A sub-solve has one end: a later write of it (the final solve after a
+        Benders investment solve) replaces its earlier one."""
+        solve = self.current if solve is None else solve
+        if end is None:
+            return
+        self._written[solve] = end
+        cutoff = self._cutoff.get(solve)
+        self._ends = [w for w in self._ends if not (w.writer == solve and cutoff is not None and w.seq >= cutoff)]
+        state = end.roll_end_state
+        if state is not None and state.height == 0:
+            state = None
+        end_step = end.end_step()
+        if (state is None and end_step is None and not _has_rows(end.window_start_state)
+                and not _has_rows(end.window_realized)):
+            return
+        self._ends.append(_EndWrite(self._seq, solve, self.nesting_level(solve), end_step,
+                                    self.point(*end_step) if end_step is not None else None, state, end))
+        self._seq += 1
+
+    def state_at(self, solve: str, first_step: "tuple[str, str] | None",
+                 quiet: "set | frozenset" = frozenset()) -> RealizedEnd:
+        """The end state ``solve`` continues from (module docstring, *End states*), its first step ``first_step``
+        ``(period, step)`` (None: no time filter).  A frame is None where no end holds one.  ``quiet``: nodes the
+        shallower-state warning does not name (they start from the upper solve's plan).  Kept as what ``solve`` read
+        (:meth:`read`)."""
+        sources = self._end_sources(solve, first_step, quiet)
+        stepped = [w for w in sources if w.end_step is not None]
+        last = stepped[-1].realized if stepped else None
+        out = RealizedEnd(
+            roll_end_state=_latest_state(sources),
+            window_start_state=_latest_window_start(sources),
+            window_realized=_latest_window_realized(sources),
+            holding_history=_latest_holding(sources),
+            **{f: (getattr(last, f) if last is not None else None) for f in STEP_GROUP},
+            unit_detail=last.unit_detail if last is not None else "none",
+            online_left_out=frozenset(last.online_left_out or ()) if last is not None else frozenset())
+        self._read[solve] = out
+        return out
+
+    def read(self, solve: str) -> "RealizedEnd | None":
+        """The end state ``solve`` read at its start (:meth:`state_at`); None before it read one."""
+        return self._read.get(solve)
+
+    def written(self, solve: str) -> "RealizedEnd | None":
+        """The realized end ``solve`` wrote last; None when it wrote none."""
+        return self._written.get(solve)
+
+    def _end_sources(self, solve: str, first_step: "tuple[str, str] | None",
+                     quiet: "set | frozenset") -> list[_EndWrite]:
+        """The ends ``solve`` may continue from, oldest first: written before it started, at its nesting level or
+        deeper, and realized before its first step in time (when both points are known)."""
+        level = self.nesting_level(solve)
+        cutoff = self._cutoff.get(solve, self._seq)
+        first = self.point(*first_step) if first_step is not None else None
+        # A sibling's parent realised its dispatch in the same window, so its end (written after the cutoff) is taken
+        # only when it ends before the sibling's first step: the sibling starts after it.
+        parent = self._siblings.get(solve)
+        later = ([w for w in self._ends if w.seq >= cutoff and w.writer == parent and w.end is not None
+                  and w.end < first]
+                 if parent is not None and parent != solve and first is not None else [])
+        out = []
+        for write in [w for w in self._ends if w.seq < cutoff] + later:
+            if write.level < level:
+                continue
+            if first is not None and write.end is not None and not write.end < first:
+                key = (solve, write.writer)
+                if key not in self._warned:
+                    self._warned.add(key)
+                    from flextool import run_warnings
+                    run_warnings.warn_grouped(
+                        "W-0502", [write.writer], solve=solve,
+                        details={write.writer: f"its state ends at {write.end_step}; solve '{solve}' starts at "
+                                               f"{first_step}"})
+                continue
+            out.append(write)
+        if not out:
+            self._warn_shallower(solve, level, cutoff, first, quiet)
+        return out
+
+    def _warn_shallower(self, solve: str, level: int, cutoff: int, first: "TimePoint | None",
+                        quiet: "set | frozenset") -> None:
+        """The first sub-solve of a level starts from fix_start although a shallower level realised a state before
+        it (a level that first appears later in the model): visible, not changed (owner rule)."""
+        stateful = [w for w in self._ends if w.seq < cutoff and w.level < level
+                    and (first is None or w.end is None or w.end < first) and w.state is not None]
+        key = ("shallower", solve)
+        if not stateful or key in self._warned:
+            return
+        self._warned.add(key)
+        write = stateful[-1]
+        names = sorted(str(n) for n in write.state["node"].to_list() if str(n) not in quiet)
+        if not names:
+            return
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0503", names, solve=solve,
+                                  details=f"solve '{solve}': not from the state solve '{write.writer}' realised at a "
+                                          f"higher level before it")
+
+
+def _has_rows(frame: "pl.DataFrame | None") -> bool:
+    return frame is not None and frame.height > 0
+
+
+def _latest_state(sources: list[_EndWrite]) -> "pl.DataFrame | None":
+    """``[node, value]`` (MWh, sorted by node): per node the level of the latest end holding it."""
+    latest: dict[str, float] = {}
+    for write in sources:
+        if write.state is None:
+            continue
+        for node, value in zip(write.state["node"].cast(pl.Utf8).to_list(),
+                               write.state["value"].cast(pl.Float64, strict=False).to_list()):
+            latest[node] = 0.0 if value is None else float(value)
+    if not latest:
+        return None
+    nodes = sorted(latest)
+    return pl.DataFrame({"node": nodes, "value": [latest[n] for n in nodes]},
+                        schema={"node": pl.Utf8, "value": pl.Float64})
+
+
+def _latest_window_start(sources: list[_EndWrite]) -> "pl.DataFrame | None":
+    """``window_start_state`` rows, per (kind, entity) the rows of the latest end holding one."""
+    latest: dict[tuple, list] = {}
+    for write in sources:
+        frame = write.realized.window_start_state
+        if not _has_rows(frame):
+            continue
+        own: dict[tuple, list] = {}
+        for row in frame.select(list(_WINDOW_START_SCHEMA)).iter_rows():
+            own.setdefault((str(row[0]), str(row[1])), []).append(row)
+        latest.update(own)
+    if not latest:
+        return None
+    return pl.DataFrame([row for k in sorted(latest) for row in latest[k]], schema=_WINDOW_START_SCHEMA,
+                        orient="row")
+
+
+def _latest_window_realized(sources: list[_EndWrite]) -> "pl.DataFrame | None":
+    """``window_realized`` rows, per (kind, entity) the row of the latest end holding one."""
+    cols = _WINDOW_REALIZED_COLUMNS
+    latest: dict[tuple[str, str], tuple] = {}
+    for write in sources:
+        frame = write.realized.window_realized
+        if not _has_rows(frame):
+            continue
+        for row in frame.select(cols).iter_rows():
+            latest[(str(row[0]), str(row[1]))] = row
+    if not latest:
+        return None
+    return pl.DataFrame([latest[k] for k in sorted(latest)],
+                        schema={**{c: pl.Utf8 for c in cols[:3]}, **{c: pl.Float64 for c in cols[3:]}},
+                        orient="row")
+
+
+def _latest_holding(sources: list[_EndWrite]) -> "pl.DataFrame | None":
+    """``holding_history`` rows, per node the rows of the end whose storage level the node continues from (the latest
+    end holding a level for it): the history and its baseline belong to the carried level; none when that end has
+    none for the node."""
+    latest: dict[str, list] = {}
+    for write in sources:
+        if write.state is None:
+            continue
+        frame = write.realized.holding_history
+        own: dict[str, list] = {}
+        if _has_rows(frame):
+            for row in frame.select(list(_HOLDING_SCHEMA)).iter_rows():
+                own.setdefault(str(row[0]), []).append(row)
+        for node in write.state["node"].cast(pl.Utf8).to_list():
+            latest[node] = own.get(node, [])
+    rows = [row for node in sorted(latest) for row in latest[node]]
+    if not rows:
+        return None
+    return pl.DataFrame(rows, schema=_HOLDING_SCHEMA, orient="row")
 
 
 def _supersede(held: list, start: float, duration: float, kind: str) -> list:
@@ -327,5 +607,5 @@ def clock_from_time_index(time_index) -> Callable[[str, str, float], "Cell | Non
     return place
 
 
-__all__ = ["Cell", "RealizedTimeline", "SERIES_KINDS", "TOTALS", "TimePoint", "TotalSpec", "add_totals", "empty_total",
+__all__ = ["Cell", "RealizedEnd", "RealizedTimeline", "SERIES_KINDS", "STEP_GROUP", "TOTALS", "TimePoint", "TotalSpec", "add_totals", "empty_total",
            "clock_from_time_index", "resample"]

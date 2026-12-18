@@ -499,7 +499,7 @@ def test_a_kept_unit_keeps_its_online_cells_when_every_carried_unit_is_pruned(tm
     sB integers_min_limits prunes g1 and keeps g2.  sB's online cells of g2 have values, g1's are empty; sA's of
     g1 have values, g2's are empty.  g2's carried ramp flow starts cold in sB (sA left g2 out)."""
     steps, wf, scen = _chain(tmp_path_factory, "ou_chain", "integers_ramps", "integers_min_limits")
-    assert steps["sA"].handoff.online_left_out == frozenset({"g2"})
+    assert steps["sA"].realized_end.online_left_out == frozenset({"g2"})
     fb = steps["sB"].flex_data
     assert fb.process_online["p"].cast(pl.Utf8).to_list() == ["g2"]
     assert "online" not in fb.reduced_output_features

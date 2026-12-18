@@ -636,10 +636,10 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # Phase 4.2-0 — read the rolling end-state carrier from the canonical
     # handoff Provider key (``handoff/roll_end_state``, schema
     # ``[node, value]``).  The translator populates the key from
-    # ``SolveHandoff.roll_end_state`` at iteration start; the legacy
+    # the carried ``RealizedEnd.roll_end_state`` at iteration start; the legacy
     # ``solve_data/p_roll_continue_state`` CSV-fallback path is gone.
     #
-    # The cascade routes both keys (``solve._carry_routing``): they hold the same frame, the latest state realised
+    # The cascade fills both keys from the realized timeline (``RealizedTimeline.state_at``): they hold the same frame, the latest state realised
     # before this sub-solve at its nesting level or deeper (which gives the upward feedback of
     # specs/feature_fixes.md §1: a storage roll continues from the dispatch realised below it).  An external
     # override of either key wins (read_handoff_frame); the upward key is preferred when both are populated.

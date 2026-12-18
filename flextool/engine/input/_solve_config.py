@@ -543,7 +543,7 @@ class SolveConfig:
         # ``<solve>__realized_dispatch``) and :meth:`register_realization_solve`
         # (an author-declared deterministic solve right after its parent, see
         # ``solve._realization.configured_realization_solve``).  Consumers:
-        # roll interleaving, the PIN translation, the CarryRouter siblings and
+        # roll interleaving, the PIN translation, the realized timeline siblings and
         # the realized-branch projection in ``_run_model``, the fix_online
         # producer and the silent last-wins pair.  The realization solve is
         # deterministic (no ``stochastic_branches``), so
@@ -1535,7 +1535,7 @@ class SolveConfig:
         investment solve (:func:`is_investment_solve`) the window starts at the later of its first realized period
         and its reveal period (:meth:`reveal_period`): the investment solve realizes the operations before the
         reveal itself, so its realization does not dispatch them again, and starts from the storage they end with
-        (``_carry_routing``).
+        (``RealizedTimeline.state_at``).
 
         A period the parent does not realize between two it realizes is dispatched too, so storage runs through
         it as in the parent, but not reported: the realization solve's ``realized_periods`` are the parent's in the

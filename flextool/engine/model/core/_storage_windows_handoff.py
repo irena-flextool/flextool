@@ -1,5 +1,5 @@
 """The handoff of the storage balance windows: the state at the start of the window open at the last realized step
-(``SolveHandoff.window_start_state``), which a later solve that continues the window ends it at
+(``RealizedEnd.window_start_state``), which a later solve that continues the window ends it at
 (``model/core/_storage_windows.py``)."""
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def _open_window_starts(d, sol, at: pl.DataFrame, lengths: pl.DataFrame, key: st
 
 
 def window_start_handoff(flex_data, sol, last_step: "tuple[str, str] | None") -> "pl.DataFrame | None":
-    """``SolveHandoff.window_start_state`` of a solved solve: for each storage node and storage group with a
+    """``RealizedEnd.window_start_state`` of a solved solve: for each storage node and storage group with a
     storage_balance_window, the state (MWh) at the start of the window that holds the last realized step
     ``last_step`` (period, step), when the window does not end there; None when there is none."""
     if (flex_data is None or sol is None or last_step is None

@@ -327,7 +327,7 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``v_online`` handed off by the prior roll from the canonical handoff
     # Provider key (``handoff/roll_end_online``, schema ``[process,
     # value]``).  The translator seeds this key from
-    # ``SolveHandoff.roll_end_online`` at iteration start; it is empty
+    # ``RealizedEnd.roll_end_online`` at iteration start; it is empty
     # (→ ``None`` here) on the first roll / non-rolling / no-prior-carrier
     # solves, so the online dynamics keep their byte-identical baseline
     # path.  Mirrors the storage ``p_roll_continue_state`` overlay
@@ -389,8 +389,8 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
         if df_fxo.height > 0:
             p_fix_online = Param(("p", "d", "t"), df_fxo)
 
-    # The realized on-line history of the solve this one continues from (``handoff/online_history``, routed with
-    # the carried step by ``solve._carry_routing``): each step's start-ups / shut-downs with its ``hours_to_end``
+    # The realized on-line history of the solve this one continues from (``handoff/online_history``, carried with
+    # the step it ends at, ``solve._realized_timeline.RealizedTimeline.state_at``): each step's start-ups / shut-downs with its ``hours_to_end``
     # (hours from its start to the end of that solve's last realized step).  It feeds ``uptime_carry`` /
     # ``downtime_carry`` (``_derived.apply_mintime_lookbacks``, once ``dt`` and the ramp links are in place) and is
     # extended into this solve's own history in its handoff.  ``None`` on the first roll / non-rolling /

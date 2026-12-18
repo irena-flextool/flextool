@@ -459,6 +459,28 @@ def _drive_cascade(
             self._prior_fp = None
             self._prior_solver_key = None
 
+        def _write_realized_end(self, sol, complete_solve_name: str, data, *, unit_detail: str = "none",
+                                online_left_out: frozenset = frozenset(), realization_parents: bool = True):
+            """The solve's realized end state (``flex_data._realized_end.realized_end``), written to the run's realized
+            timeline: its online history continues the one the solve read there.  ``realization_parents`` False (the
+            Benders investment solve): its committed fan cells give its end step also when a realization solve
+            follows it."""
+            from flextool.engine.preprocess.flex_data._realized_end import realized_end
+
+            timeline = getattr(self.state, "realized_timeline", None)
+            read = timeline.read(timeline.current) if timeline is not None else None
+            end = realized_end(
+                sol, self.state.paths.work_folder, complete_solve_name, flex_data=data,
+                provider=getattr(self.state, "current_provider", None),
+                realized_dispatch_parents=(set(getattr(self.state.solve, "realized_dispatch_parent", {}).values())
+                                           if realization_parents else None),
+                read_history=read.online_history if read is not None else None)
+            end.unit_detail = unit_detail
+            end.online_left_out = frozenset(online_left_out or ())
+            if timeline is not None:
+                timeline.write_end(end)
+            return end
+
         def _dump_solve_inputs(self, data, complete_solve_name: str) -> None:
             """``--csv-dump``: write *data* (the sub-solve's FlexData) to ``input/`` + ``solve_data/`` in the work
             folder; a no-op without the flag.  Called by the monolithic and the Benders sub-solve alike.
@@ -762,6 +784,7 @@ def _drive_cascade(
             snap = SnapshotSolution(_vars=dict(result.invest_solution_vars))
 
             handoff = None
+            _realized_end = None
             if result.invest_solution_vars:
                 # Mirror the monolithic path's prior-handoff resolution
                 # (the predecessor this solve loaded), so the cumulative
@@ -803,6 +826,7 @@ def _drive_cascade(
                 # (which re-reads ``state.handoffs[last_captured_solve]``
                 # after this method returns 0).
                 self.state.handoffs[complete_solve_name] = handoff
+                _realized_end = self._write_realized_end(snap, complete_solve_name, None, realization_parents=False)
                 # Track that this Benders solve handed forward usable
                 # investment so the narrowed consume-side guard does NOT
                 # fire for a downstream consumer of it.
@@ -822,6 +846,7 @@ def _drive_cascade(
                 # "invest_slice" once the investment-only results are written (final solve off or failed).
                 benders_results="none",
                 flex_data=data,
+                realized_end=_realized_end,
                 flex_data_provider=getattr(
                     self.state, "current_provider", None,
                 ),
@@ -1036,8 +1061,8 @@ def _drive_cascade(
             #   * ``p_entity_previously_invested_capacity``
             #   * ``p_fix_storage_quantity``
             #
-            # (``p_roll_continue_state`` comes from the routed
-            # ``handoff/roll_end_state`` key, ``_carry_routing``.)
+            # (``p_roll_continue_state`` comes from the carried
+            # ``handoff/roll_end_state`` key, ``RealizedTimeline.state_at``.)
             prior_for_load = (
                 self.state.handoffs.get(self.state.last_captured_solve)
                 if self.state.last_captured_solve is not None else None
@@ -1157,7 +1182,7 @@ def _drive_cascade(
             # A ramp-carry flow from a producer that left out online
             # variables (online*, or under integers* those of units
             # without a use) has no online carry: those online units start
-            # their ramp and commitment cold (the carry routing is kept).
+            # their ramp and commitment cold (the carried end state is kept).
             # Only the processes the producer left out: any other missing
             # online carry is an inconsistency and the check below raises.
             _carry_left_out = getattr(self.state, "current_carry_online_left_out", frozenset()) or frozenset()
@@ -2644,13 +2669,13 @@ def _drive_cascade(
                     seconds=time.perf_counter() - _t_bhf_start,
                     t_start=_t_bhf_start,
                 )
-            # The producer's unit level travels with the routed carriers
-            # (a later solve that keeps online variables starts cold).
-            handoff.unit_detail = _unit_level
-            handoff.online_left_out = _gone
             # Deposit so the next iteration's translator picks it up
             # AND we have it for the result dict.
             self.state.handoffs[complete_solve_name] = handoff
+            # The realized end state goes to the run's realized timeline, with the producer's unit level (a later
+            # solve that keeps online variables starts cold).
+            _realized_end = self._write_realized_end(sol, complete_solve_name, data, unit_detail=_unit_level,
+                                                     online_left_out=_gone)
             # The running totals the sub-solve realized go to the run's realized timeline, which the next
             # sub-solves read them from (``solve._realized_timeline``).
             _timeline = getattr(self.state, "realized_timeline", None)
@@ -2771,6 +2796,7 @@ def _drive_cascade(
                 warm_used=warm_used,
                 **_benders_fields,
                 flex_data=data,
+                realized_end=_realized_end,
                 flex_data_provider=getattr(
                     self.state, "current_provider", None,
                 ),

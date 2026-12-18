@@ -379,7 +379,7 @@ def _roll_continue_terms(b: _Build) -> dict:
     #   ∀ (n,d,t) ∈ nodeState_first_dt, n ∈ carried, n ∉ cyclic nodes ∪ nodeState_rp
     # A node continues from the latest state realised before this solve at its own or a lower nesting level (the
     # previous roll, the previous solve of a sequence, the dispatch below a storage solve; roll_continue_state, MWh,
-    # routed by the cascade: solve._carry_routing).  α, β: the self-discharge weights of an open-start node
+    # carried by the cascade: RealizedTimeline.state_at).  α, β: the self-discharge weights of an open-start node
     # (_self_discharge).  A cyclic node (_cyclic_nodes) cycles within the solve and takes no carry (how_to/solve_sequences.md
     # rolling notes); a bind_within_solve node of a rolling roll that continues from a carried state is bind_forward_only
     # in that roll (_run_model._rolling_storage._anchor_cyclic_in_rolling) and takes the carry here, its horizon end in
