@@ -23,8 +23,8 @@ It turns `dispatch_realization_method` `separate_dispatch` into a market design 
   `<solve>_dispatch_roll_k`), except that the minimum up and down time rows between two fixed time steps are left
   out (market stages do that; the fixing stage respected them) and that a solution with the same cost may differ
   where it is not unique (with storage, a roll can then hand a different state to the next roll, whose objective
-  changes).  The stochastic stage writes no results (as before, the realization's results are the
-  run's).  On an investment solve, where `separate_dispatch` did nothing (warning W-0640, now retired), and on a
+  changes).  As before, the realization's results are the run's; the stochastic stage adds its units online
+  (and, as an LP, its prices) to the new market stage tables.  On an investment solve, where `separate_dispatch` did nothing (warning W-0640, now retired), and on a
   solve that contains solves, where it stopped the run, it becomes `within_solve`.  The upgrade prints each
   solve it changed and installs the extensions *complex solves* and *stochastics* where a database with such a solve
   lacks them.  Notice W-0636 (4.7.0, about the first solve of `separate_dispatch`) is retired with the method.

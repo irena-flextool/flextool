@@ -33,6 +33,8 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
+from flextool.engine.solve._fix_ledger import _utf8
+
 if TYPE_CHECKING:
     from flextool.engine.solve._run_model._market_clock import StageRoll
 
@@ -45,10 +47,6 @@ SLACK_PREFIX = "market_fix_slack"
 ENTITY_COLUMNS = ("process", "source", "sink", "reserve", "upDown", "node")
 #: The cost line of each kind of fix slack (``process_outputs`` cost tables).
 SLACK_LINES = {"flow": "flow fix slack penalty", "reserve": "reserve fix slack penalty"}
-
-
-def _utf8(frame: pl.DataFrame, cols) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
 
 
 def _long(kind: str, frame: pl.DataFrame) -> pl.DataFrame:
@@ -119,18 +117,18 @@ class MarketReport:
                         "slot", "period", pl.col("step").alias("time"), "value"))
 
     def after_roll(self, name: str, order: int, roll: "StageRoll", handoff, steps: dict, realized: dict,
-                   labels: dict[str, str]) -> None:
+                   labels: dict[str, str], held: "dict[str, pl.DataFrame] | None" = None) -> None:
         """The parts of the solved market roll *name* (run position *order*, its active time list *steps*, realized
         steps *realized*, forecast labels *labels*; ``solve._fix_ledger.forecast_labels``) from its *handoff*
-        (``stage_schedule``, ``stage_prices``): a planning roll's schedule (a stochastic roll's reference forecast,
-        all its cells), every roll's prices, a realization roll's imbalance.  Called before the fix ledger takes the
+        (``stage_schedule``, ``stage_prices``): a planning roll's schedule (a stochastic roll's reference forecast
+        without the cells it held from an earlier fix, *held*, as the fix ledger takes it), every roll's prices, a realization roll's imbalance.  Called before the fix ledger takes the
         roll's schedule."""
         from flextool.engine.solve._fix_ledger import on_realized_cells, on_timeline, schedule_on_timeline
 
         timeline = on_timeline(steps, labels)
         schedule = getattr(handoff, "stage_schedule", None)
         if not roll.realization:
-            self.planning_roll(name, order, roll, schedule_on_timeline(schedule, steps, labels), timeline)
+            self.planning_roll(name, order, roll, schedule_on_timeline(schedule, steps, labels, held), timeline)
         prices = getattr(handoff, "stage_prices", None)
         self.prices(name, order, roll, prices_on_timeline(prices, labels) if prices is not None else None, timeline)
         if roll.realization:

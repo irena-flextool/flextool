@@ -726,7 +726,8 @@ stage's latest roll that holds it. None of them is in the results database.
   lowered or released a fix (the run log lists those, note W-0599).
 - `market_flow__dt` (table `market_flow_dt_eee`, `process`, `source`, `sink`) — [MW] the flows each stage fixed
   (`fixes` `flow`): the flows into a node (a unit's outputs, a connection's flow, a unit without an output: its
-  inputs), the net flow of a two-way connection.
+  inputs); a two-way connection with one flow variable shows its signed flow, one with two variables each
+  direction.
 - `market_reserve__dt` (table `market_reserve_dt_eppe`, `process`, `reserve`, `updown`, `node`) — [MW] the reserve
   awards each stage fixed (`fixes` `reserve`).
 - `market_prices__dt` (table `market_prices_dt_e`, `node`) — [CUR/MWh] the price of each stage: the shadow price of the

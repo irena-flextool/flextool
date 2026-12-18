@@ -166,3 +166,47 @@ def test_the_cost_tables_include_the_flow_fix_slack_and_add_up_to_the_objective(
     discounted = pd.read_csv(folder / "costs_discounted.csv", index_col=0).iloc[:, 0]
     assert discounted["flow fix slack penalty"] * 1e6 == pytest.approx(4 * 300_000.0 * 8760.0 / 8.0, rel=1e-9)
     assert discounted.sum() * 1e6 == pytest.approx(objective, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Overlapping fixing windows and stochastic prices (pure)
+# ---------------------------------------------------------------------------
+
+
+def test_overlapping_windows_take_the_latest_roll(tmp_path):
+    """A stage with jump 2 and fixing_duration 4: roll 0 holds t01..t04 at 10 MW, roll 1 (decided at 2) t03..t06 at
+    20 MW.  The schedule and the price of t03, t04 are roll 1's; the last fixed schedule a realization step compares
+    with is roll 1's too."""
+    from flextool.engine.output._market_report import MarketReport
+    from flextool.engine.solve._run_model._market_clock import StageRoll
+    from tests.engine.test_market_fixes import _flow, _ledger_time
+
+    clock = [("p1", t, float(i), 1.0) for i, t in enumerate(STEPS)]
+    report = MarketReport({"m": clock}, tmp_path)
+    hourly = [(t, 1.0) for t in STEPS]
+    for k, value in enumerate((10.0, 20.0)):
+        roll = StageRoll(design="m", stage="id", rank=0, decision=2.0 * k, delivery_start=2.0 * k,
+                         delivery_end=2.0 * k + 4.0, realization=False, jump_end=2.0 * k + 2.0)
+        steps = _ledger_time(hourly[2 * k:2 * k + 4])
+        report.planning_roll(f"id_roll_{k}", k, roll, _flow(dict.fromkeys(STEPS[2 * k:2 * k + 4], value)), steps)
+        prices = pl.DataFrame({"node": "n", "period": "p1", "step": STEPS[2 * k:2 * k + 4], "value": value})
+        report.prices(f"id_roll_{k}", k, roll, prices, steps)
+    parts = read_market_parts(tmp_path)
+    expected = dict(zip(STEPS[:6], [10.0, 10.0, 20.0, 20.0, 20.0, 20.0]))
+    assert _series(parts["schedule"], stage="id") == expected
+    assert _series(parts["prices"], stage="id") == expected
+    rt = StageRoll(design="m", stage="rt", rank=1, decision=3.0, delivery_start=3.0, delivery_end=4.0,
+                   realization=True, jump_end=4.0)
+    report.realization_roll("rt_roll_3", 9, rt, _flow({"t04": 15.0}), _ledger_time([("t04", 1.0)]))
+    assert _series(read_market_parts(tmp_path)["imbalance"], stage="rt") == {"t04": -5.0}
+
+
+def test_a_stochastic_stage_price_is_the_probability_weighted_mean_over_its_forecasts():
+    """Forecasts f1 (weight 0.25, price 40) and f2 (0.75, 20) of the fan p1 at t02: 0.25·40 + 0.75·20 = 25; t01 is
+    in p1 itself (the realized jump): its own price, 30, also where a forecast has the step."""
+    from flextool.engine.output._market_report import prices_on_timeline
+
+    prices = pl.DataFrame({"node": "n", "period": ["p1", "f1", "f2", "f1"], "step": ["t01", "t02", "t02", "t01"],
+                           "value": [30.0, 40.0, 20.0, 99.0], "weight": [1.0, 0.25, 0.75, 0.25]})
+    out = prices_on_timeline(prices, {"f1": "p1", "f2": "p1"}).sort("step")
+    assert out["value"].to_list() == pytest.approx([30.0, 25.0])

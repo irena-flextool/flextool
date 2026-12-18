@@ -1830,7 +1830,8 @@ def native_run_model(state, solver) -> int:
             if _market_roll is not None:
                 # The roll's schedule, prices and imbalance (engine.output._market_report), before the ledger write.
                 _market_report.after_roll(solve, _run_order[solve], _market_roll, _own_handoff,
-                                          active_time_lists[solve], realized_time_lists.get(solve, {}), _labels)
+                                          active_time_lists[solve], realized_time_lists.get(solve, {}), _labels,
+                                          _held_fixes)
             if _planning:
                 # A stochastic planning roll writes its reference forecast under the fan's label (tied over the
                 # delivery window), not the cells an earlier fix held (each forecast may have lowered its own copy).
