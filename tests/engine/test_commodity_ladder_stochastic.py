@@ -387,7 +387,7 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
         timeline = RealizedTimeline(lambda d, t, dur: Cell(d, 0, 10.0 * (int(t[1:]) - 1), dur))
         timeline.start("earlier")
         for quantity, frame in earlier.items():
-            timeline.write_total(quantity, frame, {"period1": [None]})
+            timeline.write_total(quantity, frame)
         timeline.start("roll")
         write_realized_totals(timeline, sol=_FakeSol(v_trade), flex_data=flex_data, provider=_NoProvider(),
                               work_folder=Path("/nonexistent"), sibling_parent=sibling_parent)

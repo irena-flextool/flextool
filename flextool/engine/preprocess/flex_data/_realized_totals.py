@@ -67,13 +67,10 @@ def write_realized_totals(timeline, *, sol, flex_data, provider, work_folder: Pa
     increments = realized_increments(flex_data, sol, provider=provider, work_folder=work_folder)
     for quantity, frame in increments.items():
         if quantity == "storage_usage" and frame is not None:
-            # counted per base period (a stochastic branch period's: the period it branches from), as its cap is
+            # counted per base period (a stochastic branch period's: the period it branches from), as its cap
             base = {d: next((c.base for c in placed if c is not None), d) for d, placed in cells.items()}
             frame = frame.with_columns(pl.col("period").replace_strict(base, default=pl.col("period")))
-            timeline.write_total(quantity, frame, {b: [c for d, placed in cells.items() if base[d] == b
-                                                       for c in placed] for b in set(base.values())})
-        else:
-            timeline.write_total(quantity, frame, cells)
+        timeline.write_total(quantity, frame)
 
 
 __all__ = ["realized_increments", "write_realized_totals"]

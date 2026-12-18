@@ -74,18 +74,13 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
     )
 
 
-# The carriers a nested sub-solve takes from its parent (PIN): a partial translate that lands after the sequential
-# one.  The end states realized before a sub-solve (storage level, units online, ramp flows, the online history) come
-# from the run's realized timeline (translate_end_to_provider), as do the window and holding history
-# (translate_windows_to_provider) and the running totals (translate_totals_to_provider).  A new carrier (e.g. a realization pin of another variable family) adds one
-# row to SolveHandoff._FIELDS, to PIN_FIELDS, to _FIELD_TO_KEY and to _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys
-# constant, a FlexData field with its loader, and for a pin its constraint (EQ. header, CONSTRAINT_FAMILIES entry)
-# and its _reduce_detail field list entry: the full recipe is in docs/dev/architecture.md (realization solve
-# carriers).
-PIN_FIELDS: frozenset = frozenset((
-    "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
-    "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
-))
+# The handoff carries the investment chain and the nested storage plans; a sub-solve takes one handoff whole (its
+# nesting parent's, else its sequential predecessor's, ``solve._run_model``).  What was realized before a sub-solve
+# comes from the run's realized timeline: the end states (translate_end_to_provider), the window and holding history
+# (translate_windows_to_provider), the delay history (translate_delay_history_to_provider) and the running totals
+# (translate_totals_to_provider).  A new carrier adds one row to SolveHandoff._FIELDS, to _FIELD_TO_KEY and to
+# _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys constant and a FlexData field with its loader: the full recipe is in
+# docs/dev/engine.md (Solve-to-solve handoff).
 
 
 # SolveHandoff field → its ``handoff/<field>`` Provider key.
@@ -100,10 +95,7 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
 )
 
 
-def translate_handoff_to_provider(
-    handoff: "SolveHandoff | None", provider,
-    fields: "frozenset | set | None" = None,
-) -> None:
+def translate_handoff_to_provider(handoff: "SolveHandoff | None", provider) -> None:
     """Write each consumed ``SolveHandoff`` field as a Provider entry.
 
     Called at iteration start *before* preprocessing runs.  When
@@ -112,17 +104,11 @@ def translate_handoff_to_provider(
     consumers can read unconditionally and check ``height > 0`` to
     decide whether prior-carrier data is available.
 
-    ``fields``: when given, only those SolveHandoff field names are written — a PARTIAL translate that leaves
-    every other Provider key untouched (the parent's PIN_FIELDS of a nested sub-solve).  ``None`` (default) writes
-    every field (the full translate).
-
     The translated keys are listed in
     ``flextool.engine.preprocess._provider_keys`` under the ``HANDOFF_*``
     constants.  See :data:`_HANDOFF_EMPTY_SCHEMAS` for column shapes.
     """
     for field_name, key in _FIELD_TO_KEY:
-        if fields is not None and field_name not in fields:
-            continue
         frame = getattr(handoff, field_name, None) if handoff is not None else None
         if frame is None:
             frame = _empty_handoff_frame(key)
@@ -217,14 +203,13 @@ TOTAL_KEYS: tuple[tuple[str, str], ...] = (
 )
 
 
-def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = None, before=None,
-                                 produced: bool = False) -> None:
+def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = None, produced: bool = False) -> None:
     """Write the running totals of the run's realized timeline (``solve._realized_timeline.RealizedTimeline``) as
-    their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized by the sub-solves before it (``before``:
-    only what ends by that point in time; an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
+    their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized by the sub-solves that started before it
+    (an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
     ``produced_handoff/<field>`` keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
     for quantity, key in TOTAL_KEYS:
-        frame = timeline.total(quantity) if produced else timeline.total(quantity, solve=solve, before=before)
+        frame = timeline.total(quantity) if produced else timeline.total(quantity, solve=solve)
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key) if produced else key, frame)

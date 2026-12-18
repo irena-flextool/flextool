@@ -56,26 +56,20 @@ def _co2(rows: list) -> pl.DataFrame:
                                       "represented": pl.Float64}, orient="row")
 
 
-def _cells(tl: RealizedTimeline, period: str, steps: list[str]) -> dict:
-    return {period: [tl.cell(period, s, 1.0) for s in steps]}
-
-
 def test_total_folds_increments_in_write_order_before_the_reader() -> None:
-    """roll_0 realizes p1 t1–t2 (3 t, represented 30), roll_1 p1 t3–t4 (4 t, represented null).  A reader starting
-    at p1 hour 2 (t3) reads roll_0 only; one starting at p2 reads 3 + 4 = 7 t, represented null (a null stays
-    null); a reader that started before roll_1 wrote does not see it, whatever its first step."""
+    """roll_0 realizes 3 t (represented 30), roll_1 4 t (represented null) of p1.  A reader that started after both
+    reads 3 + 4 = 7 t, represented null (a null stays null); a reader that started before roll_1 wrote does not see
+    it; roll_0 reads nothing of its own."""
     tl = RealizedTimeline(_place)
     tl.start("roll_0")
-    tl.write_total("co2", _co2([("g", "p1", 3.0, 30.0)]), _cells(tl, "p1", ["t1", "t2"]))
+    tl.write_total("co2", _co2([("g", "p1", 3.0, 30.0)]))
     tl.start("early")
     tl.start("roll_1")
-    tl.write_total("co2", _co2([("g", "p1", 4.0, None)]), _cells(tl, "p1", ["t3", "t4"]))
+    tl.write_total("co2", _co2([("g", "p1", 4.0, None)]))
     tl.start("late")
-    at_t3 = tl.total("co2", solve="late", before=TimePoint(0, 2.0))
-    assert at_t3.rows() == [("g", "p1", 3.0, 30.0)]
-    assert tl.total("co2", solve="late", before=TimePoint(1, 0.0)).rows() == [("g", "p1", 7.0, None)]
-    assert tl.total("co2", solve="early", before=TimePoint(1, 0.0)).rows() == [("g", "p1", 3.0, 30.0)]
-    assert tl.total("co2", solve="roll_0", before=TimePoint(1, 0.0)) is None
+    assert tl.total("co2", solve="late").rows() == [("g", "p1", 7.0, None)]
+    assert tl.total("co2", solve="early").rows() == [("g", "p1", 3.0, 30.0)]
+    assert tl.total("co2", solve="roll_0") is None
 
 
 def test_total_sibling_reads_what_its_parent_could() -> None:
@@ -83,10 +77,10 @@ def test_total_sibling_reads_what_its_parent_could() -> None:
     sibling realizes the window), and an earlier solve's 5 t reach the sibling's first roll."""
     tl = RealizedTimeline(_place, siblings={"disp_0": "uc_0"})
     tl.start("day0")
-    tl.write_total("co2", _co2([("g", "p1", 5.0, 50.0)]), _cells(tl, "p1", ["t1"]))
+    tl.write_total("co2", _co2([("g", "p1", 5.0, 50.0)]))
     tl.start("uc_0")
     tl.start("disp_0")
-    assert tl.total("co2", solve="disp_0", before=TimePoint(1, 0.0)).rows() == [("g", "p1", 5.0, 50.0)]
+    assert tl.total("co2", solve="disp_0").rows() == [("g", "p1", 5.0, 50.0)]
 
 
 def test_total_last_columns_and_scopes() -> None:
@@ -96,23 +90,12 @@ def test_total_last_columns_and_scopes() -> None:
     fg = {"group": pl.Utf8, "period": pl.Utf8, "flow": pl.Float64, "hours": pl.Float64, "weight": pl.Float64}
     for i, (solve, weight) in enumerate((("a_0", 2.0), ("a_1", 3.0))):
         tl.start(solve)
-        tl.write_total("flowgroup", pl.DataFrame([("g", "p1", -1.0, 24.0, weight)], schema=fg, orient="row"),
-                       _cells(tl, "p1", [f"t{i + 1}"]))
+        tl.write_total("flowgroup", pl.DataFrame([("g", "p1", -1.0, 24.0, weight)], schema=fg, orient="row"))
     assert tl.total("flowgroup").rows() == [("g", "p1", -2.0, 48.0, 3.0)]
     use = {"node": pl.Utf8, "period": pl.Utf8, "value": pl.Float64}
-    tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"),
-                   _cells(tl, "p1", ["t2"]))
+    tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"))
     assert tl.total("storage_usage", scope="A").rows() == [("s", "p1", 4.0)]
     assert tl.total("storage_usage", scope="B") is None
-
-
-def test_unplaced_cells_order_by_run_order_only() -> None:
-    """An increment whose cells cannot be placed is visible to every reader that starts after it was written."""
-    tl = RealizedTimeline(_place)
-    tl.start("s0")
-    tl.write_total("co2", _co2([("g", "p2", 1.0, 1.0)]), {"p2": [tl.cell("p2", "x", 1.0)]})
-    tl.start("s1")
-    assert tl.total("co2", solve="s1", before=TimePoint(0, 0.0)).rows() == [("g", "p2", 1.0, 1.0)]
 
 
 def test_history_resamples_the_series_a_reader_may_read() -> None:
@@ -156,7 +139,6 @@ def test_point_and_sibling_scope() -> None:
     use = {"node": pl.Utf8, "period": pl.Utf8, "value": pl.Float64}
     tl.start("uc_0")
     tl.start("disp_0")
-    tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"),
-                   _cells(tl, "p1", ["t1"]))
+    tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"))
     tl.start("uc_1")
     assert tl.total("storage_usage", solve="uc_1", scope=tl.scope("uc_1")).rows() == [("s", "p1", 4.0)]

@@ -66,8 +66,8 @@ def record_totals(monkeypatch) -> dict:
     original = _provider_translators.translate_totals_to_provider
     seen: dict = {}
 
-    def recording(timeline, provider, *, solve=None, before=None, produced=False):
-        original(timeline, provider, solve=solve, before=before, produced=produced)
+    def recording(timeline, provider, *, solve=None, produced=False):
+        original(timeline, provider, solve=solve, produced=produced)
         if produced:
             seen[timeline.current] = {key: timeline.total(q) for q, key in _provider_translators.TOTAL_KEYS}
 
