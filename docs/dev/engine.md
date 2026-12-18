@@ -1617,13 +1617,18 @@ after the last realization roll) is not made, so a design run ends with a realiz
 interleave of a rolling realization solve with its stochastic solve's rolls) is independent of the stage clock: a stage
 has no realization solve, so a market design never reaches it; the stage clock interleaves the stochastic and the
 realizing rolls at their own cadences instead.  A stage with `solve_mode` `single_solve` decides once (jump = horizon
-= `_market_config.ONCE`, infinity, set by `resolve_stage_modes`): one roll from its `decision_offset` to the clock
-end; it is left out of the nesting check.
+= `_market_config.ONCE`, infinity, set by `resolve_stage_modes`): one roll from the first start of its steps at or
+after its `decision_offset` to the clock end; its decision interval (`StageRoll.jump_end`) ends with its last
+`realized_periods` (the clock end without them), and so its fixes without `fixing_duration` and its tie: the periods
+after it are its look-ahead.  It is left out of the nesting check.  The design solve's `rolling_duration` ends the
+clock (`plan_stage_rolls(duration=)`, the steps that start before it, as `create_rolling_solves`).  In a model with
+delayed units a `within_solve` realization stage becomes `deterministic` with horizon = jump, noted W-0594
+(`_market_config.realize_without_look_ahead_with_delays`), as the rolling realization falls back.
 
 **Stochastic stages** (`m4/spec.md`).  A stage with `stochastic_branches` reads them by its
 `dispatch_realization_method` (deterministic: its realized branch).  A planning stage with `within_solve` fans out at
 each decision time (the plain rolling fan); `native_run_model` 3.1 puts its tie cells — the fan labels' steps from the
-decision to `_market_clock.tie_end` (the later of the jump end and the delivery end) — in
+decision to `_market_clock.tie_end` (the later of `StageRoll.jump_end` and the delivery end) — in
 `solve_data/market_tie_cells` (they join `dt_non_anticipativity`, `_per_solve`; not `committed_in_fan`, which feeds the
 committed-window check and the online carry of a predecessor) and the stage's `fixes` in `solve_data/market_ties`
 (`emit_market_ties`; FlexData `na_market_ties` (kind, p), p null for `all`).  Its role is `market`

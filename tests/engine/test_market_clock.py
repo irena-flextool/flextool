@@ -31,10 +31,10 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
-from flextool.engine.input._market_config import MarketDesign, MarketStage
+from flextool.engine.input._market_config import ONCE, MarketDesign, MarketStage
 from flextool.engine.input._solve_state import ActiveTimeEntry, FlexToolConfigError
 from flextool.engine.input._storage_view import NODE_PARAMETERS
-from flextool.engine.solve._run_model._market_clock import plan_stage_rolls
+from flextool.engine.solve._run_model._market_clock import plan_stage_rolls, tie_end
 from tests.db_utils import storage_rows
 from tests.engine._unit_db import build, utf8
 
@@ -225,6 +225,46 @@ def test_a_decision_time_off_the_step_starts_stops():
     """da decides at 2.5 h (offset 2.5): no step of the 1 h clock starts there."""
     with pytest.raises(FlexToolConfigError, match="'da'.*2.5 h"):
         _plan(_stage("da", 4, 6, 2.5, 2, 4), _stage("rt", 1, 1))
+
+
+def _two_periods() -> dict:
+    """p1 = t01-t06, p2 = t07-t12 (1 h steps): the clock of a single solve with a look-ahead period."""
+    return {"p1": [ActiveTimeEntry(t, i, "1") for i, t in enumerate(STEPS[:6])],
+            "p2": [ActiveTimeEntry(t, i, "1") for i, t in enumerate(STEPS[6:])]}
+
+
+def test_a_single_stage_decides_at_its_first_step_and_realizes_its_realized_periods():
+    """Single-solve stages (jump = horizon = ONCE) over p1 + p2, realized_periods [p1] (p2 the look-ahead): the
+    stochastic stage uc decides at 0 h over both periods; its decision interval, its fixes (no fixing_duration) and so
+    its tie end at the end of p1 (6 h).  The realization rt has p2 only (its period_timeset): it decides at its first
+    step, 6 h (offset 0 meets no step of it), and realizes all of p2 (its realized_periods [p2], to 12 h)."""
+    d = MarketDesign(name="market", stages=(_stage("uc", ONCE, ONCE), _stage("rt", ONCE, ONCE)))
+    clock = _two_periods()
+    plan = plan_stage_rolls(d, clock, {"uc": clock, "rt": {"p2": clock["p2"]}},
+                            realized_periods={"uc": {"p1"}, "rt": {"p2"}})
+    assert [(p.roll.stage, p.roll.decision) for p in plan] == [("uc", 0.0), ("rt", 6.0)]
+    uc, rt = plan
+    assert sorted(uc.active) == ["p1", "p2"] and uc.realized == {}
+    assert (uc.roll.jump_end, uc.roll.delivery_end, tie_end(uc.roll)) == (6.0, 6.0, 6.0)
+    assert [e.timestep for e in rt.realized["p2"]] == STEPS[6:] and list(rt.realized) == ["p2"]
+    assert rt.roll.jump_end == 12.0
+
+
+def test_a_single_stage_without_realized_periods_decides_to_the_end():
+    d = MarketDesign(name="market", stages=(_stage("uc", ONCE, ONCE), _stage("rt", ONCE, ONCE)))
+    clock = _two_periods()
+    plan = plan_stage_rolls(d, clock, {"uc": clock, "rt": clock}, realized_periods={"rt": {"p1", "p2"}})
+    assert tie_end(plan[0].roll) == 12.0 and plan[0].roll.delivery_end == 12.0
+
+
+def test_the_design_rolling_duration_ends_the_clock():
+    """rolling_duration 5 on the design (as on a rolling solve: the steps that start before 5 h): rt (jump 2,
+    horizon 4) decides at 0, 2, 4 and sees t01-t05 at most; the steps after are not on the clock (no error)."""
+    d = MarketDesign(name="market", stages=(_stage("rt", 2, 4),))
+    plan = plan_stage_rolls(d, _time(STEPS), {"rt": _time(STEPS)}, duration=5.0)
+    assert [p.roll.decision for p in plan] == [0.0, 2.0, 4.0]
+    assert [[e.timestep for e in p.active["p1"]] for p in plan] == [STEPS[0:4], STEPS[2:5], STEPS[4:5]]
+    assert [[e.timestep for e in p.realized["p1"]] for p in plan] == [STEPS[0:2], STEPS[2:4], STEPS[4:5]]
 
 
 # ---------------------------------------------------------------------------

@@ -4,7 +4,9 @@ A *market design* is a solve with ``solve_mode`` ``market_design``; its ``market
 the order they run at one clock time, the last one being the realization (``specs/market_simulation/design.md``
 §2–3).  A stage is a rolling solve: its ``rolling_solve_jump`` is its decision interval and its
 ``rolling_solve_horizon`` its look-ahead from the decision time; a stage with ``solve_mode`` ``single_solve``
-decides once, over the rest of the clock (:func:`resolve_stage_modes`).  ``decision_offset`` (hours from the first step of
+decides once, at the first start of its steps at or after its ``decision_offset``, over the rest of the clock; its
+decision interval ends at the end of its last ``realized_periods`` (:func:`resolve_stage_modes`,
+``_market_clock.plan_stage_rolls``).  The design solve's ``rolling_duration`` ends the clock.  ``decision_offset`` (hours from the first step of
 the design solve, no value = 0) is its first decision time, ``lead_time`` (no value = 0) the time from a decision
 to the delivery it fixes, ``fixing_duration`` (no value = the jump) how long the fixes hold, and ``fixes`` (decision
 type -> group name or ``all``; no value = every decision type for ``all``) what it fixes for the later stages.
@@ -134,6 +136,34 @@ def resolve_stage_modes(cfg) -> None:
             cfg.rolling_times[stage] = [ONCE, ONCE, duration]
 
 
+def realize_without_look_ahead_with_delays(cfg) -> None:
+    """In a model with delayed units, make the stochastic (``within_solve``) realization stage of each market design
+    the model runs realize each jump on the ``realized: yes`` branch without look-ahead: ``deterministic`` with its
+    horizon = its jump, noted once per run (W-0594), as the realization of a rolling stochastic solve with delayed
+    units does (within a roll a delay wraps the last steps' flows back to its first ones, so the forecasts after the
+    jump cannot follow it).  Before ``_deterministic_realization.apply_deterministic_realization``, which then
+    reads the stage's realized branch (without its W-0593: the stage is listed in ``delay_realized_stages``)."""
+    delayed = sorted(str(u) for u in (getattr(cfg, "delay_durations", None) or {}))
+    if not delayed:
+        return
+    from flextool import run_warnings
+
+    for design in designs_in_run(cfg):
+        stages = cfg.market_stages.get(design) or []
+        if not stages:
+            continue
+        last = stages[-1]
+        method = str(cfg.dispatch_realization_method.get(last) or "").strip().lower()
+        if method != "within_solve" or not cfg.stochastic_branches.get(last):
+            continue
+        cfg.dispatch_realization_method[last] = "deterministic"
+        times = cfg.rolling_times.get(last)
+        if times:
+            cfg.rolling_times[last] = [times[0], times[0], *times[2:]]
+        cfg.delay_realized_stages.add(last)
+        run_warnings.note("W-0594", delayed, solve=last, per_run=True)
+
+
 def decides_once(cfg, stage: str) -> bool:
     """Whether *stage* (after :func:`resolve_stage_modes`) decides once over the rest of the clock."""
     return _positive_rolling_times(cfg, stage)[0] == ONCE
@@ -229,9 +259,10 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
     problems: list[str] = []
     mode = cfg.solve_modes.get(stage)
     if stage == design or mode == MARKET_DESIGN:
-        return [f"{where} is a market design itself: a stage is a rolling_window solve"]
+        return [f"{where} is a market design itself: a stage is a rolling_window or single_solve solve"]
     if mode not in (None, "rolling_window"):
-        problems.append(f"{where} has solve_mode {mode}: a stage is a rolling_window solve (or has no solve_mode)")
+        problems.append(f"{where} has solve_mode {mode}: a stage is a rolling_window or single_solve solve (or has "
+                        "no solve_mode: it rolls)")
     if stage in in_run:
         problems.append(f"{where} is in model.solves or in contains_solves: a stage runs only through "
                         "market_stages, remove it there")
@@ -351,13 +382,6 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
                 problems.append(f"{where} has lead_time {cfg.lead_time[last]:g}: the realization has no lead time")
             if last not in realized:
                 problems.append(f"{where} has no realized_periods: give the periods it realizes (the run's results)")
-            delayed = sorted(str(u) for u in (getattr(cfg, "delay_durations", None) or {}))
-            if (delayed and last in _authored(db, "stochastic_branches")
-                    and str(cfg.dispatch_realization_method.get(last) or "").strip().lower() == "within_solve"):
-                problems.append(f"{where} is stochastic (within_solve) in a model with delayed units "
-                                f"({', '.join(delayed)}): its rolls cannot realize their jumps with the realized "
-                                "branch and look ahead with forecasts in this version; make the realization stage "
-                                "deterministic")
             if not _fixes_everything(cfg.fixes.get(last), types):
                 problems.append(f"{where} has fixes {cfg.fixes[last]}: the realization fixes everything, leave "
                                 f"fixes without a value or give every decision type ({', '.join(types)}) '{ALL}'")

@@ -21,6 +21,7 @@ and fills the :class:`SolveResult` (called from ``RecursiveSolveBuilder.define_s
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -52,6 +53,9 @@ class StageRoll:
     delivery_end: float
     #: Whether the stage is the realization (the last stage).
     realization: bool
+    #: End of the roll's decision interval: ``decision + rolling_solve_jump``; of a stage that decides once, the end
+    #: of its last realized period (the clock's end without ``realized_periods``).
+    jump_end: float
 
 
 @dataclass
@@ -93,17 +97,31 @@ def _steps_in(stage_time: dict, start: dict, low: float, high: float) -> dict:
     return out
 
 
-def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dict[str, dict]) -> list[PlannedRoll]:
+def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dict[str, dict], *,
+                     realized_periods: "dict[str, set[str]] | None" = None,
+                     duration: float = -1.0) -> list[PlannedRoll]:
     """The rolls of the stages of *design* in run order.
 
     *design_time* is the active time list of the design solve (the clock); *stage_times* the active time list of each
-    stage (``{stage: {period: [entry, ...]}}``), whose steps must be steps of the clock.  Raises
-    :class:`FlexToolConfigError` naming the stage and a step that is not on the clock."""
+    stage (``{stage: {period: [entry, ...]}}``), whose steps must be steps of the clock.  *duration* (the design
+    solve's ``rolling_duration``, -1 = none) ends the clock as it ends the rolls of a rolling solve: the steps that
+    start before it (``RecursiveSolveBuilder.create_rolling_solves``).  A stage that decides once (jump ``ONCE``)
+    decides at the first start of its steps at or after its ``decision_offset``; its decision interval ends at the
+    end of its last ``realized_periods`` (*realized_periods*, ``{stage: periods}``; the clock's end without them),
+    and its fixes hold to there when it has no ``fixing_duration``: after that is its look-ahead, as in a single
+    solve.  Raises :class:`FlexToolConfigError` naming the stage and a step that is not on the clock."""
     hours, end = clock_hours(design_time)
+    if duration > 0:
+        kept = [step for step in clock_steps(design_time) if step[2] < duration - _EPS]
+        cut = set(hours) - {(period, step) for period, step, _start, _duration in kept}
+        hours = {(period, step): start for period, step, start, _duration in kept}
+        end = kept[-1][2] + kept[-1][3] if kept else 0.0
+        stage_times = {name: {p: [e for e in entries if (str(p), str(e.timestep)) not in cut]
+                              for p, entries in times.items()} for name, times in stage_times.items()}
     last_rank = len(design.stages) - 1
     planned: list[PlannedRoll] = []
     for rank, stage in enumerate(design.stages):
-        stage_time = stage_times[stage.name]
+        stage_time = {p: entries for p, entries in stage_times[stage.name].items() if entries}
         outside = [(str(p), str(e.timestep)) for p, entries in stage_time.items() for e in entries
                    if (str(p), str(e.timestep)) not in hours]
         if outside:
@@ -114,13 +132,27 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
                 "are the clock of its stages, give the stage time steps of the design only")
         realization = rank == last_rank
         starts = sorted({hours[(str(p), str(e.timestep))] for p, entries in stage_time.items() for e in entries})
+        once = math.isinf(stage.jump)
+        once_end = end
+        if once:
+            own = (realized_periods or {}).get(stage.name)
+            ends = [hours[(str(p), str(e.timestep))] + float(e.duration) for p, entries in stage_time.items()
+                    if own and str(p) in own for e in entries]
+            once_end = max(ends) if ends else end
         k = 0
         while True:
-            # k = 0 apart: 0 · jump is nan for a stage that decides once (jump ONCE = inf).
-            decision = stage.decision_offset + (k * stage.jump if k else 0.0)
+            if once:
+                # It decides once, at the first start of its steps at or after its offset.
+                later = [h for h in starts if h >= stage.decision_offset - _EPS]
+                if k or not later:
+                    break
+                decision = later[0]
+            else:
+                decision = stage.decision_offset + k * stage.jump
             k += 1
             if decision >= end - _EPS:
                 break
+            jump_end = once_end if once else decision + stage.jump
             delivery_start = decision + stage.lead_time
             if not realization and delivery_start >= end - _EPS:
                 continue
@@ -131,23 +163,25 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
                     f"{stage.jump:g}), where no time step of the stage starts: give decision_offset and "
                     "rolling_solve_jump that meet the starts of its time steps")
             active = _steps_in(stage_time, hours, decision, decision + stage.horizon)
-            realized = _steps_in(stage_time, hours, decision, decision + stage.jump) if realization else {}
+            realized = _steps_in(stage_time, hours, decision, jump_end) if realization else {}
             if not active:
                 continue
+            delivery_end = (jump_end if once and math.isinf(stage.fixing_duration)
+                            else delivery_start + stage.fixing_duration)
             planned.append(PlannedRoll(
                 StageRoll(design=design.name, stage=stage.name, rank=rank, decision=decision,
-                          delivery_start=delivery_start, delivery_end=delivery_start + stage.fixing_duration,
-                          realization=realization),
+                          delivery_start=delivery_start, delivery_end=delivery_end, realization=realization,
+                          jump_end=jump_end),
                 active, realized))
     planned.sort(key=lambda p: (p.roll.decision, p.roll.rank))
     last = max((i for i, p in enumerate(planned) if p.roll.realization), default=-1)
     return planned[:last + 1]
 
 
-def tie_end(roll: StageRoll, jump: float) -> float:
-    """The end (hour) of the non-anticipativity tie of a roll of a stochastic planning stage with the decision
-    interval *jump*: the later of the end of its jump and the end of its fixing window (``m4/spec.md``)."""
-    return max(roll.decision + jump, roll.delivery_end)
+def tie_end(roll: StageRoll) -> float:
+    """The end (hour) of the non-anticipativity tie of a roll of a stochastic planning stage: the later of the end of
+    its decision interval and the end of its fixing window (``m4/spec.md``)."""
+    return max(roll.jump_end, roll.delivery_end)
 
 
 def tie_cells(label_time: dict, hours: dict, end: float) -> list[tuple[str, str]]:
@@ -178,7 +212,10 @@ def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
             "a market design runs from model.solves")
     design = market_design(sc, design_solve)
     stage_times = {stage.name: active_time(builder.state, stage.name) for stage in design.stages}
-    planned = plan_stage_rolls(design, active_time(builder.state, design_solve), stage_times)
+    duration = float(sc.rolling_times[design_solve][2]) if len(sc.rolling_times.get(design_solve) or []) > 2 else -1.0
+    realized = {stage.name: {str(t[1]) for t in sc.realized_periods.get(stage.name, [])} for stage in design.stages}
+    planned = plan_stage_rolls(design, active_time(builder.state, design_solve), stage_times,
+                               realized_periods=realized, duration=duration)
 
     result = SolveResult()
     names: dict[str, list[str]] = {stage.name: [] for stage in design.stages}

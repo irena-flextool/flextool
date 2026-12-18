@@ -40,6 +40,7 @@ from flextool.engine.input._market_config import (
     MARKET_DESIGN,
     check_market_designs,
     read_market_parameters,
+    realize_without_look_ahead_with_delays,
     resolve_stage_modes,
     stages_of_designs,
 )
@@ -510,7 +511,7 @@ class SolveConfig:
             if dispatch_realization_method is not None else {}
         )
         # The ``stochastic_branches`` rows of the solves that run
-        # ``deterministic``, moved aside by :meth:`apply_deterministic_realization`:
+        # ``deterministic``, moved aside by ``_deterministic_realization.apply_deterministic_realization``:
         # such a solve reads its ``realized: yes`` branch only.
         self.deterministic_branches: dict[str, list] = {}
 
@@ -576,6 +577,7 @@ class SolveConfig:
         # no stochastic solve has a realization solve (the consumers then
         # no-op, preserving byte-parity on deterministic fixtures).
         self.realized_dispatch_parent: dict[str, str] = {}
+        self.delay_realized_stages: set[str] = set()  # _market_config.realize_without_look_ahead_with_delays
 
         # The realization roll R_k of each roll of a rolling within_solve solve
         # (``solve._realization_tail``), keyed by sub-solve: its plan (``RollTail``) and the ``stochastic_branches``
@@ -919,11 +921,13 @@ class SolveConfig:
         obj._check_branches_named_like_their_fan_period()
         obj._check_rolling_times()
         check_market_designs(obj, db)
+        realize_without_look_ahead_with_delays(obj)
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()
         obj._check_split_realized_periods()
-        obj.apply_deterministic_realization()
+        from flextool.engine.input._deterministic_realization import apply_deterministic_realization
+        apply_deterministic_realization(obj)
         obj.check_invest_branching()
         obj.check_derived_solves()
 
@@ -1820,60 +1824,6 @@ class SolveConfig:
         raw = self.dispatch_realization_method.get(solve_name)
         value = "" if raw is None else str(raw).strip().lower()
         return value if value == "within_solve" else "deterministic"
-
-    def apply_deterministic_realization(self) -> None:
-        """Make each solve with ``stochastic_branches`` that runs ``deterministic`` a deterministic solve.
-
-        The forecasts, ``invest_solve_branching_method`` and the realization solve are ignored: the solve's
-        ``stochastic_branches`` rows move to :attr:`deterministic_branches` (the solve then reads only its
-        ``realized: yes`` branch, flattened into one timeline, ``native_run_model`` step 3.7), and
-        :meth:`invest_branching_method_for` reads it as ``operations_only``.  A dispatch solve runs ``deterministic`` when its method is blank,
-        absent or ``deterministic``, with one warning W-0593 per database solve (a solve of a 2-D period map is named
-        by the solve the user wrote).  An investment solve (:func:`is_investment_solve`) never does: it does not read
-        the method and solves its forecasts.  Raises :class:`FlexToolConfigError` naming the solve when no
-        row says ``realized: yes`` (the same exact match as the stochastic pass), or when the ``realized: yes``
-        rows name more than one branch (one realized series per solve, as for ``within_solve``).  Only a blank,
-        absent or ``deterministic`` value counts; an unknown value is left for ``_dispatch_realization_raw_guard``.
-        A market design's own ``stochastic_branches`` are dropped (it is not solved; its stages read theirs).  Over
-        the solves the model runs (:meth:`solves_in_run`, after the 2-D map split)."""
-        from flextool import run_warnings
-
-        warned: set[str] = set()
-        for s in self.solves_in_run():
-            rows = self.stochastic_branches.get(s) or []
-            raw = self.dispatch_realization_method.get(s)
-            # A realization solve has no rows here (engine-spawned ones drop stochastic_branches, an author-declared
-            # one is deterministic; a realization roll's forecasts come from its plan), so it is never made
-            # deterministic.
-            method = str("" if raw is None else raw).strip().lower()
-            name = self.map2d_duplicate_of.get(s, (s,))[0]
-            if self.solve_modes.get(s) == MARKET_DESIGN:
-                # A market design is not solved itself: its stages read their own branches, so its own are not read
-                # (an upgraded separate_dispatch solve keeps them).
-                self.stochastic_branches.pop(s, None)
-                continue
-            if is_investment_solve(self, s):
-                continue
-            if not rows or method not in ("", "deterministic"):
-                continue
-            realized = list(dict.fromkeys(row[1] for row in rows if len(row) > 3 and row[3] == "yes"))
-            if not realized:
-                raise FlexToolConfigError(
-                    f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic (the "
-                    "default of a dispatch solve since FlexTool 4.7.0), "
-                    "but no branch with realized: yes. Mark the branch that holds "
-                    "the realized data with realized: yes, or set dispatch_realization_method within_solve to "
-                    "solve the forecasts.")
-            if len(realized) > 1:
-                raise FlexToolConfigError(
-                    f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic, and its "
-                    f"realized: yes rows name different branches: {', '.join(repr(str(b)) for b in realized)}. "
-                    "A deterministic solve reads one realized series: name the same branch in every realized: yes "
-                    "row. Check stochastic_branches.")
-            self.deterministic_branches[s] = self.stochastic_branches.pop(s)
-            if name not in warned:
-                warned.add(name)
-                run_warnings.warn("W-0593", solve=name)
 
     def _reduce_detail_for(self, solve_name: str, values: dict, param: str, valid: tuple[str, ...]) -> str:
         """The authored ``solve.<param>`` of *solve_name*: its roll suffix stripped, a realization solve mapped to

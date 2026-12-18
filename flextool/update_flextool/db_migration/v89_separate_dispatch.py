@@ -12,7 +12,9 @@ fixes ``online`` of the new group ``fix_in_uc`` in *A*.  The group holds every u
 ``_fix_in_uc`` startup method in some alternative; its membership follows that value through entity alternatives
 (active where the value was a ``_fix_in_uc`` member, inactive where it was another one), so a scenario has the
 entity in the group exactly when it was a ``_fix_in_uc`` unit there.  ``separate_dispatch`` was ignored on an
-investment solve (W-0640) and refused on a solve that contains solves: there it becomes ``within_solve``.  Every
+investment solve that does not roll (W-0640) and refused on a solve that contains solves: there it becomes
+``within_solve``.  A solve without ``solve_mode`` (a single solve) gets stages with ``solve_mode`` ``single_solve``;
+``rolling_duration`` stays on the design solve (it ends the design's clock).  Every
 ``_fix_in_uc`` value and default becomes ``linear`` / ``integer``, and the members ``separate_dispatch``,
 ``linear_fix_in_uc`` and ``integer_fix_in_uc`` leave their lists.  A database with a ``separate_dispatch`` value gets
 the extensions *complex solves* and *stochastics* when it lacks them.  The v83 behaviour-change marker of the
@@ -45,10 +47,12 @@ FIX_IN_UC = {"linear_fix_in_uc": "linear", "integer_fix_in_uc": "integer"}
 GROUP = "fix_in_uc"
 #: The suffixes of the uc stage and the realization stage of a migrated solve.
 STAGE_SUFFIXES = ("_uc", "_dispatch")
-#: The ``solve`` parameters a stage does not copy (the design's and the stage's own market parameters, and
-#: ``contains_solves``: a migrated solve contains none).
+#: The ``solve`` parameters a stage does not copy (the design's and the stage's own market parameters;
+#: ``contains_solves``: a migrated solve contains none; ``rolling_duration``: it stays on the design solve, whose
+#: clock it ends as it ended the rolls; ``invest_periods`` / ``realized_invest_periods``: a migrated solve rolls or
+#: is single without them, and a stage decides no investments, as the rolls of a rolling solve did not).
 NOT_COPIED = frozenset(("market_stages", "fixes", "decision_offset", "lead_time", "fixing_duration",
-                        "contains_solves"))
+                        "contains_solves", "rolling_duration", "invest_periods", "realized_invest_periods"))
 #: The parameters that make a solve an investment solve (``separate_dispatch`` was ignored there).
 _INVEST = ("invest_periods", "realized_invest_periods")
 #: The extensions a market design of a migrated solve needs.
@@ -240,6 +244,11 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
         if pv["parameter_definition_name"] == "dispatch_realization_method" and \
                 pv["parsed_value"] == SEPARATE_DISPATCH:
             db.remove_item("parameter_value", pv["id"])
+    if not any(pv["parameter_definition_name"] == "solve_mode" for pv in values):
+        # A solve without solve_mode was a single solve; a stage without one rolls.
+        for stage in stages:
+            for alternative in alternatives:
+                _set_value(db, stage, "solve_mode", alternative, "single_solve")
     for alternative in alternatives:
         _set_value(db, solve, "solve_mode", alternative, "market_design")
         _set_value(db, solve, "market_stages", alternative, Array(list(stages)))
@@ -260,8 +269,14 @@ def migrate_separate_dispatch(db) -> None:
     designs: dict[str, tuple[str, str]] = {}
     plain: list[str] = []
     if by_solve:
+        # An investment solve decides investments and does not roll (the engine's is_investment_solve): on a
+        # rolling solve with invest_periods separate_dispatch acted.
+        rolling = {pv["entity_byname"][0] for pv in db.find_parameter_values(
+            entity_class_name="solve", parameter_definition_name="solve_mode")
+            if pv["parsed_value"] == "rolling_window"}
         invest = {pv["entity_byname"][0] for name in _INVEST if _pdef_or_none(db, "solve", name) is not None
-                  for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name)}
+                  for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name)
+                  } - rolling
         containing = ({pv["entity_byname"][0] for pv in db.find_parameter_values(
             entity_class_name="solve", parameter_definition_name="contains_solves")}
             if _pdef_or_none(db, "solve", "contains_solves") is not None else set())
@@ -292,12 +307,15 @@ def migrate_separate_dispatch(db) -> None:
             print("v89: these solves have another dispatch_realization_method in some alternative; in a scenario "
                   "where that one wins over the separate_dispatch alternative, check solve_mode (the market design "
                   f"is in the separate_dispatch alternative): {', '.join(mixed)}")
+    stochastic = by_solve or (_pdef_or_none(db, "solve", "stochastic_branches") is not None and any(
+        True for _ in db.find_parameter_values(entity_class_name="solve", parameter_definition_name="stochastic_branches")))
     rewritten = []
     for pv in _fix_in_uc_values(db):
         rewritten.append(_describe_pv(pv))
         val, typ = to_database(FIX_IN_UC[pv["parsed_value"]])
         db.update_parameter_value(id=pv["id"], value=val, type=typ)
-    if rewritten:
+    if rewritten and stochastic:
+        # Without stochastic_branches no solve has a realization solve: plain linear / integer is the same model.
         print("v89: the startup_method members linear_fix_in_uc and integer_fix_in_uc are now linear and integer. A "
               "separate_dispatch solve keeps the units online of these units and connections through its market "
               "design (group fix_in_uc); any other realization solve now decides their units online again with the "

@@ -112,7 +112,7 @@ def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool =
     ``dispatch_realization_method`` ``within_solve``, that has no author-declared realization solve
     (``_realization.configured_realization_solve``; the engine-added one is not author-declared).
     ``deterministic`` (absent or explicit; such a solve has no ``stochastic_branches`` left,
-    ``SolveConfig.apply_deterministic_realization``), single solves and realization solves
+    ``_deterministic_realization.apply_deterministic_realization``), single solves and realization solves
     (``realized_dispatch_parent``) get ``None``.  Pass a solve, not a roll: a roll name is in no ``model.solves`` and
     gets ``None``.  A model with delayed units (:func:`delayed_units`) gets ``None`` for every solve unless
     *ignore_delays* (:func:`delay_gated_units`).

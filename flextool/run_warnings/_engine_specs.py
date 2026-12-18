@@ -1178,10 +1178,12 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         severity=NOTE,
         body=(
             "The solve is a rolling solve with `stochastic_branches` and `dispatch_realization_method` "
-            "`within_solve`, and the model has units with a `delay`. Such a solve realizes "
-            "each jump in a realization solve that dispatches it on the realized data, continuing from the "
-            "previous realization and keeping what it inherits from the roll's stochastic solve (note W-0588): the "
-            "realization itself does not look past the jump with the forecasts made at its end. The look-ahead "
+            "`within_solve`, or the realization stage of a market design with them, and the model has units with a "
+            "`delay`. Such a solve realizes each jump in a realization solve that dispatches it on the realized "
+            "data, continuing from the previous realization and keeping what it inherits from the roll's stochastic "
+            "solve (note W-0588) or the fixes of the earlier stages: the realization itself does not look past the "
+            "jump with the forecasts made at its end (a realization stage solves its `realized: yes` branch over its "
+            "jump, as `deterministic` with `rolling_solve_horizon` = `rolling_solve_jump`). The look-ahead "
             "is not available with delays: within the roll a delay wraps the last time steps' flows back to its "
             "first ones, and the forecasts that follow the jump would all wrap into the same first time steps. The "
             "note names the delayed units and is printed once per run.\n\n"

@@ -45,7 +45,7 @@ def _rolling_nested_error(solve: str) -> FlexToolConfigError:
 
 def _dispatch_realization_raw_guard(solve_cfg, base_name: str) -> None:
     """Validate an authored ``dispatch_realization_method``: ``deterministic`` (the shipped default: a solve with
-    ``stochastic_branches`` reads only its ``realized: yes`` branch, ``SolveConfig.apply_deterministic_realization``)
+    ``stochastic_branches`` reads only its ``realized: yes`` branch, ``apply_deterministic_realization``)
     or ``within_solve``.  (``separate_dispatch`` is a two-stage market design since data version 89, which the
     upgrade writes.)
 
@@ -198,7 +198,7 @@ def _spawn_realized_dispatch_siblings(
     for p in sorted(top_level):
         if p in deterministic:
             # dispatch_realization_method deterministic: the solve reads its realized branch itself, no
-            # realization solve (SolveConfig.apply_deterministic_realization).
+            # realization solve (_deterministic_realization.apply_deterministic_realization).
             continue
         roll_method = _realization_tail.realization_roll_method(solve_cfg, p)
         if roll_method == "within_solve":

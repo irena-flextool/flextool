@@ -418,7 +418,7 @@ def native_run_model(state, solver) -> int:
             if _roll.design not in _clock_hours:
                 _clock_hours[_roll.design] = clock_hours(active_time(state, _roll.design))[0]
             market_tie_frames[_s] = pl.DataFrame(
-                tie_cells(_times.active, _clock_hours[_roll.design], tie_end(_roll, _stage.jump)),
+                tie_cells(_times.active, _clock_hours[_roll.design], tie_end(_roll)),
                 schema={"period": pl.Utf8, "step": pl.Utf8}, orient="row")
     realization_plans = {
         _s: _realization.build_realization_plan(
@@ -576,7 +576,7 @@ def native_run_model(state, solver) -> int:
 
     # 3.7 ``dispatch_realization_method`` deterministic: the stochastic pass
     # above solved the solve as a deterministic one (its stochastic_branches
-    # rows are set aside, ``SolveConfig.apply_deterministic_realization``).
+    # rows are set aside, ``_deterministic_realization.apply_deterministic_realization``).
     # It reads its realized branch flattened into one timeline: every period
     # of every roll reads the realized branch (``solve_branch__time_branch``)
     # through one analysis-time tier per ``realized: yes`` row, the one

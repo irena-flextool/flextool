@@ -273,13 +273,25 @@ def test_a_fix_lowered_in_one_forecast_is_not_written_back(tmp_path):
     assert utf8(steps["rt_roll_4"].flex_data.p_fix_flow.frame)["value"].to_list() == pytest.approx([40.0])
 
 
-def test_a_stochastic_realization_stage_with_delayed_units_stops(tmp_path):
-    from flextool.engine.input._solve_state import FlexToolConfigError
+def test_a_stochastic_realization_stage_with_delayed_units_realizes_without_look_ahead(tmp_path):
+    """gas has a delay: the stochastic realization stage rt (jump 4, horizon 6, within_solve) realizes each jump on
+    the realized branch without look-ahead (as the realization of a rolling stochastic solve with delayed units):
+    each rt roll holds exactly its jump (t01-t04, t05-t08) under the period label alone, no forecast, and W-0594
+    names gas once, for rt; da still solves its forecasts."""
+    from tests._support.coded_warnings import capture_coded
 
     def case():
         entities, values, active = wind_case()
         return entities, [*values, ("unit", "gas", "delay", 1.0)], active
 
-    with pytest.raises(FlexToolConfigError, match="solve 'rt'.*delayed units"):
-        run(tmp_path, case, {"market": design("da", "rt"), "da": da(),
-                             "rt": rt(4.0, 6.0, dispatch_realization_method="within_solve")}, ["market"])
+    with capture_coded() as got:
+        steps = run(tmp_path, case, {"market": design("da", "rt"), "da": da(),
+                                     "rt": rt(4.0, 6.0, dispatch_realization_method="within_solve")}, ["market"])
+    rolls = [name for name in steps if name.startswith("rt_roll_")]
+    assert len(rolls) == 2
+    for name, jump in zip(rolls, (STEPS[:4], STEPS[4:])):
+        flows = utf8(steps[name].solution.value("v_flow"))
+        assert set(flows["d"]) == {"p1"} and sorted(set(flows["t"])) == jump, name
+    assert any(d != "p1" for d in utf8(steps["da_roll_0"].solution.value("v_flow"))["d"])
+    assert got.names("W-0594") == ["gas"] and len(got.lines("W-0594")) == 1 and "'rt'" in got.lines("W-0594")[0]
+    assert "W-0593" not in got.codes()

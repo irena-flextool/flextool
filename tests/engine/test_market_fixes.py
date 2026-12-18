@@ -258,7 +258,7 @@ def _roll(start: float, end: float):
     from flextool.engine.solve._run_model._market_clock import StageRoll
 
     return StageRoll(design="market", stage="da", rank=0, decision=start, delivery_start=start, delivery_end=end,
-                     realization=False)
+                     realization=False, jump_end=end)
 
 
 def _flow(values: dict[str, float]) -> dict[str, pl.DataFrame]:

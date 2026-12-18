@@ -15,7 +15,9 @@ It turns `dispatch_realization_method` `separate_dispatch` into a market design 
   `fix_in_uc` holds the units and connections that had a `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*,
   active in each alternative where they had it (an entity alternative), so in every scenario it holds the units
   whose units online the realization kept.  A single (non-rolling) solve becomes the same design with single-solve
-  stages: a stage with `solve_mode` `single_solve` decides once, with one roll over the design's whole time (new).
+  stages: a stage with `solve_mode` `single_solve` decides once, at its first time step, with one roll over the rest
+  of the design's time; as in a single solve, its `realized_periods` are what it decides for good (its ties and
+  fixes end with them) and the periods after them its look-ahead (new).
   The results are the same as before, roll by roll: the stochastic stage's roll k is the old solve (1) of roll k, the
   realization stage's roll k the old realization roll (`<solve>__realized_dispatch_roll_k` is now
   `<solve>_dispatch_roll_k`), except that the minimum up and down time rows between two fixed time steps are left
@@ -53,7 +55,8 @@ It turns `dispatch_realization_method` `separate_dispatch` into a market design 
   from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
   left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
   `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
-  `rolling_duration` and decision times at starts of its time steps; the realization needs its `realized_periods`.
+  `rolling_duration` (the design solve's `rolling_duration` ends the design's time, as it ends the rolls of a rolling
+  solve) and decision times at starts of its time steps; the realization needs its `realized_periods`.
   The stages write no results of their own yet; a market design contained in another solve is refused for now.
 - **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
   realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
@@ -103,7 +106,8 @@ It turns `dispatch_realization_method` `separate_dispatch` into a market design 
   decided per forecast (also a flow with a `lower_limit` or `fixed` profile, and a time step an earlier fix holds
   already).  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
   ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
-  each forecast.
+  each forecast.  In a model with delayed units it realizes each jump on the `realized: yes` branch without
+  look-ahead (note W-0594), as a rolling stochastic solve does.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 

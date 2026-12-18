@@ -9,6 +9,12 @@ A database at 88 (the v86 schema migrated to 88) gets, before step 89:
 * solve ``one`` single with ``separate_dispatch`` in ``base``, periods p1, p2, p3 and realized_periods [p2] (its
   realization dispatched p2 only, so the realization stage gets the period_timeset of p2 alone);
 * solve ``inv`` with ``invest_periods`` and ``separate_dispatch`` in ``base`` (ignored there before: within_solve);
+* solve ``bare`` with ``separate_dispatch`` in ``base`` and no ``solve_mode`` (a single solve, the default): its
+  stages get ``solve_mode`` ``single_solve`` in ``base`` (a stage without one rolls);
+* solve ``rr`` ``rolling_window`` with ``invest_periods`` (a rolling solve builds no investment, so separate_dispatch
+  acted there), ``rolling_duration`` 72 and ``separate_dispatch`` in ``base``: a market design whose stages copy
+  neither ``rolling_duration`` (the design keeps it: it ends the design's clock) nor ``invest_periods`` (a stage
+  decides no investments, as the rolls did not);
 * unit ``coal`` ``integer_fix_in_uc`` in ``a`` and ``integer`` in ``b``; unit ``gas`` ``integer``; connection
   ``line`` ``linear_fix_in_uc`` in ``base``; a group ``fix_in_uc`` already exists, so the new one is
   ``fix_in_uc_2``.
@@ -57,7 +63,7 @@ def migrated(v86_schema_db_url, tmp_path_factory) -> tuple[Path, str]:
         for alt in ("base", "sd", "a", "b"):
             if not db.get_item("alternative", name=alt):
                 db.add_alternative(name=alt)
-        for solve in ("rt", "rt_uc", "one", "inv"):
+        for solve in ("rt", "rt_uc", "one", "inv", "bare", "rr"):
             db.add_entity(entity_class_name="solve", name=solve)
         for cls, name in (("unit", "coal"), ("unit", "gas"), ("node", "n1"), ("node", "n2"),
                           ("connection", "line"), ("group", "fix_in_uc")):
@@ -75,6 +81,12 @@ def migrated(v86_schema_db_url, tmp_path_factory) -> tuple[Path, str]:
         _value(db, "solve", "one", "realized_periods", "base", Array(["p2"]))
         _value(db, "solve", "inv", "invest_periods", "base", Array(["p1"]))
         _value(db, "solve", "inv", "dispatch_realization_method", "base", "separate_dispatch")
+        _value(db, "solve", "bare", "dispatch_realization_method", "base", "separate_dispatch")
+        _value(db, "solve", "bare", "period_timeset", "base", Map(["p1"], ["ts"], index_name="period"))
+        _value(db, "solve", "rr", "solve_mode", "base", "rolling_window")
+        _value(db, "solve", "rr", "invest_periods", "base", Array(["p1"]))
+        _value(db, "solve", "rr", "rolling_duration", "base", 72.0)
+        _value(db, "solve", "rr", "dispatch_realization_method", "base", "separate_dispatch")
         _value(db, "unit", "coal", "startup_method", "a", "integer_fix_in_uc")
         _value(db, "unit", "coal", "startup_method", "b", "integer")
         _value(db, "unit", "gas", "startup_method", "base", "integer")
@@ -135,6 +147,27 @@ def test_an_investment_solve_gets_within_solve(migrated) -> None:
     assert "now have within_solve (the same model): inv" in log
 
 
+def test_a_solve_without_solve_mode_gets_single_solve_stages(migrated) -> None:
+    path, _log = migrated
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        stage = {("solve_mode", "base"): "single_solve", ("dispatch_realization_method", "base"): "within_solve",
+                 ("period_timeset", "base"): {"p1": "ts"}}
+        assert _values(db, "solve", "bare_uc") == {**stage, ("fixes", "base"): {"online": "fix_in_uc_2"}}
+        assert _values(db, "solve", "bare_dispatch") == stage
+
+
+def test_a_rolling_solve_with_invest_periods_and_rolling_duration_is_a_design(migrated) -> None:
+    path, log = migrated
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        assert _values(db, "solve", "rr") == {
+            ("solve_mode", "base"): "market_design", ("market_stages", "base"): ["rr_uc", "rr_dispatch"],
+            ("invest_periods", "base"): ["p1"], ("rolling_duration", "base"): 72.0}
+        stage = {("solve_mode", "base"): "rolling_window", ("dispatch_realization_method", "base"): "within_solve"}
+        assert _values(db, "solve", "rr_uc") == {**stage, ("fixes", "base"): {"online": "fix_in_uc_2"}}
+        assert _values(db, "solve", "rr_dispatch") == stage
+    assert "inv" in log and ", rr" not in log.split("now have within_solve (the same model):", 1)[1].splitlines()[0]
+
+
 def test_the_group_follows_the_startup_method_per_alternative(migrated) -> None:
     path, _log = migrated
     with open_database_mapping(f"sqlite:///{path}") as db:
@@ -188,3 +221,20 @@ def test_a_database_without_separate_dispatch_or_fix_in_uc_keeps_its_data(v86_sc
         assert not db.get_items("entity", entity_class_name="group")
         assert _values(db, "solve", "s") == {("dispatch_realization_method", "base"): "within_solve"}
         assert _values(db, "unit", "u") == {("startup_method", "base"): "integer"}
+
+
+def test_fix_in_uc_without_stochastic_branches_is_rewritten_without_a_notice(v86_schema_db_url, tmp_path) -> None:
+    """A deterministic database (no stochastic_branches, no separate_dispatch) with a ``linear_fix_in_uc`` unit: the
+    value becomes ``linear`` and nothing is printed about realization solves (it has none: the same model)."""
+    path = tmp_path / "db.sqlite"
+    shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
+    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        db.add_entity(entity_class_name="unit", name="u")
+        _value(db, "unit", "u", "startup_method", "base", "linear_fix_in_uc")
+        db.commit_session("v88 data")
+    log = _quiet(migrate_database, str(path), keep_copy=False)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        assert _values(db, "unit", "u") == {("startup_method", "base"): "linear"}
+        assert not db.get_items("entity", entity_class_name="group")
+    assert "startup_method members" not in log and "realization solve" not in log
