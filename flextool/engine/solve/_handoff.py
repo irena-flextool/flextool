@@ -96,29 +96,6 @@ class SolveHandoff:
     # (from its decision period while the cohort is in service).  Producer / consumer as ``realized_cohort``.
     realized_retire: pl.DataFrame | None = None
 
-    # OC1 #1 sub-slice (b) — a separate_dispatch PARENT's committed v_online
-    # over the JUMP (the whole realized window), pinned into the realized-
-    # dispatch SIBLING so the sibling dispatches realized conditions under
-    # the plan's commitment instead of re-deciding it from scratch.  Unlike
-    # ``roll_end_online`` (a single jump-end scalar per process for the next
-    # ROLL), this carries the FULL per-(process, period, step) committed
-    # schedule for the sibling of the SAME solve.  Read from a FORECAST
-    # branch (the NA-tied, well-defined value), NOT the degenerate weight-0
-    # realized branch.  Unit-count space (NOT ×unitsize).  Only the processes
-    # with startup_method linear_fix_in_uc or integer_fix_in_uc (the latter
-    # also with relaxed integers): the units online of linear and integer
-    # processes are not pinned, the realization re-decides them.
-    # Producer: parent's committed v_online_linear / v_online_integer of the
-    # process_online_fix_in_uc processes over the jump, rounded
-    # (``flex_data.snap_carried_online``: integer columns to whole units,
-    # continuous ones within the solve's feasibility tolerance of 0 to 0), as
-    # are the carried units online, start-ups / shut-downs (whole-unit
-    # together: ``round_whole_unit_events``) and the ramp flow of a unit whose
-    # carried units online went to 0 (``RealizedEnd``).
-    # Consumer: sibling's ``p_fix_online`` overlay (``online_fix_eq``).
-    # Schema: ``[process, period, step, value]``.  No file equivalent.
-    fix_online: pl.DataFrame | None = None
-
     # Storage quota imposed by parent solve on child solve — narrow
     # per-metric carriers in canonical column schema.  The trio is
     # independent (parent may set quantity-only, price-only, or any
@@ -130,6 +107,17 @@ class SolveHandoff:
     fix_storage_quantity: pl.DataFrame | None = None
     fix_storage_price: pl.DataFrame | None = None
     fix_storage_usage: pl.DataFrame | None = None
+
+    # A roll of a planning stage of a market design: the decisions its ``fixes`` select on every step of the roll,
+    # ``{decision type: frame}`` (``solve._fix_ledger.stage_schedule``: units online, flows in MW).  The cascade
+    # writes the part in the roll's delivery window to the fix ledger of the design (``_run_model``).  A roll of a
+    # design's realization: its decisions of every decision type the earlier stages fix (all entities), for the
+    # imbalance (``engine.output._market_report``).  ``None`` for every other solve.  Not a carrier: not in
+    # ``_FIELDS``.
+    stage_schedule: dict | None = None
+    # A roll of a market stage: its node prices with their branch weights (``engine.output._market_report.
+    # stage_prices``; ``None`` without duals or outside a market design).  Not a carrier.
+    stage_prices: "pl.DataFrame | None" = None
 
     # The storage level (MWh) each storage node's first step starts from: the carried state, the fix_start energy
     # (storage_state_start × capacity in service), the state of a cyclic node's wrap target, the free first state
@@ -188,7 +176,7 @@ class SolveHandoff:
 
     _FIELDS = (
         "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
-        "fix_online", "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
+        "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
     )
 
     def is_empty(self) -> bool:

@@ -18,18 +18,19 @@ Hand-derived oracles (``tests.json``: ``coal_plant`` one 500 MW unit, ``dispatch
   run without the outage; the start-ups of t19 / t20 carry to t0026 / t0027, cut at t0025: roll 5 keeps the
   carried units online at t0021-24 (their sum, roll 4's start-ups) and 0 at t0025-28.  Today both roll 5s are
   infeasible.
-* T-a2: two ``integer_fix_in_uc`` peakers of 100 MW (10 and 20 €/MWh, min_load 0.5), demand 150 MW at t1-t3,
-  balance penalties 10 000 €/MWh.  Every forecast sees both available: cheap 100 + dear 50, both online (1, 1, 1).
-  The realized branch has the cheap one unavailable at t2: its pin 1 there is infeasible (today), so it keeps its
-  pin before the outage (t1) and loses those from t2 on, decided again there: online (1, 0, 1) (t3: the cheap one
-  runs again); the dear one keeps its three pins (1, 1, 1).
+* T-a2: two ``integer`` peakers of 100 MW in the group ``fix_in_uc`` whose units online the stochastic stage of
+  ``stoch_t0_commit``'s market design fixes (10 and 20 €/MWh, min_load 0.5), demand 150 MW at t1-t3, balance
+  penalties 10 000 €/MWh.  Every forecast sees both available: cheap 100 + dear 50, both online (1, 1, 1): the
+  fixes.  The realized branch has the cheap one unavailable at t2: the realization stage lowers that fix to what the
+  step allows (availability 0 × 1 unit = 0; a market fix yields to the stage's data, W-0599) and keeps the others:
+  cheap (1, 0, 1), dear (1, 1, 1), and its units online are the fixes.
 * T-a2p (6 h, both peakers min_uptime 4 h): demand 80 MW at t1, 150 MW at t2-t6.  Every forecast: cheap alone at t1
-  (80 ≥ its min load 50; the dear one at min load would leave the cheap one 30 < 50), both online at t2-t6: pins
+  (80 ≥ its min load 50; the dear one at min load would leave the cheap one 30 < 50), both online at t2-t6: fixes
   cheap (1, 1, 1, 1, 1, 1), dear (0, 1, 1, 1, 1, 1), the dear one started at t2.  Realized: the cheap one unavailable
-  at t5-t6, the dear one at t4.  (1) the cheap one keeps its pins t1-t4 and is online exactly t1-t4; (2) the dear
-  one keeps (0, 1, 1) at t1-t3: its start-up at t2 (= t4 − 2) would need it online t2-t5, so that up-time is cut
-  at t4; online 0 at t4, then free: online again at t5-t6 (the cheap one is out, 150 MW demand): (0, 1, 1, 0, 1, 1).
-  Today the pin at t4 (dear) / t5 (cheap) is infeasible; dropping all pins would re-decide t1-t3 as well.
+  at t5-t6, the dear one at t4.  Each fix at an unavailable step is lowered to 0 and the rest kept: cheap
+  (1, 1, 1, 1, 0, 0), dear (0, 1, 1, 0, 1, 1).  The dear one's start-up at t2 would need it online t2-t5, but a
+  market stage has no minimum up-time row whose steps are all fixed (the fixes decide them), so the lowered fixes
+  are feasible and the units online equal them.
 * T-a3: no online variables, ramp_speed_down 0.002 / min (ρ̄ = 0.12 of capacity per 1 h step), horizon = jump =
   4 h, outage t0021-24.  Roll 4 ends at 0.332 (as without the outage); the carried down row would ask flow(t0021) ≥
   0.332 − 0.12 = 0.212 at availability 0.  Capped at min(0.332, 0 + 0.12): flow ≥ 0, so flow(t0021) = 0.
@@ -252,8 +253,7 @@ OUT_B = ["t0025", "t0026", "t0027", "t0028", "t0029", "t0030"]
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("toy, startup", [("oA", "integer_fix_in_uc"), ("oB", "integer_fix_in_uc"),
-                                          ("oB", "linear")])
+@pytest.mark.parametrize("toy, startup", [("oA", "integer"), ("oB", "integer"), ("oB", "linear")])
 def test_t_a1_carried_min_uptime_ends_at_the_outage(tmp_path_factory, toy, startup) -> None:
     horizon, uptime, outage = (4.0, 6.0, OUT_A) if toy == "oA" else (8.0, 8.0, OUT_B)
     kind = "_integer" if startup.startswith("integer") else "_linear"
@@ -332,10 +332,10 @@ def _rolls_with_ramp(tmp_path_factory, alt: str, values: list):
     return list(steps.values()), got
 
 
-# ─── T-a2: the realization pin yields to a realized-only outage ─────────────
+# ─── T-a2: the market fix yields to a realized-only outage ─────────────────
 
-PARENT = "stoch_rd"
-SIBLING = "stoch_rd__realized_dispatch"
+PARENT = "stoch_rd_uc_roll_0"     # the stochastic stage of the market design stoch_rd
+SIBLING = "stoch_rd_dispatch_roll_0"  # its realization stage
 
 
 def _stoch_series(per_branch: dict[str, list[float]]) -> list:
@@ -351,7 +351,8 @@ def _two_peakers(data: dict) -> None:
                         if not (set(e[1] if isinstance(e[1], list) else [e[1]]) & wind)]
     # The cheap peaker reads its availability per branch (stochastic group stoch_g).
     data["entities"] += [["unit", "dear", None], ["unit__outputNode", ["dear", "elec"], None],
-                         ["group__unit", ["stoch_g", "peaker"], None]]
+                         ["group__unit", ["stoch_g", "peaker"], None],
+                         ["group__unit", ["fix_in_uc", "peaker"], None], ["group__unit", ["fix_in_uc", "dear"], None]]
     data["entity_alternatives"] = [e for e in data.get("entity_alternatives", []) if not (set(e[1]) & wind)]
     data["entity_alternatives"] += [["unit", ["dear"], "base", True]]
     drop = {"invest_method", "invest_cost", "invest_max_total", "lifetime_technical", "discount_rate",
@@ -368,7 +369,7 @@ def _two_peakers(data: dict) -> None:
                  ["unit", u, "virtual_unitsize", b64(100.0, "float"), "base"],
                  ["unit", u, "efficiency", b64(1.0, "float"), "base"],
                  ["unit", u, "min_load", b64(0.5, "float"), "base"],
-                 ["unit", u, "startup_method", b64("integer_fix_in_uc", "str"), "base"]]
+                 ["unit", u, "startup_method", b64("integer", "str"), "base"]]
         if u == "dear":
             keep.append(["unit__outputNode", ["dear", "elec"], "other_operational_cost", b64(cost, "float"), "base"])
     keep.append(["unit", "peaker", "availability",
@@ -377,7 +378,7 @@ def _two_peakers(data: dict) -> None:
 
 
 @pytest.mark.solver
-def test_t_a2_pin_yields_to_a_realized_outage(tmp_path) -> None:
+def test_t_a2_fix_yields_to_a_realized_outage(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
@@ -402,9 +403,9 @@ def test_t_a2_pin_yields_to_a_realized_outage(tmp_path) -> None:
     assert online(steps[SIBLING], "p2035") == {"peaker": [1.0, 0.0, 1.0], "dear": [1.0, 1.0, 1.0]}
     pins = utf8(steps[SIBLING].flex_data.p_fix_online.frame)
     assert sorted(pins.select("p", "t", "value").rows()) == [
-        ("dear", "t0001", 1.0), ("dear", "t0002", 1.0), ("dear", "t0003", 1.0), ("peaker", "t0001", 1.0)]
-    assert got.names("W-0592") == ["peaker"]
-    assert "decided again from step (p2035, t0002) on" in got.detail("W-0592", "peaker")
+        ("dear", "t0001", 1.0), ("dear", "t0002", 1.0), ("dear", "t0003", 1.0),
+        ("peaker", "t0001", 1.0), ("peaker", "t0002", 0.0), ("peaker", "t0003", 1.0)]
+    assert got.names("W-0599") == ["peaker"] and got.names("W-0592") == []
 
 
 def _six_hours(data: dict) -> None:
@@ -428,7 +429,7 @@ def _six_hours(data: dict) -> None:
 
 
 @pytest.mark.solver
-def test_t_a2p_pins_before_the_outage_are_kept(tmp_path) -> None:
+def test_t_a2p_fixes_are_lowered_only_at_the_outage(tmp_path) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
@@ -455,9 +456,9 @@ def test_t_a2p_pins_before_the_outage_are_kept(tmp_path) -> None:
                                                "dear": [0.0, 1.0, 1.0, 0.0, 1.0, 1.0]}
     pins = utf8(steps[SIBLING].flex_data.p_fix_online.frame)
     assert sorted(pins.select("p", "t", "value").rows()) == [
-        ("dear", "t0001", 0.0), ("dear", "t0002", 1.0), ("dear", "t0003", 1.0),
-        *[("peaker", f"t000{i}", 1.0) for i in range(1, 5)]]
-    assert got.names("W-0592") == ["dear", "peaker"]
+        *[("dear", f"t000{i + 1}", v) for i, v in enumerate([0.0, 1.0, 1.0, 0.0, 1.0, 1.0])],
+        *[("peaker", f"t000{i + 1}", v) for i, v in enumerate([1.0, 1.0, 1.0, 1.0, 0.0, 0.0])]]
+    assert got.names("W-0599") == ["dear", "peaker"] and got.names("W-0592") == []
 
 
 # ─── T-a1x: an indirect (extraction CHP) unit ───────────────────────────────
@@ -536,8 +537,9 @@ def test_t_a2r_min_limits_level_keeps_the_pins(tmp_path) -> None:
 
     data = json.loads(T0_FIXTURE.read_text(encoding="utf-8"))
     _two_peakers(data)
-    data["parameter_values"].append(["solve", PARENT, "reduce_unit_detail_method",
-                                     b64("integers_min_limits", "str"), "base"])
+    for stage in ("stoch_rd_uc", "stoch_rd_dispatch"):
+        data["parameter_values"].append(["solve", stage, "reduce_unit_detail_method",
+                                         b64("integers_min_limits", "str"), "base"])
     for u in ("peaker", "dear"):
         data["parameter_values"].append(["unit", u, "startup_cost", b64(1.0, "float"), "base"])
     (tmp_path / "t.json").write_text(json.dumps(data), encoding="utf-8")

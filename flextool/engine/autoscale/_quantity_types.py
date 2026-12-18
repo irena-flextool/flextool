@@ -561,6 +561,14 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Hours (Required if rolling_window solve). How long into the future the roll sees
     ('rolling_solve_jump', 'solve'): QuantityType.DURATION,
     # Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Should be smaller than the horizon
+    # The market stages (data version 89): the stages of a market design, a stage's timing and its fixes.
+    ('market_stages', 'solve'): QuantityType.DIMENSIONLESS,
+    ('decision_offset', 'solve'): QuantityType.DURATION,
+    ('lead_time', 'solve'): QuantityType.DURATION,
+    ('fixing_duration', 'solve'): QuantityType.DURATION,
+    ('fixes', 'solve'): QuantityType.DIMENSIONLESS,
+    # Whether the realization of a market design releases the reserve (data version 89, keep / release).
+    ('realization_release_method', 'reserve'): QuantityType.DIMENSIONLESS,
     ('net_salvage_value', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Net salvage value: scrap value minus decommissioning cost, received once when capacity is retired.
     ('net_salvage_value', 'node'): QuantityType.PRICE_PER_STORAGE,
@@ -643,7 +651,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('startup_input_method', 'unit__inputNode'): QuantityType.DIMENSIONLESS,
     # [choice] just_input / startup_and_input / startup_only: the arc also, or only, supplies the start-up energy.
     ('startup_method', 'connection'): QuantityType.DIMENSIONLESS,
-    # Gives the connection online capacity in both directions (linear: any share; integer: whole units, a MIP; linear_fix_in_uc and integer_fix_in...
+    # Gives the connection online capacity in both directions (linear: any share; integer: whole units, a MIP). Flows and reserves...
     ('startup_method', 'unit'): QuantityType.DIMENSIONLESS,
     # Whether the unit has online variables. linear: any share of the capacity can be online. integer: whole units only (a MIP, slower to solve); ...
     ('stochastic_branches', 'solve'): QuantityType.DIMENSIONLESS,
@@ -710,11 +718,11 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('version', 'model'): QuantityType.DIMENSIONLESS,
     # Contains database version information.
     ('virtual_unitsize', 'connection'): QuantityType.POWER,
-    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer or integer_fix_in_uc) commit whole...
+    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer) commit whole units...
     ('virtual_unitsize', 'node'): QuantityType.ENERGY,
     # [MWh] Size of one unit. With it, existing is the number of units. Investments and retirements are continuous; their limits are in MWh. No va...
     ('virtual_unitsize', 'unit'): QuantityType.POWER,
-    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer or integer_fix_in_uc) commit whole...
+    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer) commit whole units...
     ('years_represented', 'solve'): QuantityType.DURATION,
     # Map to indicate how many years the period represents before the next period in the solve. Used for discounting. Can be below one (multiple p...
 }

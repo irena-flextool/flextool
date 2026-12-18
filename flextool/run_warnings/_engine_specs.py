@@ -13,6 +13,7 @@ the registry merges them.
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
+* W-0700, W-0701 the last-resort slack of the market-stage fixes: :mod:`flextool.run_warnings._market_specs`
 * W-06xx behaviour-change notices (their texts: :mod:`flextool.run_warnings._behaviour_specs`)
 * W-0660, W-0663, W-0664, W-0667, W-0668 the time windows: :mod:`flextool.run_warnings._window_specs`
 """
@@ -29,6 +30,7 @@ from flextool.run_warnings._engine_topics import (
     _STORAGE,
     _WARM,
 )
+from flextool.run_warnings._market_specs import MARKET_SPECS
 from flextool.run_warnings._window_specs import WINDOW_SPECS
 from flextool.run_warnings.registry import NOTE, WarningSpec
 
@@ -390,14 +392,14 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Fractional number of existing units",
         topic=_LIFETIME,
         body=(
-            "The unit or connection has integer online variables (whole units: `startup_method` *integer* or "
-            "*integer_fix_in_uc*), but its existing capacity divided "
+            "The unit or connection has integer online variables (whole units: `startup_method` *integer*), but its "
+            "existing capacity divided "
             "by its unit size is not a whole number of units in some period. Integer online units cannot use the "
             "fraction (below 1 the unit can never be online, which can make a minimum such as `min_instant_flow` "
             "infeasible). Without `virtual_unitsize`, one unit is the largest existing capacity over the periods. "
             "The debug log gives the counts per period.\n\n"
             "**How to fix:** set `virtual_unitsize` to the size of one unit and `existing` to the number of "
-            "units, or use `startup_method` `linear` (`linear_fix_in_uc` in place of `integer_fix_in_uc`)."
+            "units, or use `startup_method` `linear`."
         ),
     ),
     WarningSpec(
@@ -1027,27 +1029,20 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         severity=NOTE,
         entityless=True,
         body=(
-            "The realization solve takes from its stochastic solve the units online of the units and connections "
-            "with `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*, and the investments. Here there are "
-            "neither: no unit or connection with a _fix_in_uc method has units online in the realization solve "
-            "(units with *linear* or *integer* are decided again with the realized data; units without online "
-            "variables, or with `reduce_unit_detail_method` leaving them out, have none), and the stochastic solve "
-            "decides no investments (no `invest_periods` or `realized_invest_periods`; a rolling solve builds no "
-            "investment in its rolls). Storage and the other states continue from the previous realization, "
-            "not from the stochastic solve, and reserve is met again with the realized data. So the realized "
-            "results do not depend on the stochastic solve, and its forecasts only change its own results. The "
-            "realization of a single solve dispatches its committed window with the realized data and no "
-            "look-ahead; the realization added to a rolling `separate_dispatch` solve dispatches each jump with "
-            "the realized data and then looks ahead with the forecasts made at the end of the jump. Two kinds of "
-            "rolling solve keep a realization solve that does not look ahead with the forecasts: in a model with "
-            "delayed units (note W-0594) a rolling `separate_dispatch` or `within_solve` solve, and a rolling "
-            "stochastic solve followed by a realization solve you configure yourself (that solve dispatches as you configured it). "
-            "The note is printed once per realization solve.\n\n"
-            "**How to fix:** nothing, if that is meant. For a commitment made in the stochastic solve that holds "
-            "in the realization, give those units `startup_method` *integer_fix_in_uc* or *linear_fix_in_uc*. "
-            "For a rolling solve that should keep nothing of a separate unit-commitment solve, use "
-            "`dispatch_realization_method` *within_solve*: each roll is then one solve (not in a model with "
-            "delayed units, note W-0594)."
+            "The realization solve takes from its stochastic solve only the investments, and here the stochastic "
+            "solve decides none (no `invest_periods` or `realized_invest_periods`; a rolling solve builds no "
+            "investment in its rolls). The units online are decided again with the realized data, storage and the "
+            "other states continue from the previous realization, not from the stochastic solve, and reserve is "
+            "met again with the realized data. So the realized results do not depend on the stochastic solve, and "
+            "its forecasts only change its own results. The realization of a single solve dispatches its committed "
+            "window with the realized data and no look-ahead; so does each realization roll of a rolling "
+            "`within_solve` solve in a model with delayed units (note W-0594), and a realization solve you "
+            "configure yourself dispatches as you configured it. The note is printed once per realization solve.\n\n"
+            "**How to fix:** nothing, if that is meant. For a commitment made against the forecasts that holds in "
+            "the realization, make the solve a market design (`solve_mode` `market_design`): a stochastic stage "
+            "that fixes the units online of a group (`fixes`) and a realization stage. For a rolling solve, "
+            "`dispatch_realization_method` *within_solve* without delayed units realizes each jump in the roll "
+            "itself and looks ahead with the forecasts."
         ),
     ),
     WarningSpec(
@@ -1112,9 +1107,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "keeps online (for the ramp-down limit, the flow their capacity allows there is below what the limit "
             "asks for). That solve could not see the outage, because it lay "
             "beyond its horizon or only the realized data have it. FlexTool ends the carried obligation at the "
-            "first such step, and the rest of its minimum up-time is dropped. A realization solve keeps the units "
-            "online its stochastic solve committed up to such an outage and decides the unit again from the outage "
-            "on. A solve that sees an outage coming still keeps the minimum up-time: it does not start a unit it "
+            "first such step, and the rest of its minimum up-time is dropped. (The units online that a market stage "
+            "fixed are lowered to what such a step allows instead, note W-0599.) A solve that sees an outage coming still keeps the minimum up-time: it does not start a unit it "
             "cannot keep. The debug log gives the solve and the step of each unit. The note is printed once per "
             "run.\n\n"
             "**How to fix:** nothing, if the outage could not be foreseen. If it was planned, make sure the "
@@ -1138,8 +1132,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "nearest to the start of the solve, or of the roll in a rolling solve). The forecasts "
             "and the realization solve are ignored. Without a "
             "`realized: yes` branch, or at a time step no realized series covers, the run stops with an error.\n\n"
-            "**How to fix:** set `dispatch_realization_method` to `within_solve` or `separate_dispatch` to solve "
-            "the forecasts."
+            "**How to fix:** set `dispatch_realization_method` to `within_solve` to solve the forecasts, or make the "
+            "solve a market design (`solve_mode` `market_design`) with a stochastic stage."
         ),
     ),
     WarningSpec(
@@ -1158,30 +1152,6 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** nothing, if the wait-and-see value is intended. To decide one investment for every "
             "forecast at the first period, set `investments_after_reveal_period` (or leave the setting out: "
             "`operations_only`); to learn after a first period, start the forecasts at a later period."
-        ),
-    ),
-    WarningSpec(
-        code="W-0640",
-        message="investment solve '{solve}': dispatch_realization_method separate_dispatch ignored",
-        title="separate_dispatch on an investment solve",
-        topic=_SOLVES,
-        entityless=True,
-        body=(
-            "The solve is an investment solve (not rolling, with `invest_periods` or `realized_invest_periods`), "
-            "and it sets `dispatch_realization_method` `separate_dispatch`, which applies to dispatch solves only. "
-            "An investment solve does not read `dispatch_realization_method`: it solves its forecasts under its "
-            "`invest_solve_branching_method`, and with a `realized: yes` branch it gets the realization dispatch of "
-            "an investment solve under `operations_only` and `investments_after_reveal_period` (none under "
-            "`investments_at_reveal_period`, where nothing from the reveal period on can be realized). The value is "
-            "ignored.\n\n"
-            "**How to fix:** remove `dispatch_realization_method` from the solve. To dispatch in two steps, put a "
-            "dispatch solve after it in `model.solves`: no `invest_periods`, `realized_periods` = the periods to "
-            "dispatch, `stochastic_branches` with a `realized: yes` branch, `dispatch_realization_method` "
-            "`separate_dispatch`; leave those periods out of the `realized_periods` of the investment solve, but keep "
-            "them in its `realized_invest_periods`: a solve dispatches a period only after the period's investments "
-            "are realized, otherwise the run stops with an error (with `investments_after_reveal_period` these are "
-            "the periods up to the reveal period, with `investments_at_reveal_period` those before it). The dispatch "
-            "solve starts from the investments the investment solve realized."
         ),
     ),
     WarningSpec(
@@ -1208,10 +1178,12 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         severity=NOTE,
         body=(
             "The solve is a rolling solve with `stochastic_branches` and `dispatch_realization_method` "
-            "`within_solve` or `separate_dispatch`, and the model has units with a `delay`. Such a solve realizes "
-            "each jump in a realization solve that dispatches it on the realized data, continuing from the "
-            "previous realization and keeping what it inherits from the roll's stochastic solve (note W-0588): the "
-            "realization itself does not look past the jump with the forecasts made at its end. The look-ahead "
+            "`within_solve`, or the realization stage of a market design with them, and the model has units with a "
+            "`delay`. Such a solve realizes each jump in a realization solve that dispatches it on the realized "
+            "data, continuing from the previous realization and keeping what it inherits from the roll's stochastic "
+            "solve (note W-0588) or the fixes of the earlier stages: the realization itself does not look past the "
+            "jump with the forecasts made at its end (a realization stage solves its `realized: yes` branch over its "
+            "jump, as `deterministic` with `rolling_solve_horizon` = `rolling_solve_jump`). The look-ahead "
             "is not available with delays: within the roll a delay wraps the last time steps' flows back to its "
             "first ones, and the forecasts that follow the jump would all wrap into the same first time steps. The "
             "note names the delayed units and is printed once per run.\n\n"
@@ -1276,6 +1248,36 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "with an error.\n\n"
             "**How to fix:** let one solve hold the whole period (a rolling solve whose `rolling_solve_jump` is a "
             "multiple of the period's length), or use `constraint_period_method` *per_timestep*."
+        ),
+    ),
+    WarningSpec(
+        code="W-0599",
+        message="fixes of earlier market stages lowered to the data of '{solve}'",
+        title="Market stage: a fix lowered to the stage's data",
+        topic=_SOLVES,
+        severity=NOTE,
+        body=(
+            "A stage of a market design holds the units online and the flows that earlier stages fixed, but its own "
+            "data allow less at some time steps: a lower `availability` or profile (a newer forecast), an outage "
+            "that leaves fewer units able to run at their `min_load`, or a fix averaged onto a step of another "
+            "length. FlexTool lowers each such fix to what the stage allows, keeping its sign: a flow to the "
+            "capacity times availability or to the profile limit, the units online to the units available, and "
+            "where a unit's fixed flow is below the `min_load` of its fixed units online, the units online to those "
+            "the flow can keep running (and the flow to what they can produce; also where a fixed output is below "
+            "its `capacity_min_coeff` share of that `min_load`). A flow fix below a `lower_limit` or `fixed` "
+            "profile is released: the stage decides it. The stage starts from the realized storage levels, so a "
+            "fixed discharge (charge) that would take a storage below its minimum (above its maximum) is lowered "
+            "until the level stays within them; where the storage also has flows the stage decides freely, or "
+            "several fixed flows could be lowered, the flow and online fixes of the storage's units and connections "
+            "are released "
+            "for the rest of their fixing window. A fixed reserve award is lowered to what the unit or connection "
+            "can hold in the stage (`max_share` of its capacity times `availability`). A lowered fix stays lowered "
+            "for the later stages. The run log "
+            "gives each lowered or released fix: the roll, the time step, the value before and after, and the "
+            "limit.\n\n"
+            "**How to fix:** nothing, if the later stage's data are meant to differ. Otherwise check the "
+            "`availability`, the profiles and the step lengths (`new_stepduration`) of the stages, or keep the "
+            "entity out of the stage's `fixes` group (for example wind and solar units)."
         ),
     ),
     WarningSpec(
@@ -1447,4 +1449,4 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "level realised before it."
         ),
     ),
-) + WINDOW_SPECS + BEHAVIOUR_SPECS
+) + WINDOW_SPECS + BEHAVIOUR_SPECS + MARKET_SPECS

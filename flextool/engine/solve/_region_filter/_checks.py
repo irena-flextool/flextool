@@ -428,10 +428,10 @@ def _warn_integer_region(region: str, rdata: FlexData) -> None:
     names = sorted(in_region & {str(p) for f in integer_sets
                                 if f is not None and f.height > 0 for p in f.get_column("p").to_list()})
     if names:
-        msg = (f"Benders: region {region} has integer variables (startup_method integer or integer_fix_in_uc, "
+        msg = (f"Benders: region {region} has integer variables (startup_method integer, "
                f"or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
                "subproblem, which are not valid for a mixed-integer subproblem; the decomposition may stop at a "
                "wrong solution. Set reduce_unit_detail_method = integers (or a level that contains it) on the solve "
-               "to solve the regions as LPs, or use startup_method linear or linear_fix_in_uc and a non-exact "
+               "to solve the regions as LPs, or use startup_method linear and a non-exact "
                "transfer method in decomposed regions.")
         _logger.warning(f"Warning: {msg}")   # the console handler prints it (once; no extra print)

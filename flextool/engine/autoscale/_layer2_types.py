@@ -223,6 +223,12 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # The last-resort slack of a market stage's flow fix (flextool/engine/model/core/_flows.py _flow_fix_slack), in
+    # units of unitsize as v_flow.
+    "vq_flow_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # The last-resort slack of a market stage's reserve award (flextool/engine/model/_reserve_market.py), in units of
+    # unitsize as v_reserve.
+    "vq_reserve_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
 
     # ── Benders (Option C) hand-built master families.  The hand master
     # (``master="hand"``) is built AUTOSCALE-OFF, so Layer 2 never scales
@@ -343,6 +349,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # Reverse-flow capacity cap on v_flow_back for method_2way_1var_off
     # arcs (DC + non-DC).  flextool/engine/model/core/ (maxFlow_back).
     "maxFlow_back": CstrFamily(QuantityType.DIMENSIONLESS),
+    # A market stage's flow fix (flextool/engine/model/core/_flows.py _eq_flow_fix): v_flow (− v_flow_back) =
+    # the fixed MW / unitsize, unit-count space like maxFlow.
+    "flow_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
+    # A market stage's reserve award (flextool/engine/model/_reserve_market.py): v_reserve = the fixed MW / unitsize,
+    # unit-count space like reserve_process_*.
+    "reserve_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
     # Coarse processes: the arc-local rows averaged over each coarse step (Σ_t w·row_t, Σ_t w = 1) keep their
     # fine family's type.  flextool/engine/model/_coarse_flows.py add_cstr (f"{name}_coarse").  Explicit: the
     # fine-family prefixes would otherwise resolve them silently.
@@ -614,10 +626,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # c14c part B — flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
     # online__startup_<sfx> / online__shutdown_<sfx> (two >= rows).
     "online_change": CstrFamily(QuantityType.DIMENSIONLESS),
-    # OC1 #1 sub-slice (b) — separate_dispatch sibling v_online PIN
-    # (_online.py online_fix_eq_<linear|integer>; the resolver strips the UC
-    # suffix to this base).  Pins the dimensionless unit-count v_online to
-    # the parent's committed schedule.
+    # The units online a roll of a market stage holds (_online.py
+    # online_fix_eq_<linear|integer>; the resolver strips the UC suffix to
+    # this base).  Pins the dimensionless unit-count v_online to the fixed
+    # schedule.
     "online_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py (maxFlow_online_<sfx>)
     "maxFlow_online": CstrFamily(QuantityType.DIMENSIONLESS),
@@ -755,6 +767,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "non_anticipativity_online_integer": CstrFamily(None),
     "non_anticipativity_online_linear": CstrFamily(None),
     "non_anticipativity_reserve": CstrFamily(None),
+    # The flows a roll of a stochastic planning stage of a market design fixes (role market).
+    "non_anticipativity_flow": CstrFamily(None),
 
     # ── Investment non-anticipativity (cross-branch invest/divest
     # equality). RHS = 0; skip per-row.

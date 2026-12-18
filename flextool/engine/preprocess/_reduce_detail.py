@@ -160,7 +160,8 @@ ONLINE_USES: dict[str, str] = {
     "reserves": "a reserve it provides (process_reserve_upDown_node_active; kept conservatively)",
     "inertia": "inertia counted from the units online (an inertia arc at a node of an inertia group)",
     "ramp_limits": "ramp limits: the start-up and shut-down allowance reads the units started and stopped",
-    "parent_commitment": "the pin to the parent solve's commitment (p_fix_online)",
+    "parent_commitment": "the pin to an earlier solve's commitment (p_fix_online: a stochastic solve's, a market "
+                         "stage's fix)",
     "startup_energy": "a start-up draw (process_startup_node with startup_energy not 0)",
     "piecewise_linear": ("a part-load curve that burns fuel at zero output (process_piecewise with η₀ < η₁ in some "
                          "period: process_piecewise_needs_online)"),
@@ -178,7 +179,7 @@ RESERVE_FIELDS: tuple[str, ...] = (
     "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
     "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
     "p_process_reserve_upDown_node_large_failure_ratio_value",
-    "p_process_reserve_upDown_node_increase_reserve_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve", "reserve_released_dt",
 )
 INERTIA_FIELDS: tuple[str, ...] = (
     "groupInertia", "process_sink_inertia", "process_source_inertia", "pdtGroup_inertia_limit",
@@ -204,7 +205,7 @@ class ReduceReport:
 
     ``removed``: feature -> sorted names of the entities (processes, or user constraints for
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
-    ``integer_online`` (units / connections with startup_method integer or integer_fix_in_uc now continuous),
+    ``integer_online`` (units / connections with startup_method integer now continuous),
     ``exact`` (exact connections now regular), ``ramp_limits``, ``ramp_costs``, ``min_load``,
     ``capacity_min_coeff``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),

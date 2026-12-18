@@ -1,9 +1,9 @@
 """The realization roll R_k of a rolling stochastic solve: which solves get one, and the plan of each roll.
 
-A rolling stochastic solve that runs ``dispatch_realization_method`` ``within_solve`` or ``separate_dispatch``
-realizes each jump ``[s_k, s_{k+1})`` on its ``realized: yes`` branch, read as one timeline (the rule of a
-``deterministic`` solve), and looks ahead from ``s_{k+1}`` (the end of the jump) with the forecasts made there.  ``within_solve``: the realization roll is the roll itself; ``separate_dispatch``:
-the roll ``k`` of the engine-added realization solve, after the roll's fully stochastic solve (1).
+A rolling stochastic solve that runs ``dispatch_realization_method`` ``within_solve`` (a top-level solve, or the
+realization stage of a market design) realizes each jump ``[s_k, s_{k+1})`` on its ``realized: yes`` branch, read as
+one timeline (the rule of a ``deterministic`` solve), and looks ahead from ``s_{k+1}`` (the end of the jump) with the
+forecasts made there: the realization roll is the roll itself.
 
 * :func:`realization_roll_method` is the gate: the one predicate that says whether a solve has realization rolls
   (also read by ``_orchestration._guards._spawn_realized_dispatch_siblings``).  :func:`delay_gated_units` names the delayed
@@ -15,8 +15,8 @@ the roll ``k`` of the engine-added realization solve, after the roll's fully sto
   stochastic expansion and the branch-weight emit through :func:`plan_branch_rows` (no plan: the complete solve's
   rows, as before).  The realized branch of the jump comes from the plan (``RollTail.realized``), not from rows.
 * :func:`check_tail_weights` (G2b): every forecast of a planned roll has its own branch weight.
-* :func:`announce_realization_notices`: W-0635 / W-0636 and W-0594, once the plans and the expansion have passed
-  their checks.
+* :func:`announce_realization_notices`: W-0635 and W-0594, once the plans and the expansion have passed their
+  checks.
 
 The plans are made in ``native_run_model`` through the seam ``_run_model._native_run_model._roll_tail_plans``.
 """
@@ -29,7 +29,7 @@ import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 
-RollMethod = Literal["within_solve", "separate_dispatch"]
+RollMethod = Literal["within_solve"]
 RollShape = Literal["split", "seam", "deterministic"]
 
 
@@ -63,8 +63,7 @@ class RollTail:
 class RollWindow(NamedTuple):
     """The time window of realization roll ``name``: ``active`` is the roll's horizon and ``jump`` its realized part
     (``{period: [ActiveTimeEntry, ...]}`` before the stochastic expansion), ``solve`` the stochastic complete solve
-    whose ``stochastic_branches`` the roll reads.  For ``separate_dispatch`` ``name`` is the roll of the realization
-    solve and the window is that of the stochastic roll it realizes."""
+    whose ``stochastic_branches`` the roll reads."""
 
     name: str
     solve: str
@@ -77,6 +76,16 @@ def _top_level_solves(solve_cfg: Any) -> set[str]:
     for solves in (getattr(solve_cfg, "model_solve", None) or {}).values():
         top.update(solves)
     return top
+
+
+def _is_realization_stage(solve_cfg: Any, solve: str) -> bool:
+    """Whether *solve* is the realization (last) stage of a market design the model runs: its rolls run on the
+    design's clock (``_run_model._market_clock``) from the top level, as the rolls of a top-level solve do."""
+    if not getattr(solve_cfg, "market_stages", None):
+        return False
+    from flextool.engine.input._market_config import designs_in_run
+
+    return any((solve_cfg.market_stages.get(d) or [None])[-1] == solve for d in designs_in_run(solve_cfg))
 
 
 def _contained_solves(solve_cfg: Any) -> set[str]:
@@ -95,38 +104,36 @@ def delayed_units(solve_cfg: Any) -> list[str]:
 
 
 def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool = False) -> RollMethod | None:
-    """``"within_solve"`` or ``"separate_dispatch"`` when *solve* has realization rolls, else ``None``.
+    """``"within_solve"`` when *solve* has realization rolls, else ``None``.
 
-    True only for a top-level solve (in ``model.solves``, neither nested in nor containing other solves) with an
+    True only for a top-level solve (in ``model.solves`` or the realization stage of a market design, neither nested
+    in nor containing other solves) with an
     explicit ``solve_mode`` ``rolling_window``, a non-empty ``stochastic_branches`` and
-    ``dispatch_realization_method`` ``within_solve`` or ``separate_dispatch``, that has no author-declared
-    realization solve
+    ``dispatch_realization_method`` ``within_solve``, that has no author-declared realization solve
     (``_realization.configured_realization_solve``; the engine-added one is not author-declared).
     ``deterministic`` (absent or explicit; such a solve has no ``stochastic_branches`` left,
-    ``SolveConfig.apply_deterministic_realization``) and single solves get ``None``.  The engine-added realization
-    solve of a ``separate_dispatch`` solve (``realized_dispatch_parent``) takes its parent's answer.  Pass a solve,
-    not a roll: a roll name is in no ``model.solves`` and gets ``None``.  A model with delayed units
-    (:func:`delayed_units`) gets ``None`` for every solve unless *ignore_delays* (:func:`delay_gated_units`).
+    ``_deterministic_realization.apply_deterministic_realization``), single solves and realization solves
+    (``realized_dispatch_parent``) get ``None``.  Pass a solve, not a roll: a roll name is in no ``model.solves`` and
+    gets ``None``.  A model with delayed units (:func:`delayed_units`) gets ``None`` for every solve unless
+    *ignore_delays* (:func:`delay_gated_units`).
     """
     from flextool.engine.solve import _realization
 
-    parent = (getattr(solve_cfg, "realized_dispatch_parent", None) or {}).get(solve)
-    if parent is not None:
-        if solve not in (getattr(solve_cfg, "derived_solves", None) or {}):
-            return None  # an author-declared realization solve
-        method = realization_roll_method(solve_cfg, parent, ignore_delays=ignore_delays)
-        return method if method == "separate_dispatch" else None
+    if solve in (getattr(solve_cfg, "realized_dispatch_parent", None) or {}):
+        return None
     if (getattr(solve_cfg, "solve_modes", None) or {}).get(solve) != "rolling_window":
         return None
     if not (getattr(solve_cfg, "stochastic_branches", None) or {}).get(solve):
         return None
     method = solve_cfg.dispatch_realization_method_for(solve)
-    if method not in ("within_solve", "separate_dispatch"):
+    if method != "within_solve":
         return None
     # Nested solves get no plan (D11): only a contained solve has a storage-usage fix from its parent
     # (node_storage_usage_fix_le / node_balance_fix_quantity_eq_lower), and its per-path cap is computed nowhere
     # (_nested_end_rows stops at the jump end).  Lifting this needs that cap first.
-    if solve not in _top_level_solves(solve_cfg) or solve in _contained_solves(solve_cfg):
+    if solve not in _top_level_solves(solve_cfg) and not _is_realization_stage(solve_cfg, solve):
+        return None
+    if solve in _contained_solves(solve_cfg):
         return None
     if (getattr(solve_cfg, "contains_solves", None) or {}).get(solve):
         return None
@@ -153,16 +160,13 @@ def delay_gated_units(solve_cfg: Any, solve: str) -> list[str]:
 
 
 def announce_realization_notices(solve_cfg: Any) -> None:
-    """Notes W-0635 / W-0636 for the solves that the database upgrade listed (v83 part 3) and that run with the new
+    """Note W-0635 for the solves that the database upgrade listed (v83 part 3) and that run with the new
     realization, W-0637 for the solves the v84 upgrade listed that run, and W-0639 (every run) for investments that
     branch at a solve's first period (``_realization.warn_investments_branch_at_first_period``).  Called by
     ``native_run_model`` once the plans and the stochastic expansion have passed their checks: a solve stopped by a
     configuration error never gets the notice (its error explains the change).
 
-    W-0635: a solve with ``within_solve`` realization rolls.  W-0636: a ``separate_dispatch`` solve with an
-    engine-added realization solve: its solve (1) changed, and with ``separate_dispatch`` realization rolls its
-    realization also looks ahead.  A rolling one without them (delayed units, a realization solve the author
-    declared) keeps the earlier realization; the full notice says so for it.  W-0594 (every run, not only
+    W-0635: a solve with ``within_solve`` realization rolls.  W-0594 (every run, not only
     upgraded databases): a solve with an engine-added realization solve that the delayed units alone keep from
     realization rolls (:func:`delay_gated_units`).
     """
@@ -171,24 +175,14 @@ def announce_realization_notices(solve_cfg: Any) -> None:
 
     derived = getattr(solve_cfg, "derived_solves", None) or {}
     spawned = {p for s, p in (getattr(solve_cfg, "realized_dispatch_parent", None) or {}).items() if s in derived}
-    modes = getattr(solve_cfg, "solve_modes", None) or {}
+    change = "rolling_within_solve_one_solve"
     for solve in sorted(_top_level_solves(solve_cfg)):
         delayed = delay_gated_units(solve_cfg, solve) if solve in spawned else []
         if delayed:
             run_warnings.note("W-0594", delayed, solve=solve, per_run=True)
-        method = realization_roll_method(solve_cfg, solve)
-        detail = ""
-        if method == "within_solve":
-            change = "rolling_within_solve_one_solve"
-        elif solve in spawned and solve_cfg.dispatch_realization_method_for(solve) == "separate_dispatch":
-            change = "separate_dispatch_realization_looks_ahead"
-            if modes.get(solve) == "rolling_window" and method != "separate_dispatch":
-                detail = (f"Solve '{solve}' keeps the earlier realization: its realization solve dispatches each "
-                          "jump alone, without the look-ahead; only its first solve changed.")
-        else:
-            continue
-        if solve in (_behaviour_changes.marker_json(change).get("solves") or []):
-            _behaviour_changes.notice(change, "solves", [solve], detail)
+        if (realization_roll_method(solve_cfg, solve) == "within_solve"
+                and solve in (_behaviour_changes.marker_json(change).get("solves") or [])):
+            _behaviour_changes.notice(change, "solves", [solve])
     # W-0639 (every run): investments that branch at the solve's first period get no realization dispatch.
     if hasattr(solve_cfg, "solves_in_run"):
         from flextool.engine.solve import _realization
@@ -213,10 +207,8 @@ def realization_rolls(
 ) -> dict[str, list[RollWindow]]:
     """``{stochastic complete solve: [RollWindow, ...]}`` of every gated solve, rolls in run order.
 
-    ``within_solve``: each roll of the solve.  ``separate_dispatch``: each roll of its realization solve, with the
-    window of the stochastic roll it realizes (``realized_dispatch_parent`` per roll), not its own (cut to the jump).
+    ``within_solve``: each roll of the solve.
     """
-    rdp = getattr(solve_cfg, "realized_dispatch_parent", None) or {}
     out: dict[str, list[RollWindow]] = {}
     gate: dict[str, RollMethod | None] = {}
     for s in solves:
@@ -226,9 +218,6 @@ def realization_rolls(
         method = gate[cs]
         if method == "within_solve":
             out.setdefault(cs, []).append(RollWindow(s, cs, active_time_lists[s], realized_time_lists[s]))
-        elif method == "separate_dispatch" and cs in rdp and rdp.get(s) in active_time_lists:
-            uc = rdp[s]
-            out.setdefault(rdp[cs], []).append(RollWindow(s, rdp[cs], active_time_lists[uc], realized_time_lists[uc]))
     return out
 
 
@@ -258,9 +247,8 @@ def roll_tail_plan(solve_cfg: Any, rolls: list[RollWindow], timeline: list[tuple
     (``_run_model._run_timelines._solve_timelines``).  ``{}`` when the solve is not gated
     (:func:`realization_roll_method`).  Raises
     :class:`FlexToolConfigError` when the solve has no ``realized: yes`` row, when its ``realized: yes`` rows name more
-    than one branch or none lies on *timeline*, when a roll with a tail has no forecast made at the end of its jump,
-    and (``separate_dispatch``) when no forecast is made at the start of a roll (its solve (1) branches there).  The
-    authored rows are read, never changed.
+    than one branch or none lies on *timeline*, and when a roll with a tail has no forecast made at the end of its
+    jump.  The authored rows are read, never changed.
     """
     from flextool.engine.solve._stochastic import realized_analysis_times
 
@@ -305,11 +293,6 @@ def roll_tail_plan(solve_cfg: Any, rolls: list[RollWindow], timeline: list[tuple
         if steps[:len(jump)] != jump:
             raise RuntimeError(
                 f"Internal error: the jump of roll '{roll.name}' is not the start of its horizon. Please report this.")
-        if method == "separate_dispatch" and not _forecasts_at(rows, steps[0]):
-            raise _no_forecast_error(
-                name, k, jump, steps[0], "the start of the roll",
-                "the first solve of each roll of a rolling separate_dispatch solve branches into the forecasts "
-                "made at the start of the roll", "each roll starts at a time step with forecasts")
         times = tuple(realized_analysis_times(rows, timeline, steps[0]))
         if len(jump) == len(steps):
             plan[roll.name] = RollTail((), "deterministic", True, tuple(jump), None, realized, times)

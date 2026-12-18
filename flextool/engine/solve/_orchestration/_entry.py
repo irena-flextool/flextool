@@ -56,8 +56,7 @@ def _validate_model_solve(state: RunnerState) -> list[str]:
     for _s in solves:
         _invest_branching_raw_guard(state.solve, _s)
         # W4 Slice 1 Guard (fail-fast pass): reject an unrecognised
-        # dispatch_realization_method, or 'separate_dispatch' on a solve
-        # shape it does not support, for the model's top-level solves before
+        # dispatch_realization_method for the model's top-level solves before
         # any solve runs.  Like the branching pass, this only sees the
         # top-level ``solves`` array (not solves reached via
         # ``contains_solves`` recursion / rolling), so it is a convenience —

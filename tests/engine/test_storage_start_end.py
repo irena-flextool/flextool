@@ -375,12 +375,12 @@ def test_two_chains_in_one_process_start_from_fix_start(tmp_path_factory):
     assert _first_row(b[0]) == _first_row(a[0])
 
 
-def test_realized_dispatch_siblings_continue_from_the_previous_dispatch(tmp_path_factory):
-    """Rolling separate_dispatch (stochastic UC rolls 48 h / 24 h, each followed by its realised-dispatch sibling over
-    the jump), hydro_reservoir made a bind_forward_only storage with fix_start 0.5.  The first UC roll and its
-    sibling start from fix_start; every later UC roll and its sibling continue from the state the previous sibling
-    realised (the realised dispatch; the UC rolls realise nothing themselves).  A sibling never starts from its own
-    UC roll's state."""
+def test_stage_rolls_continue_from_the_previous_realization_roll(tmp_path_factory):
+    """The rolling two-stage market design of rolling_separate_dispatch (stochastic stage rolls 48 h / 24 h, each
+    followed by the realization stage's roll over the jump), hydro_reservoir made a bind_forward_only storage with
+    fix_start 0.5.  The first roll of each stage starts from fix_start; every later roll of both stages continues
+    from the state the previous realization roll realised (the stochastic stage realises nothing itself).  A
+    realization roll never starts from its own stochastic roll's state."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
@@ -403,8 +403,9 @@ def test_realized_dispatch_siblings_continue_from_the_previous_dispatch(tmp_path
     migrate_database(url)
     steps = run_chain_from_db(url, "sse_rsd", work_folder=work / "w", keep_solutions=True)
     names = list(steps)
-    sib = [n for n in names if "realized_dispatch" in n]
-    uc = [n for n in names if n not in sib]
+    sib = [n for n in names if n.startswith("1week_rolling_dispatch_roll_")]
+    uc = [n for n in names if n.startswith("1week_rolling_uc_roll_")]
+    assert len(sib) + len(uc) == len(names), names
     assert len(sib) == len(uc) > 2, names
     node = "hydro_reservoir"
     for name in (uc[0], sib[0]):

@@ -181,3 +181,36 @@ def node_period_prices(raw: pl.DataFrame, fd: "FlexData", *, inv_scale: float) -
     """``(n, d, price)`` from the raw duals ``(n, d, dual)`` of ``nodeBalancePeriod_eq`` (PRICE header above)."""
     long = raw.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("dual").cast(pl.Float64))
     return to_price(long, period_price_weight(fd), sign=1.0, inv_scale=inv_scale)
+
+
+def _node_step_duals(sol, family: str, step_col: str) -> pl.DataFrame | None:
+    """``(n, d, <step_col>, dual)`` (Utf8 keys) of the rows of the node balance family *family* of a solved LP; None
+    without such rows.  Row names are ``"<family>[n,d,t]"``; ``constraint_dual`` gives the comma-joined dims as one
+    ``key`` column."""
+    try:
+        raw = sol.constraint_dual(family)
+    except KeyError:
+        return None
+    if raw is None or raw.height == 0 or "key" not in raw.columns:
+        return None
+    raw = raw.with_columns(pl.col("key").str.split_exact(",", 2).alias("_parts"))
+    return raw.select(
+        n=pl.col("_parts").struct.field("field_0").cast(pl.Utf8),
+        d=pl.col("_parts").struct.field("field_1").cast(pl.Utf8),
+        **{step_col: pl.col("_parts").struct.field("field_2").cast(pl.Utf8)},
+        dual=pl.col("dual"),
+    )
+
+
+def solution_node_prices(sol, fd: "FlexData", *, inv_scale: float) -> pl.DataFrame:
+    """Node prices ``(n, d, t, price)`` of a solved LP (PRICE header ``price_t`` above), read from its live duals:
+    :func:`node_prices` of the node balance families the solve has (``nodeBalanceCoarse_eq`` with
+    ``fd.node_coarse_step``, ``nodeBalanceBlock_eq`` with ``fd.period_block_time``)."""
+    duals = {"nodeBalance_eq": _node_step_duals(sol, "nodeBalance_eq", "t")}
+    coarse_steps = getattr(fd, "node_coarse_step", None)
+    if coarse_steps is not None and coarse_steps.height > 0:
+        duals["nodeBalanceCoarse_eq"] = _node_step_duals(sol, "nodeBalanceCoarse_eq", "b_first")
+    block_time = getattr(fd, "period_block_time", None)
+    if block_time is not None and block_time.height > 0:
+        duals["nodeBalanceBlock_eq"] = _node_step_duals(sol, "nodeBalanceBlock_eq", "b_first")
+    return node_prices(duals, fd, inv_scale=inv_scale)

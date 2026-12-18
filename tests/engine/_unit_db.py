@@ -98,14 +98,16 @@ def add_override_alternative(data: dict, alt: str, values: list, base_chain: lis
 def make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
             values: list, base_chain: list[str],
             entities: list | None = None,
-            fixture_json: Path = BASE_FIXTURE_JSON) -> tuple[str, str]:
-    """``fixture_json`` (default ``tests.json``) + override alternative
-    ``alt`` appended to ``base_chain`` (:func:`add_override_alternative`);
+            fixture_json: Path = BASE_FIXTURE_JSON, mutate=None) -> tuple[str, str]:
+    """``fixture_json`` (default ``tests.json``), changed in place by *mutate* (a callable on the packed data) when
+    given, + override alternative ``alt`` appended to ``base_chain`` (:func:`add_override_alternative`);
     returns ``(url, scenario)``."""
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
 
     data = json.loads(Path(fixture_json).read_text(encoding="utf-8"))
+    if mutate is not None:
+        mutate(data)
     scenario = add_override_alternative(data, alt, values, base_chain, entities)
     work = tmp_path_factory.mktemp(f"{alt}_db")
     json_path = work / f"{alt}.json"
@@ -196,6 +198,58 @@ def write_run_outputs(steps: dict, work_folder: Path, scenario: str, out: Path, 
 #: Name suffix of the realization solve the engine adds after a stochastic solve with a ``realized: yes``
 #: designation (``solve._orchestration._guards._spawn_realized_dispatch_siblings``); its rolls are ``<name>_roll_<k>``.
 REALIZATION_SUFFIX = "__realized_dispatch"
+
+
+def as_single_within_solve(data: dict, solve: str, mode: str = "single_solve") -> None:
+    """The packed fixture *data* with the market design *solve* (the form data version 89 gives a ``separate_dispatch``
+    solve) made a plain *mode* solve with ``dispatch_realization_method`` ``within_solve`` again: its
+    ``market_stages`` are dropped, its ``market_design`` rows get *mode*, and each alternative of them gets the
+    method (the stages stay in the data, unused)."""
+    rows = [r for r in data["parameter_values"] if not (r[0] == "solve" and r[1] == solve
+                                                         and r[2] in ("market_stages", "dispatch_realization_method"))]
+    design = [r for r in rows if r[0] == "solve" and r[1] == solve and r[2] == "solve_mode"
+              and json.loads(base64.b64decode(r[3][0])) == "market_design"]
+    assert design, f"{solve} is no market design"
+    for r in design:
+        r[3] = b64(mode, "str")
+        rows.append(["solve", solve, "dispatch_realization_method", b64("within_solve", "str"), r[4]])
+    data["parameter_values"] = rows
+
+
+def as_market_design(data: dict, solve: str, group: str = "fix_in_uc", members: tuple = (),
+                     dispatch_periods: "tuple[str, ...] | None" = None) -> tuple[str, str]:
+    """The packed spec *data* with *solve* made the two-stage market design that data version 89 makes of a
+    ``separate_dispatch`` solve (``update_flextool.db_migration.v89_separate_dispatch``): the stages ``<solve>_uc``
+    and ``<solve>_dispatch`` copy every value of *solve* (``dispatch_realization_method`` ``within_solve``), the uc
+    stage fixes ``online`` of the group *group* (made, with the ``group__unit`` *members*), and *solve* gets
+    ``solve_mode`` ``market_design`` and ``market_stages`` in the alternative of its ``solve_mode`` (else of its
+    first value).  With *dispatch_periods* the realization stage's ``period_timeset`` keeps only those periods (the
+    upgrade does so for a single solve that realizes fewer periods than it has).  Returns the stage names."""
+    pv = data["parameter_values"]
+    own = [r for r in pv if r[0] == "solve" and r[1] == solve and r[2] != "dispatch_realization_method"]
+    mode = next((r for r in own if r[2] == "solve_mode"), None)
+    alt = (mode or own[0])[4]
+    stages = (f"{solve}_uc", f"{solve}_dispatch")
+    data["entities"] += [["solve", st, None] for st in stages]
+    if not any(e[:2] == ["group", group] for e in data["entities"]):
+        data["entities"].append(["group", group, None])
+    data["entities"] += [["group__unit", [group, m], None] for m in members]
+    rows = [r for r in pv if not (r[0] == "solve" and r[1] == solve
+                                  and r[2] in ("dispatch_realization_method", "solve_mode"))]
+    for st in stages:
+        for r in own:
+            value = r[3]
+            if st == stages[1] and dispatch_periods is not None and r[2] == "period_timeset":
+                m = json.loads(base64.b64decode(value[0]))
+                value = b64({**m, "data": [row for row in m["data"] if row[0] in dispatch_periods]}, "map")
+            rows.append(["solve", st, r[2], value, r[4]])
+        rows.append(["solve", st, "dispatch_realization_method", b64("within_solve", "str"), alt])
+    rows += [["solve", solve, "solve_mode", b64("market_design", "str"), alt],
+             ["solve", solve, "market_stages", b64({"value_type": "str", "data": list(stages)}, "array"), alt],
+             ["solve", stages[0], "fixes",
+              b64({"index_type": "str", "index_name": "decision_type", "data": [["online", group]]}, "map"), alt]]
+    data["parameter_values"] = rows
+    return stages
 
 
 def is_realization(name: str) -> bool:

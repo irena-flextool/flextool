@@ -388,13 +388,12 @@ def note_carried_obligation_cut(cases: "dict[str, str]") -> None:
 
 def cut_at_blocked(frame: "pl.DataFrame | None", blocked: "pl.DataFrame | None", dt: "pl.DataFrame | None",
                    step_duration: "object | None", link: "pl.DataFrame | None", l_max: float,
-                   cut: "list | None" = None, reached: "list | None" = None) -> "pl.DataFrame | None":
-    """*frame* ``(p, d, t, …)`` — the up-time roll carry (:func:`mintime_roll_carry`) or the realization pins —
-    without what an outage voids: the rows of a process end at the first step of *blocked* ``(p, d, t)``
+                   cut: "list | None" = None) -> "pl.DataFrame | None":
+    """*frame* ``(p, d, t, …)`` — the up-time roll carry (:func:`mintime_roll_carry`) — without what an outage
+    voids: the rows of a process end at the first step of *blocked* ``(p, d, t)``
     (:func:`cells_over_limit`) that holds one of its rows, and do not resume after it — every
     step reached along *link* from such a step (the step itself included, within *l_max* hours) loses its rows.
-    ``cut`` (a list) gets the ``(p, d, t)`` of those first blocked steps, ``reached`` (a list) the reached cells as
-    one ``(p, d, t)`` Utf8 frame.  *frame* unchanged when nothing is cut; ``None`` when nothing is left."""
+    ``cut`` (a list) gets the ``(p, d, t)`` of those first blocked steps.  *frame* unchanged when nothing is cut; ``None`` when nothing is left."""
     if frame is None or frame.height == 0 or blocked is None or blocked.height == 0 or dt is None:
         return frame
     steps, edges = _solve_steps(dt, step_duration, link, "cut_at_blocked")
@@ -415,8 +414,6 @@ def cut_at_blocked(frame: "pl.DataFrame | None", blocked: "pl.DataFrame | None",
         later = walk.filter(pl.col("elapsed") > 0.0).select("p", "i")
         cut.extend(hit.join(later, on=["p", "i"], how="anti").sort("p", "d", "t").select("p", "d", "t").rows())
     cells = walk.select("p", "i").unique()
-    if reached is not None:
-        reached.append(cells.join(steps.select("i", "d", "t"), on="i", how="inner").select("p", "d", "t"))
     out = (out.join(cells.select(pl.col("p").alias("__p"), "i"), on=["__p", "i"], how="anti", maintain_order="left")
            .select(frame.columns))
     return out if out.height > 0 else None

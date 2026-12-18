@@ -6,7 +6,7 @@ A database at 86 with a constraint ``c`` (sense less_than, constant 5 in alterna
 * the two definitions exist with no default, the value types float and map ranks 1-3, the group ``constraint`` and
   the description of the shipped schema;
 * no value is written (``c`` keeps its two values, and has no fee);
-* the step run again changes nothing; a database at 87 without a fee definition gets it back from the refresh.
+* the step run again changes nothing.
 """
 from __future__ import annotations
 

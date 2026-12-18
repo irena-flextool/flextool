@@ -39,6 +39,10 @@ r reserve, ud up/down, c commodity, i price tier.  "× unitsize" converts to MW 
   v_exact_forward[p,d,t]               exclusive_mip connection forward (a built-in storage's [_exact]
                                        charging), binary
   v_angle[n,d,t]                       voltage angle, rad in [−π, π]                          [_dc_power_flow]
+  vq_flow_fix[p,source,sink,d,t]       the part of a market stage's flow fix a roll cannot hold (declared with
+                                       flow_fix_eq); × unitsize = MW
+  vq_reserve_fix[p,r,ud,n,d,t]         the part of a market stage's reserve award a roll cannot hold (declared
+                                       with reserve_fix_eq); × unitsize = MW                  [_reserve_market]
                                        (units online, start-ups, reserves, directions, angles and the inertia /
                                        non-synchronous slacks of coarse entities: one column per coarse step)
   v_trade[c,n,d,i]                     commodity bought in tier i; × commodity unitsize = MWh [_commodity_ladder]
@@ -56,6 +60,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       stateConstantWithinBlock_eq, nodeBalanceBlock_eq (bind_intraperiod_blocks)
   Flows & capacity    maxFlow, maxFlow_negCap, maxFlow_back; maxOutputSum(_negCap);
                       combinedFlowLimit (charge + discharge of a combined_limit built-in storage);
+                      flow_fix_eq (the flows a market stage holds);
                       dc_reference_angle_eq, dc_flow_eq [_dc_power_flow]
                       (the arc-local families of coarse processes — maxFlow, maxOutputSum, conversion_indirect,
                       conversion_piecewise, minInputShare and profile_flow_* — are written once per coarse step as
@@ -82,7 +87,7 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       storage_state_end_match[_share] (forward chains whose start the solve decides);
                       storage_state_solve_horizon_reference_value
   Profiles            profile_flow_{upper_limit,lower_limit,fixed}
-  Objective           balance slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
+  Objective           balance slack penalty, flow-fix slack penalty, commodity cost and sales, CO2 price, variable cost, startup cost,
                       ramp cost, storage reference price, invest/divest annuities, existing fixed cost (optional
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]
@@ -90,6 +95,8 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       reserveBalance_*, reserve_total_upper, reserve_process_*, connection_reserve_*,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
+                      reserve_fix_eq (the reserve awards a market stage holds) + its slack penalty
+                      [_reserve_market];
                       investment floors, cumulative, group and flow-group limits [_cumulative_invest];
                       commodity_ladder_balance, ladder_tier_cap_* + tier costs [_commodity_ladder]
   Stochastic ties     non_anticipativity_* (dispatch, then investment) [_non_anticipativity]

@@ -50,7 +50,6 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
                                    "end_rank", "end_root", "end_index", "end_branch"),
     K.HANDOFF_ONLINE_HISTORY:     ("process", "period", "step",
                                    "startup", "shutdown", "duration", "hours_to_end"),
-    K.HANDOFF_FIX_ONLINE:         ("process", "period", "step", "value"),
     K.HANDOFF_CUMULATIVE_CO2:     ("group", "period", "value", "represented"),
     K.HANDOFF_CUMULATIVE_COMMODITY: ("commodity", "tier", "period",
                                       "p_ladder_cum_realized_mwh"),
@@ -83,7 +82,7 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
 # carriers).
 PIN_FIELDS: frozenset = frozenset((
     "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
-    "fix_online", "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
+    "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
 ))
 
 
@@ -93,7 +92,6 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
     ("divest_cumulative",   K.HANDOFF_DIVEST_CUMULATIVE),
     ("realized_cohort",     K.HANDOFF_REALIZED_COHORT),
     ("realized_retire",     K.HANDOFF_REALIZED_RETIRE),
-    ("fix_online",          K.HANDOFF_FIX_ONLINE),
     ("fix_storage_quantity", K.HANDOFF_FIX_STORAGE_QUANTITY),
     ("fix_storage_price",    K.HANDOFF_FIX_STORAGE_PRICE),
     ("fix_storage_usage",    K.HANDOFF_FIX_STORAGE_USAGE),

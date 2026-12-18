@@ -429,16 +429,10 @@ class FlexData:
     process_online: pl.DataFrame | None = None              # set: (p,)
     process_online_linear: pl.DataFrame | None = None        # set: (p,)
     process_online_integer: pl.DataFrame | None = None       # set: (p,)
-    # The processes whose startup_method is linear_fix_in_uc or integer_fix_in_uc (params._projection
-    # .process_online_fix_in_uc), online or not in this solve: a separate realization solve keeps their units online
-    # at the stochastic solve's value (the fix_online handoff, build_handoff_from_solution).  Read there, by
-    # solve._realization, by the units-online ties of a solve whose na_online_fix_in_uc is set and by
-    # coarse_tie_straddles (which processes such a solve ties).  A reader-less CSV reload seeds it from the dump
-    # (_csv_reload._field_seeds).
-    process_online_fix_in_uc: pl.DataFrame | None = None     # set: (p,)
-    # True in solve (1) of separate_dispatch (``solve_data/na_online_fix_in_uc``): across the forecasts only the
-    # units online of process_online_fix_in_uc are tied (model._non_anticipativity.na_role "uc_only").
-    na_online_fix_in_uc: bool = False
+    # A roll of a stochastic planning stage of a market design (``solve_data/market_ties``): (kind, p) Utf8, the
+    # decision types its stage fixes (online, flow, reserve) and the process of each, p null for every process; across
+    # the forecasts only these are tied (model._non_anticipativity.na_role "market").  None for every other solve.
+    na_market_ties: pl.DataFrame | None = None
     # True when the solve's reduce_unit_detail_method relaxes integers (preprocess._reduce_detail): v_online_integer
     # and v_exact_forward are then declared continuous.  False (default): integer as authored.
     relax_integrality: bool = False
@@ -488,13 +482,13 @@ class FlexData:
     # adjacent and is, or ends where, the carried step ends, plus the forecast branches starting with them).
     # ``None`` without a carry or where the seam is at a gap, a representative-period start or a new year.
     dt_online_carry: pl.DataFrame | None = None
-    # OC1 #1 sub-slice (b) — separate_dispatch sibling online PIN.  The
-    # parent's committed ``v_online`` over the jump (read from the
-    # ``fix_online`` handoff), pinned onto the sibling's ``v_online`` by
-    # ``online_fix_eq`` so the realized dispatch honours the plan's
-    # commitment.  ``None`` on every solve that is not a realized-dispatch
-    # sibling with a carried pin (→ byte-identical baseline path).
+    # (p, d, t), units: the units online a roll of a market stage holds (``online_fix_eq``), fixed by the earlier
+    # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_online``); ``None``
+    # on every other solve.
     p_fix_online: Param | None = None                        # (p, d, t)
+    # (p, source, sink, d, t), MW, Utf8 keys: the flows a roll of a market stage holds, fixed by the earlier planning
+    # rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_flow``); ``flow_fix_eq``.
+    p_fix_flow: Param | None = None
     # Roll carry of the minimum up / down time.  ``online_startup_history`` is the realized ``v_startup`` /
     # ``v_shutdown`` of the solve this one continues from (the ``online_history`` handoff), each step with its
     # ``hours_to_end``; ``online_min_time`` is the authored max(min_uptime, min_downtime) per online process
@@ -779,6 +773,14 @@ class FlexData:
     p_process_reserve_upDown_node_max_share: Param | None = None        # (p, r, ud, n)
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
+    # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier
+    # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_reserve``), without the
+    # released cells; ``reserve_fix_eq`` (``model._reserve_market``).
+    p_fix_reserve: Param | None = None
+    # (r, d, t), Utf8: the reserves a realization roll of a market design releases at its realized steps
+    # (``realization_release_method`` release; provider keys ``input/reserve__release_method``,
+    # ``solve_data/market_reserve_release``): no requirement rows there, the awards held at 0.
+    reserve_released_dt: pl.DataFrame | None = None
 
     # ─── Cumulative / group-invest / min-invest (read by _cumulative_invest) ─
     # Sets

@@ -535,14 +535,15 @@ def test_rank3_in_deterministic_solve_raises_no_realized_branch(tmp_path_factory
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
 
 
-def test_rank3_dispatch_sibling_uses_realized_branch(tmp_path_factory) -> None:
-    """A rolling + ``separate_dispatch`` solve's auto-spawned realization solve has no ``stochastic_branches`` of
-    its own; since 4.7.0 each of its rolls realizes the jump with its parent's realized branch (read from the roll's
-    plan) and looks ahead with the forecasts made at the end of the jump.  A rank-3 availability authored on
-    ``coal_plant`` resolves to the REALIZED branch's own value (0.73) on the jump ``period1`` (owner decision
-    #82(4): a realized branch from elsewhere still counts; only the TRUE no-realized-branch-anywhere case (above)
-    raises), not the class default (1.0) and not a raise, and to each forecast's own value on its look-ahead
-    period: upper 0.81, lower 0.62, mid 0.95 (the last roll, its jump only, has none)."""
+def test_rank3_realization_stage_uses_realized_branch(tmp_path_factory) -> None:
+    """The realization stage ``1week_rolling_dispatch`` of the rolling two-stage market design (the form of a rolling
+    ``separate_dispatch`` solve since data version 89; ``within_solve`` with the stochastic stage's branches): each
+    roll realizes the jump with the realized branch and looks ahead with the forecasts made at the end of the jump.
+    A rank-3 availability authored on ``coal_plant`` resolves to the REALIZED branch's own value (0.73) on the jump
+    ``period1`` (owner decision #82(4): a realized branch from elsewhere still counts; only the TRUE
+    no-realized-branch-anywhere case (above) raises), not the class default (1.0) and not a raise, and to each
+    forecast's own value on its look-ahead period: upper 0.81, lower 0.62, mid 0.95 (the last roll, its jump only,
+    has none)."""
     from flextool.engine import run_chain_from_db
 
     at = {f"t{s:04d}": [f"t{i:04d}" for i in range(s, 73)] for s in (1, 25, 49)}
@@ -554,13 +555,13 @@ def test_rank3_dispatch_sibling_uses_realized_branch(tmp_path_factory) -> None:
                         fixture_json=ROLLING_SEPARATE_DISPATCH_JSON)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
                               keep_solutions=True, warm=False)
-    dispatch = [s for name, s in steps.items() if "realized_dispatch" in name]
+    dispatch = [s for name, s in steps.items() if name.startswith("1week_rolling_dispatch_roll_")]
     assert dispatch, list(steps)
     want = {"period1": 0.73, "period1_upper": 0.81, "period1_lower": 0.62, "period1_mid": 0.95}
     assert len(dispatch) == 3
     for k, step in enumerate(dispatch):
         coal = {key: v for key, v in _cells(step, "p_process_availability", ["p"]).items() if key[0] == "coal_plant"}
-        assert coal, "coal_plant missing from the dispatch sibling's availability"
+        assert coal, "coal_plant missing from the realization roll's availability"
         assert {d for _p, d, _t in coal} == ({"period1"} if k == 2 else set(want)), (k, sorted(coal)[:4])
         for (_p, d, t), v in coal.items():
             assert v == pytest.approx(want[d], rel=1e-12), (k, d, t)

@@ -388,18 +388,18 @@ def emit_stochastic_invest_method(
                _to_utf8_frame(("method",), [(method,)]))
 
 
-def emit_na_online_fix_in_uc(uc_only: bool, *, provider) -> None:
-    """Emit ``solve_data/na_online_fix_in_uc``: one ``value`` row ``yes`` when the solve is solve (1) of
-    ``dispatch_realization_method`` ``separate_dispatch`` (single or rolling, the stochastic solve a realization solve
-    follows), header-only otherwise.
-
-    The non-anticipativity role of the solve (``model._non_anticipativity.na_role``): ``yes`` ties across the
-    forecasts only the units online of the ``_fix_in_uc`` units, the decisions the realization solve takes over.
-    Emitted for every solve, so a Provider shared by the sub-solves of a level never keeps a previous solve's
-    marker.
-    """
-    _emit(provider, "solve_data/na_online_fix_in_uc.csv",
-          _to_utf8_frame(("value",), [("yes",)] if uc_only else []))
+def emit_market_ties(cells: "pl.DataFrame | None", fixes: "dict[str, str] | None", *, provider) -> None:
+    """Emit what a roll of a stochastic planning stage of a market design ties across its forecasts
+    (``specs/market_simulation/m4/spec.md``): ``solve_data/market_tie_cells`` (period, step), the cells of its fans'
+    period labels that start before the later of the end of its jump and the end of its fixing window (they join
+    the non-anticipativity window, ``_per_solve.emit_per_solve_sets``), and ``solve_data/market_ties`` (kind,
+    group), the decision types the stage fixes and the group (or ``all``) of each (the role ``market``,
+    ``model._non_anticipativity.na_role``).  Header-only for every other sub-solve, so a Provider shared by the
+    sub-solves of a level never keeps a previous roll's ties."""
+    _emit(provider, f"{K.SOLVE_DATA_MARKET_TIE_CELLS}.csv",
+          cells if cells is not None else _to_utf8_frame(("period", "step"), []))
+    _emit(provider, f"{K.SOLVE_DATA_MARKET_TIES}.csv",
+          _to_utf8_frame(("kind", "group"), sorted((fixes or {}).items()) if cells is not None else []))
 
 
 def _compute_first_and_last_periods(

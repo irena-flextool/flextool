@@ -1,16 +1,16 @@
 """The realization solve of a stochastic fan (owner decision "Stochastic realization model (2026-11-01)").
 
 A stochastic solve optimises over forecasts only.  Its realized operations come from a realization solve that runs
-right after it over the same committed window, with its investments fixed and the non-anticipativity-tied units
-online of its binary units inherited (the value of the first sorted forecast, on the tied cells); linear units
-online are decided again with the realized data.  Reserve is not inherited: the
-realization solve meets the reserve requirements with its own data.  A ``realized: yes`` designation whose fan
+right after it over the same committed window, with its investments fixed; the units online and the reserve are
+decided again with the realized data (since data version 89; a commitment that the realization keeps is a market
+design's, whose realization stage holds the first sorted forecast's tied units online).  A ``realized: yes`` designation whose fan
 reaches the committed window makes the engine add that solve when none is configured.
 
 Fixtures (built from JSON, CLAUDE.md invariant 3): ``stoch_t0_commit.json`` — a single solve over ``p2035`` (3 hourly
 steps), branches ``rlz`` (realized: yes, weight 0), ``high`` / ``low`` (0.5 each) revealed at t0001; a committable
 ``peaker`` (2 units of 50 MW, min_load 0.5) backs ``wind`` (100 MW, CF rlz 0.5 / high 0.8 / low 0.0) against 100 MW
-demand; it authors ``dispatch_realization_method = separate_dispatch``, which the variants here drop.
+demand; its ``separate_dispatch`` is since data version 89 the market design ``stoch_rd`` of the single-solve
+stages ``stoch_rd_uc`` and ``stoch_rd_dispatch``, which the variants here make a single ``within_solve`` solve again.
 ``w4b_reserve_dispatch.json`` — the same structure with an up-reserve on the peaker; the reserve tests below
 rebuild its units (:func:`_reserve_variant`).
 """
@@ -34,6 +34,9 @@ RESERVE_FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "w4b_reserve_dispatch.j
 
 PARENT = "stoch_rd"
 SIBLING = "stoch_rd__realized_dispatch"
+#: The rolls of the stages of the market design stoch_rd (the fixture as it is).
+UC_ROLL = "stoch_rd_uc_roll_0"
+REAL_ROLL = "stoch_rd_dispatch_roll_0"
 ANCHOR = "p2035"
 FIRST_FORECAST = "p2035_high"       # sorted forecasts of p2035: p2035_high < p2035_low
 STEPS = ("t0001", "t0002", "t0003")
@@ -55,12 +58,12 @@ def _variant(src: Path, tmp: Path, name: str, mutate) -> Path:
     return out
 
 
-def _drop_separate_dispatch(data: dict) -> None:
-    """``within_solve`` in place of ``separate_dispatch`` (deterministic, the default since 4.7.0, would ignore the
-    forecasts)."""
-    for r in data["parameter_values"]:
-        if r[2] == "dispatch_realization_method":
-            r[3] = [base64.b64encode(json.dumps("within_solve").encode()).decode(), "str"]
+def _single_within_solve(data: dict) -> None:
+    """A single ``within_solve`` solve in place of the market design (deterministic, the default since 4.7.0, would
+    ignore the forecasts)."""
+    from tests.engine._unit_db import as_single_within_solve
+
+    as_single_within_solve(data, PARENT)
 
 
 def _set_profile(data: dict, values: dict) -> None:
@@ -140,31 +143,31 @@ def designated(tmp_path_factory):
     """The designated single solve under dispatch_realization_method within_solve (the engine adds the realization
     solve)."""
     tmp = tmp_path_factory.mktemp("realization_designated")
-    return _run(_variant(T0_FIXTURE, tmp, "designated", _drop_separate_dispatch), tmp, capture_mps=True)
+    return _run(_variant(T0_FIXTURE, tmp, "designated", _single_within_solve), tmp, capture_mps=True)
 
 
 def _binary_peaker(data: dict) -> None:
     for r in data["parameter_values"]:
         if r[1] == "peaker" and r[2] == "startup_method":
-            r[3] = [base64.b64encode(json.dumps("integer_fix_in_uc").encode()).decode(), "str"]
+            r[3] = [base64.b64encode(json.dumps("integer").encode()).decode(), "str"]
 
 
 @pytest.fixture(scope="module")
-def designated_binary(tmp_path_factory):
-    """:func:`designated` with a binary peaker (startup_method = binary; its units online are pinned) and the
-    forecast CF high 0.8 / low 0.6 (realized 0.5)."""
-    tmp = tmp_path_factory.mktemp("realization_designated_binary")
+def design_binary(tmp_path_factory):
+    """The market design (the fixture as it is) with an integer peaker in the group fix_in_uc (its units online are
+    fixed by stoch_rd_uc and held by stoch_rd_dispatch) and the forecast CF high 0.8 / low 0.6 (realized 0.5)."""
+    tmp = tmp_path_factory.mktemp("realization_design_binary")
 
     def mutate(data: dict) -> None:
-        _drop_separate_dispatch(data)
         _binary_peaker(data)
+        data["entities"].append(["group__unit", ["fix_in_uc", "peaker"], None])
         _set_profile(data, {"rlz": 0.5, "high": 0.8, "low": 0.6})
-    return _run(_variant(T0_FIXTURE, tmp, "designated_binary", mutate), tmp)
+    return _run(_variant(T0_FIXTURE, tmp, "design_binary", mutate), tmp)
 
 
 @pytest.fixture(scope="module")
 def separate(tmp_path_factory):
-    """The same solve WITH dispatch_realization_method = separate_dispatch."""
+    """The fixture as it is: the market design that separate_dispatch became."""
     tmp = tmp_path_factory.mktemp("realization_separate")
     return _run(T0_FIXTURE, tmp, capture_mps=True)
 
@@ -182,21 +185,22 @@ def test_designation_adds_the_realization_solve(designated) -> None:
 
 
 @pytest.mark.solver
-def test_auto_spawned_realization_solve_equals_separate_dispatch(designated, separate, tmp_path) -> None:
-    """The auto-spawned realization solve builds the same LP as the one separate_dispatch adds.  The stochastic
-    solve differs only by its role: under separate_dispatch (solve (1)) it ties across the forecasts only the units
-    online of _fix_in_uc units, so the linear peaker loses its non_anticipativity_online_linear rows, one per tied
-    step: the forecast pair (high, low) x the 3 committed steps = 3 rows.  Every other row, column and bound is
-    the same."""
+def test_auto_spawned_realization_solve_equals_the_market_design(designated, separate, tmp_path) -> None:
+    """The auto-spawned realization solve builds the same LP as the realization stage of the market design that
+    separate_dispatch became (no unit in fix_in_uc here, so neither holds a units online).  The stochastic solve
+    differs from the stochastic stage only by its role: the stage ties across the forecasts only what it fixes (the
+    units online of the empty group fix_in_uc), so the linear peaker loses its non_anticipativity_online_linear
+    rows, one per tied step: the forecast pair (high, low) x the 3 committed steps = 3 rows.  Every other row,
+    column and bound is the same."""
     from tests.engine import _solve_copy_models as scm
 
     _, mps_auto = designated
     _, mps_sep = separate
-    assert set(mps_auto) == set(mps_sep) == {PARENT, SIBLING}
-    assert mps_auto[SIBLING] == mps_sep[SIBLING]
+    assert set(mps_auto) == {PARENT, SIBLING} and set(mps_sep) == {"stoch_rd_uc", "stoch_rd_dispatch"}
+    assert mps_auto[SIBLING] == mps_sep["stoch_rd_dispatch"]
     lps = scm.lp_snapshot()
     parsed = {}
-    for name, raw in (("auto", mps_auto[PARENT]), ("sep", mps_sep[PARENT])):
+    for name, raw in (("auto", mps_auto[PARENT]), ("sep", mps_sep["stoch_rd_uc"])):
         (tmp_path / f"{name}.mps").write_bytes(raw)
         parsed[name] = lps.parse_mps(tmp_path / f"{name}.mps")
     auto, sep = parsed["auto"], parsed["sep"]
@@ -211,16 +215,17 @@ def test_auto_spawned_realization_solve_equals_separate_dispatch(designated, sep
 
 
 @pytest.mark.solver
-def test_realization_online_is_first_sorted_forecast(designated_binary) -> None:
-    """The realization solve's units online of a binary peaker equal the stochastic solve's first sorted forecast
-    (``p2035_high``) on the tied cells (the committed window p2035 t0001-t0003), re-keyed to the anchor period.
+def test_realization_online_is_first_sorted_forecast(design_binary) -> None:
+    """The realization stage's units online of the integer peaker of fix_in_uc equal the stochastic stage's first
+    sorted forecast (``p2035_high``) on the tied cells (the committed window p2035 t0001-t0003), under the anchor
+    period.
     Hand derivation (50 MW units, min load 25 MW, 10 €/MWh; wind free and curtailable): ``high`` needs 20 MW and
     ``low`` 40 MW of peaker.  One unit serves both (``high`` at its 25 MW min load, wind curtailed); two would hold
     50 MW of peaker output in each (+10 €/MWh on the extra), none would leave a shortfall at 10,000 €/MWh: 1 unit in
-    both forecasts, unique.  The realization (CF 0.5: 50 MW of peaker) keeps it."""
-    steps, _ = designated_binary
-    parent = _value(steps, PARENT, "v_online_integer")
-    sib = _value(steps, SIBLING, "v_online_integer")
+    both forecasts, unique.  The realization (CF 0.5: 50 MW of peaker) holds it."""
+    steps, _ = design_binary
+    parent = _value(steps, UC_ROLL, "v_online_integer")
+    sib = _value(steps, REAL_ROLL, "v_online_integer")
     for t in STEPS:
         assert _at(parent, p="peaker", d=FIRST_FORECAST, t=t) == pytest.approx(1.0, abs=1e-9)
         assert _at(sib, p="peaker", d=ANCHOR, t=t) == pytest.approx(
@@ -351,22 +356,23 @@ def test_realization_reserve_reallocated_not_pinned(tmp_path_factory) -> None:
 
 
 @pytest.mark.solver
-def test_realization_reserve_needs_commitment(tmp_path_factory) -> None:
-    """Binary units: a (10 €/MWh) and b (50 €/MWh, min_load 0.5); demand 100 MW, wind CF 0.5 in both forecasts and
+def test_realization_decides_the_commitment_again(tmp_path_factory) -> None:
+    """Integer units: a (10 €/MWh) and b (50 €/MWh, min_load 0.5); demand 100 MW, wind CF 0.5 in both forecasts and
     0.1 realized, so the net load is 50 MW forecast and 90 MW realized.
 
-    Stochastic solve: a online alone serves 50 MW and holds the 30 MW reserve in its 50 MW headroom.  b online costs
-    at least (50 − 10) · 50 = 2,000 € per step (its min_load displaces a) and buys nothing, so a = 1, b = 0 is the
-    unique commitment (a single solve wraps its first step to its last, so staying online costs no start-up).
-    Realization (a = 1, b = 0 pinned): a serves the 90 MW and holds the remaining 10 MW as reserve.  Each MW moved
-    from energy to reserve would save 5,000 € of reserve shortfall and cost 10,000 € of balance slack, so the unique
-    optimum is a flow 90, a reserve 10, b nothing, reserve shortfall 20 MW, slack 0.  Pinning a's stochastic
-    reserve (30..50 MW) would cap a at 70 MW and leave >= 20 MWh of slack per step."""
-    binary = {"startup_method": "integer_fix_in_uc"}
+    Stochastic solve: a online alone serves 50 MW and holds the 30 MW reserve in its 50 MW headroom; b online would
+    cost at least (50 − 10) · 50 = 2,000 € per step (its min_load displaces a) and buy nothing.  The realization
+    keeps no units online of it (since data version 89 only a market stage holds a commitment) and decides them
+    again: a alone would serve the 90 MW and hold 10 MW, 20 MW short at 5,000 €/MW (or 10,000 € of balance slack per
+    MWh moved); b online at its 50 MW min load leaves a 40 MW and 60 + 50 MW of headroom, at (50 − 10) · 50 = 2,000 €
+    per step.  So a = 1, b = 1, flows a 40 / b 50 (a, the cheaper, takes the rest above b's floor; b off and a off
+    are each short), the reserve met (its split between a and b costs nothing: only the sum is asserted), no
+    shortfall, no slack (a single solve's first step is a free start, so no start-up)."""
+    integer = {"startup_method": "integer"}
     steps, mps = _run_reserve(tmp_path_factory, "realization_reserve_commit", _reserve_variant(
         100.0, {"rlz": 0.1, "high": 0.5, "low": 0.5},
-        [("a", 10.0, binary, True), ("b", 50.0, {**binary, "min_load": 0.5}, True)]))
-    assert b"reserve_fix_eq" not in mps[SIBLING]
+        [("a", 10.0, integer, True), ("b", 50.0, {**integer, "min_load": 0.5}, True)]))
+    assert b"reserve_fix_eq" not in mps[SIBLING] and b"online_fix_eq" not in mps[SIBLING]
     online = _value(steps, SIBLING, "v_online_integer")
     flow = _value(steps, SIBLING, "v_flow")
     res = _value(steps, SIBLING, "v_reserve")
@@ -374,12 +380,11 @@ def test_realization_reserve_needs_commitment(tmp_path_factory) -> None:
     slack = _value(steps, SIBLING, "vq_state_up")
     for t in STEPS:
         assert _at(online, p="a", d=ANCHOR, t=t) == pytest.approx(1.0, abs=1e-6)
-        assert _at(online, p="b", d=ANCHOR, t=t) == pytest.approx(0.0, abs=1e-6)
-        assert _at(flow, p="a", d=ANCHOR, t=t) * UNIT_MW == pytest.approx(90.0, abs=1e-6)
-        assert _at(flow, p="b", d=ANCHOR, t=t) * UNIT_MW == pytest.approx(0.0, abs=1e-6)
-        assert _at(res, p="a", d=ANCHOR, t=t) * UNIT_MW == pytest.approx(10.0, abs=1e-6)
-        assert _at(res, p="b", d=ANCHOR, t=t) * UNIT_MW == pytest.approx(0.0, abs=1e-6)
-        assert _at(short, d=ANCHOR, t=t) * RESERVE_MW == pytest.approx(20.0, abs=1e-6)
+        assert _at(online, p="b", d=ANCHOR, t=t) == pytest.approx(1.0, abs=1e-6)
+        assert _at(flow, p="a", d=ANCHOR, t=t) * UNIT_MW == pytest.approx(40.0, abs=1e-6)
+        assert _at(flow, p="b", d=ANCHOR, t=t) * UNIT_MW == pytest.approx(50.0, abs=1e-6)
+        assert (_at(res, p="a", d=ANCHOR, t=t) + _at(res, p="b", d=ANCHOR, t=t)) * UNIT_MW >= RESERVE_MW - 1e-6
+        assert _at(short, d=ANCHOR, t=t) == pytest.approx(0.0, abs=1e-6)
         assert _at(slack, n="elec", d=ANCHOR, t=t) == pytest.approx(0.0, abs=1e-6)
 
 
@@ -389,7 +394,7 @@ def test_realization_reserve_needs_commitment(tmp_path_factory) -> None:
 
 def _hard_variant(cf: dict, binary: bool = False):
     def mutate(data: dict) -> None:
-        _drop_separate_dispatch(data)
+        _single_within_solve(data)
         _hard_node(data)
         _set_profile(data, cf)
         if binary:
@@ -399,23 +404,28 @@ def _hard_variant(cf: dict, binary: bool = False):
 
 @pytest.mark.solver
 def test_hard_node_realized_shortfall_raises_before_solve(tmp_path_factory) -> None:
-    """``elec`` has no balance slack; a binary peaker (2 units of 50 MW, min_load 0.5).  Forecast CF high 0.7 / low
-    0.6: the peaker serves 30 / 40 MW, which one unit can (25..50 MW).  Two units would have to run at their 50 MW
-    min load and curtail 20 / 10 MW of wind, which costs the peaker's variable cost more; none leaves a shortfall on
-    a node without slack.  So the tied commitment is 1 unit = 50 MW (unique while the peaker's cost is above 0).  Realized CF 0.0: the realized need is 100 MWh per
-    step against at most 50 (peaker) + 0 (wind) MWh, so the realization solve raises, naming the node and the first
-    step, before it is solved."""
+    """``elec`` has no balance slack; an integer peaker of 1 unit of 50 MW (min_load 0.5).  Forecast CF high 0.7 /
+    low 0.6: the peaker serves 30 / 40 MW.  Realized CF 0.0: the realized need is 100 MWh per step against at most
+    50 (the built peaker) + 0 (wind) MWh, so the realization solve raises, naming the node and the first step,
+    before it is solved."""
     from flextool.engine.input._solve_state import FlexToolConfigError
     tmp = tmp_path_factory.mktemp("realization_hard_short")
-    jf = _variant(T0_FIXTURE, tmp, "hard_short", _hard_variant({"rlz": 0.0, "high": 0.7, "low": 0.6}, binary=True))
+    mutate = _hard_variant({"rlz": 0.0, "high": 0.7, "low": 0.6}, binary=True)
+
+    def one_unit(data: dict) -> None:
+        mutate(data)
+        for r in data["parameter_values"]:
+            if r[1] == "peaker" and r[2] == "existing":
+                r[3] = [base64.b64encode(json.dumps(1.0).encode()).decode(), "float"]
+    jf = _variant(T0_FIXTURE, tmp, "hard_short", one_unit)
     with pytest.raises(FlexToolConfigError, match=r"cannot balance node 'elec'.*'p2035', step 't0001'"):
         _run(jf, tmp)
 
 
 @pytest.mark.solver
 def test_hard_node_linear_units_online_follow_the_realized_need(tmp_path_factory) -> None:
-    """The same hard node with the linear peaker (forecast CF high 0.8 / low 0.6, tied 0.8 units = 40 MW): it is not
-    pinned, so the realized CF 0.0 no longer raises.  The realization decides 2 units online (100 MW ÷ 50 MW per
+    """The same hard node with the linear peaker of 2 units (forecast CF high 0.8 / low 0.6, tied 0.8 units = 40 MW):
+    the realization decides its units online again, so the realized CF 0.0 does not raise.  The realization decides 2 units online (100 MW ÷ 50 MW per
     unit; existing 2, so unique), the peaker serves the 100 MW and there is no slack (the node has none)."""
     tmp = tmp_path_factory.mktemp("realization_hard_linear")
     jf = _variant(T0_FIXTURE, tmp, "hard_linear", _hard_variant({"rlz": 0.0, "high": 0.8, "low": 0.6}))
@@ -430,9 +440,10 @@ def test_hard_node_linear_units_online_follow_the_realized_need(tmp_path_factory
 
 
 @pytest.mark.solver
-def test_hard_node_realized_within_pin_solves(tmp_path_factory) -> None:
-    """Same binary commitment (1 unit = 50 MW); realized CF 0.55: wind ≤ 55 MW and the one unit 25..50 MW cover the
-    100 MW demand (peaker 45 MW), so the check passes and the realization solve reaches an optimum with the pin."""
+def test_hard_node_realized_within_capacity_solves(tmp_path_factory) -> None:
+    """The integer peaker of 2 units of 50 MW; realized CF 0.55: wind ≤ 55 MW and one unit 25..50 MW cover the
+    100 MW demand (peaker 45 MW; two units at their 50 MW min load would curtail wind at the peaker's cost), so the
+    check passes and the realization solve decides 1 unit online."""
     tmp = tmp_path_factory.mktemp("realization_hard_ok")
     jf = _variant(T0_FIXTURE, tmp, "hard_ok", _hard_variant({"rlz": 0.55, "high": 0.7, "low": 0.6}, binary=True))
     steps, _ = _run(jf, tmp)
@@ -683,7 +694,7 @@ def test_designation_leaves_the_stochastic_lp_unchanged(tmp_path_factory, design
     tmp = tmp_path_factory.mktemp("label_forecasts_only")
 
     def forecasts_only(data: dict) -> None:
-        _drop_separate_dispatch(data)
+        _single_within_solve(data)
         _branch_map_without(data, PARENT, "rlz")
 
     steps, mps = _run(_variant(T0_FIXTURE, tmp, "forecasts_only", forecasts_only), tmp, capture_mps=True)
@@ -872,12 +883,12 @@ def _rolling_hedge_with_period_carry(data: dict) -> None:
 
 def _rolling_online_only(data: dict) -> None:
     """``stoch_t0_commit`` as a rolling solve over a forecasts-only fan with unit commitment only: no designation,
-    no ``separate_dispatch``, no investment; horizon 2 h, jump 1 h, so every roll commits its first step inside the
+    no market design, no investment; horizon 2 h, jump 1 h, so every roll commits its first step inside the
     fan.  Each roll start t0001-t0003 has an analysis time: ``high`` (wind CF 0.8) and ``low`` (0.0), 0.5 each."""
     drop = {"invest_periods", "realized_invest_periods", "invest_method",
             "invest_cost", "discount_rate", "lifetime_technical", "invest_max_total"}
     data["parameter_values"] = [r for r in data["parameter_values"] if r[2] not in drop]
-    _drop_separate_dispatch(data)
+    _single_within_solve(data)
     steps = ("t0001", "t0002", "t0003")
 
     def enc(value, kind):

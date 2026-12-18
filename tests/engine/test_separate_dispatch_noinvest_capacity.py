@@ -12,14 +12,16 @@ could not dispatch → all demand went unserved (VOLL) / a commitment pin was in
 investments add to the existing capacity and never replace it.
 
 Fixture (``separate_dispatch_noinvest.json``, built from JSON per CLAUDE.md
-invariant 3): a fan-at-first stochastic separate_dispatch solve on ``p2035``
+invariant 3): a fan-at-first stochastic separate_dispatch solve on ``p2035`` (since data version 89 the market
+design ``stoch_rd`` of the single-solve stages ``stoch_rd_uc`` and ``stoch_rd_dispatch``, whose one roll each is
+the old solve (1) and its realization; "sibling" below is the realization stage's roll)
 (branches ``rlz`` w=0 realized / ``high`` w=0.5 / ``low`` w=0.5) over 3 steps.
 A committable ``peaker`` (existing 2 units of virtual_unitsize 50 MW = 100 MW,
 min_load 0.5, startup_cost 1, other_operational_cost 10 CUR/MWh, NO invest)
 backs ``wind`` (existing 100 MW, upper_limit, CF rlz 0.5 / high 0.8 / low 0.0)
 against 100 MW demand.
 
-Hand-calc (sibling ``stoch_rd__realized_dispatch``, realized ``rlz`` branch,
+Hand-calc (sibling ``stoch_rd_dispatch_roll_0``, realized ``rlz`` branch,
 H = 8760/3 = 2920 h/step):
   * The sibling resolves peaker's capacity ``p_entity_all_existing`` =
     2 x 50 = 100 MW and ``p_process_existing_count`` = 100 / 50 = 2 units
@@ -46,8 +48,8 @@ FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "separate_dispatch_noinvest.json"
 
 SCENARIO = "separate_dispatch_noinvest"
-PARENT = "stoch_rd"
-SIBLING = "stoch_rd__realized_dispatch"
+PARENT = "stoch_rd_uc_roll_0"
+SIBLING = "stoch_rd_dispatch_roll_0"
 
 PEAKER_EXISTING_UNITS = 2.0       # the operational existing count the fix must resolve
 PEAKER_CAPACITY_MW = 100.0        # = PEAKER_EXISTING_UNITS x virtual_unitsize 50

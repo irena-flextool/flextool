@@ -2599,13 +2599,6 @@
     [
       "dispatch_realization_methods",
       [
-        "InNlcGFyYXRlX2Rpc3BhdGNoIg==",
-        "str"
-      ]
-    ],
-    [
-      "dispatch_realization_methods",
-      [
         "ImRldGVybWluaXN0aWMi",
         "str"
       ]
@@ -3171,6 +3164,20 @@
       ]
     ],
     [
+      "realization_release_methods",
+      [
+        "ImtlZXAi",
+        "str"
+      ]
+    ],
+    [
+      "realization_release_methods",
+      [
+        "InJlbGVhc2Ui",
+        "str"
+      ]
+    ],
+    [
       "reduce_system_detail_methods",
       [
         "Im5vbmUi",
@@ -3430,6 +3437,13 @@
       ]
     ],
     [
+      "solve_mode",
+      [
+        "Im1hcmtldF9kZXNpZ24i",
+        "str"
+      ]
+    ],
+    [
       "solvers",
       [
         "ImhpZ2hzIg==",
@@ -3502,21 +3516,7 @@
     [
       "startup_methods",
       [
-        "ImxpbmVhcl9maXhfaW5fdWMi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
         "ImludGVnZXIi",
-        "str"
-      ]
-    ],
-    [
-      "startup_methods",
-      [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
         "str"
       ]
     ],
@@ -4396,7 +4396,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the online capacity of the stochastic solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
+      "[choice] Whether the connection has online capacity, and of which kind.\n- `no_startup` (default): the connection has **no** online capacity.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- The online capacity **limits** the flows and reserves in both directions, with no minimum load.\n- It is **not allowed** on the lines of a `dc_power_flow_with_angles` group.",
       "tech_advanced"
     ],
     [
@@ -5217,7 +5217,7 @@
       "model",
       "version",
       [
-        "ODguMA==",
+        "ODkuMA==",
         "float"
       ],
       null,
@@ -5366,6 +5366,17 @@
       null,
       "[-] Profile values as shares of capacity, e.g. 0.3 for 30%, such as the capacity factor of wind power.\n- The entities linked to the profile use it by their **`profile_method`**.\n- Constant, period, time, period+time or stochastic time.",
       "basics"
+    ],
+    [
+      "reserve",
+      "realization_release_method",
+      [
+        "ImtlZXAi",
+        "str"
+      ],
+      "realization_release_methods",
+      "[choice] Whether the realization of a market design keeps or releases the reserve that earlier stages fixed.\n- `keep` (default): the realization **holds** the fixed awards and meets the requirement.\n- `release`: at its realized steps the requirement and the awards go, so the capacity **produces energy**.\n- Only the last market stage releases, and other solves ignore it.",
+      "reserve"
     ],
     [
       "reserve__upDown__connection__node",
@@ -5600,6 +5611,17 @@
     ],
     [
       "solve",
+      "decision_offset",
+      [
+        null,
+        null
+      ],
+      null,
+      "[hours] First decision time of a market stage, from the first step of its market design.\n- An offset of 12 is 12:00 only if the timeline **starts at midnight**.\n- **No value** means 0.\n- Constant.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
       "decomposition",
       [
         "Im5vbmUi",
@@ -5617,7 +5639,29 @@
         "str"
       ],
       "dispatch_realization_methods",
-      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a realization solve dispatches.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "[choice] How a solve with `stochastic_branches` is solved.\n- `deterministic` (default): the forecasts are **ignored**, and the solve uses the `realized: yes` branch.\n- `within_solve`: the forecasts are **solved together**, and the `realized: yes` branch is realized.\n- An **investment solve** ignores it and follows `invest_solve_branching_method`.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "fixes",
+      [
+        null,
+        null
+      ],
+      null,
+      "[name] What a market stage fixes for the later stages: a group of entities or **all** per decision type.\n- Decision types: `online`, `reserve` and `flow`.\n- **No value** means every decision type for **all**, and an empty map fixes nothing.\n- Index: decision type, value: group name or **all**.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "fixing_duration",
+      [
+        null,
+        null
+      ],
+      null,
+      "[hours] How long the fixes of a market stage hold from the delivery start.\n- **No value** means the stage's `rolling_solve_jump`.\n- It must be **at least** the `rolling_solve_jump`, so that the fixes leave no gap.\n- Constant.",
       "solve_advanced"
     ],
     [
@@ -5640,6 +5684,28 @@
       ],
       "invest_solve_branching_methods",
       "[choice] Which investment decisions the forecast branches of an investment solve share.\n- `operations_only` (default): the investments of **every period** are one plan for all branches.\n- `investments_after_reveal_period`: the investments up to and including the **reveal period** are shared.\n- `investments_at_reveal_period`: the investments **before** the reveal period are shared.\n- The **reveal period** is the period where the forecasts start.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "lead_time",
+      [
+        null,
+        null
+      ],
+      null,
+      "[hours] Time from a market stage's decision to the start of the delivery it fixes.\n- **No value** means 0: the delivery starts at the decision.\n- The **last** stage has none.\n- Constant.",
+      "solve_advanced"
+    ],
+    [
+      "solve",
+      "market_stages",
+      [
+        null,
+        null
+      ],
+      null,
+      "[name] Market stages of a `market_design` solve, in the order they run at one clock time.\n- A stage is a `rolling_window` or `single_solve` solve (no `solve_mode`: it rolls), not in `model.solves`.\n- The **last** stage is the realization: it fixes everything and has no `lead_time`.\n- Array.",
       "solve_advanced"
     ],
     [
@@ -5782,7 +5848,7 @@
         "str"
       ],
       "solve_mode",
-      "[choice] Whether the solve is one problem or a sequence of rolling windows.\n- `single_solve` (default): the solve is **one** problem.\n- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.",
+      "[choice] Whether the solve is one problem, a sequence of rolling windows or a market design.\n- `single_solve` (default): the solve is **one** problem.\n- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.\n- `market_design`: the solve runs the **market stages** of `market_stages` on one clock.",
       "solve_basics"
     ],
     [
@@ -7168,7 +7234,7 @@
         "str"
       ],
       "startup_methods",
-      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.\n- `linear_fix_in_uc`: as `linear`, and a realization solve **keeps** the units online that the stochastic solve chose.\n- `integer_fix_in_uc`: as `integer`, and a realization solve **keeps** the units online that the stochastic solve chose.",
+      "[choice] Whether the unit has online variables, and of which kind.\n- `no_startup` (default): the unit has **no** online variables.\n- `linear`: **any share** of the capacity can be online.\n- `integer`: only **whole units** are online, a MIP that is slower to solve.",
       "tech_advanced"
     ],
     [
@@ -8905,6 +8971,12 @@
       3
     ],
     [
+      "reserve",
+      "realization_release_method",
+      "str",
+      0
+    ],
+    [
       "reserve__upDown__connection__node",
       "increase_reserve_ratio",
       "float",
@@ -9056,6 +9128,12 @@
     ],
     [
       "solve",
+      "decision_offset",
+      "float",
+      0
+    ],
+    [
+      "solve",
       "decomposition",
       "str",
       0
@@ -9064,6 +9142,18 @@
       "solve",
       "dispatch_realization_method",
       "str",
+      0
+    ],
+    [
+      "solve",
+      "fixes",
+      "map",
+      1
+    ],
+    [
+      "solve",
+      "fixing_duration",
+      "float",
       0
     ],
     [
@@ -9083,6 +9173,18 @@
       "invest_solve_branching_method",
       "str",
       0
+    ],
+    [
+      "solve",
+      "lead_time",
+      "float",
+      0
+    ],
+    [
+      "solve",
+      "market_stages",
+      "array",
+      1
     ],
     [
       "solve",
@@ -15188,7 +15290,7 @@
       "coal_plant",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "coal_min_load_MIP"
@@ -15788,7 +15890,7 @@
       "steam_1",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "must_run_fleet_two_online"
@@ -15798,7 +15900,7 @@
       "steam_1",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "must_run_min_load_only"
@@ -15868,7 +15970,7 @@
       "steam_2",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "must_run_fleet_two_online"
@@ -15878,7 +15980,7 @@
       "steam_2",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "must_run_min_load_only"
@@ -15948,7 +16050,7 @@
       "steam_3",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "must_run_fleet_two_online"
@@ -15958,7 +16060,7 @@
       "steam_3",
       "startup_method",
       [
-        "ImludGVnZXJfZml4X2luX3VjIg==",
+        "ImludGVnZXIi",
         "str"
       ],
       "must_run_min_load_only"

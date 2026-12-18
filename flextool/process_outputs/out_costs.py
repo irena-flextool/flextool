@@ -2,6 +2,7 @@ import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
 from flextool.process_outputs.out_fees import fee_cost_lines
+from flextool.process_outputs.out_market import fix_slack_cost_lines
 from flextool.process_outputs.out_storage import by_storage, storage_flows
 
 
@@ -79,6 +80,10 @@ def cost_summaries(par, s, v, r, debug):
         costs_dt['downward reserve slack penalty'] = r.costPenalty_reserve_upDown_dt.xs('down', level='updown', axis=1).sum(axis=1)
     except KeyError:
         costs_dt['downward reserve slack penalty'] = 0.0
+    # The last-resort slacks of the fixes of a market design's stages (out_market): a line only in a run that used
+    # one.
+    for line, cost in fix_slack_cost_lines(v, costs_dt.index).items():
+        costs_dt[line] = cost
     # The compliance fees (out_fees): a line only in a run with a fee, so the tables of the other runs keep their
     # columns.  Not slack penalties: their own lines.
     fee_dt, _fee_period = fee_cost_lines(v, par, costs_dt.index)

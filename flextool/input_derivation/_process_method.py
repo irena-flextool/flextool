@@ -62,7 +62,7 @@ def write_startup_classes(provider) -> None:
     sm = provider.get("input/process__startup_method")
     if sm is None or "startup_method" not in sm.columns:
         return
-    classes = {raw: cls for raw, (cls, _fix) in STARTUP_CLASSES.items() if raw != cls}
+    classes = {raw: cls for raw, cls in STARTUP_CLASSES.items() if raw != cls}
     provider.put("input/process__startup_method", sm.with_columns(
         pl.col("startup_method").cast(pl.Utf8).replace(classes).cast(sm.schema["startup_method"])))
 
@@ -252,7 +252,7 @@ def derive_process_method(
         is_multi_line = process_class == "unit" and process_name in multi_line
         fork = "fork_yes" if (n_sources > 1 or n_sinks > 1 or is_delayed or is_multi_line) else "fork_no"
 
-        key = (ct, startup_class(startup)[0], fork)
+        key = (ct, startup_class(startup), fork)
         method = METHODS_MAPPING.get(key)
         if method is None:
             run_warnings.warn("W-0227", process_name, details={
@@ -283,7 +283,7 @@ def derive_process_method(
              for name in MIN_TIME_ENABLES}
     process_min_uptime, process_min_downtime = gated["min_uptime"], gated["min_downtime"]
     _warn_min_time_not_enabled(backend, times, gated, minimum_time_method_map, set(explicit_mtm),
-                               {u for u in units if startup_class(startup_method_map.get(u, "no_startup"))[0]
+                               {u for u in units if startup_class(startup_method_map.get(u, "no_startup"))
                                 != "no_startup"})
 
     provider.put(

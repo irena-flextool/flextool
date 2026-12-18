@@ -31,26 +31,29 @@ def arr(values: list[str]) -> api.Array:
     return api.Array(list(values))
 
 
-def build_db(tmp_dir: Path, solves: dict[str, dict]) -> str:
-    """Build the database in *tmp_dir* and return its URL; the scenario is :data:`SCENARIO`."""
+def build_db(tmp_dir: Path, solves: dict[str, dict], *, model_solves: list[str] | None = None,
+             groups: tuple[str, ...] = (), extensions: tuple[str, ...] | None = None) -> str:
+    """Build the database in *tmp_dir* and return its URL; the scenario is :data:`SCENARIO`.  ``model.solves`` is
+    *model_solves* (default: every solve of *solves*); *groups* are empty ``group`` entities; *extensions* the
+    installed extensions (default: every one)."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
 
     db_path = Path(tmp_dir) / "tiny.sqlite"
-    initialize_database(str(SCHEMA_JSON), str(db_path))
+    initialize_database(str(SCHEMA_JSON), str(db_path), extensions=extensions)
     url = f"sqlite:///{db_path.resolve().as_posix()}"
 
     entities = [
         ("model", "flextool"), ("timeline", "tl"), ("timeset", "rp"), ("timeset", "full"),
         ("node", "n"), ("unit", "gen"), ("unit__outputNode", ("gen", "n")),
-    ] + [("solve", s) for s in solves]
+    ] + [("solve", s) for s in solves] + [("group", g) for g in groups]
     rp_weights = api.Map(
         ["t1", "t3"],
         [tmap({"t1": 1.0}, "representative_period"), tmap({"t1": 1.0}, "representative_period")],
         index_name="base_period",
     )
     values = [
-        ("model", "flextool", "solves", arr(list(solves))),
+        ("model", "flextool", "solves", arr(list(solves) if model_solves is None else model_solves)),
         ("timeline", "tl", "timestep_duration", tmap({t: 1.0 for t in DEMAND})),
         ("timeset", "rp", "timeline", "tl"),
         ("timeset", "rp", "timeset_duration", tmap({"t1": 2.0})),

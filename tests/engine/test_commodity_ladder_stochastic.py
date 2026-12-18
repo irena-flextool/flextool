@@ -598,13 +598,25 @@ FUEL_ENTITIES = [["commodity", "fuel", None], ["node", "fuel_node", None],
                  ["commodity__node", ["fuel", "fuel_node"], None], ["unit__inputNode", ["thermal", "fuel_node"], None]]
 
 
+def _on_stages(rows: list, solve: str) -> list:
+    """The ``solve`` rows of *solve* in *rows* given to both stages of the market design that data version 89 makes of
+    a ``separate_dispatch`` solve (``tests.engine._unit_db.as_market_design``), the other rows as they are."""
+    out = []
+    for r in rows:
+        if r[:2] == ["solve", solve]:
+            out += [["solve", f"{solve}{suffix}", *r[2:]] for suffix in ("_uc", "_dispatch")]
+        else:
+            out.append(r)
+    return out
+
+
 def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> dict:
-    """``stoch_two_period.json`` as a rolling ``separate_dispatch`` solve (horizon = jump = 3 h, one roll per period)
+    """``stoch_two_period.json`` as the market design of a rolling ``separate_dispatch`` solve (data version 89: the
+    stages ``stoch_2p_uc`` and ``stoch_2p_dispatch``, horizon = jump = 3 h, one roll per period)
     with a forecast fan revealed at the start of each period (realized designation + forecasts high/low), and the
     thermal unit burning ``fuel`` bought on a cumulative ladder (tier 1 at 5 up to ``quantity``, tier 2 at 7
-    unlimited).  Since 4.7.0 the first solve of each roll of a rolling ``separate_dispatch`` solve fans out at the
-    roll's start (a rolling ``within_solve`` roll whose horizon is its jump has no forecasts); its realization roll
-    reads the ``realized`` wind series, made at t0001 with the ``high`` values (0.6 in p2035, 0.5 in p2040).  Every
+    unlimited).  Each roll of the stochastic stage fans out at the roll's start (a rolling ``within_solve`` roll whose
+    horizon is its jump has no forecasts); the realization stage's roll reads the ``realized`` wind series, made at t0001 with the ``high`` values (0.6 in p2035, 0.5 in p2040).  Every
     series is also made at t0004 over p2040 with the same values, so the fan of the p2040 roll reads a forecast made
     at its own start for its whole horizon (item 307)."""
     def at(step: str, realized: str, weight: float) -> dict:
@@ -625,8 +637,9 @@ def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> d
 
     wind = {"index_type": "str", "data": [["high", series(0.6, 0.5)], ["low", series(0.2, 0.1)],
                                           ["realized", series(0.6, 0.5)]]}
+    from tests.engine._unit_db import as_market_design
+
     values = [["solve", "stoch_2p", "solve_mode", b64("rolling_window", "str")],
-              ["solve", "stoch_2p", "dispatch_realization_method", b64("separate_dispatch", "str")],
               ["profile", "wprof", "profile", b64(wind, "map")],
               ["solve", "stoch_2p", "rolling_solve_horizon", b64(3.0, "float")],
               ["solve", "stoch_2p", "rolling_solve_jump", b64(3.0, "float")],
@@ -634,8 +647,9 @@ def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> d
               ["node", "fuel_node", "node_type", b64("commodity", "str")],
               ["commodity", "fuel", "price_method", b64("price_ladder_cumulative", "str")],
               ["commodity", "fuel", "price_ladder_cumulative", b64(tiers, "map")]]
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, entities=FUEL_ENTITIES,
-                        base_chain=TWO_PERIOD_CHAIN, fixture_json=TWO_PERIOD_JSON)
+    url, scen = make_db(tmp_path_factory, alt=alt, values=_on_stages(values, "stoch_2p"), entities=FUEL_ENTITIES,
+                        base_chain=TWO_PERIOD_CHAIN, fixture_json=TWO_PERIOD_JSON,
+                        mutate=lambda d: as_market_design(d, "stoch_2p"))
     return run(tmp_path_factory, url, scen)
 
 
@@ -666,13 +680,13 @@ def test_rolling_path_tier_cap_counts_finished_periods(tmp_path_factory) -> None
 
     quantity = 1.0e5
     steps = _two_period_rolling_ladder(tmp_path_factory, "ladder_two_period_roll", quantity)
-    bought0 = _v_trade(steps["stoch_2p__realized_dispatch_roll_0"]).filter(
+    bought0 = _v_trade(steps["stoch_2p_dispatch_roll_0"]).filter(
         (pl.col("c") == "fuel") & (pl.col("i") == "1"))
     assert set(bought0["d"]) == {"p2035"}
     r0 = float(bought0["value"].sum())
     assert r0 == pytest.approx(quantity * 3 / 8760, rel=1e-9)
 
-    fd = steps["stoch_2p_roll_1"].flex_data
+    fd = steps["stoch_2p_uc_roll_1"].flex_data
     assert "p2035" not in set(utf8(fd.period_in_use_set)["d"])
     assert set(utf8(fd.d_leaf).iter_rows()) == set(utf8(_hand_d_leaf(fd, "p2040")).iter_rows())
 
@@ -761,17 +775,16 @@ def _weekly_wind() -> list:
 
 
 def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
-    """A rolling ``separate_dispatch`` solve of one roll (horizon = jump = 168 h): its first solve is that of the
-    single ``separate_dispatch`` solve of the same week: the same scenario paths, and the same per-path cumulative
-    tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
+    """The market design of a rolling ``separate_dispatch`` solve (data version 89) with stages of one roll (horizon =
+    jump = 168 h): its stochastic stage's roll is that of the design with single-solve stages over the same week: the
+    same scenario paths, and the same per-path cumulative tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
     forecasts.)  The wind of every branch is given as one series made at t0001 over the whole week (the fixture's
     series, joined), the only analysis time of the fan, which the realization rolls read too."""
     from tests.engine._lp_rows import row_bounds
-    from tests.engine._unit_db import last_stochastic, without_realization
+    from tests.engine._unit_db import as_market_design
 
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]]
     values = (_gas_ladder("price_ladder_cumulative", 1.0e6) + [_single_reveal_branches(), _weekly_wind()]
-              + [["solve", ROLL_SOLVE, "dispatch_realization_method", b64("separate_dispatch", "str")]]
               + [["commodity", "gas", "co2_content", b64(0.2, "float")],
                  ["group", "co2_limit", "co2_method", b64("total", "str")],
                  ["group", "co2_limit", "co2_max_total", b64(1.0e7, "float")]])
@@ -780,12 +793,13 @@ def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     single = [["solve", ROLL_SOLVE, "solve_mode", b64("single_solve", "str")]]
     fds, names = {}, {}
     for alt, extra in (("fan_one_roll", one_roll), ("fan_single", single)):
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values + extra, entities=entities,
-                            base_chain=CHAIN_ROLL, fixture_json=STOCHASTICS_JSON)
+        url, scen = make_db(tmp_path_factory, alt=alt, values=_on_stages(values + extra, ROLL_SOLVE),
+                            entities=entities, base_chain=CHAIN_ROLL, fixture_json=STOCHASTICS_JSON,
+                            mutate=lambda d: as_market_design(d, ROLL_SOLVE))
         steps = run(tmp_path_factory, url, scen)
-        names[alt] = list(without_realization(steps))
-        fds[alt] = last_stochastic(steps).flex_data
-    assert names == {"fan_one_roll": [f"{ROLL_SOLVE}_roll_0"], "fan_single": [ROLL_SOLVE]}
+        names[alt] = list(steps)
+        fds[alt] = steps[f"{ROLL_SOLVE}_uc_roll_0"].flex_data
+    assert names == {alt: [f"{ROLL_SOLVE}_uc_roll_0", f"{ROLL_SOLVE}_dispatch_roll_0"] for alt in names}
 
     def leaves(fd) -> set:
         return set(utf8(fd.d_leaf).iter_rows())

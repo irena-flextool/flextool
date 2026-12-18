@@ -491,6 +491,12 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     from flextool.engine.output._priced_limits_report import read_priced_limits_parts
 
     v.priced_limits = read_priced_limits_parts(parquet_dir, solve_order)
+    # The stages of a market design (engine.output._market_report): schedules, stage prices and imbalance (each None
+    # without a market design) and the cost of the fixes' last-resort slacks (None without a slack used).
+    from flextool.engine.output._market_report import read_fix_slack_parts, read_market_parts
+
+    v.market = read_market_parts(parquet_dir)
+    v.market_fix_slack = read_fix_slack_parts(parquet_dir, solve_order)
 
     # ``group_entity_invest`` is set by the caller (``read_variables``) from the
     # sub-solve's FlexDataProvider — item 163 addendum; no polars producer

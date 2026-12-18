@@ -183,6 +183,13 @@ class TimeSeriesResults:
     CO2_d: pd.DataFrame | None = None
     CO2_d_g: pd.DataFrame | None = None
     group_co2_plan_dt_gp: pd.DataFrame | None = None
+    market_online_dt_e: pd.DataFrame | None = None
+    market_flow_dt_eee: pd.DataFrame | None = None
+    market_reserve_dt_eppe: pd.DataFrame | None = None
+    market_prices_dt_e: pd.DataFrame | None = None
+    market_imbalance_online_dt_e: pd.DataFrame | None = None
+    market_imbalance_flow_dt_eee: pd.DataFrame | None = None
+    market_imbalance_reserve_dt_eppe: pd.DataFrame | None = None
     co2_price_period_d_g: pd.DataFrame | None = None
     co2_price_total_d_g: pd.DataFrame | None = None
     process_co2_d_eee: pd.DataFrame | None = None

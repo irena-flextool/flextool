@@ -19,6 +19,9 @@ W-0500..W-0599  ``flextool/run_warnings/_engine_specs.py``             the engin
 W-0600..W-0699  ``flextool/run_warnings/_behaviour_specs.py``          behaviour-change notices (merged into
                                                                        ``ENGINE_SPECS``; their texts are also
                                                                        read by ``engine/_behaviour_changes``)
+W-0700..W-0999  ``flextool/run_warnings/_engine_specs.py``             the engine, continued (W-070x: the
+                                                                       fixes of market stages, in
+                                                                       ``_market_specs.py``)
 ==============  =====================================================  =======================================
 
 Each module states its sub-ranges; the codes of all of them are merged into :data:`WARNINGS`.
@@ -143,7 +146,7 @@ WARNINGS: dict[str, WarningSpec] = {spec.code: spec for spec in sorted(_SPECS + 
                                                                    key=lambda s: s.code)}
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
-RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316"})
+RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640"})
 
 
 def docs_url(code: str) -> str:

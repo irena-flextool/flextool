@@ -9,6 +9,7 @@ from flextool.engine.model import _non_anticipativity
 from flextool.engine.model import _online
 from flextool.engine.model import _period_rows
 from flextool.engine.model import _reserve
+from flextool.engine.model import _reserve_market
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
 from flextool.engine.model import _storage_ties
@@ -28,7 +29,7 @@ from flextool.engine.model.core._node_balance import (
     _eq_node_balance_period,
     _eq_storage_usage_fix,
 )
-from flextool.engine.model.core._flows import _eq_max_flow, _eq_max_output_sum
+from flextool.engine.model.core._flows import _eq_flow_fix, _eq_max_flow, _eq_max_output_sum
 from flextool.engine.model.core._ramp import _eq_ramp, _eq_ramp_cost
 from flextool.engine.model.core._invest import (
     _eq_invest_max_units,
@@ -58,6 +59,7 @@ from flextool.engine.model.core._storage_holding import _eq_storage_holding
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._objective import (
     _obj_balance_slack,
+    _obj_flow_fix_slack,
     _obj_co2_price,
     _obj_co2_price_noEff,
     _obj_commodity,
@@ -131,6 +133,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_block_coupling,
         _eq_max_flow,
         _eq_max_output_sum,
+        _eq_flow_fix,                    # market-stage flow fixes
         _dc_power_flow.add_constraints,
         _online.add_constraints,         # incl. online_fix_eq
         _exact.add_constraints,
@@ -166,6 +169,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _profile_fees.add_constraints,
         # ── core objective terms ──
         _obj_balance_slack,
+        _obj_flow_fix_slack,
         _obj_commodity,
         _obj_co2_price,
         _obj_co2_price_noEff,
@@ -186,6 +190,8 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _group_slack.objective_terms,
         _reserve.add_constraints,
         _reserve.objective_terms,
+        _reserve_market.add_constraints,  # market-stage reserve awards
+        _reserve_market.objective_terms,
         _cumulative_invest.add_constraints,
         _cumulative_invest.objective_terms,
         _commodity_ladder.add_constraints,

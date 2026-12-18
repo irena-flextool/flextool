@@ -13,18 +13,20 @@ from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v8
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
 from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
+from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
 
 
-def _rerun_v87_v88(db) -> None:
-    """Steps 87 and 88, the unreleased steps of 4.8.0, run again on the master template."""
+def _rerun_v87_v89(db) -> None:
+    """Steps 87 and 88 (4.8.0, not released yet) and 89 (4.9.0) run again on the master template."""
     _migrate_v87_schema_batch(db)
     _migrate_v88_schema_batch(db)
+    _migrate_v89_schema_batch(db)
 
 
-#: The unreleased schema steps of the current data version.  The template sync reruns them on the master template, so
-#: that schema entries appended to their tables after the version was first stamped reach the shipped schema (a
-#: database at the current version is otherwise not migrated again).  4.8.0 has two: 87 (its tables) and 88.
-RERUNNABLE_HEAD_STEP: dict[int, Callable] = {88: _rerun_v87_v88}
+#: The unreleased schema steps.  The template sync reruns them on the master template, so that schema entries
+#: appended to their tables after the version was first stamped reach the shipped schema (a database at the current
+#: version is otherwise not migrated again): 89 (4.9.0), and 87 and 88 while 4.8.0 is not released.
+RERUNNABLE_HEAD_STEP: dict[int, Callable] = {89: _rerun_v87_v89}
 
 
 def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set], frozenset[str]] | None:
@@ -93,13 +95,13 @@ def schema_differs_ro(path) -> bool | None:
 
 def _head_superseded() -> dict[tuple[str, str], list[tuple[str | None, str]]]:
     """The superseded shipped ``(default, description)`` pairs that the refresh of the current data version replaces,
-    per definition.  None at 88: no 4.8.0 shipped pair is superseded other than through step 87."""
+    per definition.  None at 89: no 4.9.0 shipped pair is superseded."""
     return {}
 
 
 def _head_superseded_texts() -> dict[tuple[str, str], tuple[str, str]]:
     """``{(class, name): (old, new)}``: the superseded shipped descriptions that the refresh of the current data
-    version replaces by text alone, whatever the default.  None at 88."""
+    version replaces by text alone, whatever the default.  None at 89."""
     return {}
 
 

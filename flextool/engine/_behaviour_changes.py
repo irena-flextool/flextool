@@ -94,7 +94,6 @@ BEHAVIOUR_CHANGES: dict[str, BehaviourChange] = {
         BehaviourChange(id="end_of_life_closest_seam", since="4.6.0", published="19.11.2026"),
         BehaviourChange(id="minimum_time_method_written", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="rolling_within_solve_one_solve", since="4.7.0", published="24.11.2026"),
-        BehaviourChange(id="separate_dispatch_realization_looks_ahead", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="stochastic_invest_controls_rewritten", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="rp_storage_block_envelope"),
         BehaviourChange(id="lifetime_method_written"),

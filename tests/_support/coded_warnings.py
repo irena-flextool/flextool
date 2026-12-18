@@ -133,7 +133,7 @@ def capture_coded() -> Iterator[Captured]:
     original = run_warnings.warn_grouped
 
     def spy(code: str, names=None, **kwargs: Any) -> bool:
-        fmt = {k: v for k, v in kwargs.items() if k not in ("solve", "details", "per_run", "_stacklevel")}
+        fmt = {k: v for k, v in kwargs.items() if k not in ("solve", "details", "per_run", "run_log", "_stacklevel")}
         listed = None if names is None else list(names)
         call = CodedCall(code, [run_warnings._name_text(n) for n in listed or ()], fmt,
                          _texts(kwargs.get("details")), entityless=listed is None)

@@ -5,8 +5,8 @@ the handoff is produced (``flex_data.build_handoff_from_solution``) an integer c
 integer and the start-ups and shut-downs of a unit with integer units online go to whole units together, so their
 difference stays the change of the units online.  A unit whose carried units online went to 0 also carries its
 ramp flow as 0.  An override of these carriers is set to 0 near 0 too.  Solver noise that depends on the platform
-or the thread count then no longer reaches the next LP's near-zero and whole-unit values: the realization pins
-(``p_fix_online``), the carried units online (``p_roll_continue_online``), the carried minimum up / down time
+or the thread count then no longer reaches the next LP's near-zero and whole-unit values: the fixed units online
+of a market stage (``p_fix_online``), the carried units online (``p_roll_continue_online``), the carried minimum up / down time
 (``uptime_carry`` / ``downtime_carry``) and the carried ramp flow (``p_roll_continue_flow``).
 
 Acceptance 1 checks the rules on hand values.  Acceptance 2 runs ``rolling_separate_dispatch.json`` (the two-stage
@@ -176,14 +176,13 @@ def _frame(step, field: str) -> "pl.DataFrame | None":
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("startup", ["integer_fix_in_uc", "linear_fix_in_uc"])
+@pytest.mark.parametrize("startup", ["integer", "linear"])
 def test_carried_units_online_are_the_same_with_solver_noise(runs, startup) -> None:
-    """Every roll's realization pins, carried units online, carried minimum up / down time and carried ramp flow are
-    the same with and without the noise, exactly.  The pins: both units at the 24 steps of each realization roll's
-    jump (as in ``test_realization_inherits``), whole units for ``integer_fix_in_uc``.  Each roll after the first
-    pair carries units online, an on-line history (with ``integer_fix_in_uc`` whole-unit start-ups and
-    shut-downs, which got noise) and a ramp flow; a
-    carried ramp flow of a unit carried offline is 0."""
+    """Every roll's fixed units online, carried units online, carried minimum up / down time and carried ramp flow
+    are the same with and without the noise, exactly.  The fixes: both units (the group ``fix_in_uc``) at the 24
+    steps of each realization roll's jump (as in ``test_realization_inherits``), whole units for ``integer``.  Each
+    roll after the first pair carries units online, an on-line history (with ``integer`` whole-unit start-ups and
+    shut-downs, which got noise) and a ramp flow; a carried ramp flow of a unit carried offline is 0."""
     clean, noisy = runs(startup, False), runs(startup, True)
     assert list(clean) == ROLLS and list(noisy) == ROLLS
     seen = {"p_fix_online": 0, "p_roll_continue_online": 0, "online_startup_history": 0, "p_roll_continue_flow": 0}
@@ -201,7 +200,7 @@ def test_carried_units_online_are_the_same_with_solver_noise(runs, startup) -> N
                 stopped = max(stopped, float(a["shutdown"].max()))
             if field == "p_fix_online":
                 assert a.height == 48, roll
-                if startup == "integer_fix_in_uc":
+                if startup == "integer":
                     assert all(float(v).is_integer() for v in a["value"]), roll
         online, flow = _frame(noisy[roll], "p_roll_continue_online"), _frame(noisy[roll], "p_roll_continue_flow")
         if online is not None and flow is not None:
@@ -210,7 +209,7 @@ def test_carried_units_online_are_the_same_with_solver_noise(runs, startup) -> N
     assert seen["p_fix_online"] == len(ROLLS) // 2
     assert seen["p_roll_continue_online"] == seen["p_roll_continue_flow"] == len(ROLLS) - 2
     assert seen["online_startup_history"] == len(ROLLS) - 2
-    if startup == "integer_fix_in_uc":
+    if startup == "integer":
         assert started >= 1.0 and stopped >= 1.0
 
 

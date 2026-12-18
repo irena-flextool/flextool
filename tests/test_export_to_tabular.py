@@ -158,8 +158,10 @@ class TestBuildSheetSpecs:
         # merged unit__inputNode / unit__outputNode get their multi-index sheet unit_node_s, as other_operational_cost
         # takes a stochastic-time map (102).  The CO2-cap fees of group add their ladder sheets
         # group_fee_above_co2_max_period and group_fee_above_co2_max_total; their constants and period maps go to
-        # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).
-        assert 55 <= count <= 105, f"Expected 55-105 sheets, got {count}"
+        # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).  Database version 89:
+        # the map solve.fixes of the market stages adds solve_fixes (106), the reserve parameter
+        # realization_release_method the sheet reserve (107).
+        assert 55 <= count <= 107, f"Expected 55-107 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}
@@ -1531,3 +1533,82 @@ def test_period_only_params_name_schema_definitions_with_a_map_type() -> None:
     stale = [(cls, name) for cls, names in load_settings()["period_only_params"].items() for name in names
              if (cls, name) not in maps]
     assert not stale, stale
+
+
+@pytest.fixture(scope="module")
+def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list[str]]:
+    from spinedb_api import Array, Map, from_database, to_database
+
+    from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
+    from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
+
+    out = tmp_path_factory.mktemp("market_rt")
+    src = out / "src.sqlite"
+    initialize_database(str(MASTER_TEMPLATE), str(src))
+    src_url = f"sqlite:///{src}"
+    with open_database_mapping(src_url) as db:
+        for solve in ("market", "day_ahead", "real_time"):
+            db.add_entity(entity_class_name="solve", entity_byname=(solve,))
+        db.add_entity(entity_class_name="group", entity_byname=("thermal",))
+
+        def put(name: str, par: str, value) -> None:
+            v, t = to_database(value)
+            db.add_parameter_value(entity_class_name="solve", entity_byname=(name,),
+                                   parameter_definition_name=par, alternative_name="base", value=v, type=t)
+
+        put("market", "solve_mode", "market_design")
+        put("market", "market_stages", Array(["day_ahead", "real_time"]))
+        put("day_ahead", "decision_offset", 12.0)
+        put("day_ahead", "lead_time", 12.0)
+        put("day_ahead", "fixing_duration", 24.0)
+        put("day_ahead", "fixes", Map(["online", "reserve"], ["thermal", "all"], index_name="decision_type"))
+        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
+        v, t = to_database("release")
+        db.add_parameter_value(entity_class_name="reserve", entity_byname=("primary",),
+                               parameter_definition_name="realization_release_method", alternative_name="base",
+                               value=v, type=t)
+        db.commit_session("market stages")
+
+    xlsx = out / "rt.xlsx"
+    export_to_excel(src_url, str(xlsx), include_advanced=True)
+    sheet_names = openpyxl.load_workbook(xlsx, read_only=True).sheetnames
+    rt = out / "rt.sqlite"
+    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
+    write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
+    result: dict = {}
+    with open_database_mapping(f"sqlite:///{rt}") as db:
+        for cls in ("solve", "reserve"):
+            for p in db.get_parameter_value_items(entity_class_name=cls):
+                result[(p["entity_byname"][0], p["parameter_definition_name"])] = from_database(p["value"], p["type"])
+    return result, sheet_names
+
+
+
+class TestMarketStagesRoundTrip:
+    """The market-stage parameters (design ``specs/market_simulation/design.md`` §8) survive an Excel round trip:
+    ``market_stages`` (an array, on the ``solve`` sheet), the timing floats (on ``rolling_parameters``) and
+    ``fixes`` (a map decision type -> group name, on its own sheet ``solve_fixes``); the reserve's
+    ``realization_release_method`` (on the sheet ``reserve``)."""
+
+    def test_the_fixes_have_their_own_sheet(self, market_round_trip) -> None:
+        assert "solve_fixes" in market_round_trip[1]
+
+    def test_market_stages_survive(self, market_round_trip) -> None:
+        values = market_round_trip[0]
+        assert values[("market", "solve_mode")] == "market_design"
+        assert list(values[("market", "market_stages")].values) == ["day_ahead", "real_time"]
+
+    def test_timing_survives(self, market_round_trip) -> None:
+        values = market_round_trip[0]
+        assert (values[("day_ahead", "decision_offset")], values[("day_ahead", "lead_time")],
+                values[("day_ahead", "fixing_duration")]) == (12.0, 12.0, 24.0)
+
+    def test_fixes_survive(self, market_round_trip) -> None:
+        fixes = market_round_trip[0][("day_ahead", "fixes")]
+        assert dict(zip(fixes.indexes, fixes.values)) == {"online": "thermal", "reserve": "all"}
+        assert fixes.index_name == "decision_type"
+
+    def test_the_reserve_release_survives(self, market_round_trip) -> None:
+        assert "reserve" in market_round_trip[1]
+        assert market_round_trip[0][("primary", "realization_release_method")] == "release"

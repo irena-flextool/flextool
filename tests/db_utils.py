@@ -106,8 +106,11 @@ def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     """*text* of the definition *key* (its name before v85) as the steps from 85 on write it: :func:`as_v85_writes`,
     then the v86 and v87 text edits of its current name (:func:`name_now`; ``common.edited_text``, which keeps the rest
     of an edited text), then the v87 layout (``v87_layout.V87_DESCRIPTION_LAYOUT``: the laid-out text in place of
-    exactly its old one)."""
+    exactly its old one), then the v89 texts (``v89_separate_dispatch.TEXTS``, the members it removes left out: in
+    place of exactly the old text, in a database with every extension)."""
     from flextool.update_flextool.db_migration import v86, v87
+    from flextool.update_flextool.db_migration.v89_separate_dispatch import TEXTS
+    from flextool.update_flextool.extensions import resolve_description
     from flextool.update_flextool.db_migration.common import edited_text
     from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAYOUT
 
@@ -118,7 +121,9 @@ def as_written_now(key: tuple[str, str], text: str | None) -> str | None:
     text = edited_text(edits.get(name_now(key), ()), text)
     text = edited_text(v87._V87_COMMODITY_PRICE_TEXT_EDITS.get(name_now(key), ()), text)
     old, laid_out = V87_DESCRIPTION_LAYOUT.get(name_now(key), (None, None))
-    return laid_out if text == old else text
+    text = laid_out if text == old else text
+    old, new = TEXTS.get(name_now(key), (None, None))
+    return resolve_description(new) if old is not None and text == resolve_description(old) else text
 
 
 def without_built_in_storages(data: dict) -> dict:

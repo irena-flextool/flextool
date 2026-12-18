@@ -79,7 +79,7 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
             ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
             ["unit", "g1", "conversion_method", _s("min_load_efficiency")], ["unit", "g1", "efficiency", _f(0.5)],
             ["unit", "g1", "efficiency_at_min_load", _f(0.4)], ["unit", "g1", "min_load", _f(0.5)],
-            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer_fix_in_uc")],
+            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer")],
             [out, ["g1", "elec"], "ramp_method", _s("ramp_limit")], [out, ["g1", "elec"], "ramp_speed_up", _f(0.01)],
             [out, ["g1", "elec"], "ramp_speed_down", _f(0.01)],
             ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
@@ -100,7 +100,7 @@ def _values(levels: dict[str, tuple[str, str]], *, periods: dict[str, str] = PER
                  ["group", "ac", "transfer_method", _s("dc_power_flow_with_angles")],
                  ["connection", "c", "existing", _f(100.0)], ["connection", "c", "reactance", _f(0.1)],
                  ["node", "elec3", "node_type", _s("balance")], ["node", "elec3", "inflow", _f(-5.0)],
-                 ["connection", "c2", "existing", _f(100.0)], ["connection", "c2", "startup_method", _s("integer_fix_in_uc")]]
+                 ["connection", "c2", "existing", _f(100.0)], ["connection", "c2", "startup_method", _s("integer")]]
     for solve, ts in (timesets or {"sA": "tsA", "sB": "tsB"}).items():
         vals += [["solve", solve, "period_timeset", _period_map(ts, periods[solve])],
                  ["solve", solve, "realized_periods", b64({"value_type": "str", "data": [periods[solve]]}, "array")],
@@ -298,28 +298,30 @@ def test_output_static_view_keeps_fields_reduced_everywhere() -> None:
 SEPARATE = Path(__file__).resolve().parents[1] / "fixtures" / "separate_dispatch_noinvest.json"
 
 
-def test_separate_dispatch_sibling_takes_the_parents_integers(tmp_path_factory) -> None:
-    """stoch_rd with reduce_unit_detail_method = integers and a binary peaker: the realized-dispatch sibling resolves
-    to integers (continuous units online, no integer column) and solves at the cost of the linear case,
-    50 MW × 10 CUR/MWh × 2920 h × 3 steps = 4 380 000 (hand calc of test_separate_dispatch_noinvest_capacity;
-    relaxed binary units online behave as linear ones)."""
+def test_market_stages_take_their_own_integers(tmp_path_factory) -> None:
+    """separate_dispatch_noinvest (since data version 89 the market design stoch_rd with the stages stoch_rd_uc and
+    stoch_rd_dispatch) with reduce_unit_detail_method = integers on both stages and an integer peaker: each stage
+    resolves its own level (continuous units online, no integer column).  The peaker is in the group fix_in_uc (as an
+    upgraded integer_fix_in_uc unit is), so the realization holds the 2 units online the stochastic stage fixed, and
+    it solves at the cost of the linear case, 50 MW × 10 CUR/MWh × 2920 h × 3 steps = 4 380 000 (hand calc of
+    test_separate_dispatch_noinvest_capacity; relaxed integer units online behave as linear ones)."""
     from flextool.engine import run_chain_from_db
     from tests.engine._unit_db import build
 
-    vals = [["unit", "peaker", "startup_method", _s("integer_fix_in_uc")],
-            ["solve", "stoch_rd", "reduce_unit_detail_method", _s("integers")]]
-    url, scen = make_db(tmp_path_factory, alt="rdc_sibling", values=vals, base_chain=["init", "base", "stoch"],
-                        fixture_json=SEPARATE)
-    wf = tmp_path_factory.mktemp("rdc_sibling_w")
+    vals = [["unit", "peaker", "startup_method", _s("integer")]]
+    vals += [["solve", stage, "reduce_unit_detail_method", _s("integers")] for stage in ("stoch_rd_uc", "stoch_rd_dispatch")]
+    url, scen = make_db(tmp_path_factory, alt="rdc_stages", values=vals, base_chain=["init", "base", "stoch"],
+                        fixture_json=SEPARATE, entities=[["group__unit", ["fix_in_uc", "peaker"], None]])
+    wf = tmp_path_factory.mktemp("rdc_stages_w")
     steps = run_chain_from_db(url, scen, work_folder=wf, keep_solutions=True, warm=False)
-    sibling = steps["stoch_rd__realized_dispatch"]
-    assert sibling.optimal is True
-    assert sibling.flex_data.relax_integrality is True and steps["stoch_rd"].flex_data.relax_integrality is True
-    m = build(sibling.flex_data).canonicalise()
+    real = steps["stoch_rd_dispatch_roll_0"]
+    assert real.optimal is True
+    assert real.flex_data.relax_integrality is True and steps["stoch_rd_uc_roll_0"].flex_data.relax_integrality is True
+    m = build(real.flex_data).canonicalise()
     assert not any(m.col_int)
-    vo = utf8(sibling.solution.value("v_online_integer")).filter(pl.col("p") == "peaker")
+    vo = utf8(real.solution.value("v_online_integer")).filter(pl.col("p") == "peaker")
     assert vo["value"].min() == pytest.approx(2.0, abs=1e-9) and vo["value"].max() == pytest.approx(2.0, abs=1e-9)
-    obj = float(pl.read_parquet(wf / "output_raw" / "v_obj__stoch_rd__realized_dispatch.parquet")["objective"][0])
+    obj = float(pl.read_parquet(wf / "output_raw" / "v_obj__stoch_rd_dispatch_roll_0.parquet")["objective"][0])
     assert obj == pytest.approx(4_380_000.0, rel=1e-6)
 
 

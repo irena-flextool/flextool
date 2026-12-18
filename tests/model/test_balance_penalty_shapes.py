@@ -364,14 +364,14 @@ def test_rolling_stochastic_time_penalty(tmp_path_factory, labelled: bool) -> No
                 assert v == DEFAULT, f"({n}, {d}): {v}"
 
 
-def test_realized_dispatch_sibling_covers_every_node(tmp_path_factory) -> None:
-    """``rolling_separate_dispatch``: a time map on ``demand_node`` reaches the rolls and the realized-dispatch
-    solves, and every balance node keeps its own penalty or the default there."""
+def test_realization_stage_covers_every_node(tmp_path_factory) -> None:
+    """``rolling_separate_dispatch`` (a two-stage market design): a time map on ``demand_node`` reaches the rolls of
+    both stages, and every balance node keeps its own penalty or the default there."""
     curve = {t: (6000.0 if i % 2 else 6500.0) for i, t in enumerate(T168)}
     steps = _run(tmp_path_factory, SEPARATE_DISPATCH_JSON, "rolling_separate_dispatch",
                  [["node", "demand_node", "penalty_up", tmap(curve)]])
-    dispatch = [k for k in steps if "realized_dispatch" in k]
-    assert dispatch, f"no realized-dispatch solves in {list(steps)}"
+    dispatch = [k for k in steps if k.startswith("1week_rolling_dispatch_roll_")]
+    assert dispatch, f"no realization stage rolls in {list(steps)}"
     for step in steps.values():
         nodes = set(utf8(step.flex_data.nodeBalance)["n"])
         assert nodes == {"demand_node", "downriver"}, nodes

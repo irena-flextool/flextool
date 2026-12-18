@@ -14,7 +14,6 @@ from flextool.engine.preprocess.flex_data._handoff_inputs import (
     _read_singles_csv,
     _read_unitsize_long,
     _tied_copy_labels,
-    snap_carried_online,
 )
 from flextool.engine.preprocess.flex_data._handoff_co2 import co2_plan
 from flextool.engine.preprocess.flex_data._handoff_storage import (
@@ -33,7 +32,6 @@ def build_handoff_from_solution(
     flex_data: "FlexData | None" = None,
     parent_handoff=None,
     provider: "object | None" = None,
-    realized_dispatch_parents: "set[str] | None" = None,
     scale_the_objective: float | None = None,
     cohort: "pl.DataFrame | None" = None,
 ):
@@ -293,63 +291,6 @@ def build_handoff_from_solution(
                 f"period(s) {_bad_cohort} — these belong to a non-realized scenario and must not enter the "
                 f"committed capacity chain (recourse plan §3.3).")
 
-    # ---- fix_online: NA-tied v_online of the _fix_in_uc processes for the realization solve ----
-    # For the parent of a realization solve (its name is a registered
-    # realization parent) carry the committed ``v_online`` of the processes
-    # whose startup_method is linear_fix_in_uc or integer_fix_in_uc
-    # (``process_online_fix_in_uc``) so the realization solve PINS it
-    # instead of re-deciding commitment (the realization solve inherits the
-    # NA-tied units online of those processes, never reserve).  The units
-    # online of linear and integer processes are not pinned: the realization
-    # decides them again with the realized data.  An integer_fix_in_uc
-    # process keeps its pin when the solve relaxes integers
-    # (reduce_unit_detail_method integers*): the relaxed values are pinned.
-    # The value is the reference forecast's (the first sorted forecast branch of
-    # each anchor, the ``d_ref`` of non_anticipativity_online), on the
-    # online tie cells only (``online_tie_cells``: the tied steps; nothing
-    # when nothing is tied), re-keyed from the forecast branch
-    # to its anchor period, the period name the realization solve
-    # dispatches.  Unit-count space (NOT ×unitsize), rounded
-    # (``snap_carried_online``: an integer column to whole units, a continuous
-    # one near 0 to 0, so the (a2) outage cut ``> 0`` and the pin rows are the
-    # same on every platform).  ``None`` on every other solve → byte-identical
-    # baseline.
-    fix_online_df = None
-    _fix_in_uc = getattr(flex_data, "process_online_fix_in_uc", None) if flex_data is not None else None
-    if (realized_dispatch_parents is not None
-            and solve_name in realized_dispatch_parents
-            and flex_data is not None
-            and getattr(flex_data, "period_branch_full", None) is not None
-            and flex_data.period_branch_full.height > 0
-            and _fix_in_uc is not None and _fix_in_uc.height > 0
-            and ("v_online_linear" in sol._vars or "v_online_integer" in sol._vars)):
-        from flextool.engine.model._non_anticipativity import online_tie_cells
-        _cells = online_tie_cells(flex_data)
-        _parts: list[pl.DataFrame] = []
-        if _cells is not None:
-            from flextool.engine.output._coarse_flows import var_is_integer, var_values
-
-            _pinned = _fix_in_uc["p"].cast(pl.Utf8).to_list()
-            for _vn in ("v_online_linear", "v_online_integer"):
-                # Every fine step (a coarse process's units online hold through its coarse step).
-                _all = var_values(sol, flex_data, _vn)
-                if _all is None:
-                    continue
-                _fr = (snap_carried_online(_all, var_is_integer(sol, _vn), 0.0)
-                       .with_columns(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
-                       .filter(pl.col("p").is_in(_pinned)))
-                _re = (_fr.join(_cells, left_on=["d", "t"],
-                                right_on=["d_ref", "t"], how="inner")
-                       .select(pl.col("p").alias("process"),
-                               pl.col("anchor").alias("period"),
-                               pl.col("t").alias("step"),
-                               "value"))
-                if _re.height > 0:
-                    _parts.append(_re)
-        if _parts:
-            fix_online_df = (pl.concat(_parts)
-                             .sort(["process", "period", "step"]))
-
     # ---- fix_storage_quantity: v_state at fix_quantity timesteps × unitsize ----
     # Mirrors flextool's ``write_fix_storage_quantity`` (handoff_writers.py
     # :380).  Restricted to nodes whose storage_nested_method is
@@ -496,34 +437,10 @@ def build_handoff_from_solution(
             and {"period", "step"}.issubset(fs_steps_df.columns)
             and sol is not None
             and flex_data is not None):
-        from flextool.engine.output._prices import node_prices
+        from flextool.engine.output._prices import solution_node_prices
 
-        def _node_step_duals(family: str, step_col: str) -> "pl.DataFrame | None":
-            # Row names are ``"<family>[n,d,t]"``; ``constraint_dual`` exposes the comma-joined dims as one
-            # ``key`` column.  Split into (n, d, <step_col>), all Utf8.
-            try:
-                raw = sol.constraint_dual(family)
-            except KeyError:
-                return None
-            if raw is None or raw.height == 0 or "key" not in raw.columns:
-                return None
-            raw = raw.with_columns(pl.col("key").str.split_exact(",", 2).alias("_parts"))
-            return raw.select(
-                n=pl.col("_parts").struct.field("field_0").cast(pl.Utf8),
-                d=pl.col("_parts").struct.field("field_1").cast(pl.Utf8),
-                **{step_col: pl.col("_parts").struct.field("field_2").cast(pl.Utf8)},
-                dual=pl.col("dual"),
-            )
-
-        duals = {"nodeBalance_eq": _node_step_duals("nodeBalance_eq", "t")}
-        coarse_steps = getattr(flex_data, "node_coarse_step", None)
-        if coarse_steps is not None and coarse_steps.height > 0:
-            duals["nodeBalanceCoarse_eq"] = _node_step_duals("nodeBalanceCoarse_eq", "b_first")
-        block_time = getattr(flex_data, "period_block_time", None)
-        if block_time is not None and block_time.height > 0:
-            duals["nodeBalanceBlock_eq"] = _node_step_duals("nodeBalanceBlock_eq", "b_first")
         s_obj = 1.0 if scale_the_objective is None else float(scale_the_objective)
-        prices = node_prices(duals, flex_data, inv_scale=1.0 / s_obj)
+        prices = solution_node_prices(sol, flex_data, inv_scale=1.0 / s_obj)
         fs_steps_fp = (fs_steps_df
                        .select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
                        .unique())
@@ -604,7 +521,6 @@ def build_handoff_from_solution(
         ) if div_rows else None,
         realized_cohort=realized_cohort_df,
         realized_retire=realized_retire_df,
-        fix_online=fix_online_df,
         fix_storage_quantity=fix_storage_quantity_df,
         fix_storage_price=fix_storage_price_df,
         fix_storage_usage=fix_storage_usage_df,

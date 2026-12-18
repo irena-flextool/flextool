@@ -1,12 +1,13 @@
 """The running totals a realization roll reads include what earlier solves of the run realized.
 
-Fixture: ``stochastics.json`` ``rolling_demo`` + ``separate_dispatch`` (three 72 h periods of one hourly timeline,
+Fixture: ``stochastics.json`` ``rolling_demo`` + ``within_solve`` (three 72 h periods of one hourly timeline,
 forecasts high / low / actual made every 24 h), with two solves: ``day0`` dispatches ``period1`` deterministically
 on the realized forecast (``actual``), then ``rolling_dispatch`` rolls over ``period2`` and ``period3`` (horizon
-48 h, jump 24 h) with ``separate_dispatch``: each roll k is the stochastic solve ``rolling_dispatch_roll_k`` and its
-realization roll ``rolling_dispatch__realized_dispatch_roll_k``.  A flow group ``gas_out`` holds ``gas_peaker``'s
-output to ``elec`` with ``max_cumulative_flow`` L = 1e4 MW; a CO2 group ``co2_limit`` holds ``gas_supply`` (gas
-co2_content 0.2 t/MWh, co2_max_period 1e9 t).
+48 h, jump 24 h) with ``within_solve``.  ``coal_units`` has a 1 h ``delay``, so ``rolling_dispatch`` gets no
+realization rolls (W-0594) but an engine-added realization solve: each roll k is the stochastic solve
+``rolling_dispatch_roll_k`` and its realization roll ``rolling_dispatch__realized_dispatch_roll_k``, which solves the
+24 h jump only.  A flow group ``gas_out`` holds ``gas_peaker``'s output to ``elec`` with ``max_cumulative_flow``
+L = 1e4 MW; a CO2 group ``co2_limit`` holds ``gas_supply`` (gas co2_content 0.2 t/MWh, co2_max_period 1e9 t).
 
 Before: a realization roll took its running totals from its own previous roll, so the first one read none, although
 ``day0`` had realized ``period1``: its flow-group and CO2 limits did not count ``day0``.
@@ -62,6 +63,7 @@ VALUES = [["model", "flextool", "solves", _array(["day0", "rolling_dispatch"])],
           ["solve", "rolling_dispatch", "period_timeset",
            _period_map({"period2": "roll_ts_period2", "period3": "roll_ts_period3"})],
           ["solve", "rolling_dispatch", "realized_periods", _array(["period2", "period3"])],
+          ["unit", "coal_units", "delay", b64(1.0, "float")],
           ["flowGroup", "gas_out", "max_cumulative_flow", b64(LIMIT, "float")],
           ["commodity", "gas", "co2_content", b64(0.2, "float")],
           ["group", "co2_limit", "co2_method", b64("period", "str")],
@@ -70,7 +72,7 @@ VALUES = [["model", "flextool", "solves", _array(["day0", "rolling_dispatch"])],
 
 def _steps(tmp_path_factory) -> dict:
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="totals_chain", values=VALUES, entities=ENTITIES,
-                                  base_chain=["rolling_demo", "separate_dispatch"], fixture_json=FIXTURE)
+                                  base_chain=["rolling_demo", "within_solve"], fixture_json=FIXTURE)
     return steps
 
 
@@ -136,9 +138,8 @@ def test_first_realization_roll_reads_the_earlier_solves_totals(tmp_path_factory
 
 
 def test_first_realization_roll_limit_counts_the_earlier_solve(tmp_path_factory) -> None:
-    """``maxCumulative_flow_solve`` of the first realization roll, one row per forecast path: L · 48 + L · 72 − R0 (its
-    path is the 24 h jump plus 24 h of a forecast; every period 72 h with years_represented 1, so every period's
-    weight is r_max and the carry is L·H − R)."""
+    """``maxCumulative_flow_solve`` of the first realization roll: L · 24 + L · 72 − R0 (it solves its 24 h jump only;
+    every period 72 h with years_represented 1, so every period's weight is r_max and the carry is L·H − R)."""
     steps = _steps(tmp_path_factory)
     r0 = _day0_output(steps["day0"])
     fd = steps["rolling_dispatch__realized_dispatch_roll_0"].flex_data
@@ -146,5 +147,5 @@ def test_first_realization_roll_limit_counts_the_earlier_solve(tmp_path_factory)
             **row_bounds(build(fd), "maxCumulative_flow_solve_path", "gas_out,")}
     assert rows, "no maxCumulative_flow_solve row"
     for name, (_lb, ub) in rows.items():
-        assert ub == pytest.approx(LIMIT * 48.0 + LIMIT * 72.0 - r0, rel=1e-12), name
+        assert ub == pytest.approx(LIMIT * 24.0 + LIMIT * 72.0 - r0, rel=1e-12), name
 

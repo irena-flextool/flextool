@@ -58,6 +58,7 @@ from flextool.process_outputs.out_costs import (
     generic, cost_summaries, cost_breakdown_by_entity, CO2, realized_leaf_periods, shown_lines,
 )
 from flextool.process_outputs.out_flowgroup import flowGroup_indicators
+from flextool.process_outputs.out_market import market_results
 from flextool.process_outputs.out_fees import co2_fees, constraint_fees, flowgroup_fees, profile_fees
 from flextool.process_outputs.out_flows import (
     unit_outputNode, unit_inputNode,
@@ -815,6 +816,7 @@ ALL_OUTPUTS = [
     CO2,
     co2_duals,
     co2_plan,
+    market_results,
     nodeGroup_flows,
     unit_outputNode,
     unit_inputNode,

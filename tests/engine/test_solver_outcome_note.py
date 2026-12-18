@@ -469,13 +469,13 @@ def test_rolling_ipm_solve_notes_follow_highs_log(tmp_path_factory, monkeypatch,
                              f"tolerances in {rolls} [W-0540]"]
 
 
-def test_interleaved_separate_dispatch_notes_follow_highs_log(tmp_path_factory, monkeypatch, capfd, coded_log):
-    """``rolling_separate_dispatch.json`` (rolling ``1week_rolling``, its rolls interleaved with those of the
-    realization solve ``1week_rolling__realized_dispatch``) as an LP (``startup_method linear``: a MIP gets no
-    W-0540), IPM without crossover, presolve off, a loose ``ipm_optimality_tolerance`` (the sibling inherits the
-    arguments).  Oracle: the X of each roll in HiGHS's own log, grouped by the ``Solve start:`` lines.  Each
-    complete solve gets one W-0540 line, after the HiGHS output of its last roll and before the next
-    ``Solve start:``, with the largest X of its group and the number of its rolls that had an X."""
+def test_interleaved_market_stage_notes_follow_highs_log(tmp_path_factory, monkeypatch, capfd, coded_log):
+    """``rolling_separate_dispatch.json`` (the market design ``1week_rolling``: the rolls of its stochastic stage
+    ``1week_rolling_uc`` interleaved with those of its realization stage ``1week_rolling_dispatch``) as an LP
+    (``startup_method linear``: a MIP gets no W-0540), IPM without crossover, presolve off, a loose
+    ``ipm_optimality_tolerance`` (on both stages).  Oracle: the X of each roll in HiGHS's own log, grouped by the
+    ``Solve start:`` lines.  Each complete solve gets one W-0540 line, after the HiGHS output of its last roll and
+    before the next ``Solve start:``, with the largest X of its group and the number of its rolls that had an X."""
     import json
     import logging
     import sys
@@ -493,8 +493,8 @@ def test_interleaved_separate_dispatch_notes_follow_highs_log(tmp_path_factory, 
             row[3] = b64("linear", "str")
     args = {"index_type": "str", "index_name": "x", "data": [
         ["solver", "ipm"], ["presolve", "off"], ["run_crossover", "off"], ["ipm_optimality_tolerance", "1e-5"]]}
-    data["parameter_values"].append(["solve", "1week_rolling", "solver_arguments", b64(args, "map"),
-                                     "1week_rolling"])
+    for stage in ("1week_rolling_uc", "1week_rolling_dispatch"):
+        data["parameter_values"].append(["solve", stage, "solver_arguments", b64(args, "map"), "1week_rolling"])
     tmp = tmp_path_factory.mktemp("interleaved_w0540")
     (tmp / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
     url = json_to_db(tmp / "fixture.json", tmp / "fixture.sqlite")
@@ -512,7 +512,7 @@ def test_interleaved_separate_dispatch_notes_follow_highs_log(tmp_path_factory, 
 
     # One segment per sub-solve: "<complete>, i/n", its HiGHS output, then what printed before the next start.
     segments = stdout.split("Solve start: ")[1:]
-    uc, disp = "1week_rolling", "1week_rolling__realized_dispatch"
+    uc, disp = "1week_rolling_uc", "1week_rolling_dispatch"
     names = [segment.split(",", 1)[0] for segment in segments]
     assert names == [uc, disp] * 3
     xs: dict[str, list[float]] = {uc: [], disp: []}

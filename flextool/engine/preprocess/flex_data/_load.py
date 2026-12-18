@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _reserve
+from flextool.engine.model import _reserve_market
 from flextool.engine.model import _delay
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _commodity_ladder
@@ -708,7 +709,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                     [str(v) for v in rip["period"].to_list() if v is not None] if "period" in rip.columns else [])
             except pl.exceptions.NoDataError:
                 flex_data.realized_invest_periods = []
-        flex_data.na_online_fix_in_uc = _na_online_fix_in_uc(sd, provider=provider)
+        flex_data.na_market_ties = _na_market_ties(provider)
         # ``node__storage_nested_method`` lives in solve_data/ for
         # cascade solves; fall back to input/ if not yet copied.  Explicit
         # ``is None`` chain (DataFrame is non-truthy in polars).
@@ -871,6 +872,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Reserves of groups without nodes in the solve are left out (with a warning).  After every producer
         # of the reserve sets and parameters, and of group_node.
         _reserve.drop_groups_without_nodes(flex_data)
+        if db_reader is not None:
+            # A fixed reserve award of a market stage keeps its v_reserve columns whatever the roll's own requirement
+            # (prundt and the active relationships come from the DB overlay).
+            _reserve_market.keep_fixed_providers(flex_data)
 
         # The margin of a relative_of_peak_demand capacity-margin group: capacity_margin_relative times its peak demand, in
         # pdGroup_capacity_margin with the absolute groups' MW.  After the direct-parameter pass (the share) and
@@ -1112,18 +1117,30 @@ def _warn_fractional_integer_unit_counts(flex_data: "FlexData", db_reader: "Inpu
     run_warnings.warn_grouped("W-0526", list(found), details=found)
 
 
-def _na_online_fix_in_uc(sd: Path, *, provider: "object | None" = None) -> bool:
-    """True when ``solve_data/na_online_fix_in_uc`` holds a ``yes`` row (``emit_na_online_fix_in_uc``: solve (1) of
-    separate_dispatch); False when it is absent or header-only."""
-    path = sd / "na_online_fix_in_uc.csv"
-    if not _provider_has(provider, "solve_data/na_online_fix_in_uc", path):
-        return False
-    try:
-        frame = _provider_read(provider, "solve_data/na_online_fix_in_uc", path)
-    except pl.exceptions.NoDataError:
-        return False
-    return (frame is not None and "value" in frame.columns
-            and "yes" in frame["value"].cast(pl.Utf8).to_list())
+def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":
+    """``(kind, p)`` Utf8 of ``solve_data/market_ties`` (``emit_market_ties``: the decision types the stage of a
+    stochastic planning roll fixes, each with its group) with each group resolved to its units and connections
+    (``input/group__process``), p null for ``all``; no rows for a group without units and connections (nothing is
+    tied); ``None`` when the solve is no such roll."""
+    from flextool.engine.input._market_config import ALL
+    from flextool.engine.preprocess import _provider_keys as K
+
+    if provider is None or not provider.has(K.SOLVE_DATA_MARKET_TIES):
+        return None
+    ties = provider.get(K.SOLVE_DATA_MARKET_TIES)
+    if ties is None or ties.height == 0:
+        return None
+    ties = ties.select(pl.col("kind").cast(pl.Utf8), pl.col("group").cast(pl.Utf8))
+    members = (provider.get("input/group__process") if provider.has("input/group__process") else None)
+    every = ties.filter(pl.col("group") == ALL).select("kind", p=pl.lit(None, dtype=pl.Utf8))
+    named = ties.filter(pl.col("group") != ALL)
+    if members is not None and members.height > 0 and named.height > 0:
+        members = members.select(pl.all().cast(pl.Utf8))
+        members = members.select(pl.col(members.columns[0]).alias("group"), pl.col(members.columns[1]).alias("p"))
+        named = named.join(members, on="group", how="inner").select("kind", "p")
+    else:
+        named = every.clear()
+    return pl.concat([every, named]).unique().sort("kind", "p", nulls_last=True)
 
 
 def _overlay_handoff(flex_data: "FlexData", handoff,

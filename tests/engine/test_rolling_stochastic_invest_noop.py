@@ -33,14 +33,14 @@ operational modelling only.  This test therefore pins:
   parent rolling solve explaining the no-build and pointing at a pre-rolling
   invest solve.
 
-The no-build is pinned on the ``separate_dispatch`` method: its solve (1) of
-each roll fans out at the roll's first step (the forecasts are made at every
-roll start), so no roll holds a period label with time steps, and the
-realization solve drops ``invest_periods``.  Under ``within_solve`` each roll is
-a realization roll whose jump ends inside ``period1``: the label ``period1``
-then dispatches the jump.  A roll builds no investment and therefore no capacity
-margin either, so such a solve runs as any rolling solve with ``invest_periods``
-(:func:`test_within_solve_with_invest_periods_runs_without_margin`).
+The no-build is pinned on the ``within_solve`` method: each roll is a
+realization roll whose jump ends inside ``period1`` (the label ``period1``
+dispatches the jump) and that looks ahead with the forecasts made at the end of
+the jump; the last roll is its jump only.  A roll builds no investment and
+therefore no capacity margin either, so such a solve runs as any rolling solve
+with ``invest_periods`` (:func:`test_within_solve_with_invest_periods_runs_without_margin`).
+(Before data version 89 it was pinned on ``separate_dispatch``, which the
+upgrade makes ``within_solve`` on a solve with ``invest_periods``.)
 
 The fixture is built by IN-TEST injection onto a tmp copy of
 ``tests/fixtures/stochastics.json`` (invariant #3: DB built from JSON/schema,
@@ -83,7 +83,7 @@ def _pack(value, value_type):
     ]
 
 
-def _build_invest_spec(method: str | None = None, realization: str = "separate_dispatch",
+def _build_invest_spec(method: str | None = None, realization: str = "within_solve",
                        margin: bool = False) -> dict:
     """Extend the rolling-stochastic fixture with investment intent.
 
@@ -300,16 +300,17 @@ def test_rolling_invest_all_rolls_optimal(rolling_invest_result):
 def test_rolling_invest_w3_guards_inert(rolling_invest_result):
     """(2) W3 per-roll stochastic guards are CORRECT and inert.
 
-    Solve (1) of each of the 7 rolls fans out at the roll's first step (forecasts are made at every roll start,
-    t0001, t0025, ..., t0145), so each has a genuinely stochastic ``flex_data`` with non-empty synthetic branch
-    tokens, the last roll (t0145-t0168, its jump only) too, yet the whole run raised no ``FlexToolConfigError``:
-    the W3 activation neither misfires nor crashes under investment intent.
+    Each of the first 6 rolls looks ahead from the end of its jump with the forecasts made there (forecasts are
+    made at every roll start, t0001, t0025, ..., t0145), so each has a genuinely stochastic ``flex_data`` with
+    non-empty synthetic branch tokens; the last roll (t0145-t0168) is its jump only, on the realized data.  The
+    whole run raised no ``FlexToolConfigError``: the W3 activation neither misfires nor crashes under investment
+    intent.
     """
     # No FlexToolConfigError was raised by the run.
     assert rolling_invest_result["error"] is None, rolling_invest_result["error"]
     steps = _steps(rolling_invest_result)
     assert len(steps) == EXPECTED_ROLLS
-    for name, s in steps.items():
+    for name, s in list(steps.items())[:-1]:
         fd = s.flex_data
         assert fd is not None, f"roll {name!r} retained no flex_data"
         assert is_genuinely_stochastic(fd) is True, (

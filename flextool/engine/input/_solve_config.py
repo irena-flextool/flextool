@@ -36,6 +36,14 @@ from typing import TYPE_CHECKING, Any
 import spinedb_api as api
 
 from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.engine.input._market_config import (
+    MARKET_DESIGN,
+    check_market_designs,
+    read_market_parameters,
+    realize_without_look_ahead_with_delays,
+    resolve_stage_modes,
+    stages_of_designs,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import sqlite_url_string
 
@@ -271,6 +279,11 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "reduce_unit_detail_method",
     "reduce_system_detail_method",
     "rp_storage_window",
+    "market_stages",
+    "decision_offset",
+    "lead_time",
+    "fixing_duration",
+    "fixes",
     "use_row_scaling",
     "scale_the_objective",
     "solver_configs",
@@ -298,6 +311,7 @@ OTHER_DICT_FIELDS: dict[str, str] = {
     "realized_dispatch_parent": "realization solve (set per copy: its parent)",
     "roll_tail_plan": "sub-solve (a realization roll; set per run by native_run_model)",
     "roll_branch_rows": "sub-solve (a realization roll; set per run by native_run_model)",
+    "market_rolls": "sub-solve (a roll of a market stage; set per run by the stage clock, _market_clock)",
     "derived_solves": "solve made from another solve (its parent and the fields it does not copy)",
     "_split_records": "database solve with a 2-D period map (read, not yet split)",
 }
@@ -489,7 +503,7 @@ class SolveConfig:
         )
 
         # v75 per-solve dispatch-realization method (solve-name ->
-        # "within_solve"/"separate_dispatch"/"deterministic"); only authored
+        # "within_solve"/"deterministic"); only authored
         # solves appear.  Resolved at access time via
         # :meth:`dispatch_realization_method_for` (absent -> "deterministic").
         self.dispatch_realization_method: dict = (
@@ -497,7 +511,7 @@ class SolveConfig:
             if dispatch_realization_method is not None else {}
         )
         # The ``stochastic_branches`` rows of the solves that run
-        # ``deterministic``, moved aside by :meth:`apply_deterministic_realization`:
+        # ``deterministic``, moved aside by ``_deterministic_realization.apply_deterministic_realization``:
         # such a solve reads its ``realized: yes`` branch only.
         self.deterministic_branches: dict[str, list] = {}
 
@@ -512,6 +526,15 @@ class SolveConfig:
         # solve-name → representative_period_storage_window (hours; the window of the representative-period
         # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
         self.rp_storage_window: dict = rp_storage_window if rp_storage_window is not None else {}
+
+        # The market-stage parameters (``_market_config.MARKET_FIELDS``), solve-name -> authored value, only the
+        # solves that author them: ``market_stages`` of a market design, the timing and ``fixes`` of its stages.
+        # Resolved with their defaults by ``_market_config.market_design``.
+        self.market_stages: dict[str, list[str]] = {}
+        self.decision_offset: dict[str, float] = {}
+        self.lead_time: dict[str, float] = {}
+        self.fixing_duration: dict[str, float] = {}
+        self.fixes: dict[str, dict[str, str]] = {}
 
         # Computed fields — populated by load_from_db after construction.
         self.roll_counter: dict[str, int] = {}
@@ -554,13 +577,17 @@ class SolveConfig:
         # no stochastic solve has a realization solve (the consumers then
         # no-op, preserving byte-parity on deterministic fixtures).
         self.realized_dispatch_parent: dict[str, str] = {}
+        self.delay_realized_stages: set[str] = set()  # _market_config.realize_without_look_ahead_with_delays
 
-        # The realization roll R_k of each roll of a rolling within_solve / separate_dispatch solve
+        # The realization roll R_k of each roll of a rolling within_solve solve
         # (``solve._realization_tail``), keyed by sub-solve: its plan (``RollTail``) and the ``stochastic_branches``
         # rows it reads (a list in database order).  Set by ``native_run_model`` before the stochastic expansion;
         # empty without realization rolls (the readers then take the complete solve's rows).
         self.roll_tail_plan: dict[str, Any] = {}
         self.roll_branch_rows: dict[str, list] = {}
+        # The rolls of the market stages (``_run_model._market_clock.StageRoll``: stage, rank, decision time, delivery
+        # window), keyed by sub-solve; set by the stage clock during the solve-tree walk, empty without a market design.
+        self.market_rolls: dict[str, Any] = {}
 
         # User constraints with constraint_period_method period_total (load_from_db); the rolls that leave their
         # rows out and the solves that write them (RecursiveSolveBuilder._check_period_total_rolls).
@@ -868,6 +895,11 @@ class SolveConfig:
         # them, so each solve it stands for gets every parameter of its database solve, whatever the order of
         # the reads.
         obj.database_solves = list(solves_temp)
+        for name, values in read_market_parameters(db).items():
+            setattr(obj, name, values)
+        # A market stage rolls: one without solve_mode is a rolling_window solve, a single_solve one decides once
+        # (check_market_designs refuses any other mode).
+        resolve_stage_modes(obj)
         obj.roll_counter = obj.make_roll_counter()
         obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():
@@ -888,11 +920,14 @@ class SolveConfig:
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()
         obj._check_rolling_times()
+        check_market_designs(obj, db)
+        realize_without_look_ahead_with_delays(obj)
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()
         obj._check_split_realized_periods()
-        obj.apply_deterministic_realization()
+        from flextool.engine.input._deterministic_realization import apply_deterministic_realization
+        apply_deterministic_realization(obj)
         obj.check_invest_branching()
         obj.check_derived_solves()
 
@@ -1118,7 +1153,7 @@ class SolveConfig:
                 + list(self.contains_solves.values())
             )
             for item in sublist
-        ]
+        ] + stages_of_designs(self, list(self.market_stages))
         for entity in entities:
             if entity["name"] not in solves_in_model:
                 continue
@@ -1210,10 +1245,11 @@ class SolveConfig:
                 "A solve made from another one has lost its parent's settings: " + "; ".join(problems)
                 + ". This is a FlexTool bug; please report it.")
 
-    def solves_in_run(self) -> list[str]:
+    def solves_in_run(self, *, stages: bool = True) -> list[str]:
         """The solves the model runs, in order: ``model.solves`` and the solves they contain (transitively; a
-        ``contains_solves`` entry may be one name or a list).  After :meth:`_split_2d_period_maps` a split solve
-        appears as its ``<solve>_<outer>`` solves.  For a model without ``model.solves``, every database solve
+        ``contains_solves`` entry may be one name or a list), and with *stages* the stage solves of a market design
+        (``market_stages``) after it.  After :meth:`_split_2d_period_maps` a split solve appears as its
+        ``<solve>_<outer>`` solves.  For a model without ``model.solves``, every database solve
         (``create_assumptive_parts`` picks the sole one later).  The realization solves FlexTool adds later are not
         listed: they take their parent's solver settings (:meth:`derive_realization_solve`)."""
         if not self.model_solve:
@@ -1227,6 +1263,8 @@ class SolveConfig:
             out.append(s)
             children = self.contains_solves.get(s) or []
             stack.extend([children] if isinstance(children, str) else children)
+            if stages and self.solve_modes.get(s) == MARKET_DESIGN:
+                stack.extend(self.market_stages.get(s, []))
         return out
 
     def _split_2d_period_maps(self) -> None:
@@ -1770,76 +1808,22 @@ class SolveConfig:
     def dispatch_realization_method_for(self, solve_name: str) -> str:
         """Resolve ``solve.dispatch_realization_method`` for *solve_name*.
 
-        Returns the normalised lower-case member: ``"deterministic"``,
-        ``"within_solve"`` or ``"separate_dispatch"``.  Absent / blank ->
+        Returns the normalised lower-case member: ``"deterministic"`` or
+        ``"within_solve"``.  Absent / blank ->
         ``"deterministic"``, the shipped default: like every ``solve``
         parameter of this class, the definition default is not read, so the
         fall-back is hard-coded.  An unrecognised value also reads
         ``"deterministic"`` here; ``_dispatch_realization_raw_guard`` refuses
         it before the solve runs.  An investment solve (:func:`is_investment_solve`) does not read the
-        method: it reads ``"within_solve"`` (it solves its forecasts; a ``separate_dispatch`` there is ignored,
-        warning W-0640 from :meth:`apply_deterministic_realization`).  Authoring case is ignored.  Without
+        method: it reads ``"within_solve"`` (it solves its forecasts).  Authoring case is ignored.  Without
         ``stochastic_branches``, ``deterministic`` and ``within_solve`` give
-        the same model (``separate_dispatch`` needs a ``realized: yes``
-        branch).
+        the same model.
         """
         if is_investment_solve(self, solve_name):
             return "within_solve"
         raw = self.dispatch_realization_method.get(solve_name)
         value = "" if raw is None else str(raw).strip().lower()
-        return value if value in ("within_solve", "separate_dispatch") else "deterministic"
-
-    def apply_deterministic_realization(self) -> None:
-        """Make each solve with ``stochastic_branches`` that runs ``deterministic`` a deterministic solve.
-
-        The forecasts, ``invest_solve_branching_method`` and the realization solve are ignored: the solve's
-        ``stochastic_branches`` rows move to :attr:`deterministic_branches` (the solve then reads only its
-        ``realized: yes`` branch, flattened into one timeline, ``native_run_model`` step 3.7), and
-        :meth:`invest_branching_method_for` reads it as ``operations_only``.  A dispatch solve runs ``deterministic`` when its method is blank,
-        absent or ``deterministic``, with one warning W-0593 per database solve (a solve of a 2-D period map is named
-        by the solve the user wrote).  An investment solve (:func:`is_investment_solve`) never does: it does not read
-        the method and solves its forecasts; a ``separate_dispatch`` on it is ignored with one warning W-0640 per
-        database solve.  Raises :class:`FlexToolConfigError` naming the solve when no
-        row says ``realized: yes`` (the same exact match as the stochastic pass), or when the ``realized: yes``
-        rows name more than one branch (one realized series per solve, as for ``within_solve``).  Only a blank,
-        absent or ``deterministic`` value counts; an unknown value is left for ``_dispatch_realization_raw_guard``.
-        Over the solves the model runs (:meth:`solves_in_run`, after the 2-D map split)."""
-        from flextool import run_warnings
-
-        warned: set[str] = set()
-        for s in self.solves_in_run():
-            rows = self.stochastic_branches.get(s) or []
-            raw = self.dispatch_realization_method.get(s)
-            # A realization solve has no rows here (engine-spawned ones drop stochastic_branches, an author-declared
-            # one is deterministic; a realization roll's forecasts come from its plan), so it is never made
-            # deterministic.
-            method = str("" if raw is None else raw).strip().lower()
-            name = self.map2d_duplicate_of.get(s, (s,))[0]
-            if is_investment_solve(self, s):
-                if method == "separate_dispatch" and name not in warned:
-                    warned.add(name)
-                    run_warnings.warn("W-0640", solve=name)
-                continue
-            if not rows or method not in ("", "deterministic"):
-                continue
-            realized = list(dict.fromkeys(row[1] for row in rows if len(row) > 3 and row[3] == "yes"))
-            if not realized:
-                raise FlexToolConfigError(
-                    f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic (the "
-                    "default of a dispatch solve since FlexTool 4.7.0), "
-                    "but no branch with realized: yes. Mark the branch that holds "
-                    "the realized data with realized: yes, or set dispatch_realization_method within_solve or "
-                    "separate_dispatch to solve the forecasts.")
-            if len(realized) > 1:
-                raise FlexToolConfigError(
-                    f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic, and its "
-                    f"realized: yes rows name different branches: {', '.join(repr(str(b)) for b in realized)}. "
-                    "A deterministic solve reads one realized series: name the same branch in every realized: yes "
-                    "row. Check stochastic_branches.")
-            self.deterministic_branches[s] = self.stochastic_branches.pop(s)
-            if name not in warned:
-                warned.add(name)
-                run_warnings.warn("W-0593", solve=name)
+        return value if value == "within_solve" else "deterministic"
 
     def _reduce_detail_for(self, solve_name: str, values: dict, param: str, valid: tuple[str, ...]) -> str:
         """The authored ``solve.<param>`` of *solve_name*: its roll suffix stripped, a realization solve mapped to

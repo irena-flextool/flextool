@@ -1540,8 +1540,8 @@ class _StochasticTimeSource:
         """Whether ``solve_data/solve_branch__time_branch`` carries any row for the active solve.
 
         A realized (or forecast) branch assignment can exist even when this solve has no
-        branch-anchor pairs of its own: an auto-spawned realized-dispatch sibling
-        (``dispatch_realization_method=separate_dispatch``) leaves its own ``period__branch``
+        branch-anchor pairs of its own: an engine-added realization solve
+        (``<solve>__realized_dispatch``) leaves its own ``period__branch``
         empty unless it is a realization roll with a tail (``_realization_tail``), and
         ``_run_model.project_realized_branch_time_branch_rows`` projects its parent's
         already-realized ``solve_branch__time_branch`` rows onto it (a realization roll: its

@@ -102,6 +102,16 @@ def _get_timeset_for_period(
     return None
 
 
+def _planning_stage(solve_cfg, solve: str) -> bool:
+    """Whether *solve* is a planning stage of a market design the model runs (``_market_config.is_planning_stage``):
+    its rolls fan out at their decision times and realize nothing."""
+    if solve_cfg is None or not getattr(solve_cfg, "market_stages", None):
+        return False
+    from flextool.engine.input._market_config import is_planning_stage
+
+    return is_planning_stage(solve_cfg, solve)
+
+
 def fan_start(info: list, active_time_list: dict) -> tuple[str, str] | None:
     """The ``(period, step)`` where a solve (or roll) with the ``stochastic_branches`` rows *info* fans out: the
     first step of its active time, periods in order, at which a row of that period starts (``None``: no row
@@ -575,7 +585,9 @@ class StochasticSolver:
         starts there reads it through its own fan.  The others are ignored
         (owner decision 2026-11-13: not a configuration error): ONE warning
         per run lists every ignored cohort (solve, period, analysis time,
-        branches) with the solves or rolls whose horizon reaches it.
+        branches) with the solves or rolls whose horizon reaches it.  A planning
+        stage of a market design is not listed: it decides at its decision times
+        with the forecasts made there, by design.
 
         Args:
             unfanned: ``{solve: (trig_period, trig_step,
@@ -587,6 +599,7 @@ class StochasticSolver:
             complete_solves: ``{solve: complete_solve_name}``.
         """
         triggers = self._fan_points(solves, branch_start_time_lists, complete_solves)
+        solve_cfg = getattr(self.state, "solve", None)
         # {(complete solve, period, step): (forecasts, [(sub-solve, rolling, fan period, fan step), ...])}
         ignored: dict[tuple[str, str, str], tuple[list, list]] = dict()
         for s in solves:
@@ -594,6 +607,9 @@ class StochasticSolver:
                 continue
             trig_period, trig_step, is_rolling, candidates = unfanned[s]
             c = complete_solves[s]
+            if _planning_stage(solve_cfg, c):
+                # A planning stage of a market design decides at its decision times with the forecasts made there.
+                continue
             for p, t, f in candidates:
                 if (p, t) in triggers[c]:
                     continue
@@ -633,7 +649,8 @@ class StochasticSolver:
         rolls (planned rolls in ``roll_tail_plan``, D24): each of its
         jumps reads the realized branch flattened over the analysis times of
         all its ``realized: yes`` rows (``RollTail.realized_times``), so every
-        such row is read.  Checked for every sub-solve in ``solves`` order, the first
+        such row is read.  Not for a planning stage of a market design (it realizes
+        nothing).  Checked for every sub-solve in ``solves`` order, the first
         offender raises.
 
         R2: the fan points of one roll sequence (the sub-solve name without
@@ -660,13 +677,9 @@ class StochasticSolver:
         """
         triggers = self._fan_points(solves, branch_start_time_lists, complete_solves)
         # The complete solves whose jumps realization rolls realize: a planned roll (``roll_tail_plan``) of the solve
-        # itself (within_solve) or of its engine-added realization solve (separate_dispatch).  A solve that
-        # realization_roll_method gates but that gets no realization roll (a rolling separate_dispatch solve whose
-        # realization solve is not added, e.g. without realized_periods) reads no such tier.
+        # itself (within_solve; the realization stage of a market design included).
         solve_cfg = getattr(self.state, "solve", None)
-        rdp = getattr(solve_cfg, "realized_dispatch_parent", None) or {}
-        planned_complete = {complete_solves.get(x, x) for x in (getattr(solve_cfg, "roll_tail_plan", None) or {})}
-        planned_solves = planned_complete | {rdp[x] for x in planned_complete if x in rdp}
+        planned_solves = {complete_solves.get(x, x) for x in (getattr(solve_cfg, "roll_tail_plan", None) or {})}
         for s in solves:
             if s not in unfanned_realized:
                 continue
@@ -680,6 +693,9 @@ class StochasticSolver:
             if is_rolling and c in planned_solves:
                 # D24: every jump of a solve with realization rolls reads each realized: yes row of the solve as one
                 # more tier of its realized series (RollTail.realized_times), so such a row is read, not refused.
+                continue
+            if _planning_stage(solve_cfg, c):
+                # A planning stage of a market design realizes nothing: a realized: yes row switches no series.
                 continue
             who = (
                 f"Roll {str(s)!r} of rolling solve {str(c)!r}" if is_rolling else f"Solve {str(s)!r}"

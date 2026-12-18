@@ -16,13 +16,14 @@ no start-up cost), 1 h steps.  A unit online at min load with no demand dumps 25
   t1 makes no start-up at t2; the rest (1 - a) starts at t2 and must stay on at t3 and t4: 212 500 · a +
   425 000 · (1 - a), least at a = 1: (1, 1, 0, 0).  Disabled: t1 online only costs: (0, 1, 0, 0).
 
-T3 (two-stage, C §10.3 U5 / S8) on ``stoch_t0_commit.json`` reshaped (wind removed): one ``integer_fix_in_uc``
-``peaker`` (``existing`` 1, ``virtual_unitsize`` 100 MW, ``min_load 0.5``, 10 €/MWh, no investment), demand
+T3 (two-stage, C §10.3 U5 / S8) on ``stoch_t0_commit.json`` reshaped (wind removed; its market design ``stoch_rd``:
+the stochastic stage ``stoch_rd_uc`` fixes the units online of the group ``fix_in_uc``, the realization stage
+``stoch_rd_dispatch``): one ``integer`` ``peaker`` in ``fix_in_uc`` (``existing`` 1, ``virtual_unitsize`` 100 MW, ``min_load 0.5``, 10 €/MWh, no investment), demand
 100 / 0 / 100 MW, penalty_up = penalty_down = 10 000 €/MWh, ``min_downtime 2``, ``both`` in ``base`` and ``none`` in
 the top alternative.  Each forecast sees the T1 shape: off at t2 costs nothing (none), on costs 50 · 10 000, so
 (1, 0, 1); under the old ungated rows the shutdown at t2 would keep it off at t3 (100 · 10 000 unmet), so (1, 1, 1).
-The rolling solve (horizon 2 h, jump 1 h, the ``realized: yes`` branch at each roll start) gives the same per
-realized step.  The realization solve of the single solve keeps the reference forecast's units online.
+The rolling stages (horizon 2 h, jump 1 h, the ``realized: yes`` branch at each roll start) give the same per
+realized step.  The realization stage of the single stages keeps the reference forecast's units online.
 """
 from __future__ import annotations
 
@@ -261,8 +262,9 @@ def test_t4_an_undecided_unit_gets_the_reason(schema_db_url: str, tmp_path: Path
 
 # ─── T3: two-stage ──────────────────────────────────────────────────────────
 
-PARENT = "stoch_rd"
-SIBLING = "stoch_rd__realized_dispatch"
+PARENT = "stoch_rd_uc_roll_0"         # the stochastic stage (single solve: one roll)
+SIBLING = "stoch_rd_dispatch_roll_0"    # the realization stage
+STAGES = ("stoch_rd_uc", "stoch_rd_dispatch")
 STEPS = ("t0001", "t0002", "t0003")
 
 
@@ -281,6 +283,7 @@ def _two_stage(rolling: bool):
         wind = {"wind", "wprof", "stoch_g"}
         data["entities"] = [e for e in data["entities"] if not (set(e[1] if isinstance(e[1], list) else [e[1]])
                                                                  & wind)]
+        data["entities"].append(["group__unit", ["fix_in_uc", "peaker"], None])
         drop = {"invest_method", "invest_cost", "invest_max_total", "lifetime_technical", "discount_rate",
                 "min_uptime", "startup_cost", "existing", "virtual_unitsize", "startup_method", "min_downtime"}
         keep = []
@@ -299,13 +302,14 @@ def _two_stage(rolling: bool):
             keep.append(r)
         keep += [["unit", "peaker", "existing", _enc(1.0, "float"), "base"],
                  ["unit", "peaker", "virtual_unitsize", _enc(100.0, "float"), "base"],
-                 ["unit", "peaker", "startup_method", _enc("integer_fix_in_uc", "str"), "base"],
+                 ["unit", "peaker", "startup_method", _enc("integer", "str"), "base"],
                  ["unit", "peaker", "min_downtime", _enc(2.0, "float"), "base"],
                  ["unit", "peaker", "minimum_time_method", _enc("none", "str"), "top"]]
         if rolling:
-            keep += [["solve", PARENT, "solve_mode", _enc("rolling_window", "str"), "top"],
-                     ["solve", PARENT, "rolling_solve_horizon", _enc(2.0, "float"), "top"],
-                     ["solve", PARENT, "rolling_solve_jump", _enc(1.0, "float"), "top"]]
+            for stage in STAGES:
+                keep += [["solve", stage, "solve_mode", _enc("rolling_window", "str"), "top"],
+                         ["solve", stage, "rolling_solve_horizon", _enc(2.0, "float"), "top"],
+                         ["solve", stage, "rolling_solve_jump", _enc(1.0, "float"), "top"]]
         data["parameter_values"] = keep
         data["entity_alternatives"] = [e for e in data.get("entity_alternatives", [])
                                        if not (set(e[1]) & wind)]
@@ -353,7 +357,7 @@ def test_t3_single_two_stage_forecasts_and_realization(tmp_path: Path) -> None:
 @pytest.mark.solver
 def test_t3_rolling_two_stage_forecasts(tmp_path: Path) -> None:
     steps = _run_two_stage(tmp_path, rolling=True)
-    rolls = [k for k in steps if "__realized_dispatch" not in k]
+    rolls = [k for k in steps if k.startswith("stoch_rd_uc_roll_")]
     assert len(rolls) == 3, list(steps)
     assert all(s.solution.optimal for s in steps.values())
     for k, t in zip(rolls, STEPS):

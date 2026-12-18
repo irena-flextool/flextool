@@ -10,6 +10,7 @@ pre_entity_alternative_params:
 index_names:
   solve:
     solver_arguments: "argument"
+    fixes: "decision_type"
   timeline:
     timestep_duration: "timestep"
   timeset:
@@ -93,7 +94,7 @@ split_params:
   solve:
     solve:
       params: ["solve_mode", "solver",
-               "contains_solves", "solver_precommand",
+               "contains_solves", "market_stages", "solver_precommand",
                "solver_arguments", "new_stepduration",
                "solver_mip_gap", "scaling",
                "representative_period_storage_window",
@@ -105,7 +106,10 @@ split_params:
       params: ["period_timeset", "years_represented", "realized_periods",
                "invest_periods", "realized_invest_periods", "plans_to_lower_solve_periods"]
     rolling_parameters:
-      params: ["rolling_solve_jump", "rolling_solve_horizon", "rolling_duration"]
+      params: ["rolling_solve_jump", "rolling_solve_horizon", "rolling_duration",
+               "decision_offset", "lead_time", "fixing_duration"]
+    solve_fixes:
+      params: ["fixes"]
     solve_s_stochastic_branches:
       params: ["stochastic_branches"]
   model:
@@ -162,6 +166,7 @@ sheet_order:
   - solve_period
   - solve_period_period
   - rolling_parameters
+  - solve_fixes
   - timeline
   - timeset_c
   - timeset_t
@@ -215,6 +220,7 @@ sheet_order:
   - flowGroup_connection_node
   - flowGroup_storage
   - flowGroup_unit_node
+  - reserve
   - reserve_connection_node_c
   - reserve_group_c
   - reserve_group_p
@@ -262,7 +268,7 @@ navigate_groups:
       - [model_solve_sequence]
       - [model_periods_available]
       - [solve, solve_period, solve_period_period, solve_s_stochastic_branches]
-      - [rolling_parameters]
+      - [rolling_parameters, solve_fixes]
   - name: "Time"
     color: "D9D9D9"
     rows:
@@ -319,6 +325,7 @@ navigate_groups:
   - name: "Reserves"
     color: "F8CBAD"
     rows:
+      - [reserve]
       - [reserve_connection_node_c, reserve_group_p, reserve_group_t, reserve_group_s]
       - [reserve_group_c]
       - [reserve_unit_node_c]

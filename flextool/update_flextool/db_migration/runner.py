@@ -29,6 +29,7 @@ from flextool.update_flextool.db_migration.v85 import _migrate_v85_schema_batch
 from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
 from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
+from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
 from flextool.update_flextool.db_migration.v01_v25 import (
     _migrate_v12,
     _migrate_v13,
@@ -580,6 +581,8 @@ def _apply_step(db, next_version: int) -> None:
         _migrate_v87_schema_batch(db)
     elif next_version == 88:
         _migrate_v88_schema_batch(db)
+    elif next_version == 89:
+        _migrate_v89_schema_batch(db)
     else:
         print("Version invalid")
 

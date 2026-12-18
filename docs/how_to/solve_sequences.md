@@ -90,8 +90,8 @@ online, ramps and holds the reserves.
 
 **An example to start from.** In *examples.sqlite*, the scenario `5weeks_invest_fullYear_dispatch_coal_wind` has
 the investment solve `invest_1year_5weeks` (alternative *5weeks_only_invest*) and the dispatch solve
-`y2020_fullYear_dispatch`. Give `coal_plant` `startup_method` *integer* (the alternative *coal_min_load_MIP* stores
-*integer_fix_in_uc*, the same model here), and set the two parameters on `invest_1year_5weeks`.
+`y2020_fullYear_dispatch`. Give `coal_plant` `startup_method` *integer* (as the alternative *coal_min_load_MIP* does), and set the two
+parameters on `invest_1year_5weeks`.
 
 **What to check.** Read the investment solve's info line in the run log: it lists what was left out, for which
 units and groups, and what that means for the detail that was kept (for example "the reserves of ... now come from
@@ -222,6 +222,71 @@ Considerations on storage parameters:
 - `bind_forward_only` with a free start (`fix_nothing`) gets the matching end over the rolls: the first roll ends its horizon at least at the level it starts from, and the rolls reaching the end of the model end at least at the level the model started the node from (also in a later rolling solve of a sequence, and in a later instance of a nested rolling solve), so the run cannot start full and end empty.
 
     A long-duration store whose level drifts during the year may not reach the closing level within the last roll's horizon; it then uses the node's penalty slack. Such stores need a storage solve above the dispatch (see the nested solves below).
+
+## How to simulate day-ahead, intraday and real-time markets
+
+A **market design** (extension *complex solves*) runs several stages on one clock. Each stage is a rolling solve that
+decides at its own times with its own horizon, and fixes some decisions for the later stages; the last stage, the
+realization, dispatches the system with everything the earlier stages fixed. A typical design is a day-ahead stage
+that commits the thermal units, an intraday stage that schedules the hydro power, and a real-time stage. The
+parameters are in [Entities and time](../reference/entities_and_time.md) (market stage parameters).
+
+**The clock.** All times are hours from the first time step of the design solve, counted over its periods. An offset of
+12 hours means 12:00 only if the timeline starts at midnight; FlexTool does not read time stamps. At each clock time
+the stages that decide then run in the order of `market_stages`; every roll starts from the realized state (storage
+levels, units online, ramps, minimum up and down times as the realization left them).
+
+**A worked example** (8 one-hour time steps; the same model runs in the tests, `tests/engine/test_market_outputs.py`).
+`coal` 100 MW at 10 CUR/MWh (one integer unit, `min_load` 0.5), `gas` 100 MW at 30 CUR/MWh, a hydro plant `hydro`
+100 MW with a 50 MWh reservoir that is full at the start, node `elec` with `penalty_up` 10 000 CUR/MWh. Demand: 30, 20,
+120, 260, 20, 20, 120, 120 MW. Groups: `thermal` = {coal} (`group__unit`), `hydro` = {hydro}.
+
+| solve | parameter | value |
+|---|---|---|
+| `market` | `solve_mode` / `market_stages` | `market_design` / [`da`, `id`, `rt`] |
+| `da` | `rolling_solve_jump` / `rolling_solve_horizon` | 8 / 8 |
+| `da` | `fixes` | `online` → `thermal` |
+| `id` | `rolling_solve_jump` / `rolling_solve_horizon` / `lead_time` / `fixing_duration` | 4 / 6 / 1 / 4 |
+| `id` | `fixes` | `flow` → `hydro` |
+| `id`, `rt` | `reduce_unit_detail_method` | `integers` |
+| `rt` | `rolling_solve_jump` / `rolling_solve_horizon` | 1 / 1 |
+
+Each solve also needs its `period_timeset` and `realized_periods`, as any solve; only `market` is in `model.solves`.
+
+- *Day-ahead* (`da`) decides once at hour 0 for the 8 hours: coal runs where the demand reaches its minimum load,
+  online 0, 0, 1, 1, 0, 0, 1, 1. These units online hold in every later roll.
+- *Intraday* (`id`) decides at hours 0 and 4; each decision fixes the hydro flow from one hour later for 4 hours. At
+  hour 0 the reservoir is full and the whole 50 MWh goes to hour 4, where the system is short (260 − 100 − 100 MW):
+  hydro 0, 0, 50, 0 for time steps 2 to 5. At hour 4 the reservoir is empty: hydro 0 for steps 6 to 8.
+- *Real time* (`rt`) dispatches each hour. At hour 0 nothing fixes the hydro yet, and the myopic real-time roll serves
+  the 30 MW with free hydro: 20 MWh are left. At hour 3 the intraday fix of 50 MW is more than the reservoir holds: it
+  is lowered to 20 MW (note W-0599 in the run log) and 40 MW are short.
+
+The day-ahead stage keeps the units online integer, so it is a MIP and gives no prices; the later stages hold the
+commitment fixed and leave out the integers (`reduce_unit_detail_method` *integers*), so they are LPs with prices.
+
+**Results.** The realization's results are the run's results. The stages add the tables of
+[Market stages](../results.md#market-stages):
+
+- `market_online__dt`: `da`'s coal online, 0, 0, 1, 1, 0, 0, 1, 1; `market_flow__dt`: `id`'s hydro flow;
+- `market_prices__dt` (CUR/MWh): `id` 30, 30, 10 000, 30 | 30, 30, 30 (steps 2–8: gas sets the price, the shortage at
+  step 4); `rt` 0, 30, 30, 10 000, 30, 30, 30, 30 (free hydro at step 1);
+- `market_imbalance_flow__dt`: hydro −30 MW at step 4 (20 MW realized − 50 MW fixed), 0 elsewhere.
+
+The price of a later stage is the cost of re-dispatching the system with what the earlier stages fixed, not an
+imbalance price: FlexTool has no deviation costs or imbalance settlement.
+
+Things to check when setting up a design:
+
+- The decision intervals must nest (a slower stage's jump is a whole multiple of a faster one's), a stage's horizon
+  must cover its lead time plus its fixing duration, and the realization fixes everything and has no lead time.
+- Keep the units whose output depends on the weather (wind, solar) out of the `fixes` groups, or a later stage with a
+  newer forecast lowers their fixes (W-0599).
+- A fix a later stage cannot hold even after lowering costs the penalty of the node (or of the reserve) it feeds; the
+  cost tables show it as *flow fix slack penalty* / *reserve fix slack penalty* and the run log lists it (W-0700,
+  W-0701).
+- A stage may be stochastic (`stochastic_branches` with `dispatch_realization_method` *within_solve*); see
+  [Stochastics](stochastics.md).
 
 ## How to use Nested Rolling window solves (investments and long-term storage)
 

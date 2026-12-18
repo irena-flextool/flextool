@@ -65,6 +65,22 @@ def _obj_balance_slack(b: _Build) -> Expr:
             + Sum(vq_down * d.p_penalty_down * op_factor))
 
 
+def _obj_flow_fix_slack(b: _Build) -> Expr | None:
+    """Penalty on the last-resort slack of a market stage's flow fixes."""
+    if b.vq_flow_fix is None:
+        return None
+
+    # ─── OBJ. ─── flow_fix_slack ─────────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # Σ_{(p,s,k,d,t)} vq_flow_fix[p,s,k,d,t] · unitsize[p] · penalty_σ[n,d,t] · w_op[d,t]
+    #   ∀ (p,s,k,d,t) of vq_flow_fix (every fine step of a coarse process); n, σ the node the fixed arc feeds and
+    #   its side (VAR. vq_flow_fix): penalty_up of the sink (of the source for a negative 2-way fix), penalty_down
+    #   of the source of a unit with no output
+    # Prices the part of a fix the roll cannot hold at the penalty of the node it would have fed (currency/MWh): a
+    # broken fix costs what the shortfall (surplus) it leaves there would, no new parameter.
+    return Sum(b.vq_flow_fix * b.flow_fix_price * b.op_factor)
+
+
 def _obj_commodity(b: _Build) -> Expr | None:
     """Commodity purchase cost and sales revenue."""
     if not b.has_proc:

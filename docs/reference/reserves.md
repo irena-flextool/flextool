@@ -12,6 +12,14 @@ When the same reserve category (e.g. primary upward) has more than one of these 
 
 Reserve requirement is defined for groups of nodes. This means that multiple nodes can have a common reserve requirement (but it is also possible to make a group with only one node). One node can be in multiple groups and therefore subject to multiple overlapping reserve requirements. Only units can generate reserve, but connections can move reserve from one node to another (therefore, there is no impact if the nodes are in the same reserve group, but it can be useful to import reserve from outside the group).
 
+## Reserves in market stages
+
+For `reserve` entities:
+
+- `realization_release_method` - [choice] `keep` (default) or `release`. Only for a `market_design` solve (extension *complex solves*): with `keep` the realization (the last stage) holds the awards and meets the reserve requirement as the other stages do; with `release` the realization drops this reserve's requirement and holds its awards at zero at the time steps it realizes, so the capacity the earlier stages held back (`fixes` `reserve`) produces energy; without such fixes the realization simply holds none of this reserve there. The time steps a realization roll looks ahead past its realized ones keep the requirement and the awards. Other solves ignore it. Constant.
+
+A stage holds a fixed reserve award whatever its own requirement for that reserve (more than it needs is still held; a higher requirement is met by the other providers or left short). See the market stage parameters in [Entities and time](entities_and_time.md) for how awards are lowered when a stage cannot hold them.
+
 ## Reserve groups
 
 For `reserve__upDown__group` entities:

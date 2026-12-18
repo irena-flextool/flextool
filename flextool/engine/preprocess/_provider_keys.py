@@ -58,6 +58,20 @@ SOLVE_DATA_FIX_STORAGE_QUANTITY = "solve_data/fix_storage_quantity"
 SOLVE_DATA_FIX_STORAGE_PRICE = "solve_data/fix_storage_price"
 SOLVE_DATA_FIX_STORAGE_USAGE = "solve_data/fix_storage_usage"
 SOLVE_DATA_P_ENTITY_PRE_EXISTING = "solve_data/p_entity_pre_existing"
+# The fixes a roll of a market stage holds, read from the fix ledger of its design (solve._fix_ledger):
+# units online [process, period, step, value] (p_fix_online) and flows in MW [process, source, sink, period, step,
+# value] (p_fix_flow) and reserve awards in MW [process, reserve, upDown, node, period, step, value]
+# (p_fix_reserve).  Put for every sub-solve of a run with a market design (empty when it holds none).
+SOLVE_DATA_MARKET_FIX_ONLINE = "solve_data/market_fix_online"
+SOLVE_DATA_MARKET_FIX_FLOW = "solve_data/market_fix_flow"
+SOLVE_DATA_MARKET_FIX_RESERVE = "solve_data/market_fix_reserve"
+# A roll of a stochastic planning stage: the label cells it ties and the decision types (with groups) its stage fixes
+# (emit_market_ties; m4/spec.md).
+SOLVE_DATA_MARKET_TIE_CELLS = "solve_data/market_tie_cells"
+SOLVE_DATA_MARKET_TIES = "solve_data/market_ties"
+# [period, step]: the realized steps of a roll of a market design's realization stage, where a reserve with
+# realization_release_method release is released (reserve_released_dt); empty for any other sub-solve.
+SOLVE_DATA_MARKET_RESERVE_RELEASE = "solve_data/market_reserve_release"
 SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
 SOLVE_DATA_P_ENTITY_DIVESTED = "solve_data/p_entity_divested"
 SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"
@@ -192,9 +206,6 @@ HANDOFF_ROLL_END_FLOW = "handoff/roll_end_flow"
 # The previous roll's last realized step [period, step, duration] (ramp carry-in and ramp output).
 HANDOFF_ROLL_END_STEP = "handoff/roll_end_step"
 HANDOFF_ONLINE_HISTORY = "handoff/online_history"
-# OC1 #1 sub-slice (b) — separate_dispatch parent's committed v_online over
-# the jump, pinned into the realized-dispatch sibling.
-HANDOFF_FIX_ONLINE = "handoff/fix_online"
 HANDOFF_CUMULATIVE_CO2 = "handoff/cumulative_co2"
 HANDOFF_CUMULATIVE_COMMODITY = "handoff/cumulative_commodity"
 HANDOFF_CUM_SIM_HOURS = "handoff/cum_sim_hours"

@@ -25,6 +25,9 @@ from flextool.engine.solve._objective_options import (
 from flextool.engine.preprocess._stochastic_detect import (
     is_genuinely_stochastic as _is_genuinely_stochastic,
 )
+from flextool.engine.input._market_config import ALL, is_planning_stage, market_design, market_stage
+from flextool.engine.output._market_report import stage_prices
+from flextool.engine.solve._fix_ledger import report_fix_slack, stage_schedule
 from flextool.engine.input._solve_state import FlexToolConfigError, RunnerState
 from flextool.engine.autoscale import (
     Layer2Plan as _AutoscaleLayer2Plan,
@@ -312,12 +315,12 @@ def _drive_cascade(
         if _all_us_df.height > 0:
             _cip.put("input/p_all_entity_unitsize", _all_us_df)
 
-    # W4b — register the engine-automatic realized-dispatch sibling for
-    # every eligible ``separate_dispatch`` top-level solve, BEFORE
-    # ``native_run_model`` expands the solve tree.  Dual in-memory
-    # registration onto the DRIVING config (``runner.state.solve``) and
-    # the cascade reader so the sibling takes the full override path.
-    # No-op (and byte-parity) when no solve authors separate_dispatch.
+    # W4b — register the realization solve of every top-level stochastic
+    # solve that needs one, BEFORE ``native_run_model`` expands the solve
+    # tree.  Dual in-memory registration onto the DRIVING config
+    # (``runner.state.solve``) and the cascade reader so an engine-added
+    # sibling takes the full override path.  No-op (and byte-parity) when
+    # no solve needs one.
     _spawn_realized_dispatch_siblings(
         runner.state.solve, cascade_db_reader, _drive_logger,
         timeline_cfg=runner.state.timeline, cascade_solve_cfg=state.solve,
@@ -464,9 +467,12 @@ def _drive_cascade(
             """The solve's realized end state (``flex_data._realized_end.realized_end``), written to the run's realized
             timeline: its online history continues the one the solve read there.  ``realization_parents`` False (the
             Benders investment solve): its committed fan cells give its end step also when a realization solve
-            follows it."""
+            follows it.  A roll of a planning stage of a market design realizes nothing and writes no end (every
+            roll continues from the realization's): None."""
             from flextool.engine.preprocess.flex_data._realized_end import realized_end
 
+            if is_planning_stage(self.state.solve, complete_solve_name):
+                return None
             timeline = getattr(self.state, "realized_timeline", None)
             read = timeline.read(timeline.current) if timeline is not None else None
             end = realized_end(
@@ -966,12 +972,9 @@ def _drive_cascade(
             _guard_base = re.sub(r"_roll_\d+$", "", complete_solve_name)
             _invest_branching_raw_guard(state.solve, _guard_base)
             # W4 Slice 1 Guard (authoritative): reject an unrecognised
-            # dispatch_realization_method, or an unsupported
-            # 'separate_dispatch', for any solve that RUNS — including each
-            # roll of a rolling solve and each contained/chained solve —
-            # before building its FlexData/LP.  Omitting this site would let
-            # a contained/chained solve authoring 'separate_dispatch' run
-            # without its realization solve.
+            # dispatch_realization_method for any solve that RUNS — including
+            # each roll of a rolling solve and each contained/chained solve —
+            # before building its FlexData/LP.
             _dispatch_realization_raw_guard(state.solve, _guard_base)
             # Cross-level eviction — release any EXHAUSTED prior solve-level's
             # live HiGHS instance + flex_data_provider BEFORE this solve builds
@@ -1118,12 +1121,23 @@ def _drive_cascade(
                 _unit_level,
                 self.state.solve.reduce_system_detail_for(complete_solve_name),
             )
-            # Obligations carried in from an earlier solve (minimum up-time, realization pins) yield to an
-            # outage that solve did not see (W-0592), judged on the reduced data and after the coarse frames.
+            # The minimum up-time carried in from an earlier solve yields to an outage that solve did not see
+            # (W-0592), judged on the reduced data and after the coarse frames.  A
+            # roll of a market stage first lowers the fixes of its design to its own data (flex_data._fix_caps; the
+            # ledger keeps the lowered values, _run_model) and afterwards leaves out the minimum up / down time
+            # rows between fixed values.
             from flextool.engine.preprocess.flex_data import carried_obligations_yield_to_outages
+            from flextool.engine.preprocess.flex_data._fix_caps import (
+                market_fixes_yield_to_stage_data, market_min_time_rows_between_fixes)
+            _market = getattr(self.state, "current_market_roll", None)
+            self.state.current_fix_lowered = (
+                market_fixes_yield_to_stage_data(
+                    data, f"{_market.stage} decided at {_market.decision:g} h", _market.stage, _unit_level)
+                if _market is not None else None)
             carried_obligations_yield_to_outages(
-                data, _roll_label(complete_solve_name, getattr(self.state, "current_roll_index", None)),
-                _unit_level)
+                data, _roll_label(complete_solve_name, getattr(self.state, "current_roll_index", None)), _unit_level)
+            if _market is not None:
+                market_min_time_rows_between_fixes(data)
             _reduce_base = re.sub(r"_roll_\d+$", "", complete_solve_name)
             if _reduce_report.warnings:
                 _warned = self.__dict__.setdefault("_reduce_detail_warned", set())
@@ -1203,8 +1217,7 @@ def _drive_cascade(
             # falling back to a predecessor of 0.
             check_online_ramp_carry(data)
 
-            # A realization solve fixes the stochastic solve's investments
-            # and pins the units online of its _fix_in_uc processes to the NA-tied values: name
+            # A realization solve fixes the stochastic solve's investments: name
             # the hard-balance node the realized data cannot balance before
             # the LP is built.
             if complete_solve_name in (
@@ -1220,7 +1233,7 @@ def _drive_cascade(
                 _base = re.sub(r"_roll_\d+$", "", _parent)
                 # The rolls of a rolling solve build no investment, whatever it authors (_recursive_solve warns).
                 note_realization_inherits_nothing(
-                    data, complete_solve_name, _parent, is_investment_solve(self.state.solve, _base))
+                    complete_solve_name, _parent, is_investment_solve(self.state.solve, _base))
             _window_check = getattr(self.state, "current_committed_window_check", None)
             if _window_check is not None:
                 from flextool.engine.solve._realization import check_committed_window_realized
@@ -2595,21 +2608,24 @@ def _drive_cascade(
                     self.state.last_captured_solve is None
                     or len(self.state.handoffs or {}) == 0
                 )
-                write_outputs_for_solve(
-                    sol,
-                    work_folder=self.state.paths.work_folder,
-                    solve_name=complete_solve_name,
-                    prior_handoff=prior,
-                    writer_state=writer_state,
-                    flex_data=data,
-                    is_first_solve=_is_first,
-                    scale_the_objective=effective_obj_scale,
-                    provider=getattr(
-                        self.state, "current_provider", None,
-                    ),
-                    csv_dump=getattr(self.state, "csv_dump", False),
-                    horizon_cstr_keys=_horizon_keys,
-                )
+                # A roll of a planning stage of a market design writes no outputs: the result tables are the
+                # realization's (_run_model._market_clock).
+                if not is_planning_stage(self.state.solve, complete_solve_name):
+                    write_outputs_for_solve(
+                        sol,
+                        work_folder=self.state.paths.work_folder,
+                        solve_name=complete_solve_name,
+                        prior_handoff=prior,
+                        writer_state=writer_state,
+                        flex_data=data,
+                        is_first_solve=_is_first,
+                        scale_the_objective=effective_obj_scale,
+                        provider=getattr(
+                            self.state, "current_provider", None,
+                        ),
+                        csv_dump=getattr(self.state, "csv_dump", False),
+                        horizon_cstr_keys=_horizon_keys,
+                    )
             except Exception as exc:  # noqa: BLE001
                 # item 163 §3.5 / owner Q3: ERROR, not WARNING — the runner
                 # logger is pinned at ERROR (see RunnerState construction),
@@ -2653,10 +2669,6 @@ def _drive_cascade(
                 flex_data=data,
                 parent_handoff=parent_handoff,
                 provider=getattr(self.state, "current_provider", None),
-                realized_dispatch_parents=set(
-                    getattr(self.state.solve, "realized_dispatch_parent", {})
-                    .values()
-                ),
                 scale_the_objective=effective_obj_scale,
             )
             _phase_prof("build_handoff_done")
@@ -2669,6 +2681,24 @@ def _drive_cascade(
                     seconds=time.perf_counter() - _t_bhf_start,
                     t_start=_t_bhf_start,
                 )
+            # A roll of a market stage lists the fixes its last-resort slack broke (W-0700) and hands its node
+            # prices to the market report; a planning roll hands its decisions to the fix ledger, a realization roll
+            # its decisions of the types the earlier stages fix to the imbalance (_run_model, output._market_report).
+            _market = getattr(self.state, "current_market_roll", None)
+            if _market is not None:
+                report_fix_slack(sol, data, f"{_market.stage} decided at {_market.decision:g} h", _market.stage)
+                handoff.stage_prices = stage_prices(sol, data, scale_the_objective=effective_obj_scale)
+                _provider = getattr(self.state, "current_provider", None)
+                _group_process = _provider.get("input/group__process") if _provider is not None else None
+                if not _market.realization:
+                    handoff.stage_schedule = stage_schedule(
+                        sol, data, market_stage(self.state.solve, complete_solve_name).fixes, _group_process)
+                else:
+                    _design = market_design(self.state.solve, _market.design)
+                    _types = {kind for stage in _design.stages[:-1] for kind in stage.fixes}
+                    if _types:
+                        handoff.stage_schedule = stage_schedule(sol, data, dict.fromkeys(_types, ALL),
+                                                                _group_process)
             # Deposit so the next iteration's translator picks it up
             # AND we have it for the result dict.
             self.state.handoffs[complete_solve_name] = handoff
@@ -2677,9 +2707,9 @@ def _drive_cascade(
             _realized_end = self._write_realized_end(sol, complete_solve_name, data, unit_detail=_unit_level,
                                                      online_left_out=_gone)
             # The running totals the sub-solve realized go to the run's realized timeline, which the next
-            # sub-solves read them from (``solve._realized_timeline``).
+            # sub-solves read them from (``solve._realized_timeline``); a roll of a planning stage realizes none.
             _timeline = getattr(self.state, "realized_timeline", None)
-            if _timeline is not None:
+            if _timeline is not None and not is_planning_stage(self.state.solve, complete_solve_name):
                 from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
                 write_realized_totals(
                     _timeline, sol=sol, flex_data=data,
