@@ -420,7 +420,8 @@ it turns `dispatch_realization_method` `separate_dispatch` — and a `within_sol
   `within_solve` solve with a `realized: yes` branch, after a rolling `within_solve` solve in a model with delayed
   units, or after a stochastic investment solve, or one you declare after a stochastic solve.  The upgrade makes the
   first two the market design of a `separate_dispatch` solve (in the alternatives with `within_solve`; a solve that
-  invests, contains solves or is contained in one stays as it is): the stochastic stage `<solve>_uc` fixes `online` of
+  invests, contains solves, is contained in one or has a realization solve you declared stays as it is): the
+  stochastic stage `<solve>_uc` fixes `online` of
   the group `fix_in_uc` and the realization stage `<solve>_dispatch` keeps it, so the realized results stay those of
   4.7.  A rolling one's realization stage now looks ahead with the forecasts made at the end of each jump (the old
   realization did not, only because of the delayed units; see the delay entry); its stochastic stage ties across the
