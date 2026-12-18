@@ -215,9 +215,8 @@ def native_run_model(state, solver) -> int:
     # 1b. A rolling realization solve — INTERLEAVE its rolls with the rolls of
     # the stochastic solve it realizes, so the run order is
     # ``[stoch_roll_0, real_roll_0, stoch_roll_1, real_roll_1, ...]``.  Such a
-    # realization solve (the engine-added one of a rolling within_solve solve
-    # that delayed units keep from realization rolls, or one the author
-    # declared, ``solve._realization``) mirrors its parent's rolls, so
+    # realization solve (one the author declared, ``solve._realization``)
+    # mirrors its parent's rolls, so
     # expansion produced two parallel per-roll sequences concatenated; zip
     # them by roll index.  This gives, via the linear last_captured_solve
     # chain: stoch_k's predecessor = real_{k-1} (it rolls forward on the

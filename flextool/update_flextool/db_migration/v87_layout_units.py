@@ -88,7 +88,7 @@ LAYOUT: dict[tuple[str, str], tuple[str, str]] = {
         "[hours] A time delay between the input nodes and the output nodes. Either a constant indicating the time difference in hours or a map of time differences (index: time difference in hours, value: weight). Each weight indicates its share of the original flow and the weights should sum to 1. Requires that the time resolutions in the model are always integer multiples of these time differences.",
         "[hours] Time delay from the input nodes to the output nodes.\n"
         "- A map **spreads** the flow over several delays, and its weights should sum to 1.\n"
-        "- The time steps must be **whole multiples** of the delays.\n"
+        "- Works **at any time step length**: the delayed flow is spread over the steps it reaches.\n"
         "- Index: delay in hours, value: weight (or one constant)."),
     ("unit", "discount_rate"): (
         "[-] e.g. 0.05 means 5% per year. Discount rate for investments (WACC). Reflects the financing cost and risk premium for this technology. In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's social_discount_rate, which weighs costs over time. Used to annualize investment costs over the payback time, sized so that the yearly payments are worth invest_cost at this rate when the capacity starts to operate: annuity = invest_cost x r / (1 - (1 + r)^-payback_time) x (1 + r)^(discount_offset_investment - 1). 0 gives the straight-line annuity invest_cost / payback_time. No value means 0.05. Must be 0 or above. Constant or period.",

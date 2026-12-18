@@ -8,9 +8,9 @@ a sub-solve realizes reach the steps of the sub-solves after it: each sub-solve 
 sibling realizes the same window right after it); a planning roll writes no end at all.
 
 At its start a sub-solve reads, through the ends it continues from (``RealizedTimeline.ends_read``: a nested level
-sees its own level and deeper), the cells of each base period that lie before its first step there, laid back to back
-so that the last one ends at that step (the delay's clock counts the modelled steps in order, not the gaps between
-time blocks), the last max-delay hours of them: ``handoff/delay_history`` ``[process, source, period, lag, duration,
+sees its own level and deeper), the cells of each base period in the max-delay hours before its first step there, laid
+back to back so that the last one ends at that step (the delay's clock counts the modelled steps in order, not the
+gaps between time blocks): ``handoff/delay_history`` ``[process, source, period, lag, duration,
 value]``, ``lag`` the hours from a cell's end to the first step.
 """
 from __future__ import annotations
@@ -95,7 +95,8 @@ def delay_history(timeline: RealizedTimeline, solve: str, first_hours: dict, max
     for keys in timeline.series_keys(DELAY_FLOW, seqs=seqs):
         for base, first in sorted(first_hours.items()):
             before = []
-            for start, duration, value in timeline.cells(DELAY_FLOW, keys, "power", base=base, seqs=seqs):
+            for start, duration, value in timeline.cells(DELAY_FLOW, keys, "power", base=base, seqs=seqs,
+                                                         since=first - max_delay):
                 end = min(start + duration, first)
                 if end - start > _EPS:
                     before.append((start, end - start, value))

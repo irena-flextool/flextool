@@ -3320,8 +3320,9 @@ def apply_direct_params_b(source: "InputSource",
         p_process_reserve_upDown_node_increase_reserve_ratio_value_from_source(source))
 
     # ``process_delayed__duration`` is produced together with the delay
-    # weights and ``dtt__delay_duration`` by
-    # ``_derived.apply_delay_params`` (same td labels).
+    # weights by ``_derived.apply_delay_params`` (same td labels);
+    # ``dtt__delay_duration`` by ``_derived.apply_delay_shifts`` at the end
+    # of the load.
 
     # ─── Δ.4b — additional Map(period→time) on object classes ───────────
     # Δ.12c-fix gap #1: helpers broadcast non-Map shapes via period_filter.

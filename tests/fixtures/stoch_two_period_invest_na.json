@@ -5149,7 +5149,7 @@
         null
       ],
       null,
-      "[hours] Time delay from the input nodes to the output nodes.\n- A map **spreads** the flow over several delays, and its weights should sum to 1.\n- The time steps must be **whole multiples** of the delays.\n- Index: delay in hours, value: weight (or one constant).",
+      "[hours] Time delay from the input nodes to the output nodes.\n- A map **spreads** the flow over several delays, and its weights should sum to 1.\n- Works **at any time step length**: the delayed flow is spread over the steps it reaches.\n- Index: delay in hours, value: weight (or one constant).",
       "tech_advanced"
     ],
     [

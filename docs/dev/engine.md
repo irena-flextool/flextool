@@ -1219,8 +1219,8 @@ at that step (the delay's clock counts the modelled steps, not gaps between time
 `handoff/delay_history` `[process, source, period, lag, duration, value]`.  The load turns it into
 `p_delay_history_input` `(p, d, t)` and the time shift `dtt__delay_duration` `(d_source, t_source, d, t_sink, td,
 share)` (`preprocess/params/_derived/_delay.apply_delay_shifts`, after the window fractions): a source step delivers
-over its own length `td` hours later, each sink step taking `overlap / duration` of it; a period held whole wraps, a
-period held in part does not (past its end dropped, its start from the history); a split realization roll's branch
+over its own length `td` hours later, each sink step taking `overlap / duration` of it; a period held and realized
+whole (or held whole only as look-ahead) wraps, a period held or realized in part does not (past its end dropped, its start from the history); a split realization roll's branch
 period continues the label's jump (`d_source` = the label).
 
 **Producer and transport.** `build_handoff_from_solution` (`flex_data/_handoff.py`)

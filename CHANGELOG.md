@@ -31,10 +31,10 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
   its own first steps instead of reaching the next roll, which got its own last hours' input instead (also the first
   roll of the model, which had nothing before it).  Now the input of a time step arrives the delay later over the
   same length of time, each time step it overlaps taking its share (a 1 h delay at 2 h steps: half in the same step,
-  half in the next); a solve that holds a period in part (a roll) gets the input the solves before it realized at its
-  first steps (nothing at the model start) and drops what would arrive after its last step.  A solve that holds a
-  whole period still treats it as a cycle.  Results change for rolling models with delayed units and for models whose
-  time steps are not 1 h long (or delays not whole steps).  With this, a stochastic rolling solve with
+  half in the next); a solve that holds or realizes a period in part (a roll) gets the input the solves before it
+  realized at its first steps (nothing at the model start) and drops what would arrive after its last step.  A solve
+  that holds and realizes a whole period still treats it as a cycle.  Results change for rolling models with delayed
+  units and for models whose time steps are not 1 h long (or delays not whole steps).  With this, a stochastic rolling solve with
   `dispatch_realization_method` *within_solve*, and the realization stage of a market design, realize each jump with
   look-ahead also in a model with delayed units (the input of the realized jump reaches each forecast): the
   realization solve after each roll and note W-0594 are gone.

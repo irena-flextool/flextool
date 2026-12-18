@@ -563,10 +563,13 @@ def test_split_period_chain_total_cap(tmp_path, monkeypatch):
     assert _annual_line(pq, "CO2 fee") == pytest.approx([0.0438], rel=1e-9)
 
 
-def test_split_period_chain_has_no_period_total_rows(tmp_path):
-    """A ``period_total`` user constraint (coal output <= 1e6 a year) on the split chain: s1 and s2 each hold 2 of the
-    4 h of p1, so neither writes its row and no solve of the run enforces it: the run stops before solving."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
+def test_split_period_chain_writes_pro_rata_period_total_rows(tmp_path):
+    """A ``period_total`` user constraint (coal output <= 1e6 MWh a year) on the split chain: s1 and s2 each hold 2 of
+    the 4 h of p1 (period share 4 / 8760, w = 2190), so each writes the row for the part reached, less what s1
+    realized (as co2_max_period): s1 f = 2 / 4 → 2190·Σ coal ≤ 5e5; s2 f = (2 realized + 2) / 4 = 1 →
+    2190·Σ coal ≤ 1e6 − 2190·R, R the coal s1 realized (MWh)."""
+    from tests.engine._lp_rows import row_bounds
+    from tests.engine._unit_db import build
 
     spec = _chain_split_period(_spec(caps=[PERIOD_CAP]))
     spec["entities"].append(["constraint", "coal_cap", None])
@@ -576,5 +579,10 @@ def test_split_period_chain_has_no_period_total_rows(tmp_path):
         ["constraint", "coal_cap", "constant", scalar(1e6), "init"],
         ["constraint", "coal_cap", "constraint_period_method", pack("period_total", "str"), "init"],
         ["unit__outputNode", ["coal_u", "elec"], "constraint_flow_coeff", coef, "init"]]
-    with pytest.raises(FlexToolConfigError, match="solves 's1', 's2' each hold only a part of their periods"):
-        _run(spec, tmp_path)
+    s1, s2 = _run(spec, tmp_path)
+    family = "process_constraint_less_than_period_total"
+    row = f"{family}[coal_cap,p1]"
+    assert row_bounds(build(s1.flex_data), family, "coal_cap,")[row][1] == pytest.approx(5e5, rel=1e-12)
+    realized = sum(_coal(s1))
+    assert row_bounds(build(s2.flex_data), family, "coal_cap,")[row][1] == pytest.approx(1e6 - 2190.0 * realized,
+                                                                                         rel=1e-9)

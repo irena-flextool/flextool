@@ -209,13 +209,22 @@ def _steps_by_period(dt: pl.DataFrame, step_duration: Param) -> dict[str, list[t
     return out
 
 
-def _whole_periods(flex_data, periods, split: set[str]) -> set[str]:
-    """The periods the sub-solve holds whole (``p_window_fraction`` 1; every period without the parameter), not a
-    split realization roll's label or branch period."""
+def _whole_periods(flex_data, steps: dict, split: set[str]) -> set[str]:
+    """The periods the sub-solve holds whole (``p_window_fraction`` 1; every period without the parameter) and
+    realizes whole or not at all, not a split realization roll's label or branch period.  A roll whose horizon holds
+    the period but whose jump realizes a part of it holds it in part: the next roll continues the period."""
     wf = getattr(flex_data, "p_window_fraction", None)
     frac = ({} if wf is None else
             dict(wf.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows()))
-    return {d for d in periods if d not in split and frac.get(d, 1.0) >= 1.0 - _EPS}
+    realized = getattr(flex_data, "realized_dispatch", None)
+    count: dict[str, int] = {}
+    if realized is not None and realized.height > 0:
+        for d, n in (realized.select(pl.col(realized.columns[0]).cast(pl.Utf8).alias("d"),
+                                     pl.col(realized.columns[1]).cast(pl.Utf8).alias("t")).unique()
+                     .group_by("d").len().iter_rows()):
+            count[d] = n
+    return {d for d in steps if d not in split and frac.get(d, 1.0) >= 1.0 - _EPS
+            and count.get(d, 0) in (0, len(steps[d]))}
 
 
 def _paths(flex_data, steps: dict) -> dict[str, list[tuple[str, str, float, float]]]:
@@ -257,8 +266,8 @@ def delay_shift_table(flex_data, durations: list[float]) -> "pl.DataFrame | None
     delivers ``share`` of its flow delayed by ``td`` hours to the sink step ``(d, t_sink)``.
 
     A source step ``[a, a+Δs)`` delivers over ``[a+td, a+Δs+td)``; a sink step ``k`` gets ``overlap / Δk`` of it
-    (power in, power out: the energy is kept).  A period the sub-solve holds whole wraps (the period as a steady
-    cycle); a period held in part does not: what would arrive after its last step is dropped, its first steps take the
+    (power in, power out: the energy is kept).  A period the sub-solve holds and realizes whole (or holds whole only in
+    its look-ahead) wraps (the period as a steady cycle); a period held or realized in part does not: what would arrive after its last step is dropped, its first steps take the
     realized history (:func:`delay_history_input`); no row where every delayed flow falls after the sub-solve.  None
     without a delay or a step."""
     dt = getattr(flex_data, "dt", None)

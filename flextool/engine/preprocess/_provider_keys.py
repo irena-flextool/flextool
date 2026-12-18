@@ -109,8 +109,6 @@ SOLVE_DATA_RP_STORAGE_WINDOW = "solve_data/rp_storage_window"
 # ``close_share`` (end ≥ / = storage_state_start × capacity, value null) and ``wrap_end`` (the first roll's wrap
 # pinned at storage_state_end); header-only when none.
 SOLVE_DATA_STORAGE_ROLL_END = "solve_data/storage_roll_end"
-# (value) one Boolean row: True when the sub-solve belongs to a rolling solve whose rolls do not each realize whole
-# periods (RecursiveSolveBuilder._check_period_total_rolls); its constraint_period_method period_total rows are left out.
 # (period, step, upper_step) all-Utf8: a nested child's steps matched to its parent's steps (_run_model); read by
 # the fix_quantity / fix_usage rows (FlexData dtt_timeline_matching) and by the fix_price reference-price derive.
 SOLVE_DATA_TIMELINE_MATCHING_MAP = "solve_data/timeline_matching_map"

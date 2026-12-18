@@ -33,20 +33,21 @@ def _free_runs():
     _RUNS.clear()
 
 
-def _rolls(tmp_path_factory, alt: str, delay: float, step_hours: float | None = None) -> list:
+def _rolls(tmp_path_factory, alt: str, delay: float, step_hours: float | None = None, horizon: float = 24.0,
+           jump: float = 12.0) -> list:
     values = no_ratio_constraint() + [
         ["node", "west", "inflow", time_map({t: -v for t, v in WEST.items()}, -300.0)],
         demand("heat", 0.0),
         ["unit", CHP, "delay", b64(delay, "float")],
         ["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
-        ["solve", SOLVE, "rolling_solve_horizon", b64(24.0, "float")],
-        ["solve", SOLVE, "rolling_solve_jump", b64(12.0, "float")],
+        ["solve", SOLVE, "rolling_solve_horizon", b64(horizon, "float")],
+        ["solve", SOLVE, "rolling_solve_jump", b64(jump, "float")],
     ]
     if step_hours is not None:
         values.append(["solve", SOLVE, "new_stepduration", b64(step_hours, "float")])
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt=alt, values=values, base_chain=CHP_CHAIN)
     rolls = [steps[k] for k in steps if "_roll_" in k]
-    assert len(rolls) >= 3, list(steps)
+    assert len(rolls) >= 2, list(steps)
     return rolls
 
 
@@ -122,3 +123,18 @@ def test_a_delay_shorter_than_a_step_splits_it(tmp_path_factory) -> None:
         assert out[0] == pytest.approx(EFF * (coal[0] + coal_prev[n - 1]) / 2, rel=1e-6, abs=1e-6)
         assert out[1:] == pytest.approx([EFF * (a + b) / 2 for a, b in zip(coal[1:], coal[:-1])], rel=1e-6,
                                         abs=1e-6)
+
+
+def test_a_roll_whose_horizon_holds_the_period_does_not_wrap(tmp_path_factory) -> None:
+    """Horizon 48 h, jump 24 h: roll 0 holds the whole 48 h period but realizes only its first day, so the period is
+    held in part (the next roll continues it): no wrap from its last hours to its first steps (out[0] = out[1] = 0),
+    and roll 1 starts from roll 0's realized coal at t0023, t0024."""
+    rolls = _rolls(tmp_path_factory, "dlh_whole_horizon", 2.0, horizon=48.0, jump=24.0)
+    out, _coal = _out_coal(rolls[0])
+    assert len(out) == 48
+    assert out[:2] == pytest.approx([0.0, 0.0], abs=1e-9)
+    steps = utf8(rolls[0].flex_data.dt).get_column("t").to_list()
+    assert utf8(rolls[0].flex_data.dtt__delay_duration).filter(pl.col("t_source").is_in(steps[-2:])).height == 0
+    out1, _coal1 = _out_coal(rolls[1])
+    _out0, coal0 = _out_coal(rolls[0])
+    assert out1[:2] == pytest.approx([EFF * coal0[22], EFF * coal0[23]], rel=1e-6, abs=1e-6)

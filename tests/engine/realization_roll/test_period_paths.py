@@ -298,3 +298,28 @@ def test_step_weights_one_scale_over_the_path(tmp_path, monkeypatch):
         ("p1", "t01"): 1.5, ("p1_A", "t02"): 0.75, ("p1_A", "t03"): 0.75,
         ("p1_B", "t02"): 0.75, ("p1_B", "t03"): 0.75}
     assert sr._objectives(steps) == pytest.approx([120_450.0, 58_400.0, 29_200.0], rel=1e-9)
+
+
+def test_period_total_fee_of_a_split_roll_is_reported_on_the_label(tmp_path, monkeypatch):
+    """``c`` with constant 0 and a ``fee_above`` of 0.001 (cheaper than keeping coal off, so the row is exceeded):
+    R_0's rows sit on the tail periods p1_A / p1_B (one per forecast path, branch weights 0.5 / 0.5, f = 1).  The
+    report puts them on the label p1, the period the roll realizes, as the objective pays them: deviation
+    Σ_f 0.5 · (that of p1_f), cost = fee × deviation."""
+    import polars as pl
+
+    from flextool.engine.output._priced_limits_report import priced_limits_report
+
+    spec = _period_total()
+    spec["parameter_values"] = [v for v in spec["parameter_values"] if v[:3] != ["constraint", "c", "constant"]]
+    spec["parameter_values"] += [["constraint", "c", "constant", pack(0.0, "float"), "init"],
+                                 ["constraint", "c", "fee_above", pack(0.001, "float"), "init"]]
+    _built, steps, datas = sr._run(spec, tmp_path, monkeypatch)
+    r0 = list(steps.values())[0]
+    vq = (r0.solution.value("vq_constraint_above_period_total")
+          .select(pl.col("d").cast(pl.Utf8), pl.col("value")))
+    assert sorted(vq["d"].to_list()) == ["p1_A", "p1_B"] and float(vq["value"].sum()) > 0.0
+    report = priced_limits_report(r0.solution, datas[0])
+    rows = report.filter((pl.col("family") == "user constraint") & (pl.col("__kind") == "period_total"))
+    assert rows["period"].to_list() == ["p1"]
+    assert rows["deviation"][0] == pytest.approx(0.5 * float(vq["value"].sum()), rel=1e-9, abs=1e-9)
+    assert rows["cost"][0] == pytest.approx(0.001 * rows["deviation"][0], rel=1e-9, abs=1e-9)

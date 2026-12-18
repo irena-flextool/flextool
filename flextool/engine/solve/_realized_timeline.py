@@ -316,13 +316,16 @@ class RealizedTimeline:
                       if any(self._series_visible(seq, solve, seqs) for seq, _c, _v in rows))
 
     def cells(self, quantity: str, keys: tuple, kind: str, *, base: "str | None" = None, solve: "str | None" = None,
-              seqs: "frozenset | None" = None) -> list[tuple[float, float, float]]:
+              seqs: "frozenset | None" = None, since: "float | None" = None) -> list[tuple[float, float, float]]:
         """The realized cells ``(start, duration, value)`` of ``quantity`` of ``keys`` (in base period ``base``; None:
         every base the keys are written in) that ``solve`` may read (written before it started; ``seqs``: only those
         writes), sorted by start: a later write replaces the hours it covers of the earlier ones, whatever their step
-        lengths (:func:`_supersede` of ``kind``)."""
+        lengths (:func:`_supersede` of ``kind``).  ``since``: only the cells that end after that hour (a later write
+        replaces only the hours it covers, so the earlier cells do not change the result after it)."""
         held: list[tuple[float, float, float]] = []
         for seq, c, v in self._series.get(quantity, {}).get(tuple(keys), []):
+            if since is not None and c.start + c.duration <= since + _EPS:
+                continue
             if (base is None or c.base == base) and self._series_visible(seq, solve, seqs):
                 held = _supersede(held, c.start, c.duration, kind) + [(c.start, c.duration, v)]
         return sorted(held)

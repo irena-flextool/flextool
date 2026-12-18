@@ -130,8 +130,9 @@ def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
                          .with_columns(t=pl.lit(None, dtype=pl.Utf8), cost=pl.col("value") * pl.col("fee")))
                 if kind == "period_total":
                     # The deviation is per year of the part of the period reached (f): it costs f of a year's fee.
-                    frame = (frame.join(_share_reached(flex_data), on="d", how="left")
-                             .with_columns(cost=pl.col("cost") * pl.col("__f").fill_null(1.0)).drop("__f"))
+                    frame = _on_split_labels(
+                        frame.join(_share_reached(flex_data), on="d", how="left")
+                        .with_columns(cost=pl.col("cost") * pl.col("__f").fill_null(1.0)).drop("__f"), flex_data)
             out.append(frame.select(
                 pl.lit(USER_CONSTRAINT).alias("family"), pl.col("cn").alias("entity"), pl.lit(side).alias("side"),
                 "tier", pl.lit("step" if kind == "step" else "period").alias("level"),
@@ -153,6 +154,29 @@ def _share_reached(flex_data) -> pl.DataFrame:
     frame = fdk.frame.collect() if isinstance(fdk.frame, pl.LazyFrame) else fdk.frame
     return (branch_periods_inherit(flex_data, frame.select("d", "value"), ())
             .select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("__f")))
+
+
+def _on_split_labels(frame: pl.DataFrame, flex_data) -> pl.DataFrame:
+    """``frame`` (cn, tier, d, … value, cost; Utf8 keys) with the rows of a split realization roll's forecast paths (on
+    their branch periods) put on the period label: per (cn, tier) the branch-weighted deviation and cost, what the
+    objective pays.  The label is the period the roll realizes, so the report keeps the row, and the roll that ends
+    the period overwrites it with its own.  Unchanged without a split roll."""
+    from flextool.engine.preprocess._step_relations import labels_with_steps
+
+    label_of = {f: p for p, fs in labels_with_steps(flex_data).items() for f in fs}
+    if not label_of or frame.height == 0:
+        return frame
+    weight = _frame(getattr(flex_data, "pd_branch_weight", None))
+    weights = {} if weight is None else dict(weight.select("d", pl.col("value").cast(pl.Float64)).iter_rows())
+    on_path = pl.col("d").is_in(list(label_of))
+    path = (frame.filter(on_path)
+            .with_columns(__w=pl.col("d").replace_strict(weights, default=1.0, return_dtype=pl.Float64),
+                          d=pl.col("d").replace_strict(label_of, return_dtype=pl.Utf8))
+            .sort("cn", "tier", "d")
+            .group_by("cn", "tier", "d", maintain_order=True)
+            .agg((pl.col("value") * pl.col("__w")).sum(), pl.col("fee").first(), pl.col("t").first(),
+                 (pl.col("cost") * pl.col("__w")).sum()))
+    return pl.concat([frame.filter(~on_path), path.select(frame.columns)], how="vertical_relaxed")
 
 
 def _instant_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
