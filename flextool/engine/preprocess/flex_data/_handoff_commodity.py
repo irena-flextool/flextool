@@ -1,4 +1,4 @@
-"""The cumulative simulated hours and the cumulative commodity a solve hands on."""
+"""The simulated hours and the ladder commodity a solve realized: its parts of the run's realized totals."""
 
 from __future__ import annotations
 
@@ -9,47 +9,26 @@ from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._handoff_inputs import _realized_dispatch_frame, _step_duration_frame
 
 
-def _extract_cum_sim_hours(
-    sd: Path, *, prior_handoff=None, flex_data: "FlexData | None" = None,
-    provider: "object | None" = None, is_dispatch_sibling_parent: bool = False,
+def sim_hours_realized_increment(
+    sd: Path, *, flex_data: "FlexData | None" = None, provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
-    """Δ.11 — derive ``cum_sim_hours[period]`` from
-    ``flex_data.p_step_duration`` (in-memory, when supplied) + the
-    workdir's ``realized_dispatch.csv``.
-
-    Algorithm:
+    """The hours the solve realized per period, ``[period, p_ladder_cum_sim_hours]``: its part of the run's realized
+    simulated hours (``solve._realized_timeline``, quantity ``sim_hours``; the ladder and the CO2 caps read the
+    total); None without a realized step.
 
       this_roll_hrs[d] = Σ_t step_duration[d, t]   for (d, t) ∈ realized_dispatch
-      cum[d]           = prior[d] + this_roll[d]   ∀d ∈ keys(prior) ∪ keys(this_roll)
 
-    Phase 4 (Gap F) — ``p_step_duration.csv`` read is replaced by the
-    ``flex_data.p_step_duration`` Param when ``flex_data`` is supplied
-    (the cascade always supplies it).  Test fixtures that call this
-    helper directly without ``flex_data`` retain the disk fallback.
-
-    ``realized_dispatch`` holds no cell of a stochastic fan: the period
-    label (the original period name) has no dispatch and the forecast
-    branches are never realized.  A fan's realized hours come only from
-    the realization solve's own extraction (its period has the real name);
-    a committed window in a forecasts-only fan that a later solve continues
-    from raises before the LP (``_realization.check_committed_window_realized``),
-    never a silent 0.  ``is_dispatch_sibling_parent`` (#59
-    fix 3) is True when THIS solve is the parent of an auto-spawned
-    realized-dispatch sibling (``state.solve.realized_dispatch_parent``):
-    the sibling re-solves the SAME realized window with its own real
-    (non-zero-weight) objective right after this solve and will add its own
-    ``this_roll_hrs`` for those same hours (``_run_model``'s
-    ``ROLL_FORWARD_FIELDS`` routes the sibling's prior from its OWN previous
-    sibling roll, not from this parent) — so this parent must contribute
-    nothing of its own here, or the hours would be counted twice.
+    ``realized_dispatch`` holds no cell of a stochastic fan: the period label (the original period name) has no
+    dispatch and the forecast branches are never realized.  A fan's realized hours come only from the realization
+    solve's own extraction (its period has the real name); a committed window in a forecasts-only fan that a later
+    solve continues from raises before the LP (``_realization.check_committed_window_realized``), never a silent 0.
     """
     this_roll_hrs: dict[str, float] = {}
     realized: set[tuple[str, str]] = set()
-    if not is_dispatch_sibling_parent:
-        rd_df = _realized_dispatch_frame(sd, flex_data, provider=provider)
-        if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
-            for r in rd_df.iter_rows(named=True):
-                realized.add((str(r["period"]), str(r["step"])))
+    rd_df = _realized_dispatch_frame(sd, flex_data, provider=provider)
+    if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
+        for r in rd_df.iter_rows(named=True):
+            realized.add((str(r["period"]), str(r["step"])))
     if realized:
         sd_df = _step_duration_frame(sd, flex_data, provider=provider)
         if sd_df is not None and sd_df.height > 0:
@@ -69,53 +48,26 @@ def _extract_cum_sim_hours(
                             this_roll_hrs[key[0]] = this_roll_hrs.get(key[0], 0.0) + float(r[v_col])
                         except (TypeError, ValueError):
                             continue
-    prior_hrs: dict[str, float] = {}
-    if prior_handoff is not None and prior_handoff.cum_sim_hours is not None:
-        # Canonical schema is [period, p_ladder_cum_sim_hours] (Phase 4.1a).
-        for r in prior_handoff.cum_sim_hours.iter_rows(named=True):
-            prior_hrs[str(r["period"])] = float(r["p_ladder_cum_sim_hours"])
-    if not this_roll_hrs and not prior_hrs:
+    if not this_roll_hrs:
         return None
-    keys = sorted(set(prior_hrs) | set(this_roll_hrs))
-    rows = [(d, prior_hrs.get(d, 0.0) + this_roll_hrs.get(d, 0.0)) for d in keys]
-    return pl.DataFrame(
-        rows, schema=["period", "p_ladder_cum_sim_hours"], orient="row",
-    )
+    return pl.DataFrame(sorted(this_roll_hrs.items()), schema=["period", "p_ladder_cum_sim_hours"], orient="row")
 
 
-def _extract_cumulative_commodity(
-    sol, sd: Path, *, prior_handoff=None, flex_data: "FlexData | None" = None,
-    provider: "object | None" = None, is_dispatch_sibling_parent: bool = False,
+def commodity_realized_increment(
+    sol, sd: Path, *, flex_data: "FlexData | None" = None, provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
-    """Δ.11 — derive ``cumulative_commodity[c, i, d]`` from ``v_trade``
-    on the LP solution + workdir-side accumulator metadata.
+    """The commodity the solve bought per finite ladder tier and period, ``[commodity, tier, period,
+    p_ladder_cum_realized_mwh]``: its part of the run's realized ladder purchases (``solve._realized_timeline``,
+    quantity ``commodity``); None without ``v_trade``, a finite tier or a realized purchase.
 
-    Algorithm:
+      this_roll[c, i, d] = Σ_n v_trade[c, n, d, i] × unitsize[c] × (realized_hours[d] / horizon_hours[d])
 
-      this_roll[c, i, d] = Σ_n v_trade[c, n, d, i] × unitsize[c]
-                              × (realized_hours[d] / horizon_hours[d])
-
-      cum[c, i, d] = prior[c, i, d] + this_roll[c, i, d]
-
-    Restricted to ``(c, i)`` in ``ci_ladder_cumulative.csv`` (the finite
-    tiers; non-finite tiers don't need carry-over).  Returns the wide
-    ``[commodity, tier, period, mwh]`` carrier frame, or ``None`` when
-    no v_trade variable exists on the solution AND no prior accumulator
-    is supplied (caller falls back to the workdir CSV).
-
-    ``realized_hours[d]`` (below) comes from ``realized_dispatch``, which
-    holds no cell of a stochastic fan (see :func:`_extract_cum_sim_hours`):
-    a fan's purchases are carried only by the realization solve's own
-    extraction.
-    ``is_dispatch_sibling_parent`` (#59 fix 3) — see
-    :func:`_extract_cum_sim_hours`'s docstring for why this solve must
-    contribute nothing of its own when a realized-dispatch sibling will
-    re-solve (and carry forward) the same hours right after it.
+    Restricted to the finite tiers (``ci_ladder_cumulative`` and the annual ladder's tiers, without the infinity
+    sentinel): a non-finite tier's cap never binds.  ``realized_hours[d]`` comes from ``realized_dispatch``, which
+    holds no cell of a stochastic fan (:func:`sim_hours_realized_increment`): a fan's purchases are counted only by
+    the realization solve's own extraction.
     """
     if sol is None or "v_trade" not in getattr(sol, "_vars", {}):
-        # Without v_trade we can only propagate prior — same shape the
-        # legacy file path uses.  Returning None lets the caller fall
-        # through to the file-based propagation.
         return None
 
     # Finite ladder tiers — cumulative restriction set.  Phase 4 (Gap F):
@@ -232,11 +184,10 @@ def _extract_cumulative_commodity(
             "p_step_duration" if "p_step_duration" in sd_df.columns else None
         )
         realized_set: set[tuple[str, str]] = set()
-        if not is_dispatch_sibling_parent:
-            rd_df = _realized_dispatch_frame(sd, flex_data, provider=provider)
-            if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
-                for r in rd_df.iter_rows(named=True):
-                    realized_set.add((str(r["period"]), str(r["step"])))
+        rd_df = _realized_dispatch_frame(sd, flex_data, provider=provider)
+        if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
+            for r in rd_df.iter_rows(named=True):
+                realized_set.add((str(r["period"]), str(r["step"])))
         if d_col is not None and t_col is not None and v_col is not None:
             for r in sd_df.iter_rows(named=True):
                 d_v = str(r[d_col])
@@ -285,23 +236,10 @@ def _extract_cumulative_commodity(
             key = (c, i, d)
             this_roll[key] = this_roll.get(key, 0.0) + v * us * (rz / hz)
 
-    # Prior accumulator (carry across solves).
-    # Canonical schema is [commodity, tier, period, p_ladder_cum_realized_mwh]
-    # (Phase 4.1a).
-    prior: dict[tuple[str, str, str], float] = {}
-    if prior_handoff is not None and prior_handoff.cumulative_commodity is not None:
-        for r in prior_handoff.cumulative_commodity.iter_rows(named=True):
-            key = (str(r["commodity"]), str(r["tier"]), str(r["period"]))
-            prior[key] = float(r["p_ladder_cum_realized_mwh"])
-
-    if not this_roll and not prior:
+    if not this_roll:
         return None
-
-    keys = sorted(set(prior) | set(this_roll))
-    rows = [(c, i, d, prior.get((c, i, d), 0.0) + this_roll.get((c, i, d), 0.0))
-                for (c, i, d) in keys]
     return pl.DataFrame(
-        rows,
+        [(c, i, d, v) for (c, i, d), v in sorted(this_roll.items())],
         schema={"commodity": pl.Utf8, "tier": pl.Utf8, "period": pl.Utf8,
                 "p_ladder_cum_realized_mwh": pl.Float64},
         orient="row",

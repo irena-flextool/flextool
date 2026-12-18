@@ -100,7 +100,8 @@ def _reached_hours(flex_data, provider) -> pl.DataFrame:
 def _carrier(flex_data, sol, *, provider, work_folder: Path) -> pl.DataFrame:
     """``[g, d, R, R_rep]``: the realized tonnes and represented tonnes of each capped group and period after this
     solve (the prior carry plus this solve's realized steps)."""
-    from flextool.engine.preprocess.emit._co2_accumulators import compute_co2_rolling_accumulator
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment, reweigh_split_periods
+    from flextool.engine.solve._realized_timeline import add_totals, empty_total
 
     tonnes = _param(getattr(flex_data, "p_co2_cum_realized_tonnes", None))
     prior = None
@@ -109,10 +110,14 @@ def _carrier(flex_data, sol, *, provider, work_folder: Path) -> pl.DataFrame:
         prior = (tonnes.join(rep.rename({"value": "represented"}), on=["g", "d"], how="left") if rep is not None
                  else tonnes.with_columns(represented=pl.lit(None, dtype=pl.Float64)))
         prior = prior.select(group="g", period="d", value="value", represented="represented")
-    carrier = compute_co2_rolling_accumulator(flex_data, sol, work_folder=work_folder, prior_cumulative_co2=prior,
-                                              provider=provider)
-    return _utf8(carrier).select(g="group", d="period", R="p_co2_cum_realized_tonnes",
-                                 R_rep="p_co2_cum_realized_represented")
+    own = co2_realized_increment(flex_data, sol, work_folder=work_folder, provider=provider)
+    carrier = add_totals("co2", [prior, own])
+    if carrier is None:
+        carrier = empty_total("co2")
+    elif own is not None:
+        # the periods this solve only sees weigh as its co2_max_total row weighs them, when it emitted itself
+        carrier = reweigh_split_periods(carrier, flex_data)
+    return _utf8(carrier).select(g="group", d="period", R="value", R_rep="represented")
 
 
 def _period_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete: pl.DataFrame) -> list:

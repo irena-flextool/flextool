@@ -36,19 +36,13 @@ carriers, named metric columns for multi-value):
     fix_storage_quantity   [node, period, step, p_fix_storage_quantity]
     fix_storage_price      [node, period, step, p_fix_storage_price]
     fix_storage_usage      [node, period, step, p_fix_storage_usage]
-    cumulative_co2         [group, period, value, represented]
-    cumulative_commodity   [commodity, tier, period, p_ladder_cum_realized_mwh]
-    cum_sim_hours          [period, p_ladder_cum_sim_hours]
-    cumulative_flowgroup   [group, period, flow, hours, weight]
     window_start_state     [kind, entity, period, start, value]
     window_realized        [kind, entity, period, start, value, hours, limit]
     holding_history        [node, period, start, duration, q_in, q_out, baseline]
 
-Phase 4.1a moved ``cumulative_commodity`` and ``cum_sim_hours`` to their
-canonical column names (matching the ``solve_data/`` Provider key
-schemas) so the iteration-start handoff translator can route the
-frames straight through to ``handoff/cumulative_commodity`` /
-``handoff/cum_sim_hours`` without a per-iteration rename.
+The running totals (``handoff/cumulative_co2``, ``cumulative_commodity``, ``cum_sim_hours``,
+``cumulative_flowgroup``) are not carried by the handoff: the run's realized timeline
+(``solve._realized_timeline``) holds them and the cascade reads the total realized before each sub-solve.
 
 (Δ.1 — ``periods_already_emitted`` was previously listed here; it
 moved to ``_writer.OutputWriterState`` since it gates writer-
@@ -212,26 +206,6 @@ class SolveHandoff:
     fix_storage_price: pl.DataFrame | None = None
     fix_storage_usage: pl.DataFrame | None = None
 
-    # Running CO2 totals carried across rolls for cumulative-cap constraint.
-    # File equivalent: solve_data/co2_cum_realized_tonnes.csv.  ``value`` is physical tonnes;
-    # ``represented`` the same tonnes × years_represented / period_share of the realizing solve.
-    cumulative_co2: pl.DataFrame | None = None
-
-    # Running per-tier commodity consumption for cumulative ladder pricing.
-    # File equivalent: solve_data/commodity_ladder_cumulative.csv (per-tier mwh).
-    cumulative_commodity: pl.DataFrame | None = None
-
-    # Running simulated-hour total per period.  Independent 1-D
-    # carrier shared by ladder + CO2-cap constraints.
-    # File equivalent: solve_data/ladder_cum_sim_hours.csv.
-    cum_sim_hours: pl.DataFrame | None = None
-
-    # Running realized net flow and hours per (flow group, period) for the max/min_cumulative_flow carry:
-    # ``flow`` = Σ F·step_duration·timestep_weight and ``hours`` = Σ step_duration·timestep_weight over the realized
-    # steps; ``weight`` years_represented / period_share of the latest solve that realized steps of the period.
-    # Producer: ``preprocess/emit/_flowgroup_accumulators.py``.
-    cumulative_flowgroup: pl.DataFrame | None = None
-
     # The state (MWh) at the start of the window that holds the last realized step, for every storage node (kind
     # ``node``) and storage group (kind ``group``, the summed state of its storages) with a storage_balance_window:
     # ``period`` the period (a branch period's: the period it branches from), ``start`` the window's start in hours
@@ -324,21 +298,12 @@ class SolveHandoff:
     # Not a carrier.
     scope_start_state: pl.DataFrame | None = None
 
-    # The net energy (MWh) this solve drew in its realised steps from each storage node an upper-level solve caps by
-    # fix_usage: ``[node, period, value]``.  The cascade sums it over the rolls of a solve instance, so that a roll's
-    # cap is the upper solve's usage from the start of the period less what the earlier rolls used
-    # (``solve._run_model._nested_storage._record_usage``, ``_nested_end_rows``).  Producer:
-    # ``build_handoff_from_solution``.  Not a carrier.
-    realised_storage_usage: pl.DataFrame | None = None
-
     _FIELDS = (
         "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
         "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
         "roll_end_step", "online_history", "fix_online",
         "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
-        "cumulative_co2", "cumulative_commodity", "cum_sim_hours", "cumulative_flowgroup", "window_start_state",
-        "window_realized",
-        "holding_history",
+        "window_start_state", "window_realized", "holding_history",
     )
 
     def is_empty(self) -> bool:

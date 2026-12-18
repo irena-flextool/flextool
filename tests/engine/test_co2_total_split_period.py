@@ -19,6 +19,8 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.preprocess import _provider_keys as K
+from tests._support.provider import record_totals
 from tests.engine import test_flowgroup_cumulative_carry as fc
 
 pack = fc.pack
@@ -46,15 +48,16 @@ def _coal(step) -> float:
     return float(rows["value"].sum()) * 10.0
 
 
-def test_split_period_budget_is_shared_by_hour_weight(tmp_path):
+def test_split_period_budget_is_shared_by_hour_weight(tmp_path, monkeypatch):
     """Gas 40 everywhere: coal is cheaper, so s1 burns its 0.75 t and s2 the remaining 0.25 t (1 t in total).
     s1: 0.75 x 10 + 2.25 x 40 = 97.5 -> x 2190 = 213 525.  s2: 0.25 x 10 + 0.75 x 40 = 32.5 -> x 2190 = 71 175.
-    The carrier s2 hands on weighs the period's 1 t by the period's share: represented 1 x 1 / (4 / 8760) = 2190."""
+    The realized total after s2 weighs the period's 1 t by the period's share: represented 1 x 1 / (4 / 8760) = 2190."""
+    totals = record_totals(monkeypatch)
     steps = fc._run(_co2_chain(40.0), tmp_path)
     assert len(steps) == 2
     assert [_coal(s) for s in steps] == pytest.approx([0.75, 0.25], abs=1e-9)
     assert [s.solution.obj for s in steps] == pytest.approx([97.5 * 2190.0, 32.5 * 2190.0], rel=1e-9)
-    carried = steps[1].handoff.cumulative_co2.select(pl.col("period").cast(pl.Utf8), "value", "represented").rows()
+    carried = totals[steps[1].solve_name][K.HANDOFF_CUMULATIVE_CO2].select("period", "value", "represented").rows()
     assert carried == [("p1", pytest.approx(1.0, abs=1e-9), pytest.approx(2190.0, rel=1e-9))]
 
 

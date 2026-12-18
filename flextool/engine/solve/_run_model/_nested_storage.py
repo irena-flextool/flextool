@@ -294,7 +294,8 @@ def _follow_rows(*, solve: str, parent: str, parent_handoff, provider, lower: di
 def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active_time_lists: dict, time_index,
                      instance: tuple, store: "_RollingStorage", period_branch: list, rolling: bool = False,
                      provider=None, complete_active_time_list: "dict | None" = None,
-                     at_model_end: bool = False, handed: frozenset = frozenset()) -> list:
+                     at_model_end: bool = False, handed: frozenset = frozenset(),
+                     realised_usage: "dict | None" = None) -> list:
     """``storage_roll_end`` rows that restate an upper-level storage fix at the horizon end of ``solve``.
 
     * ``plan_fix_quantity`` (MWh): the level a representative-period upper solve planned for the horizon end
@@ -308,7 +309,8 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
     * ``usage_cap`` (MWh): the fix_usage cap of the horizon's last period (node_storage_usage_fix_le) counts the
       upper usage from the start of that period in the solve instance up to the horizon end, each upper window
       pro rata to the hours of it that lie in that span, less what the earlier sub-solves of the instance realised
-      in the period (``realised_storage_usage``): the cap is cumulative over the rolls, so the realised rolls
+      in the period (``realised_usage``: ``(base period, node) → MWh``, the run's realized timeline, quantity
+      ``storage_usage``): the cap is cumulative over the rolls, so the realised rolls
       together use at most what the upper solve planned.  Written only where it differs from the sum of the whole
       upper windows that overlap the horizon (the cap of a sub-solve aligned with the upper steps that starts the
       period).
@@ -376,7 +378,7 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
                 part = float(value) * time_index.hours(root, lo, hi) / total if hi > lo and total > 0 else 0.0
                 old, new = per_node.get(node, (0.0, 0.0))
                 per_node[node] = (old + whole, new + part)
-            return {node: (old, new - store.usage_realised.get((instance, base, node), 0.0))
+            return {node: (old, new - (realised_usage or {}).get((base, node), 0.0))
                     for node, (old, new) in per_node.items()}
 
         # The periods of a roll before its horizon's last one (the realised part and the look-ahead of a roll that
@@ -472,19 +474,6 @@ def _sequence_match_rows(*, provider, routed_state, store: "_RollingStorage", at
         from flextool.engine import _behaviour_changes
         _behaviour_changes.notice("storage_end_matches_start", "nodes", [r[0] for r in rows], solve=solve)
     return rows
-
-
-def _record_usage(store: "_RollingStorage", instance: tuple, handoff, period_branch: list) -> None:
-    """Add a solved sub-solve's realised fix_usage energy (``realised_storage_usage``) to its instance's total."""
-    frame = getattr(handoff, "realised_storage_usage", None)
-    if frame is None or frame.height == 0:
-        return
-    anchor = {str(b): str(p) for p, b in period_branch if b != p}
-    for node, period, value in frame.select(pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8),
-                                            "value").iter_rows():
-        if value is not None:
-            key = (instance, anchor.get(period, period), node)
-            store.usage_realised[key] = store.usage_realised.get(key, 0.0) + float(value)
 
 
 def _upper_restart_level(*, node: str, method: str, at: tuple, upper: list, parent_handoff, time_index,

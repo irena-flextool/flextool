@@ -6,7 +6,6 @@ import logging
 from pathlib import Path
 import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis
-from flextool.engine.preprocess.emit import _flowgroup_accumulators as _fg
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData
 from flextool.engine.preprocess.flex_data._handoff_inputs import (
@@ -22,10 +21,6 @@ from flextool.engine.preprocess.flex_data._handoff_inputs import (
     _tied_copy_labels,
     round_whole_unit_events,
     snap_carried_online,
-)
-from flextool.engine.preprocess.flex_data._handoff_commodity import (
-    _extract_cum_sim_hours,
-    _extract_cumulative_commodity,
 )
 from flextool.engine.preprocess.flex_data._handoff_co2 import co2_plan
 from flextool.engine.preprocess.flex_data._handoff_storage import (
@@ -65,13 +60,9 @@ def build_handoff_from_solution(
       from v_state at plan_timesteps for fix_quantity nodes; the
       price (dual-based) and usage (flow-based) variants stay NULL until
       a fixture exercises them and the dual / flow extraction lands.
-    * ``cumulative_co2`` / ``cumulative_flowgroup`` — per-(group, period) running totals (``emit/_*_accumulators``).
-    * ``cumulative_commodity`` — per-(commodity, tier, period),
-      derived via :func:`_extract_cumulative_commodity` (this-roll
-      v_trade + ``prior_handoff.cumulative_commodity``).
-    * ``cum_sim_hours`` — per-period running sim-hour total, derived
-      via :func:`_extract_cum_sim_hours` (this-roll realized hours +
-      ``prior_handoff.cum_sim_hours``).
+    The running totals (CO2, ladder purchases, simulated hours, flow-group flow, fix_usage storage use) are not
+    carried here: the cascade writes the solve's realized part into the run's realized timeline
+    (``_realized_totals.write_realized_totals``).
     (Δ.1 — ``periods_already_emitted`` was here; it moved to
     ``_writer.OutputWriterState`` since it's a writer-side
     emission gate, not a solver handoff carrier.  The on-disk source
@@ -470,18 +461,6 @@ def build_handoff_from_solution(
         roll_end_step_df = pl.DataFrame({"period": [last_step[0]], "step": [last_step[1]],
                                          "duration": [_step_duration_at(flex_data, last_step)]})
 
-    # Is THIS solve the parent of an auto-spawned realized-dispatch sibling
-    # (OC1 separate_dispatch)?  Shared by fix_online below and by the ladder /
-    # CO2 rolling-accumulator extraction further down (#59 fix 3): a
-    # separate_dispatch parent's own dispatch is a degenerate, weight-0
-    # placeholder (the sibling re-solves the same window for real right
-    # after it), so neither extraction may add this solve's own realized
-    # contribution — the sibling's own extraction call does that instead.
-    _is_dispatch_sibling_parent = (
-        realized_dispatch_parents is not None
-        and solve_name in realized_dispatch_parents
-    )
-
     # ---- fix_online: NA-tied v_online of the _fix_in_uc processes for the realization solve ----
     # For the parent of a realization solve (its name is a registered
     # realization parent) carry the committed ``v_online`` of the processes
@@ -791,96 +770,6 @@ def build_handoff_from_solution(
     co2_plan_df, co2_plan_allowance_df = (None, None) if rp_solve else co2_plan(
         flex_data, sol, work_folder=work_folder, provider=provider, plan_steps=fs_steps_df)
 
-    # ---- cumulative_co2: per-(group, period) running total ----
-    # Gap F final close-out — native compute via
-    # ``_co2_accumulators.compute_co2_rolling_accumulator`` when
-    # ``flex_data`` + ``sol`` are available (cascade path).  The disk-read arm for legacy / test
-    # callers that only pass ``sol`` was dropped, c24 S4-6: nothing ever writes
-    # ``solve_data/co2_cum_realized_tonnes`` (no producer puts that provider key, and
-    # ``dump_csvs`` does not emit the file either), so it was a no-op fallback.  When
-    # ``flex_data`` or ``sol`` is absent, or the native compute returns no rows, the
-    # ``prior_handoff`` carry-forward set above is the only value.
-    cumulative_co2_df = None
-    if prior_handoff is not None and prior_handoff.cumulative_co2 is not None:
-        cumulative_co2_df = prior_handoff.cumulative_co2
-    if flex_data is not None and sol is not None:
-        from flextool.engine.preprocess.emit._co2_accumulators import (
-            compute_co2_rolling_accumulator,
-        )
-        prior_df = (prior_handoff.cumulative_co2
-                    if prior_handoff is not None else None)
-        native_co2 = compute_co2_rolling_accumulator(
-            flex_data, sol, work_folder=work_folder,
-            prior_cumulative_co2=prior_df,
-            provider=provider,
-            is_dispatch_sibling_parent=_is_dispatch_sibling_parent,
-        )
-        if native_co2.height > 0:
-            # ``represented``: the tonnes in co2_max_total's units (× years_represented / period_share of
-            # the solve that realized them); null where that is unknown, which co2_max_total refuses.
-            cumulative_co2_df = (native_co2
-                .with_columns(
-                    value=pl.col("p_co2_cum_realized_tonnes")
-                            .cast(pl.Float64, strict=False)
-                            .fill_null(0.0),
-                    represented=pl.col("p_co2_cum_realized_represented").cast(pl.Float64, strict=False))
-                .select("group", "period", "value", "represented"))
-
-    # ---- cumulative_commodity: per-(commodity, tier, period) running mwh ----
-    # Δ.11 — derive from sol when v_trade is in the LP and prior_handoff
-    # carries finite-tier ladder commodities.  Algorithm:
-    #
-    #   this_roll_mwh[c, i, d] = Σ_n v_trade[c, n, d, i] × unitsize[c]
-    #                              × (realized_hours[d] / horizon_hours[d])
-    #
-    # Cumulative across solves: prior_mwh + this_roll_mwh, restricted to
-    # finite ladder tiers (``ci_ladder_cumulative.csv``) — non-finite
-    # tiers don't need the carry-over since their cap is unbounded.
-    #
-    # Falls back to the workdir CSV when v_trade isn't in the solution
-    # (the LP didn't expose the variable for this fixture) — preserves
-    # the legacy propagation path.
-    cumulative_commodity_df = _extract_cumulative_commodity(
-        sol, sd, prior_handoff=prior_handoff, flex_data=flex_data,
-        provider=provider, is_dispatch_sibling_parent=_is_dispatch_sibling_parent)
-    if cumulative_commodity_df is None:
-        # Phase 4 (Gap F) — disk fallback retired.  When
-        # ``_extract_cumulative_commodity`` returns None this solve had no
-        # this-roll increment to add (no ``v_trade`` in the LP, or no
-        # finite ladder tiers), so the carrier reduces to whatever the
-        # prior solve deposited.  The legacy
-        # ``solve_data/commodity_ladder_cumulative.csv`` fallback is
-        # unreachable in the cascade path: ``write_ladder_rolling_accumulators``
-        # writes ``ladder_cum_realized_mwh.csv`` (different name), and
-        # ``commodity_ladder_cumulative.csv`` lives under ``input/`` not
-        # ``solve_data/`` in production.
-        if (prior_handoff is not None
-                and prior_handoff.cumulative_commodity is not None):
-            cumulative_commodity_df = prior_handoff.cumulative_commodity
-
-    # ---- cum_sim_hours: per-period running sim-hour total ----
-    # Δ.11 — derive from the workdir's ``p_step_duration.csv`` +
-    # ``realized_dispatch.csv`` (uniform-split assumption):
-    #
-    #   this_roll_hrs[d] = Σ_t step_duration[d, t] for (d, t) ∈ realized_dispatch
-    #
-    # Cumulative: prior_hrs + this_roll_hrs.  ``v_trade`` not required —
-    # the carrier exists for every chained fixture even when the ladder
-    # itself is inactive (CO2-cap normalisation also consumes it).
-    cum_sim_hours_df = _extract_cum_sim_hours(
-        sd, prior_handoff=prior_handoff, flex_data=flex_data,
-        provider=provider, is_dispatch_sibling_parent=_is_dispatch_sibling_parent)
-    if cum_sim_hours_df is None:
-        # Disk fallback retired.  ``_extract_cum_sim_hours`` returns
-        # None only when this solve has zero realized timesteps AND
-        # ``prior_handoff`` carries no prior hours.  Propagate the
-        # prior carrier as-is when present — the post-solve writer
-        # hasn't run yet, so re-reading disk would just round-trip
-        # data we already hold in memory.
-        if (prior_handoff is not None
-                and prior_handoff.cum_sim_hours is not None):
-            cum_sim_hours_df = prior_handoff.cum_sim_hours
-
     # Δ.1 — ``periods_already_emitted`` extraction removed.  The carrier
     # moved to ``_writer.OutputWriterState`` (writer-side state).
     # ``solve_data/period_capacity.csv`` is unchanged (handoff_writers
@@ -1011,21 +900,6 @@ def build_handoff_from_solution(
     if weighted is not None:
         fix_storage_usage_df = weighted
 
-    # ---- realised_storage_usage: the energy this solve drew in its realised steps from the nodes an upper-level
-    # solve caps by fix_usage (not a carrier: the cascade sums it per solve instance, solve._run_model) ----
-    realised_storage_usage_df = None
-    n_fu = getattr(flex_data, "n_fix_storage_usage", None) if flex_data is not None else None
-    rd = getattr(flex_data, "realized_dispatch", None) if flex_data is not None else None
-    if n_fu is not None and n_fu.height > 0 and rd is not None and rd.height > 0 and {"period", "step"} <= set(
-            rd.columns):
-        used = _storage_usage_mwh(sol, flex_data, set(n_fu["n"].cast(pl.Utf8).to_list()),
-                                  rd.select(pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8)))
-        if used is not None and used.height > 0:
-            realised_storage_usage_df = (used.select(pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8),
-                                                     pl.col("p_fix_storage_usage").alias("value"))
-                                         .group_by("node", "period").agg(pl.col("value").sum())
-                                         .sort("node", "period"))
-
     # ---- cycle_start_state / storage_level: the start level of each storage node and the planned level of the
     # nodes handed a nested fix (not carriers: the cascade reads them, solve._run_model) ----
     cycle_start_state_df, storage_level_df, scope_start_state_df = _storage_start_and_level(
@@ -1060,10 +934,6 @@ def build_handoff_from_solution(
         fix_storage_quantity=fix_storage_quantity_df,
         fix_storage_price=fix_storage_price_df,
         fix_storage_usage=fix_storage_usage_df,
-        cumulative_co2=cumulative_co2_df,
-        cumulative_commodity=cumulative_commodity_df,
-        cum_sim_hours=cum_sim_hours_df,
-        cumulative_flowgroup=_fg.flowgroup_handoff(flex_data, sol, prior_handoff, _is_dispatch_sibling_parent),
         window_start_state=_window_start_state(flex_data, sol, last_step),
         window_realized=_window_realized(flex_data, sol, last_step),
         holding_history=_holding_history(flex_data, sol, last_step),
@@ -1075,7 +945,6 @@ def build_handoff_from_solution(
         co2_plan=co2_plan_df,
         co2_plan_allowance=co2_plan_allowance_df,
         scope_start_state=scope_start_state_df,
-        realised_storage_usage=realised_storage_usage_df,
     )
 
 

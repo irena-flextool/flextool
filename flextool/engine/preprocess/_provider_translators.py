@@ -78,7 +78,8 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
 # ROLL-FORWARD (realized trajectory) from the previous dispatch roll and its
 # PIN (commitment + capacity) from its UC roll; a nested sub-solve takes only
 # the PIN from its parent (the roll-forward carriers tied to the realised end
-# are routed by solve._carry_routing).  A new carrier (e.g. a realization pin of
+# are routed by solve._carry_routing; the running totals come from the run's
+# realized timeline, translate_totals_to_provider).  A new carrier (e.g. a realization pin of
 # another variable family) adds one row to SolveHandoff._FIELDS, to one of these
 # sets, to _FIELD_TO_KEY and to _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys
 # constant, a FlexData field with its loader, and for a pin its constraint (EQ.
@@ -86,8 +87,7 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
 # the full recipe is in docs/dev/architecture.md (realization solve carriers).
 ROLL_FORWARD_FIELDS: frozenset = frozenset((
     "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
-    "roll_end_step", "online_history", "cumulative_co2", "cumulative_commodity",
-    "cum_sim_hours", "cumulative_flowgroup", "window_start_state", "window_realized", "holding_history",
+    "roll_end_step", "online_history", "window_start_state", "window_realized", "holding_history",
 ))
 PIN_FIELDS: frozenset = frozenset((
     "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
@@ -108,10 +108,6 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
     ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
     ("online_history",      K.HANDOFF_ONLINE_HISTORY),
     ("fix_online",          K.HANDOFF_FIX_ONLINE),
-    ("cumulative_co2",      K.HANDOFF_CUMULATIVE_CO2),
-    ("cumulative_commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
-    ("cum_sim_hours",       K.HANDOFF_CUM_SIM_HOURS),
-    ("cumulative_flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
     ("window_start_state",  K.HANDOFF_WINDOW_START_STATE),
     ("window_realized",     K.HANDOFF_WINDOW_REALIZED),
     ("holding_history",     K.HANDOFF_HOLDING_HISTORY),
@@ -167,6 +163,29 @@ def translate_produced_handoff_to_provider(handoff: "SolveHandoff", provider) ->
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key), frame)
+
+
+# Running total of the run's realized timeline (``solve._realized_timeline.TOTALS``) → its ``handoff/<field>``
+# Provider key, the frame its readers take (the storage use is read by the cascade itself).
+TOTAL_KEYS: tuple[tuple[str, str], ...] = (
+    ("co2", K.HANDOFF_CUMULATIVE_CO2),
+    ("commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
+    ("sim_hours", K.HANDOFF_CUM_SIM_HOURS),
+    ("flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
+)
+
+
+def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = None, before=None,
+                                 produced: bool = False) -> None:
+    """Write the running totals of the run's realized timeline (``solve._realized_timeline.RealizedTimeline``) as
+    their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized before its first step ``before``
+    (an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
+    ``produced_handoff/<field>`` keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
+    for quantity, key in TOTAL_KEYS:
+        frame = timeline.total(quantity) if produced else timeline.total(quantity, solve=solve, before=before)
+        if frame is None:
+            frame = _empty_handoff_frame(key)
+        provider.put(K.produced_handoff_key(key) if produced else key, frame)
 
 
 # Mapping from user-facing handoff Provider keys to their override
@@ -340,8 +359,10 @@ def dump_provider_sources(
 
 
 __all__ = [
+    "TOTAL_KEYS",
     "translate_handoff_to_provider",
     "translate_produced_handoff_to_provider",
+    "translate_totals_to_provider",
     "translate_overrides_to_provider",
     "read_handoff_frame",
     "dump_provider_sources",

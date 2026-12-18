@@ -34,6 +34,8 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.preprocess import _provider_keys as K
+from tests._support.provider import record_totals
 from tests.engine import _solve_copy_models as scm
 from tests.engine._unit_db import utf8
 
@@ -536,7 +538,7 @@ def test_split_period_chain_period_cap(tmp_path):
     assert d[cost].to_list() == pytest.approx([43800.0], rel=1e-9)
 
 
-def test_split_period_chain_total_cap(tmp_path):
+def test_split_period_chain_total_cap(tmp_path, monkeypatch):
     """``co2_max_total`` 2190 t (represented: 1 t over the 4 h of p1, years 1), fee 20, coal {10, 10, 100, 100}.
     s1: horizon reached 2/4, budget 1095; coal in both hours, 2 t represented 2 · 2190 = 4380: 50 as in the period
     case.  s2: budget 2190 − 4380 = −2190, clean: 80 + 20 = 100.  Settled excess 4380 − 2190 = 2190 represented t,
@@ -546,9 +548,10 @@ def test_split_period_chain_total_cap(tmp_path):
     spec = _chain_split_period(_spec(caps=[("co2_max_total", scalar(2190.0)),
                                            ("fee_above_co2_max_total", scalar(20.0))],
                                      coal_price=[10.0, 10.0, 100.0, 100.0]))
+    totals = record_totals(monkeypatch)
     steps = scm.run_spec(spec, tmp_path)[1]
     assert _costs(steps.values()) == pytest.approx([50.0, 100.0], rel=1e-9)
-    carried = steps["s1"].handoff.cumulative_co2.select(pl.col("period").cast(pl.Utf8), "value", "represented").rows()
+    carried = totals["s1"][K.HANDOFF_CUMULATIVE_CO2].select("period", "value", "represented").rows()
     assert carried == [("p1", pytest.approx(2.0, abs=1e-9), pytest.approx(4380.0, rel=1e-9))]
     settled = _report(tmp_path).filter(pl.col("family") == "CO2 total cap")
     assert settled.select("solve", "period").rows() == [("s2", "p1")]

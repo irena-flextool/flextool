@@ -19,6 +19,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from flextool.engine.preprocess import _provider_keys as K
+from tests._support.provider import record_totals
 from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import RunCache, b64, build, make_db, run, time_map, utf8
@@ -558,7 +560,7 @@ def _hours(frame) -> dict[str, float]:
 
 
 @pytest.mark.parametrize("parent", ["single", "rolling"])
-def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_factory, parent):
+def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_factory, monkeypatch, parent):
     """Nested invest → storage (single, or rolling 48 h / 24 h) → dispatch with coal unit commitment (linear,
     min_load 0.4, min_uptime 8 h, ramp 0.002).  Every dispatch roll after the first continues from the dispatch roll
     realised before it — also the first roll under a later storage roll: its committed online state, the ramp from
@@ -567,9 +569,9 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
     so each roll ≥ 1 restarted the commitment from its own cyclic wrap, ramped from nothing and forgot the min up time
     history.
 
-    The running totals are not routed but passed on by every sub-solve (non-realising ones pass through): the
-    ``cum_sim_hours`` a dispatch roll produces is the previous dispatch roll's produced total plus the hours the roll
-    realises itself, also across the storage solve(s) in between."""
+    The running totals come from the run's realized timeline: the ``cum_sim_hours`` total after a dispatch roll is
+    the total after the previous dispatch roll plus the hours the roll realises itself, also across the storage
+    solve(s) in between (they realise nothing)."""
     vals = [["unit", "coal_plant", "startup_method", _s("linear")],
             ["unit", "coal_plant", "min_load", _f(0.4)],
             ["unit", "coal_plant", "min_uptime", _f(8.0)],
@@ -589,6 +591,7 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
                  ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", _f(12.0)],
                  ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", _f(6.0)]]
     url, scen = make_db(tmp_path_factory, alt=f"sse_n14_{parent}", base_chain=NESTED, values=vals)
+    totals = record_totals(monkeypatch)
     steps = run(tmp_path_factory, url, scen)
     rolls = [k for k in steps if k.startswith("dispatch_fullYear_roll_roll_")][:8]
     assert len(rolls) == 8
@@ -616,12 +619,12 @@ def test_nested_dispatch_rolls_continue_commitment_ramps_and_totals(tmp_path_fac
         own = (utf8(fd.p_step_duration.frame).join(realised, on=["d", "t"], how="inner")
                .group_by("d").agg(pl.col("value").sum()).rows())
         assert own and all(h > 0 for _d, h in own), name
-        prior = _hours(steps[prev_name].handoff.cum_sim_hours)
+        prior = _hours(totals[prev_name][K.HANDOFF_CUM_SIM_HOURS])
         assert prior and all(h > 0 for h in prior.values()), prev_name
         want = dict(prior)
         for d, h in own:
             want[d] = want.get(d, 0.0) + h
-        got = _hours(steps[name].handoff.cum_sim_hours)
+        got = _hours(totals[name][K.HANDOFF_CUM_SIM_HOURS])
         assert got == pytest.approx(want, abs=1e-9), name
     assert any(steps[r].handoff.online_history is not None for r in rolls)
     if parent == "rolling":
@@ -1305,7 +1308,6 @@ def test_rebuild_from_the_post_solve_provider_is_the_solved_lp(tmp_path_factory,
 
     from flextool.engine import build_flextool, load_flextool
     from flextool.engine.input._spinedb_reader import SpineDbReader
-    from flextool.engine.preprocess import _provider_keys as K
     from tests._support.load import clone_provider
 
     # The production loader call minus ``handoff=``: the post-solve provider alone must carry the consumed carry.

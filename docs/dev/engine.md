@@ -17,7 +17,7 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 | Add an optional model feature | [Where to start when…](#where-to-start-when), [Feature flags](#feature-flags-and-required-fields) |
 | Change a preprocess emit / derive | [Emitters](#emitters), [Vectorized per-roll emit](#vectorized-per-roll-emit), [FlexDataProvider](#flexdataprovider-and-override-translator) |
 | Change solve orchestration, warm start, Benders | [Per-solve pipeline](#per-solve-pipeline), [Solve modes](#solve-modes) |
-| Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Storage carry routing](#storage-carry-routing-where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
+| Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Realized timeline](#realized-timeline-running-totals), [Storage carry routing](#storage-carry-routing-where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
 | Storage behaviour | [Worked example: storage](#worked-example-storage), [Where the storage chain ends](#where-the-storage-chain-ends), [RP coupling](#rp-blended-weights-inter-period-coupling) |
 | `reduce_*_detail_method` | [Solve-level detail reduction](#solve-level-detail-reduction) |
 | Axis dtypes and joins | [Enum-dtype axis convention](#enum-dtype-axis-convention), [Entity-union axis](#entity-union-axis) |
@@ -1131,10 +1131,6 @@ columns are those of the module docstring:
 | `fix_storage_quantity` | `[node, period, step, p_fix_storage_quantity]` | Parent-imposed storage quota (hard equality). |
 | `fix_storage_price` | `[node, period, step, p_fix_storage_price]` | Parent's storage dual fed into `p_storage_state_reference_price`. |
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
-| `cumulative_co2` | `[group, period, value, represented]` | Running CO2 totals across rolls (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
-| `cumulative_commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | Per-tier commodity consumption (ladder pricing). |
-| `cum_sim_hours` | `[period, p_ladder_cum_sim_hours]` | Running simulated-hour total per period (ladder and CO2 cap). |
-| `cumulative_flowgroup` | `[group, period, flow, hours, weight]` | Running realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit (`_flowgroup_accumulators`); `weight` the years represented / period share of the latest solve that realized steps of the period (one weight per period, for the solve row).  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` the window's key `w_key`, hours from the first step of the base timeline (`model/_windows.py`).  Routed per (kind, entity) with the storage state (`CarryRouter.window_start_state`); a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
 | `window_realized` | `[kind, entity, period, start, value, hours, limit]` | The realised part of the window that holds the last realized step, per flow group with a window flow limit (`kind` max_window_flow / min_window_flow: the net flow, MWh) and per window_total user constraint (`kind` window_total: its flow and online terms), when the window does not end there: the realised hours and the limit at the window's first step (`model/_window_rows_handoff.py`).  Routed per (kind, entity) like `window_start_state`; the solve that ends the window counts it (`model/_window_rows.py`). |
 | `holding_history` | `[node, period, start, duration, q_in, q_out, baseline]` | What entered (`q_in`) and left (`q_out`) the state of each storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's), MWh as still in the state at the end of the last realized step, in the steps of its state chain that end less than its longest holding time before that end (and the carried rows of earlier solves still inside it); `start` / `duration` on the step clock.  Routed per node (`CarryRouter.holding_history`); a later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`); `baseline` (MWh) is the storage's baseline energy in the period of the last realized step, which a solve that starts in another period moves its carried state from (the seam, `seam_terms`). |
@@ -1154,9 +1150,38 @@ split period writes no `period_total` user-constraint row of it (W-0598); no suc
 
 The other attributes are not carriers: `unit_detail` / `online_left_out`
 ([Solve-level detail reduction](#solve-level-detail-reduction)), and
-`cycle_start_state`, `storage_level`, `scope_start_state`,
-`realised_storage_usage`, which the cascade (the `solve/_run_model/` package) reads
-for cyclic scopes, nested starts and the per-roll usage cap.
+`cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade (the `solve/_run_model/` package) reads
+for cyclic scopes and nested starts.
+
+### Realized timeline (running totals)
+
+The run's realized history lives in one run-scoped store, `solve/_realized_timeline.RealizedTimeline`
+(`state.realized_timeline`, built by `native_run_model`), keyed by clock time on the base timeline: a step is a
+`Cell` (base period, the period's rank in the run order, start and duration in the step clock's hours,
+`_run_model/_step_clock.py`).  `resample` is the run's one resolution mapper (a power maps to the duration-weighted
+mean, an energy pro rata, events to the sum of the starts inside a step, a level to the value at the step's end);
+series (`write_series` / `history`) are read through it.
+
+The running totals are held there (`TOTALS`):
+
+| Total | Columns | Read as | Meaning |
+|---|---|---|---|
+| `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
+| `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier. |
+| `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
+| `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
+| `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew. |
+
+After each sub-solve the cascade writes its realized part (`flex_data/_realized_totals.write_realized_totals`: one
+increment per total, key and period, the sum over `flex_data.realized_dispatch`, placed at the span of those cells;
+the parent of a realization sibling writes nothing, its sibling realizes the same window).  At the start of a
+sub-solve `native_run_model` puts the totals into the `handoff/*` keys (`translate_totals_to_provider`): the
+increments written by the sub-solves that started before it, folded in write order (sums add, a null stays null,
+`weight` takes the latest write).  A realization sibling reads what its parent could: every realization roll,
+also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
+solve may hold periods that earlier solves realized (a `co2_max_total` solve sees every period), and the realized
+cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
+settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
 
 **Producer and transport.** `build_handoff_from_solution` (`flex_data/_handoff.py`)
 populates one `SolveHandoff` from the just-completed solve's `polar_high`
@@ -1180,7 +1205,8 @@ provider=<post-solve provider>, db_reader=<the run's reader>)`
 provider's csv dump (`_csv_reload.load_from_dump`), rebuilds the LP that
 was solved.  The solve's own (**produced**)
 `SolveHandoff` is written beside them under `produced_handoff/*`
-(`translate_produced_handoff_to_provider`; e.g. the final
+(`translate_produced_handoff_to_provider`), with the running totals after the solve
+(`translate_totals_to_provider(produced=True)`; e.g. the final
 `produced_handoff/cumulative_commodity.csv` of a rolling ladder); nothing
 in the cascade reads those keys.
 
@@ -1395,10 +1421,9 @@ extends the min up / down history it was handed (the routed
 the step that continued from it (its `dt_ramp_carry`), adding that
 step's `hours_to_end`.  A nested parent's handoff is
 translated only for `PIN_FIELDS` (realised investment / existing /
-divest, fixed online, the nested storage fix).  The running totals
-(`cumulative_co2`, `cumulative_commodity`, `cum_sim_hours`) are not
-routed: every sub-solve passes them on with its own realised part added,
-so the sequential predecessor holds the total at any level.
+divest, fixed online, the nested storage fix).  The running totals are
+not routed: they come from the run's realized timeline
+([Realized timeline](#realized-timeline-running-totals)), at any level.
 
 ### Where the storage chain ends
 

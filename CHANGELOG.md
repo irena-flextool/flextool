@@ -22,6 +22,14 @@ upgraded database, which keeps every class and parameter it had. It changes no p
 
 ### Behaviour changes — read before upgrading
 
+- **The first realization roll counts what earlier solves realized.** In a stochastic solve with
+  `dispatch_realization_method` *separate_dispatch* that runs after another solve of the model, the first realized
+  dispatch (the first roll of a rolling solve, or the realization of a single solve) did not count the emissions,
+  the flow-group flow, the ladder purchases and the hours that the earlier solves had realized: its CO2 limits,
+  cumulative flow-group limits and commodity ladder tiers were as loose as at the start of the model, while the
+  later rolls counted them again.  It now counts them, as every other solve does.  Results change only for such
+  models that have a CO2 limit (`co2_max_period`, `co2_max_total`), a flow-group `max_cumulative_flow` /
+  `min_cumulative_flow` or a commodity price ladder.
 - **`group.share_loss_of_load` is removed.** It had no effect in FlexTool 4: each node keeps its own loss of load.
   When several nodes have the same `penalty_up` and the grid can move energy between them freely, where the loss of
   load lands among them is not determined (the solver may pick any of them). To steer it, give the nodes different

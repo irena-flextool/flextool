@@ -219,7 +219,7 @@ def _co2_total_cap_with_carry(d) -> Param:
 
     The constraint the chain enforces is one whole-horizon Σ_d E_d · y_d / s_d ≤ co2_max_total, so the
     periods an earlier roll / solve realized enter with the weight THAT solve's LHS gave them.  R_rep is the
-    ``represented`` column of the realized carrier, built at extraction (``compute_co2_rolling_accumulator``):
+    ``represented`` column of the realized carrier, built at extraction (``co2_realized_increment``):
     a period finished earlier need not be in this solve's ``p_period_share``.  Subtracting physical tonnes
     instead (the carry co2_max_period divides by its own share) under-counted the history by
     years_represented / period_share (8760/168 for a week-long rolling period) and let a rolling or chained

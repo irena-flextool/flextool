@@ -6,17 +6,15 @@ the same CARRIER — the rolling cumulative-CO2 accumulator passed
 between solves — but through polar_high's ``run_chain`` +
 ``build_handoff_from_solution`` instead of flextool's CSV writer.
 
-polar_high's :class:`SolveHandoff` exposes the field ``cumulative_co2``
-for this carrier.  The current polar_high build pipeline does NOT
-populate it: no shipped fixture uses ``co2_method=total`` or
-``co2_method=period_total`` (every shipped fixture either uses
-``co2_method=period`` or has no CO2 group at all), and
-``build_handoff_from_solution`` leaves the slot at ``None``.
+The run's realized timeline holds this total (``handoff/cumulative_co2``
+as a sub-solve reads it, ``produced_handoff/cumulative_co2`` after it).
+None of these fixtures has a CO2 cap with realized tonnes (every one
+either uses ``co2_method=period`` without a cap or has no CO2 group at
+all), so it stays empty.
 
 This file pins down those facts as a regression guard:
 
-* Multi-solve scenarios produce ``handoff.cumulative_co2 is None``
-  at every sub-solve.
+* Multi-solve scenarios have an empty CO2 total after every sub-solve.
 * The on-disk ``co2_cum_realized_tonnes.csv`` snapshot is header-
   only (no rolling CO2 group active) and is not clobbered by
   ``run_chain``.
@@ -35,6 +33,8 @@ from pathlib import Path
 import pytest
 
 from flextool.engine import run_chain_from_db
+from flextool.engine.preprocess import _provider_keys as K
+from tests._support.provider import record_totals
 
 pytestmark = pytest.mark.solver
 
@@ -53,12 +53,11 @@ def _co2_csv_text(work: Path, sub_solve: str) -> str:
     return p.read_text() if p.exists() else ""
 
 
-def test_chain_cumulative_co2_handoff_diagnostic(scenario_workdir) -> None:
+def test_chain_cumulative_co2_handoff_diagnostic(scenario_workdir, monkeypatch) -> None:
     """Three-part diagnostic on the CO2 rolling carrier across every
     available multi-solve fixture:
 
-    1. ``handoff.cumulative_co2`` is ``None`` at every sub-solve
-       (polar_high does not yet model ``co2_method=total``).
+    1. The realized CO2 total is empty after every sub-solve.
     2. The on-disk ``co2_cum_realized_tonnes.csv`` snapshot is header-
        only — mirrors flextool's
        ``test_writer_no_co2_groups_emits_header_only`` invariant.
@@ -72,17 +71,15 @@ def test_chain_cumulative_co2_handoff_diagnostic(scenario_workdir) -> None:
     for scenario_name in SCENARIOS:
         work = scenario_workdir(scenario_name)
         db_path = work / "tests.sqlite"
+        totals = record_totals(monkeypatch)
         sols = run_chain_from_db(db_path, scenario_name=scenario_name)
         assert sols, f"{scenario_name}: chain produced no sub-solves"
 
-        # (1) Carrier is None — no fixture uses cumulative CO2 method.
-        for sub_solve, step in sols.items():
-            assert step.handoff.cumulative_co2 is None, (
-                f"{scenario_name}/{sub_solve}: cumulative_co2 unexpectedly "
-                f"populated ({step.handoff.cumulative_co2}). polar_high "
-                f"doesn't model rolling cumulative CO2 yet — see "
-                f"audit/handoff_full_parity_gaps.md §B3."
-            )
+        # (1) The total is empty — no fixture has a capped CO2 group with realized tonnes.
+        assert set(totals) == set(sols), scenario_name
+        for sub_solve, after in totals.items():
+            assert after[K.HANDOFF_CUMULATIVE_CO2] is None, (
+                f"{scenario_name}/{sub_solve}: realized CO2 total unexpectedly populated")
 
         # (2) Snapshot file is header-only or absent.
         for sub_solve in sols:

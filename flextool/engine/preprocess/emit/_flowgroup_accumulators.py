@@ -1,10 +1,10 @@
-"""The realized flow of each flow group with a cumulative flow limit, carried across rolls and solves (D19).
+"""The realized flow of each flow group with a cumulative flow limit, counted across rolls and solves (D19).
 
 ``{max,min}Cumulative_flow_{period,solve}`` (``model/_cumulative_invest.py``) allow a roll the limit times the hours
-realized so far plus its own hours, minus the flow realized so far.  This module builds that history after a solve:
-per (group, period) the net flow into the group over the solve's realized steps (``flex_data.realized_dispatch``),
-added to the prior carrier (``K.HANDOFF_CUMULATIVE_FLOWGROUP``, populated by
-``_provider_translators.translate_handoff_to_provider``).
+realized so far plus its own hours, minus the flow realized so far.  This module measures a solve's part of that
+history: per (group, period) the net flow into the group over the solve's realized steps
+(``flex_data.realized_dispatch``).  The run's realized timeline (``solve._realized_timeline``) adds the solves' parts
+up; a later solve reads the total realized before it under ``K.HANDOFF_CUMULATIVE_FLOWGROUP``.
 
 The net flow F[g,d,t] is the one of ``_cumulative_invest._group_flow``, evaluated on the solution:
 
@@ -14,17 +14,16 @@ The net flow F[g,d,t] is the one of ``_cumulative_invest._group_flow``, evaluate
       − Σ v_flow_back·us                             at the sink of a one-variable two-way arc (twoway1var_arcs)
       + Σ v_flow_back·us·σ                           at its source (σ = slope on an eff arc, else 1)
 
-each at the (g, p, n) of ``group_process_node``.  The carrier columns are ``flow`` = Σ_t F·sd·tw and ``hours`` =
+each at the (g, p, n) of ``group_process_node``.  The columns are ``flow`` = Σ_t F·sd·tw and ``hours`` =
 Σ_t sd·tw over the realized steps of each period (the period rows' measure), and ``weight`` =
-years_represented[d] / period_share[d] of the latest solve that realized steps of d (the solve row's raw weight,
-before its normalisation r_max).  One weight per period: the solve row weighs every hour of a period alike, so it
-stays the weighted sum of the period rows (a period that the solves of a chain split has one period_share in all of
-them, the run's hours of it, item 1071).  Every period the solve realizes gets a row for every group, also with
-no flow, so the hours count.
+years_represented[d] / period_share[d] of the solve (the solve row's raw weight, before its normalisation r_max;
+in the total, that of the latest solve that realized steps of d).  One weight per period: the solve row weighs every
+hour of a period alike, so it stays the weighted sum of the period rows (a period that the solves of a chain split
+has one period_share in all of them, the run's hours of it, item 1071).  Every period the solve realizes gets a row
+for every group, also with no flow, so the hours count.
 
-``realized_dispatch`` holds no cell of a stochastic fan: only the jump is carried, and the jump of a split
-realization roll under the period label.  A ``separate_dispatch`` parent passes the prior carrier on
-(``is_dispatch_sibling_parent``): its realized-dispatch sibling re-solves the same window and carries it.
+``realized_dispatch`` holds no cell of a stochastic fan: only the jump is counted, and the jump of a split
+realization roll under the period label.
 """
 from __future__ import annotations
 
@@ -33,16 +32,10 @@ import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis, join_aligned, rename_to_axis, schema_dtype
 from flextool.engine.preprocess.emit._co2_accumulators import _with_represented
 
-#: The carrier's columns (``SolveHandoff.cumulative_flowgroup``).
+#: The columns of the flow-group total (``_realized_timeline.TOTALS["flowgroup"]``, ``handoff/cumulative_flowgroup``).
 CARRIER_COLUMNS = ("group", "period", "flow", "hours", "weight")
 _VALUE_COLUMNS = CARRIER_COLUMNS[2:]
-_SUMMED = ("flow", "hours")
 _ARC = ["p", "source", "sink"]
-
-
-def _schema() -> dict:
-    return {"group": schema_dtype(None, "group"), "period": schema_dtype(None, "period"),
-            **{c: pl.Float64 for c in _VALUE_COLUMNS}}
 
 
 def flowgroup_limited_groups(flex_data) -> pl.DataFrame:
@@ -151,26 +144,15 @@ def _section_terms(flex_data, sol, eff_arcs: pl.DataFrame, realized_dt: pl.DataF
     return out
 
 
-def _prior_frame(prior: pl.DataFrame | None, groups: pl.DataFrame) -> pl.DataFrame:
-    if prior is None or prior.height == 0:
-        return pl.DataFrame(schema=_schema())
-    prior = prior.select(alias_to_axis("group", "group"), alias_to_axis("period", "period"),
-                         *(pl.col(c).cast(pl.Float64) for c in _VALUE_COLUMNS))
-    return join_aligned(prior, groups.select(alias_to_axis("g", "group")), on="group", how="semi")
-
-
-def compute_flowgroup_rolling_accumulator(flex_data, sol, *, prior: pl.DataFrame | None = None,
-                                          is_dispatch_sibling_parent: bool = False) -> pl.DataFrame:
-    """The ``cumulative_flowgroup`` carrier after this solve: the prior carrier plus this solve's realized flow
-    and hours per (group, period), columns :data:`CARRIER_COLUMNS`, sorted.  Empty without a limited flow group."""
+def flowgroup_realized_increment(flex_data, sol) -> pl.DataFrame | None:
+    """The flow the solve realized into each flow group with a cumulative limit, columns :data:`CARRIER_COLUMNS`
+    per (group, period), sorted: its part of the run's realized flow-group total (``solve._realized_timeline``,
+    quantity ``flowgroup``); None without a limited flow group or a realized step."""
     groups = flowgroup_limited_groups(flex_data)
-    if groups.height == 0:
-        return pl.DataFrame(schema=_schema())
-    prior_f = _prior_frame(prior, groups)
     realized = getattr(flex_data, "realized_dispatch", None)
     sd = _param(flex_data, "p_step_duration", "sd")
-    if is_dispatch_sibling_parent or sol is None or realized is None or realized.height == 0 or sd is None:
-        return prior_f.sort("group", "period")
+    if groups.height == 0 or sol is None or realized is None or realized.height == 0 or sd is None:
+        return None
     realized_dt = realized.pipe(rename_to_axis, {"period": "d", "step": "t"}).select("d", "t").unique()
     weight = _with(join_aligned(sd, realized_dt, on=["d", "t"], how="semi"),
                    _param(flex_data, "p_timestep_weight", "tw"), ["d", "t"], "tw")
@@ -193,26 +175,12 @@ def compute_flowgroup_rolling_accumulator(flex_data, sol, *, prior: pl.DataFrame
                        value=pl.col("flow").fill_null(0.0), hours="hours")
     weight = _with_represented(this.select("group", "period", value=pl.lit(1.0)), flex_data)["represented"]
     if weight.is_null().any():
-        raise ValueError("cumulative_flowgroup: a realized period of the solve has no period_share; the carried "
+        raise ValueError("cumulative_flowgroup: a realized period of the solve has no period_share; the realized "
                          "flow-group history cannot be weighted for max/min_cumulative_flow.")
-    this = this.select("group", "period", flow="value", hours="hours", weight=weight)
-    # A period this solve realized takes its weight; the prior weight stays for the other periods.
-    combined = (pl.concat([prior_f, this], how="vertical")
-                .group_by(["group", "period"], maintain_order=True)
-                .agg(*(pl.col(c).sum() for c in _SUMMED), pl.col("weight").last()))
-    return combined.sort("group", "period").select(*CARRIER_COLUMNS)
-
-
-def flowgroup_handoff(flex_data, sol, prior_handoff, is_dispatch_sibling_parent: bool) -> pl.DataFrame | None:
-    """``SolveHandoff.cumulative_flowgroup`` of the solve (``build_handoff_from_solution``): the prior carrier plus
-    this solve's realized flow (:func:`compute_flowgroup_rolling_accumulator`); the prior carrier as it is without
-    ``flex_data``; None when there is nothing to carry."""
-    prior = prior_handoff.cumulative_flowgroup if prior_handoff is not None else None
-    if flex_data is None:
-        return prior
-    carrier = compute_flowgroup_rolling_accumulator(flex_data, sol, prior=prior,
-                                                    is_dispatch_sibling_parent=is_dispatch_sibling_parent)
-    return carrier if carrier.height > 0 else None
+    if this.height == 0:
+        return None
+    return (this.select("group", "period", flow="value", hours="hours", weight=weight)
+            .sort("group", "period").select(*CARRIER_COLUMNS))
 
 
 def load_flowgroup_rolling_carry(provider) -> pl.DataFrame | None:

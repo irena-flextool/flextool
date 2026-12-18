@@ -252,6 +252,25 @@ def _storage_usage_mwh(sol, flex_data, nodes: set, steps_df: "pl.DataFrame | Non
     return None
 
 
+def storage_usage_realized_increment(sol, flex_data) -> "pl.DataFrame | None":
+    """``[node, period, value]``: the energy (MWh) the solve drew in its realized steps from the nodes an upper-level
+    solve caps by fix_usage (``n_fix_storage_usage``), per period: its part of the run's realized storage use
+    (``solve._realized_timeline``, quantity ``storage_usage``, counted per solve instance); None without such a
+    node or a realized step."""
+    n_fu = getattr(flex_data, "n_fix_storage_usage", None) if flex_data is not None else None
+    rd = getattr(flex_data, "realized_dispatch", None) if flex_data is not None else None
+    if n_fu is None or n_fu.height == 0 or rd is None or rd.height == 0 or not {"period", "step"} <= set(rd.columns):
+        return None
+    used = _storage_usage_mwh(sol, flex_data, set(n_fu["n"].cast(pl.Utf8).to_list()),
+                              rd.select(pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8)))
+    if used is None or used.height == 0:
+        return None
+    return (used.select(pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8),
+                        pl.col("p_fix_storage_usage").alias("value"))
+            .group_by("node", "period").agg(pl.col("value").sum())
+            .sort("node", "period"))
+
+
 def _storage_start_and_level(sol, flex_data, nsm_df, unitsize: dict):
     """``(cycle_start_state, storage_level, scope_start_state)`` of a solved solve (:class:`SolveHandoff`), each None
     when empty.

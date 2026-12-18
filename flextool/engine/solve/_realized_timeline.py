@@ -14,8 +14,11 @@ bought per ladder tier, the simulated hours, the net flow of a flow group, the e
 solve caps by fix_usage).  A sub-solve writes one increment per (quantity, keys, base period): the sum over its
 realized cells in that period, placed at the span of those cells (one roll's realized cells of a period never
 straddle a later roll's first step, and summing per cell would re-associate the float sums).  :meth:`total` folds
-the increments written before the reader started (a realization sibling: before its parent started) whose span ends
-by the reader's first step, in write order.
+the increments written before the reader started (a realization sibling: before its parent started), in write order.
+Run order, not the reader's first step, bounds what a running total holds: a solve may hold periods that earlier
+solves realized (a co2_max_total solve sees every period), and the realized cells the solves of a run write are
+disjoint (``_realized_overlap``: the last solve that realizes a period wins).  ``before`` narrows a total to the
+increments that end by a point in time.
 
 **Series** (``write_series`` / :meth:`history`): values per cell (a power, an energy, an event count, a level) read
 back over any span at the reader's own steps through :func:`resample`, the one resolution mapper.
@@ -115,14 +118,6 @@ class RealizedTimeline:
         """The step placed on the clock; None when it cannot be placed."""
         return self._place(str(period), str(step), float(duration))
 
-    def first_point(self, active_time_list: dict) -> "TimePoint | None":
-        """Where a sub-solve starts: the start of the first step of its active time list."""
-        for period, steps in (active_time_list or {}).items():
-            if steps:
-                cell = self.cell(period, steps[0].timestep, steps[0].duration)
-                return None if cell is None else TimePoint(cell.rank, cell.start)
-        return None
-
     # -- run order -----------------------------------------------------------------------------------------------
 
     def start(self, solve: str) -> None:
@@ -151,11 +146,9 @@ class RealizedTimeline:
         solve = self.current if solve is None else solve
         if frame is None or frame.height == 0:
             return
-        cols = (*spec.keys, "period", *spec.sums, *spec.lasts)
         by_period: dict[str, dict] = {}
-        for row in frame.select(*cols).iter_rows():
-            key = tuple(None if v is None else str(v) for v in row[:len(spec.keys) + 1])
-            by_period.setdefault(key[-1], {})[key] = dict(zip(cols[len(spec.keys) + 1:], row[len(spec.keys) + 1:]))
+        for key, values in _rows(spec, frame).items():
+            by_period.setdefault(key[-1], {})[key] = values
         scope = self._scope_of.get(solve) if spec.scoped else None
         for period, rows in by_period.items():
             placed = cells.get(period) or []
@@ -171,29 +164,9 @@ class RealizedTimeline:
         solve instance ``scope`` for a scoped total.  Columns ``(*keys, period, *sums, *lasts)``, sorted by key;
         None when nothing is realized."""
         spec = TOTALS[quantity]
-        acc: dict[tuple, dict] = {}
-        for inc in self._totals[quantity]:
-            if spec.scoped and inc.scope != scope:
-                continue
-            if not self._visible(inc.seq, inc.span_end, solve, before):
-                continue
-            for key, values in inc.rows.items():
-                held = acc.get(key)
-                if held is None:
-                    # 0.0 + v: the sum the chained carriers formed (no -0.0)
-                    acc[key] = {c: (None if values[c] is None else 0.0 + float(values[c]))
-                                for c in (*spec.sums, *spec.lasts)}
-                    continue
-                for c in spec.sums:
-                    held[c] = None if held[c] is None or values[c] is None else held[c] + float(values[c])
-                for c in spec.lasts:
-                    held[c] = None if values[c] is None else float(values[c])
-        if not acc:
-            return None
-        cols = (*spec.keys, "period")
-        rows = [(*key, *(vals[c] for c in (*spec.sums, *spec.lasts))) for key, vals in sorted(acc.items())]
-        schema = {c: pl.Utf8 for c in cols} | {c: pl.Float64 for c in (*spec.sums, *spec.lasts)}
-        return pl.DataFrame(rows, schema=schema, orient="row")
+        return _fold(spec, (inc.rows for inc in self._totals[quantity]
+                            if (not spec.scoped or inc.scope == scope)
+                            and self._visible(inc.seq, inc.span_end, solve, before)))
 
     # -- series --------------------------------------------------------------------------------------------------
 
@@ -215,6 +188,60 @@ class RealizedTimeline:
             if k == tuple(keys) and c.base == base and seq < cutoff:
                 latest[c] = v
         return resample(sorted((c.start, c.duration, v) for c, v in latest.items()), steps, kind)
+
+
+def _rows(spec: TotalSpec, frame: pl.DataFrame) -> dict:
+    """``{(*keys, period): {column: value}}`` of a totals frame (a key that repeats adds up, as in the fold)."""
+    cols = (*spec.keys, "period", *spec.sums, *spec.lasts)
+    n = len(spec.keys) + 1
+    out: dict[tuple, dict] = {}
+    for row in frame.select(*cols).iter_rows():
+        key = tuple(None if v is None else str(v) for v in row[:n])
+        values = dict(zip(cols[n:], row[n:]))
+        out[key] = values if key not in out else _fold_row(spec, out[key], values)
+    return out
+
+
+def _fold_row(spec: TotalSpec, held: dict, values: dict) -> dict:
+    """``held`` plus one more write ``values``: sums add (a null on either side stays null), lasts take ``values``."""
+    out = dict(held)
+    for c in spec.sums:
+        out[c] = None if held[c] is None or values[c] is None else held[c] + float(values[c])
+    for c in spec.lasts:
+        out[c] = None if values[c] is None else float(values[c])
+    return out
+
+
+def _fold(spec: TotalSpec, writes) -> "pl.DataFrame | None":
+    """The total of ``writes`` (an iterable of :func:`_rows` dicts, in write order), sorted by key; None without a
+    row.  A key's first value is 0.0 + v, the sum the chained carriers formed (no -0.0)."""
+    acc: dict[tuple, dict] = {}
+    for rows in writes:
+        for key, values in rows.items():
+            held = acc.get(key)
+            acc[key] = (_fold_row(spec, held, values) if held is not None else
+                        {c: (None if values[c] is None else 0.0 + float(values[c])) for c in (*spec.sums, *spec.lasts)})
+    if not acc:
+        return None
+    rows = [(*key, *(vals[c] for c in (*spec.sums, *spec.lasts))) for key, vals in sorted(acc.items())]
+    return pl.DataFrame(rows, schema=_schema(spec), orient="row")
+
+
+def _schema(spec: TotalSpec) -> dict:
+    return {c: pl.Utf8 for c in (*spec.keys, "period")} | {c: pl.Float64 for c in (*spec.sums, *spec.lasts)}
+
+
+def empty_total(quantity: str) -> pl.DataFrame:
+    """The frame of running total ``quantity`` without rows (its columns and dtypes)."""
+    return pl.DataFrame(schema=_schema(TOTALS[quantity]))
+
+
+def add_totals(quantity: str, frames: list) -> "pl.DataFrame | None":
+    """The frames of running total ``quantity`` added up in order, as :meth:`RealizedTimeline.total` does (the
+    outputs' "realized so far, this solve included": the consumed total plus the solve's own increment).  None
+    frames are skipped; None without a row."""
+    spec = TOTALS[quantity]
+    return _fold(spec, (_rows(spec, f) for f in frames if f is not None and f.height > 0))
 
 
 def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, float]],
@@ -267,5 +294,5 @@ def clock_from_time_index(time_index) -> Callable[[str, str, float], "Cell | Non
     return place
 
 
-__all__ = ["Cell", "RealizedTimeline", "SERIES_KINDS", "TOTALS", "TimePoint", "TotalSpec", "clock_from_time_index",
-           "resample"]
+__all__ = ["Cell", "RealizedTimeline", "SERIES_KINDS", "TOTALS", "TimePoint", "TotalSpec", "add_totals", "empty_total",
+           "clock_from_time_index", "resample"]

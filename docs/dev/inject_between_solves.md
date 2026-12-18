@@ -108,8 +108,9 @@ following steps in order:
    history) — are written by the carry router (`solve/_carry_routing.py`):
    the latest state realised before this sub-solve at its nesting level or
    deeper, or empty when the sub-solve is the first of its level. The
-   running totals (`cumulative_*`, `cum_sim_hours`) are not routed: every
-   sub-solve passes them on, so they come from the sequential predecessor.
+   running totals (`cumulative_*`, `cum_sim_hours`) are not routed: they
+   are what the sub-solves before this one realized, from the run's
+   realized timeline (`solve/_realized_timeline.py`).
 4. **Override callable.** If `state.override_provider` is non-`None`,
    it is invoked. The returned dict is fanned into the parallel
    `override/*` Provider keys

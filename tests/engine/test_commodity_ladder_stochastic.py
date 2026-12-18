@@ -9,7 +9,7 @@ ladder row can be authored for them.  They use the annual ladder of their anchor
 quantity together); before the fix purchases in the branches had no price and no tier limit.
 
 #59: a rolling chain's carried realized MWh per tier (``p_ladder_cum_realized_mwh``, populated from the
-solve handoff by ``_extract_cumulative_commodity``) is only ever keyed under the REAL period name — the
+realized timeline by ``commodity_realized_increment``) is only ever keyed under the REAL period name — the
 realized branch keeps the real name, so ``v_trade`` there already is its purchase, but a forecast branch
 period of the SAME year has no row of its own there either.  ``_eq_tier_cap_annual`` must give it the
 anchor's carried value, the same way it already does for ``p_period_share`` / ``p_f_d_k`` (#89); a
@@ -290,13 +290,13 @@ def test_branch_periods_inherit_realized_mwh_carry(tmp_path_factory, binding_q, 
     (the running cross-roll "already bought" total), the same way it already gives it the anchor's
     ``p_period_share`` / ``p_f_d_k`` (#89) -- #59.
 
-    The carrier is a solve-handoff carrier, not a DB-authored one, so a "next roll" is simulated by
+    The carried total comes from the run, not from the database, so a "next roll" is simulated by
     authoring it directly on an already-solved single solve's FlexData: ``build()`` builds the LP
     straight from the FlexData it is given, with no re-derivation (the same technique
     ``test_ladder_objective_coefficient_carries_branch_weight`` uses to inspect objective coefficients).
 
     TEST authors the carry at the anchor (``period1``) only -- the shape
-    ``_extract_cumulative_commodity`` actually produces, since the realized branch keeps the real
+    ``commodity_realized_increment`` actually produces, since the realized branch keeps the real
     period name (#59).  REF authors the SAME carry directly at every period, branches included -- the
     shape a branch would need to see its remaining budget reduced the same way the anchor's is.  Before
     the fix, a branch's carry falls through to 0 (full, un-reduced cap) in TEST while REF's branch has
@@ -337,21 +337,18 @@ def test_branch_periods_inherit_realized_mwh_carry(tmp_path_factory, binding_q, 
 
 
 def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
-    """``_extract_cumulative_commodity`` / ``_extract_cum_sim_hours`` must contribute nothing of their
-    own when THIS solve is the parent of an auto-spawned realized-dispatch sibling (#59 fix 3): the
-    sibling re-solves the same realized hours for real right after it and carries that forward instead
-    (``_run_model``'s ``ROLL_FORWARD_FIELDS`` routes the sibling's prior from its own previous sibling
-    roll, never from this parent) -- adding this parent's own (degenerate, weight-0) contribution on top
-    would count those hours twice.
+    """The ladder purchases and simulated hours a solve realizes go to the run's realized timeline, except when the
+    solve is the parent of an auto-spawned realization sibling (#59 fix 3): the sibling solves the same realized
+    hours for real right after it and writes them; adding the parent's own (degenerate, weight-0) part on top would
+    count those hours twice.
 
     Hand-computed oracle (not copied from the function under test): with step_duration 10h at each of
     two steps and only the first realized, ``this_roll = v * unitsize * (realized_hours / horizon_hours)
-    = 5.0 * 1.0 * (10 / 20) = 2.5``; combined with a prior carry of 7.0 that is ``7.0 + 2.5 = 9.5``.
+    = 5.0 * 1.0 * (10 / 20) = 2.5``; on top of 7.0 MWh realized earlier that is ``7.0 + 2.5 = 9.5``, and
+    the hours ``3 + 10 = 13``.
     """
-    from flextool.engine.preprocess.flex_data._handoff_commodity import (
-        _extract_cum_sim_hours,
-        _extract_cumulative_commodity,
-    )
+    from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
+    from flextool.engine.solve._realized_timeline import Cell, RealizedTimeline
 
     class _NoProvider:
         def has(self, name: str) -> bool:
@@ -380,33 +377,27 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
             {"d": ["period1", "period1"], "t": ["t1", "t2"], "value": [10.0, 10.0]})),
         realized_dispatch=pl.DataFrame({"period": ["period1"], "step": ["t1"]}),
     )
-    prior_handoff = SimpleNamespace(
-        cumulative_commodity=pl.DataFrame(
-            {"commodity": ["coal"], "tier": [1], "period": ["period1"], "p_ladder_cum_realized_mwh": [7.0]}),
-        cum_sim_hours=pl.DataFrame({"period": ["period1"], "p_ladder_cum_sim_hours": [3.0]}),
-    )
-    sol = _FakeSol(v_trade)
-    sd = Path("/nonexistent")
+    earlier = {
+        "commodity": pl.DataFrame({"commodity": ["coal"], "tier": ["1"], "period": ["period1"],
+                                   "p_ladder_cum_realized_mwh": [7.0]}),
+        "sim_hours": pl.DataFrame({"period": ["period1"], "p_ladder_cum_sim_hours": [3.0]}),
+    }
 
-    def _carried_mwh(is_dispatch_sibling_parent: bool) -> float:
-        df = _extract_cumulative_commodity(
-            sol, sd, prior_handoff=prior_handoff, flex_data=flex_data, provider=_NoProvider(),
-            is_dispatch_sibling_parent=is_dispatch_sibling_parent)
-        row = df.filter((pl.col("commodity") == "coal") & (pl.col("period") == "period1"))
-        return float(row["p_ladder_cum_realized_mwh"][0])
+    def _totals(sibling_parent: bool) -> tuple[float, float]:
+        timeline = RealizedTimeline(lambda d, t, dur: Cell(d, 0, 10.0 * (int(t[1:]) - 1), dur))
+        timeline.start("earlier")
+        for quantity, frame in earlier.items():
+            timeline.write_total(quantity, frame, {"period1": [None]})
+        timeline.start("roll")
+        write_realized_totals(timeline, sol=_FakeSol(v_trade), flex_data=flex_data, provider=_NoProvider(),
+                              work_folder=Path("/nonexistent"), sibling_parent=sibling_parent)
+        mwh = timeline.total("commodity").filter(pl.col("period") == "period1")["p_ladder_cum_realized_mwh"][0]
+        hours = timeline.total("sim_hours").filter(pl.col("period") == "period1")["p_ladder_cum_sim_hours"][0]
+        return float(mwh), float(hours)
 
-    def _carried_hrs(is_dispatch_sibling_parent: bool) -> float:
-        df = _extract_cum_sim_hours(
-            sd, prior_handoff=prior_handoff, flex_data=flex_data, provider=_NoProvider(),
-            is_dispatch_sibling_parent=is_dispatch_sibling_parent)
-        row = df.filter(pl.col("period") == "period1")
-        return float(row["p_ladder_cum_sim_hours"][0])
-
-    assert _carried_mwh(False) == pytest.approx(9.5, abs=0.0)
-    assert _carried_hrs(False) == pytest.approx(13.0, abs=0.0)
-    # The dispatch-sibling parent adds nothing of its own: the carry stays exactly the prior's.
-    assert _carried_mwh(True) == pytest.approx(7.0, abs=0.0)
-    assert _carried_hrs(True) == pytest.approx(3.0, abs=0.0)
+    assert _totals(False) == (pytest.approx(9.5, abs=0.0), pytest.approx(13.0, abs=0.0))
+    # The realization sibling's parent adds nothing of its own: the totals stay exactly the earlier ones.
+    assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(3.0, abs=0.0))
 
 
 # ---------------------------------------------------------------------------

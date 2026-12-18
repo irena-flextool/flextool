@@ -203,9 +203,10 @@ def _cumulative_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
     """The settled report rows of the flow groups' cumulative-flow fees: per (group, period) realized so far, the
     excess of the realized average flow R/H over the max (the shortfall below the min) in MW, priced through the fee
     ladder (tier quantities in MW of average flow) and reported in MWh over the realized hours H.  R and H are the
-    carried history plus this solve's realized flow (the carrier the next solve gets,
+    history the solve read plus its own realized flow (the total the next solve reads,
     ``emit/_flowgroup_accumulators``)."""
-    from flextool.engine.preprocess.emit._flowgroup_accumulators import compute_flowgroup_rolling_accumulator
+    from flextool.engine.preprocess.emit._flowgroup_accumulators import flowgroup_realized_increment
+    from flextool.engine.solve._realized_timeline import add_totals
 
     fees = []
     for side, limit, sign in (("above", "max", 1.0), ("below", "min", -1.0)):
@@ -219,8 +220,8 @@ def _cumulative_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
     prior = getattr(flex_data, "flowgroup_realized", None)
     if prior is not None:
         prior = prior.rename({"g": "group", "d": "period"})
-    carrier = compute_flowgroup_rolling_accumulator(flex_data, sol, prior=prior)
-    if carrier.height == 0:
+    carrier = add_totals("flowgroup", [prior, flowgroup_realized_increment(flex_data, sol)])
+    if carrier is None:
         return []
     realized = getattr(flex_data, "realized_dispatch", None)
     if realized is None or realized.height == 0:

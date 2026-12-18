@@ -2651,6 +2651,17 @@ def _drive_cascade(
             # Deposit so the next iteration's translator picks it up
             # AND we have it for the result dict.
             self.state.handoffs[complete_solve_name] = handoff
+            # The running totals the sub-solve realized go to the run's realized timeline, which the next
+            # sub-solves read them from (``solve._realized_timeline``).
+            _timeline = getattr(self.state, "realized_timeline", None)
+            if _timeline is not None:
+                from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
+                write_realized_totals(
+                    _timeline, sol=sol, flex_data=data,
+                    provider=getattr(self.state, "current_provider", None),
+                    work_folder=self.state.paths.work_folder,
+                    sibling_parent=complete_solve_name in set(
+                        getattr(self.state.solve, "realized_dispatch_parent", {}).values()))
             if _bfinal is not None:
                 # The final solve's full handoff replaces the Benders one: a later solve may consume it (also
                 # when the model has no investment).

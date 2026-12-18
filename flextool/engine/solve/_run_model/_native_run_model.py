@@ -113,7 +113,6 @@ from flextool.engine.solve._run_model._nested_storage import (
     note_long_duration,
     plan_nodes,
     _record_model_start,
-    _record_usage,
     _sequence_match_rows,
 )
 from flextool.engine.solve._run_model._run_timelines import (
@@ -1528,10 +1527,17 @@ def native_run_model(state, solver) -> int:
         # The roll-forward carriers tied to the realised end are routed, not taken from the sequential / parent
         # handoff: the latest state realised before this sub-solve at its nesting level or deeper (_carry_routing;
         # none → the sub-solve is the first of its level: storage starts from fix_start, units online start free
-        # and ramps have no row at the first step).  Both storage keys hold the same frame; the override translate below still wins.  The
-        # running totals (cumulative_*) stay with the sequential predecessor, which passes them on.
+        # and ramps have no row at the first step).  Both storage keys hold the same frame; the override translate
+        # below still wins.
         carry_router.start(solve)
+        # The running totals (CO2, ladder purchases, simulated hours, flow-group flow) that the sub-solves before
+        # this one realized, whatever their level (a realization sibling reads what its parent could), and the
+        # fix_usage storage use its solve instance realized so far.
         realized_timeline.start(solve)
+        _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, solve=solve)
+        _usage_total = realized_timeline.total("storage_usage", solve=solve, scope=_instance_of[solve])
+        _realised_usage = ({} if _usage_total is None else
+                           {(d, n): v for n, d, v in _usage_total.select("node", "period", "value").iter_rows()})
         _first_step = _carry_routing.first_step(active_time_lists[solve])
         # A nested level starts the nodes its upper solve fixes from the upper plan (borrowed end ⇒ borrowed start):
         # the shallower-state warning of the router does not name them.
@@ -1568,7 +1574,7 @@ def native_run_model(state, solver) -> int:
             store=_rolling_storage, period_branch=period__branch_lists[solve],
             rolling=state.solve.solve_modes.get(complete_solve[solve]) == "rolling_window",
             provider=sub_solve_provider, complete_active_time_list=complete_active_time_lists,
-            at_model_end=storage_solve_at_model_end[i], handed=_handed)
+            at_model_end=storage_solve_at_model_end[i], handed=_handed, realised_usage=_realised_usage)
         # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method).
         co2_plan_quota(
             state=state, solve=solve, complete_solve_name=complete_solve[solve], parent=parent_roll.get(solve),
@@ -1781,8 +1787,6 @@ def native_run_model(state, solver) -> int:
             _record_roll_starts(_rolling_storage, solve, state.handoffs.get(last_captured_solve))
             _record_scope_starts(_rolling_storage, solve, state.handoffs.get(last_captured_solve),
                                  period__branch_lists[solve])
-            _record_usage(_rolling_storage, _instance_of[solve], state.handoffs.get(last_captured_solve),
-                          period__branch_lists[solve])
             if _first_step is not None and _time_index.position(*_first_step) == _model_start:
                 _record_model_start(_rolling_storage, state.handoffs.get(last_captured_solve), _routed_state,
                                     level=carry_router.nesting_level(solve))
@@ -1801,6 +1805,7 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_produced_handoff_to_provider(
                     _latest_handoff, sub_solve_provider,
                 )
+            _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
 
         # ---- Scaling report — handled by the orchestrator.
         # The scale output is written by
@@ -1819,13 +1824,6 @@ def native_run_model(state, solver) -> int:
         # usage}`` keys are seeded directly by the iteration-start
         # parent-handoff translator from the three narrow SolveHandoff
         # fields; no post-solve fan-out is required.
-
-        # Phase 4.1a — the ladder rolling accumulators
-        # (``cumulative_commodity`` / ``cum_sim_hours``) cross sub-solves
-        # via the iteration-start handoff translator
-        # (``translate_handoff_to_provider``).  No fan-out needed here:
-        # the next iteration reads ``handoff/cumulative_commodity`` /
-        # ``handoff/cum_sim_hours`` directly from the typed SolveHandoff.
 
     if len(state.solve.model_solve) > 1:
         message = (

@@ -634,14 +634,14 @@ def test_coarse_ramp_roll_carry(tmp_path_factory) -> None:
 
 
 def test_co2_accumulator_counts_every_step_of_a_coarse_flow(tmp_path) -> None:
-    """compute_co2_rolling_accumulator reads a coarse flow (one LP column for the 3 steps of its coarse step) at
+    """co2_realized_increment reads a coarse flow (one LP column for the 3 steps of its coarse step) at
     every step: the realized tonnes equal those of the same flow written per step, 100 t/MWh · 10 · unitsize 5 ·
     Δt 2 h · 3 steps = 30000 t (the LP column alone would count one step, 10000 t)."""
     from types import SimpleNamespace
 
     from polar_high import Param
 
-    from flextool.engine.preprocess.emit._co2_accumulators import compute_co2_rolling_accumulator
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment
     from tests.engine.test_co2_accumulator_entity_axis import _Provider, _Sol
 
     steps = ["t1", "t2", "t3"]
@@ -669,9 +669,8 @@ def test_co2_accumulator_counts_every_step_of_a_coarse_flow(tmp_path) -> None:
 
     tonnes = {}
     for kind, ts in (("coarse", ["t1"]), ("fine", steps)):
-        out = compute_co2_rolling_accumulator(fd, _Sol(flows(ts)), work_folder=tmp_path, prior_cumulative_co2=None,
-                                              provider=provider)
-        tonnes[kind] = out["p_co2_cum_realized_tonnes"][0]
+        out = co2_realized_increment(fd, _Sol(flows(ts)), work_folder=tmp_path, provider=provider)
+        tonnes[kind] = out["value"][0]
     assert tonnes["coarse"] == pytest.approx(30000.0, rel=1e-12)
     assert tonnes["fine"] == pytest.approx(tonnes["coarse"], rel=1e-12)
 

@@ -1,4 +1,4 @@
-"""Regression: ``compute_co2_rolling_accumulator`` must read the
+"""Regression: ``co2_realized_increment`` must read the
 unitsize param off whichever entity axis it carries.
 
 ``p_all_entity_unitsize`` is keyed on the entity-union axis ``e``
@@ -12,8 +12,10 @@ fixture used ``co2_method=total``, so the bug was latent from the v4
 root until a real production model exercised it.
 
 This test crafts the minimal frames that drive the emission branch and
-hand-checks the resulting cumulative-CO2 tonnage, with the unitsize
-delivered on the ``e`` axis (fails before the fix, passes after).
+hand-checks the resulting realized-CO2 tonnage, with the unitsize
+delivered on the ``e`` axis (fails before the fix, passes after), and its
+sum with what earlier solves realized (``add_totals``, the fold of the
+run's realized timeline).
 """
 from __future__ import annotations
 
@@ -23,9 +25,8 @@ import polars as pl
 import pytest
 from polar_high import Param
 
-from flextool.engine.preprocess.emit._co2_accumulators import (
-    compute_co2_rolling_accumulator,
-)
+from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment
+from flextool.engine.solve._realized_timeline import add_totals
 
 
 class _Provider:
@@ -144,57 +145,48 @@ _EXPECTED_REPRESENTED = 200000.0
 def test_accumulator_reads_unitsize_off_either_axis(
     unitsize_axis: str, tmp_path
 ) -> None:
-    out = compute_co2_rolling_accumulator(
+    out = co2_realized_increment(
         _flex_data(unitsize_axis=unitsize_axis),
         _Sol(_v_flow()),
         work_folder=tmp_path,
-        prior_cumulative_co2=None,
         provider=_provider(),
     )
-    assert out.columns == [
-        "group", "period", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented",
-    ]
+    assert out.columns == ["group", "period", "value", "represented"]
     assert out.height == 1
     row = out.row(0, named=True)
     assert row["group"] == "cap_grp"
     assert row["period"] == "p1"
-    assert row["p_co2_cum_realized_tonnes"] == pytest.approx(
+    assert row["value"] == pytest.approx(
         _EXPECTED_TONNES, rel=1e-12
     )
-    assert row["p_co2_cum_realized_represented"] == pytest.approx(
+    assert row["represented"] == pytest.approx(
         _EXPECTED_REPRESENTED, rel=1e-12
     )
 
 
 def test_accumulator_carries_prior_cumulative(tmp_path) -> None:
-    """The ``e``-axis unitsize path also sums the prior-roll carrier."""
+    """The solve's tonnes add to what earlier solves realized (3.5 t, 70 represented)."""
     prior = pl.DataFrame({
         "group": ["cap_grp"], "period": ["p1"], "value": [3.5], "represented": [70.0],
     })
-    out = compute_co2_rolling_accumulator(
-        _flex_data(unitsize_axis="e"),
-        _Sol(_v_flow()),
-        work_folder=tmp_path,
-        prior_cumulative_co2=prior,
-        provider=_provider(),
-    )
-    row = out.row(0, named=True)
-    assert row["p_co2_cum_realized_tonnes"] == pytest.approx(
+    own = co2_realized_increment(_flex_data(unitsize_axis="e"), _Sol(_v_flow()), work_folder=tmp_path,
+                                 provider=_provider())
+    row = add_totals("co2", [prior, own]).row(0, named=True)
+    assert row["value"] == pytest.approx(
         _EXPECTED_TONNES + 3.5, rel=1e-12
     )
-    assert row["p_co2_cum_realized_represented"] == pytest.approx(
+    assert row["represented"] == pytest.approx(
         _EXPECTED_REPRESENTED + 70.0, rel=1e-12
     )
 
 
 def test_accumulator_prior_without_represented_stays_unknown(tmp_path) -> None:
-    """A prior carrier without the ``represented`` column (written outside the cascade) leaves the
-    co2_max_total-weighted sum unknown (null) instead of counting the prior as 0 or as raw tonnes."""
-    prior = pl.DataFrame({"group": ["cap_grp"], "period": ["p1"], "value": [3.5]})
-    out = compute_co2_rolling_accumulator(
-        _flex_data(unitsize_axis="e"), _Sol(_v_flow()), work_folder=tmp_path,
-        prior_cumulative_co2=prior, provider=_provider(),
-    )
-    row = out.row(0, named=True)
-    assert row["p_co2_cum_realized_tonnes"] == pytest.approx(_EXPECTED_TONNES + 3.5, rel=1e-12)
-    assert row["p_co2_cum_realized_represented"] is None
+    """Earlier tonnes without a represented value (a period the realizing solve had no period share for) leave the
+    co2_max_total-weighted sum unknown (null) instead of counting them as 0 or as raw tonnes."""
+    prior = pl.DataFrame({"group": ["cap_grp"], "period": ["p1"], "value": [3.5], "represented": [None]},
+                         schema_overrides={"represented": pl.Float64})
+    own = co2_realized_increment(_flex_data(unitsize_axis="e"), _Sol(_v_flow()), work_folder=tmp_path,
+                                 provider=_provider())
+    row = add_totals("co2", [prior, own]).row(0, named=True)
+    assert row["value"] == pytest.approx(_EXPECTED_TONNES + 3.5, rel=1e-12)
+    assert row["represented"] is None

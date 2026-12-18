@@ -143,39 +143,19 @@ def test_run_chain_from_db_single_solve_smoke(scenario_workdir)-> None:
 # ---------------------------------------------------------------------------
 
 
-def test_build_handoff_from_solution_covers_eight_carriers(scenario_run)-> None:
-    """Γ.8.D extension: all eight carriers populated when their source
-    data is present.
-
-    Pre-Γ.8.D, ``build_handoff_from_solution`` filled 3 of 8 carriers
-    (``realized_cohort``, ``realized_retire``, ``divest_cumulative``).
-    The remaining 5 (``roll_end_state``, ``fix_storage``,
-    ``cumulative_co2``, ``cumulative_commodity``, ``cum_sim_hours``)
-    now also populate when their source files / variables are present.
-
-    Δ.1 — the ninth carrier (``periods_already_emitted``) was retired
-    from :class:`SolveHandoff` and now lives on
-    :class:`flextool.engine.output._writer.OutputWriterState`
-    (writer-side state, not a true solver handoff).  See
-    ``test_output_writer.test_output_writer_state_periods_already_emitted``
-    for the new home's coverage.
-
-    This test asserts the 3 file-based carriers (cumulative_co2,
-    cumulative_commodity, cum_sim_hours) plus fix_storage_price/usage
-    extraction populate from the handoff CSVs that flextool's
-    preprocessing already writes.
-    """
-    # multi_year_one_solve_co2_limit has period_capacity + at least one of the
-    # cumulative carriers in its solve_data.
+def test_realized_totals_populate_from_the_solution(scenario_run) -> None:
+    """The running totals a solved solve realizes (``realized_increments``: the parts it writes into the run's
+    realized timeline) populate when their source is present: ``multi_year_one_solve_co2_limit`` realizes every
+    step of its periods (simulated hours) and caps the CO2 of a group (realized tonnes); it has no ladder tier, so
+    it buys no ladder commodity."""
     from polar_high import Problem
-    from flextool.engine.preprocess.flex_data import build_handoff_from_solution
+    from flextool.engine.preprocess.flex_data._realized_totals import realized_increments
     from flextool.engine.model.core import build_flextool
     from tests._support.load import clone_provider, load_scenario
 
     run = scenario_run("multi_year_one_solve_co2_limit")
-    # The production call pair: load with the step's provider, then build the
-    # handoff from the same provider (the cascade passes ``current_provider``).
-    # A clone, so the session-cached provider is never touched.
+    # The production call pair: load with the step's provider, then measure from the same provider (the cascade
+    # passes ``current_provider``).  A clone, so the session-cached provider is never touched.
     provider = clone_provider(run.last.provider)
     data = load_scenario(run, provider=provider)
     pb = Problem()
@@ -183,39 +163,10 @@ def test_build_handoff_from_solution_covers_eight_carriers(scenario_run)-> None:
     sol = pb.solve()
     assert sol.optimal, "multi_year_one_solve_co2_limit: rebuilt LP not optimal"
 
-    handoff = build_handoff_from_solution(
-        sol, run.load_folder, "test_solve",
-        prior_handoff=run.last.prior_handoff,
-        flex_data=data,
-        provider=provider,
-    )
-    work = run.work_folder
-
-    # The three file-based carriers we extended for Γ.8.D.  Δ.1 retired
-    # ``periods_already_emitted`` from SolveHandoff (see test docstring).
-    fixture_carrier_files = {
-        "cumulative_co2": "co2_cum_realized_tonnes.csv",
-        "cumulative_commodity": "commodity_ladder_cumulative.csv",
-        "cum_sim_hours": "ladder_cum_sim_hours.csv",
-    }
-    for carrier_name, fname in fixture_carrier_files.items():
-        sd = work / "solve_data" / fname
-        on_disk_has_data = False
-        if sd.exists():
-            try:
-                df = pl.read_csv(sd)
-                on_disk_has_data = df.height > 0
-            except Exception:
-                on_disk_has_data = False
-        carrier = getattr(handoff, carrier_name)
-        if on_disk_has_data:
-            assert carrier is not None, (
-                f"{carrier_name} should populate when {fname} has rows; "
-                f"got None.  Γ.8.D extension regression."
-            )
-        # If the file is empty, the carrier may or may not be set —
-        # fixtures vary.  We only assert population when the source
-        # file demonstrably has data.
+    parts = realized_increments(data, sol, provider=provider, work_folder=run.load_folder)
+    assert parts["sim_hours"] is not None and parts["sim_hours"].height > 0
+    assert parts["co2"] is not None and parts["co2"].height > 0
+    assert parts["commodity"] is None
 
 
 # Δ.1 — the legacy ``test_build_handoff_from_solution_periods_already_emitted_propagates``
