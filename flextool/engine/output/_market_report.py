@@ -98,13 +98,14 @@ def prices_on_timeline(prices: pl.DataFrame, labels: dict[str, str]) -> pl.DataF
 class MarketReport:
     """Writes the market parts of a run (module docstring) to *output_dir*; *clocks* ``{design: clock}``
     (``_market_clock.DesignClock``, placed), *timeline* the run's realized timeline, which keeps the fixes as decided
-    beside the lowered ones (``RealizedTimeline.fixes(decided=True)``)."""
+    beside the lowered ones (``RealizedTimeline.fixes(decided=True)``), *run_order* ``{sub-solve: position in the
+    run}`` (the ``order`` of the rows)."""
 
-    def __init__(self, clocks: dict, timeline, output_dir: Path):
+    def __init__(self, clocks: dict, timeline, output_dir: Path, run_order: "dict[str, int] | None" = None):
         self._clocks = clocks
         self._timeline = timeline
         self._dir = Path(output_dir)
-        self._order = 0
+        self._run_order = dict(run_order or {})
 
     def _write(self, prefix: str, name: str, frame: pl.DataFrame) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
@@ -134,8 +135,7 @@ class MarketReport:
         planning roll's schedule (*written*, what it wrote to the fixes, ``RealizedTimeline.write_fixes``), every
         roll's prices (:func:`prices_on_timeline`), a realization roll's imbalance (its *decisions* at its realized
         steps *realized*, an active time list)."""
-        order = self._order
-        self._order += 1
+        order = self._run_order[name]
         if written is not None:
             self.planning_roll(name, order, roll, written)
         self.prices(name, order, roll, prices)

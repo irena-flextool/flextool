@@ -641,8 +641,8 @@ def native_run_model(state, solver) -> int:
     for _clock in market_clocks.values():
         _clock.place(realized_timeline.cell)
     state.market_clocks = market_clocks
-    state.market_report = (MarketReport(market_clocks, realized_timeline, Path(wf) / "output_raw")
-                           if market_clocks else None)
+    state.market_report = (MarketReport(market_clocks, realized_timeline, Path(wf) / "output_raw",
+                                        {s: i for i, s in enumerate(all_solves)}) if market_clocks else None)
 
     # ------------------------------------------------------------------
     # 4c. Input checks against every time step of the run, before the first solve: a rolling run stops before

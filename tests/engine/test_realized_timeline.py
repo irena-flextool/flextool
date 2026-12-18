@@ -219,3 +219,14 @@ def test_a_forecast_copy_reads_its_fan_and_keeps_its_lowering_to_itself() -> Non
                             "step": ["t01", "t02"], "before": [30.0, 30.0], "after": [15.0, 10.0]})
     tl.lower("m", {"flow": lowered})
     assert _values(tl, _hourly(p1=["t01", "t02"])) == {("p1", "t01"): 15.0, ("p1", "t02"): 30.0}
+
+
+def test_a_step_the_fan_holds_itself_takes_its_own_value() -> None:
+    """A planning roll holds t02 in p1 (32 MW) and in its reference forecast f1 (29 MW): the fix is p1's own 32, not
+    the sum of the two (the step is placed once, on p1's cell)."""
+    place = {("p1", "t01"): ("p1", 0, 0.0), ("p1", "t02"): ("p1", 0, 1.0), ("f1", "t02"): ("p1", 0, 1.0)}
+    tl, clock = _design_store(place, _hourly(p1=["t01", "t02"]))
+    roll = {"p1": _hourly(p1=["t01", "t02"])["p1"], "f1": _hourly(f1=["t02"])["f1"]}
+    tl.write_fixes("m", _flow([("f1", "t02", 29.0), ("p1", "t02", 32.0), ("p1", "t01", 30.0)]), list(clock.cells),
+                   clock.point(2.0), steps=roll)
+    assert _values(tl, _hourly(p1=["t01", "t02"])) == {("p1", "t01"): 30.0, ("p1", "t02"): 32.0}

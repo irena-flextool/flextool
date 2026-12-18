@@ -107,7 +107,9 @@ class DesignClock:
 
     def point(self, hour: float):
         """*hour* on the step clock (``TimePoint``): the start of the first step on it that starts at or after
-        *hour*; past the last one, its end."""
+        *hour*; past the last one, its end.  A decision time is a step start (:func:`plan_stage_rolls`), so a fix
+        expires with the steps that end by it; a window end inside a step ends the window at that step's start, as
+        the window holds the steps that start before it."""
         from flextool.engine.solve._realized_timeline import TimePoint
 
         at = self._next[bisect_left(self._starts, hour - _EPS)]

@@ -395,7 +395,9 @@ class RealizedTimeline:
         """``frames`` ``{name: [keys…, period, step, value]}`` (powers at the steps of ``steps``, an active time list;
         None: those the sub-solve started last read its fixes at) on ``cells``: ``{name: [keys…, cell, value]}``,
         ``cell`` the index in ``cells``, per key :func:`resample` ``power`` of its values onto each cell inside one of
-        its steps (a step's value on each cell inside it), in the order of the frame's rows, then of ``cells``."""
+        its steps (a step's value on each cell inside it), in the order of the frame's rows, then of ``cells``.  Where
+        a key has a row at a step of its base period and one at a forecast copy of the step, the base period's holds
+        (``engine.output._market_report.prices_on_timeline`` takes the same row)."""
         placed = self._placed(steps)
         targets: dict[str, list[tuple[int, Cell]]] = {}
         for i, cell in enumerate(cells):
@@ -404,16 +406,20 @@ class RealizedTimeline:
         for name, frame in frames.items():
             keys = [c for c in frame.columns if c not in ("period", "step", "value")]
             order: list[tuple[tuple, Cell]] = []
-            held: dict[tuple, dict[str, list[tuple[float, float, float]]]] = {}
+            held: dict[tuple, dict[Cell, float]] = {}
             for row in frame.select(*keys, "period", "step", "value").iter_rows():
                 cell = placed.get((str(row[-3]), str(row[-2])))
                 if cell is None or row[-1] is None:
                     continue
                 key = tuple(str(k) for k in row[:-3])
                 order.append((key, cell))
-                held.setdefault(key, {}).setdefault(cell.base, []).append((cell.start, cell.duration, float(row[-1])))
+                if cell.base == str(row[-3]) or cell not in held.get(key, {}):
+                    held.setdefault(key, {})[cell] = float(row[-1])
             values: dict[tuple, dict[int, float]] = {}
-            for key, by_base in held.items():
+            for key, by_cell in held.items():
+                by_base: dict[str, list[tuple[float, float, float]]] = {}
+                for cell, value in by_cell.items():
+                    by_base.setdefault(cell.base, []).append((cell.start, cell.duration, value))
                 for base, cells_of_key in by_base.items():
                     on = targets.get(base, [])
                     mapped = resample(cells_of_key, [(c.start, c.duration) for _i, c in on], "power")
@@ -472,8 +478,9 @@ class RealizedTimeline:
                                                     "step": pl.Utf8, "value": pl.Float64}, orient="row")
                          .sort([*keys, "period", "step"]))
         if not decided:
-            self._fix_steps[self.current] = (steps, placed)
-            self._fixes_read[self.current] = out
+            # Only the sub-solve that reads last is closed later (lower, release, write_fixes).
+            self._fix_steps = {self.current: (steps, placed)}
+            self._fixes_read = {self.current: out}
         return out
 
     def _own_cells(self, frame: pl.DataFrame, keys: tuple[str, ...], placed: dict) -> dict[tuple, list[Cell]]:
@@ -541,7 +548,8 @@ class RealizedTimeline:
                         fix.value = None
 
     def expire(self, design: str, point: TimePoint) -> None:
-        """Drop the fixes of ``design`` on the cells that end at or before ``point`` (no later roll starts before it)."""
+        """Drop the fixes of ``design`` on the cells that end at or before ``point`` (no later roll starts before it;
+        a decision time is the start of a design step, ``DesignClock.point``)."""
         for table in self._fixes.get(design, {}).values():
             for key in list(table):
                 table[key] = {cell: fix for cell, fix in table[key].items()
