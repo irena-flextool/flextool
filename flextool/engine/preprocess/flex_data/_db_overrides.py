@@ -260,14 +260,9 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         _timed("c.synth penalty", apply_penalty_params, flex_data, db_reader,
                getattr(flex_data, "dt", None))
 
-        # DELAY-1 — same class of gap: ``apply_derived_g`` produces
-        # ``dtt__delay_duration``, ``p_process_delay_weight`` and
-        # ``process_delayed__duration`` together (one source read, Float64
-        # ``td``).  The loader does not seed them (the former CSV seeds' labels
-        # did not have to match the duration set and made a rolling run with a
-        # delayed unit crash on the ``td`` join).  The producer is
-        # solve-agnostic and builds the shift table over this sub-solve's
-        # ``dt`` exactly like the per-solve CSV writer.
+        # DELAY-1 — same class of gap: ``apply_derived_g`` produces ``p_process_delay_weight`` and
+        # ``process_delayed__duration`` together (one source read, Float64 ``td``); the time shift over this
+        # sub-solve's steps comes at the end of the load (``_delay.apply_delay_shifts``).
         _loadflex_prof("apply_db_overrides:pass_synthetic_delay")
         _timed("c.synth delay", _drv.apply_delay_params, flex_data, db_reader)
 

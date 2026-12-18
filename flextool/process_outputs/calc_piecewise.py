@@ -188,7 +188,7 @@ def _invest_units(solution, var: str, edd, d_col: str, units: pl.DataFrame,
 
 def _delayed_input(flex_data: "FlexData", flow: pl.DataFrame, units: pl.DataFrame) -> "pl.DataFrame | None":
     """``(p, d, t, q)``: the delayed inputs of the delayed units at their sink-side step t (``_delay``):
-    Σ_s Σ_δ v_flow[p,s,p,d,t_s] · unitsize · delay_weight[p,δ] · conv_in[p,s]."""
+    Σ_s Σ_δ v_flow[p,s,p,d_s,t_s] · unitsize · delay_weight[p,δ] · conv_in[p,s] · share + the realized history H."""
     arcs = _utf8(getattr(flex_data, "process_source_sink_delayed", None))
     durations = _utf8(getattr(flex_data, "process_delayed__duration", None))
     shifts = _utf8(getattr(flex_data, "dtt__delay_duration", None))
@@ -197,13 +197,19 @@ def _delayed_input(flex_data: "FlexData", flow: pl.DataFrame, units: pl.DataFram
         return None
     arcs = arcs.filter(pl.col("sink") == pl.col("p")).select("p", "source", "sink").join(units, on="p", how="semi")
     at = (arcs.join(durations.select("p", "td"), on="p", how="inner")
-          .join(shifts.select("d", "t_source", "t_sink", "td"), on="td", how="inner")
+          .join(shifts.select("d_source", "t_source", "d", "t_sink", "td", "share"), on="td", how="inner")
           .join(weight, on=["p", "td"], how="inner"))
-    f = _with_coeff(flow.rename({"t": "t_source"}), flex_data.p_process_source_conversion_flow_coeff, "source")
-    return (at.join(f, on=["p", "source", "sink", "d", "t_source"], how="inner")
-            .sort("p", "d", "t_sink", "source", "td", "t_source")  # the same sum order on every run
-            .group_by("p", "d", pl.col("t_sink").alias("t"))
-            .agg((pl.col("mw") * pl.col("w") * pl.col("k")).sum().alias("q")))
+    f = _with_coeff(flow.rename({"d": "d_source", "t": "t_source"}), flex_data.p_process_source_conversion_flow_coeff,
+                    "source")
+    q = (at.join(f, on=["p", "source", "sink", "d_source", "t_source"], how="inner")
+         .sort("p", "d", "t_sink", "source", "td", "d_source", "t_source")  # the same sum order on every run
+         .group_by("p", "d", pl.col("t_sink").alias("t"))
+         .agg((pl.col("mw") * pl.col("w") * pl.col("k") * pl.col("share")).sum().alias("q")))
+    history = _param(getattr(flex_data, "p_delay_history_input", None), ("p", "d", "t"), "h")
+    if history is None:
+        return q
+    return (q.join(history.join(units, on="p", how="semi"), on=["p", "d", "t"], how="full", coalesce=True)
+            .select("p", "d", "t", q=pl.col("q").fill_null(0.0) + pl.col("h").fill_null(0.0)))
 
 
 @dataclass(frozen=True)

@@ -58,7 +58,7 @@ from flextool.engine.preprocess.params._derived._delay import (
     p_process_delay_weight_from_source,
     process_delayed__duration_from_weight,
     apply_delay_params,
-    dtt__delay_duration_from_source,
+    apply_delay_shifts,
 )
 from flextool.engine.preprocess.params._derived._arc_capacity import (
     process_source_sink_uncapped_from_source,
@@ -186,7 +186,7 @@ __all__ = [
     "p_process_delay_weight_from_source",
     "process_delayed__duration_from_weight",
     "apply_delay_params",
-    "dtt__delay_duration_from_source",
+    "apply_delay_shifts",
     "process_source_sink_uncapped_from_source",
     "p_arc_max_cap_coef_from_source",
     "wire_arc_capacity_params",

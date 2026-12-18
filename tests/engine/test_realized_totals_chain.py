@@ -3,14 +3,14 @@
 Fixture: ``stochastics.json`` ``rolling_demo`` + ``within_solve`` (three 72 h periods of one hourly timeline,
 forecasts high / low / actual made every 24 h), with two solves: ``day0`` dispatches ``period1`` deterministically
 on the realized forecast (``actual``), then ``rolling_dispatch`` rolls over ``period2`` and ``period3`` (horizon
-48 h, jump 24 h) with ``within_solve``.  ``coal_units`` has a 1 h ``delay``, so ``rolling_dispatch`` gets no
-realization rolls (W-0594) but an engine-added realization solve: each roll k is the stochastic solve
-``rolling_dispatch_roll_k`` and its realization roll ``rolling_dispatch__realized_dispatch_roll_k``, which solves the
-24 h jump only.  A flow group ``gas_out`` holds ``gas_peaker``'s output to ``elec`` with ``max_cumulative_flow``
-L = 1e4 MW; a CO2 group ``co2_limit`` holds ``gas_supply`` (gas co2_content 0.2 t/MWh, co2_max_period 1e9 t).
+48 h, jump 24 h) with ``within_solve``: each roll ``rolling_dispatch_roll_k`` is a realization roll (it realizes its
+24 h jump on ``actual`` and looks ahead 24 h with the forecasts made at the jump's end).  A flow group ``gas_out``
+holds ``gas_peaker``'s output to ``elec`` with ``max_cumulative_flow`` L = 1e4 MW; a CO2 group ``co2_limit`` holds
+``gas_supply`` (gas co2_content 0.2 t/MWh, co2_max_period 1e9 t).
 
-Before: a realization roll took its running totals from its own previous roll, so the first one read none, although
-``day0`` had realized ``period1``: its flow-group and CO2 limits did not count ``day0``.
+Before the realized timeline, a realization solve took its running totals from its own previous roll, so the first
+one read none, although ``day0`` had realized ``period1``: its flow-group and CO2 limits did not count ``day0``.  The
+totals are read in run order now, so the first realization roll counts ``day0`` whatever kind of realization it is.
 """
 from __future__ import annotations
 
@@ -63,7 +63,6 @@ VALUES = [["model", "flextool", "solves", _array(["day0", "rolling_dispatch"])],
           ["solve", "rolling_dispatch", "period_timeset",
            _period_map({"period2": "roll_ts_period2", "period3": "roll_ts_period3"})],
           ["solve", "rolling_dispatch", "realized_periods", _array(["period2", "period3"])],
-          ["unit", "coal_units", "delay", b64(1.0, "float")],
           ["flowGroup", "gas_out", "max_cumulative_flow", b64(LIMIT, "float")],
           ["commodity", "gas", "co2_content", b64(0.2, "float")],
           ["group", "co2_limit", "co2_method", b64("period", "str")],
@@ -113,14 +112,15 @@ def _day0_tonnes(step) -> float:
 
 
 def test_first_realization_roll_reads_the_earlier_solves_totals(tmp_path_factory) -> None:
-    """The first realization roll reads ``day0``'s ``period1`` history, as its stochastic roll does:
+    """The first realization roll reads ``day0``'s ``period1`` history:
     flow = Σ v_flow·unitsize of ``day0`` (R0), hours = 72 (72 one-hour steps), weight = years_represented /
     period_share = 1 / (72 / 8760) = 121.67; and ``day0``'s CO2 tonnes of ``period1`` (:func:`_day0_tonnes`)."""
     steps = _steps(tmp_path_factory)
     r0 = _day0_output(steps["day0"])
     assert r0 > 0.0
-    stoch, real = steps["rolling_dispatch_roll_0"].flex_data, steps["rolling_dispatch__realized_dispatch_roll_0"].flex_data
-    for fd in (stoch, real):
+    assert not any("__realized_dispatch" in name for name in steps)
+    real = steps["rolling_dispatch_roll_0"].flex_data
+    for fd in (real,):
         assert fd.flowgroup_realized is not None
         rows = {str(r[1]): r[2:] for r in fd.flowgroup_realized.select("g", "d", "flow", "hours", "weight").rows()}
         assert set(rows) == {"period1"}
@@ -131,21 +131,22 @@ def test_first_realization_roll_reads_the_earlier_solves_totals(tmp_path_factory
         assert fd.p_co2_cum_realized_tonnes is not None
     t0 = _day0_tonnes(steps["day0"])
     assert t0 > 0.0
-    for fd in (stoch, real):
+    for fd in (real,):
         rows = utf8(fd.p_co2_cum_realized_tonnes.frame).rows()
         assert [r[:2] for r in rows] == [("co2_limit", "period1")]
         assert rows[0][2] == pytest.approx(t0, rel=1e-12)
 
 
 def test_first_realization_roll_limit_counts_the_earlier_solve(tmp_path_factory) -> None:
-    """``maxCumulative_flow_solve`` of the first realization roll: L · 24 + L · 72 − R0 (it solves its 24 h jump only;
-    every period 72 h with years_represented 1, so every period's weight is r_max and the carry is L·H − R)."""
+    """``maxCumulative_flow_solve`` of the first realization roll, one row per forecast path: L · 48 + L · 72 − R0 (each
+    path holds the 24 h jump and a 24 h tail; every period 72 h with years_represented 1, so every period's weight is
+    r_max and the carry is L·H − R)."""
     steps = _steps(tmp_path_factory)
     r0 = _day0_output(steps["day0"])
-    fd = steps["rolling_dispatch__realized_dispatch_roll_0"].flex_data
+    fd = steps["rolling_dispatch_roll_0"].flex_data
     rows = {**row_bounds(build(fd), "maxCumulative_flow_solve", "gas_out"),
             **row_bounds(build(fd), "maxCumulative_flow_solve_path", "gas_out,")}
     assert rows, "no maxCumulative_flow_solve row"
     for name, (_lb, ub) in rows.items():
-        assert ub == pytest.approx(LIMIT * 24.0 + LIMIT * 72.0 - r0, rel=1e-12), name
+        assert ub == pytest.approx(LIMIT * 48.0 + LIMIT * 72.0 - r0, rel=1e-12), name
 

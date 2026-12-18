@@ -6,8 +6,7 @@ one timeline (the rule of a ``deterministic`` solve), and looks ahead from ``s_{
 forecasts made there: the realization roll is the roll itself.
 
 * :func:`realization_roll_method` is the gate: the one predicate that says whether a solve has realization rolls
-  (also read by ``_orchestration._guards._spawn_realized_dispatch_siblings``).  :func:`delay_gated_units` names the delayed
-  units that alone keep a solve from them.
+  (also read by ``_orchestration._guards._spawn_realized_dispatch_siblings``).
 * :func:`roll_tail_plan` makes the :class:`RollTail` of each roll of a gated solve from the authored
   ``stochastic_branches`` rows (never changed) and raises the configuration errors of a missing forecast or a
   missing, ambiguous or unreachable ``realized: yes`` branch.
@@ -15,8 +14,8 @@ forecasts made there: the realization roll is the roll itself.
   stochastic expansion and the branch-weight emit through :func:`plan_branch_rows` (no plan: the complete solve's
   rows, as before).  The realized branch of the jump comes from the plan (``RollTail.realized``), not from rows.
 * :func:`check_tail_weights` (G2b): every forecast of a planned roll has its own branch weight.
-* :func:`announce_realization_notices`: W-0635 and W-0594, once the plans and the expansion have passed their
-  checks.
+* :func:`announce_realization_notices`: W-0635, W-0637 and W-0639, once the plans and the expansion have passed
+  their checks.
 
 The plans are made in ``native_run_model`` through the seam ``_run_model._native_run_model._roll_tail_plans``.
 """
@@ -98,12 +97,7 @@ def _contained_solves(solve_cfg: Any) -> set[str]:
     return contained
 
 
-def delayed_units(solve_cfg: Any) -> list[str]:
-    """The units of the model with a ``delay`` (``SolveConfig.delay_durations``), sorted."""
-    return sorted(str(u) for u in (getattr(solve_cfg, "delay_durations", None) or {}))
-
-
-def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool = False) -> RollMethod | None:
+def realization_roll_method(solve_cfg: Any, solve: str) -> RollMethod | None:
     """``"within_solve"`` when *solve* has realization rolls, else ``None``.
 
     True only for a top-level solve (in ``model.solves`` or the realization stage of a market design, neither nested
@@ -114,8 +108,8 @@ def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool =
     ``deterministic`` (absent or explicit; such a solve has no ``stochastic_branches`` left,
     ``_deterministic_realization.apply_deterministic_realization``), single solves and realization solves
     (``realized_dispatch_parent``) get ``None``.  Pass a solve, not a roll: a roll name is in no ``model.solves`` and
-    gets ``None``.  A model with delayed units (:func:`delayed_units`) gets ``None`` for every solve unless
-    *ignore_delays* (:func:`delay_gated_units`).
+    gets ``None``.  Delayed units do not matter: a delayed flow reaches the next roll through the realized timeline,
+    and a split roll's branch periods take the label's jump (``_derived._delay.delay_shift_table``).
     """
     from flextool.engine.solve import _realization
 
@@ -137,26 +131,10 @@ def realization_roll_method(solve_cfg: Any, solve: str, *, ignore_delays: bool =
         return None
     if (getattr(solve_cfg, "contains_solves", None) or {}).get(solve):
         return None
-    # Delayed units get no plan (D12): where a forecast tail's last delayed flows wrap to (the label's first steps,
-    # one cell that every path of a split roll shares) is not decided, and whether a roll splits is known only from
-    # its time lists, after the realization solve is spawned.  So any delayed unit in the model keeps today's
-    # realization (W-0594 names the solve).
-    if not ignore_delays and delayed_units(solve_cfg):
-        return None
     configured = _realization.configured_realization_solve(solve_cfg, solve)
     if configured is not None and configured not in (getattr(solve_cfg, "derived_solves", None) or {}):
         return None
     return method
-
-
-def delay_gated_units(solve_cfg: Any, solve: str) -> list[str]:
-    """The delayed units that alone keep *solve* from realization rolls (:func:`realization_roll_method` gates it
-    only for them), else ``[]``."""
-    if realization_roll_method(solve_cfg, solve) is not None:
-        return []
-    if realization_roll_method(solve_cfg, solve, ignore_delays=True) is None:
-        return []
-    return delayed_units(solve_cfg)
 
 
 def announce_realization_notices(solve_cfg: Any) -> None:
@@ -166,20 +144,12 @@ def announce_realization_notices(solve_cfg: Any) -> None:
     ``native_run_model`` once the plans and the stochastic expansion have passed their checks: a solve stopped by a
     configuration error never gets the notice (its error explains the change).
 
-    W-0635: a solve with ``within_solve`` realization rolls.  W-0594 (every run, not only
-    upgraded databases): a solve with an engine-added realization solve that the delayed units alone keep from
-    realization rolls (:func:`delay_gated_units`).
+    W-0635: a solve with ``within_solve`` realization rolls.
     """
-    from flextool import run_warnings
     from flextool.engine import _behaviour_changes
 
-    derived = getattr(solve_cfg, "derived_solves", None) or {}
-    spawned = {p for s, p in (getattr(solve_cfg, "realized_dispatch_parent", None) or {}).items() if s in derived}
     change = "rolling_within_solve_one_solve"
     for solve in sorted(_top_level_solves(solve_cfg)):
-        delayed = delay_gated_units(solve_cfg, solve) if solve in spawned else []
-        if delayed:
-            run_warnings.note("W-0594", delayed, solve=solve, per_run=True)
         if (realization_roll_method(solve_cfg, solve) == "within_solve"
                 and solve in (_behaviour_changes.marker_json(change).get("solves") or [])):
             _behaviour_changes.notice(change, "solves", [solve])
@@ -359,8 +329,6 @@ __all__ = [
     "RollWindow",
     "announce_realization_notices",
     "check_tail_weights",
-    "delay_gated_units",
-    "delayed_units",
     "plan_branch_rows",
     "realization_roll_method",
     "realization_rolls",

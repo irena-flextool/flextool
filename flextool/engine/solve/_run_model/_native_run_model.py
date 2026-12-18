@@ -1182,16 +1182,10 @@ def native_run_model(state, solver) -> int:
             state.solve.plans_to_lower_solve_periods.get(complete_solve[solve], []),
             provider=sub_solve_provider,
         )
-        solve_writers.emit_delayed_durations(
-            active_time_lists[solve],
-            complete_solve[solve],
-            state.solve.delay_durations,
-            provider=sub_solve_provider,
-        )
 
         if _mem_cp is not None:
             _mem_cp("prep_step_writers_done",
-                    "prep: step + realized + fix_storage + delayed writers done")
+                    "prep: step + realized + fix_storage writers done")
 
         state.logger.debug("Possible stochastics")
         solve_writers.emit_branch__period_relationship(
@@ -1600,6 +1594,8 @@ def native_run_model(state, solver) -> int:
         _carried.roll_end_step = _carry_routing.with_end_position(_carried.roll_end_step, _time_index.end_of)
         _provider_translators.translate_end_to_provider(_carried, sub_solve_provider)
         _provider_translators.translate_windows_to_provider(realized_timeline, solve, sub_solve_provider)
+        _provider_translators.translate_delay_history_to_provider(
+            realized_timeline, solve, sub_solve_provider, active_time_lists[solve], state.solve.delay_durations)
         # The processes the carried end's producer left without online variables: a solve that keeps online
         # variables starts the ramp and the commitment of those units cold (preprocess._reduce_detail).
         state.current_carry_online_left_out = _carried.online_left_out

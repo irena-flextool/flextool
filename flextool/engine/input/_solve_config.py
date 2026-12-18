@@ -40,7 +40,6 @@ from flextool.engine.input._market_config import (
     MARKET_DESIGN,
     check_market_designs,
     read_market_parameters,
-    realize_without_look_ahead_with_delays,
     resolve_stage_modes,
     stages_of_designs,
 )
@@ -577,7 +576,6 @@ class SolveConfig:
         # no stochastic solve has a realization solve (the consumers then
         # no-op, preserving byte-parity on deterministic fixtures).
         self.realized_dispatch_parent: dict[str, str] = {}
-        self.delay_realized_stages: set[str] = set()  # _market_config.realize_without_look_ahead_with_delays
 
         # The realization roll R_k of each roll of a rolling within_solve solve
         # (``solve._realization_tail``), keyed by sub-solve: its plan (``RollTail``) and the ``stochastic_branches``
@@ -921,7 +919,6 @@ class SolveConfig:
         obj._check_branches_named_like_their_fan_period()
         obj._check_rolling_times()
         check_market_designs(obj, db)
-        realize_without_look_ahead_with_delays(obj)
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()

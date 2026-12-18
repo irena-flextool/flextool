@@ -136,34 +136,6 @@ def resolve_stage_modes(cfg) -> None:
             cfg.rolling_times[stage] = [ONCE, ONCE, duration]
 
 
-def realize_without_look_ahead_with_delays(cfg) -> None:
-    """In a model with delayed units, make the stochastic (``within_solve``) realization stage of each market design
-    the model runs realize each jump on the ``realized: yes`` branch without look-ahead: ``deterministic`` with its
-    horizon = its jump, noted once per run (W-0594), as the realization of a rolling stochastic solve with delayed
-    units does (within a roll a delay wraps the last steps' flows back to its first ones, so the forecasts after the
-    jump cannot follow it).  Before ``_deterministic_realization.apply_deterministic_realization``, which then
-    reads the stage's realized branch (without its W-0593: the stage is listed in ``delay_realized_stages``)."""
-    delayed = sorted(str(u) for u in (getattr(cfg, "delay_durations", None) or {}))
-    if not delayed:
-        return
-    from flextool import run_warnings
-
-    for design in designs_in_run(cfg):
-        stages = cfg.market_stages.get(design) or []
-        if not stages:
-            continue
-        last = stages[-1]
-        method = str(cfg.dispatch_realization_method.get(last) or "").strip().lower()
-        if method != "within_solve" or not cfg.stochastic_branches.get(last):
-            continue
-        cfg.dispatch_realization_method[last] = "deterministic"
-        times = cfg.rolling_times.get(last)
-        if times:
-            cfg.rolling_times[last] = [times[0], times[0], *times[2:]]
-        cfg.delay_realized_stages.add(last)
-        run_warnings.note("W-0594", delayed, solve=last, per_run=True)
-
-
 def decides_once(cfg, stage: str) -> bool:
     """Whether *stage* (after :func:`resolve_stage_modes`) decides once over the rest of the clock."""
     return _positive_rolling_times(cfg, stage)[0] == ONCE

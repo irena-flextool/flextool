@@ -1210,6 +1210,18 @@ realized are their own series:
 (`translate_windows_to_provider`); `produced_handoff/*` holds what a solve continuing the sub-solve's own end would
 read.
 
+**Delay series** (`solve/_realized_delay.py`, R5).  With its end, a sub-solve writes `delay_flow` `(process, source)`:
+the realized input flow (MW, `v_flow · unitsize`) of each delayed unit's input arc per realized cell (not the parent
+of a realization sibling).  At the start of a sub-solve `translate_delay_history_to_provider` reads, through the ends
+it continues from, the cells of each base period before its first step there, laid back to back so the last one ends
+at that step (the delay's clock counts the modelled steps, not gaps between time blocks), the last max-delay hours:
+`handoff/delay_history` `[process, source, period, lag, duration, value]`.  The load turns it into
+`p_delay_history_input` `(p, d, t)` and the time shift `dtt__delay_duration` `(d_source, t_source, d, t_sink, td,
+share)` (`preprocess/params/_derived/_delay.apply_delay_shifts`, after the window fractions): a source step delivers
+over its own length `td` hours later, each sink step taking `overlap / duration` of it; a period held whole wraps, a
+period held in part does not (past its end dropped, its start from the history); a split realization roll's branch
+period continues the label's jump (`d_source` = the label).
+
 **Producer and transport.** `build_handoff_from_solution` (`flex_data/_handoff.py`)
 populates one `SolveHandoff` from the just-completed solve's `polar_high`
 Solution and the sub-solve's provider (which it requires). The cascade
@@ -1627,7 +1639,7 @@ join routes the same Var through two key columns at once.
 A top-level rolling solve (or the realization stage of a market design) with `stochastic_branches` and an explicit
 `dispatch_realization_method` `within_solve`
 (`_realization_tail.realization_roll_method`; not with an
-author-declared realization solve, nested solves or delayed units) is
+author-declared realization solve or nested solves) is
 solved as realization rolls R_k (`roll_tail_plan` → `RollTail`, keyed on the
 sub-solve). R_k dispatches its jump once with the `realized: yes` branch's
 data, read as one timeline (`realized_analysis_times`), under the period's
@@ -1679,9 +1691,7 @@ realizing rolls at their own cadences instead.  A stage with `solve_mode` `singl
 after its `decision_offset` to the clock end; its decision interval (`StageRoll.jump_end`) ends with its last
 `realized_periods` (the clock end without them), and so its fixes without `fixing_duration` and its tie: the periods
 after it are its look-ahead.  It is left out of the nesting check.  The design solve's `rolling_duration` ends the
-clock (`plan_stage_rolls(duration=)`, the steps that start before it, as `create_rolling_solves`).  In a model with
-delayed units a `within_solve` realization stage becomes `deterministic` with horizon = jump, noted W-0594
-(`_market_config.realize_without_look_ahead_with_delays`), as the rolling realization falls back.
+clock (`plan_stage_rolls(duration=)`, the steps that start before it, as `create_rolling_solves`).
 
 **Stochastic stages** (`m4/spec.md`).  A stage with `stochastic_branches` reads them by its
 `dispatch_realization_method` (deterministic: its realized branch).  A planning stage with `within_solve` fans out at

@@ -1,6 +1,7 @@
 """The realized end of a solved sub-solve (``solve._realized_timeline.RealizedEnd``): the states the sub-solves after
 it continue from — the storage level, the units online, the ramp-limited flows and their step at the last realized
-step, the start-ups / shut-downs a minimum up / down time still covers, and the window and holding series.
+step, the start-ups / shut-downs a minimum up / down time still covers, the window and holding series and the delayed
+units' realized input flows.
 
 The cascade builds it after each sub-solve and writes it to the run's realized timeline
 (``RealizedTimeline.write_end``); a later sub-solve reads the latest end realized before it at its nesting level or
@@ -338,6 +339,15 @@ def realized_end(sol, work_folder: Path, solve_name: str, *, flex_data=None, pro
     from flextool.engine.solve._realized_windows import end_series
 
     holding = holding_history_handoff(flex_data, sol, last_step)
+    series = end_series(window_start_handoff(flex_data, sol, last_step),
+                        window_realized_handoff(flex_data, sol, last_step), holding)
+    # The delayed units' realized input flows (solve._realized_delay); a realization sibling's parent writes none.
+    if realized_dispatch_parents is None or solve_name not in realized_dispatch_parents:
+        from flextool.engine.solve._realized_delay import DELAY_FLOW, delay_series
+
+        delayed = delay_series(flex_data, sol)
+        if delayed:
+            series[DELAY_FLOW] = delayed
     return RealizedEnd(
         roll_end_state=roll_end_state_df,
         roll_end_online=roll_end_online_df,
@@ -345,8 +355,7 @@ def realized_end(sol, work_folder: Path, solve_name: str, *, flex_data=None, pro
         roll_end_step=roll_end_step_df,
         online_history=online_history_df,
         holding_end=holding[1] if holding is not None else None,
-        series=end_series(window_start_handoff(flex_data, sol, last_step),
-                          window_realized_handoff(flex_data, sol, last_step), holding),
+        series=series,
     )
 
 

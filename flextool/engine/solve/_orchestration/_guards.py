@@ -186,9 +186,6 @@ def _spawn_realized_dispatch_siblings(
         return (getattr(solve_cfg, "solve_modes", None) or {}).get(solve) == "rolling_window"
 
     def _add(solve: str, why: str) -> None:
-        # W-0594 (the delayed units keep the added realization solve from looking ahead) is noted with the
-        # realization notices, once the plans and the expansion have passed their checks
-        # (_realization_tail.announce_realization_notices).
         eligible.append((solve, why))
 
     # Spawn list: every designated solve (a ``realized: yes`` branch) without a configured realization solve.  Each

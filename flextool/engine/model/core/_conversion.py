@@ -21,7 +21,9 @@ def _eq_conversion(b: _Build) -> None:
     # ─── EQ. ─── conversion_indirect ─────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{s ∈ in(p)} v_flow[p,s,p,d,t] · unitsize[p] · conv_in[p,s]
-    #   + Σ_s Σ_{(t_s,t,δ) ∈ delay} v_flow[p,s,p,d,t_s] · unitsize[p] · delay_weight[p,δ] · conv_in[p,s]
+    #   + Σ_s Σ_{(d_s,t_s,d,t,δ) ∈ delay} v_flow[p,s,p,d_s,t_s] · unitsize[p] · delay_weight[p,δ] · conv_in[p,s]
+    #                                     · share[d_s,t_s,d,t,δ]
+    #   + H[p,d,t]
     #   = Σ_{k ∈ out(p)} v_flow[p,p,k,d,t] · unitsize[p] · slope[p,d,t] · conv_out[p,k]
     #     + v_online[p,d,t] · section[p,d,t] · unitsize[p]
     #   ∀ (p,d,t) ∈ process_indirect_dt
@@ -37,8 +39,13 @@ def _eq_conversion(b: _Build) -> None:
     # Energy balance of an indirect (multi-flow) unit: weighted input equals weighted output times the slope.
     # conv_in / conv_out = source / sink conversion_flow_coeff (default 1); unequal sink coefficients express
     # e.g. the heat/electricity trade-off of an extraction CHP.  The first input sum covers undelayed units;
-    # delayed units take their inputs at the earlier source-side steps t_s (dtt__delay_duration,
-    # _delay.delayed_input_expr), t being the sink-side time.
+    # delayed units take their inputs at the earlier source-side steps (d_s, t_s) (dtt__delay_duration,
+    # _delay.delayed_input_expr), t being the sink-side time: a source step's flow delayed by δ hours falls on the
+    # sink steps it overlaps, each taking share = overlap / its duration.  A period the solve holds whole wraps; in a
+    # period held in part (a roll) the flow that would arrive after its last step is dropped, and H[p,d,t]
+    # (_delay.delayed_history_input) is the input the delayed flows realized before the solve deliver to its first
+    # steps (the realized timeline's history).  d_s = d, except that a split realization roll's branch period takes
+    # its first inputs from the label's jump.
     # Section term (indirect min_load_efficiency units, linear and integer v_online): the input of an
     # indirect unit is its own v_flow, so this is the only place the section fuel enters; node balance,
     # commodity cost, CO2 and the reported inputs all read that v_flow.  It carries no conversion_flow_coeff;
@@ -57,6 +64,8 @@ def _eq_conversion(b: _Build) -> None:
     delayed_term = _delay.delayed_input_expr(d, v_flow)
     if delayed_term is not None:
         lhs["input_delayed"] = delayed_term
+    if (history := _delay.delayed_history_input(d)) is not None:
+        lhs["input_delayed_history"] = history
     rhs: dict = {"output": Sum(Where(output_expr, d.process_output_flows), over=("source", "sink"))}
     if b.has_minload_eff and d.p_section is not None:
         ind_mle = d.process_min_load_eff.join(d.process_indirect.select("p").unique(), on="p", how="semi")
@@ -97,7 +106,8 @@ def _eq_conversion_piecewise(b: _Build) -> None:
     # ─── EQ. ─── conversion_piecewise ────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{s ∈ in(p)} v_flow[p,s,p,d,t] · unitsize[p] · conv_in[p,s]
-    #   + Σ_s Σ_{(t_s,t,δ) ∈ delay} v_flow[p,s,p,d,t_s] · unitsize[p] · delay_weight[p,δ] · conv_in[p,s]
+    #   + Σ_s Σ_{(d_s,t_s,d,t,δ) ∈ delay} v_flow[p,s,p,d_s,t_s] · unitsize[p] · delay_weight[p,δ] · conv_in[p,s]
+    #                                     · share[d_s,t_s,d,t,δ]  + H[p,d,t]
     #   ≥ pw_slope[p,g,d] · Σ_{o ∈ out(p)} v_flow[p,p,o,d,t] · unitsize[p] · conv_out[p,o]
     #     + pw_intercept[p,g,d] · unitsize[p] · U[p,d,t]
     #   ∀ (p,g,d,t): p ∈ process_piecewise, (p,d,t) ∈ process_indirect_dt, g ∈ seg(p,d)
@@ -118,7 +128,7 @@ def _eq_conversion_piecewise(b: _Build) -> None:
     # A coarse process (processCoarse) has one row per line and coarse step (conversion_piecewise_coarse,
     # _coarse_flows.add_cstr): the flows and v_online are one value per coarse step and the lines have no time
     # axis, so the averaged row is the fine row at the coarse step.  A delayed unit's inputs are those at the
-    # earlier source-side steps t_s, as conversion_indirect.
+    # earlier source-side steps (d_s, t_s) and the realized history H, as conversion_indirect.
     pidt = b.process_indirect_dt
     keys = ["p", "d"]
     lines = d.p_piecewise_slope.frame
@@ -146,10 +156,11 @@ def _eq_conversion_piecewise(b: _Build) -> None:
     pw_out = d.process_output_flows.join(pw, on="p", how="semi")
 
     lhs: dict = {"input": Sum(Where(input_expr, in_flows_undelayed), over=("source", "sink"))}
-    delayed_term = _delay.delayed_input_expr(d, v_flow)
-    if delayed_term is not None and _has_rows(getattr(d, "process_delayed", None)):
-        if d.process_delayed.join(pw, on="p", how="semi").height > 0:
+    if _has_rows(getattr(d, "process_delayed", None)) and d.process_delayed.join(pw, on="p", how="semi").height > 0:
+        if (delayed_term := _delay.delayed_input_expr(d, v_flow)) is not None:
             lhs["input_delayed"] = delayed_term
+        if (history := _delay.delayed_history_input(d)) is not None:
+            lhs["input_delayed_history"] = history
     if pw_in.height == 0 or pw_out.height == 0:
         raise ValueError("conversion_piecewise: piecewise_linear units need an input and an output arc.")
     rhs: dict = {"output": Sum(Where(output_expr, pw_out), over=("source", "sink"))}

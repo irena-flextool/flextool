@@ -121,7 +121,6 @@ SCENARIO_OF_FIELD: dict[str, str] = {
     "process_minload": "coal_min_load",
     # S4-5 delay tables.  water_pump_delayed: the delayed water pump.  (p_profile_value is not here: the c24
     # stage-4 follow-up restored its seed to the production loader, so the hook no longer writes it.)
-    "dtt__delay_duration": "water_pump_delayed",
     "p_process_delay_weight": "water_pump_delayed",
     "process_delayed__duration": "water_pump_delayed",
 }
@@ -438,31 +437,26 @@ def test_minload_set_when_the_run_has_online_processes(tmp_path: Path):
 
 
 _DELAY_CSVS = {
-    "dtt__delay_duration.csv": "period,time_source,time_sink,delay_duration\nd1,t1,t2,1\nd1,t2,t1,1.0\n",
     "p_process_delay_weight.csv": "process,delay_duration,value\npump,1,0.6\npump,2.0,0.4\n",
 }
 
 
 def test_delay_tables_when_a_process_is_delayed(tmp_path: Path):
-    """With a delayed process, the shift table and the weights come from the emitted CSVs with Float64 ``td`` ("1"
-    and "1.0" read the same), and ``process_delayed__duration`` is the weights' ``(p, td)`` keys; a missing CSV is
-    None (and no weights give no durations).  The ``_delay.load_data`` reads moved here in S4-5."""
+    """With a delayed process, the weights come from the emitted CSV with Float64 ``td`` ("1" and "2.0" read as
+    floats), and ``process_delayed__duration`` is the weights' ``(p, td)`` keys; a missing CSV is None (and no
+    weights give no durations).  The time shift is derived by the load (``_delay.apply_delay_shifts``)."""
     delayed = pl.DataFrame({"p": ["pump"]})
     fd = _seeds(tmp_path / "file", _DELAY_CSVS, process_delayed=delayed)
-    assert fd.dtt__delay_duration.columns == ["d", "t_source", "t_sink", "td"]
-    assert fd.dtt__delay_duration.schema["td"] == pl.Float64
-    assert sorted(fd.dtt__delay_duration.rows()) == [("d1", "t1", "t2", 1.0), ("d1", "t2", "t1", 1.0)]
     assert fd.p_process_delay_weight.dims == ("p", "td")
     assert sorted(fd.p_process_delay_weight.frame.rows()) == [("pump", 1.0, 0.6), ("pump", 2.0, 0.4)]
     assert fd.process_delayed__duration.schema["td"] == pl.Float64
     assert sorted(fd.process_delayed__duration.select("p", "td").rows()) == [("pump", 1.0), ("pump", 2.0)]
     fd = _seeds(tmp_path / "missing", {}, process_delayed=delayed)
-    assert (fd.dtt__delay_duration, fd.p_process_delay_weight, fd.process_delayed__duration) == (None, None, None)
+    assert (fd.p_process_delay_weight, fd.process_delayed__duration) == (None, None)
 
 
 @pytest.mark.parametrize("delayed", [None, pl.DataFrame(schema={"p": pl.Utf8})], ids=["none", "empty"])
 def test_delay_tables_untouched_without_delayed_processes(tmp_path: Path, delayed):
-    """No delayed process -> the hook leaves the three delay tables alone (the loader's None)."""
+    """No delayed process -> the hook leaves the two delay tables alone (the loader's None)."""
     fd = _seeds(tmp_path, _DELAY_CSVS, process_delayed=delayed)
-    assert all(getattr(fd, name) == "untouched" for name in
-               ("dtt__delay_duration", "p_process_delay_weight", "process_delayed__duration"))
+    assert all(getattr(fd, name) == "untouched" for name in ("p_process_delay_weight", "process_delayed__duration"))

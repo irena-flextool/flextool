@@ -272,8 +272,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "timesets__timeline.csv",
     "p_use_row_scaling.csv",
     "scale_the_objective.csv",
-    "delay_duration.csv",
-    "dtt__delay_duration.csv",
     "rp_weights.csv",
     "rp_base_chain.csv",
     "rp_base_first.csv",

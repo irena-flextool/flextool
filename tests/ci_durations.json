@@ -304,6 +304,7 @@
  "tests/engine/test_cyclic_fix_start.py": 41.4,
  "tests/engine/test_db_direct_inflation_2pct.py": 10.6,
  "tests/engine/test_decomposition_routing.py": 0.0,
+ "tests/engine/test_delay_history.py": 40.0,
  "tests/engine/test_derived_branch_lineage.py": 10.1,
  "tests/engine/test_deterministic_realization.py": 366.8,
  "tests/engine/test_direct_params_delta4.py": 33.3,

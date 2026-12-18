@@ -216,6 +216,12 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "process_minload": ("solve_data", "process_minload.csv", {"p": "process"}),
     "process_exact": ("solve_data", "process_exact.csv", {"p": "process"}),
     # Start-up input draws (startup_input_method): reloaded by flex_data._load_co2._load_startup_inputs.
+    # ─── Delayed units: the time shift and the inflow realized before the solve (_derived._delay) ─────────
+    "dtt__delay_duration": ("solve_data", "dtt__delay_duration.csv",
+                            {"d_source": "period_source", "t_source": "time_source", "d": "period",
+                             "t_sink": "time_sink", "td": "delay_duration", "share": "share"}),
+    "p_delay_history_input": ("solve_data", "delay_history_input.csv",
+                              {"p": "process", "d": "period", "t": "time", "value": "value"}),
     "p_startup_energy": ("solve_data", "process_node_startup_energy.csv",
                          {"p": "process", "n": "node", "d": "period", "value": "value"}),
     # ─── Storage ──────────────────────────────────────────────────────

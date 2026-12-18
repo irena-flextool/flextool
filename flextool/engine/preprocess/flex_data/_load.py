@@ -850,6 +850,16 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flex_data.p_window_fraction = p_window_fraction_from_shares(
                 flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share)
 
+        # The delay's time shift over this sub-solve's steps and the inflow its delayed units realized before it
+        # (handoff/delay_history, solve._realized_delay), now that the window fractions are known (D2 of
+        # specs/release_4.8.0/realized_store/r5/spec.md).
+        if getattr(flex_data, "p_process_delay_weight", None) is not None:
+            from flextool.engine.preprocess import _provider_keys as _dk
+            from flextool.engine.preprocess._provider_translators import read_handoff_frame
+            from flextool.engine.preprocess.params._derived import apply_delay_shifts
+            apply_delay_shifts(flex_data, read_handoff_frame(provider, _dk.HANDOFF_DELAY_HISTORY)
+                               if provider is not None else None)
+
         # constraint_period_method period_total: off in the rolls of a rolling solve that does not realize whole
         # periods in one roll (the run's pre-solve check warned).
         from flextool.engine.preprocess import _provider_keys as _pk

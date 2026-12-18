@@ -58,6 +58,6 @@ def apply_deterministic_realization(cfg) -> None:
                 "A deterministic solve reads one realized series: name the same branch in every realized: yes "
                 "row. Check stochastic_branches.")
         cfg.deterministic_branches[s] = cfg.stochastic_branches.pop(s)
-        if name not in warned and s not in cfg.delay_realized_stages:
+        if name not in warned:
             warned.add(name)
             run_warnings.warn("W-0593", solve=name)

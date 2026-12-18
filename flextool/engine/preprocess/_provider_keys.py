@@ -217,6 +217,8 @@ HANDOFF_WINDOW_START_STATE = "handoff/window_start_state"
 HANDOFF_WINDOW_REALIZED = "handoff/window_realized"
 # What entered and left each holding-time storage in the realised steps of earlier solves (max holding time carry).
 HANDOFF_HOLDING_HISTORY = "handoff/holding_history"
+# The realized input flows of the delayed units before the solve's first step (the delay's inflow from earlier solves).
+HANDOFF_DELAY_HISTORY = "handoff/delay_history"
 HANDOFF_FIX_STORAGE_QUANTITY = "handoff/fix_storage_quantity"
 HANDOFF_FIX_STORAGE_PRICE = "handoff/fix_storage_price"
 HANDOFF_FIX_STORAGE_USAGE = "handoff/fix_storage_usage"

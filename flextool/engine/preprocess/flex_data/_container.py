@@ -843,7 +843,8 @@ class FlexData:
     process_source_undelayed: pl.DataFrame | None = None         # (p, source)
     process_source_sink_delayed: pl.DataFrame | None = None      # (p, source, sink)
     process_source_sink_undelayed: pl.DataFrame | None = None    # (p, source, sink)
-    dtt__delay_duration: pl.DataFrame | None = None              # (d, t_source, t_sink, td)
+    dtt__delay_duration: pl.DataFrame | None = None              # (d_source, t_source, d, t_sink, td, share)
+    p_delay_history_input: Param | None = None                   # (p, d, t) MW from flows realized before
     p_process_delay_weight: Param | None = None                  # (p, td)
 
     # ─── DC power flow (read by _dc_power_flow) ──────────────────────────

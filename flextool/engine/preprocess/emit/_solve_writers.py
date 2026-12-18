@@ -19,9 +19,8 @@ This module owns the ~36 ``emit_*`` functions that build the
   rolling-accumulator seeds, the four fix-storage seeds.
 * Headers / timesets: header-only seeds, ``timesets_in_use``,
   ``timesets__timeline``.
-* Scaling / delay / RP: ``p_use_row_scaling``,
-  ``scale_the_objective``, ``delay_duration``,
-  ``dtt__delay_duration``, and the two representative-period CSVs
+* Scaling / RP: ``p_use_row_scaling``,
+  ``scale_the_objective``, and the two representative-period CSVs
   (``rp_weights``, ``rp_base_chain``, ``rp_base_first``,
   ``rp_base_last``, ``rp_block_first``, ``rp_block_last``,
   ``rp_block_start_last``, ``timestep_weight``).
@@ -1000,76 +999,6 @@ def emit_scale_the_objective(
     _emit(provider, "solve_data/scale_the_objective.csv",
                    derive_scale_the_objective(value))
     return path
-
-
-# ---------------------------------------------------------------------------
-# Sub-dispatch 7 — delay durations
-# ---------------------------------------------------------------------------
-
-
-def _compute_delay_duration_set(
-    delay_durations: dict[str, Any],
-) -> set[str]:
-    """Shared compute for the two delayed-duration CSVs."""
-    delay_duration_set: set[str] = set()
-    for entity, dur in delay_durations.items():
-        if isinstance(dur, list):
-            for delay_duration in dur:
-                delay_duration_set.add(str(delay_duration[0]))
-        else:
-            delay_duration_set.add(str(dur))
-    return delay_duration_set
-
-
-def derive_delay_duration(
-    delay_durations: dict[str, Any],
-) -> pl.DataFrame:
-    """Build the ``delay_duration`` frame (delay_duration)."""
-    rows = [(str(d),) for d in _compute_delay_duration_set(delay_durations)]
-    return _to_utf8_frame(("delay_duration",), rows)
-
-
-def derive_dtt__delay_duration(
-    active_time_list: dict[str, list[tuple[str, ...]]],
-    delay_durations: dict[str, Any],
-) -> pl.DataFrame:
-    """Build the ``dtt__delay_duration`` frame
-    (period, time_source, time_sink, delay_duration) with cyclic
-    end-of-period wrap-around.
-    """
-    delay_duration_set = _compute_delay_duration_set(delay_durations)
-    rows: list[tuple[Any, ...]] = []
-    for period_name, time_steps in active_time_list.items():
-        for k, time_step in enumerate(time_steps):
-            for delay_duration in delay_duration_set:
-                offset = int(float(delay_duration))
-                if k + offset < len(time_steps):
-                    sink_step = time_steps[k + offset].timestep
-                else:
-                    sink_step = time_steps[
-                        k - len(time_steps) + offset
-                    ].timestep
-                rows.append((
-                    period_name, time_step.timestep,
-                    sink_step, str(delay_duration),
-                ))
-    return _to_utf8_frame(
-        ("period", "time_source", "time_sink", "delay_duration"), rows,
-    )
-
-
-def emit_delayed_durations(
-    active_time_list: dict[str, list[tuple[str, ...]]],
-    solve: str,
-    delay_durations: dict[str, Any],
-    *, provider,
-) -> None:
-    """Emit ``delayed_durations`` to the Provider."""
-    _emit(provider, "solve_data/delay_duration.csv",
-                   derive_delay_duration(delay_durations))
-    _emit(provider, "solve_data/dtt__delay_duration.csv",
-                   derive_dtt__delay_duration(active_time_list,
-                                                delay_durations))
 
 
 # ---------------------------------------------------------------------------

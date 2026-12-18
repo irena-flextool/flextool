@@ -3,8 +3,8 @@
 The realization roll is wired, so every roll of a ``within_solve`` rolling solve is a realization roll R_k: the label ``p1`` dispatches the jump on the realized branch, the forecasts ``p1_<f>`` the
 rest of the horizon from the jump end on.  The period-cyclic placeholders at the first steps of ``p1`` and of
 each ``p1_<f>`` are null (``_step_relations.null_split_placeholders``), so the build passes G1-G4 and solves.
-bind_within_period and bind_intraperiod_blocks close per path (``test_seam_steps``).  A model with a delayed unit
-gets no plan (D12) and keeps today's realization; with that gate lifted, G3 refuses a split roll with a delay.
+bind_within_period and bind_intraperiod_blocks close per path (``test_seam_steps``).  A delayed unit's flows of the
+jump reach each tail (the shift table's source period).
 
 Every expected value is derived by hand in the test's docstring.  The objective of a roll is in EUR: the operating
 cost of its steps (branch-weighted) times 8760 h / the period's timeset hours (``years_represented`` 1).
@@ -370,45 +370,25 @@ def test_split_roll_with_blocks_loops_each_path(tmp_path, monkeypatch):
     assert _value(first.solution.value("v_state"), n="elec", d="p1", t="t01") == pytest.approx(1.0, abs=1e-9)
 
 
-def test_split_roll_with_a_delay_is_refused(tmp_path, monkeypatch):
-    """T-w1 with a 1 h unit delay and the D12 gate lifted (``delayed_units`` empty): G3 refuses roll 0, not a
-    different LP.  The delay wraps the flow of p1's only step back into p1 (it must reach each tail)."""
-    from flextool.engine.solve import _realization_tail
-
-    monkeypatch.setattr(_realization_tail, "delayed_units", lambda solve_cfg: [])
-    with pytest.raises(RuntimeError, match=r"Internal error: dtt__delay_duration on period '\w+' of roll '\w+' is "
-                                           r"not path-aware"):
-        _run(_tw1(0.5, delay=True), tmp_path, monkeypatch)
-
-
-def test_a_delay_keeps_todays_realization(tmp_path, monkeypatch, caplog):
-    """D12: a model with a delayed unit gives no solve a realization-roll plan, even with the plan live, so the
-    rolling ``within_solve`` solve keeps today's realization solve (``st__realized_dispatch`` after each roll), and
-    note W-0594 names the solve and the unit once.  test_trunk_sites' model (jump 2, horizon 4, forecasts made at
-    t01, t03, t05, which today's fans need) with ``gen`` taking its input from node ``fuel`` with a 1 h delay."""
-    import logging
-
-    from flextool.engine.solve._run_model import _native_run_model
-
-    spec = ts._spec(real_at=ts.OVERLAP, forecast_at=ts.OVERLAP)
-    spec["entities"] += [["node", "fuel", None], ["unit__inputNode", ["gen", "fuel"], None]]
-    spec["entity_alternatives"].append(["node", ["fuel"], "init", True])
-    spec["parameter_values"] += [*_node("fuel", "balance", pack(100.0, "float")),
-                                 ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
-    ts._live_plan(monkeypatch)
-    live = _native_run_model._roll_tail_plans
-    plans: list = []
-
-    def recording(solve_cfg, rolls, timelines):
-        plans.append((dict(rolls), live(solve_cfg, rolls, timelines)))
-        return plans[-1][1]
-
-    monkeypatch.setattr(_native_run_model, "_roll_tail_plans", recording)
-    caplog.set_level(logging.INFO)
-    built, steps = scm.run_spec(spec, tmp_path)
-    assert plans == [({}, {})]
-    names = [s for s, _, _ in built]
-    assert any("__realized_dispatch" in s for s in names) and any("__realized_dispatch" not in s for s in names)
-    notes = [r.getMessage() for r in caplog.records if "[W-0594]" in r.getMessage()]
-    assert notes == ["Note: solve 'st' has delayed units: each jump is realized without look-ahead ('gen') "
-                     "[W-0594]"], notes
+def test_split_roll_with_a_delay_crosses_from_the_label_to_each_tail(tmp_path, monkeypatch):
+    """T-w1 with a 1 h delay on ``peak`` (input from node ``fuel``): R_0 = p1 t01 (jump) + p1_A / p1_B t02 (tails), R_1
+    = p1 t02.  The fuel that ``peak`` takes in the jump (p1, t01) arrives one hour later in each tail: the shift rows
+    of R_0 are exactly (p1, t01) → (p1_A, t02) and (p1, t01) → (p1_B, t02), share 1 (no wrap into p1's own step, the
+    tails' fuel falls after the horizon).  Hand values (efficiency 1): peak's output at (p1, t01) is 0 (nothing
+    before the model start), at each tail's t02 the fuel of (p1, t01); in R_1 its output at (p1, t02) is the fuel R_0
+    realized at (p1, t01), the constant of the realized history."""
+    built, steps, datas = _run(_tw1(0.5, delay=True), tmp_path, monkeypatch)
+    assert len(built) == 2 and not any("__realized_dispatch" in s for s, _, _ in built)
+    shifts = datas[0].dtt__delay_duration
+    assert sorted(shifts.select(pl.col(c).cast(pl.Utf8) for c in ("d_source", "t_source", "d", "t_sink")).rows()) == [
+        ("p1", "t01", "p1_A", "t02"), ("p1", "t01", "p1_B", "t02")]
+    assert shifts["share"].to_list() == [1.0, 1.0]
+    r0, r1 = list(steps.values())
+    flows = r0.solution.value("v_flow")
+    fuel = _value(flows, p="peak", source="fuel", d="p1", t="t01")
+    assert _value(flows, p="peak", sink="elec", d="p1", t="t01") == pytest.approx(0.0, abs=1e-9)
+    for tail in ("p1_A", "p1_B"):
+        assert _value(flows, p="peak", sink="elec", d=tail, t="t02") == pytest.approx(fuel, abs=1e-6)
+    assert datas[1].p_delay_history_input is not None
+    out = _value(r1.solution.value("v_flow"), p="peak", sink="elec", d="p1", t="t02")
+    assert out == pytest.approx(fuel, abs=1e-6)

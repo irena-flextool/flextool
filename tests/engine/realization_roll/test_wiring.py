@@ -139,34 +139,6 @@ def test_a_stopped_solve_gets_no_notice(tmp_path, monkeypatch):
     assert not got.names("W-0635")
 
 
-@pytest.mark.parametrize("stop", ["plans_to_lower_solve_periods", "realized_row_where_no_roll_fans_out"])
-def test_a_delayed_solve_stopped_before_it_runs_gets_no_w0594(tmp_path, stop):
-    """A rolling ``within_solve`` solve in a model with a delayed unit (test_trunk_sites' model, jump 2, horizon 4,
-    forecasts and the realized row made at t01, t03, t05, the roll starts; ``gen`` fed from ``fuel`` with a 1 h delay)
-    keeps the earlier realization (D12: a realization solve after each roll), stopped before any roll: by ``plans_to_lower_solve_periods`` (the realization solve it
-    needs would re-float the pinned storage; refused while the realization solve is added) or by a ``realized: yes``
-    row at t02, where no roll fans out (the solve keeps the earlier realization, so nothing reads that row: R1,
-    refused by the stochastic expansion).  W-0594, which says how that realization solve dispatches, is noted with
-    the realization notices after those checks, so neither stopped run gets it."""
-    from tests._support.coded_warnings import capture_coded
-
-    real_at = dict(ts.OVERLAP, t02=ts.STEPS[1:]) if stop != "plans_to_lower_solve_periods" else ts.OVERLAP
-    spec = ts._spec(real_at=real_at, forecast_at=ts.OVERLAP)
-    spec["entities"] += [["node", "fuel", None], ["unit__inputNode", ["gen", "fuel"], None]]
-    spec["entity_alternatives"].append(["node", ["fuel"], "init", True])
-    spec["parameter_values"] += [*srl._node("fuel", "balance", pack(100.0, "float")),
-                                 ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
-    if stop == "plans_to_lower_solve_periods":
-        _set_solve(spec, "plans_to_lower_solve_periods", scm.array(["p1"]))
-        error = r"^Solve 'st' needs an engine-added realization solve .* but also authors plans_to_lower_solve_periods"
-    else:
-        error = (r"^Roll 'st_roll_0' of rolling solve 'st' opens its stochastic fan at period 'p1' \(analysis_time "
-                 r"'t01'\)\. The stochastic_branches of solve 'st' also mark a realized branch later in its horizon")
-    with capture_coded() as got, pytest.raises(FlexToolConfigError, match=error):
-        scm.run_spec(spec, tmp_path)
-    assert not got.names("W-0594")
-
-
 @pytest.mark.parametrize("markers", ["another_solve", "no_marker"])
 def test_an_unlisted_solve_gets_no_notice(tmp_path, monkeypatch, markers):
     """The same run as :func:`test_listed_solves_get_their_notice` (``within_solve``), but the database's marker lists
@@ -185,12 +157,12 @@ def test_an_unlisted_solve_gets_no_notice(tmp_path, monkeypatch, markers):
     assert not got.names("W-0635")
 
 
-def test_listed_rolling_within_solve_with_delays_gets_w0594_not_w0635(tmp_path, monkeypatch):
+def test_listed_rolling_within_solve_with_delays_gets_realization_rolls(tmp_path, monkeypatch):
     """test_trunk_sites' model (``within_solve``, jump 2, horizon 4, forecasts and the realized row made at t01, t03,
-    t05, the roll starts; listed in both markers) with ``gen`` fed from ``fuel`` with a 1 h delay, as
-    ``test_split_roll_lp.test_a_delay_keeps_todays_realization``: D12 gives no solve a realization roll in a model
-    with delayed units, so 'st' keeps the earlier realization (a realization solve after each roll, as before 4.7.0)
-    and its realization did not change: no W-0635.  W-0594 names the delayed unit ``gen`` instead."""
+    t05, the roll starts; listed in both markers) with ``gen`` fed from ``fuel`` with a 1 h delay: a delay no longer
+    keeps a solve from realization rolls (its flows reach the next roll through the realized timeline and each tail
+    through the shift table), so 'st' realizes each jump in the roll itself, no realization solve is added, and
+    W-0635 names it as for any listed ``within_solve`` solve."""
     from tests._support.coded_warnings import capture_coded
 
     _listed(monkeypatch)
@@ -201,9 +173,8 @@ def test_listed_rolling_within_solve_with_delays_gets_w0594_not_w0635(tmp_path, 
                                  ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
     with capture_coded() as got:
         built, _steps = scm.run_spec(spec, tmp_path)
-    assert any("__realized_dispatch" in s for s, _, _ in built)
-    assert got.names("W-0594") == ["gen"]
-    assert not got.names("W-0635")
+    assert not any("__realized_dispatch" in s for s, _, _ in built)
+    assert got.names("W-0635") == ["st"]
 
 
 def test_rolling_solve_with_invest_branching_is_refused(tmp_path, monkeypatch):

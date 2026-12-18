@@ -58,6 +58,7 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
     K.HANDOFF_WINDOW_START_STATE: ("kind", "entity", "period", "start", "value"),
     K.HANDOFF_WINDOW_REALIZED:    ("kind", "entity", "period", "start", "value", "hours", "limit"),
     K.HANDOFF_HOLDING_HISTORY: ("node", "period", "start", "duration", "q_in", "q_out", "baseline"),
+    K.HANDOFF_DELAY_HISTORY: ("process", "source", "period", "lag", "duration", "value"),
     K.HANDOFF_FIX_STORAGE_QUANTITY: ("node", "period", "step", "p_fix_storage_quantity"),
     K.HANDOFF_FIX_STORAGE_PRICE:    ("node", "period", "step", "p_fix_storage_price"),
     K.HANDOFF_FIX_STORAGE_USAGE:    ("node", "period", "step", "p_fix_storage_usage"),
@@ -189,6 +190,19 @@ def translate_windows_to_provider(timeline, solve: str, provider, *, produced: b
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key) if produced else key, frame)
+
+
+def translate_delay_history_to_provider(timeline, solve: str, provider, active_time_list: dict,
+                                        delay_durations: "dict | None") -> None:
+    """Write the delayed units' realized input flows ``solve`` reads from the run's realized timeline before its first
+    steps (``solve._realized_delay.delay_history``, after ``RealizedTimeline.state_at``) as ``handoff/delay_history``
+    (an empty header-only frame without one)."""
+    from flextool.engine.solve._realized_delay import delay_history, first_hours, max_delay
+
+    longest = max_delay(delay_durations)
+    frame = (delay_history(timeline, solve, first_hours(timeline, active_time_list), longest)
+             if longest > 0.0 else None)
+    provider.put(K.HANDOFF_DELAY_HISTORY, frame if frame is not None else _empty_handoff_frame(K.HANDOFF_DELAY_HISTORY))
 
 
 # Running total of the run's realized timeline (``solve._realized_timeline.TOTALS``) → its ``handoff/<field>``

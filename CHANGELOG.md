@@ -25,9 +25,22 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
 
 ### Behaviour changes — read before upgrading
 
+- **A unit `delay` continues across rolls and counts hours at any time step length.** The delayed input used to be
+  shifted by as many time steps as the delay has hours (right only with 1 h steps: a 2 h delay at 2 h steps took 4
+  h, 1.5 h was cut to 1 h), and within each roll of a rolling solve the input of the roll's last hours wrapped back to
+  its own first steps instead of reaching the next roll, which got its own last hours' input instead (also the first
+  roll of the model, which had nothing before it).  Now the input of a time step arrives the delay later over the
+  same length of time, each time step it overlaps taking its share (a 1 h delay at 2 h steps: half in the same step,
+  half in the next); a solve that holds a period in part (a roll) gets the input the solves before it realized at its
+  first steps (nothing at the model start) and drops what would arrive after its last step.  A solve that holds a
+  whole period still treats it as a cycle.  Results change for rolling models with delayed units and for models whose
+  time steps are not 1 h long (or delays not whole steps).  With this, a stochastic rolling solve with
+  `dispatch_realization_method` *within_solve*, and the realization stage of a market design, realize each jump with
+  look-ahead also in a model with delayed units (the input of the realized jump reaches each forecast): the
+  realization solve after each roll and note W-0594 are gone.
 - **The first realization roll counts what earlier solves realized.** In a stochastic solve with a separate
-  realization solve (`dispatch_realization_method` *within_solve* in a single solve with a `realized: yes` branch, or
-  in a rolling solve of a model with delayed units; also *separate_dispatch*, now a market design) that runs after
+  realization solve (`dispatch_realization_method` *within_solve* in a single solve with a `realized: yes` branch;
+  also *separate_dispatch*, now a market design) that runs after
   another solve of the model, the first realized dispatch (the first roll of a rolling solve, or the realization of a
   single solve) did not count the emissions, the flow-group flow, the ladder purchases and the hours that the earlier
   solves had realized: its CO2 limits, cumulative flow-group limits and commodity ladder tiers were as loose as at
@@ -761,8 +774,7 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
   decided per forecast (also a flow with a `lower_limit` or `fixed` profile, and a time step an earlier fix holds
   already).  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
   ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
-  each forecast.  In a model with delayed units it realizes each jump on the `realized: yes` branch without
-  look-ahead (note W-0594), as a rolling stochastic solve does.
+  each forecast.
 
 ### Improvements
 

@@ -273,11 +273,11 @@ def test_a_fix_lowered_in_one_forecast_is_not_written_back(tmp_path):
     assert utf8(steps["rt_roll_4"].flex_data.p_fix_flow.frame)["value"].to_list() == pytest.approx([40.0])
 
 
-def test_a_stochastic_realization_stage_with_delayed_units_realizes_without_look_ahead(tmp_path):
-    """gas has a delay: the stochastic realization stage rt (jump 4, horizon 6, within_solve) realizes each jump on
-    the realized branch without look-ahead (as the realization of a rolling stochastic solve with delayed units):
-    each rt roll holds exactly its jump (t01-t04, t05-t08) under the period label alone, no forecast, and W-0594
-    names gas once, for rt; da still solves its forecasts."""
+def test_a_stochastic_realization_stage_with_delayed_units_realizes_with_look_ahead(tmp_path):
+    """gas has a 1 h delay: the stochastic realization stage rt (jump 4, horizon 6, within_solve) realizes each jump
+    on the realized branch under the period label and looks ahead with the forecasts made at the jump's end, as
+    without a delay (the delayed flows of the jump reach each forecast's tail): rt_roll_0 holds t01-t04 under p1 and
+    t05-t06 under the forecast periods; no realization solve is added and nothing is noted for the delay."""
     from tests._support.coded_warnings import capture_coded
 
     def case():
@@ -288,10 +288,9 @@ def test_a_stochastic_realization_stage_with_delayed_units_realizes_without_look
         steps = run(tmp_path, case, {"market": design("da", "rt"), "da": da(),
                                      "rt": rt(4.0, 6.0, dispatch_realization_method="within_solve")}, ["market"])
     rolls = [name for name in steps if name.startswith("rt_roll_")]
-    assert len(rolls) == 2
-    for name, jump in zip(rolls, (STEPS[:4], STEPS[4:])):
-        flows = utf8(steps[name].solution.value("v_flow"))
-        assert set(flows["d"]) == {"p1"} and sorted(set(flows["t"])) == jump, name
-    assert any(d != "p1" for d in utf8(steps["da_roll_0"].solution.value("v_flow"))["d"])
-    assert got.names("W-0594") == ["gas"] and len(got.lines("W-0594")) == 1 and "'rt'" in got.lines("W-0594")[0]
-    assert "W-0593" not in got.codes()
+    assert rolls and not any("__realized_dispatch" in name for name in steps)
+    flows = utf8(steps[rolls[0]].solution.value("v_flow"))
+    assert sorted(set(flows.filter(pl.col("d") == "p1")["t"])) == STEPS[:4]
+    tails = flows.filter(pl.col("d") != "p1")
+    assert tails.height > 0 and sorted(set(tails["t"])) == STEPS[4:6]
+    assert "W-0594" not in got.codes() and "W-0593" not in got.codes()

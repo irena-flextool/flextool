@@ -1035,14 +1035,13 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "other states continue from the previous realization, not from the stochastic solve, and reserve is "
             "met again with the realized data. So the realized results do not depend on the stochastic solve, and "
             "its forecasts only change its own results. The realization of a single solve dispatches its committed "
-            "window with the realized data and no look-ahead; so does each realization roll of a rolling "
-            "`within_solve` solve in a model with delayed units (note W-0594), and a realization solve you "
+            "window with the realized data and no look-ahead, and a realization solve you "
             "configure yourself dispatches as you configured it. The note is printed once per realization solve.\n\n"
             "**How to fix:** nothing, if that is meant. For a commitment made against the forecasts that holds in "
             "the realization, make the solve a market design (`solve_mode` `market_design`): a stochastic stage "
             "that fixes the units online of a group (`fixes`) and a realization stage. For a rolling solve, "
-            "`dispatch_realization_method` *within_solve* without delayed units realizes each jump in the roll "
-            "itself and looks ahead with the forecasts."
+            "`dispatch_realization_method` *within_solve* realizes each jump in the roll itself and looks ahead "
+            "with the forecasts."
         ),
     ),
     WarningSpec(
@@ -1168,26 +1167,6 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "them out, and a later solve does not start from them.\n\n"
             "**How to fix:** add the periods to the solve's `realized_invest_periods` to report the investments the "
             "dispatch used, or leave them out of its `realized_periods` if they are look-ahead only."
-        ),
-    ),
-    WarningSpec(
-        code="W-0594",
-        message="solve '{solve}' has delayed units: each jump is realized without look-ahead",
-        title="Realization without look-ahead: delayed units",
-        topic=_SOLVES,
-        severity=NOTE,
-        body=(
-            "The solve is a rolling solve with `stochastic_branches` and `dispatch_realization_method` "
-            "`within_solve`, or the realization stage of a market design with them, and the model has units with a "
-            "`delay`. Such a solve realizes each jump in a realization solve that dispatches it on the realized "
-            "data, continuing from the previous realization and keeping what it inherits from the roll's stochastic "
-            "solve (note W-0588) or the fixes of the earlier stages: the realization itself does not look past the "
-            "jump with the forecasts made at its end (a realization stage solves its `realized: yes` branch over its "
-            "jump, as `deterministic` with `rolling_solve_horizon` = `rolling_solve_jump`). The look-ahead "
-            "is not available with delays: within the roll a delay wraps the last time steps' flows back to its "
-            "first ones, and the forecasts that follow the jump would all wrap into the same first time steps. The "
-            "note names the delayed units and is printed once per run.\n\n"
-            "**How to fix:** nothing, if that is meant. For the look-ahead, model the units without `delay`."
         ),
     ),
     WarningSpec(

@@ -15,7 +15,7 @@ Topology
   * output edge: source=``p_d``, sink=``water_downstream``  — undelayed
 * 4 timesteps t01..t04.  Demand at ``water_downstream``:
     t01: 0, t02..t04: 10 MW each.
-* Delay map: ``dtt__delay_duration`` rows (d=p2020, td=1):
+* Delay map: ``dtt__delay_duration`` rows (d_source = d = p2020, td=1, share 1; the period held in part, no wrap):
     (t_source=t01, t_sink=t02), (t02, t03), (t03, t04).
 * Delay weight: ``p_process_delay_weight[p_d, td=1] = 1.0``.
 
@@ -139,10 +139,12 @@ def data() -> FlexData:
         {"p": ["p_d"], "source": ["p_d"], "sink": ["water_downstream"]})
 
     dtt__delay_duration = pl.DataFrame({
-        "d":        ["p2020"]*3,
+        "d_source": ["p2020"]*3,
         "t_source": ["t01", "t02", "t03"],
+        "d":        ["p2020"]*3,
         "t_sink":   ["t02", "t03", "t04"],
         "td":       [1.0, 1.0, 1.0],
+        "share":    [1.0, 1.0, 1.0],
     })
     p_process_delay_weight = Param(("p", "td"),
         pl.DataFrame({"p": ["p_d"], "td": [1.0], "value": [1.0]}))
