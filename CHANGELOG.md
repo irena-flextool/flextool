@@ -1,135 +1,4 @@
-## Release 4.9.0 (unreleased) — market stages (data version 89)
-
-Data version 89 adds the parameters of market stages to the extension *complex solves*, and the reserve parameter
-`realization_release_method` to the extension *reserves*; a database without these extensions gets none of them.
-It turns `dispatch_realization_method` `separate_dispatch` into a market design and the `startup_method` members
-*linear_fix_in_uc* / *integer_fix_in_uc* into *linear* / *integer* (see Behaviour changes).
-
-### Behaviour changes — read before upgrading
-
-- **`separate_dispatch` is a two-stage market design.**  The upgrade to data version 89 makes every solve with
-  `dispatch_realization_method` `separate_dispatch` a market design, in the alternative that had the method: its
-  `solve_mode` is `market_design` and its `market_stages` are two new solves, `<solve>_uc` (the stochastic stage,
-  `dispatch_realization_method` `within_solve`, `fixes` `online` → the new group `fix_in_uc`) and `<solve>_dispatch`
-  (the realization, `within_solve`); both copy every other value of the solve in every alternative.  The group
-  `fix_in_uc` holds the units and connections that had a `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*,
-  active in each alternative where they had it (an entity alternative), so in every scenario it holds the units
-  whose units online the realization kept.  A single (non-rolling) solve becomes the same design with single-solve
-  stages: a stage with `solve_mode` `single_solve` decides once, at its first time step, with one roll over the rest
-  of the design's time; as in a single solve, its `realized_periods` are what it decides for good (its ties and
-  fixes end with them) and the periods after them its look-ahead (new).
-  The results are the same as before, roll by roll: the stochastic stage's roll k is the old solve (1) of roll k, the
-  realization stage's roll k the old realization roll (`<solve>__realized_dispatch_roll_k` is now
-  `<solve>_dispatch_roll_k`), except that the minimum up and down time rows between two fixed time steps are left
-  out (market stages do that; the fixing stage respected them) and that a solution with the same cost may differ
-  where it is not unique (with storage, a roll can then hand a different state to the next roll, whose objective
-  changes).  As before, the realization's results are the run's; the stochastic stage adds its units online
-  (and, as an LP, its prices) to the new market stage tables.  On an investment solve, where `separate_dispatch` did nothing (warning W-0640, now retired), and on a
-  solve that contains solves, where it stopped the run, it becomes `within_solve`.  The upgrade prints each
-  solve it changed and installs the extensions *complex solves* and *stochastics* where a database with such a solve
-  lacks them.  Notice W-0636 (4.7.0, about the first solve of `separate_dispatch`) is retired with the method.
-- **`startup_method` *linear_fix_in_uc* and *integer_fix_in_uc* are now *linear* and *integer*.**  Outside a
-  `separate_dispatch` solve they acted only in a realization solve: one that FlexTool adds after a single
-  `within_solve` solve with a `realized: yes` branch, after a rolling `within_solve` solve in a model with delayed
-  units, or one you declare after a stochastic solve.  Such a realization solve now keeps only the investments of its
-  stochastic solve and decides the units online again with the realized data, as it already did for *linear* and
-  *integer* units (note W-0588 says so).  To keep a commitment made against the forecasts, make the solve a market
-  design (a stochastic stage that fixes `online` of a group, and a realization stage; see "Commitment against the
-  forecasts, then the realized dispatch" in How to use stochastics).  The upgrade prints the values it changed.
-
-### New features
-
-- **Market simulation: day-ahead, intraday and real-time stages in one run.**  A solve with `solve_mode`
-  `market_design` (extension *complex solves*) runs a sequence of market stages on one clock: each stage is a rolling
-  solve that decides at its own times, with its own horizon, time resolution and forecasts, and fixes the units
-  online, the reserve awards or the flows of the groups it names for a fixing window after a lead time; every later
-  stage holds those fixes, lowered to its own data where it cannot meet them, and the last stage, the realization,
-  dispatches the system with them.  Every stage starts from the realized state.  Stages may be stochastic, and the
-  realization can release the held reserves.  The schedules each stage fixed, each stage's prices and the
-  realization's imbalance against the schedule are new result tables, and the cost of the fixes a stage could hold
-  only in part is in the cost tables.  `dispatch_realization_method` `separate_dispatch` is now such a design (see
-  Behaviour changes).  How to: "How to simulate day-ahead, intraday and real-time markets" (Solve sequences); the
-  entries below give the details.
-- **Results of the market stages.**  A run with a market design writes `market_online__dt`, `market_flow__dt` and
-  `market_reserve__dt` (what each stage fixed, as decided, on the design's time steps), `market_prices__dt` (each
-  stage's node prices over its fixing windows; none for a stage with integer variables, a stochastic stage's
-  probability-weighted over its forecasts) and `market_imbalance_online__dt` / `_flow__dt` / `_reserve__dt` (the
-  realization minus the last fixed value at each realized time step).  Where the fixing windows of a stage overlap,
-  its latest roll's value holds.  A later stage's price is the cost of re-dispatching with the earlier fixes, not an
-  imbalance price.  The cost tables gain the lines *flow fix slack penalty* and *reserve fix slack penalty* (only in a
-  run that used such a slack), so they add up to the objective of the realization.  Not in the results database or
-  the result viewer.
-- **Market stages: the data of a market design (day-ahead, intraday, real time).** A solve with the new
-  `solve_mode` `market_design` lists its stages in `market_stages`, in the order they run at one clock time; the
-  last stage is the realization.  A stage is a rolling solve (`rolling_solve_jump` is its decision interval,
-  `rolling_solve_horizon` its look-ahead) with the new `decision_offset` (hours from the first step of the market
-  design to its first decision), `lead_time` (from a decision to the delivery it fixes), `fixing_duration` (how long
-  the fixes hold; no value means the jump) and `fixes` (a map from decision type `online`, `reserve` or `flow` to a
-  group name or *all*).  The input is checked when it is read: the decision intervals of the stages nest, a stage's
-  horizon covers its lead time and fixing window, the fixing windows leave no gap, the realization has no lead time
-  and fixes everything, and a stage is not in `model.solves`, contains no solves, decides no investments and runs on
-  no representative periods.  In Excel, `market_stages` is on the `solve` sheet, the timing on `rolling_parameters`
-  and the fixes on the new sheet `solve_fixes`.
-- **Market stages run on one clock.** A market design runs the rolls of its stages in the order of their decision
-  times (hours from the first step of the design solve; at one time, in `market_stages` order).  Each roll starts
-  from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
-  left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
-  `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
-  `rolling_duration` (the design solve's `rolling_duration` ends the design's time, as it ends the rolls of a rolling
-  solve) and decision times at starts of its time steps; the realization needs its `realized_periods`.
-  A market design contained in another solve is refused for now.
-- **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
-  realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
-  names (by `group__unit` and `group__connection`; `all`: every one) hold for its fixing window — from its decision
-  plus `lead_time` for `fixing_duration` hours — in every later roll of any stage, which keeps them as equalities.
-  The flows fixed are those into a node (a unit's outputs, both directions of a connection; a unit without an output:
-  its inputs), so storage follows from its fixed charge and discharge.  Stages with other step lengths share the
-  fixes by the duration-weighted mean over each step (energy is kept; a unit with integer start-ups takes the nearest
-  whole count); a step only partly inside a fixing window is not fixed.  A stage with `decomposition` `benders` is
-  refused.
-- **A fix a later market stage cannot meet is lowered to its data.**  Before a stage roll is solved, each fixed flow
-  and units online is lowered, per entity and time step, to what that stage's own data allow, keeping its sign: a
-  flow to its capacity times `availability` or to its profile limit (a lower wind forecast), the units online to the
-  units available (an outage), and where a unit's fixed flow is below the `min_load` of its fixed units online, the
-  units online to those the flow keeps running and the flow to what they produce (also where a fixed output is below
-  its `capacity_min_coeff` share of that minimum).  A flow fix below a `lower_limit` or `fixed` profile is released.
-  A lowered fix stays lowered for the later stages; the run log lists each one (note W-0599).  Ramp limits and
-  minimum up / down times between two fixed time steps are not enforced; they apply where a fixed time step meets a
-  free one.
-- **A storage follows its fixed flows only as far as its level allows.**  A stage starts from the realized storage
-  level, so before a roll is solved the level of each storage whose charge or discharge is fixed is followed forward
-  (inflow, self-discharge and efficiencies included): a fixed discharge that would take it below its minimum (a
-  charge above its maximum) is lowered to what the level allows; where the storage also has flows the stage decides
-  freely, or several fixed flows could be lowered, the flow and online fixes of the storage's units and connections
-  are released for the rest of their fixing window.  The run log lists them (note W-0599).
-- **A fix that a stage still cannot hold costs the node's penalty.**  What the lowering does not see (a user
-  constraint, a flow group limit, a connection capacity shared with other flows, a storage's end level) may still
-  conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it (nor below the
-  minimum load of fixed units online), and pays for the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit without an output
-  takes from) — no new parameter.  The run log lists each such fix with what was held (note W-0700).
-- **Market stages fix reserve awards; the realization can release them.**  `fixes` `reserve` fixes the reserve each
-  unit or connection of the group holds (per reserve, direction and node) for the later stages, which hold the award
-  whatever their own requirement: more than they need is still held, and a higher requirement is met by the other
-  providers or left short.  An award is lowered to what the unit can hold in the stage (`max_share` of its capacity
-  times `availability`, note W-0599); one the stage still cannot hold (because of the flow or units online it also
-  holds, a ramp limit, a storage's energy) costs the reserve's `penalty_reserve` for the difference (note W-0701).
-  The new reserve parameter `realization_release_method` (extension *reserves*; `keep` by default) set to `release`
-  makes the realization drop the requirement and the awards of that reserve at its realized time steps, so the
-  capacity the earlier stages held back produces energy.  A ramp limit between two time steps whose flows are both
-  fixed still limits the reserve held on that flow (by the whole ramp room).  In Excel the parameter is on the new
-  sheet `reserve`.
-- **Stochastic market stages.**  A stage with `stochastic_branches` and `dispatch_realization_method` `within_solve`
-  solves forecasts (without a method it reads only its `realized: yes` branch, as any solve).  Each roll of a stochastic stage other than the realization
-  solves the forecasts made at its decision time and fixes only what they all share: what its `fixes` select (units
-  online, reserve awards, flows) is the same in every forecast from the decision to the end of its jump or of its
-  fixing window, whichever is later — no new parameter — while the rest (storage use, the units it does not fix) is
-  decided per forecast (also a flow with a `lower_limit` or `fixed` profile, and a time step an earlier fix holds
-  already).  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
-  ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
-  each forecast.  In a model with delayed units it realizes each jump on the `realized: yes` branch without
-  look-ahead (note W-0594), as a rolling stochastic solve does.
-
-## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
+## Release 4.8.0 (unreleased) — storages get their own class; market simulation with day-ahead, intraday and real-time stages; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 
 Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four; a tester's v85, v86 or v87 copy gets the later ones). With
 data version 85 a migrated database solves the same model (the exceptions, printed by the migration, are below), and
@@ -149,7 +18,10 @@ from 86 solves the same model, and a model without the new values solves the sam
 a chain of solves that splits a period between its solves (see Behaviour changes).
 
 Data version 88 introduces database extensions (see New features): it records every extension as installed in the
-upgraded database, which keeps every class and parameter it had. It changes no parameter and no result.
+upgraded database, which keeps every class and parameter it had. It adds the parameters of market stages to the
+extension *complex solves* and the reserve parameter `realization_release_method` to the extension *reserves*, and
+it turns `dispatch_realization_method` `separate_dispatch` into a market design and the `startup_method` members
+*linear_fix_in_uc* / *integer_fix_in_uc* into *linear* / *integer* (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
@@ -498,6 +370,34 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   annual CO2 of the whole model in each period. Both plots draw one bar per period (the group plot a subplot per
   group) instead of stacking the periods' annual values into one bar. The model and the CO2 costs do not change: only
   groups with a CO2 price or cap have a CO2 cost.
+- **`separate_dispatch` is a two-stage market design.**  The upgrade to data version 88 makes every solve with
+  `dispatch_realization_method` `separate_dispatch` a market design, in the alternative that had the method: its
+  `solve_mode` is `market_design` and its `market_stages` are two new solves, `<solve>_uc` (the stochastic stage,
+  `dispatch_realization_method` `within_solve`, `fixes` `online` → the new group `fix_in_uc`) and `<solve>_dispatch`
+  (the realization, `within_solve`); both copy every other value of the solve in every alternative.  The group
+  `fix_in_uc` holds the units and connections that had a `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*,
+  active in each alternative where they had it (an entity alternative), so in every scenario it holds the units
+  whose units online the realization kept.  A single (non-rolling) solve becomes the same design with single-solve
+  stages: a stage with `solve_mode` `single_solve` decides once, at its first time step, with one roll over the rest
+  of the design's time; as in a single solve, its `realized_periods` are what it decides for good (its ties and
+  fixes end with them) and the periods after them its look-ahead (new).
+  The results are the same as before, roll by roll: the stochastic stage's roll k is the old solve (1) of roll k, the
+  realization stage's roll k the old realization roll (`<solve>__realized_dispatch_roll_k` is now
+  `<solve>_dispatch_roll_k`), except that the minimum up and down time rows between two fixed time steps are left
+  out (market stages do that; the fixing stage respected them) and that a solution with the same cost may differ
+  where it is not unique (with storage, a roll can then hand a different state to the next roll, whose objective
+  changes).  As before, the realization's results are the run's; the stochastic stage adds its units online
+  (and, as an LP, its prices) to the new market stage tables.  On an investment solve, where `separate_dispatch` did nothing (warning W-0640, now retired), and on a
+  solve that contains solves, where it stopped the run, it becomes `within_solve`.  The upgrade prints each
+  solve it changed.  Notice W-0636 (4.7.0, about the first solve of `separate_dispatch`) is retired with the method.
+- **`startup_method` *linear_fix_in_uc* and *integer_fix_in_uc* are now *linear* and *integer*.**  Outside a
+  `separate_dispatch` solve they acted only in a realization solve: one that FlexTool adds after a single
+  `within_solve` solve with a `realized: yes` branch, after a rolling `within_solve` solve in a model with delayed
+  units, or one you declare after a stochastic solve.  Such a realization solve now keeps only the investments of its
+  stochastic solve and decides the units online again with the realized data, as it already did for *linear* and
+  *integer* units (note W-0588 says so).  To keep a commitment made against the forecasts, make the solve a market
+  design (a stochastic stage that fixes `online` of a group, and a realization stage; see "Commitment against the
+  forecasts, then the realized dispatch" in How to use stochastics).  The upgrade prints the values it changed.
 
 ### New features
 
@@ -774,6 +674,95 @@ upgraded database, which keeps every class and parameter it had. It changes no p
   per-period reference value, a capacity change, an investment), the state moves with the baseline at the first step
   of the next period. The
   demand response how-to has a new scenario *dr_shift_holding*. Reference: Storages, "Max holding time".
+- **Market simulation: day-ahead, intraday and real-time stages in one run.**  A solve with `solve_mode`
+  `market_design` (extension *complex solves*) runs a sequence of market stages on one clock: each stage is a rolling
+  solve that decides at its own times, with its own horizon, time resolution and forecasts, and fixes the units
+  online, the reserve awards or the flows of the groups it names for a fixing window after a lead time; every later
+  stage holds those fixes, lowered to its own data where it cannot meet them, and the last stage, the realization,
+  dispatches the system with them.  Every stage starts from the realized state.  Stages may be stochastic, and the
+  realization can release the held reserves.  The schedules each stage fixed, each stage's prices and the
+  realization's imbalance against the schedule are new result tables, and the cost of the fixes a stage could hold
+  only in part is in the cost tables.  `dispatch_realization_method` `separate_dispatch` is now such a design (see
+  Behaviour changes).  How to: "How to simulate day-ahead, intraday and real-time markets" (Solve sequences); the
+  entries below give the details.
+- **Results of the market stages.**  A run with a market design writes `market_online__dt`, `market_flow__dt` and
+  `market_reserve__dt` (what each stage fixed, as decided, on the design's time steps), `market_prices__dt` (each
+  stage's node prices over its fixing windows; none for a stage with integer variables, a stochastic stage's
+  probability-weighted over its forecasts) and `market_imbalance_online__dt` / `_flow__dt` / `_reserve__dt` (the
+  realization minus the last fixed value at each realized time step).  Where the fixing windows of a stage overlap,
+  its latest roll's value holds.  A later stage's price is the cost of re-dispatching with the earlier fixes, not an
+  imbalance price.  The cost tables gain the lines *flow fix slack penalty* and *reserve fix slack penalty* (only in a
+  run that used such a slack), so they add up to the objective of the realization.  Not in the results database or
+  the result viewer.
+- **Market stages: the data of a market design (day-ahead, intraday, real time).** A solve with the new
+  `solve_mode` `market_design` lists its stages in `market_stages`, in the order they run at one clock time; the
+  last stage is the realization.  A stage is a rolling solve (`rolling_solve_jump` is its decision interval,
+  `rolling_solve_horizon` its look-ahead) with the new `decision_offset` (hours from the first step of the market
+  design to its first decision), `lead_time` (from a decision to the delivery it fixes), `fixing_duration` (how long
+  the fixes hold; no value means the jump) and `fixes` (a map from decision type `online`, `reserve` or `flow` to a
+  group name or *all*).  The input is checked when it is read: the decision intervals of the stages nest, a stage's
+  horizon covers its lead time and fixing window, the fixing windows leave no gap, the realization has no lead time
+  and fixes everything, and a stage is not in `model.solves`, contains no solves, decides no investments and runs on
+  no representative periods.  In Excel, `market_stages` is on the `solve` sheet, the timing on `rolling_parameters`
+  and the fixes on the new sheet `solve_fixes`.
+- **Market stages run on one clock.** A market design runs the rolls of its stages in the order of their decision
+  times (hours from the first step of the design solve; at one time, in `market_stages` order).  Each roll starts
+  from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
+  left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
+  `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
+  `rolling_duration` (the design solve's `rolling_duration` ends the design's time, as it ends the rolls of a rolling
+  solve) and decision times at starts of its time steps; the realization needs its `realized_periods`.
+  A market design contained in another solve is refused for now.
+- **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
+  realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
+  names (by `group__unit` and `group__connection`; `all`: every one) hold for its fixing window — from its decision
+  plus `lead_time` for `fixing_duration` hours — in every later roll of any stage, which keeps them as equalities.
+  The flows fixed are those into a node (a unit's outputs, both directions of a connection; a unit without an output:
+  its inputs), so storage follows from its fixed charge and discharge.  Stages with other step lengths share the
+  fixes by the duration-weighted mean over each step (energy is kept; a unit with integer start-ups takes the nearest
+  whole count); a step only partly inside a fixing window is not fixed.  A stage with `decomposition` `benders` is
+  refused.
+- **A fix a later market stage cannot meet is lowered to its data.**  Before a stage roll is solved, each fixed flow
+  and units online is lowered, per entity and time step, to what that stage's own data allow, keeping its sign: a
+  flow to its capacity times `availability` or to its profile limit (a lower wind forecast), the units online to the
+  units available (an outage), and where a unit's fixed flow is below the `min_load` of its fixed units online, the
+  units online to those the flow keeps running and the flow to what they produce (also where a fixed output is below
+  its `capacity_min_coeff` share of that minimum).  A flow fix below a `lower_limit` or `fixed` profile is released.
+  A lowered fix stays lowered for the later stages; the run log lists each one (note W-0599).  Ramp limits and
+  minimum up / down times between two fixed time steps are not enforced; they apply where a fixed time step meets a
+  free one.
+- **A storage follows its fixed flows only as far as its level allows.**  A stage starts from the realized storage
+  level, so before a roll is solved the level of each storage whose charge or discharge is fixed is followed forward
+  (inflow, self-discharge and efficiencies included): a fixed discharge that would take it below its minimum (a
+  charge above its maximum) is lowered to what the level allows; where the storage also has flows the stage decides
+  freely, or several fixed flows could be lowered, the flow and online fixes of the storage's units and connections
+  are released for the rest of their fixing window.  The run log lists them (note W-0599).
+- **A fix that a stage still cannot hold costs the node's penalty.**  What the lowering does not see (a user
+  constraint, a flow group limit, a connection capacity shared with other flows, a storage's end level) may still
+  conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it (nor below the
+  minimum load of fixed units online), and pays for the difference at the `penalty_up` of the node the flow feeds (`penalty_down` of the node a unit without an output
+  takes from) — no new parameter.  The run log lists each such fix with what was held (note W-0700).
+- **Market stages fix reserve awards; the realization can release them.**  `fixes` `reserve` fixes the reserve each
+  unit or connection of the group holds (per reserve, direction and node) for the later stages, which hold the award
+  whatever their own requirement: more than they need is still held, and a higher requirement is met by the other
+  providers or left short.  An award is lowered to what the unit can hold in the stage (`max_share` of its capacity
+  times `availability`, note W-0599); one the stage still cannot hold (because of the flow or units online it also
+  holds, a ramp limit, a storage's energy) costs the reserve's `penalty_reserve` for the difference (note W-0701).
+  The new reserve parameter `realization_release_method` (extension *reserves*; `keep` by default) set to `release`
+  makes the realization drop the requirement and the awards of that reserve at its realized time steps, so the
+  capacity the earlier stages held back produces energy.  A ramp limit between two time steps whose flows are both
+  fixed still limits the reserve held on that flow (by the whole ramp room).  In Excel the parameter is on the new
+  sheet `reserve`.
+- **Stochastic market stages.**  A stage with `stochastic_branches` and `dispatch_realization_method` `within_solve`
+  solves forecasts (without a method it reads only its `realized: yes` branch, as any solve).  Each roll of a stochastic stage other than the realization
+  solves the forecasts made at its decision time and fixes only what they all share: what its `fixes` select (units
+  online, reserve awards, flows) is the same in every forecast from the decision to the end of its jump or of its
+  fixing window, whichever is later — no new parameter — while the rest (storage use, the units it does not fix) is
+  decided per forecast (also a flow with a `lower_limit` or `fixed` profile, and a time step an earlier fix holds
+  already).  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
+  ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
+  each forecast.  In a model with delayed units it realizes each jump on the `realized: yes` branch without
+  look-ahead (note W-0594), as a rolling stochastic solve does.
 
 ### Improvements
 
