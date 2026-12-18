@@ -746,8 +746,8 @@ def inherit_anchor_period(frame: pl.DataFrame, pairs: pl.DataFrame | None, *,
     value, a branch period that already has rows of its own keeps them and gets none of the
     anchor's ("branch-native rows win per ``group_keys`` + period", null keys compared as equal):
     an authored value set for a period (e.g. a whole tier curve keyed by tier, or a time curve) is
-    never mixed with the anchor's.  The rule is the one ``PdLookup`` (own row, else anchor),
-    ``derive_years_represented`` and ``_anchor_expand_explicit`` use; because of it, applying the
+    never mixed with the anchor's.  The rule is the one ``PdLookup`` (own row, else anchor)
+    and ``derive_years_represented`` use; because of it, applying the
     helper twice, or after an upstream expansion to branch periods, adds nothing.  Rows with a null
     period are never joined to an anchor.
 

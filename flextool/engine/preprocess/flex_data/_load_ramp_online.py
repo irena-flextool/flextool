@@ -21,49 +21,6 @@ from flextool.engine.preprocess.flex_data._readers import (
 from flextool.engine.preprocess.flex_data._container import FlexData
 
 
-def _read_p_process_side(path: Path, side_col: str,
-                          *,
-                          provider: "object | None" = None) -> dict[str, pl.DataFrame]:
-    """Parse ``input/p_process_sink.csv`` or ``input/p_process_source.csv``.
-
-    Canonical (Python-preprocessing-input) format: long, columns
-    ``[process, sink_or_source, sourceSinkParam, p_process_sink_or_source]``.
-    The .mod also printf's a wide debug-export to ``solve_data/`` with
-    a 2-row hierarchical header (process row, side row, then
-    param/value rows) — supported as a fallback.  Returns
-    ``{param_name: DataFrame(p, side, value)}``."""
-    out: dict[str, pl.DataFrame] = {}
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
-    if not _provider_has(provider, name, path):
-        return out
-    df = _provider_read(provider, name, path)
-    # canonical long: ``process, <side>, sourceSinkParam, p_process_<side>``
-    if {"process", "sourceSinkParam"}.issubset(df.columns):
-        if df.height == 0:
-            return out
-        # value column is last; rename for uniformity
-        value_col = df.columns[-1]
-        out_df = (df.filter(pl.col(value_col) != 0)
-                    .pipe(rename_to_axis, {"process": "p",
-                             "sourceSinkParam": "param",
-                             value_col: "value"}))
-        for param, sub in out_df.group_by("param", maintain_order=True):
-            param_str = param[0] if isinstance(param, tuple) else param
-            out[param_str] = sub.select("p", side_col, "value")
-        return out
-    # The legacy 2-row-header printf-export format used to fall through
-    # here; Step 2.5 removed the disk arm and the Provider only carries
-    # the canonical long ``(process, <side>, sourceSinkParam, value)``
-    # shape, so any other layout is a contract violation — surface it
-    # rather than silently parsing a wide CSV that shouldn't exist.
-    raise ValueError(
-        f"_read_p_process_side: Provider key '{name}' returned a frame "
-        f"with unexpected columns {df.columns!r}; expected canonical "
-        f"long format with 'process'+'sourceSinkParam'."
-    )
-
-
 def _read_ramp_link(sd: Path, *, provider: "object | None" = None) -> "pl.DataFrame | None":
     """``dt_ramp_link`` from ``solve_data/step_previous`` (its ``jump`` column) and
     ``solve_data/rp_block_first``; ``None`` without ``step_previous``.  ``apply_derived_e`` replaces it with
@@ -187,9 +144,8 @@ def _load_ramp(inp: Path, sd: Path, pss: pl.DataFrame | None,
 
     # Δ.12-drop: ``p_ramp_speed_*_{sink,source}`` Params produced
     # authoritatively by ``apply_direct_params`` via
-    # ``p_ramp_speed_up_sink_from_source`` etc.  Seeds dropped (the
-    # ``_read_p_process_side`` reads of ``p_process_sink.csv`` /
-    # ``p_process_source.csv`` are removed).  The four ramp-limit set
+    # ``p_ramp_speed_up_sink_from_source`` etc.; ``p_process_sink.csv`` /
+    # ``p_process_source.csv`` are not read here.  The four ramp-limit set
     # frames above remain CSV-loaded — apply_projection_params doesn't
     # cover those set partitions today.
     return dict(

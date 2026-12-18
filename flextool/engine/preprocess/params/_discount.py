@@ -26,8 +26,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
 
 
-# Inflation defaults — mirrors period_calculated_params.py:221-227 and
-# _solve_inflation_inputs in _derived/_inflation.py.
+# Inflation defaults — mirrors period_calculated_params.py:221-227.
 _INFL_RATE_DEFAULT = 0.0
 _INFL_OFFSET_INV_DEFAULT = 0.0
 _INFL_OFFSET_OPS_DEFAULT = 0.5
@@ -44,8 +43,6 @@ def _solve_inflation_scalars(source: "InputSource"
     ``model.discount_offset_operations`` scalars, falling back to
     flextool's CSV-side defaults when the Spine reader returned
     only-default rows.
-
-    Mirrors :func:`._derived._inflation._solve_inflation_inputs` semantics.
     """
     def _explicit_max(par: str, default: float) -> float:
         try:

@@ -26,71 +26,6 @@ from flextool.engine.preprocess.params._derived._scope import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Internal: frame-equal guard for safe overlay
-# ---------------------------------------------------------------------------
-
-
-def _frame_equal_sorted(a, b, keys: tuple[str, ...]) -> bool:
-    """Return True iff frames *a* and *b* are equal after sort by *keys*
-    and ``Float64`` cast on the value column where present.  Lenient
-    on dtype mismatches — the bar is *value parity*, not metadata
-    parity.
-    """
-    fa = a.frame if hasattr(a, "frame") else a
-    fb = b.frame if hasattr(b, "frame") else b
-    if fa is None or fb is None:
-        return False
-    cols_a = set(fa.columns)
-    cols_b = set(fb.columns)
-    if cols_a != cols_b:
-        return False
-    sort_cols = [c for c in keys if c in cols_a]
-    extra = [c for c in fa.columns if c not in sort_cols]
-    fa = fa.sort(sort_cols + extra) if sort_cols else fa
-    fb = fb.sort(sort_cols + extra) if sort_cols else fb
-    if "value" in cols_a:
-        fa = fa.with_columns(value=pl.col("value").cast(pl.Float64,
-                                                          strict=False))
-        fb = fb.with_columns(value=pl.col("value").cast(pl.Float64,
-                                                          strict=False))
-    return fa.equals(fb)
-
-
-def _param_matches(csv_val: object | None, db_val: object | None,
-                    tol: float = 1e-9) -> bool:
-    """Return True iff CSV and DB Params have matching frames within
-    *tol* on the value column.  Conservative: requires both non-None
-    and same column set.  Used as the safety gate before overlaying.
-    """
-    if csv_val is None or db_val is None:
-        return False
-    fa = csv_val.frame if hasattr(csv_val, "frame") else csv_val
-    fb = db_val.frame if hasattr(db_val, "frame") else db_val
-    cols_a = set(fa.columns)
-    cols_b = set(fb.columns)
-    if cols_a != cols_b:
-        return False
-    if fa.height != fb.height:
-        return False
-    keys = [c for c in fa.columns if c != "value"]
-    fa = fa.sort(keys) if keys else fa
-    fb = fb.sort(keys) if keys else fb
-    if "value" in cols_a:
-        a_v = fa["value"].cast(pl.Float64, strict=False).fill_null(0.0)
-        b_v = fb["value"].cast(pl.Float64, strict=False).fill_null(0.0)
-        diff = (a_v - b_v).abs().max()
-        if diff is None or diff > tol:
-            return False
-        # Compare keys row-by-row.
-        for k in keys:
-            if not fa[k].equals(fb[k]):
-                return False
-        return True
-    # No value column — pure set equality.
-    return fa.equals(fb)
-
-
 # ===========================================================================
 # Γ.3.B — Process topology + reclassified method-derived helpers
 # ===========================================================================
@@ -100,10 +35,6 @@ def _param_matches(csv_val: object | None, db_val: object | None,
 # must derive that classification from the (conversion_method,
 # startup_method, fork_method) triplet.  This batch implements that
 # mapping plus the dependent topology / cap / slope / varCost helpers.
-#
-# Each helper is gated on a frame-equal precheck against the CSV-loaded
-# value before being written to ``flex_data`` (``apply_derived_b``).
-# A mismatch leaves the CSV value in place — never an LP corruption surface.
 
 # (ct_method, startup_method, fork_method) → internal method.
 # See METHODS_MAPPING in :mod:`flextool.input_derivation._specs`.

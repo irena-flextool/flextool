@@ -10,13 +10,12 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import rename_to_axis
-from flextool.engine.input._param_shapes import solve_years_represented
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read, _try_param
+from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
 
 
 # ---------------------------------------------------------------------------
@@ -141,62 +140,6 @@ def p_entity_divested_from_handoff(
 # ---------------------------------------------------------------------------
 # §3.7.5/6 — Lifetime fixed cost + entity annual discounted (annuity)
 # ---------------------------------------------------------------------------
-
-
-def _entity_invest_methods(source: "InputSource"
-                              ) -> dict[str, list[str]]:
-    """Return ``entity → [invest_method, ...]`` from
-    ``entity__invest_method.csv``.  Spine source: per-entity-class
-    ``invest_method`` Map, scalar-valued; flextool keeps the per-entity
-    list (flextool.mod allows multi-method but every concrete model
-    has 1).
-    """
-    out: dict[str, list[str]] = {}
-    for ec in ("unit", "node", "connection"):
-        df = _try_param(source, ec, "invest_method")
-        if df is None:
-            continue
-        for r in df.iter_rows(named=True):
-            out.setdefault(str(r["name"]), []).append(str(r["value"]))
-    return out
-
-
-def _p_discount_years_from_source(source: "InputSource",
-                                       active_solve: str | None,
-                                       ) -> dict[str, float]:
-    """Derive ``solve_data/p_discount_years.csv`` (matches the
-    ``emit_period_years`` output).
-
-    Algorithm: for each period in solve.years_represented[active_solve]
-    (iteration order = Spine Map order = canonical period_set order),
-    emit ``(period, year_count)`` then ``year_count += R[d]``.
-
-    Periods absent from years_represented (or with R=0) get value 0.0
-    via the consumer's ``.get(d, 0.0)`` default.
-
-    Returns ``{period: cumulative_years}`` dict.
-    """
-    out: dict[str, float] = {}
-    if active_solve is None:
-        return out
-    yrp = solve_years_represented(source)
-    if yrp is None:
-        return out
-    sub = yrp.filter(pl.col("name") == active_solve)
-    if sub.height == 0:
-        return out
-    # Spine Map iteration order — preserve the row order from the source.
-    # The Spine reader returns rows in DB-storage order which mirrors the
-    # canonical Map index order.
-    year_count = 0.0
-    for r in sub.iter_rows(named=True):
-        d = str(r["period"])
-        out[d] = year_count
-        try:
-            year_count += float(r["value"])
-        except Exception:
-            pass
-    return out
 
 
 def _read_period_with_history(workdir: Path | None, *, provider: "object | None" = None) -> list[str]:

@@ -31,10 +31,7 @@ from flextool.engine.preprocess.params._derived._scope import (
 #
 # Per the audit doc §3.7 / §3.8 / §3.11 / §3.12.  Each helper composes a
 # lazy chain over ``InputSource`` reads and ``.collect()``s once at the
-# boundary.  Each overlay is gated on a frame-equal pre-check against the
-# CSV-loaded value (``apply_derived_c``) so multi-year invest cascades
-# / scaling-active fixtures fall back to the CSV value instead of being
-# corrupted by a simple-path approximation.
+# boundary.
 #
 # Integration: ``apply_derived_c`` runs after Γ.3.A + Γ.3.B; see
 # ``flex_data/_load.py::load_flextool``.
@@ -233,7 +230,7 @@ def _p_years_d_lf(source: "InputSource",
          (rare; not in current SpineDB schema but kept as a safety net).
       4. ``solve.years_represented`` — cumulative-sum the per-period
          year-count to derive the offset (matches
-         ``_p_discount_years_from_source``).
+         ``emit_period_years``).
       5. Integer-indexed fallback ``[0, 1, 2, ...]`` over period_in_use.
 
     Returns lazy frame ``[d, yr]`` or None when nothing usable exists.

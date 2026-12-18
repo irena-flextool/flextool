@@ -297,9 +297,7 @@ class SolveContext:
         ``solve_branch_weight.csv`` (rename ``branch`` → ``b``).  Empty
         when the file is missing.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_time.py::_read_solve_branch_weights``) should prefer
-        this typed accessor.
+        Prefer this typed accessor to re-reading the CSV.
         """
         if not self._solve_branch_weight_loaded:
             self._solve_branch_weight = _load_solve_branch_weight(

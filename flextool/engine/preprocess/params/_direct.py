@@ -1905,8 +1905,7 @@ def ed_cumulative_min_capacity_from_source(source: "InputSource",
 # ---------------------------------------------------------------------------
 # §1.9, §1.14 — relationship scalars (sink / source side params).
 #
-# CSV path (``_read_p_process_side``) reads ``input/p_process_sink.csv`` /
-# ``input/p_process_source.csv`` and filters ``value != 0``.  We mirror.
+# Rows with ``value == 0`` are dropped (``filter_zero``).
 
 def _p_side_scalar(source: "InputSource", entity_class: str,
                      parameter_name: str, side_dim: str,

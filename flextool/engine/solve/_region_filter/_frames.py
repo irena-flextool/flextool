@@ -40,17 +40,6 @@ def _filter_frame(df: pl.DataFrame | None, col: str,
     return df.filter(_is_in_keep(col, keep))
 
 
-def _filter_frame_multi(df: pl.DataFrame | None,
-                        cond_cols: list[tuple[str, set[str]]]) -> pl.DataFrame | None:
-    if df is None:
-        return None
-    out = df
-    for col, keep in cond_cols:
-        if col in out.columns:
-            out = out.filter(_is_in_keep(col, keep))
-    return out
-
-
 def _filter_param(p: Param | None, col: str,
                   keep: set[str]) -> Param | None:
     if p is None:
