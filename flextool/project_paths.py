@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 #: Empty on ``main`` and in releases; ``v<NN>test`` on a release-candidate test branch.  ``publish.yml`` refuses to
 #: build a release while it is set (``tests/test_project_paths.py``).
-TEST_BUILD_TAG = "v85test"
+TEST_BUILD_TAG = ""
 
 #: Set to ``1`` by the FlexTool window of a test build (:func:`activate`) and inherited by the runs it starts.
 ENV_VAR = "FLEXTOOL_TEST_BUILD"
