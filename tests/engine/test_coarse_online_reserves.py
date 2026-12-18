@@ -179,7 +179,7 @@ def _add_ties(pb, fd) -> None:
         pb.add_cstr(f"tie_{name}", over=over, sense="==", lhs_terms=lhs, rhs_terms={})
 
 
-def _recorded_carry(monkeypatch) -> list:
+def _recorded_carry(monkeypatch) -> dict:
     """Record the roll-end carry of the next (coarse) run, solved here, not taken from the module's shared runs
     (:func:`tests.engine._unit_db.record_roll_carry`)."""
     monkeypatch.setitem(_STATE, "tied", True)
