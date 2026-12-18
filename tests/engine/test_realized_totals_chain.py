@@ -75,15 +75,15 @@ def _steps(tmp_path_factory) -> dict:
     return steps
 
 
-def _day0_output(step) -> float:
-    """MWh ``gas_peaker`` delivered to ``elec`` in ``day0``'s realized steps: Σ_t v_flow · unitsize (1 h steps,
+def _day0_output(step, hours: int = 72, unit: str = "gas_peaker") -> float:
+    """MWh ``unit`` delivered to ``elec`` in ``day0``'s ``hours`` realized steps: Σ_t v_flow · unitsize (1 h steps,
     timestep_weight 1) — the net flow into ``gas_out``."""
     fd = step.flex_data
     flow = (utf8(step.solution.value("v_flow"))
-            .filter((pl.col("p") == "gas_peaker") & (pl.col("sink") == "elec"))
+            .filter((pl.col("p") == unit) & (pl.col("sink") == "elec"))
             .join(utf8(fd.realized_dispatch).rename({"period": "d", "step": "t"}), on=["d", "t"])
             .join(utf8(fd.p_unitsize.frame).rename({"value": "us"}), on="p"))
-    assert flow.height == 72
+    assert flow.height == hours
     return float((flow["value"] * flow["us"]).sum())
 
 
@@ -150,3 +150,62 @@ def test_first_realization_roll_limit_counts_the_earlier_solve(tmp_path_factory)
     for name, (_lb, ub) in rows.items():
         assert ub == pytest.approx(LIMIT * 48.0 + LIMIT * 72.0 - r0, rel=1e-12), name
 
+
+
+# ``sto``: a single solve of the first 24 h of ``period2`` (the ``actual`` series made at t0073 covers 24 h) with forecasts
+# high / low made at its first step and ``actual`` realized there (``within_solve``): the engine adds the realization
+# solve ``sto__realized_dispatch`` right after it.  ``day0`` realizes the first 24 h of ``period1``, so every period of
+# the run has 24 h, years_represented 1 and the weight 8760 / 24.  ``gas_out`` holds ``coal_units``' output here
+# (``gas_peaker`` does not run in those 24 h).
+_STO_BRANCHES = {"index_type": "str", "index_name": "period", "data": [["period2", {
+    "type": "map", "index_type": "str", "index_name": "branch", "data": [
+        [b, {"type": "map", "index_type": "str", "index_name": "analysis_time", "data": [
+            ["t0073", {"type": "map", "index_type": "str", "index_name": "realized", "data": [[r, w]]}]]}]
+        for b, r, w in (("high", "no", 0.5), ("low", "no", 0.5), ("actual", "yes", 0.0))]}]]}
+
+
+def _timeset_24h(first: str) -> list:
+    return b64({"index_type": "str", "index_name": "time", "data": [[first, 24.0]]}, "map")
+
+
+SIBLING_ENTITIES = [*(e for e in ENTITIES if e[0] != "flowGroup__unit__node"),
+                    ["flowGroup__unit__node", ["gas_out", "coal_units", "elec"], None], ["solve", "sto", None], ["timeset", "h24_p1", None], ["timeset", "h24_p2", None]]
+SIBLING_VALUES = [
+    ["model", "flextool", "solves", _array(["day0", "sto"])],
+    *(v for v in VALUES if v[:3] not in (["model", "flextool", "solves"], ["solve", "day0", "period_timeset"])),
+    ["timeset", "h24_p1", "timeline", b64("hourly", "str")],
+    ["timeset", "h24_p1", "timeset_duration", _timeset_24h("t0001")],
+    ["timeset", "h24_p2", "timeline", b64("hourly", "str")],
+    ["timeset", "h24_p2", "timeset_duration", _timeset_24h("t0073")],
+    ["solve", "day0", "period_timeset", _period_map({"period1": "h24_p1"})],
+    ["solve", "sto", "solve_mode", b64("single_solve", "str")],
+    ["solve", "sto", "period_timeset", _period_map({"period2": "h24_p2"})],
+    ["solve", "sto", "realized_periods", _array(["period2"])],
+    ["solve", "sto", "years_represented", _period_map({"period2": 1.0})],
+    ["solve", "sto", "stochastic_branches", b64(_STO_BRANCHES, "map")],
+    ["solve", "sto", "dispatch_realization_method", b64("within_solve", "str")],
+]
+
+
+def test_added_realization_solve_reads_the_earlier_solves_totals(tmp_path_factory) -> None:
+    """The realization solve the engine adds after the single ``within_solve`` solve ``sto`` reads ``day0``'s
+    ``period1`` history and nothing of ``sto`` (whose dispatch it replaces): flow-group history {period1: (R0, 24,
+    8760 / 24)}, and its ``maxCumulative_flow_solve`` RHS L · 24 (its own 24 h of period2) + L · 24 (period1) − R0
+    (every weight equal: the carry is L·H − R)."""
+    steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="totals_chain_sibling", values=SIBLING_VALUES,
+                                  entities=SIBLING_ENTITIES, base_chain=["rolling_demo", "within_solve"],
+                                  fixture_json=FIXTURE)
+    assert list(steps) == ["day0", "sto", "sto__realized_dispatch"]
+    r0 = _day0_output(steps["day0"], hours=24, unit="coal_units")
+    assert r0 > 0.0
+    fd = steps["sto__realized_dispatch"].flex_data
+    rows = {str(r[1]): r[2:] for r in fd.flowgroup_realized.select("g", "d", "flow", "hours", "weight").rows()}
+    assert set(rows) == {"period1"}
+    flow, hours, weight = rows["period1"]
+    assert flow == pytest.approx(r0, rel=1e-12)
+    assert hours == 24.0
+    assert weight == pytest.approx(8760.0 / 24.0, rel=1e-12)
+    bounds = row_bounds(build(fd), "maxCumulative_flow_solve", "gas_out")
+    assert bounds, "no maxCumulative_flow_solve row"
+    for name, (_lb, ub) in bounds.items():
+        assert ub == pytest.approx(LIMIT * 24.0 + LIMIT * 24.0 - r0, rel=1e-12), name
