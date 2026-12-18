@@ -101,7 +101,7 @@ class TestBuildDispatchTree(unittest.TestCase):
         # iids ``dispatch_<group>``.  The two prefixes are DISJOINT so a
         # nodeGroup and a node of the same bare name never collide, and
         # ``_is_dispatch_iid`` recognises either.
-        from flextool.gui.result_viewer import (
+        from flextool.gui.result_viewer._helpers import (
             _DISPATCH_GROUP_PREFIX,
             _DISPATCH_NODE_PREFIX,
             _is_dispatch_iid,

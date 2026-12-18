@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 import flextool.gui.result_viewer as rv
+import flextool.gui.result_viewer._plot_tree as rv_plot_tree
 from flextool.gui.plot_config_reader import PlotConfigData, PlotEntry, PlotGroup
 
 
@@ -59,7 +60,7 @@ def ten_groups(monkeypatch):
                            for e in range(2)])
         for g in range(10)
     ]
-    monkeypatch.setattr(rv, "parse_plot_config", lambda _path: PlotConfigData(groups=groups))
+    monkeypatch.setattr(rv_plot_tree, "parse_plot_config", lambda _path: PlotConfigData(groups=groups))
 
 
 def _open_groups(tree):

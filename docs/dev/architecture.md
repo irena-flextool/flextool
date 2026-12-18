@@ -644,7 +644,10 @@ db_editor_integration.py         Spine DB editor launcher.
 db_version_check.py              Input-DB version validation + auto-upgrade.
 error_handling.py                safe_callback decorator.
 platform_utils.py                Platform-specific file/app opening.
-result_viewer.py                 ResultViewer (parquet → plot canvas).
+result_viewer/                   ResultViewer (parquet → plot canvas): __init__ builds the window and keeps
+                                 the scenario list, refresh and close; one mixin per topic (_layout,
+                                 _plot_tree, _variants, _navigation, _render, _view_state, _plot_load,
+                                 _comparison, _dispatch); _helpers holds the shared helpers.
 plot_canvas.py                   Matplotlib canvas with downsampling.
 plot_cache.py                    Plot cache.
 plot_config_reader.py            Plot-config YAML parser.
