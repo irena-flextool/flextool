@@ -188,6 +188,9 @@ class RunnerState:
     # behaviour; opt-in by setting ``state.handoffs = {}``.  See
     # ``audit/handoff_csv_retirement.md`` for the migration plan.
     handoffs: "dict[str, SolveHandoff] | None" = None
+    # The run's realized history (``solve._realized_timeline.RealizedTimeline``): ``_run_model`` builds it before the
+    # first sub-solve, the cascade writes each sub-solve's realized totals into it.  ``None`` outside a run.
+    realized_timeline: object | None = None
     # Phase 5b — external override provider.  When set, the runner
     # invokes this callable at iteration start (after the sequential
     # + parent handoff translators) and fans the returned dict into

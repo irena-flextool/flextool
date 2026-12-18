@@ -68,6 +68,7 @@ from flextool.engine.solve._stochastic import StochasticSolver, realized_analysi
 from flextool.engine.solve import _carry_routing
 from flextool.engine.solve import _realization
 from flextool.engine.solve import _realization_tail
+from flextool.engine.solve._realized_timeline import RealizedTimeline, clock_from_time_index
 from flextool.engine.input._timeline import (
     get_active_time,
     make_step_jump,
@@ -739,6 +740,11 @@ def native_run_model(state, solver) -> int:
                                     if f is not None) if p is not None]
     _model_start = min(_first_positions) if _first_positions else None
     _rolling_storage = _RollingStorage()
+    # The run's realized history on the step clock (_realized_timeline): the cascade writes each sub-solve's realized
+    # part into it, a sub-solve reads what was realized before its first step.
+    realized_timeline = RealizedTimeline(clock_from_time_index(_time_index), siblings=_siblings,
+                                         scope_of=_instance_of)
+    state.realized_timeline = realized_timeline
 
     # ------------------------------------------------------------------
     # 4c. Input checks against every time step of the run, before the first solve: a rolling run stops before
@@ -1525,6 +1531,7 @@ def native_run_model(state, solver) -> int:
         # and ramps have no row at the first step).  Both storage keys hold the same frame; the override translate below still wins.  The
         # running totals (cumulative_*) stay with the sequential predecessor, which passes them on.
         carry_router.start(solve)
+        realized_timeline.start(solve)
         _first_step = _carry_routing.first_step(active_time_lists[solve])
         # A nested level starts the nodes its upper solve fixes from the upper plan (borrowed end ⇒ borrowed start):
         # the shallower-state warning of the router does not name them.
