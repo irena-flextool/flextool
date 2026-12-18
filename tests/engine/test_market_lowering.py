@@ -165,15 +165,14 @@ def test_ramp_rows_between_two_fixed_steps_are_left_out(tmp_path):
 def test_the_ledger_keeps_a_lowered_value():
     """A 2 h writer fixes 60 MW over t01, t02.  A 2 h reader lowers its step to 20: both clock steps scale by 1/3,
     so an hourly reader then gets 20, 20 (never the 60 again)."""
-    from flextool.engine.solve._fix_ledger import FixLedger
-    from tests.engine.test_market_fixes import _flow, _ledger_time, _read, _roll
+    from tests.engine.test_market_fixes import _flow, _ledger_time, _read, _roll, _store, _write
 
-    ledger = FixLedger([("p1", t, float(i), 1.0) for i, t in enumerate(STEPS)])
+    ledger, clock = _store(STEPS)
     coarse = [("t01", 2.0)]
-    ledger.write(_roll(0.0, 2.0), _flow({"t01": 60.0}), _ledger_time(coarse))
+    _write(ledger, clock, _roll(0.0, 2.0), _flow({"t01": 60.0}), _ledger_time(coarse))
     lowered = pl.DataFrame({"process": ["u"], "source": ["u"], "sink": ["n"], "period": ["p1"], "step": ["t01"],
                             "before": [60.0], "after": [20.0]})
-    ledger.lower({"flow": lowered}, _ledger_time(coarse))
+    ledger.lower("market", {"flow": lowered}, steps=_ledger_time(coarse))
     assert _read(ledger, [("t01", 1.0), ("t02", 1.0)]) == {"t01": 20.0, "t02": 20.0}
 
 

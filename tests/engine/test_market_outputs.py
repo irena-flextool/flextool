@@ -179,16 +179,17 @@ def test_overlapping_windows_take_the_latest_roll(tmp_path):
     with is roll 1's too."""
     from flextool.engine.output._market_report import MarketReport
     from flextool.engine.solve._run_model._market_clock import StageRoll
-    from tests.engine.test_market_fixes import _flow, _ledger_time
+    from tests.engine.test_market_fixes import _flow, _ledger_time, _store, _write
 
-    clock = [("p1", t, float(i), 1.0) for i, t in enumerate(STEPS)]
-    report = MarketReport({"m": clock}, tmp_path)
+    timeline, clock = _store(STEPS)
+    report = MarketReport({"m": clock}, timeline, tmp_path)
     hourly = [(t, 1.0) for t in STEPS]
     for k, value in enumerate((10.0, 20.0)):
         roll = StageRoll(design="m", stage="id", rank=0, decision=2.0 * k, delivery_start=2.0 * k,
                          delivery_end=2.0 * k + 4.0, realization=False, jump_end=2.0 * k + 2.0)
         steps = _ledger_time(hourly[2 * k:2 * k + 4])
-        report.planning_roll(f"id_roll_{k}", k, roll, _flow(dict.fromkeys(STEPS[2 * k:2 * k + 4], value)), steps)
+        written = _write(timeline, clock, roll, _flow(dict.fromkeys(STEPS[2 * k:2 * k + 4], value)), steps)
+        report.planning_roll(f"id_roll_{k}", k, roll, written)
         prices = pl.DataFrame({"node": "n", "period": "p1", "step": STEPS[2 * k:2 * k + 4], "value": value})
         report.prices(f"id_roll_{k}", k, roll, prices, steps)
     parts = read_market_parts(tmp_path)

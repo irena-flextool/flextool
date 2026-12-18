@@ -267,8 +267,27 @@ def _flow(values: dict[str, float]) -> dict[str, pl.DataFrame]:
                                   "step": list(values), "value": list(values.values())})}
 
 
-def _read(ledger, steps: list[tuple[str, float]]) -> dict[str, float]:
-    frame = ledger.read(_ledger_time(steps))["flow"]
+def _store(steps: list[str] = STEPS, period: str = "p1"):
+    """A realized timeline whose clock places the hourly steps *steps* of *period* at their index (hours), and the
+    placed clock of a market design over those steps (``_market_clock.DesignClock``)."""
+    from flextool.engine.solve._realized_timeline import Cell, RealizedTimeline
+    from flextool.engine.solve._run_model._market_clock import DesignClock
+
+    at = {t: float(i) for i, t in enumerate(steps)}
+    timeline = RealizedTimeline(lambda p, t, d: Cell(p, 0, at[t], d) if t in at else None)
+    clock = DesignClock(_ledger_time([(t, 1.0) for t in steps], period))
+    clock.place(timeline.cell)
+    return timeline, clock
+
+
+def _write(timeline, clock, roll, schedule: dict, steps: dict) -> dict:
+    """What the planning roll *roll* (steps *steps*) writes to the fixes (``_fix_ledger.close_market_roll``)."""
+    return timeline.write_fixes(roll.design, schedule, [clock.cells[i] for i in clock.window(
+        roll.delivery_start, roll.delivery_end)], clock.point(roll.delivery_end), steps=steps)
+
+
+def _read(timeline, steps: list[tuple[str, float]]) -> dict[str, float]:
+    frame = timeline.fixes("market", _ledger_time(steps))["flow"]
     return dict(zip(frame["step"].to_list(), frame["value"].to_list()))
 
 
@@ -276,21 +295,20 @@ def test_the_ledger_splits_averages_and_keeps_the_window():
     """Clock t01..t08 (1 h).  A 2 h writer (t01, t03, t05, t07: 10, 20, 30, 40 MW) over the window [2, 6): t03..t06
     hold 20, 20, 30, 30.  An hourly reader gets those four; a 2 h reader gets t03 20 and t05 30 (its t01 and t07 are
     outside the window); a 4 h reader at t05 (t05..t08) is half outside: free."""
-    from flextool.engine.solve._fix_ledger import FixLedger
-
-    ledger = FixLedger([("p1", t, float(i), 1.0) for i, t in enumerate(STEPS)])
+    ledger, clock = _store()
     coarse = [("t01", 2.0), ("t03", 2.0), ("t05", 2.0), ("t07", 2.0)]
-    ledger.write(_roll(2.0, 6.0), _flow({"t01": 10.0, "t03": 20.0, "t05": 30.0, "t07": 40.0}),
-                 _ledger_time(coarse))
+    _write(ledger, clock, _roll(2.0, 6.0), _flow({"t01": 10.0, "t03": 20.0, "t05": 30.0, "t07": 40.0}),
+           _ledger_time(coarse))
     assert _read(ledger, [(t, 1.0) for t in STEPS]) == {"t03": 20.0, "t04": 20.0, "t05": 30.0, "t06": 30.0}
     assert _read(ledger, coarse) == {"t03": 20.0, "t05": 30.0}
     assert _read(ledger, [("t01", 4.0), ("t05", 4.0)]) == {}
     # An hourly writer over [3, 5) (t04 0, t05 50) replaces those hours; the 2 h reader averages t03 (20, 0) and
     # t05 (50, 30).
-    ledger.write(_roll(3.0, 5.0), _flow({"t04": 0.0, "t05": 50.0}), _ledger_time([("t04", 1.0), ("t05", 1.0)]))
+    _write(ledger, clock, _roll(3.0, 5.0), _flow({"t04": 0.0, "t05": 50.0}),
+           _ledger_time([("t04", 1.0), ("t05", 1.0)]))
     assert _read(ledger, coarse) == {"t03": 10.0, "t05": 40.0}
     # At hour 4 the rows of t01..t04 expire.
-    ledger.expire(4.0)
+    ledger.expire("market", clock.point(4.0))
     assert _read(ledger, [(t, 1.0) for t in STEPS]) == {"t05": 50.0, "t06": 30.0}
 
 

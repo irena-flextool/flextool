@@ -142,3 +142,80 @@ def test_point_and_sibling_scope() -> None:
     tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"))
     tl.start("uc_1")
     assert tl.total("storage_usage", solve="uc_1", scope=tl.scope("uc_1")).rows() == [("s", "p1", 4.0)]
+
+
+def test_resample_power_whole_and_a_cell_alone() -> None:
+    """``whole``: a 2 h step that a 1 h cell covers half is no value (a fix only partly inside its window); two 1 h
+    cells 10, 30 → 20.  A step one cell covers alone takes its value exactly (0.1 · 3 / 3 would be 0.1 + 2e-17)."""
+    assert resample([(0.0, 1.0, 10.0)], [(0.0, 2.0)], "power", whole=True) == [None]
+    assert resample([(0.0, 1.0, 10.0)], [(0.0, 2.0)], "power") == [10.0]
+    assert resample([(0.0, 1.0, 10.0), (1.0, 1.0, 30.0)], [(0.0, 2.0)], "power", whole=True) == [20.0]
+    assert resample([(0.0, 3.0, 0.1)], [(0.0, 3.0), (1.0, 1.0)], "power") == [0.1, 0.1]
+
+
+def _design_store(place: dict[tuple[str, str], tuple[str, int, float]], design_time: dict):
+    """A realized timeline placing ``(period, step)`` at ``(base, rank, hour)`` and the placed clock of a design."""
+    from flextool.engine.solve._run_model._market_clock import DesignClock
+
+    def at(period: str, step: str, duration: float):
+        hit = place.get((period, step))
+        return None if hit is None else Cell(hit[0], hit[1], hit[2], duration)
+
+    tl = RealizedTimeline(at)
+    clock = DesignClock(design_time)
+    clock.place(tl.cell)
+    return tl, clock
+
+
+def _hourly(**periods: list[str]) -> dict:
+    from flextool.engine.input._solve_state import ActiveTimeEntry
+
+    return {p: [ActiveTimeEntry(t, i, "1") for i, t in enumerate(steps)] for p, steps in periods.items()}
+
+
+def _flow(rows: list[tuple[str, str, float]]) -> dict[str, pl.DataFrame]:
+    return {"flow": pl.DataFrame({"process": "u", "source": "u", "sink": "n", "period": [r[0] for r in rows],
+                                  "step": [r[1] for r in rows], "value": [r[2] for r in rows]})}
+
+
+def _values(tl: RealizedTimeline, steps: dict) -> dict[tuple[str, str], float]:
+    frame = tl.fixes("m", steps)["flow"]
+    return {(p, s): v for p, s, v in zip(frame["period"], frame["step"], frame["value"])}
+
+
+def test_fixes_cross_a_period_boundary_on_the_step_clock() -> None:
+    """Design p1 (t01..t06, rank 0, hours 0..5) then p2 (t01, t02, rank 1, hours 0, 1): design hours 0..7.  A window
+    [5, 8) design hours holds p1 t06, p2 t01, p2 t02 (10 MW).  The decision at 6 h is p2's first step on the step
+    clock: p1 t06 ends there and expires, p2's fixes stay; a release from p2 t01 drops the rest of the window."""
+    place = {**{("p1", f"t{i:02d}"): ("p1", 0, float(i - 1)) for i in range(1, 7)},
+             **{("p2", f"t{i:02d}"): ("p2", 1, float(i - 1)) for i in range(1, 3)}}
+    design = _hourly(p1=[f"t{i:02d}" for i in range(1, 7)], p2=["t01", "t02"])
+    tl, clock = _design_store(place, design)
+    writer = _hourly(p1=["t06"], p2=["t01", "t02"])
+    slots = clock.window(5.0, 8.0)
+    assert [clock.steps[i][:2] for i in slots] == [("p1", "t06"), ("p2", "t01"), ("p2", "t02")]
+    tl.write_fixes("m", _flow([("p1", "t06", 10.0), ("p2", "t01", 10.0), ("p2", "t02", 10.0)]),
+                   [clock.cells[i] for i in slots], clock.point(8.0), steps=writer)
+    assert _values(tl, writer) == {("p1", "t06"): 10.0, ("p2", "t01"): 10.0, ("p2", "t02"): 10.0}
+    assert clock.point(6.0) == TimePoint(1, 0.0)
+    tl.expire("m", clock.point(6.0))
+    assert _values(tl, writer) == {("p2", "t01"): 10.0, ("p2", "t02"): 10.0}
+    released = pl.DataFrame({"process": ["u"], "source": ["u"], "sink": ["n"], "period": ["p2"], "step": ["t01"]})
+    tl.release("m", {"flow": released}, steps=_hourly(p2=["t01"]))
+    assert _values(tl, writer) == {}
+    assert tl.fixes("m", writer, decided=True)["flow"]["value"].to_list() == [10.0, 10.0]
+
+
+def test_a_forecast_copy_reads_its_fan_and_keeps_its_lowering_to_itself() -> None:
+    """Forecast f1 branches from p1 (its steps on p1's cells).  A fix of 30 MW on p1 t01, t02 holds at p1 t01 and at
+    f1 t02; f1 lowering t02 to 10 is that forecast's data (not written back), p1 lowering t01 to 15 is."""
+    place = {("p1", "t01"): ("p1", 0, 0.0), ("p1", "t02"): ("p1", 0, 1.0), ("f1", "t02"): ("p1", 0, 1.0)}
+    tl, clock = _design_store(place, _hourly(p1=["t01", "t02"]))
+    tl.write_fixes("m", _flow([("p1", "t01", 30.0), ("p1", "t02", 30.0)]), list(clock.cells), clock.point(2.0),
+                   steps=_hourly(p1=["t01", "t02"]))
+    roll = {"p1": _hourly(p1=["t01"])["p1"], "f1": _hourly(f1=["t02"])["f1"]}
+    assert _values(tl, roll) == {("p1", "t01"): 30.0, ("f1", "t02"): 30.0}
+    lowered = pl.DataFrame({"process": "u", "source": "u", "sink": "n", "period": ["p1", "f1"],
+                            "step": ["t01", "t02"], "before": [30.0, 30.0], "after": [15.0, 10.0]})
+    tl.lower("m", {"flow": lowered})
+    assert _values(tl, _hourly(p1=["t01", "t02"])) == {("p1", "t01"): 15.0, ("p1", "t02"): 30.0}

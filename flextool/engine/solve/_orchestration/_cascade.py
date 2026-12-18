@@ -25,9 +25,8 @@ from flextool.engine.solve._objective_options import (
 from flextool.engine.preprocess._stochastic_detect import (
     is_genuinely_stochastic as _is_genuinely_stochastic,
 )
-from flextool.engine.input._market_config import ALL, is_planning_stage, market_design, market_stage
-from flextool.engine.output._market_report import stage_prices
-from flextool.engine.solve._fix_ledger import report_fix_slack, stage_schedule
+from flextool.engine.input._market_config import is_planning_stage
+from flextool.engine.solve._fix_ledger import close_market_roll, report_fix_slack
 from flextool.engine.input._solve_state import FlexToolConfigError, RunnerState
 from flextool.engine.autoscale import (
     Layer2Plan as _AutoscaleLayer2Plan,
@@ -1124,8 +1123,8 @@ def _drive_cascade(
             # The minimum up-time carried in from an earlier solve yields to an outage that solve did not see
             # (W-0592), judged on the reduced data and after the coarse frames.  A
             # roll of a market stage first lowers the fixes of its design to its own data (flex_data._fix_caps; the
-            # ledger keeps the lowered values, _run_model) and afterwards leaves out the minimum up / down time
-            # rows between fixed values.
+            # fixes keep the lowered values, _fix_ledger.close_market_roll) and afterwards leaves out the minimum up /
+            # down time rows between fixed values.
             from flextool.engine.preprocess.flex_data import carried_obligations_yield_to_outages
             from flextool.engine.preprocess.flex_data._fix_caps import (
                 market_fixes_yield_to_stage_data, market_min_time_rows_between_fixes)
@@ -2681,24 +2680,13 @@ def _drive_cascade(
                     seconds=time.perf_counter() - _t_bhf_start,
                     t_start=_t_bhf_start,
                 )
-            # A roll of a market stage lists the fixes its last-resort slack broke (W-0700) and hands its node
-            # prices to the market report; a planning roll hands its decisions to the fix ledger, a realization roll
-            # its decisions of the types the earlier stages fix to the imbalance (_run_model, output._market_report).
+            # A roll of a market stage lists the fixes its last-resort slack broke (W-0700); the fixes it lowered or
+            # released stay so, the market report takes its schedule, prices and imbalance, and a planning roll
+            # writes its decisions to the fixes of the realized timeline (_fix_ledger.close_market_roll).
             _market = getattr(self.state, "current_market_roll", None)
             if _market is not None:
                 report_fix_slack(sol, data, f"{_market.stage} decided at {_market.decision:g} h", _market.stage)
-                handoff.stage_prices = stage_prices(sol, data, scale_the_objective=effective_obj_scale)
-                _provider = getattr(self.state, "current_provider", None)
-                _group_process = _provider.get("input/group__process") if _provider is not None else None
-                if not _market.realization:
-                    handoff.stage_schedule = stage_schedule(
-                        sol, data, market_stage(self.state.solve, complete_solve_name).fixes, _group_process)
-                else:
-                    _design = market_design(self.state.solve, _market.design)
-                    _types = {kind for stage in _design.stages[:-1] for kind in stage.fixes}
-                    if _types:
-                        handoff.stage_schedule = stage_schedule(sol, data, dict.fromkeys(_types, ALL),
-                                                                _group_process)
+                close_market_roll(self.state, sol, data, complete_solve_name, scale_the_objective=effective_obj_scale)
             # Deposit so the next iteration's translator picks it up
             # AND we have it for the result dict.
             self.state.handoffs[complete_solve_name] = handoff

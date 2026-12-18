@@ -41,7 +41,8 @@ Modules
 * ``_run_timelines`` — run-scoped timelines: the realization-roll plans, the realized-branch projection, the run's
   time steps and existing cohorts.
 * ``_market_clock`` — the stage clock of a market design: the rolls of its stages merged by (decision time, rank in
-  ``market_stages``), called from the solve-tree walk (``RecursiveSolveBuilder.define_solve_recursive``).
+  ``market_stages``), called from the solve-tree walk (``RecursiveSolveBuilder.define_solve_recursive``); its
+  ``DesignClock`` maps the design's hours onto the step clock, where the realized timeline keeps the fixes.
 """
 from __future__ import annotations
 

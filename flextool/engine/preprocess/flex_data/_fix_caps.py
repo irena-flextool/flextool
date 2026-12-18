@@ -451,8 +451,8 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
     capability.  Returns, for the fix ledger, ``{"lowered": {"flow": [process, source, sink, period, step, before,
     after], "online": [process, period, step, before, after], "reserve": [process, reserve, upDown, node, period,
     step, before, after]}, "released":
-    {"flow": [process, source, sink, period, step], "online": [process, period, step]}}`` (``FixLedger.lower``;
-    ``FixLedger.release``: the storage fixes released for the rest of their window, at their first released step),
+    {"flow": [process, source, sink, period, step], "online": [process, period, step]}}`` (``RealizedTimeline.lower``;
+    ``RealizedTimeline.release``: the storage fixes released for the rest of their window, at their first released step),
     ``None`` when nothing is lowered or released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
     flow0, online0 = _rows(getattr(fd, "p_fix_flow", None)), _rows(getattr(fd, "p_fix_online", None))
     reserve0 = _rows(getattr(fd, "p_fix_reserve", None))

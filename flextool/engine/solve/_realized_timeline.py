@@ -25,6 +25,18 @@ replaces the hours it covers of the earlier ones (:func:`_supersede`).  An end s
 ``write_end`` places them on the clock under the end's write, so they are read through the same visible ends as the
 end state itself (``seqs``: the writes of :meth:`ends_read`).
 
+**Fixes** (:data:`FIXES`, ``write_fixes`` / :meth:`fixes` / :meth:`lower` / :meth:`release` / :meth:`expire`): what
+the planning rolls of a market design fixed for the later rolls (``solve._fix_ledger``, ``specs/market_simulation/
+design.md`` §4), per design, decision type, entity key and cell — the cells of the design solve's steps on the step
+clock (``_run_model._market_clock.DesignClock``, the one adapter between the stage parameters' hours and this clock).
+A planning roll writes its step values onto the cells of its delivery window (:func:`resample` ``power``: a power or a
+count holds over its step); a later write of a key and cell replaces the earlier one.  A roll reads at each of its
+steps that every cell inside it holds a fix of the duration-weighted mean (``whole``); a forecast copy's step reads the
+cells of its base period, so a fix holds in every forecast.  A roll that lowers a fix to its data scales the cells
+(never raised again), one that releases a storage's fixes drops them to the end of their window; a forecast copy's own
+lowering or release is not written back.  The values as written stay beside them (``decided``, the market report's
+last fixed schedule).  Fixes of the cells that end at or before a roll's decision expire.
+
 **End states** (:class:`RealizedEnd`, ``write_end`` / :meth:`state_at`): what a sub-solve hands on at the end of its
 realized part — the storage level, the units online, the ramp-limited flows and their step, the start-ups / shut-downs
 a minimum up / down time still covers, the window and holding series — placed on the clock at the start of its last
@@ -102,6 +114,22 @@ TOTALS: dict[str, TotalSpec] = {
     # their hours (Σ step_duration · timestep_weight)
     "user_constraint": TotalSpec(keys=("constraint",), sums=("value", "hours")),
 }
+
+#: The decision types a market design fixes and their entity keys (``solve._fix_ledger``): units online per process,
+#: the flow (MW) of a process arc, the reserve award (MW) of a process per reserve, direction and node.
+FIXES: dict[str, tuple[str, ...]] = {
+    "online": ("process",),
+    "flow": ("process", "source", "sink"),
+    "reserve": ("process", "reserve", "upDown", "node"),
+}
+
+
+@dataclass
+class _Fix:
+    value: "float | None"   # the fix later rolls hold: lowered, never raised; None once released
+    decided: float          # as the planning roll wrote it (the market report's last fixed schedule)
+    until: "TimePoint"      # where the delivery window of the writer ends (release)
+
 
 @dataclass
 class RealizedEnd:
@@ -199,6 +227,11 @@ class RealizedTimeline:
         self._sources: dict[str, list[_EndWrite]] = {}
         self._seq = 0
         self._cutoff: dict[str, int] = {}
+        #: design → decision type → key → cell → fix (*Fixes*)
+        self._fixes: dict[str, dict[str, dict[tuple, dict[Cell, _Fix]]]] = {}
+        #: sub-solve → the steps it read its fixes at (an active time list) and its steps placed on the clock
+        self._fix_steps: dict["str | None", tuple[dict, dict]] = {}
+        self._fixes_read: dict["str | None", dict[str, pl.DataFrame]] = {}
         #: the sub-solve started last (the writer of the next writes)
         self.current: "str | None" = None
 
@@ -324,6 +357,198 @@ class RealizedTimeline:
         return resample(self.cells(quantity, keys, kind, base=base, solve=solve, seqs=seqs), steps, kind)
 
 
+    # -- fixes of a market design ---------------------------------------------------------------------------------
+
+    def place_steps(self, steps: dict) -> dict[tuple[str, str], Cell]:
+        """``{(period, step): cell}`` of the active time list ``steps`` (``{period: [entry, ...]}``), and each step
+        under its base period too (a forecast copy's step under its fan's period, where that period does not hold the
+        step itself).  Raises ValueError for a step the clock cannot place."""
+        own: dict[tuple[str, str], Cell] = {}
+        for period, entries in steps.items():
+            for entry in entries:
+                cell = self.cell(period, entry.timestep, float(entry.duration))
+                if cell is None:
+                    raise ValueError(f"realized timeline: step ({period}, {entry.timestep}) is not on the run's clock")
+                own[(str(period), str(entry.timestep))] = cell
+        out = dict(own)
+        for (_period, step), cell in own.items():
+            out.setdefault((cell.base, step), cell)
+        return out
+
+    def _placed(self, steps: "dict | None") -> dict[tuple[str, str], Cell]:
+        if steps is not None:
+            return self.place_steps(steps)
+        if self.current not in self._fix_steps:
+            raise ValueError(f"realized timeline: sub-solve {self.current!r} read no fixes (fixes) to place its steps")
+        return self._fix_steps[self.current][1]
+
+    def fix_steps(self, solve: "str | None" = None) -> dict:
+        """The active time list ``solve`` (default: the sub-solve started last) read its fixes at (:meth:`fixes`)."""
+        return self._fix_steps[self.current if solve is None else solve][0]
+
+    def fixes_read(self, solve: "str | None" = None) -> dict[str, pl.DataFrame]:
+        """The fixes ``solve`` (default: the sub-solve started last) read at its start (:meth:`fixes`)."""
+        return self._fixes_read.get(self.current if solve is None else solve, {})
+
+    def on_cells(self, frames: "dict[str, pl.DataFrame]", cells: list[Cell], *, steps: "dict | None" = None
+                 ) -> dict[str, pl.DataFrame]:
+        """``frames`` ``{name: [keys…, period, step, value]}`` (powers at the steps of ``steps``, an active time list;
+        None: those the sub-solve started last read its fixes at) on ``cells``: ``{name: [keys…, cell, value]}``,
+        ``cell`` the index in ``cells``, per key :func:`resample` ``power`` of its values onto each cell inside one of
+        its steps (a step's value on each cell inside it), in the order of the frame's rows, then of ``cells``."""
+        placed = self._placed(steps)
+        targets: dict[str, list[tuple[int, Cell]]] = {}
+        for i, cell in enumerate(cells):
+            targets.setdefault(cell.base, []).append((i, cell))
+        out: dict[str, pl.DataFrame] = {}
+        for name, frame in frames.items():
+            keys = [c for c in frame.columns if c not in ("period", "step", "value")]
+            order: list[tuple[tuple, Cell]] = []
+            held: dict[tuple, dict[str, list[tuple[float, float, float]]]] = {}
+            for row in frame.select(*keys, "period", "step", "value").iter_rows():
+                cell = placed.get((str(row[-3]), str(row[-2])))
+                if cell is None or row[-1] is None:
+                    continue
+                key = tuple(str(k) for k in row[:-3])
+                order.append((key, cell))
+                held.setdefault(key, {}).setdefault(cell.base, []).append((cell.start, cell.duration, float(row[-1])))
+            values: dict[tuple, dict[int, float]] = {}
+            for key, by_base in held.items():
+                for base, cells_of_key in by_base.items():
+                    on = targets.get(base, [])
+                    mapped = resample(cells_of_key, [(c.start, c.duration) for _i, c in on], "power")
+                    values.setdefault(key, {}).update((i, v) for (i, _c), v in zip(on, mapped) if v is not None)
+            rows, seen = [], set()
+            for key, step in order:
+                for i, cell in targets.get(step.base, []):
+                    if (key, i) not in seen and _inside(cell, step) and i in values.get(key, {}):
+                        seen.add((key, i))
+                        rows.append((*key, i, values[key][i]))
+            out[name] = pl.DataFrame(rows, schema={**dict.fromkeys(keys, pl.Utf8), "cell": pl.Int64,
+                                                   "value": pl.Float64}, orient="row")
+        return out
+
+    def write_fixes(self, design: str, schedule: "dict[str, pl.DataFrame]", cells: list[Cell], until: TimePoint,
+                    *, steps: "dict | None" = None) -> dict[str, pl.DataFrame]:
+        """Take the ``schedule`` ``{decision type: [keys…, period, step, value]}`` of a planning roll of ``design`` (at
+        ``steps``; None: the steps the sub-solve started last read its fixes at) on ``cells``, the cells of the design
+        steps of its delivery window, which ends at ``until`` (:meth:`on_cells`); a key and cell written before is
+        replaced (the latest decision wins).  Returns what it wrote (:meth:`on_cells`)."""
+        written = self.on_cells(schedule, cells, steps=steps)
+        tables = self._fixes.setdefault(design, {})
+        for kind, frame in written.items():
+            table = tables.setdefault(kind, {})
+            for row in frame.select(*FIXES[kind], "cell", "value").iter_rows():
+                value = float(row[-1])
+                table.setdefault(tuple(row[:-2]), {})[cells[row[-2]]] = _Fix(value, value, until)
+        return written
+
+    def fixes(self, design: str, steps: dict, *, decided: bool = False) -> dict[str, pl.DataFrame]:
+        """``{decision type: [keys…, period, step, value]}``: the fixes of ``design`` at the steps of ``steps`` (an
+        active time list; a forecast copy's step at its base period's cells), each step that every cell inside it
+        holds a fix of, the :func:`resample` ``power`` mean (``whole``).  ``decided``: the values as written (never
+        lowered or released; the market report).  The fixes (not ``decided``) are kept as what the sub-solve started
+        last read (:meth:`fixes_read`), its steps for :meth:`lower`, :meth:`release` and :meth:`write_fixes`."""
+        placed = self.place_steps(steps)
+        own = [(str(p), str(e.timestep), placed[(str(p), str(e.timestep))]) for p, entries in steps.items()
+               for e in entries]
+        tables = self._fixes.get(design, {})
+        out: dict[str, pl.DataFrame] = {}
+        for kind, keys in FIXES.items():
+            rows = []
+            for key, held in tables.get(kind, {}).items():
+                by_base: dict[str, list[tuple[float, float, float]]] = {}
+                for cell, fix in held.items():
+                    value = fix.decided if decided else fix.value
+                    if value is not None:
+                        by_base.setdefault(cell.base, []).append((cell.start, cell.duration, value))
+                for base, values in by_base.items():
+                    on = [(p, s, c) for p, s, c in own if c.base == base]
+                    for (p, s, _c), value in zip(on, resample(values, [(c.start, c.duration) for _p, _s, c in on],
+                                                              "power", whole=True)):
+                        if value is not None:
+                            rows.append((*key, p, s, value))
+            out[kind] = (pl.DataFrame(rows, schema={**dict.fromkeys(keys, pl.Utf8), "period": pl.Utf8,
+                                                    "step": pl.Utf8, "value": pl.Float64}, orient="row")
+                         .sort([*keys, "period", "step"]))
+        if not decided:
+            self._fix_steps[self.current] = (steps, placed)
+            self._fixes_read[self.current] = out
+        return out
+
+    def _own_cells(self, frame: pl.DataFrame, keys: tuple[str, ...], placed: dict) -> dict[tuple, list[Cell]]:
+        """key → the cells of its rows' steps (``[keys…, period, step]``), without the rows of forecast copies: what
+        a roll lowered or released at a forecast's step is that forecast's data, not the realized timeline's."""
+        out: dict[tuple, list[Cell]] = {}
+        for row in frame.select(*keys, "period", "step").iter_rows():
+            cell = placed.get((str(row[-2]), str(row[-1])))
+            if cell is not None and cell.base == str(row[-2]):
+                out.setdefault(tuple(str(k) for k in row[:-2]), []).append(cell)
+        return out
+
+    def lower(self, design: str, lowered: "dict[str, pl.DataFrame] | None", *, steps: "dict | None" = None) -> None:
+        """Keep the fixes a roll (at ``steps``; None: the sub-solve started last) lowered to its data
+        (``flex_data._fix_caps``: ``{decision type: [keys…, period, step, before, after]}``): each cell inside a
+        lowered step is scaled by after / before, so the step's mean becomes the lowered value and no later roll reads
+        the earlier value (a fix is lowered, never raised again; signs kept).  A forecast copy's lowering is not
+        written back."""
+        if not lowered:
+            return
+        placed = self._placed(steps)
+        tables = self._fixes.get(design, {})
+        for kind, frame in lowered.items():
+            if frame is None or frame.height == 0:
+                continue
+            keys = FIXES[kind]
+            table = tables.get(kind, {})
+            for row in frame.select(*keys, "period", "step", "before", "after").iter_rows():
+                at = placed.get((str(row[-4]), str(row[-3])))
+                held = table.get(tuple(str(k) for k in row[:-4]))
+                if at is None or at.base != str(row[-4]) or not held:
+                    continue
+                factor = row[-1] / row[-2] if row[-2] != 0.0 else 0.0
+                for cell, fix in held.items():
+                    if fix.value is not None and _inside(cell, at):
+                        fix.value = fix.value * factor
+
+    def release(self, design: str, released: "dict[str, pl.DataFrame] | None", *,
+                steps: "dict | None" = None) -> None:
+        """Drop the fixes a roll (at ``steps``; None: the sub-solve started last) released for the rest of their
+        window (a storage whose level cannot follow its fixes, ``flex_data._fix_storage``: ``{decision type: [keys…,
+        period, step]}``, the first released step of each key): per key, its fixes from the start of that step up to
+        the latest window end of its fixes inside it.  A later write (a later window) holds again.  The values as
+        written stay for the market report (``decided``)."""
+        if not released:
+            return
+        placed = self._placed(steps)
+        tables = self._fixes.get(design, {})
+        for kind, frame in released.items():
+            if frame is None or frame.height == 0:
+                continue
+            table = tables.get(kind, {})
+            for key, at in self._own_cells(frame, FIXES[kind], placed).items():
+                held = table.get(key)
+                if not held:
+                    continue
+                ends = [fix.until for cell, fix in held.items()
+                        if fix.value is not None and any(_inside(cell, a) for a in at)]
+                if not ends:
+                    continue
+                start, until = min(TimePoint(a.rank, a.start) for a in at), max(ends)
+                for cell, fix in held.items():
+                    point = TimePoint(cell.rank, cell.start)
+                    if fix.value is not None and not _earlier(point, start) and _earlier(point, until):
+                        fix.value = None
+
+    def expire(self, design: str, point: TimePoint) -> None:
+        """Drop the fixes of ``design`` on the cells that end at or before ``point`` (no later roll starts before it)."""
+        for table in self._fixes.get(design, {}).values():
+            for key in list(table):
+                table[key] = {cell: fix for cell, fix in table[key].items()
+                              if _earlier(point, TimePoint(cell.rank, cell.start + cell.duration))}
+                if not table[key]:
+                    del table[key]
+
     # -- end states ----------------------------------------------------------------------------------------------
 
     def write_end(self, end: "RealizedEnd | None", *, solve: "str | None" = None) -> None:
@@ -446,6 +671,16 @@ class RealizedTimeline:
                                           f"higher level before it")
 
 
+def _inside(cell: Cell, step: Cell) -> bool:
+    """Whether ``cell`` starts inside ``step`` (same base period)."""
+    return cell.base == step.base and step.start - _EPS <= cell.start < step.start + step.duration - _EPS
+
+
+def _earlier(a: TimePoint, b: TimePoint) -> bool:
+    """``a`` before ``b`` on the clock (hours within ``_EPS`` are one point)."""
+    return a.rank < b.rank or (a.rank == b.rank and a.hour < b.hour - _EPS)
+
+
 def _latest_state(sources: list[_EndWrite]) -> "pl.DataFrame | None":
     """``[node, value]`` (MWh, sorted by node): per node the level of the latest end holding it."""
     latest: dict[str, float] = {}
@@ -538,17 +773,21 @@ def add_totals(quantity: str, frames: list) -> "pl.DataFrame | None":
 
 
 def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, float]],
-             kind: str) -> list["float | None"]:
+             kind: str, *, whole: bool = False) -> list["float | None"]:
     """The values of ``cells`` (``(start, duration, value)`` hours on one base timeline) on ``steps`` (``(start,
     duration)``): the one resolution mapper of the run.
 
-    * ``power`` (MW): the duration-weighted mean of the cells over the part of the step they cover;
+    * ``power`` (MW, also units online): the duration-weighted mean of the cells over the part of the step they
+      cover; a cell wholly inside the step weighs by its duration, a wholly covered step divides by its own
+      duration, and a step one cell covers alone takes that cell's value (a power holds over its step);
     * ``energy`` (MWh): the sum of each cell's value pro rata to the share of the cell inside the step (a cell
       wholly inside: its value);
     * ``event`` (a start-up count): the sum of the cells that start inside the step;
     * ``level`` (MWh at the end of a cell): the value of the cell that ends where the step ends.
 
-    None for a step that no cell covers (``level``: no cell ends at its end)."""
+    None for a step that no cell covers (``level``: no cell ends at its end); with ``whole`` (``power`` only) also
+    for a step the cells do not cover wholly (the fixes of a market design: a step only partly inside a fixing window
+    is not fixed)."""
     if kind not in SERIES_KINDS:
         raise ValueError(f"resample: unknown kind {kind!r}, expected one of {SERIES_KINDS}")
     out: list[float | None] = []
@@ -562,18 +801,30 @@ def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, f
             hit = [v for a, _d, v in cells if s0 - _EPS <= a < s1 - _EPS]
             out.append(sum(hit) if hit else None)
             continue
-        weighted, covered = 0.0, 0.0
+        weighted, covered, count, only = 0.0, 0.0, 0, 0.0
         for a, d, v in cells:
             overlap = min(a + d, s1) - max(a, s0)
             if overlap <= _EPS or d <= 0:
                 continue
+            inside = overlap >= d - _EPS
+            if kind == "power":
+                # a cell wholly inside the step weighs by its duration (no (a + d) − a rounding)
+                share = d if inside else overlap
+                weighted += v * share
+                covered += share
+                count, only = count + 1, v
+                continue
             covered += overlap
             # an energy cell wholly inside the step counts whole (no v·d/d rounding)
-            weighted += (v * overlap if kind == "power" else v if overlap >= d - _EPS else v * overlap / d)
+            weighted += v if inside else v * overlap / d
         if covered <= _EPS:
             out.append(None)
+        elif kind != "power":
+            out.append(weighted)
+        elif covered >= dur - _EPS:
+            out.append(only if count == 1 else weighted / dur)
         else:
-            out.append(weighted / covered if kind == "power" else weighted)
+            out.append(None if whole else weighted / covered)
     return out
 
 
@@ -581,20 +832,20 @@ def clock_from_time_index(time_index) -> Callable[[str, str, float], "Cell | Non
     """The clock adapter of the run's ``_carry_routing._TimeIndex``: ``(period, step, duration) → Cell`` on the step
     clock's hours (``start_hours``), ranked by the period's rank (``position``); None for a step it cannot place.  A
     step that two solves place on different base timelines starts at its hours on the period's first base timeline
-    (where ``position`` places it), so the order of the clock is the order of ``position``."""
+    (where ``position`` places it), so the order of the clock is the order of ``position``.  A step of a ranked
+    period's base timeline that no sub-solve holds (a step of a market design's clock that every stage covers with a
+    longer step) is placed on that timeline (``timeline_position``)."""
     def place(period: str, step: str, duration: float) -> "Cell | None":
         pos = time_index.position(period, step)
-        if pos is None:
-            return None
-        hours = time_index.start_hours(period, step)
+        hours = time_index.start_hours(period, step) if pos is not None else None
         if hours is None:
             placed = time_index.timeline_position(period, step)
             if placed is None:
                 return None
-            hours = (placed[1], time_index.hours(placed[1], 0, placed[2]))
+            pos, hours = (placed[0], placed[2]), (placed[1], time_index.hours(placed[1], 0, placed[2]))
         return Cell(time_index.base_of(period), pos[0], hours[1], float(duration))
     return place
 
 
-__all__ = ["Cell", "RealizedEnd", "RealizedTimeline", "SERIES_KINDS", "STEP_GROUP", "TOTALS", "TimePoint", "TotalSpec", "add_totals", "empty_total",
+__all__ = ["Cell", "FIXES", "RealizedEnd", "RealizedTimeline", "SERIES_KINDS", "STEP_GROUP", "TOTALS", "TimePoint", "TotalSpec", "add_totals", "empty_total",
            "clock_from_time_index", "resample"]

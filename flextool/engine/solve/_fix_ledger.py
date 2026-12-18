@@ -1,20 +1,22 @@
-"""The fix ledger of a market design (``specs/market_simulation/design.md`` §4, ``m1c/spec.md``).
+"""The fixes of a market design (``specs/market_simulation/design.md`` §4, ``m1c/spec.md``).
 
 A planning stage of a market design fixes decisions for the later stages: after each of its rolls solves, the units
-online and the flows of the entities its ``fixes`` select are written to the ledger of the design over the roll's
-delivery window (``StageRoll.delivery_start`` .. ``delivery_end``); every later roll of any stage reads the fixes that
-cover its steps and holds them as equalities (``p_fix_online`` → ``online_fix_eq_*``, ``p_fix_flow`` →
+online and the flows of the entities its ``fixes`` select are written to the run's realized timeline
+(``solve._realized_timeline``, *Fixes*: the fix ledger) over the roll's delivery window (``StageRoll.delivery_start``
+.. ``delivery_end``, on the design's clock, ``_market_clock.DesignClock``); every later roll of any stage reads the
+fixes that cover its steps and holds them as equalities (``p_fix_online`` → ``online_fix_eq_*``, ``p_fix_flow`` →
 ``flow_fix_eq``).  Fixes outlive the rolls of faster stages; the physical carriers still come from the realization.
 
-The ledger is kept on the clock of the design (``_market_clock.clock_steps``: the steps of the design solve's own
-``period_timeset``, hours from its first step), one row per (decision type, entity key, clock step), in physical
-units (units online; MW).  A stage step covers the clock steps that start inside it (stages may have their own
-``new_stepduration``):
+The store keeps the fixes on the cells of the design solve's steps, in physical units (units online; MW).  A stage
+step covers the cells inside it (stages may have their own ``new_stepduration``):
 
-* **writing** gives each covered clock step inside the delivery window the step's value (a power or a count holds
-  over its step); a later write of the same key and clock step replaces the earlier one;
-* **reading** fixes a step only when every clock step it covers has a row, to the duration-weighted mean
-  ``Σ value · Δ_clock / Δ_step`` (the energy of a flow, the unit-hours of the units online).
+* **writing** gives each cell of the delivery window the value of the step it lies in (a power or a count holds over
+  its step); a later write of the same key and cell replaces the earlier one;
+* **reading** fixes a step only when every cell inside it holds a fix, to the duration-weighted mean
+  ``Σ value · Δ_cell / Δ_step`` (the energy of a flow, the unit-hours of the units online).
+
+``native_run_model`` expires and reads them at the start of a roll (``put_market_fixes``); the cascade closes the roll
+(:func:`close_market_roll`): the lowered and released fixes, the market report, the planning roll's write.
 
 Decision types: ``online`` (``[process, …]``: the processes of the group with units online in the planning roll),
 ``flow`` (``[process, source, sink, …]``: the arcs into a node of the group's units and connections — a unit's outputs,
@@ -29,22 +31,20 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from flextool.engine.input._market_config import ALL
+from flextool.engine.input._market_config import ALL, market_design, market_stage
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess.flex_data._fix_caps import fixed_arcs
+from flextool.engine.solve._realized_timeline import FIXES
 
 if TYPE_CHECKING:
-    from flextool.engine.solve._run_model._market_clock import StageRoll
+    from flextool.engine.solve._realized_timeline import Cell
 
 ONLINE, FLOW, RESERVE = "online", "flow", "reserve"
-#: The entity key of each decision type the ledger holds.
-KEYS: dict[str, tuple[str, ...]] = {ONLINE: ("process",), FLOW: ("process", "source", "sink"),
-                                    RESERVE: ("process", "reserve", "upDown", "node")}
+#: The entity key of each decision type (the store's :data:`~flextool.engine.solve._realized_timeline.FIXES`).
+KEYS: dict[str, tuple[str, ...]] = FIXES
 #: The provider key each decision type reaches a roll through.
 PROVIDER_KEYS: dict[str, str] = {ONLINE: K.SOLVE_DATA_MARKET_FIX_ONLINE, FLOW: K.SOLVE_DATA_MARKET_FIX_FLOW,
                                  RESERVE: K.SOLVE_DATA_MARKET_FIX_RESERVE}
-#: Tolerance of the hour comparisons (hours are sums of float step durations).
-_EPS = 1e-9
 
 
 def _schema(kind: str) -> dict:
@@ -139,147 +139,6 @@ def _flow_schedule(sol, flex_data, members: "list[str] | None", var_values) -> p
                     (pl.col("value").cast(pl.Float64) * pl.col("__us").fill_null(1.0)).alias("value")))
 
 
-class FixLedger:
-    """The fixes of one market design on its clock (``[(period, step, start hour, duration), ...]``)."""
-
-    def __init__(self, clock: list[tuple[str, str, float, float]]):
-        self._clock = pl.DataFrame(
-            {"slot": list(range(len(clock))), "start": [c[2] for c in clock], "duration": [c[3] for c in clock]},
-            schema={"slot": pl.Int64, "start": pl.Float64, "duration": pl.Float64})
-        self._slot_of = {(period, step): i for i, (period, step, _s, _d) in enumerate(clock)}
-        #: ``[slot, period, step]`` of the clock steps.
-        self.cells = pl.DataFrame({"slot": list(range(len(clock))), "period": [str(c[0]) for c in clock],
-                                   "step": [str(c[1]) for c in clock]},
-                                  schema={"slot": pl.Int64, "period": pl.Utf8, "step": pl.Utf8})
-        #: ``{decision type: [keys…, slot, value, until]}``: ``until`` the end (hour) of the delivery window of the
-        #: roll that wrote the row (:meth:`release`).
-        self.rows: dict[str, pl.DataFrame] = {
-            kind: pl.DataFrame(schema={**dict.fromkeys(KEYS[kind], pl.Utf8), "slot": pl.Int64, "value": pl.Float64,
-                                       "until": pl.Float64})
-            for kind in KEYS}
-
-    def _cover(self, steps: dict, low: float = float("-inf"), high: float = float("inf")) -> pl.DataFrame:
-        """``[period, step, slot, duration, step_duration]``: the clock steps each step of *steps* (an active time
-        list ``{period: [entry, ...]}``) covers, those starting in [*low*, *high*) only."""
-        rows: list[tuple[str, str, float, float]] = []
-        for period, entries in steps.items():
-            for entry in entries:
-                slot = self._slot_of.get((str(period), str(entry.timestep)))
-                if slot is None:
-                    raise ValueError(f"fix ledger: step ({period}, {entry.timestep}) is not a step of the clock of "
-                                     "its market design")
-                start = float(self._clock["start"][slot])
-                rows.append((str(period), str(entry.timestep), start, float(entry.duration)))
-        if not rows:
-            return pl.DataFrame(schema={"period": pl.Utf8, "step": pl.Utf8, "slot": pl.Int64,
-                                        "duration": pl.Float64, "step_duration": pl.Float64})
-        frame = pl.DataFrame(rows, schema={"period": pl.Utf8, "step": pl.Utf8, "__start": pl.Float64,
-                                           "step_duration": pl.Float64}, orient="row")
-        return (frame.join(self._clock, how="cross")
-                .filter((pl.col("start") >= pl.col("__start") - _EPS)
-                        & (pl.col("start") < pl.col("__start") + pl.col("step_duration") - _EPS)
-                        & (pl.col("start") >= low - _EPS) & (pl.col("start") < high - _EPS))
-                .select("period", "step", "slot", "duration", "step_duration"))
-
-    def on_clock(self, roll: "StageRoll", frames: "dict[str, pl.DataFrame]", steps: dict
-                 ) -> dict[str, pl.DataFrame]:
-        """*frames* ``{kind: [keys…, period, step, value]}`` of the roll *roll*, whose steps are *steps*, on the clock
-        steps of its delivery window: ``{kind: [keys…, slot, value]}``, each step's value on every clock step it
-        covers."""
-        cover = self._cover(steps, roll.delivery_start, roll.delivery_end).select("period", "step", "slot")
-        out: dict[str, pl.DataFrame] = {}
-        for kind, frame in frames.items():
-            keys = [c for c in frame.columns if c not in ("period", "step", "value")]
-            out[kind] = (frame.join(cover, on=["period", "step"], how="inner")
-                         .select(*keys, "slot", pl.col("value").cast(pl.Float64)))
-        return out
-
-    def write(self, roll: "StageRoll", schedule: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
-        """Take the *schedule* (:func:`stage_schedule`) of the planning roll *roll*, whose steps are *steps*, over
-        its delivery window; a key and clock step written before is replaced."""
-        if schedule is None:
-            raise ValueError(f"fix ledger: the planning roll of stage '{roll.stage}' at {roll.decision:g} h has no "
-                             "schedule (its solve gave no solution to fix from)")
-        for kind, new in self.on_clock(roll, schedule, steps).items():
-            keys = list(KEYS[kind])
-            new = new.select(*keys, "slot", "value", pl.lit(float(roll.delivery_end)).alias("until"))
-            if new.height == 0:
-                continue
-            kept = self.rows[kind].join(new.select(*keys, "slot"), on=[*keys, "slot"], how="anti")
-            self.rows[kind] = pl.concat([kept, new]).sort([*keys, "slot"])
-
-    def read(self, steps: dict) -> dict[str, pl.DataFrame]:
-        """``{decision type: [keys…, period, step, value]}``: the fixes of the steps of *steps* (an active time list)
-        whose every clock step has a row, the duration-weighted mean of the rows."""
-        cover = self._cover(steps)
-        n_slots = cover.group_by("period", "step").agg(pl.len().alias("__n"))
-        out: dict[str, pl.DataFrame] = {}
-        for kind, rows in self.rows.items():
-            keys = list(KEYS[kind])
-            if rows.height == 0 or cover.height == 0:
-                out[kind] = empty_fixes(kind)
-                continue
-            out[kind] = (rows.join(cover, on="slot", how="inner")
-                         .group_by(*keys, "period", "step")
-                         .agg((pl.col("value") * pl.col("duration")).sum().alias("__energy"),
-                              pl.col("step_duration").first().alias("__dur"), pl.len().alias("__got"))
-                         .join(n_slots, on=["period", "step"], how="inner")
-                         .filter(pl.col("__got") == pl.col("__n"))
-                         .select(*keys, "period", "step", (pl.col("__energy") / pl.col("__dur")).alias("value"))
-                         .sort([*keys, "period", "step"]))
-        return out
-
-    def lower(self, lowered: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
-        """Keep the fixes a roll whose steps are *steps* lowered to its data (``flex_data._fix_caps``:
-        ``{decision type: [keys…, period, step, before, after]}``): each clock step a lowered step covers is scaled by
-        after / before, so the step's duration-weighted mean becomes the lowered value and no later roll reads the
-        earlier value (a fix is lowered, never raised again; signs kept)."""
-        if not lowered:
-            return
-        cover = self._cover(steps).select("period", "step", "slot")
-        for kind, frame in lowered.items():
-            if frame is None or frame.height == 0:
-                continue
-            keys = list(KEYS[kind])
-            factor = (frame.join(cover, on=["period", "step"], how="inner")
-                      .select(*keys, "slot", pl.when(pl.col("before") != 0.0)
-                              .then(pl.col("after") / pl.col("before")).otherwise(0.0).alias("__k")))
-            self.rows[kind] = (self.rows[kind].join(factor, on=[*keys, "slot"], how="left")
-                               .select(*keys, "slot", (pl.col("value") * pl.col("__k").fill_null(1.0)).alias("value"),
-                                       "until"))
-
-    def release(self, released: "dict[str, pl.DataFrame] | None", steps: dict) -> None:
-        """Drop the fixes a roll whose steps are *steps* released for the rest of their window (a storage whose level
-        cannot follow its fixes, ``flex_data._fix_storage``: ``{decision type: [keys…, period, step]}``, the first
-        released step of each key): per key, the rows from the clock step of that step up to the latest window end
-        (``until``) of its rows there.  A later write (a later window) holds again."""
-        if not released:
-            return
-        cover = self._cover(steps).select("period", "step", "slot")
-        for kind, frame in released.items():
-            if frame is None or frame.height == 0:
-                continue
-            keys = list(KEYS[kind])
-            rows = self.rows[kind].join(self._clock.select("slot", "start"), on="slot", how="left")
-            first = (frame.join(cover, on=["period", "step"], how="inner")
-                     .join(self._clock.select("slot", "start"), on="slot", how="inner")
-                     .group_by(keys).agg(pl.col("start").min().alias("__from"), pl.col("slot").alias("__slots")))
-            ends = (first.explode("__slots").rename({"__slots": "slot"})
-                    .join(rows.select(*keys, "slot", "until"), on=[*keys, "slot"], how="inner")
-                    .group_by(keys).agg(pl.col("until").max().alias("__until")))
-            window = first.select(*keys, "__from").join(ends, on=keys, how="inner")
-            drop = (rows.join(window, on=keys, how="inner")
-                    .filter((pl.col("start") >= pl.col("__from") - _EPS) & (pl.col("start") < pl.col("__until") - _EPS))
-                    .select(*keys, "slot"))
-            self.rows[kind] = self.rows[kind].join(drop, on=[*keys, "slot"], how="anti")
-
-    def expire(self, hour: float) -> None:
-        """Drop the rows of the clock steps that end at or before *hour* (no later roll starts before it)."""
-        ended = self._clock.filter(pl.col("start") + pl.col("duration") <= hour + _EPS).select("slot")
-        for kind, rows in self.rows.items():
-            self.rows[kind] = rows.join(ended, on="slot", how="anti")
-
-
 def report_fix_slack(sol, flex_data, roll: str, stage: str) -> None:
     """Note W-0700 (``run_log`` details) for each fixed flow of the solved market roll *roll* of the stage *stage*
     that its last-resort slack broke (``vq_flow_fix`` above its noise floor): the fix, what the roll held and the
@@ -350,84 +209,88 @@ def _report_reserve_slack(sol, flex_data, roll: str, stage: str) -> None:
                       details={p: "\n".join(text) for p, text in lines.items()})
 
 
-def forecast_labels(period_branch: "list[tuple[str, str]]") -> dict[str, str]:
-    """``{forecast period: the period label of its fan}`` of a sub-solve's ``period__branch`` rows ``(period, branch
-    period)`` (empty for a deterministic sub-solve)."""
-    return {str(b): str(d) for d, b in period_branch if b != d}
+def forecast_labels(placed: "dict[tuple[str, str], Cell]") -> dict[str, str]:
+    """``{forecast period: the period of its fan}`` of a roll's steps placed on the clock
+    (``RealizedTimeline.place_steps``): the periods placed on another base period (empty for a deterministic roll)."""
+    return {period: cell.base for (period, _step), cell in placed.items() if cell.base != period}
 
 
-def on_timeline(steps: dict, labels: dict[str, str]) -> dict:
-    """The active time list *steps* ``{period: [entry, ...]}`` of a sub-solve on the realized timeline of its design:
-    each forecast copy under its period label (*labels*, :func:`forecast_labels`), each step once.  The ledger keeps
-    the realized timeline; a stochastic roll reads and writes it through this."""
-    out: dict = {}
-    for period, entries in steps.items():
-        have = out.setdefault(labels.get(str(period), str(period)), [])
-        seen = {e.timestep for e in have}
-        have.extend(e for e in entries if e.timestep not in seen)
-    return out
-
-
-def on_realized_cells(frames: "dict[str, pl.DataFrame] | None", labels: dict[str, str]) -> "dict | None":
-    """*frames* ``{decision type: [keys…, period, step, …]}`` without the rows of forecast copies: what a roll lowered
-    or released at a forecast's cell is that forecast's data, not the realized timeline's, and is not written back to
-    the ledger (the next roll judges the fix again)."""
-    if not frames or not labels:
-        return frames
-    return {kind: (frame.filter(~pl.col("period").cast(pl.Utf8).is_in(list(labels))) if frame is not None else None)
-            for kind, frame in frames.items()}
-
-
-def schedule_on_timeline(schedule: "dict[str, pl.DataFrame] | None", steps: dict, labels: dict[str, str],
-                         held: "dict[str, pl.DataFrame] | None" = None) -> "dict[str, pl.DataFrame] | None":
-    """The *schedule* (:func:`stage_schedule`) of a planning roll with the active time list *steps* on the realized
-    timeline: a fan's values are those of its reference forecast (the first forecast period in sorted order, as
-    ``model._non_anticipativity.reference_forecasts``) under the fan's period label.  Over the delivery window the
-    forecasts hold the same values (the stage's tie covers it, ``m4/spec.md``), except where the roll held a fix of
-    an earlier roll (*held*, :meth:`FixLedger.read` on the realized timeline): there each forecast may have lowered
-    its own copy, so those cells are left out and the earlier fix stays in the ledger."""
-    if schedule is None or not labels:
+def reference_schedule(schedule: "dict[str, pl.DataFrame]", placed: "dict[tuple[str, str], Cell]",
+                       held: "dict[str, pl.DataFrame] | None" = None) -> "dict[str, pl.DataFrame]":
+    """The part of the *schedule* (:func:`stage_schedule`) of a planning roll (its steps *placed*) that it fixes: a
+    fan's values are those of its reference forecast (the first forecast period in sorted order, as
+    ``model._non_anticipativity.reference_forecasts``), which the store places on the fan's period.  Over the delivery
+    window the forecasts hold the same values (the stage's tie covers it, ``m4/spec.md``), except where the roll held
+    a fix of an earlier roll (*held*, ``RealizedTimeline.fixes_read``): there each forecast may have lowered its own
+    copy, so those cells are left out and the earlier fix stays."""
+    labels = forecast_labels(placed)
+    if not labels:
         return schedule
     reference: dict[str, str] = {}
-    for period in sorted(str(p) for p in steps):
+    for period in sorted({p for p, _s in placed}):
         if period in labels:
             reference.setdefault(labels[period], period)
-    keep = [p for p in (str(p) for p in steps) if p not in labels] + list(reference.values())
-    rename = {forecast: label for label, forecast in reference.items()}
+    keep = [p for p in {p for p, _s in placed} if p not in labels] + list(reference.values())
     out: dict[str, pl.DataFrame] = {}
     for kind, frame in schedule.items():
-        frame = (frame.filter(pl.col("period").cast(pl.Utf8).is_in(keep))
-                 .with_columns(pl.col("period").cast(pl.Utf8).replace(rename)))
+        frame = frame.filter(pl.col("period").cast(pl.Utf8).is_in(keep))
         before = (held or {}).get(kind)
         if before is not None and before.height > 0:
             cols = [*KEYS[kind], "period", "step"]
-            frame = frame.join(_utf8(before.select(cols), tuple(cols)), on=cols, how="anti")
+            frame = _utf8(frame, tuple(cols)).join(_utf8(before.select(cols), tuple(cols)), on=cols, how="anti")
         out[kind] = frame
     return out
 
 
-def spread_to_periods(fixes: "dict[str, pl.DataFrame] | None", steps: dict,
-                      labels: dict[str, str]) -> "dict[str, pl.DataFrame] | None":
-    """The *fixes* (:meth:`FixLedger.read`, on the realized timeline) on every period of the active time list *steps*
-    that holds the step: a period label (a realization roll's jump) and each forecast copy of it.  A fix holds in
-    every forecast."""
-    if fixes is None or not labels:
-        return fixes
-    cells = pl.DataFrame([(labels.get(str(p), str(p)), str(e.timestep), str(p)) for p, entries in steps.items()
-                          for e in entries], schema={"period": pl.Utf8, "step": pl.Utf8, "__period": pl.Utf8},
-                         orient="row")
-    return {kind: (frame.join(cells, on=["period", "step"], how="inner")
-                   .with_columns(pl.col("__period").alias("period")).drop("__period")
-                   .sort([*KEYS[kind], "period", "step"]))
-            for kind, frame in fixes.items()}
+def close_market_roll(state, sol, flex_data, stage: str, *, scale_the_objective: "float | None") -> None:
+    """After the current roll of a market stage (``state.current_market_roll``, of the stage solve *stage*) solved:
+    the fixes it lowered to its data stay lowered and those it released for the rest of their window go
+    (``state.current_fix_lowered``, ``flex_data._fix_caps``; not a forecast's own); the market report takes its
+    schedule, prices and imbalance (``engine.output._market_report``); a planning roll writes what its ``fixes``
+    select (:func:`stage_schedule`, :func:`reference_schedule`) to the realized timeline over its delivery window."""
+    from flextool.engine.output._market_report import prices_on_timeline, stage_prices
+
+    roll = state.current_market_roll
+    timeline = state.realized_timeline
+    timeline.lower(roll.design, (state.current_fix_lowered or {}).get("lowered"))
+    timeline.release(roll.design, (state.current_fix_lowered or {}).get("released"))
+    state.current_fix_lowered = None
+    provider = getattr(state, "current_provider", None)
+    group_process = provider.get("input/group__process") if provider is not None else None
+    if roll.realization:
+        # Its decisions of every decision type the earlier stages fix (all entities), for the imbalance.
+        types = {kind for s in market_design(state.solve, roll.design).stages[:-1] for kind in s.fixes}
+        schedule = stage_schedule(sol, flex_data, dict.fromkeys(types, ALL), group_process) if types else None
+    else:
+        schedule = stage_schedule(sol, flex_data, market_stage(state.solve, stage).fixes, group_process)
+    placed = timeline.place_steps(timeline.fix_steps())
+    clock = state.market_clocks[roll.design]
+    written = None
+    if not roll.realization:
+        slots = clock.window(roll.delivery_start, roll.delivery_end)
+        written = timeline.write_fixes(roll.design, reference_schedule(schedule, placed, timeline.fixes_read()),
+                                       [clock.cells[i] for i in slots], clock.point(roll.delivery_end))
+    prices = stage_prices(sol, flex_data, scale_the_objective=scale_the_objective)
+    realized = None
+    if roll.realization and provider is not None and provider.has(K.SOLVE_DATA_MARKET_RESERVE_RELEASE):
+        # The realized steps of the roll (put_market_fixes), with their entries from the roll's steps.
+        cells = set(provider.get(K.SOLVE_DATA_MARKET_RESERVE_RELEASE).select(
+            pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8)).iter_rows())
+        realized = {p: kept for p, entries in timeline.fix_steps().items()
+                    if (kept := [e for e in entries if (str(p), str(e.timestep)) in cells])}
+    state.market_report.after_roll(
+        timeline.current, roll, written=written,
+        prices=prices_on_timeline(prices, forecast_labels(placed)) if prices is not None else None,
+        decisions=schedule if roll.realization else None, realized=realized)
 
 
 def put_market_fixes(provider, fixes: "dict[str, pl.DataFrame] | None",
                      released_steps: "pl.DataFrame | None" = None) -> None:
-    """Put the fixes of a sub-solve (``FixLedger.read``; ``None``: none) under the market provider keys, and the
-    steps where a reserve with ``realization_release_method`` ``release`` is released (*released_steps* ``[period,
-    step]``: the realized steps of a roll of a design's realization; ``None``: none).  Every sub-solve of a run with a
-    market design gets them, so a level provider reused by the next sub-solve holds no stale fixes."""
+    """Put the fixes of a sub-solve (``RealizedTimeline.fixes``; ``None``: none) under the market provider keys, and
+    the steps where a reserve with ``realization_release_method`` ``release`` is released (*released_steps*
+    ``[period, step]``: the realized steps of a roll of a design's realization, which the market report's imbalance
+    reads too, :func:`close_market_roll`; ``None``: none).  Every sub-solve of a run with a market design gets them,
+    so a level provider reused by the next sub-solve holds no stale fixes."""
     for kind, key in PROVIDER_KEYS.items():
         frame = (fixes or {}).get(kind)
         provider.put(key, frame if frame is not None else empty_fixes(kind))
@@ -441,5 +304,5 @@ def realized_steps(time_list: dict) -> pl.DataFrame:
     return pl.DataFrame(rows, schema={"period": pl.Utf8, "step": pl.Utf8}, orient="row")
 
 
-__all__ = ["FLOW", "FixLedger", "ONLINE", "RESERVE", "empty_fixes", "fixed_arcs", "forecast_labels",
-           "on_realized_cells", "on_timeline", "put_market_fixes", "realized_steps", "report_fix_slack", "schedule_on_timeline", "spread_to_periods", "stage_schedule"]
+__all__ = ["FLOW", "KEYS", "ONLINE", "RESERVE", "close_market_roll", "empty_fixes", "fixed_arcs", "forecast_labels",
+           "put_market_fixes", "realized_steps", "reference_schedule", "report_fix_slack", "stage_schedule"]

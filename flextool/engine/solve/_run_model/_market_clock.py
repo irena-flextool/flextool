@@ -1,10 +1,11 @@
 """The stage clock of a market design (``specs/market_simulation/design.md`` §3).
 
-A market design solve runs its stages (``market_stages``) on one clock: hours from the first step of the design
-solve, counted over the steps of its ``period_timeset`` in order (a gap between periods is not counted).  Each stage
-rolls: its decision times are ``decision_offset + k · rolling_solve_jump`` before the end of the clock, and the roll
-decided at T holds the stage's steps that start in [T, T + ``rolling_solve_horizon``) — the window a rolling solve's
-roll has (``RecursiveSolveBuilder.create_rolling_solves``).  The last stage is the realization: its roll realizes
+A market design solve runs its stages (``market_stages``) on one clock (:class:`DesignClock`): hours from the first
+step of the design solve, counted over the steps of its ``period_timeset`` in order (a gap between periods is not
+counted) — the hours of the stage parameters; the fixes are kept on the run's step clock, where :class:`DesignClock`
+places the design's steps.  Each stage rolls: its decision times are ``decision_offset + k · rolling_solve_jump``
+before the end of the clock, and the roll decided at T holds the stage's steps that start in [T, T +
+``rolling_solve_horizon``) — the window a rolling solve's roll has (``RecursiveSolveBuilder.create_rolling_solves``).  The last stage is the realization: its roll realizes
 the steps that start in [T, T + jump).  The other stages (planning stages) realize nothing; what they fix is
 delivered from T + ``lead_time`` for ``fixing_duration`` hours (M1c reads it from :class:`StageRoll`).
 
@@ -22,6 +23,7 @@ and fills the :class:`SolveResult` (called from ``RecursiveSolveBuilder.define_s
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -67,24 +69,52 @@ class PlannedRoll:
     realized: dict = field(default_factory=dict)
 
 
-def clock_hours(design_time: dict) -> tuple[dict[tuple[str, str], float], float]:
-    """``({(period, step): start hour}, end hour)`` of the clock of the design's active time list
-    ``{period: [entry, ...]}``."""
-    steps = clock_steps(design_time)
-    end = steps[-1][2] + steps[-1][3] if steps else 0.0
-    return {(period, step): start for period, step, start, _duration in steps}, end
+class DesignClock:
+    """The clock of a market design: the steps of the design solve's active time list ``{period: [entry, ...]}`` in
+    order, at hours from its first step with a gap not counted (the axis of the stage parameters and of
+    :class:`StageRoll`), and — once placed (:meth:`place`) — the cell of each step on the run's step clock (the realized
+    timeline's, ``solve._realized_timeline``, where the fixes live).  The one adapter between the two clocks."""
 
+    def __init__(self, design_time: dict):
+        #: ``[(period, step, start hour, duration), ...]`` in order; a step's index is its ``slot``.
+        self.steps: list[tuple[str, str, float, float]] = []
+        at = 0.0
+        for period, entries in design_time.items():
+            for entry in entries:
+                self.steps.append((str(period), str(entry.timestep), at, float(entry.duration)))
+                at += float(entry.duration)
+        self._starts = [start for _p, _t, start, _d in self.steps]
+        #: ``{(period, step): start hour}``
+        self.hour: dict[tuple[str, str], float] = {(p, t): start for p, t, start, _d in self.steps}
+        self.end = self.steps[-1][2] + self.steps[-1][3] if self.steps else 0.0
+        #: The cell of each step on the step clock (:meth:`place`; None off it), by slot.
+        self.cells: list = []
 
-def clock_steps(design_time: dict) -> list[tuple[str, str, float, float]]:
-    """``[(period, step, start hour, duration), ...]`` of the clock of the design's active time list, in order: the
-    grid of the fix ledger (``solve._fix_ledger``)."""
-    out: list[tuple[str, str, float, float]] = []
-    at = 0.0
-    for period, entries in design_time.items():
-        for entry in entries:
-            out.append((str(period), str(entry.timestep), at, float(entry.duration)))
-            at += float(entry.duration)
-    return out
+    def place(self, place) -> None:
+        """Place the steps on the step clock: ``place`` ``(period, step, duration) → Cell | None``
+        (``RealizedTimeline.cell``).  A step of a period no sub-solve of the run holds (after the design's
+        ``rolling_duration``) has no cell: no stage step covers it, so no fix is written or read there."""
+        self.cells = [place(period, step, duration) for period, step, _start, duration in self.steps]
+        # The first slot on the step clock at or after each slot (len(steps) past the last).
+        self._next = [len(self.steps)] * (len(self.steps) + 1)
+        for i in range(len(self.steps) - 1, -1, -1):
+            self._next[i] = i if self.cells[i] is not None else self._next[i + 1]
+
+    def window(self, low: float, high: float) -> list[int]:
+        """The slots of the steps on the step clock that start in [*low*, *high*) hours."""
+        return [i for i in range(bisect_left(self._starts, low - _EPS), bisect_left(self._starts, high - _EPS))
+                if self.cells[i] is not None]
+
+    def point(self, hour: float):
+        """*hour* on the step clock (``TimePoint``): the start of the first step on it that starts at or after
+        *hour*; past the last one, its end."""
+        from flextool.engine.solve._realized_timeline import TimePoint
+
+        at = self._next[bisect_left(self._starts, hour - _EPS)]
+        if at < len(self.steps):
+            return TimePoint(self.cells[at].rank, self.cells[at].start)
+        last = self.cells[max(i for i, c in enumerate(self.cells) if c is not None)]
+        return TimePoint(last.rank, last.start + last.duration)
 
 
 def _steps_in(stage_time: dict, start: dict, low: float, high: float) -> dict:
@@ -110,9 +140,10 @@ def plan_stage_rolls(design: "MarketDesign", design_time: dict, stage_times: dic
     end of its last ``realized_periods`` (*realized_periods*, ``{stage: periods}``; the clock's end without them),
     and its fixes hold to there when it has no ``fixing_duration``: after that is its look-ahead, as in a single
     solve.  Raises :class:`FlexToolConfigError` naming the stage and a step that is not on the clock."""
-    hours, end = clock_hours(design_time)
+    clock = DesignClock(design_time)
+    hours, end = clock.hour, clock.end
     if duration > 0:
-        kept = [step for step in clock_steps(design_time) if step[2] < duration - _EPS]
+        kept = [step for step in clock.steps if step[2] < duration - _EPS]
         cut = set(hours) - {(period, step) for period, step, _start, _duration in kept}
         hours = {(period, step): start for period, step, start, _duration in kept}
         end = kept[-1][2] + kept[-1][3] if kept else 0.0
@@ -184,16 +215,16 @@ def tie_end(roll: StageRoll) -> float:
     return max(roll.jump_end, roll.delivery_end)
 
 
-def tie_cells(label_time: dict, hours: dict, end: float) -> list[tuple[str, str]]:
+def tie_cells(label_time: dict, clock: DesignClock, end: float) -> list[tuple[str, str]]:
     """``[(period label, step), ...]`` of the fan labels' steps (*label_time*, ``{label: [entry, ...]}`` before the
-    stochastic expansion) that start before *end* on the clock (*hours*, :func:`clock_hours`)."""
+    stochastic expansion) that start before *end* hours on the design's *clock*."""
     return [(str(p), str(e.timestep)) for p, entries in label_time.items() for e in entries
-            if hours[(str(p), str(e.timestep))] < end - _EPS]
+            if clock.hour[(str(p), str(e.timestep))] < end - _EPS]
 
 
 def active_time(state, solve: str) -> dict:
     """The active time list ``{period: [entry, ...]}`` of *solve* in the run of *state*; of a market design solve,
-    its clock (:func:`clock_steps`)."""
+    the steps of its clock (:class:`DesignClock`)."""
     sc, timeline = state.solve, state.timeline
     return get_active_time(solve, sc.timesets_used_by_solves, timeline.timeset_durations, timeline.timelines,
                            timeline.timesets__timeline)
@@ -243,5 +274,5 @@ def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
     return result
 
 
-__all__ = ["PlannedRoll", "StageRoll", "active_time", "clock_hours", "clock_steps", "expand_market_design",
+__all__ = ["DesignClock", "PlannedRoll", "StageRoll", "active_time", "expand_market_design",
            "plan_stage_rolls", "tie_cells", "tie_end"]

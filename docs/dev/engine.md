@@ -1152,10 +1152,13 @@ The run's realized history lives in one run-scoped store, `solve/_realized_timel
 (`state.realized_timeline`, built by `native_run_model`), keyed by clock time on the base timeline: a step is a
 `Cell` (base period, the period's rank in the run order, start and duration in the step clock's hours,
 `_run_model/_step_clock.py`).  `resample` is the run's one resolution mapper (a power maps to the duration-weighted
-mean, an energy pro rata — a cell wholly inside a step whole —, events to the sum of the starts inside a step, a level
-to the value at the step's end); series (`write_series` / `history`) are read through it, a later write replacing
+mean — a cell wholly inside a step by its duration, a wholly covered step divided by its own, a step one cell covers
+alone that cell's value, `whole` none for a step not wholly covered —, an energy pro rata — a cell wholly inside a step
+whole —, events to the sum of the starts inside a step, a level to the value at the step's end); series (`write_series` / `history`) are read through it, a later write replacing
 the hours it covers of earlier ones (`cells`; `latest` for a value of a key rather than of hours; `seqs` restricts a
-read to given writes, e.g. the ends a sub-solve continues from).
+read to given writes, e.g. the ends a sub-solve continues from).  The fixes of the market designs live there too
+(`FIXES`, `write_fixes` / `fixes` / `lower` / `release` / `expire`, on the cells of each design's steps; see
+[Market stages](#market-stages-the-stage-clock)).
 
 The running totals are held there (`TOTALS`):
 
@@ -1295,8 +1298,9 @@ solve only to a single solve (a rolling `within_solve` solve is solved as
 units online and the reserve again with its own data. A commitment that a
 later solve keeps is a market design's (`solve/_fix_ledger.py`: the fixes
 of a planning stage, held in the later stages as `p_fix_online`,
-`p_fix_flow`, `p_fix_reserve`), not a handoff carrier: the ledger keeps the
-fixes over their validity window, which outlives the next sub-solve. A
+`p_fix_flow`, `p_fix_reserve`), not a handoff carrier: the realized
+timeline keeps the fixes over their validity window, which outlives the
+next sub-solve. A
 per-unit reserve pin as a handoff carrier was tried and removed (reserve
 provision has no cost, so the stochastic solve's per-unit allocation is
 degenerate; an `==` pin is infeasible against the profile, storage-reserve
@@ -1681,7 +1685,8 @@ an unregistered one.
 
 A `market_design` solve (design: `specs/market_simulation/design.md`) is expanded by
 `solve/_run_model/_market_clock.py` instead of `_process_rolling_solve`: the steps of the design solve's own
-`period_timeset` are the clock (hours from its first step, gaps not counted); each stage (`market_stages`, a
+`period_timeset` are the clock (`DesignClock`: hours from its first step, gaps not counted — the hours of the stage
+parameters, mapped onto the run's step clock in that one class); each stage (`market_stages`, a
 `rolling_window` solve) rolls at `decision_offset + k · jump` with the window a rolling roll has
 (`create_rolling_solves`: the steps that start in [T, T + horizon)); the rolls of all stages are merged by (decision
 time, rank).  Roll names are `<stage>_roll_<k>` and each stage is a complete solve (its own `new_stepduration`,
@@ -1715,25 +1720,35 @@ committed-window check and the online carry of a predecessor) and the stage's `f
 (`_non_anticipativity.na_role`): only the fixed decisions of the fixed processes are tied (online, reserve, and the new
 `non_anticipativity_flow` over `fixed_arcs`), never a cell an earlier fix already holds (`_without_fixed`: a fix
 lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
-(`_realization_tail.realization_roll_method` counts it as top level).  The ledger keeps the realized timeline: a
-stochastic roll reads it at its steps under their fan label (`_fix_ledger.on_timeline`) and puts each fix on every
-period with the step (`spread_to_periods`: the label and each forecast copy); a planning roll writes its reference
-forecast under the label (`schedule_on_timeline`); lowerings at forecast cells are not written back
-(`on_realized_cells`).  The realized-switch check and W-0508 skip planning stages (they realize nothing and decide
+(`_realization_tail.realization_roll_method` counts it as top level).  The fixes are kept on the realized timeline:
+a forecast copy's step is placed on its fan's period (`Cell.base`), so a stochastic roll reads each fix at every period
+with the step (the fan's period and each forecast copy); a planning roll writes its reference forecast
+(`_fix_ledger.reference_schedule`), which the store places on the fan's period; lowerings and releases at a
+forecast copy's step are not written back (`RealizedTimeline.lower` / `release` skip a row whose period is not its
+cell's base).  The realized-switch check and W-0508 skip planning stages (they realize nothing and decide
 with the forecasts made at their decision times).
 
-**The fix ledger** (`solve/_fix_ledger.py`, one `FixLedger` per design in `native_run_model`) carries what the
-planning stages fix.  It is not a handoff carrier: fixes outlive many rolls of faster stages, and planning rolls stay
-out of `last_captured_solve` and the realized timeline.  After a planning roll solves, `_cascade` puts
-`stage_schedule(sol, data, fixes)` on its `SolveHandoff.stage_schedule` (not in `_FIELDS`): the units online
-(snapped as the realization pins) and the flows in MW (`(v_flow − v_flow_back) · unitsize`) of the processes the
-stage's `fixes` select (`input/group__process`; `fixed_arcs`: the arcs into a node, or a unit's arcs from a node when it has
-none).  `native_run_model` writes the part in the roll's delivery window to the ledger, which keeps one row per
-(decision type, key, clock step of the design, `_market_clock.clock_steps`): a stage step gives its value to every clock step it
-covers; a later write replaces the same key and clock step.  Before each sub-solve of a run with a design the market
-keys are put on its provider (`solve_data/market_fix_online`, `solve_data/market_fix_flow`; empty for a sub-solve that
-holds none, since the level provider is reused): a market roll reads the fixes of its steps whose every clock step has a
-row, the duration-weighted mean, after dropping the rows that end by its decision time.  The loaders add the online
+**The fixes** (the fix ledger: `RealizedTimeline` *Fixes*, `write_fixes` / `fixes` / `lower` / `release` /
+`expire`; the market side in `solve/_fix_ledger.py`) carry what the planning stages fix.  They are not a handoff
+carrier: fixes outlive many rolls of faster stages, and planning rolls stay out of `last_captured_solve` and the
+realized end states and totals.  The stage parameters keep their own hours (`_market_clock.DesignClock`: hours over the
+design solve's steps, a gap not counted — `StageRoll`, the tie window); `DesignClock` is the one adapter to the step
+clock: `native_run_model` places the design's steps on it (`state.market_clocks`), `window` gives the design steps of
+a delivery window, `point` an hour as a `TimePoint`.  The store keeps per (design, decision type, key, cell of a design
+step) the fix (`value`, lowered; None once released), the value as written (`decided`) and the writer's window end
+(`until`).  At the start of a market roll `native_run_model` expires the fixes of the cells that end by its decision
+(`expire`, next to `state_at` / `total`) and reads its steps (`fixes`: each step every cell inside which holds a fix,
+the `resample` `power` mean with `whole`; kept as what the roll read, `fixes_read`, with its steps).  The market keys
+are put on the provider of every sub-solve of a run with a design (`put_market_fixes`: `solve_data/market_fix_online`,
+`solve_data/market_fix_flow`, `solve_data/market_fix_reserve`; empty for a sub-solve that holds none, since the level
+provider is reused).  After the roll solves, `_cascade` calls `_fix_ledger.close_market_roll`: `lower` / `release` the
+roll's `current_fix_lowered`, then `stage_schedule(sol, data, fixes)` — the units online (snapped as the realization
+pins) and the flows in MW (`(v_flow − v_flow_back) · unitsize`) of the processes the stage's `fixes` select
+(`input/group__process`; `fixed_arcs`: the arcs into a node, or a unit's arcs from a node when it has none) — goes to
+the market report and, of a planning roll, to `write_fixes` over the cells of its delivery window (`resample` `power`:
+a step's value on each cell inside it; a later write replaces the same key and cell).  The market report
+(`output/_market_report.MarketReport`, `state.market_report`) writes the schedule (what the roll wrote), the prices and
+the imbalance against the fixes as decided (`fixes(decided=True)`): one ledger for the run and the report.  The loaders add the online
 fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole unit unless integers are relaxed) and read `p_fix_flow`
 (`flow_fix_eq`; a coarse process whose fix varies within a coarse step keeps the solve's step,
 `coarse_pin_varies`).
@@ -1749,8 +1764,8 @@ units hold; a coarse process on its coarse-step means), notes W-0599 and leaves 
 market fix is capped already); then
 `market_min_time_rows_between_fixes` trims the min up / down look-backs whose start-ups or shut-downs follow from
 fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
-steps.  After the roll solves `native_run_model` calls `FixLedger.lower` (each covered clock step × after / before),
-so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
+steps.  After the roll solves `close_market_roll` calls `RealizedTimeline.lower` (each cell inside a lowered step ×
+after / before), so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
 multi-output unit (`capacity_min_coeff`).
 
 **Storages and the last resort** (design §4 rules 3–4).  After the min-load coupling
@@ -1759,8 +1774,8 @@ multi-output unit (`capacity_min_coeff`).
 (`S_t = (S⁻·(1 − β) + inflow + Σ c·x·Δt) / (1 + α)`, free arcs as ranges, bounds from `maxState` and the hard state
 profiles; the input of a one-input indirect unit derived from its fixed outputs): one fixed discharge (charge) and
 nothing free → lowered to keep the level in bounds; otherwise the flow and online fixes of every process with an arc at
-the node are released from that step (in the roll to its horizon end) and `FixLedger.release` drops them up to the end
-of their window (ledger rows keep `until`, the writer's delivery end); nodes are followed again until a pass changes
+the node are released from that step (in the roll to its horizon end) and `RealizedTimeline.release` drops them up to
+the end of their window (each fix keeps `until`, the writer's delivery end; the `decided` value stays for the report); nodes are followed again until a pass changes
 nothing; the min-load coupling then runs again.  The cascade's
 `current_fix_lowered` is `{"lowered": …, "released": …}`.  `flow_fix_eq` carries `vq_flow_fix` ∈ [0, |F| / unitsize]
 (sign of F), priced in `_obj_flow_fix_slack` at the penalty of the node the arc feeds (`penalty_up` of the sink, of
@@ -1768,7 +1783,7 @@ the source for a negative 2-way fix; `penalty_down` of the source of a unit with
 off); after the roll solves `report_fix_slack` notes each use (W-0700).  Coarse nodes, blocks, representative and
 cyclic storages and the storage end rows are left to the slack.
 
-**Reserves** (design §4 "Reserve", `m3/spec.md`).  The ledger's third decision type `reserve` keys
+**Reserves** (design §4 "Reserve", `m3/spec.md`).  The fixes' third decision type `reserve` keys
 (process, reserve, upDown, node) in MW (`stage_schedule`: `v_reserve · unitsize`); it reaches a roll as
 `solve_data/market_fix_reserve` → `p_fix_reserve` (`model/_reserve_market.load_fix`, from `_reserve.load_data`).  A
 roll whose own data demand no reserve of (r, ud) has no `v_reserve` columns for it (`demanded_reserves` prunes

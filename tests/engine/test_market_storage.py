@@ -214,13 +214,12 @@ def test_a_per_output_floor_the_averaged_fixes_miss_lowers_the_units_online(tmp_
 def test_the_ledger_releases_the_rest_of_a_window_and_keeps_a_later_one():
     """A writer over [0, 4) fixes 10 MW on t01..t04, a second over [4, 8) 20 MW on t05..t08.  A release from t02
     removes t02..t04 (the rest of the first window), not the second window."""
-    from flextool.engine.solve._fix_ledger import FixLedger
-    from tests.engine.test_market_fixes import _flow, _ledger_time, _read, _roll
+    from tests.engine.test_market_fixes import _flow, _ledger_time, _read, _roll, _store, _write
 
-    ledger = FixLedger([("p1", t, float(i), 1.0) for i, t in enumerate(STEPS)])
+    ledger, clock = _store(STEPS)
     hourly = [(t, 1.0) for t in STEPS]
-    ledger.write(_roll(0.0, 4.0), _flow(dict.fromkeys(STEPS[:4], 10.0)), _ledger_time(hourly[:4]))
-    ledger.write(_roll(4.0, 8.0), _flow(dict.fromkeys(STEPS[4:], 20.0)), _ledger_time(hourly[4:]))
+    _write(ledger, clock, _roll(0.0, 4.0), _flow(dict.fromkeys(STEPS[:4], 10.0)), _ledger_time(hourly[:4]))
+    _write(ledger, clock, _roll(4.0, 8.0), _flow(dict.fromkeys(STEPS[4:], 20.0)), _ledger_time(hourly[4:]))
     released = pl.DataFrame({"process": ["u"], "source": ["u"], "sink": ["n"], "period": ["p1"], "step": ["t02"]})
-    ledger.release({"flow": released}, _ledger_time([("t02", 1.0)]))
+    ledger.release("market", {"flow": released}, steps=_ledger_time([("t02", 1.0)]))
     assert _read(ledger, hourly) == {"t01": 10.0, **dict.fromkeys(STEPS[4:], 20.0)}

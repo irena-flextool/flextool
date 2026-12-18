@@ -25,7 +25,7 @@ The free terms make the reachable level an interval, propagated forward and clip
 [L_t, U_t], with no free term at the step and one fixed arc (or single-output unit) discharging (charging), that fix
 is lowered by the deficit (excess) / (|c| · Δt), not below 0; otherwise the flow and online fixes of every process with
 an arc at n are released from that step on (in this roll: to the end of its horizon; in the fix ledger to the end of
-their window, ``FixLedger.release``) and the node is not followed further.  A lowering at one node changes another's
+their window, ``RealizedTimeline.release``) and the node is not followed further.  A lowering at one node changes another's
 flows (a unit between two storages): the nodes are followed again until a pass changes nothing.  Nodes balanced per coarse step or block, representative-period and cyclic nodes are not checked; neither
 are the storage end rows (anchor, closure, reference value): the last-resort slack of ``flow_fix_eq`` covers them.
 """

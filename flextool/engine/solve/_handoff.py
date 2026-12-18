@@ -93,17 +93,6 @@ class SolveHandoff:
     fix_storage_price: pl.DataFrame | None = None
     fix_storage_usage: pl.DataFrame | None = None
 
-    # A roll of a planning stage of a market design: the decisions its ``fixes`` select on every step of the roll,
-    # ``{decision type: frame}`` (``solve._fix_ledger.stage_schedule``: units online, flows in MW).  The cascade
-    # writes the part in the roll's delivery window to the fix ledger of the design (``_run_model``).  A roll of a
-    # design's realization: its decisions of every decision type the earlier stages fix (all entities), for the
-    # imbalance (``engine.output._market_report``).  ``None`` for every other solve.  Not a carrier: not in
-    # ``_FIELDS``.
-    stage_schedule: dict | None = None
-    # A roll of a market stage: its node prices with their branch weights (``engine.output._market_report.
-    # stage_prices``; ``None`` without duals or outside a market design).  Not a carrier.
-    stage_prices: "pl.DataFrame | None" = None
-
     # The storage level (MWh) each storage node's first step starts from: the carried state, the fix_start energy
     # (storage_state_start × capacity in service), the state of a cyclic node's wrap target, the free first state
     # of an open chain, or the start of a representative-period node's base-period chain.  ``[node, value]``.  Read by the cascade
