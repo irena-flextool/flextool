@@ -1169,7 +1169,7 @@ The running totals are held there (`TOTALS`):
 | `user_constraint` | `[constraint, period, value, hours]` | `handoff/cumulative_user_constraint` | Realized flow and online terms (Σ step_duration · timestep_weight · terms) and hours of each `period_total` user constraint (`emit/_user_constraint_accumulators`).  Read as `user_constraint_realized` into the carry of the `process_constraint_*_period_total` rows of a solve that holds a period in part: constant × f_d_k − R / period_share, the capacity terms × (H + Hr / period_share), a fee's deviation × f_d_k. |
 
 After each sub-solve the cascade writes its realized part (`flex_data/_realized_totals.write_realized_totals`: one
-increment per total, key and period, the sum over `flex_data.realized_dispatch`;
+increment per total, the sum per key and period over `flex_data.realized_dispatch`;
 the parent of a realization sibling writes nothing, its sibling realizes the same window; nor does a roll of a
 market design's planning stage, which realizes nothing).  At the start of a
 sub-solve `native_run_model` puts the totals into the `handoff/*` keys (`translate_totals_to_provider`): the
@@ -1428,7 +1428,7 @@ decided in one place, `RealizedTimeline.state_at`
 
 At iteration start `_run_model` writes the carried frame into both
 `HANDOFF_ROLL_END_STATE` and `HANDOFF_UPWARD_ROLL_END_STATE` (after
-the sequential and parent translates, before the external override
+the handoff translate, before the external override
 translate, so an override still wins).  In the model
 (`model/_self_discharge.py`) the carried nodes are the nodes of
 `p_roll_continue_state`: they get the carry terms (except cyclic and

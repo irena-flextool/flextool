@@ -73,7 +73,7 @@ def _spawn_realized_dispatch_siblings(
     * a solve followed in ``model.solves`` by an author-declared
       realization solve (``configured_realization_solve``) has that solve
       registered (``SolveConfig.register_realization_solve``);
-    * otherwise a single_solve / rolling_window solve whose ``realized: yes``
+    * otherwise a single_solve whose ``realized: yes``
       designation reaches its committed window
       (``designation_reaches_committed_window``) gets the sibling too, unless
       every forecast invests on its own there (``invest_solve_branching_method``
@@ -81,6 +81,8 @@ def _spawn_realized_dispatch_siblings(
       ``investments_after_reveal_period`` the realized investments are one
       decision of every forecast, which the sibling keeps.  A designated
       solve that contains solves, or is nested in another solve, raises.
+      A rolling ``within_solve`` solve gets no realization solve: each of its
+      rolls is a realization roll (``_realization_tail``).
 
     ════════════════════════════════════════════════════════════════════
     REALIZED-DISPATCH FEATURE MAP (the single anchor for all touch-points)
@@ -206,7 +208,7 @@ def _spawn_realized_dispatch_siblings(
         configured = _realization.configured_realization_solve(solve_cfg, p)
         if configured is not None:
             if contains_solves.get(p):
-                # The solves it contains would take its pins (the PIN translation of a nested sub-solve), and the
+                # The solves it contains would take its handoff (a nested sub-solve takes its parent's), and the
                 # realization solve would continue from the last of them, not from it.
                 raise FlexToolConfigError(
                     f"Solve '{configured}' right after solve '{p}' in model.solves would realize the committed "

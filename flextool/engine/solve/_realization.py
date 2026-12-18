@@ -176,22 +176,24 @@ def interleave_realization_rolls(
     ``realization_parent``: realization solve → stochastic solve (``SolveConfig.realized_dispatch_parent``).
     Returns the new order, ``{realization roll: stochastic roll}`` and ``{realization roll: a copy of its realized
     window}`` (it solves its jump only: without forecasts after the jump its look-ahead has no data).  A roll
-    without a roll of the same index in the other solve keeps its place; single solves are left as they are.
+    without a roll of the same index in the other solve keeps its place (as does any but the last realization roll
+    of a stochastic roll two solves would realize: the registry gives one per solve); single solves are left as they
+    are.
     """
     rolls: dict[str, dict[int, str]] = {}
     for name in order:
         match = _ROLL_NAME.match(name)
         if match:
             rolls.setdefault(match.group("base"), {})[int(match.group("idx"))] = name
-    parents: dict[str, str] = {}
+    follower: dict[str, str] = {}   # stochastic roll -> the realization roll right after it (one per roll)
     for realization, parent in realization_parent.items():
         realization_rolls = rolls.get(realization) or {}
         for idx, parent_roll in (rolls.get(parent) or {}).items():
             if idx in realization_rolls:
-                parents[realization_rolls[idx]] = parent_roll
-    if not parents:
+                follower[parent_roll] = realization_rolls[idx]
+    if not follower:
         return list(order), {}, {}
-    follower = {parent_roll: roll for roll, parent_roll in parents.items()}
+    parents = {roll: parent_roll for parent_roll, roll in follower.items()}
     interleaved: list[str] = []
     for name in order:
         if name in parents:

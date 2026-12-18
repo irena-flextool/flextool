@@ -11,8 +11,8 @@ hours.  A point in time is a :class:`TimePoint` ``(rank, hour)``; points order b
 
 **Totals** (:data:`TOTALS`): running sums per period that limits count against (the realized CO2, the commodity
 bought per ladder tier, the simulated hours, the net flow of a flow group, the energy drawn from a storage an upper
-solve caps by fix_usage, the terms of a period_total user constraint).  A sub-solve writes one increment per (quantity, keys, base period): the sum over its
-realized cells in that period (summing per cell would re-associate the float sums).  :meth:`total` folds
+solve caps by fix_usage, the terms of a period_total user constraint).  A sub-solve writes one increment per quantity: per (keys, base period) the sum
+over its realized cells in that period (summing per cell would re-associate the float sums).  :meth:`total` folds
 the increments written before the reader started (a realization sibling: before its parent started), in write order.
 Run order, not the reader's first step, bounds what a running total holds: a solve may hold periods that earlier
 solves realized (a co2_max_total solve sees every period), and the realized cells the solves of a run write are

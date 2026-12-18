@@ -564,9 +564,9 @@ class SolveConfig:
         # ``<solve>__realized_dispatch``) and :meth:`register_realization_solve`
         # (an author-declared deterministic solve right after its parent, see
         # ``solve._realization.configured_realization_solve``).  Consumers:
-        # roll interleaving, the PIN translation, the realized timeline siblings and
-        # the realized-branch projection in ``_run_model``, the fix_online
-        # producer and the silent last-wins pair.  The realization solve is
+        # roll interleaving, the handoff source (the solve it realizes), the realized
+        # timeline siblings and the realized-branch projection in ``_run_model``, and
+        # the silent last-wins pair.  The realization solve is
         # deterministic (no ``stochastic_branches``), so
         # ``create_stochastic_periods`` leaves its
         # ``solve_branch__time_branch`` scaffolding empty; the projection post-pass
@@ -1595,9 +1595,8 @@ class SolveConfig:
         """Register the author-declared *realization_solve* as the realization solve of *parent*.
 
         The solve keeps its authored configuration; registering it gives it the same treatment as an
-        engine-spawned sibling: it takes its parent's pins (investment, NA-tied units online), the
-        stochastic parameters projected onto the parent's realized branch, and the parent's realized
-        window through a silent last-wins.
+        engine-spawned sibling: it takes its parent's handoff (the investments), the stochastic parameters
+        projected onto the parent's realized branch, and the parent's realized window through a silent last-wins.
         """
         self.realized_dispatch_parent[realization_solve] = parent
 
