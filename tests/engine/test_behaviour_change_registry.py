@@ -58,7 +58,9 @@ def test_guard_catches_a_release_without_filled_entries() -> None:
 
 
 def test_migration_markers_are_registered() -> None:
-    """Every marker the database upgrade writes has a registry entry (else its notice could never print)."""
+    """Every marker a database upgraded to the current version can carry has a registry entry (else its notice
+    could never print).  v83's ``separate_dispatch_realization_looks_ahead`` is not one: step 88 turns its solves into
+    market designs and removes the marker with its retired notice (``test_rerun_convergence`` checks it is gone)."""
     assert db_migration.BEHAVIOUR_CHANGE_MARKER_PREFIX == MARKER_PREFIX
     written = set(v77._V77_UNCONDITIONAL_MARKERS) | {"storage_default_fix_nothing",
                                                               "storage_fix_method_rewritten",
@@ -88,9 +90,9 @@ def test_migration_markers_are_registered() -> None:
                                                               v86.V86_LIFETIME_MARKER,
                                                               v86.V86_SCHEDULE_MARKER,
                                                               v86.V86_PLAN_START_MARKER,
-                                                              v83.V83_WITHIN_SOLVE_MARKER,
-                                                              v83.V83_SEPARATE_DISPATCH_MARKER}
+                                                              v83.V83_WITHIN_SOLVE_MARKER}
     assert written <= set(BEHAVIOUR_CHANGES)
+    assert v83.V83_SEPARATE_DISPATCH_MARKER not in BEHAVIOUR_CHANGES
 
 
 def test_gui_upgrade_message_classification() -> None:
