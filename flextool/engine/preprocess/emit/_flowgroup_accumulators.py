@@ -23,8 +23,8 @@ them, the run's hours of it, item 1071).  Every period the solve realizes gets a
 no flow, so the hours count.
 
 ``realized_dispatch`` holds no cell of a stochastic fan: only the jump is carried, and the jump of a split
-realization roll under the period label.  A ``separate_dispatch`` parent passes the prior carrier on
-(``is_dispatch_sibling_parent``): its realized-dispatch sibling re-solves the same window and carries it.
+realization roll under the period label.  The parent of a realization solve passes the prior carrier on
+(``is_dispatch_sibling_parent``): its realization solve re-solves the same window and carries it.
 """
 from __future__ import annotations
 

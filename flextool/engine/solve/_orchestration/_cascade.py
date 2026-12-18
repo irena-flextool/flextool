@@ -314,12 +314,12 @@ def _drive_cascade(
         if _all_us_df.height > 0:
             _cip.put("input/p_all_entity_unitsize", _all_us_df)
 
-    # W4b — register the engine-automatic realized-dispatch sibling for
-    # every eligible ``separate_dispatch`` top-level solve, BEFORE
-    # ``native_run_model`` expands the solve tree.  Dual in-memory
-    # registration onto the DRIVING config (``runner.state.solve``) and
-    # the cascade reader so the sibling takes the full override path.
-    # No-op (and byte-parity) when no solve authors separate_dispatch.
+    # W4b — register the realization solve of every top-level stochastic
+    # solve that needs one, BEFORE ``native_run_model`` expands the solve
+    # tree.  Dual in-memory registration onto the DRIVING config
+    # (``runner.state.solve``) and the cascade reader so an engine-added
+    # sibling takes the full override path.  No-op (and byte-parity) when
+    # no solve needs one.
     _spawn_realized_dispatch_siblings(
         runner.state.solve, cascade_db_reader, _drive_logger,
         timeline_cfg=runner.state.timeline, cascade_solve_cfg=state.solve,
@@ -943,12 +943,9 @@ def _drive_cascade(
             _guard_base = re.sub(r"_roll_\d+$", "", complete_solve_name)
             _invest_branching_raw_guard(state.solve, _guard_base)
             # W4 Slice 1 Guard (authoritative): reject an unrecognised
-            # dispatch_realization_method, or an unsupported
-            # 'separate_dispatch', for any solve that RUNS — including each
-            # roll of a rolling solve and each contained/chained solve —
-            # before building its FlexData/LP.  Omitting this site would let
-            # a contained/chained solve authoring 'separate_dispatch' run
-            # without its realization solve.
+            # dispatch_realization_method for any solve that RUNS — including
+            # each roll of a rolling solve and each contained/chained solve —
+            # before building its FlexData/LP.
             _dispatch_realization_raw_guard(state.solve, _guard_base)
             # Cross-level eviction — release any EXHAUSTED prior solve-level's
             # live HiGHS instance + flex_data_provider BEFORE this solve builds
@@ -1095,8 +1092,8 @@ def _drive_cascade(
                 _unit_level,
                 self.state.solve.reduce_system_detail_for(complete_solve_name),
             )
-            # Obligations carried in from an earlier solve (minimum up-time, realization pins) yield to an
-            # outage that solve did not see (W-0592), judged on the reduced data and after the coarse frames.  A
+            # The minimum up-time carried in from an earlier solve yields to an outage that solve did not see
+            # (W-0592), judged on the reduced data and after the coarse frames.  A
             # roll of a market stage first lowers the fixes of its design to its own data (flex_data._fix_caps; the
             # ledger keeps the lowered values, _run_model) and afterwards leaves out the minimum up / down time
             # rows between fixed values.
@@ -1191,8 +1188,7 @@ def _drive_cascade(
             # falling back to a predecessor of 0.
             check_online_ramp_carry(data)
 
-            # A realization solve fixes the stochastic solve's investments
-            # and pins the units online of its _fix_in_uc processes to the NA-tied values: name
+            # A realization solve fixes the stochastic solve's investments: name
             # the hard-balance node the realized data cannot balance before
             # the LP is built.
             if complete_solve_name in (
@@ -1208,7 +1204,7 @@ def _drive_cascade(
                 _base = re.sub(r"_roll_\d+$", "", _parent)
                 # The rolls of a rolling solve build no investment, whatever it authors (_recursive_solve warns).
                 note_realization_inherits_nothing(
-                    data, complete_solve_name, _parent, is_investment_solve(self.state.solve, _base))
+                    complete_solve_name, _parent, is_investment_solve(self.state.solve, _base))
             _window_check = getattr(self.state, "current_committed_window_check", None)
             if _window_check is not None:
                 from flextool.engine.solve._realization import check_committed_window_realized

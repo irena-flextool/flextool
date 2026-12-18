@@ -100,24 +100,17 @@ def _forecast_star(d) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
 
 
 def na_role(d) -> str:
-    """The non-anticipativity role of the solve: ``"uc_only"`` or ``"full"``.
+    """The non-anticipativity role of the solve: ``"market"`` or ``"full"``.
 
-    ``"uc_only"`` (``d.na_online_fix_in_uc``, from ``solve_data/na_online_fix_in_uc``): solve (1) of
-    ``dispatch_realization_method`` ``separate_dispatch``, single or rolling.  It makes, and so ties across the
-    forecasts, only the decisions the realization solve takes over: the units online of the ``_fix_in_uc`` units
-    (``process_online_fix_in_uc``).  Storage use, the first state, block starts and reserves are decided per
-    forecast; the realization solve decides them again.  The free start level of a ``bind_forward_only`` stochastic
-    node is the present state, so ``storage_state_fan_start`` still ties it; a cyclic node's level
-    (``bind_within_period`` / ``bind_within_solve``) is part of its cycle and stays per forecast.  ``"full"``: every
-    dispatch tie.  ``"market"`` (``d.na_market_ties``, from ``solve_data/market_ties``): a roll of a stochastic
-    planning stage of a market design ties what its stage fixes for the later stages (``fixes``): the units online,
-    reserve awards and signed flows of the fixed arcs of the processes of each fixed decision type, except where the
-    roll holds a fix of an earlier stage already (that fix holds every forecast); like ``uc_only`` it ties no storage
-    use, first state or block start (a later stage decides them again).  The investment ties
-    (:func:`add_invest_constraints`) do not depend on the role.
+    ``"full"``: every dispatch tie.  ``"market"`` (``d.na_market_ties``, from ``solve_data/market_ties``): a roll of a
+    stochastic planning stage of a market design ties what its stage fixes for the later stages (``fixes``): the
+    units online, reserve awards and signed flows of the fixed arcs of the processes of each fixed decision type,
+    except where the roll holds a fix of an earlier stage already (that fix holds every forecast).  It ties no
+    storage use, first state or block start and no other reserve (a later stage decides them again).  The free start
+    level of a ``bind_forward_only`` stochastic node is the present state, so ``storage_state_fan_start`` still ties
+    it; a cyclic node's level (``bind_within_period`` / ``bind_within_solve``) is part of its cycle and stays per
+    forecast.  The investment ties (:func:`add_invest_constraints`) do not depend on the role.
     """
-    if getattr(d, "na_online_fix_in_uc", False):
-        return "uc_only"
     return "market" if getattr(d, "na_market_ties", None) is not None else "full"
 
 
@@ -191,7 +184,7 @@ def _state_first_cells(star, tie_dt, stoch_nodes, v_state) -> "pl.DataFrame | No
 
 def storage_state_first_cells(b: "_Build") -> "pl.DataFrame | None":
     """``(n, d, b, t)``: the rows non_anticipativity_storage_state_first has in this build (the same guards as
-    :func:`add_dispatch_constraints`); None when it has none (always under the ``uc_only`` and ``market`` roles).
+    :func:`add_dispatch_constraints`); None when it has none (always under the ``market`` role).
     ``model.core._storage_state._eq_storage_state_fan_start`` leaves the root pairs these rows tie out."""
     d = b.d
     if na_role(d) != "full":
@@ -207,8 +200,8 @@ def storage_state_first_cells(b: "_Build") -> "pl.DataFrame | None":
 def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
                      only: "pl.DataFrame | None" = None, fixed: "pl.DataFrame | None" = None) -> None:
     """The units-online ties non_anticipativity_online_{integer,linear}: of every online process when ``only`` is
-    None, else (``(p,)`` with rows, the ``uc_only`` role's process_online_fix_in_uc, the ``market`` role's fixed
-    processes) of just those processes; without the cells ``(p, d, t)`` of ``fixed`` on either side."""
+    None, else (``(p,)`` with rows, the ``market`` role's fixed processes) of just those processes; without the cells
+    ``(p, d, t)`` of ``fixed`` on either side."""
     d, m = b.d, b.m
 
     # ─── EQ. ─── non_anticipativity_online_{integer,linear} ──────────────────
@@ -216,17 +209,13 @@ def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
     # v_online[p,d,t] − v_online[p,b,t] = 0
     #   ∀ p ∈ process_online_{integer,linear}, (d,b) ∈ forecast star, (d,t) ∈ tied steps,
     #     (p,d,t) and (p,b,t) ∈ p_online_dt
-    #   role uc_only (na_role, solve (1) of separate_dispatch): only p ∈ process_online_fix_in_uc
     #   role market (na_role, a roll of a stochastic planning stage): only p the stage fixes the units online of,
     #     (p,d,t) and (p,b,t) ∉ p_fix_online
     # Units online are the same in every forecast over the tied steps, the committed section decided before the
     # forecast is known (inside a fan: the committed cells of its period label, solve_data/committed_in_fan).
     # With no tied step (an investment solve, whose forecasts operate each on their own from the reveal, or a rolling
     # fan only in the look-ahead) they are free.
-    # Solve (1) of separate_dispatch commits only what its realization solve takes over (the fix_online pins of the
-    # _fix_in_uc units); the realization solve decides the other units online again with the realized data, so
-    # they are free per forecast here.  A roll of a stochastic planning stage of a market design likewise ties only
-    # the units online it fixes for the later stages, over its jump or its fixing window, whichever ends later
+    # A roll of a stochastic planning stage of a market design ties only the units online it fixes for the later stages, over its jump or its fixing window, whichever ends later
     # (solve_data/market_tie_cells); a cell it holds by an earlier stage's fix is held in every forecast by that fix
     # (online_fix_eq), which may be lowered per forecast.
     # A coarse process (processCoarse) is tied once per coarse step, at its first fine step: it is coarse only where
@@ -269,20 +258,14 @@ def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
 
 def add_dispatch_constraints(b: "_Build") -> None:
     """Tie storage use, units online and reserves across the forecast branches of each anchor period; under the
-    ``uc_only`` role (:func:`na_role`) only the units online of the ``_fix_in_uc`` units."""
+    ``market`` role (:func:`na_role`) only what the stage fixes."""
     d = b.d
     if not _has_rows(d.period_branch_full) or not _has_rows(d.dt_non_anticipativity):
         return
     star, tie_dt = _forecast_star(d)
     if star is None or not _has_rows(tie_dt):
         return
-    role = na_role(d)
-    if role == "uc_only":
-        # No _fix_in_uc process (None: _projection._AUTHORITATIVE_SETS): nothing is tied.
-        if _has_rows(d.process_online_fix_in_uc):
-            _add_online_ties(b, star, tie_dt, d.process_online_fix_in_uc)
-        return
-    if role == "market":
+    if na_role(d) == "market":
         _add_market_ties(b, star, tie_dt)
         return
     m = b.m
@@ -302,7 +285,7 @@ def add_dispatch_constraints(b: "_Build") -> None:
     #   ∀ n ∈ nodes of groupStochastic (structural_group_node: a built-in storage's state node with its node)
     #     ∩ nodeBalance, (d,b) ∈ forecast star, (d,t) ∈ tied steps
     #   section only for p ∈ process_min_load_eff (v_online = v_online_linear or v_online_integer)
-    #   role full only (na_role; not in solve (1) of separate_dispatch)
+    #   role full only (na_role; not in a roll of a stochastic planning stage)
     # The net flow into a stochastic node is the same in every forecast over the tied steps: exactly the flow
     # terms of nodeBalance_eq, built by the same helper (_balance_terms.balance_flow_terms).  It ties the flows,
     # not v_state, and leaves out the balance slacks: they could otherwise absorb a flow difference.  The

@@ -502,7 +502,7 @@ class SolveConfig:
         )
 
         # v75 per-solve dispatch-realization method (solve-name ->
-        # "within_solve"/"separate_dispatch"/"deterministic"); only authored
+        # "within_solve"/"deterministic"); only authored
         # solves appear.  Resolved at access time via
         # :meth:`dispatch_realization_method_for` (absent -> "deterministic").
         self.dispatch_realization_method: dict = (
@@ -577,7 +577,7 @@ class SolveConfig:
         # no-op, preserving byte-parity on deterministic fixtures).
         self.realized_dispatch_parent: dict[str, str] = {}
 
-        # The realization roll R_k of each roll of a rolling within_solve / separate_dispatch solve
+        # The realization roll R_k of each roll of a rolling within_solve solve
         # (``solve._realization_tail``), keyed by sub-solve: its plan (``RollTail``) and the ``stochastic_branches``
         # rows it reads (a list in database order).  Set by ``native_run_model`` before the stochastic expansion;
         # empty without realization rolls (the readers then take the complete solve's rows).
@@ -1804,24 +1804,22 @@ class SolveConfig:
     def dispatch_realization_method_for(self, solve_name: str) -> str:
         """Resolve ``solve.dispatch_realization_method`` for *solve_name*.
 
-        Returns the normalised lower-case member: ``"deterministic"``,
-        ``"within_solve"`` or ``"separate_dispatch"``.  Absent / blank ->
+        Returns the normalised lower-case member: ``"deterministic"`` or
+        ``"within_solve"``.  Absent / blank ->
         ``"deterministic"``, the shipped default: like every ``solve``
         parameter of this class, the definition default is not read, so the
         fall-back is hard-coded.  An unrecognised value also reads
         ``"deterministic"`` here; ``_dispatch_realization_raw_guard`` refuses
         it before the solve runs.  An investment solve (:func:`is_investment_solve`) does not read the
-        method: it reads ``"within_solve"`` (it solves its forecasts; a ``separate_dispatch`` there is ignored,
-        warning W-0640 from :meth:`apply_deterministic_realization`).  Authoring case is ignored.  Without
+        method: it reads ``"within_solve"`` (it solves its forecasts).  Authoring case is ignored.  Without
         ``stochastic_branches``, ``deterministic`` and ``within_solve`` give
-        the same model (``separate_dispatch`` needs a ``realized: yes``
-        branch).
+        the same model.
         """
         if is_investment_solve(self, solve_name):
             return "within_solve"
         raw = self.dispatch_realization_method.get(solve_name)
         value = "" if raw is None else str(raw).strip().lower()
-        return value if value in ("within_solve", "separate_dispatch") else "deterministic"
+        return value if value == "within_solve" else "deterministic"
 
     def apply_deterministic_realization(self) -> None:
         """Make each solve with ``stochastic_branches`` that runs ``deterministic`` a deterministic solve.
@@ -1832,12 +1830,12 @@ class SolveConfig:
         :meth:`invest_branching_method_for` reads it as ``operations_only``.  A dispatch solve runs ``deterministic`` when its method is blank,
         absent or ``deterministic``, with one warning W-0593 per database solve (a solve of a 2-D period map is named
         by the solve the user wrote).  An investment solve (:func:`is_investment_solve`) never does: it does not read
-        the method and solves its forecasts; a ``separate_dispatch`` on it is ignored with one warning W-0640 per
-        database solve.  Raises :class:`FlexToolConfigError` naming the solve when no
+        the method and solves its forecasts.  Raises :class:`FlexToolConfigError` naming the solve when no
         row says ``realized: yes`` (the same exact match as the stochastic pass), or when the ``realized: yes``
         rows name more than one branch (one realized series per solve, as for ``within_solve``).  Only a blank,
         absent or ``deterministic`` value counts; an unknown value is left for ``_dispatch_realization_raw_guard``.
-        Over the solves the model runs (:meth:`solves_in_run`, after the 2-D map split)."""
+        A market design's own ``stochastic_branches`` are dropped (it is not solved; its stages read theirs).  Over
+        the solves the model runs (:meth:`solves_in_run`, after the 2-D map split)."""
         from flextool import run_warnings
 
         warned: set[str] = set()
@@ -1849,10 +1847,12 @@ class SolveConfig:
             # deterministic.
             method = str("" if raw is None else raw).strip().lower()
             name = self.map2d_duplicate_of.get(s, (s,))[0]
+            if self.solve_modes.get(s) == MARKET_DESIGN:
+                # A market design is not solved itself: its stages read their own branches, so its own are not read
+                # (an upgraded separate_dispatch solve keeps them).
+                self.stochastic_branches.pop(s, None)
+                continue
             if is_investment_solve(self, s):
-                if method == "separate_dispatch" and name not in warned:
-                    warned.add(name)
-                    run_warnings.warn("W-0640", solve=name)
                 continue
             if not rows or method not in ("", "deterministic"):
                 continue
@@ -1862,8 +1862,8 @@ class SolveConfig:
                     f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic (the "
                     "default of a dispatch solve since FlexTool 4.7.0), "
                     "but no branch with realized: yes. Mark the branch that holds "
-                    "the realized data with realized: yes, or set dispatch_realization_method within_solve or "
-                    "separate_dispatch to solve the forecasts.")
+                    "the realized data with realized: yes, or set dispatch_realization_method within_solve to "
+                    "solve the forecasts.")
             if len(realized) > 1:
                 raise FlexToolConfigError(
                     f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic, and its "

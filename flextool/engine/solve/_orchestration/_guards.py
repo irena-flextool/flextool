@@ -25,144 +25,43 @@ def _invest_branching_raw_guard(solve_cfg, base_name: str) -> None:
             + ", ".join(f"'{m}'" for m in INVEST_SOLVE_BRANCHING_METHODS) + " (the first is the default).")
 
 
-def _rolling_realization_fix(separate_dispatch: bool, stochastic: bool) -> str:
-    """The way out of the nested / containing errors once the solves stay where they are: a ``separate_dispatch``
-    solve needs its ``realized: yes`` branch (removing it stops the run for that), so it changes the method; a
-    solve with a designation (no ``separate_dispatch``) can drop the designation."""
-    if not separate_dispatch:
-        return "remove its realized: yes branch"
-    if stochastic:
-        return ("set its dispatch_realization_method to deterministic (the solve then reads only its realized: yes "
-                "branch)")
-    return "set its dispatch_realization_method to deterministic"
-
-
-def _rolling_containing_error(solve: str, *, separate_dispatch: bool = False,
-                              stochastic: bool = True) -> FlexToolConfigError:
-    """A rolling stochastic solve that contains other solves cannot have its jumps realized (4.7.0).
-    *separate_dispatch*: the solve authors that method (the raw guard); *stochastic*: it has
-    ``stochastic_branches``."""
-    kind = "rolling stochastic solve" if stochastic else "rolling solve"
-    method = " with dispatch_realization_method separate_dispatch" if separate_dispatch else ""
-    why = (f"FlexTool 4.7.0 cannot yet realize the jumps of a {kind} that contains other solves." if stochastic else
-           "FlexTool 4.7.0 cannot yet add the realization solve that separate_dispatch needs to a rolling solve "
-           "that contains other solves.")
+def _rolling_containing_error(solve: str) -> FlexToolConfigError:
+    """A rolling stochastic solve that contains other solves cannot have its jumps realized (4.7.0)."""
     return FlexToolConfigError(
-        f"Solve '{solve}' is a {kind}{method} that contains other solves (contains_solves). {why} Move the solves it "
-        f"contains out of its contains_solves, or {_rolling_realization_fix(separate_dispatch, stochastic)}."
+        f"Solve '{solve}' is a rolling stochastic solve that contains other solves (contains_solves). FlexTool "
+        "4.7.0 cannot yet realize the jumps of a rolling stochastic solve that contains other solves. Move the "
+        "solves it contains out of its contains_solves, or remove its realized: yes branch."
     )
 
 
-def _rolling_nested_error(solve: str, *, separate_dispatch: bool = False,
-                          stochastic: bool = True) -> FlexToolConfigError:
-    """A rolling stochastic solve nested in another solve cannot have its jumps realized (4.7.0).  Keywords as
-    :func:`_rolling_containing_error`."""
-    kind = "rolling stochastic solve" if stochastic else "rolling solve"
-    method = " with dispatch_realization_method separate_dispatch" if separate_dispatch else ""
-    why = (f"FlexTool 4.7.0 cannot yet realize the jumps of a nested {kind}." if stochastic else
-           "FlexTool 4.7.0 cannot yet add the realization solve that separate_dispatch needs to a nested rolling "
-           "solve.")
+def _rolling_nested_error(solve: str) -> FlexToolConfigError:
+    """A rolling stochastic solve nested in another solve cannot have its jumps realized (4.7.0)."""
     return FlexToolConfigError(
-        f"Solve '{solve}' is a {kind}{method} nested inside another solve's contains_solves. {why} Make it a "
-        f"top-level solve, or {_rolling_realization_fix(separate_dispatch, stochastic)}."
+        f"Solve '{solve}' is a rolling stochastic solve nested inside another solve's contains_solves. FlexTool "
+        "4.7.0 cannot yet realize the jumps of a nested rolling stochastic solve. Make it a top-level solve, or "
+        "remove its realized: yes branch."
     )
 
 
 def _dispatch_realization_raw_guard(solve_cfg, base_name: str) -> None:
-    """W4 Guard — validate a non-default ``dispatch_realization_method``.
+    """Validate an authored ``dispatch_realization_method``: ``deterministic`` (the shipped default: a solve with
+    ``stochastic_branches`` reads only its ``realized: yes`` branch, ``SolveConfig.apply_deterministic_realization``)
+    or ``within_solve``.  (``separate_dispatch`` is a two-stage market design since data version 89, which the
+    upgrade writes.)
 
-    ``solve.dispatch_realization_method`` selects how realized operations
-    are produced.  ``'deterministic'`` (the shipped default: a solve with
-    ``stochastic_branches`` reads only its ``realized: yes`` branch,
-    ``SolveConfig.apply_deterministic_realization``) and ``'within_solve'``
-    are always allowed.  ``'separate_dispatch'`` (W4b) — the
-    engine automatically registers a realization solve
-    ``<solve>__realized_dispatch`` that takes the full
-    invest→dispatch handoff + last-wins path — is accepted for a
-    TOP-LEVEL ``single_solve`` or ``rolling_window`` solve that contains no
-    solves and has a ``realized: yes`` branch.  A solve that itself
-    ``contains_solves`` children, or one nested inside another's
-    ``contains_solves``, is rejected; a rolling one with the 4.7.0 texts of
-    a rolling stochastic solve whose jumps cannot be realized.  On an
-    investment solve it is not read (``is_investment_solve``; warning
-    W-0640), so it is not checked there.
-
-    The guard reads the RAW authored value rather than the resolver's
-    output: :meth:`SolveConfig.dispatch_realization_method_for` silently
-    collapses any UNRECOGNISED value (a typo) to ``'deterministic'``, so an
-    authoring-time check must inspect the raw dict.  Blank / absent
-    tolerate-as-default.  No-op when the solve authors nothing.
-
-    ``solve_modes`` / ``contains_solves`` are read with ``getattr`` +
-    ``.get`` defaults so partial unit-test stubs (which may carry only
-    ``model_solve`` + ``dispatch_realization_method``) don't raise.
+    The guard reads the RAW authored value rather than the resolver's output:
+    :meth:`SolveConfig.dispatch_realization_method_for` silently collapses any UNRECOGNISED value (a typo) to
+    ``'deterministic'``, so an authoring-time check must inspect the raw dict.  Blank / absent tolerate-as-default.
     """
     raw = solve_cfg.dispatch_realization_method.get(base_name)
     if raw is None:
         return
-    val = str(raw).strip().lower()
-    if val in ("", "deterministic", "within_solve"):
+    if str(raw).strip().lower() in ("", "deterministic", "within_solve"):
         return
-    if val != "separate_dispatch":
-        # Typo / unknown value — unchanged hard-reject.
-        raise FlexToolConfigError(
-            f"Solve '{base_name}' sets dispatch_realization_method='{raw}' — "
-            f"unrecognised value.  Supported: 'deterministic' (default), "
-            f"'within_solve' and 'separate_dispatch'."
-        )
-    # separate_dispatch on an investment solve: not read (W-0640, SolveConfig.apply_deterministic_realization).
-    from flextool.engine.input._solve_config import is_investment_solve
-
-    if is_investment_solve(solve_cfg, base_name):
-        return
-    # separate_dispatch — eligible ONLY for a single top-level single_solve.
-    solve_modes = getattr(solve_cfg, "solve_modes", {}) or {}
-    model_solve = getattr(solve_cfg, "model_solve", {}) or {}
-    contains_solves = getattr(solve_cfg, "contains_solves", {}) or {}
-    top_level: set = set()
-    for _solves in model_solve.values():
-        top_level.update(_solves)
-    nested: set = set()
-    for _children in contains_solves.values():
-        if isinstance(_children, (list, tuple, set)):
-            nested.update(_children)
-        elif _children is not None:
-            nested.add(_children)
-    mode = solve_modes.get(base_name, "single_solve")
-    stochastic = bool((getattr(solve_cfg, "stochastic_branches", None) or {}).get(base_name))
-    if mode == "rolling_window" and contains_solves.get(base_name):
-        raise _rolling_containing_error(base_name, separate_dispatch=True, stochastic=stochastic)
-    if mode == "rolling_window" and base_name in nested:
-        raise _rolling_nested_error(base_name, separate_dispatch=True, stochastic=stochastic)
-    reasons: list[str] = []
-    if mode not in ("single_solve", "rolling_window"):
-        reasons.append(
-            f"it runs under solve_mode='{mode}' (separate_dispatch needs a "
-            f"single_solve or rolling_window)"
-        )
-    if base_name not in top_level:
-        reasons.append("it is not a top-level solve in model.solves")
-    if contains_solves.get(base_name):
-        reasons.append("it has contained solves (contains_solves)")
-    if base_name in nested:
-        reasons.append("it is nested inside another solve's contains_solves")
-    if reasons:
-        raise FlexToolConfigError(
-            f"Solve '{base_name}' sets "
-            f"dispatch_realization_method='separate_dispatch', which is only "
-            f"supported for a top-level solve that contains no solves, but "
-            + "; ".join(reasons)
-            + "."
-        )
-    # The separate realized dispatch solve dispatches the realized branch: without a ``realized: yes`` row in
-    # stochastic_branches there is nothing to realize.
-    rows = (getattr(solve_cfg, "stochastic_branches", None) or {}).get(base_name) or []
-    if not any(len(row) > 3 and str(row[3]).strip().lower() == "yes" for row in rows):
-        raise FlexToolConfigError(
-            f"Solve '{base_name}' sets dispatch_realization_method='separate_dispatch', which runs a separate "
-            f"dispatch solve of the realized branch, but its stochastic_branches have no branch with realized: "
-            f"yes. Mark the branch to realize with realized: yes."
-        )
+    raise FlexToolConfigError(
+        f"Solve '{base_name}' sets dispatch_realization_method='{raw}' — "
+        f"unrecognised value.  Supported: 'deterministic' (default) and 'within_solve'."
+    )
 
 
 def _spawn_realized_dispatch_siblings(
@@ -171,9 +70,7 @@ def _spawn_realized_dispatch_siblings(
     """Register the realization solve of every stochastic top-level solve
     that needs one (``solve._realization``).
 
-    * a solve authoring ``dispatch_realization_method = separate_dispatch``
-      gets an engine-automatic deterministic realized-dispatch sibling;
-    * otherwise a solve followed in ``model.solves`` by an author-declared
+    * a solve followed in ``model.solves`` by an author-declared
       realization solve (``configured_realization_solve``) has that solve
       registered (``SolveConfig.register_realization_solve``);
     * otherwise a single_solve / rolling_window solve whose ``realized: yes``
@@ -188,16 +85,16 @@ def _spawn_realized_dispatch_siblings(
     ════════════════════════════════════════════════════════════════════
     REALIZED-DISPATCH FEATURE MAP (the single anchor for all touch-points)
     ════════════════════════════════════════════════════════════════════
-    The ``separate_dispatch`` feature (spec ``stochastics_reassessment.md``
-    §B/§H; slices W4a-W4d) is split across these pieces — THIS function is
+    The engine-added realization solve (spec ``stochastics_reassessment.md``
+    §B/§H; slices W4a-W4d; its ``separate_dispatch`` trigger became a market
+    design in data version 89) is split across these pieces — THIS function is
     the entry point that ties them together:
 
     * schema (W4a): ``solve.dispatch_realization_method`` {within_solve,
-      separate_dispatch, deterministic (v83, no realization solve: the
-      solve reads its realized branch, ``apply_deterministic_realization``)} — migration ``_migrate_v75_...``, accessor
+      deterministic (v83, no realization solve: the solve reads its realized
+      branch, ``apply_deterministic_realization``)}, accessor
       ``SolveConfig.dispatch_realization_method_for``.
-    * validation: ``_dispatch_realization_raw_guard`` (both wired sites) —
-      accepts separate_dispatch for a top-level single or rolling solve that contains no solves.
+    * validation: ``_dispatch_realization_raw_guard`` (both wired sites).
     * registration (W4b): THIS function → for each eligible parent, a DUAL
       in-memory registration of the sibling ``<parent>__realized_dispatch``:
         - ``SpineDbReader.register_derived_solve`` — clones every RAW Spine
@@ -252,11 +149,6 @@ def _spawn_realized_dispatch_siblings(
     injected, so it correctly no-ops for the sibling, which authors no
     ``dispatch_realization_method`` — no infinite re-spawn.)
 
-    ``separate_dispatch`` eligibility was already validated by
-    :func:`_dispatch_realization_raw_guard` at both wired sites; this
-    re-selects the same eligible parents from the driving config so the
-    two stay in lockstep.
-
     The sibling name is ``f"{parent}__realized_dispatch"`` — the DOUBLE
     underscore keeps it NON-period-like so the synthetic resolver's
     ``<base>_<anchor>`` split can never mistake the ``__realized_dispatch``
@@ -299,8 +191,7 @@ def _spawn_realized_dispatch_siblings(
         # (_realization_tail.announce_realization_notices).
         eligible.append((solve, why))
 
-    # Spawn list: every separate_dispatch solve (authored), then every
-    # designated solve (a ``realized: yes`` branch) without a configured realization solve.  Each
+    # Spawn list: every designated solve (a ``realized: yes`` branch) without a configured realization solve.  Each
     # entry carries the reason the error messages below name.
     eligible: list[tuple[str, str]] = []
     deterministic = getattr(solve_cfg, "deterministic_branches", None) or {}
@@ -312,19 +203,8 @@ def _spawn_realized_dispatch_siblings(
         roll_method = _realization_tail.realization_roll_method(solve_cfg, p)
         if roll_method == "within_solve":
             # Each roll of a rolling within_solve solve is its own realization roll (``_realization_tail``): it
-            # realizes its jump and looks ahead after it, so no realization solve is added.  (W-0635 / W-0636:
+            # realizes its jump and looks ahead after it, so no realization solve is added.  (W-0635:
             # native_run_model, once the plans have passed their checks.)
-            continue
-        if solve_cfg.dispatch_realization_method_for(p) == "separate_dispatch":
-            if not (getattr(solve_cfg, "realized_periods", None) or {}).get(p):
-                # Nothing to realize (an invest-only solve): no realization solve.
-                if logger is not None:
-                    logger.info(
-                        "solve '%s' has dispatch_realization_method = separate_dispatch but no "
-                        "realized_periods: no realization solve is added (it would dispatch nothing)", p,
-                    )
-                continue
-            _add(p, "dispatch_realization_method='separate_dispatch'")
             continue
         configured = _realization.configured_realization_solve(solve_cfg, p)
         if configured is not None:

@@ -237,7 +237,8 @@ def test_a_deterministic_solve_is_not_described_as_stochastic() -> None:
     """``dispatch_realization_method`` deterministic (also when absent): the engine solves only the realized
     branch, so the facts name it and say the forecasts are not solved; without one the run stops."""
     assert model_facts._realization(None) == model_facts._realization("") == "deterministic"
-    assert model_facts._realization("separate_dispatch") == "separate_dispatch"
+    # The former separate_dispatch (a market design since data version 89) is no method: read as the default.
+    assert model_facts._realization("separate_dispatch") == "deterministic"
     assert model_facts._realization(" Within_Solve ") == "within_solve"
     # An investment solve does not read the method: it solves its forecasts whatever the value.
     assert [model_facts._realization(v, investment=True) for v in (None, "", "deterministic", "separate_dispatch")] \

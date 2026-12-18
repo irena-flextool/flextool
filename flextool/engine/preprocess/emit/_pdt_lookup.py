@@ -921,8 +921,8 @@ def _check_pre_reveal_reads_have_forecast(
         made = ", ".join(f"'{ts}'" for ts in dict.fromkeys(ts for d in periods for ts in tiers[d]))
         raise FlexToolConfigError(
             f"{_subject(kind, ent, labels)}, parameter '{param}': {solve_name} has stochastic_branches and "
-            "dispatch_realization_method deterministic, or realizes a jump of a rolling within_solve or "
-            "separate_dispatch solve, so it reads the value of the realized: yes branch "
+            "dispatch_realization_method deterministic, or realizes a jump of a rolling within_solve solve, "
+            "so it reads the value of the realized: yes branch "
             f"({branches}) as one timeline.  No realized series covers time step{'s' if len(steps_shown) > 1 else ''} "
             f"{shown} (period{'s' if len(periods) > 1 else ''} {period_names}); the realized series start at "
             f"analysis_time {made}.  Give the realized: yes branch values that cover these time steps, or give "

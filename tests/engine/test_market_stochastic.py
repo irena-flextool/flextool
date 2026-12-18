@@ -64,10 +64,6 @@ def wind_case(startup_method: str = "integer", times: tuple[str, ...] = TIMES):
     return entities, values, [("unit", "coal"), ("unit", "gas"), ("unit", "wind"), ("profile", "wp")]
 
 
-def separate_dispatch_case():
-    return wind_case("integer_fix_in_uc")
-
-
 def da(jump: float = 4.0, horizon: float = 4.0, **extra) -> dict:
     return {**stage(jump, horizon, fixes=fixes("online", "thermal"), stochastic_branches=branches(),
                     dispatch_realization_method="within_solve"), **extra}
@@ -129,28 +125,21 @@ def _objectives(steps: dict, prefix: str) -> list[float]:
     return [round(s.obj / YEAR, 6) for name, s in steps.items() if name.startswith(prefix)]
 
 
-@pytest.mark.parametrize("horizon", [4.0, 6.0])
-def test_two_stages_reproduce_separate_dispatch(tmp_path, horizon):
-    """The rolling separate_dispatch solve (coal ``integer_fix_in_uc``) is the design [da (within_solve, fixes the
-    units online of thermal), rt (the same jump and horizon)]: rt is deterministic when the horizon ends with the jump,
-    else a within_solve realization stage looking ahead with the forecasts made at the end of its jump."""
-    uc = {"solve_mode": "rolling_window", **stage(4.0, horizon, stochastic_branches=branches(),
-                                                  dispatch_realization_method="separate_dispatch")}
-    reference = run(tmp_path / "sd", separate_dispatch_case, {"uc": uc}, ["uc"])
-    real_time = rt(4.0, horizon) if horizon == 4.0 else rt(4.0, horizon, dispatch_realization_method="within_solve")
-    market = run(tmp_path / "md", wind_case, {"market": design("da", "rt"), "da": da(horizon=horizon),
-                                              "rt": real_time}, ["market"])
-    assert _objectives(market, "da_roll_") == _objectives(reference, "uc_roll_")
-    assert _objectives(market, "rt_roll_") == _objectives(reference, "uc__realized_dispatch_roll_")
-    assert len(_objectives(market, "rt_roll_")) == 2
-
-
-def test_a_stage_with_separate_dispatch_stops(tmp_path):
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    with pytest.raises(FlexToolConfigError, match="solve 'da'.*separate_dispatch"):
-        run(tmp_path, wind_case, {"market": design("da", "rt"),
-                                  "da": da(dispatch_realization_method="separate_dispatch"), "rt": rt()}, ["market"])
+@pytest.mark.parametrize("horizon, first", [(4.0, 6250.0), (6.0, 7750.0)])
+def test_two_stages_of_the_former_separate_dispatch(tmp_path, horizon, first):
+    """The form the data version 89 upgrade gives a rolling separate_dispatch solve (jump 4; coal was
+    ``integer_fix_in_uc``): [da (within_solve, fixes the units online of thermal), rt (the same jump and horizon,
+    within_solve)].  Roll 0 (decided at t01): coal is off at t01 (no demand) and tied online at t02..t04 (start-up
+    4 000), in da over the forecasts (high: coal 50 MW, low: 100 MW, weight 0.5 each), in rt on the realized wind
+    (coal 75 MW): over t02..t04 the expected 0.5 · (1 500 + 3 000) = 2 250 equals the realized 75 · 3 · 10 = 2 250,
+    so both are 6 250.  With horizon 6 both look ahead over t05..t06 with the forecasts made at t05, coal staying
+    online (10 < 30 of gas): + 0.5 · (50 + 100) · 2 · 10 = 1 500, 7 750.  Roll 1 (t05..t08, the horizon cut at the
+    clock end): coal online from the start, da 0.5 · (2 000 + 4 000) = 3 000 and rt 75 · 4 · 10 = 3 000."""
+    real_time = rt(4.0, horizon, dispatch_realization_method="within_solve")
+    market = run(tmp_path, wind_case, {"market": design("da", "rt"), "da": da(horizon=horizon),
+                                       "rt": real_time}, ["market"])
+    assert _objectives(market, "da_roll_") == [first, 3000.0]
+    assert _objectives(market, "rt_roll_") == [first, 3000.0]
 
 
 def test_a_fixed_flow_is_the_same_in_every_forecast(tmp_path):

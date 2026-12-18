@@ -181,13 +181,24 @@ def test_without_reserves_the_decision_types_are_online_and_flow(tmp_path) -> No
 
 
 def test_what_a_stage_needs_to_run(tmp_path) -> None:
-    """A stage runs on its own period_timeset; the realization realizes its realized_periods; a stage is no
-    separate_dispatch solve (the design dispatches separately through its stages)."""
-    msg = _error(tmp_path, intraday={"period_timeset": None, "dispatch_realization_method": "separate_dispatch"},
-                 real_time={"realized_periods": None})
+    """A stage runs on its own period_timeset; the realization realizes its realized_periods."""
+    msg = _error(tmp_path, intraday={"period_timeset": None}, real_time={"realized_periods": None})
     assert "solve 'intraday'" in msg and "no period_timeset" in msg
-    assert "solve 'intraday'" in msg and "dispatch_realization_method separate_dispatch" in msg
     assert "solve 'real_time'" in msg and "no realized_periods" in msg
+
+
+def test_a_single_solve_stage_decides_once(tmp_path) -> None:
+    """A stage with solve_mode single_solve rolls once over the rest of the clock: rolling_window with jump and
+    horizon ONCE (its own rolling times are not read), out of the nesting check (24 h day-ahead with a single-solve
+    intraday would not nest otherwise), and a fixing_duration shorter than its (infinite) jump is no error."""
+    from flextool.engine.input._market_config import ONCE, market_stage
+
+    cfg = _load(tmp_path, intraday={"solve_mode": "single_solve", "rolling_solve_jump": 5.0,
+                                    "fixing_duration": 3.0})
+    assert cfg.solve_modes["intraday"] == "rolling_window"
+    assert cfg.rolling_times["intraday"][:2] == [ONCE, ONCE]
+    stage = market_stage(cfg, "intraday")
+    assert (stage.jump, stage.horizon, stage.fixing_duration) == (ONCE, ONCE, 3.0)
 
 
 def test_a_contained_market_design_stops(tmp_path) -> None:

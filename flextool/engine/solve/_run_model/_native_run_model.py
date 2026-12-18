@@ -213,19 +213,21 @@ def native_run_model(state, solver) -> int:
     solve_builder.check_period_total_enforced()
 
     # ------------------------------------------------------------------
-    # 1b. OC1 rolling separate_dispatch — INTERLEAVE the dispatch sibling's
-    # rolls with its UC parent's rolls so the run order is
-    # ``[uc_roll_0, disp_roll_0, uc_roll_1, disp_roll_1, ...]``.  The sibling
-    # was spawned ROLLING (mirroring the parent — spawn_realized_dispatch_
-    # sibling), so expansion produced two parallel per-roll sequences
-    # concatenated (``[uc_0, uc_1, uc_2, disp_0, disp_1, disp_2]``); zip them
-    # by roll index.  This gives, via the linear last_captured_solve chain:
-    # uc_k's predecessor = disp_{k-1} (uc rolls forward on the realized
-    # dispatch), disp_k's predecessor = uc_k (the commitment pin).  Also
-    # record the PER-ROLL realized_dispatch_parent so the W4c projection +
-    # the fix_online producer key off the specific UC roll.  No-op for
-    # single-shot separate_dispatch (no ``_roll_`` names) and for plain
-    # rolling (no realized_dispatch_parent).
+    # 1b. A rolling realization solve — INTERLEAVE its rolls with the rolls of
+    # the stochastic solve it realizes, so the run order is
+    # ``[stoch_roll_0, real_roll_0, stoch_roll_1, real_roll_1, ...]``.  Such a
+    # realization solve (the engine-added one of a rolling within_solve solve
+    # that delayed units keep from realization rolls, or one the author
+    # declared, ``solve._realization``) mirrors its parent's rolls, so
+    # expansion produced two parallel per-roll sequences concatenated; zip
+    # them by roll index.  This gives, via the linear last_captured_solve
+    # chain: stoch_k's predecessor = real_{k-1} (it rolls forward on the
+    # realized dispatch), real_k's predecessor = stoch_k (the pin of the fixed
+    # capacity).  Also record the PER-ROLL realized_dispatch_parent so the W4c
+    # projection keys off the specific stochastic roll.  No-op for a single
+    # realization solve (no ``_roll_`` names), for plain rolling (no
+    # realized_dispatch_parent) and for a market design (its stage clock
+    # orders the rolls, ``_market_clock``).
     _rdp = getattr(state.solve, "realized_dispatch_parent", {})
     if _rdp:
         _roll_re = re.compile(r"^(?P<base>.+)_roll_(?P<idx>\d+)$")
@@ -239,31 +241,22 @@ def native_run_model(state, solver) -> int:
         for _sib_base, _par_base in list(_rdp.items()):
             _sib_rolls = _by_base.get(_sib_base)
             _par_rolls = _by_base.get(_par_base)
-            # A realization roll (``_realization_tail``) keeps the UC roll's whole horizon: it realizes the jump and
-            # looks ahead after it with the forecasts made at the jump end.
-            _rolls_ahead = (
-                _realization_tail.realization_roll_method(state.solve, _sib_base) == "separate_dispatch")
             if _sib_rolls and _par_rolls:
                 for _idx, _uc in _par_rolls.items():
                     _dp = _sib_rolls.get(_idx)
                     if _dp is not None:
                         _uc_to_disp[_uc] = _dp
                         _rdp[_dp] = _uc           # per-roll parent map
-                        # A realized-dispatch roll that is no realization roll
-                        # (``_rolls_ahead`` False: delayed units, recourse, ...,
-                        # ``_realization_tail.realization_roll_method``) realizes
-                        # ONLY its JUMP.  Its SOLVE
-                        # window is the realized (jump) time list instead of the
-                        # parent's full roll horizon: without forecasts after the
-                        # jump, the look-ahead has no realized data and no online
-                        # pin, so solving it forced spurious unserved load.
+                        # A realization roll here realizes ONLY its JUMP: its
+                        # SOLVE window is the realized (jump) time list instead
+                        # of the parent's full roll horizon (without forecasts
+                        # after the jump, the look-ahead has no realized data,
+                        # so solving it forced spurious unserved load).
                         # ``realized_time_lists[_dp]`` here is the start→next-jump
                         # slice (untrimmed at this point); copy it as the active
-                        # window.  The fix_online pin and the disp→disp realized
-                        # carry already align on the jump.  A realization roll
-                        # keeps the horizon and looks ahead with the forecasts
-                        # made at the end of its jump (its plan, step 2.9).
-                        if _dp in realized_time_lists and not _rolls_ahead:
+                        # window.  The realized carry from roll to roll aligns on
+                        # the jump.
+                        if _dp in realized_time_lists:
                             active_time_lists[_dp] = copy.deepcopy(
                                 realized_time_lists[_dp])
         if _uc_to_disp:
@@ -620,8 +613,7 @@ def native_run_model(state, solver) -> int:
                 f"Solve '{_name}' has stochastic_branches and dispatch_realization_method deterministic, but no "
                 "realized: yes row of its stochastic_branches starts at a time step of the timeline of its "
                 "periods, so it has no realized series to read. Give the realized: yes rows the analysis_time "
-                "of a time step of that timeline, or set dispatch_realization_method within_solve or "
-                "separate_dispatch.")
+                "of a time step of that timeline, or set dispatch_realization_method within_solve.")
         branch_start_time_lists[_s] = None
         _read_realized_flat(_s, list(active_time_lists[_s]), next(row[1] for row in _info if row[3] == "yes"),
                             _times)
@@ -1179,14 +1171,6 @@ def native_run_model(state, solver) -> int:
             market_tie_frames.get(solve), (market_stage(state.solve, complete_solve[solve]).fixes
                                            if solve in market_tie_frames else None),
             provider=sub_solve_provider)
-        # Solve (1) of separate_dispatch (single or rolling: the stochastic solve a realization solve follows) ties
-        # across its forecasts only the units online of the _fix_in_uc units (``_non_anticipativity.na_role``).
-        _plan = realization_plans.get(solve)
-        solve_writers.emit_na_online_fix_in_uc(
-            _plan is not None and _plan.realization_solve is not None
-            and state.solve.dispatch_realization_method_for(complete_solve[solve]) == "separate_dispatch",
-            provider=sub_solve_provider,
-        )
         solve_writers.emit_plan_timesteps(
             plan_time_lists[solve],
             complete_solve[solve],
@@ -1510,17 +1494,17 @@ def native_run_model(state, solver) -> int:
             if state.handoffs is not None and last_captured_solve is not None
             else None
         )
-        # OC1 rolling separate_dispatch — a dispatch roll takes TWO sources:
-        # its PIN (commitment + fixed capacity) from its UC roll (the
+        # A roll of a rolling realization solve (step 1b) takes TWO sources:
+        # its PIN (the fixed capacity) from the stochastic roll it realizes (the
         # sequential predecessor), and its ROLL-FORWARD (realized trajectory)
-        # from the PREVIOUS dispatch roll.  The handoff dict is keyed by the
+        # from the PREVIOUS realization roll.  The handoff dict is keyed by the
         # COMPLETE name, and each roll overwrites its base slot, so the
-        # sibling's own complete-name slot still holds disp_{k-1}'s handoff
+        # realization's own complete-name slot still holds its roll k-1's handoff
         # until THIS roll overwrites it at solve end — that is the
-        # roll-forward source (None on the first dispatch roll).  Two PARTIAL
+        # roll-forward source (None on the first realization roll).  Two PARTIAL
         # translates (PIN_FIELDS / ROLL_FORWARD_FIELDS) compose without
-        # clobbering.  uc_k itself rolls forward on disp_{k-1} for free
-        # (its sequential predecessor IS disp_{k-1} in the interleaved order).
+        # clobbering.  Stochastic roll k itself rolls forward on realization roll
+        # k-1 for free (its sequential predecessor in the interleaved order).
         _rdp_map = getattr(state.solve, "realized_dispatch_parent", {}) or {}
         _is_dispatch_roll = solve in _rdp_map
         if _is_dispatch_roll:

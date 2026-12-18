@@ -6,7 +6,8 @@ A database at 88 (the v86 schema migrated to 88) gets, before step 89:
 
 * solve ``rt`` rolling (jump 24, horizon 48) with ``dispatch_realization_method`` ``deterministic`` in ``base`` and
   ``separate_dispatch`` in ``sd``; a solve ``rt_uc`` already exists, so the uc stage is ``rt_uc_2``;
-* solve ``one`` single with ``separate_dispatch`` in ``base``;
+* solve ``one`` single with ``separate_dispatch`` in ``base``, periods p1, p2, p3 and realized_periods [p2] (its
+  realization dispatched p2 only, so the realization stage gets the period_timeset of p2 alone);
 * solve ``inv`` with ``invest_periods`` and ``separate_dispatch`` in ``base`` (ignored there before: within_solve);
 * unit ``coal`` ``integer_fix_in_uc`` in ``a`` and ``integer`` in ``b``; unit ``gas`` ``integer``; connection
   ``line`` ``linear_fix_in_uc`` in ``base``; a group ``fix_in_uc`` already exists, so the new one is
@@ -69,6 +70,9 @@ def migrated(v86_schema_db_url, tmp_path_factory) -> tuple[Path, str]:
         _value(db, "solve", "rt", "period_timeset", "base", Map(["p1"], ["ts"], index_name="period"))
         _value(db, "solve", "one", "solve_mode", "base", "single_solve")
         _value(db, "solve", "one", "dispatch_realization_method", "base", "separate_dispatch")
+        _value(db, "solve", "one", "period_timeset", "base",
+               Map(["p1", "p2", "p3"], ["ts", "ts", "ts"], index_name="period"))
+        _value(db, "solve", "one", "realized_periods", "base", Array(["p2"]))
         _value(db, "solve", "inv", "invest_periods", "base", Array(["p1"]))
         _value(db, "solve", "inv", "dispatch_realization_method", "base", "separate_dispatch")
         _value(db, "unit", "coal", "startup_method", "a", "integer_fix_in_uc")
@@ -112,11 +116,14 @@ def test_the_rolling_solve_is_a_design_in_its_separate_dispatch_alternative(migr
 def test_a_single_solve_gets_single_stages(migrated) -> None:
     path, _log = migrated
     with open_database_mapping(f"sqlite:///{path}") as db:
+        periods = {("period_timeset", "base"): {"p1": "ts", "p2": "ts", "p3": "ts"},
+                   ("realized_periods", "base"): ["p2"]}
         assert _values(db, "solve", "one") == {("solve_mode", "base"): "market_design",
-                                               ("market_stages", "base"): ["one_uc", "one_dispatch"]}
-        stage = {("solve_mode", "base"): "single_solve", ("dispatch_realization_method", "base"): "within_solve"}
+                                               ("market_stages", "base"): ["one_uc", "one_dispatch"], **periods}
+        stage = {("solve_mode", "base"): "single_solve", ("dispatch_realization_method", "base"): "within_solve",
+                 **periods}
         assert _values(db, "solve", "one_uc") == {**stage, ("fixes", "base"): {"online": "fix_in_uc_2"}}
-        assert _values(db, "solve", "one_dispatch") == stage
+        assert _values(db, "solve", "one_dispatch") == {**stage, ("period_timeset", "base"): {"p2": "ts"}}
 
 
 def test_an_investment_solve_gets_within_solve(migrated) -> None:

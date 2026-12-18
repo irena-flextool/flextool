@@ -1,18 +1,15 @@
-"""OC1 rolling + stochastic separate_dispatch — interleaved UC/dispatch rolls
-with a two-source handoff, each dispatch roll scoped to its realized jump.
+"""The market design that a rolling ``separate_dispatch`` solve becomes (data version 89): interleaved
+stochastic-stage and realization-stage rolls, each realization roll holding the commitment of its stage roll.
 
-A ``dispatch_realization_method=separate_dispatch`` solve under
-``solve_mode=rolling_window`` expands to the INTERLEAVED order
-``[uc_roll_0, disp_roll_0, uc_roll_1, disp_roll_1, ...]`` where, per roll, a
-stochastic UC solve (forecast fan) is followed by a deterministic
-realized-dispatch sibling.  Two carrier flows are kept separate:
+The fixture's ``1week_rolling`` (``dispatch_realization_method=separate_dispatch``, ``solve_mode=rolling_window``
+before 89) is the market design ``[1week_rolling_uc, 1week_rolling_dispatch]``: both stages copy its settings
+(jump 24, horizon 48, ``within_solve``), and ``1week_rolling_uc`` fixes ``online`` of the group ``fix_in_uc`` (its
+integer units).  The stage clock runs ``[uc_roll_0, disp_roll_0, uc_roll_1, disp_roll_1, ...]``:
 
-  * PIN: each ``disp_roll_k`` fixes its ``v_online`` to ``uc_roll_k``'s
-    committed hedge (``online_fix_eq`` / ``fix_online``), consuming it from
-    its sequential predecessor ``uc_roll_k``.
-  * ROLL-FORWARD: the realized trajectory flows disp→disp — ``disp_roll_k``
-    takes its roll-forward (``roll_end_online`` → ``p_roll_continue_online``,
-    etc.) from ``disp_roll_{k-1}``, NOT from ``uc_roll_k``.
+  * FIX: each ``disp_roll_k`` holds its ``v_online`` at ``uc_roll_k``'s tied commitment (``online_fix_eq``, from
+    the fix ledger, ``solve_data/market_fix_online``).
+  * ROLL-FORWARD: every roll starts from the realized state — ``disp_roll_k`` and ``uc_roll_{k+1}`` continue from
+    ``disp_roll_{k-1}`` / ``disp_roll_k``, never from a stage's own plan.
 
 **SCOPE (the invariant this test pins; 4.7.0).** Each ``disp_roll_k`` is the
 realization roll of ``uc_roll_k``: it spans the UC roll's whole horizon, the
@@ -96,8 +93,8 @@ FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "rolling_separate_dispatch.json"
 
 SCENARIO = "rolling_separate_dispatch"
-UC = "1week_rolling_roll_{k}"
-DISP = "1week_rolling__realized_dispatch_roll_{k}"
+UC = "1week_rolling_uc_roll_{k}"
+DISP = "1week_rolling_dispatch_roll_{k}"
 N_ROLLS = 3
 GAS = "gas_plant"
 COAL = "coal_plant"
@@ -556,11 +553,13 @@ def test_mintime_lookback_never_reaches_a_sibling_forecast(chain):
                 assert backs == {(d, t)}, f"roll {k} {which}: first step ({d}, {t}) looks back at {backs}"
 
 
-def test_mintime_lookback_of_each_forecast_equals_the_realized_dispatch_twin(chain):
-    """Relational: over the realized jump, each forecast of a UC roll and the jump of the roll's realization roll
-    (its ``period1`` cells) cover the same steps of the same timeline, both starting at the roll's first step.
-    Their min up/down look-back rows are therefore the same once the forecast's period name is mapped to the
-    realized period's.  (The look-ahead of the realization roll looks back into the jump: other rows.)"""
+def test_mintime_lookback_between_fixed_steps_is_left_out_of_the_realization(chain):
+    """Relational: over the realized jump, each forecast of a UC roll has the min up/down look-back rows of its
+    commitment, and the realization roll, which holds that commitment at every jump step of both units (both are in
+    the group fix_in_uc), leaves out every look-back row whose step and look-back step are both fixed (market stages
+    do: the fixing stage respected them, m2a/spec.md) — so none over the jump, where the separate realization solve
+    before data version 89 repeated them.  (The look-ahead of the realization roll looks back into the jump: other
+    rows.)"""
     steps, _ = chain
     cols = ("p", "d", "t", "d_back", "t_back")
     for k in range(N_ROLLS):
@@ -568,17 +567,13 @@ def test_mintime_lookback_of_each_forecast_equals_the_realized_dispatch_twin(cha
         uc_fd = steps[UC.format(k=k)].flex_data
         disp_t = set(disp_fd.dt.filter(pl.col("d").cast(pl.Utf8) == REALIZED_PERIOD)["t"].cast(pl.Utf8).to_list())
         for which in ("uptime_lookback", "downtime_lookback"):
-            twin = {r for r in getattr(disp_fd, which).select(*(pl.col(c).cast(pl.Utf8) for c in cols)).rows()
-                    if r[1] == REALIZED_PERIOD}
-            assert twin, f"roll {k}: {which} of the realized dispatch is empty"
-            assert {r[1] for r in twin} == {REALIZED_PERIOD}
+            frame = getattr(disp_fd, which)
+            twin = set() if frame is None else {
+                r for r in frame.select(*(pl.col(c).cast(pl.Utf8) for c in cols)).rows()
+                if r[1] == REALIZED_PERIOD and r[3] == REALIZED_PERIOD and r[2] in disp_t and r[4] in disp_t}
+            assert twin == set(), f"roll {k}: {which} between fixed jump steps: {sorted(twin)[:4]}"
             uc = getattr(uc_fd, which).select(*(pl.col(c).cast(pl.Utf8) for c in cols))
-            for forecast in uc["d"].unique().sort().to_list():
-                mine = {(p, REALIZED_PERIOD, t, REALIZED_PERIOD if db == forecast else db, tb)
-                        for p, d, t, db, tb in uc.filter(pl.col("d") == forecast).rows() if t in disp_t}
-                assert mine == twin, (
-                    f"roll {k} {which} {forecast}: differs from the realized twin: "
-                    f"extra {sorted(mine - twin)[:4]}, missing {sorted(twin - mine)[:4]}")
+            assert uc.height > 0, f"roll {k}: {which} of the stochastic stage is empty"
 
 
 # Min up/down times of the fixture (``unit.min_uptime`` / ``min_downtime``, hours; 1 h steps).

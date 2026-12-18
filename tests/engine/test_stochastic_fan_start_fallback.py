@@ -24,7 +24,6 @@ design, independent of the code): the authored series is ``0.1 · i`` at step
 from __future__ import annotations
 
 import itertools
-import re
 from pathlib import Path
 
 import polars as pl
@@ -83,10 +82,12 @@ def _run(tmp_path_factory, *, n_periods: int, fans: list[tuple[str, str, str, st
     """Build the fixture DB and run it; return ``{solve name: OrchestrationStep}``.
 
     *fans* are ``stochastic_branches`` rows ``(period, branch, analysis_time, realized, weight)``; *method* the
-    ``dispatch_realization_method``; without *with_realized_periods* the solve has no ``realized_periods``.  Since
-    4.7.0 a rolling ``within_solve`` roll realizes its jump on the realized branch and branches at the end of its
-    jump; the first solve of each roll of a rolling ``separate_dispatch`` solve still branches at the roll's start
-    (the rule the rolling cases of item 228 pin).
+    ``dispatch_realization_method``, or ``design``: ``sol`` is the two-stage market design that a ``separate_dispatch``
+    solve becomes in data version 89 (stages ``sol_uc`` and ``sol_dispatch`` with the settings of ``sol`` and
+    ``within_solve``, ``sol_uc`` fixing the units online of the empty group ``fix_in_uc``); without
+    *with_realized_periods* the solve has no ``realized_periods``.  Since 4.7.0 a rolling ``within_solve`` roll
+    realizes its jump on the realized branch and branches at the end of its jump; the stochastic stage's rolls branch
+    at their start (the rule the rolling cases of item 228 pin).
     """
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
@@ -125,7 +126,7 @@ def _run(tmp_path_factory, *, n_periods: int, fans: list[tuple[str, str, str, st
         ("solve", "sol", "years_represented", _m({f"p{k}": 1.0 for k in range(1, n_periods + 1)}, "period")),
         ("solve", "sol", "stochastic_branches", branch_map),
         # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
-        ("solve", "sol", "dispatch_realization_method", method),
+        ("solve", "sol", "dispatch_realization_method", "within_solve" if method == "design" else method),
         *extra_values,
     ]
     if with_realized_periods:
@@ -133,6 +134,16 @@ def _run(tmp_path_factory, *, n_periods: int, fans: list[tuple[str, str, str, st
     if rolling:
         values += [("solve", "sol", "rolling_solve_jump", rolling[0]),
                    ("solve", "sol", "rolling_solve_horizon", rolling[1])]
+    if method == "design":
+        own = [v for v in values if v[:2] == ("solve", "sol") and v[2] != "solve_mode"]
+        values = [v for v in values if v[:2] != ("solve", "sol") or v[2] == "period_timeset"]
+        stages = ("sol_uc", "sol_dispatch")
+        ent += [("solve", st) for st in stages] + [("group", "fix_in_uc")]
+        mode = "rolling_window" if rolling else "single_solve"
+        values += [("solve", st, "solve_mode", mode) for st in stages]
+        values += [("solve", st, name, value) for st in stages for _c, _e, name, value in own]
+        values += [("solve", "sol", "solve_mode", "market_design"), ("solve", "sol", "market_stages", api.Array(list(stages))),
+                   ("solve", "sol_uc", "fixes", _m({"online": "fix_in_uc"}, "decision_type"))]
     for k in range(1, n_periods + 1):
         values += [("timeset", f"ts{k}", "timeline", "tl"),
                    ("timeset", f"ts{k}", "timeset_duration", _m({f"t{4 * k - 3:04d}": 4.0}, "time"))]
@@ -260,8 +271,8 @@ def test_single_solve_later_forecast_not_covered_by_the_fan_forecast_is_an_error
 
 # ── 4: rolling — a roll reads only its own fan-start forecast ──────────
 def test_rolling_lookahead_reads_roll_fan_start(tmp_path_factory, monkeypatch) -> None:
-    """Rolling ``separate_dispatch``, jump 8 h, horizon 12 h, NP=3: solve (1) of roll 1 = p1..p3 fanning at
-    t0001, of roll 2 = p3 fanning at t0009.  The t0001 forecast (0.1·i) covers t0001..t0012, the t0009 forecast
+    """Rolling ``separate_dispatch`` (the market design it became), jump 8 h, horizon 12 h, NP=3: the stochastic
+    stage's roll 1 (solve (1)) = p1..p3 fanning at t0001, its roll 2 = p3 fanning at t0009.  The t0001 forecast (0.1·i) covers t0001..t0012, the t0009 forecast
     (0.01·i) t0009..t0012; the realized branch ``real`` (×0.8) is made at both.  Solve (1) of roll 1: its
     look-ahead p2 has no forecast at its own first step t0005, so it reads the roll's fan start t0001 (high
     0.5..0.8, low 0.25..0.40); solve (1) of roll 2: p3 reads its own t0009 forecast (0.09..0.12).
@@ -291,11 +302,11 @@ def test_rolling_lookahead_reads_roll_fan_start(tmp_path_factory, monkeypatch) -
 
     monkeypatch.setattr(_solve_writers, "emit_branch_time_start", _record, raising=False)
     steps = _run(tmp_path_factory, n_periods=3, fans=fans, profile=_stochastic(per), rolling=(8.0, 12.0),
-                 method="separate_dispatch")
+                 method="design")
     names = list(steps)
-    assert names == ["sol_roll_0", "sol__realized_dispatch_roll_0", "sol_roll_1", "sol__realized_dispatch_roll_1"]
+    assert names == ["sol_uc_roll_0", "sol_dispatch_roll_0", "sol_uc_roll_1", "sol_dispatch_roll_1"]
     # The provider is shared by the rolls; the model parameters are per roll.
-    c1, c2 = _profile_value(steps["sol_roll_0"]), _profile_value(steps["sol_roll_1"])
+    c1, c2 = _profile_value(steps["sol_uc_roll_0"]), _profile_value(steps["sol_uc_roll_1"])
     assert _period(c1, "p1_high") == pytest.approx([0.1, 0.2, 0.3, 0.4])
     assert _period(c1, "p2_high") == pytest.approx([0.5, 0.6, 0.7, 0.8])
     assert _period(c1, "p2_low") == pytest.approx([0.25, 0.30, 0.35, 0.40])
@@ -304,7 +315,7 @@ def test_rolling_lookahead_reads_roll_fan_start(tmp_path_factory, monkeypatch) -
     assert _period(c1, "p3_high") == pytest.approx([0.9, 1.0, 1.1, 1.2])
     assert _period(c1, "p3_low") == pytest.approx([0.45, 0.50, 0.55, 0.60])
     assert [sorted({row[1] for row in rows}) for rows in emitted[0::2]] == [["t0001"], ["t0009"]]
-    r1 = _profile_value(steps["sol__realized_dispatch_roll_0"])
+    r1 = _profile_value(steps["sol_dispatch_roll_0"])
     assert _period(r1, "p1") == pytest.approx([0.08, 0.16, 0.24, 0.32])
     assert _period(r1, "p2") == pytest.approx([0.40, 0.48, 0.56, 0.64])
     assert _period(r1, "p3_high") == pytest.approx([0.09, 0.10, 0.11, 0.12])
@@ -315,7 +326,7 @@ def test_rolling_lookahead_reads_roll_fan_start(tmp_path_factory, monkeypatch) -
 def test_rolling_lookahead_not_covered_by_roll_forecast_is_an_error(tmp_path_factory) -> None:
     """Test 4's rolling solve, but the t0001 forecast covers only t0001..t0008: the look-ahead p3 of roll 1's
     solve (1) (t0009..t0012) has no value in roll 1's forecast, and only the t0009 forecast (made at roll 2's start)
-    has values there.  Roll 1 must not read it: an input error naming the profile, roll 1 (``sol_roll_0``:
+    has values there.  Roll 1 must not read it: an input error naming the profile, roll 1 (``sol_uc_roll_0``:
     rolls count from 0), the four steps of p3 in both forecast copies and the two analysis times -- raised
     while the roll's inputs are prepared, before it is solved (no result is returned)."""
     per = {b: {"t0001": {t: v * _FACTOR[b] for t, v in _series(8).items()},
@@ -325,9 +336,9 @@ def test_rolling_lookahead_not_covered_by_roll_forecast_is_an_error(tmp_path_fac
     fans = [*_two_forecasts("p1", "t0001", realized="real"), *_two_forecasts("p3", "t0009", realized="real")]
     with pytest.raises(FlexToolConfigError) as err:
         _run(tmp_path_factory, n_periods=3, fans=fans, profile=_stochastic(per), rolling=(8.0, 12.0),
-             method="separate_dispatch")
+             method="design")
     assert str(err.value) == (
-        "profile 'prof', parameter 'profile': solve 'sol_roll_0' branches into its forecasts at time step "
+        "profile 'prof', parameter 'profile': solve 'sol_uc_roll_0' branches into its forecasts at time step "
         "'t0001' and reads the forecasts made then over its whole horizon, but those forecasts have no value at "
         "time steps 't0009', 't0010', 't0011', 't0012' (periods 'p3_high', 'p3_low').  Only the forecasts made "
         "later, at 't0009', have values there, and a solve (or a roll of a rolling solve) must not use a "
@@ -338,8 +349,11 @@ def test_rolling_lookahead_not_covered_by_roll_forecast_is_an_error(tmp_path_fac
 # ── 4c: a later forecast cohort that no solve or roll fans out at (item 229) ──
 _IGNORED = ("Warning: stochastic_branches forecasts where no solve or roll fans out; ignored "
             "('sol, p2, t0005') [W-0508]")
-_ROLL_0_P2_IGNORED = (_IGNORED, "W-0508 sol, p2, t0005: forecast branches 'high', 'low', in the horizon of roll "
-                      "'sol_roll_0', which fans out at period 'p1' (analysis_time 't0001')")
+#: The market design: its realization stage's roll 0 realizes t0001-t0008 and fans at its jump end p3/t0009; its
+#: stochastic stage is no realization and is not reported (it fans at its decision times).
+_ROLL_0_P2_IGNORED = (_IGNORED.replace("'sol, p2", "'sol_dispatch, p2"),
+                      "W-0508 sol_dispatch, p2, t0005: forecast branches 'high', 'low', in the horizon of roll "
+                      "'sol_dispatch_roll_0', which fans out at period 'p3' (analysis_time 't0009')")
 
 
 def _warnings(out: str) -> list[str]:
@@ -368,7 +382,7 @@ _REAL_P1 = [("p1", "real", "t0001", "yes", 0.0)]
          "fans out at period 'p1' (analysis_time 't0001')"),
         id="single"),
     pytest.param(
-        (8.0, 12.0), "separate_dispatch",
+        (8.0, 12.0), "design",
         [*_two_forecasts("p1", "t0001", realized="real"), *_two_forecasts("p3", "t0009", realized="real")],
         _two_forecasts("p2", "t0005"), _ROLL_0_P2_IGNORED, id="rolling"),
     pytest.param(
@@ -383,8 +397,8 @@ def test_later_forecast_cohort_no_solve_fans_at_is_ignored(tmp_path_factory, cod
                                                            extra, expected) -> None:
     """A solve or roll fans out once; forecasts declared where no solve or roll fans out are ignored with ONE
     warning per run (owner decision 2026-11-13; item 229 made them an error).  Single solve, NP=3: fan p1/t0001
-    (high/low) and forecasts x, mid declared at p2/t0005.  Rolling ``separate_dispatch`` 8/12, NP=3: solve (1) of
-    each roll fans at its start, t0001 and t0009; roll 0's horizon reaches p2/t0005, where no roll fans out.
+    (high/low) and forecasts x, mid declared at p2/t0005.  The rolling market design 8/12, NP=3: its realization
+    stage's roll 0 realizes t0001-t0008 and fans at p3/t0009 (its stochastic stage is not reported); roll 0's horizon reaches p2/t0005, where no roll fans out.
     Rolling ``within_solve`` 8/12 (4.7.0): roll 0 realizes t0001-t0008 and fans at its jump end p3/t0009, roll 1 is
     its jump only; p2/t0005 lies inside roll 0's jump, where no roll reads a forecast.  The forecasts made at
     t0001, roll 0's start, are read by no roll of the within_solve solve either, and are not reported (the base
@@ -452,8 +466,8 @@ def _not_fanned_error(who: str, fan: tuple[str, str] = ("p1", "t0001")) -> str:
         "realization new data. Remove this row. Check stochastic_branches.")
 
 
-def _two_realized(first: str, second: str) -> str:
-    return (r"Solve 'sol': the realized: yes rows of its stochastic_branches name more than one branch \("
+def _two_realized(first: str, second: str, solve: str = "sol") -> str:
+    return (f"Solve '{solve}'" + r": the realized: yes rows of its stochastic_branches name more than one branch \("
             + f"({first}, {second}|{second}, {first})" + r"\)\. Since FlexTool 4\.7\.0 a rolling stochastic solve "
             r"dispatches each jump with the data of its realized branch, read as one timeline: name the same branch "
             r"in every realized: yes row\.$")
@@ -468,17 +482,12 @@ _INVEST_ONLY = (("solve", "sol", "invest_periods", api.Array(["p1"])),)
                  _two_realized("real", "alt"), id="switch-other"),
     pytest.param("within_solve", (8.0, 12.0), (), [*_realized_rolls("real"), ("p2", "real", "t0005", "yes", 0.0)],
                  None, id="same-branch-not-fan-read-as-a-tier"),
-    pytest.param("separate_dispatch", (8.0, 12.0), (), [*_realized_rolls("real"),
-                                                        ("p2", "real", "t0005", "yes", 0.0)],
+    pytest.param("design", (8.0, 12.0), (), [*_realized_rolls("real"), ("p2", "real", "t0005", "yes", 0.0)],
                  None, id="same-branch-not-fan-read-by-the-realization-roll"),
-    pytest.param("separate_dispatch", (8.0, 12.0), _INVEST_ONLY, [*_realized_rolls("real"),
-                                                                  ("p2", "real", "t0005", "yes", 0.0)],
-                 "^" + re.escape(_not_fanned_error("Roll 'sol_roll_0' of rolling solve 'sol'")) + "$",
-                 id="same-branch-not-fan-no-realization-solve"),
     pytest.param("within_solve", (8.0, 12.0), (), _realized_rolls("obs"), _two_realized("real", "obs"),
                  id="fan-point-other-branch"),
-    pytest.param("separate_dispatch", (8.0, 12.0), (), _realized_rolls("obs"), _two_realized("real", "obs"),
-                 id="fan-point-other-branch-solve-1"),
+    pytest.param("design", (8.0, 12.0), (), _realized_rolls("obs"), _two_realized("real", "obs", "sol_dispatch"),
+                 id="fan-point-other-branch-design"),
     pytest.param("within_solve", (8.0, 12.0), (), [*_realized_rolls("obs"), *_two_forecasts("p2", "t0005")],
                  _two_realized("real", "obs"), id="229-ignored-then-r2"),
     pytest.param("within_solve", (8.0, 12.0), (), _realized_rolls("real"), None, id="valid"),
@@ -487,18 +496,16 @@ def test_realized_row_where_no_roll_fans_out_or_switching_branch(tmp_path_factor
                                                                  expected) -> None:
     """NP=3, forecasts high/low and realized: yes ``real`` at p1/t0001 and p3/t0009 (rolling 8/12).  Since 4.7.0
     the jumps read the one realized branch flattened over all its analysis times (D7): realized: yes rows naming
-    more than one branch stop the run before any roll (``within_solve`` and ``separate_dispatch``).  A realized
+    more than one branch stop the run before any roll (``within_solve`` and the market design).  A realized
     row of the same branch where no roll fans out (p2/t0005): in a solve with realization rolls every jump reads it
-    as one more tier of the realized series (D24), so it is valid with either method.  Where the realization reads
-    the realized branch made at the fan, nothing reads the row and the item-248b error names the roll that fans:
-    a rolling ``separate_dispatch`` solve with ``invest_periods`` and no ``realized_periods`` (no realization solve
-    is added, so no realization roll reads the row; solve (1) of roll 0 fans at p1/t0001).  (A single solve refuses such a row earlier:
-    each of its cohorts needs a forecast.)"""
+    as one more tier of the realized series (D24), so it is valid with either.  (A single solve refuses such a row
+    earlier: each of its cohorts needs a forecast.)"""
     with_realized_periods = extra is not _INVEST_ONLY
     if expected is None:
         steps = _run(tmp_path_factory, n_periods=3, fans=fans, rolling=rolling, method=method, extra_values=extra,
                      with_realized_periods=with_realized_periods)
-        assert [s for s in steps if s.startswith("sol_roll_")] == ["sol_roll_0", "sol_roll_1"]
+        rolls = "sol_dispatch_roll_" if method == "design" else "sol_roll_"
+        assert [s for s in steps if s.startswith(rolls)] == [rolls + "0", rolls + "1"]
         return
     with pytest.raises(FlexToolConfigError, match=expected):
         _run(tmp_path_factory, n_periods=3, fans=fans, rolling=rolling, method=method, extra_values=extra,

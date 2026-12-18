@@ -422,21 +422,6 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "error naming the solve, without the forecasts with an error naming the roll and the time step."),
         _delete_marker("rolling_within_solve_one_solve"),
     ),
-    "separate_dispatch_realization_looks_ahead": (
-        "W-0636", "separate_dispatch: first solve shares less across forecasts",
-        ("In rolling and single solves with dispatch_realization_method separate_dispatch, the first solve now "
-         "shares across the forecasts only the units online of units whose startup_method ends in _fix_in_uc, the "
-         "only decisions the realization keeps, and the start level of a storage that starts free; before, it also "
-         "shared the other units online, reserves and the storage use of the stochastic nodes. In a rolling solve "
-         "the realization solve now also looks ahead after its jump with each forecast made at the end of the jump "
-         "and its probability; before, it dispatched the jump alone. The rolling solves that keep the earlier "
-         "realization (a model with delayed units, or a realization solve you "
-         "configure) still dispatch the jump alone: only their first solve changed. Results change: units online, "
-         "storage levels, prices and, with timeset weights that are not equal, the costs reported for the jump. A "
-         "rolling solve whose realization looks ahead and that has no forecasts made at the start of each roll and "
-         "at the end of each jump now stops with an error naming the roll and the time step."),
-        _delete_marker("separate_dispatch_realization_looks_ahead"),
-    ),
     "stochastic_invest_controls_rewritten": (
         "W-0637", "old stochastic settings: check invest_solve_branching_method",
         ("stochastic_invest_method, shared_invest_periods and shared_operation_periods are replaced by "

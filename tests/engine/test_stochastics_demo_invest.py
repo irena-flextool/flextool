@@ -40,14 +40,16 @@ SCENARIOS = ("invest_operations_only", "invest_after_reveal_period", "invest_the
 SOLVES = {
     "invest_operations_only": ["invest_plan", "invest_plan__realized_dispatch"],
     "invest_after_reveal_period": ["invest_plan", "invest_plan__realized_dispatch"],
-    "invest_then_dispatch": ["invest_first", "dispatch_2030", "dispatch_2030__realized_dispatch"],
+    # dispatch_2030 is a market design (the separate_dispatch of the example before data version 89): one roll of its
+    # stochastic stage and one of its realization stage.
+    "invest_then_dispatch": ["invest_first", "dispatch_2030_uc_roll_0", "dispatch_2030_dispatch_roll_0"],
 }
 K1, K2 = 500 * 1000 / 10 * 10, 1500 * 1000 / 10 * 5
 #: The y2030 investment x1 of each scenario and the realization solve that dispatches y2030.
 X1 = {"invest_operations_only": 160.0, "invest_after_reveal_period": 120.0, "invest_then_dispatch": 120.0}
 REALIZATION = {"invest_operations_only": "invest_plan__realized_dispatch",
                "invest_after_reveal_period": "invest_plan__realized_dispatch",
-               "invest_then_dispatch": "dispatch_2030__realized_dispatch"}
+               "invest_then_dispatch": "dispatch_2030_dispatch_roll_0"}
 Y2030 = ("t0001", "t0002", "t0003", "t0004")
 
 
@@ -177,7 +179,7 @@ def test_dispatch_solve_starts_from_the_realized_investment(runs):
     solve realized; its objective is 0 (no operating cost, no unserved energy).  The capacity table names the
     solve that realized the investment, invest_first, and reports its 120 MW as invested."""
     steps, _got, csv = runs["invest_then_dispatch"]
-    for name in ("dispatch_2030", "dispatch_2030__realized_dispatch"):
+    for name in ("dispatch_2030_uc_roll_0", "dispatch_2030_dispatch_roll_0"):
         assert steps[name].solution.obj == pytest.approx(0.0, abs=1e-6), name
     capacity = _csv(csv, "unit_capacity__d.csv")
     assert [(r["solve"], float(r["existing"]), float(r["invested"]), float(r["total"]))
@@ -185,13 +187,12 @@ def test_dispatch_solve_starts_from_the_realized_investment(runs):
 
 
 def test_notices(runs):
-    """No W-0640 (no ``separate_dispatch`` on an investment solve), no W-0641 (each dispatch runs on realized
-    investments), no dispatch-before-investment error.  invest_then_dispatch: W-0588, the realization of
-    ``dispatch_2030`` keeps nothing of its stochastic solve (no ``_fix_in_uc`` unit, no investment).  W-0553 (warm
-    reuse off) comes from the test's ``warm=False``."""
+    """No W-0641 (each dispatch runs on realized investments), no dispatch-before-investment error, no W-0593 for the
+    market design ``dispatch_2030`` (it is not solved itself; its stages solve their forecasts).  W-0553 (warm reuse
+    off) comes from the test's ``warm=False``."""
     for scenario in SCENARIOS:
         _steps, got, _csv_dir = runs[scenario]
-        expected = {"W-0553"} | ({"W-0588"} if scenario == "invest_then_dispatch" else set())
+        expected = {"W-0553"}
         assert set(got.codes()) == expected, (scenario, got.codes())
 
 

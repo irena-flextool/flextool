@@ -177,29 +177,6 @@ class SolveHandoff:
     # No file equivalent (in-memory only).
     online_history: pl.DataFrame | None = None
 
-    # OC1 #1 sub-slice (b) — a separate_dispatch PARENT's committed v_online
-    # over the JUMP (the whole realized window), pinned into the realized-
-    # dispatch SIBLING so the sibling dispatches realized conditions under
-    # the plan's commitment instead of re-deciding it from scratch.  Unlike
-    # ``roll_end_online`` (a single jump-end scalar per process for the next
-    # ROLL), this carries the FULL per-(process, period, step) committed
-    # schedule for the sibling of the SAME solve.  Read from a FORECAST
-    # branch (the NA-tied, well-defined value), NOT the degenerate weight-0
-    # realized branch.  Unit-count space (NOT ×unitsize).  Only the processes
-    # with startup_method linear_fix_in_uc or integer_fix_in_uc (the latter
-    # also with relaxed integers): the units online of linear and integer
-    # processes are not pinned, the realization re-decides them.
-    # Producer: parent's committed v_online_linear / v_online_integer of the
-    # process_online_fix_in_uc processes over the jump, rounded
-    # (``flex_data.snap_carried_online``: integer columns to whole units,
-    # continuous ones within the solve's feasibility tolerance of 0 to 0), as
-    # are roll_end_online, online_history (whole-unit start-ups / shut-downs
-    # together: ``round_whole_unit_events``) and the roll_end_flow of a unit
-    # whose roll_end_online went to 0.
-    # Consumer: sibling's ``p_fix_online`` overlay (``online_fix_eq``).
-    # Schema: ``[process, period, step, value]``.  No file equivalent.
-    fix_online: pl.DataFrame | None = None
-
     # Storage quota imposed by parent solve on child solve — narrow
     # per-metric carriers in canonical column schema.  The trio is
     # independent (parent may set quantity-only, price-only, or any
@@ -340,7 +317,7 @@ class SolveHandoff:
     _FIELDS = (
         "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
         "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
-        "roll_end_step", "online_history", "fix_online",
+        "roll_end_step", "online_history",
         "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
         "cumulative_co2", "cumulative_commodity", "cum_sim_hours", "cumulative_flowgroup", "window_start_state",
         "window_realized",

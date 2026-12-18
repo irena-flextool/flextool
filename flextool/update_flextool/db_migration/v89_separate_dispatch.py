@@ -185,6 +185,31 @@ def _group_memberships(db, group: str) -> None:
                                           alternative_name=alternative, active=active)
 
 
+def _single_solve_realized_window(values: list) -> "set[str] | None":
+    """The periods from the first to the last realized period (in ``period_timeset`` order) of a single solve whose
+    ``realized_periods`` and ``period_timeset`` (a 1-D map) have one value each, when that is fewer than its periods:
+    the window the engine-added realization solve of a single ``separate_dispatch`` solve dispatched.  ``None``
+    otherwise (a rolling solve dispatched every period; with values in several alternatives the copies keep every
+    period)."""
+    by_name: dict[str, list] = {}
+    for pv in values:
+        by_name.setdefault(pv["parameter_definition_name"], []).append(pv["parsed_value"])
+    if any(m != "single_solve" for m in by_name.get("solve_mode", [])):
+        return None
+    timesets, realized = by_name.get("period_timeset", []), by_name.get("realized_periods", [])
+    if len(timesets) != 1 or len(realized) != 1 or not isinstance(timesets[0], Map):
+        return None
+    if any(isinstance(v, Map) for v in timesets[0].values):
+        return None
+    periods = [str(k) for k in timesets[0].indexes]
+    real = {str(v) for v in (realized[0].values if isinstance(realized[0], Array) else [realized[0]])}
+    where = [i for i, period in enumerate(periods) if period in real]
+    if not where:
+        return None
+    window = set(periods[where[0]:where[-1] + 1])
+    return window if window != set(periods) else None
+
+
 def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group: str) -> tuple[str, str]:
     """Make *solve* the design solve of a two-stage market design in *alternatives* (see the module docstring);
     returns the names of its uc stage and realization stage."""
@@ -193,6 +218,7 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
         stages.append(_free_name(taken, solve + suffix))
         taken.add(stages[-1])
     values = _solve_values(db, solve)
+    realized = _single_solve_realized_window(values)
     for stage in stages:
         db.add_entity(entity_class_name="solve", name=stage)
         for pv in values:
@@ -204,6 +230,10 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
                 parsed = WITHIN_SOLVE
             # A choice by its text (a value on a list may be a reference to the list's member).
             val, typ = to_database(parsed) if isinstance(parsed, str) else (pv["value"], pv["type"])
+            if name == "period_timeset" and stage == stages[1] and realized is not None:
+                # The realization of a single solve dispatched its first to its last realized period only.
+                kept = [(k, v) for k, v in zip(parsed.indexes, parsed.values) if str(k) in realized]
+                val, typ = to_database(Map([k for k, _ in kept], [v for _, v in kept], index_name=parsed.index_name))
             db.add_parameter_value(entity_class_name="solve", entity_byname=(stage,), parameter_definition_name=name,
                                    alternative_name=pv["alternative_name"], value=val, type=typ)
     for pv in values:

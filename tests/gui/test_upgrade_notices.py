@@ -216,14 +216,14 @@ def test_g3_frozen_copy_reads_the_copy_and_leaves_the_original(schema_db_url, tm
 
     def migrate_copy(orig, copy, **_kw):
         shutil.copy2(orig, copy)
-        _add_marker(Path(copy), "separate_dispatch_realization_looks_ahead")
+        _add_marker(Path(copy), "rolling_within_solve_one_solve")
         return True, False, ["copied"]
 
     monkeypatch.setattr(main_window, "_migrate_frozen_copy", migrate_copy)
     r = main_window.upgrade_one("frozen.sqlite", original, "frozen_copy", copy_path, progress_callback=None,
                                 cancel_check=None)
     assert Path(r.path) == copy_path and r.copy_of == "frozen.sqlite"
-    assert r.notices == ("separate_dispatch_realization_looks_ahead",)
+    assert r.notices == ("rolling_within_solve_one_solve",)
     assert original.read_bytes() == data and os.stat(original).st_mtime_ns == mtime
     assert frozen.read_markers_ro(original) == {}
 

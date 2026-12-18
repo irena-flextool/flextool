@@ -626,10 +626,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # c14c part B — flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
     # online__startup_<sfx> / online__shutdown_<sfx> (two >= rows).
     "online_change": CstrFamily(QuantityType.DIMENSIONLESS),
-    # OC1 #1 sub-slice (b) — separate_dispatch sibling v_online PIN
-    # (_online.py online_fix_eq_<linear|integer>; the resolver strips the UC
-    # suffix to this base).  Pins the dimensionless unit-count v_online to
-    # the parent's committed schedule.
+    # The units online a roll of a market stage holds (_online.py
+    # online_fix_eq_<linear|integer>; the resolver strips the UC suffix to
+    # this base).  Pins the dimensionless unit-count v_online to the fixed
+    # schedule.
     "online_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py (maxFlow_online_<sfx>)
     "maxFlow_online": CstrFamily(QuantityType.DIMENSIONLESS),

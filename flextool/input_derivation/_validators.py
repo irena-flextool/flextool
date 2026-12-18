@@ -1781,7 +1781,7 @@ def warn_existing_not_whole_units(db, provider) -> None:
 
     With ``virtual_unitsize`` set, ``existing`` is the number of units (capacity = existing × virtual_unitsize; the
     ``params._existing`` capacity cascade), so the unit count is ``existing`` itself.  An integer online variable
-    (``process_online_integer``: ``startup_method`` ``integer`` or ``integer_fix_in_uc``) counts whole units up to that count, so a count such
+    (``process_online_integer``: ``startup_method`` ``integer``) counts whole units up to that count, so a count such
     as 2.5 cannot all be online.  Without ``virtual_unitsize`` the entity is one unit of its existing capacity, a
     whole number by construction, so it is not checked.  Nodes and investments have no integer variables, so they
     are not checked either.  Reads the integer set from the Provider (after ``emit_process_method_projections``).

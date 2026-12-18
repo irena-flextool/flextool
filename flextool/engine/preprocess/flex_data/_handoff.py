@@ -470,74 +470,15 @@ def build_handoff_from_solution(
         roll_end_step_df = pl.DataFrame({"period": [last_step[0]], "step": [last_step[1]],
                                          "duration": [_step_duration_at(flex_data, last_step)]})
 
-    # Is THIS solve the parent of an auto-spawned realized-dispatch sibling
-    # (OC1 separate_dispatch)?  Shared by fix_online below and by the ladder /
-    # CO2 rolling-accumulator extraction further down (#59 fix 3): a
-    # separate_dispatch parent's own dispatch is a degenerate, weight-0
-    # placeholder (the sibling re-solves the same window for real right
-    # after it), so neither extraction may add this solve's own realized
-    # contribution — the sibling's own extraction call does that instead.
+    # Is THIS solve the parent of a realization solve (``SolveConfig.realized_dispatch_parent``)?  Read by the
+    # ladder / CO2 rolling-accumulator extraction further down (#59 fix 3): such a parent's own dispatch is a
+    # degenerate, weight-0 placeholder (the realization solve re-solves the same window for real right after it), so
+    # neither extraction may add this solve's own realized contribution — the realization solve's own extraction
+    # call does that instead.
     _is_dispatch_sibling_parent = (
         realized_dispatch_parents is not None
         and solve_name in realized_dispatch_parents
     )
-
-    # ---- fix_online: NA-tied v_online of the _fix_in_uc processes for the realization solve ----
-    # For the parent of a realization solve (its name is a registered
-    # realization parent) carry the committed ``v_online`` of the processes
-    # whose startup_method is linear_fix_in_uc or integer_fix_in_uc
-    # (``process_online_fix_in_uc``) so the realization solve PINS it
-    # instead of re-deciding commitment (the realization solve inherits the
-    # NA-tied units online of those processes, never reserve).  The units
-    # online of linear and integer processes are not pinned: the realization
-    # decides them again with the realized data.  An integer_fix_in_uc
-    # process keeps its pin when the solve relaxes integers
-    # (reduce_unit_detail_method integers*): the relaxed values are pinned.
-    # The value is the reference forecast's (the first sorted forecast branch of
-    # each anchor, the ``d_ref`` of non_anticipativity_online), on the
-    # online tie cells only (``online_tie_cells``: the tied steps; nothing
-    # when nothing is tied), re-keyed from the forecast branch
-    # to its anchor period, the period name the realization solve
-    # dispatches.  Unit-count space (NOT ×unitsize), rounded
-    # (``snap_carried_online``: an integer column to whole units, a continuous
-    # one near 0 to 0, so the (a2) outage cut ``> 0`` and the pin rows are the
-    # same on every platform).  ``None`` on every other solve → byte-identical
-    # baseline.
-    fix_online_df = None
-    _fix_in_uc = getattr(flex_data, "process_online_fix_in_uc", None) if flex_data is not None else None
-    if (realized_dispatch_parents is not None
-            and solve_name in realized_dispatch_parents
-            and flex_data is not None
-            and getattr(flex_data, "period_branch_full", None) is not None
-            and flex_data.period_branch_full.height > 0
-            and _fix_in_uc is not None and _fix_in_uc.height > 0
-            and _has_online_var):
-        from flextool.engine.model._non_anticipativity import online_tie_cells
-        _cells = online_tie_cells(flex_data)
-        _parts: list[pl.DataFrame] = []
-        if _cells is not None:
-            from flextool.engine.output._coarse_flows import var_is_integer, var_values
-
-            _pinned = _fix_in_uc["p"].cast(pl.Utf8).to_list()
-            for _vn in ("v_online_linear", "v_online_integer"):
-                # Every fine step (a coarse process's units online hold through its coarse step).
-                _all = var_values(sol, flex_data, _vn)
-                if _all is None:
-                    continue
-                _fr = (snap_carried_online(_all, var_is_integer(sol, _vn), 0.0)
-                       .with_columns(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
-                       .filter(pl.col("p").is_in(_pinned)))
-                _re = (_fr.join(_cells, left_on=["d", "t"],
-                                right_on=["d_ref", "t"], how="inner")
-                       .select(pl.col("p").alias("process"),
-                               pl.col("anchor").alias("period"),
-                               pl.col("t").alias("step"),
-                               "value"))
-                if _re.height > 0:
-                    _parts.append(_re)
-        if _parts:
-            fix_online_df = (pl.concat(_parts)
-                             .sort(["process", "period", "step"]))
 
     # ---- online_history: the realized start-ups / shut-downs a minimum up / down time still covers ----
     # The next solve's first steps that continue from this solve's last realized step (its ``dt_ramp_carry``) owe
@@ -1056,7 +997,6 @@ def build_handoff_from_solution(
         roll_end_flow=roll_end_flow_df,
         roll_end_step=roll_end_step_df,
         online_history=online_history_df,
-        fix_online=fix_online_df,
         fix_storage_quantity=fix_storage_quantity_df,
         fix_storage_price=fix_storage_price_df,
         fix_storage_usage=fix_storage_usage_df,

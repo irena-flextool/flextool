@@ -386,21 +386,11 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
                 "(handoff/roll_end_step), which is missing; the commitment cannot be placed on this solve's "
                 "first steps.")
 
-    # OC1 #1 sub-slice (b) — read the parent's committed v_online over the
-    # jump (``handoff/fix_online``, schema ``[process, period, step,
-    # value]``), seeded by the separate_dispatch parent's handoff producer.
-    # Empty (→ ``None``) on every solve that is not a realized-dispatch
-    # sibling carrying a pin → the online block keeps its baseline path.
-    # A roll of a market stage adds the units online fixed by the earlier planning rolls of its design
+    # A roll of a market stage holds the units online fixed by the earlier planning rolls of its design
     # (``solve_data/market_fix_online``, the fix ledger's duration-weighted mean over each step; online_fix_eq rounds
-    # it for integer units).  A stage is never a separate_dispatch realization, so the two sources never meet on one
-    # solve.
+    # it for integer units); ``None`` on every other solve.
     p_fix_online = None
-    df_fxo = read_handoff_frame(provider, K.HANDOFF_FIX_ONLINE)
-    df_market = provider.get(K.SOLVE_DATA_MARKET_FIX_ONLINE) if provider is not None else None
-    if df_market is not None and df_market.height > 0:
-        df_fxo = df_market if df_fxo is None or df_fxo.height == 0 else pl.concat([df_fxo, df_market],
-                                                                                    how="vertical_relaxed")
+    df_fxo = provider.get(K.SOLVE_DATA_MARKET_FIX_ONLINE) if provider is not None else None
     if df_fxo is not None and df_fxo.height > 0:
         df_fxo = (df_fxo
                   .pipe(rename_to_axis,
@@ -502,12 +492,8 @@ def carried_obligations_yield_to_outages(flex_data: "FlexData", solve: str, unit
     * (a1) the carried minimum up-time (``uptime_carry``) of a unit ends at the first step of B it reaches and does
       not resume (``_mintime.cut_at_blocked``); the carried minimum down-time never conflicts (offline is always
       possible).
-    * (a2) a unit with a realization pin (``p_fix_online``) above the limit on B keeps its pins before the first such
-      step and loses them there and at every later step it reaches along the timeline (``dt_ramp_link``; a later
-      period that does not continue this one keeps its pins): it is decided again under its own rows from the
-      outage on (no later pin, so no minimum down-time conflicts with one).  A start-up of the kept pins whose
-      minimum up-time runs into that step has it cut there: the ``uptime_lookback`` terms of the rows at and after
-      the step on start-ups at kept pin cells go (``pdt_uptime_set`` follows).  The other units keep their pins.
+    The units online a market stage holds (``p_fix_online``) are lowered to the same limit before
+    (``flex_data._fix_caps.market_fixes_yield_to_stage_data``), so they never exceed it here.
 
     Nothing yields under a level that leaves out min limits (``min_limits``: no floor, so availability limits only
     the flow).  Only an LP that the carried obligation makes infeasible changes.  Called after the coarse process
@@ -515,53 +501,18 @@ def carried_obligations_yield_to_outages(flex_data: "FlexData", solve: str, unit
     from flextool.engine.preprocess._reduce_detail import unit_parts
     from flextool.engine.preprocess.params._mintime import (
         cells_over_limit, cut_at_blocked, note_carried_obligation_cut, online_limit_cells)
-    pin = flex_data.p_fix_online
     carry = flex_data.uptime_carry
-    has_pin = pin is not None and pin.frame.height > 0
-    if ("min_limits" in unit_parts(unit_level) or not (has_pin or (carry is not None and carry.height > 0))):
+    if "min_limits" in unit_parts(unit_level) or carry is None or carry.height == 0:
         return
     limit = online_limit_cells(flex_data)
     if limit is None:
         return
     timeline = (flex_data.dt, flex_data.p_step_duration, flex_data.dt_ramp_link)
-    notes: dict[str, str] = {}
-    if carry is not None and carry.height > 0:
-        mt = flex_data.online_min_time
-        cut: list = []
-        flex_data.uptime_carry = cut_at_blocked(
-            carry, cells_over_limit(carry, limit), *timeline,
-            float(mt["value"].max()) if mt is not None and mt.height > 0 else float("inf"), cut)
-        notes.update({p: f"solve {solve}: the carried minimum up-time ends at step ({d}, {t})"
-                      for p, d, t in reversed(cut)})
-    if has_pin:
-        cut, reached = [], []
-        kept = cut_at_blocked(pin.frame, cells_over_limit(pin.frame, limit), *timeline, float("inf"), cut, reached)
-        if cut:
-            flex_data.p_fix_online = Param(pin.dims, kept) if kept is not None else None
-            _cut_pinned_uptime(flex_data, reached[0], kept)
-            notes.update({p: f"solve {solve}: the units online pinned to an earlier solve's commitment (a "
-                             "stochastic solve, or a market stage's fix) are decided again "
-                             f"from step ({d}, {t}) on, where they cannot run" for p, d, t in cut})
-    note_carried_obligation_cut(notes)
+    mt = flex_data.online_min_time
+    cut: list = []
+    flex_data.uptime_carry = cut_at_blocked(
+        carry, cells_over_limit(carry, limit), *timeline,
+        float(mt["value"].max()) if mt is not None and mt.height > 0 else float("inf"), cut)
+    note_carried_obligation_cut({p: f"solve {solve}: the carried minimum up-time ends at step ({d}, {t})"
+                                 for p, d, t in reversed(cut)})
 
-
-def _cut_pinned_uptime(flex_data: "FlexData", reached: pl.DataFrame, kept: "pl.DataFrame | None") -> None:
-    """Drop the ``uptime_lookback`` terms of the rows at the *reached* cells ``(p, d, t)`` (from a unit's first
-    blocked pinned step on) on start-ups at its *kept* pin cells, and project ``pdt_uptime_set`` again."""
-    from flextool.engine.preprocess.params._derived import pdt_uptime_set_from_lookback
-    lb = flex_data.uptime_lookback
-    if lb is None or lb.height == 0 or kept is None:
-        return
-    utf8 = lb.with_columns(*(pl.col(k).cast(pl.Utf8).alias(f"__{k}") for k in ("p", "d", "t", "d_back", "t_back")))
-    pinned = kept.select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("d").cast(pl.Utf8).alias("__d_back"),
-                         pl.col("t").cast(pl.Utf8).alias("__t_back"))
-    voided = (utf8.join(reached.select(pl.col("p").alias("__p"), pl.col("d").alias("__d"), pl.col("t").alias("__t")),
-                        on=["__p", "__d", "__t"], how="semi")
-              .join(pinned, on=["__p", "__d_back", "__t_back"], how="semi"))
-    if voided.height == 0:
-        return
-    rest = utf8.join(voided.select(c for c in voided.columns if c.startswith("__")),
-                     on=[c for c in utf8.columns if c.startswith("__")], how="anti", maintain_order="left")
-    rest = rest.select(lb.columns)
-    flex_data.uptime_lookback = rest if rest.height > 0 else None
-    flex_data.pdt_uptime_set = pdt_uptime_set_from_lookback(flex_data.uptime_lookback)

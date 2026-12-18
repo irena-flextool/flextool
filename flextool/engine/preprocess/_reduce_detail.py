@@ -205,7 +205,7 @@ class ReduceReport:
 
     ``removed``: feature -> sorted names of the entities (processes, or user constraints for
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
-    ``integer_online`` (units / connections with startup_method integer or integer_fix_in_uc now continuous),
+    ``integer_online`` (units / connections with startup_method integer now continuous),
     ``exact`` (exact connections now regular), ``ramp_limits``, ``ramp_costs``, ``min_load``,
     ``capacity_min_coeff``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),

@@ -95,7 +95,7 @@ class SolveFacts:
     steps_per_period: tuple[int, int] | None     # the fewest and the most steps of one period
     branches: tuple[BranchFan, ...]
     representative: tuple[tuple[str, int, int], ...]   # (timeset, representative periods, base periods)
-    # dispatch_realization_method: within_solve or separate_dispatch solve the forecasts; deterministic (absent or
+    # dispatch_realization_method: within_solve solves the forecasts; deterministic (absent or
     # blank on a dispatch solve, or unrecognised: the engine's reading) reads only the realized branch.
     realization: str = "deterministic"
     # A stage of a market design (parent): it rolls; its first decision (hours from the design's first step) and the
@@ -403,7 +403,7 @@ def _realization(raw: Any, investment: bool = False) -> str:
     if investment:
         return "within_solve"
     value = str(raw).strip().lower() if raw is not None else ""
-    return value if value in ("within_solve", "separate_dispatch") else "deterministic"
+    return value if value == "within_solve" else "deterministic"
 
 
 def _timeset_steps(ts: str, blocks: dict, timeline_of: dict, timelines: dict, chunks: dict) -> list[float]:

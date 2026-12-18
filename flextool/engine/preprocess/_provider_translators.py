@@ -50,7 +50,6 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
                                    "end_rank", "end_root", "end_index", "end_branch"),
     K.HANDOFF_ONLINE_HISTORY:     ("process", "period", "step",
                                    "startup", "shutdown", "duration", "hours_to_end"),
-    K.HANDOFF_FIX_ONLINE:         ("process", "period", "step", "value"),
     K.HANDOFF_CUMULATIVE_CO2:     ("group", "period", "value", "represented"),
     K.HANDOFF_CUMULATIVE_COMMODITY: ("commodity", "tier", "period",
                                       "p_ladder_cum_realized_mwh"),
@@ -74,9 +73,9 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
 
 
 # The two carrier FLOWS, as partial translates that never clobber each
-# other's keys: OC1 rolling separate_dispatch takes a dispatch roll's
-# ROLL-FORWARD (realized trajectory) from the previous dispatch roll and its
-# PIN (commitment + capacity) from its UC roll; a nested sub-solve takes only
+# other's keys: a roll of a rolling realization solve takes its
+# ROLL-FORWARD (realized trajectory) from the previous realization roll and its
+# PIN (the fixed capacity) from the stochastic roll it realizes; a nested sub-solve takes only
 # the PIN from its parent (the roll-forward carriers tied to the realised end
 # are routed by solve._carry_routing).  A new carrier (e.g. a realization pin of
 # another variable family) adds one row to SolveHandoff._FIELDS, to one of these
@@ -91,7 +90,7 @@ ROLL_FORWARD_FIELDS: frozenset = frozenset((
 ))
 PIN_FIELDS: frozenset = frozenset((
     "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
-    "fix_online", "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
+    "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
 ))
 
 
@@ -107,7 +106,6 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
     ("roll_end_flow",       K.HANDOFF_ROLL_END_FLOW),
     ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
     ("online_history",      K.HANDOFF_ONLINE_HISTORY),
-    ("fix_online",          K.HANDOFF_FIX_ONLINE),
     ("cumulative_co2",      K.HANDOFF_CUMULATIVE_CO2),
     ("cumulative_commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
     ("cum_sim_hours",       K.HANDOFF_CUM_SIM_HOURS),
@@ -133,11 +131,11 @@ def translate_handoff_to_provider(
     consumers can read unconditionally and check ``height > 0`` to
     decide whether prior-carrier data is available.
 
-    ``fields`` (OC1 rolling separate_dispatch): when given, only those
+    ``fields`` (a rolling realization solve, a nested sub-solve): when given, only those
     SolveHandoff field names are written — a PARTIAL translate that leaves
-    every other Provider key untouched.  Used to compose a dispatch roll's
-    handoff from two sources (pin from its UC roll + roll-forward from the
-    previous dispatch roll) without each full translate clobbering the
+    every other Provider key untouched.  Used to compose a realization roll's
+    handoff from two sources (pin from the stochastic roll it realizes + roll-forward
+    from the previous realization roll) without each full translate clobbering the
     other's keys.  ``None`` (default) writes every field (the full translate).
 
     The translated keys are listed in

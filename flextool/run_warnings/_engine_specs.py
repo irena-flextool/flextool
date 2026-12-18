@@ -392,14 +392,14 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Fractional number of existing units",
         topic=_LIFETIME,
         body=(
-            "The unit or connection has integer online variables (whole units: `startup_method` *integer* or "
-            "*integer_fix_in_uc*), but its existing capacity divided "
+            "The unit or connection has integer online variables (whole units: `startup_method` *integer*), but its "
+            "existing capacity divided "
             "by its unit size is not a whole number of units in some period. Integer online units cannot use the "
             "fraction (below 1 the unit can never be online, which can make a minimum such as `min_instant_flow` "
             "infeasible). Without `virtual_unitsize`, one unit is the largest existing capacity over the periods. "
             "The debug log gives the counts per period.\n\n"
             "**How to fix:** set `virtual_unitsize` to the size of one unit and `existing` to the number of "
-            "units, or use `startup_method` `linear` (`linear_fix_in_uc` in place of `integer_fix_in_uc`)."
+            "units, or use `startup_method` `linear`."
         ),
     ),
     WarningSpec(
@@ -1029,27 +1029,20 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         severity=NOTE,
         entityless=True,
         body=(
-            "The realization solve takes from its stochastic solve the units online of the units and connections "
-            "with `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*, and the investments. Here there are "
-            "neither: no unit or connection with a _fix_in_uc method has units online in the realization solve "
-            "(units with *linear* or *integer* are decided again with the realized data; units without online "
-            "variables, or with `reduce_unit_detail_method` leaving them out, have none), and the stochastic solve "
-            "decides no investments (no `invest_periods` or `realized_invest_periods`; a rolling solve builds no "
-            "investment in its rolls). Storage and the other states continue from the previous realization, "
-            "not from the stochastic solve, and reserve is met again with the realized data. So the realized "
-            "results do not depend on the stochastic solve, and its forecasts only change its own results. The "
-            "realization of a single solve dispatches its committed window with the realized data and no "
-            "look-ahead; the realization added to a rolling `separate_dispatch` solve dispatches each jump with "
-            "the realized data and then looks ahead with the forecasts made at the end of the jump. Two kinds of "
-            "rolling solve keep a realization solve that does not look ahead with the forecasts: in a model with "
-            "delayed units (note W-0594) a rolling `separate_dispatch` or `within_solve` solve, and a rolling "
-            "stochastic solve followed by a realization solve you configure yourself (that solve dispatches as you configured it). "
-            "The note is printed once per realization solve.\n\n"
-            "**How to fix:** nothing, if that is meant. For a commitment made in the stochastic solve that holds "
-            "in the realization, give those units `startup_method` *integer_fix_in_uc* or *linear_fix_in_uc*. "
-            "For a rolling solve that should keep nothing of a separate unit-commitment solve, use "
-            "`dispatch_realization_method` *within_solve*: each roll is then one solve (not in a model with "
-            "delayed units, note W-0594)."
+            "The realization solve takes from its stochastic solve only the investments, and here the stochastic "
+            "solve decides none (no `invest_periods` or `realized_invest_periods`; a rolling solve builds no "
+            "investment in its rolls). The units online are decided again with the realized data, storage and the "
+            "other states continue from the previous realization, not from the stochastic solve, and reserve is "
+            "met again with the realized data. So the realized results do not depend on the stochastic solve, and "
+            "its forecasts only change its own results. The realization of a single solve dispatches its committed "
+            "window with the realized data and no look-ahead; so does each realization roll of a rolling "
+            "`within_solve` solve in a model with delayed units (note W-0594), and a realization solve you "
+            "configure yourself dispatches as you configured it. The note is printed once per realization solve.\n\n"
+            "**How to fix:** nothing, if that is meant. For a commitment made against the forecasts that holds in "
+            "the realization, make the solve a market design (`solve_mode` `market_design`): a stochastic stage "
+            "that fixes the units online of a group (`fixes`) and a realization stage. For a rolling solve, "
+            "`dispatch_realization_method` *within_solve* without delayed units realizes each jump in the roll "
+            "itself and looks ahead with the forecasts."
         ),
     ),
     WarningSpec(
@@ -1114,9 +1107,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "keeps online (for the ramp-down limit, the flow their capacity allows there is below what the limit "
             "asks for). That solve could not see the outage, because it lay "
             "beyond its horizon or only the realized data have it. FlexTool ends the carried obligation at the "
-            "first such step, and the rest of its minimum up-time is dropped. A realization solve keeps the units "
-            "online its stochastic solve committed up to such an outage and decides the unit again from the outage "
-            "on. A solve that sees an outage coming still keeps the minimum up-time: it does not start a unit it "
+            "first such step, and the rest of its minimum up-time is dropped. (The units online that a market stage "
+            "fixed are lowered to what such a step allows instead, note W-0599.) A solve that sees an outage coming still keeps the minimum up-time: it does not start a unit it "
             "cannot keep. The debug log gives the solve and the step of each unit. The note is printed once per "
             "run.\n\n"
             "**How to fix:** nothing, if the outage could not be foreseen. If it was planned, make sure the "
@@ -1140,8 +1132,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "nearest to the start of the solve, or of the roll in a rolling solve). The forecasts "
             "and the realization solve are ignored. Without a "
             "`realized: yes` branch, or at a time step no realized series covers, the run stops with an error.\n\n"
-            "**How to fix:** set `dispatch_realization_method` to `within_solve` or `separate_dispatch` to solve "
-            "the forecasts."
+            "**How to fix:** set `dispatch_realization_method` to `within_solve` to solve the forecasts, or make the "
+            "solve a market design (`solve_mode` `market_design`) with a stochastic stage."
         ),
     ),
     WarningSpec(
@@ -1160,30 +1152,6 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** nothing, if the wait-and-see value is intended. To decide one investment for every "
             "forecast at the first period, set `investments_after_reveal_period` (or leave the setting out: "
             "`operations_only`); to learn after a first period, start the forecasts at a later period."
-        ),
-    ),
-    WarningSpec(
-        code="W-0640",
-        message="investment solve '{solve}': dispatch_realization_method separate_dispatch ignored",
-        title="separate_dispatch on an investment solve",
-        topic=_SOLVES,
-        entityless=True,
-        body=(
-            "The solve is an investment solve (not rolling, with `invest_periods` or `realized_invest_periods`), "
-            "and it sets `dispatch_realization_method` `separate_dispatch`, which applies to dispatch solves only. "
-            "An investment solve does not read `dispatch_realization_method`: it solves its forecasts under its "
-            "`invest_solve_branching_method`, and with a `realized: yes` branch it gets the realization dispatch of "
-            "an investment solve under `operations_only` and `investments_after_reveal_period` (none under "
-            "`investments_at_reveal_period`, where nothing from the reveal period on can be realized). The value is "
-            "ignored.\n\n"
-            "**How to fix:** remove `dispatch_realization_method` from the solve. To dispatch in two steps, put a "
-            "dispatch solve after it in `model.solves`: no `invest_periods`, `realized_periods` = the periods to "
-            "dispatch, `stochastic_branches` with a `realized: yes` branch, `dispatch_realization_method` "
-            "`separate_dispatch`; leave those periods out of the `realized_periods` of the investment solve, but keep "
-            "them in its `realized_invest_periods`: a solve dispatches a period only after the period's investments "
-            "are realized, otherwise the run stops with an error (with `investments_after_reveal_period` these are "
-            "the periods up to the reveal period, with `investments_at_reveal_period` those before it). The dispatch "
-            "solve starts from the investments the investment solve realized."
         ),
     ),
     WarningSpec(
@@ -1210,7 +1178,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         severity=NOTE,
         body=(
             "The solve is a rolling solve with `stochastic_branches` and `dispatch_realization_method` "
-            "`within_solve` or `separate_dispatch`, and the model has units with a `delay`. Such a solve realizes "
+            "`within_solve`, and the model has units with a `delay`. Such a solve realizes "
             "each jump in a realization solve that dispatches it on the realized data, continuing from the "
             "previous realization and keeping what it inherits from the roll's stochastic solve (note W-0588): the "
             "realization itself does not look past the jump with the forecasts made at its end. The look-ahead "

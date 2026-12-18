@@ -709,7 +709,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
                     [str(v) for v in rip["period"].to_list() if v is not None] if "period" in rip.columns else [])
             except pl.exceptions.NoDataError:
                 flex_data.realized_invest_periods = []
-        flex_data.na_online_fix_in_uc = _na_online_fix_in_uc(sd, provider=provider)
         flex_data.na_market_ties = _na_market_ties(provider)
         # ``node__storage_nested_method`` lives in solve_data/ for
         # cascade solves; fall back to input/ if not yet copied.  Explicit
@@ -1116,20 +1115,6 @@ def _warn_fractional_integer_unit_counts(flex_data: "FlexData", db_reader: "Inpu
         found[p] = f"{cls}: existing capacity makes {counts} units{size_txt}"
     from flextool import run_warnings
     run_warnings.warn_grouped("W-0526", list(found), details=found)
-
-
-def _na_online_fix_in_uc(sd: Path, *, provider: "object | None" = None) -> bool:
-    """True when ``solve_data/na_online_fix_in_uc`` holds a ``yes`` row (``emit_na_online_fix_in_uc``: solve (1) of
-    separate_dispatch); False when it is absent or header-only."""
-    path = sd / "na_online_fix_in_uc.csv"
-    if not _provider_has(provider, "solve_data/na_online_fix_in_uc", path):
-        return False
-    try:
-        frame = _provider_read(provider, "solve_data/na_online_fix_in_uc", path)
-    except pl.exceptions.NoDataError:
-        return False
-    return (frame is not None and "value" in frame.columns
-            and "yes" in frame["value"].cast(pl.Utf8).to_list())
 
 
 def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":

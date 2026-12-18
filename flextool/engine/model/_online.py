@@ -652,22 +652,13 @@ def add_constraints(b: "_Build") -> None:
     #   integers (a market fix is a duration-weighted mean and can be fractional on a coarser step)
     #   (a coarse process: at the first fine step of each coarse step; its pin is the same on every fine step of
     #   the step, or the process keeps the solve's step, flex_data.coarse_pin_varies)
-    # In a realization solve, pins the units online of the processes with startup_method linear_fix_in_uc
-    # (online_fix_eq_linear) or integer_fix_in_uc (online_fix_eq_integer, also when the solve relaxes integers:
-    # reduce_unit_detail_method integers*) to the parent's commitment; the units online of linear and integer
-    # processes are not pinned (p_fix_online has none: the realization re-decides them with the realized data).
     # In a roll of a market stage, pins the units online of any online process an earlier planning roll of its design
     # fixed (solve._fix_ledger, the fixes `online`), whatever its startup_method, lowered before the build to the
     # units the roll's data allow (the units built and N below; whole units unless integers are relaxed) and to
-    # those a fixed flow keeps above min load (flex_data._fix_caps), so the outage rule below does not cut them.
-    # At a free start of the realization (its roll 0, a single-solve realization,
-    # a period that does not continue the previous one) its units online are free like the parent's; a free start
-    # relaxes any predecessor the parent had, so the pinned commitment stays feasible.  A later roll carries the
-    # previous realization's units online in both stages (the stochastic roll k and realization roll k).
-    # A unit pinned above N at a step (N as in minimum_uptime; an outage only the realized data have) keeps its
-    #   pins before the first such step and loses them there and at every later step it reaches along the timeline
-    #   (dt_ramp_link): it is decided again under its own rows from the outage on
-    #   (flex_data.carried_obligations_yield_to_outages, W-0592).
+    # those a fixed flow keeps above min load (flex_data._fix_caps).
+    # At a free start of a stage roll (the first roll, a period that does not continue the previous one) its units
+    # online are free like the fixing roll's; a free start relaxes any predecessor, so the fixed commitment stays
+    # feasible.  A later roll of any stage carries the realization's units online.
     # Only declared v_online cells are pinned.  p_fix_online is Utf8-keyed: it is joined to
     # the native-typed index through Utf8 copies of (p, d, t).
     if d.p_fix_online is not None and d.p_fix_online.frame.height > 0:

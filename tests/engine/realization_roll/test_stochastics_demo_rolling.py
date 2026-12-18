@@ -18,11 +18,12 @@ What each method does (the ``dispatch_realization_method`` docs, ``docs/how_to/s
   series; from ``s_{k+1}`` on each forecast made at ``s_{k+1}`` looks ahead in its own branch period ``<period>_<f>``,
   continuing from the last jump step.  Nothing is tied across the forecasts (no non-anticipativity rows): the jump is
   one decision.  The last roll (no look-ahead) is the jump only, on the actual series.
-* ``separate_dispatch``: two solves per roll, ``rolling_dispatch_roll_k`` then
-  ``rolling_dispatch__realized_dispatch_roll_k``.  (1) fully stochastic from the roll's first step on the forecasts
-  made at ``s_k``, tying across the forecasts only the units online of the ``_fix_in_uc`` unit (``coal_units``) over
-  the jump; (2) the ``within_solve`` roll with ``coal_units``'s units online over the jump fixed to (1)'s.  The next
-  roll continues from (2).
+* ``separate_dispatch`` (the alternative's name; since data version 89 ``rolling_dispatch`` is there a market design):
+  two solves per roll, ``rolling_dispatch_uc_roll_k`` then ``rolling_dispatch_dispatch_roll_k``.  (1) the stochastic
+  stage, fully stochastic from the roll's first step on the forecasts made at ``s_k``, tying across the forecasts
+  only the units online of the group ``fix_in_uc`` (``coal_units``) over the jump, which it fixes; (2) the realization
+  stage, the ``within_solve`` roll with ``coal_units``'s units online over the jump held at (1)'s.  The next rolls
+  continue from (2).
 
 Cost of a cell (d, t), EUR per hour, from the fixture.  Fuel of a ``min_load_efficiency`` unit (efficiency eta1 at
 full load, eta0 at min load L; ``docs/reference/units.md``): a line from (L x C, L x C / eta0) to (C, C / eta1) in
@@ -50,7 +51,9 @@ pytestmark = pytest.mark.solver
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "stochastics.json"
 SOLVE = "rolling_dispatch"
 UC = "rolling_dispatch_roll_{k}"
-DISP = "rolling_dispatch__realized_dispatch_roll_{k}"
+#: The rolls of the stages of the market design in the separate_dispatch scenarios.
+SD_UC = "rolling_dispatch_uc_roll_{k}"
+SD_DISP = "rolling_dispatch_dispatch_roll_{k}"
 JUMP, HORIZON = 24, 48
 PERIODS = ("period1", "period2", "period3")
 FORECASTS = ("high", "low")
@@ -179,12 +182,19 @@ def _families(mps: Path) -> dict[str, list[str]]:
 
 def _solve_names(scenario: str) -> list[str]:
     if scenario.endswith("separate_dispatch"):
-        return [name for k in range(N_ROLLS) for name in (UC.format(k=k), DISP.format(k=k))]
+        return [name for k in range(N_ROLLS) for name in (SD_UC.format(k=k), SD_DISP.format(k=k))]
     return [UC.format(k=k) for k in range(N_ROLLS)]
 
 
 def _realized_name(scenario: str, k: int) -> str:
-    return (DISP if scenario.endswith("separate_dispatch") else UC).format(k=k)
+    return (SD_DISP if scenario.endswith("separate_dispatch") else UC).format(k=k)
+
+
+def _roll_names(scenario: str, k: int) -> list[str]:
+    """The sub-solves of roll *k*: the roll, or with the market design its stochastic and its realization roll."""
+    if scenario.endswith("separate_dispatch"):
+        return [SD_UC.format(k=k), SD_DISP.format(k=k)]
+    return [UC.format(k=k)]
 
 
 # ---------------------------------------------------------------------------
@@ -241,8 +251,8 @@ def test_separate_dispatch_reads(runs):
     _mps, steps, _codes, _csv = runs["rolling_separate_dispatch"]
     for k in range(N_ROLLS):
         want = {cell(i, f): made_at(f, JUMP * k, i) for f in FORECASTS for i in horizon(k)}
-        assert _wind(steps[UC.format(k=k)]) == want, k
-        assert _wind(steps[DISP.format(k=k)]) == _realization_roll_reads(k), k
+        assert _wind(steps[SD_UC.format(k=k)]) == want, k
+        assert _wind(steps[SD_DISP.format(k=k)]) == _realization_roll_reads(k), k
 
 
 # ---------------------------------------------------------------------------
@@ -276,8 +286,8 @@ def test_separate_dispatch_solve_one_ties_only_the_fix_in_uc_unit_and_the_realiz
     solve (1)'s."""
     mps, steps, _codes, _csv = runs["rolling_separate_dispatch"]
     for k in range(N_ROLLS):
-        uc, disp = steps[UC.format(k=k)], steps[DISP.format(k=k)]
-        fams = _families(mps[UC.format(k=k)])
+        uc, disp = steps[SD_UC.format(k=k)], steps[SD_DISP.format(k=k)]
+        fams = _families(mps[SD_UC.format(k=k)])
         tied = fams.get("non_anticipativity_online_integer", [])
         assert len(tied) == len(jump(k)) and all(r.startswith("non_anticipativity_online_integer[coal_units,")
                                                  for r in tied), (k, tied[:3])
@@ -288,7 +298,7 @@ def test_separate_dispatch_solve_one_ties_only_the_fix_in_uc_unit_and_the_realiz
             high, low = coal[cell(i, "high")], coal[cell(i, "low")]
             assert high == pytest.approx(low, abs=1e-6), (k, STEPS[i], high, low)
             plan[cell(i)] = high
-        pins = _families(mps[DISP.format(k=k)]).get("online_fix_eq_integer", [])
+        pins = _families(mps[SD_DISP.format(k=k)]).get("online_fix_eq_integer", [])
         assert len(pins) == len(jump(k)) and all(r.startswith("online_fix_eq_integer[coal_units,") for r in pins), k
         realized = _cells(disp, "v_online_integer", p="coal_units")
         assert {c: realized[c] for c in plan} == pytest.approx(plan, abs=1e-6), k
@@ -315,8 +325,7 @@ def test_storage_and_units_online_carry_from_the_realized_jump(runs, scenario):
         last = cell(JUMP * (k + 1) - 1)
         state = _cells(prev, "v_state", n="battery")[last] * 400.0
         online = _cells(prev, "v_online_integer", p="coal_units")[last]
-        nxt = [steps[UC.format(k=k + 1)]] + ([steps[DISP.format(k=k + 1)]]
-                                             if scenario == "rolling_separate_dispatch" else [])
+        nxt = [steps[name] for name in _roll_names(scenario, k + 1)]
         for step in nxt:
             fd = step.flex_data
             assert _first(fd.p_roll_continue_state, "n", "battery") == pytest.approx(state, abs=1e-6), (k, step.solve_name)
@@ -341,9 +350,8 @@ def test_min_uptime_carry_from_the_realized_start_ups(runs, scenario):
             v = sum(s for t, s in su.items() if x - STEPS.index(t) < MIN_UPTIME)
             if abs(v) > 1e-9:
                 expect[STEPS[x]] = v
-        names = [UC.format(k=k + 1)] + ([DISP.format(k=k + 1)] if scenario == "rolling_separate_dispatch" else [])
-        for name in names:
-            stochastic = scenario == "rolling_separate_dispatch" and name == UC.format(k=k + 1)
+        for name in _roll_names(scenario, k + 1):
+            stochastic = name == SD_UC.format(k=k + 1)
             periods = ([cell(first, f)[0] for f in FORECASTS] if stochastic else [period_of(first)])
             carry = steps[name].flex_data.uptime_carry
             got = {} if carry is None else {
@@ -454,8 +462,7 @@ def test_perfect_forecast_matches_the_deterministic_run(runs, scenario):
     _mps, steps, _codes, _csv = runs[scenario]
     for k in range(N_ROLLS):
         ref = det[UC.format(k=k)]
-        names = [UC.format(k=k)] + ([DISP.format(k=k)] if scenario.endswith("separate_dispatch") else [])
-        for name in names:
+        for name in _roll_names(scenario, k):
             assert steps[name].solution.obj == pytest.approx(ref.solution.obj, rel=1e-7), name
         mine = steps[_realized_name(scenario, k)]
         for var, key in (("v_state", {"n": "battery"}), ("v_online_integer", {"p": "coal_units"})):

@@ -297,10 +297,9 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
     the tied steps the forecasts could no longer differ after it, although nothing is committed there.  A tie row
     pairs the column of a forecast's coarse step with the reference forecast's column at the same step, which is
     one value per step only where both forecasts cut the tied steps into the same coarse steps.  Such a process
-    keeps the solve's step.  Under the ``uc_only`` role (solve (1) of separate_dispatch,
-    ``_non_anticipativity.na_role``) only the units online of the ``_fix_in_uc`` processes are tied; under the
-    ``market`` role (a roll of a stochastic planning stage) the units online, reserve awards and flows of the processes
-    its stage fixes."""
+    keeps the solve's step.  Under the ``market`` role (a roll of a stochastic planning stage,
+    ``_non_anticipativity.na_role``) only the units online, reserve awards and flows of the processes its stage
+    fixes are tied."""
     from flextool.engine.model._non_anticipativity import na_role, reference_forecasts
 
     d = flex_data
@@ -311,9 +310,7 @@ def coarse_tie_straddles(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]
     if not forecasts:
         return set()
     role = na_role(d)
-    if role == "uc_only":
-        procs = _frame_values(d.process_online, "p") & _frame_values(d.process_online_fix_in_uc, "p")
-    elif role == "market":
+    if role == "market":
         procs = _market_tied_processes(d)
     else:
         procs = _frame_values(d.process_online, "p") | _frame_values(

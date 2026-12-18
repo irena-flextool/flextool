@@ -244,10 +244,6 @@ def _stage_problems(cfg, design: str, stage: str, groups: set[str], in_run: set[
                         "timesets it runs on)")
     if stage in cfg.rolling_times and float(cfg.rolling_times[stage][2]) != -1:
         problems.append(f"{where} has rolling_duration: a stage rolls over the time steps of its market design")
-    if str(cfg.dispatch_realization_method.get(stage) or "").strip().lower() == "separate_dispatch":
-        problems.append(f"{where} has dispatch_realization_method separate_dispatch: a market design dispatches "
-                        "separately through its stages (a stochastic stage that fixes the units online and a "
-                        "realization stage), give the stage within_solve or deterministic")
     if cfg.decomposition_for(stage) == "benders":
         problems.append(f"{where} has decomposition benders: a stage decides no investments and writes its fixes "
                         "from a whole-model solution")

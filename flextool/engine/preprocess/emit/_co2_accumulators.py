@@ -165,9 +165,9 @@ def compute_co2_rolling_accumulator(
     cells are in ``realized_dispatch`` and their tonnes are carried here.
 
     ``is_dispatch_sibling_parent`` (#59 fix 3, applied the same way as the
-    commodity-ladder carry): True when THIS solve is the parent of an
-    auto-spawned realized-dispatch sibling (OC1 separate_dispatch).  The
-    sibling re-solves the SAME realized window with its own real
+    commodity-ladder carry): True when THIS solve is the parent of a
+    realization solve (``SolveConfig.realized_dispatch_parent``).  The
+    realization solve re-solves the SAME realized window with its own real
     objective right after this solve and carries ITS OWN prior roll
     forward for ``cumulative_co2`` (``_run_model``'s ``ROLL_FORWARD_FIELDS``
     routes it from the sibling's own previous roll, not from this

@@ -93,7 +93,7 @@ def _all_parameters() -> list:
         ["contains_solves", scm.array(["child"])],
         ["decision_offset", scm.pack(12.0, "float")],
         ["decomposition", scm.pack("benders", "str")],
-        ["dispatch_realization_method", scm.pack("separate_dispatch", "str")],
+        ["dispatch_realization_method", scm.pack("within_solve", "str")],
         ["fixes", scm.pack(scm.pmap([("online", "all")]), "map")],
         ["fixing_duration", scm.pack(24.0, "float")],
         ["invest_solve_branching_method", scm.pack("investments_after_reveal_period", "str")],

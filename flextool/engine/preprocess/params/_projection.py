@@ -1300,9 +1300,8 @@ def node_profile_fixed(source: "InputSource") -> pl.DataFrame:
 # §1.10 — Online / min_load Projections
 # ---------------------------------------------------------------------------
 
-def _online_by_startup(source: "InputSource", methods: tuple[str, ...], *, fix_in_uc: bool = False) -> pl.DataFrame:
-    """Modelled units and connections whose startup method is in ``methods`` (with ``fix_in_uc``: only those whose
-    ``startup_method`` is a ``_fix_in_uc`` member).  Schema: ``[p]``.
+def _online_by_startup(source: "InputSource", methods: tuple[str, ...]) -> pl.DataFrame:
+    """Modelled units and connections whose startup method is in ``methods``.  Schema: ``[p]``.
 
     The startup method is the classifier's (``_derived._process_method._classify_process_method``): the startup class of
     ``startup_method`` of units and connections, promoted to ``linear`` by a unit's ``minimum_time_method``;
@@ -1314,7 +1313,7 @@ def _online_by_startup(source: "InputSource", methods: tuple[str, ...], *, fix_i
     if classified.height == 0:
         return _empty({"p": pl.Utf8})
     return (classified.lazy()
-              .filter(pl.col("startup").is_in(list(methods)) & (pl.col("fix_in_uc") | (not fix_in_uc)))
+              .filter(pl.col("startup").is_in(list(methods)))
               .select(alias_to_axis("p", "p"))
               .unique()
               .sort("p")
@@ -1328,23 +1327,15 @@ def process_online(source: "InputSource") -> pl.DataFrame:
 
 
 def process_online_linear(source: "InputSource") -> pl.DataFrame:
-    """Units and connections with continuous online variables: ``startup_method`` ``linear`` or
-    ``linear_fix_in_uc`` (the startup class ``linear``), incl. the ``minimum_time_method`` promotion.  Schema:
-    ``[p]``."""
+    """Units and connections with continuous online variables: ``startup_method`` ``linear`` (the startup class
+    ``linear``), incl. the ``minimum_time_method`` promotion.  Schema: ``[p]``."""
     return _online_by_startup(source, ("linear",))
 
 
 def process_online_integer(source: "InputSource") -> pl.DataFrame:
-    """Units and connections with whole-unit online variables: ``startup_method`` ``integer`` or
-    ``integer_fix_in_uc`` (the startup class ``binary``).  Schema: ``[p]``."""
+    """Units and connections with whole-unit online variables: ``startup_method`` ``integer`` (the startup class
+    ``binary``).  Schema: ``[p]``."""
     return _online_by_startup(source, ("binary",))
-
-
-def process_online_fix_in_uc(source: "InputSource") -> pl.DataFrame:
-    """Units and connections with online variables whose ``startup_method`` is ``linear_fix_in_uc`` or
-    ``integer_fix_in_uc``: a separate realization solve keeps their units online at the stochastic solve's value.
-    Schema: ``[p]``."""
-    return _online_by_startup(source, ("linear", "binary"), fix_in_uc=True)
 
 
 def process_min_load_eff(source: "InputSource") -> pl.DataFrame:
@@ -2155,7 +2146,6 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "process_online": process_online,
     "process_online_linear": process_online_linear,
     "process_online_integer": process_online_integer,
-    "process_online_fix_in_uc": process_online_fix_in_uc,
     "process_delayed": process_delayed,
     # Every storage_bind_* set (plain and blended) is derived authoritatively in
     # ``flex_data._load_storage._load_storage`` from the per-solve
@@ -2247,7 +2237,7 @@ _AUTHORITATIVE_SETS: tuple[str, ...] = (
     "storage_state_node", "storage_internal_entity", "storage_unit_conversion", "storage_group_scale", "storage_tie", "storage_combined_limit",
     "connection_cost_sink", "group_follow_node",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
-    "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",
+    "process_online", "process_online_linear", "process_online_integer",
     "process_sink_nonSync",
     # Method-gated (invest_method), a complete read of entity__invest_method —
     # "nothing in the DB" must not fall back to a stale/wrong seed.

@@ -4,8 +4,7 @@
 A roll of a market stage holds the fixes of the earlier planning rolls of its design (``p_fix_flow`` MW,
 ``p_fix_online`` units; ``solve._fix_ledger``).  Its own data (availability, a profile, the units an outage leaves)
 may not meet them.  On the roll's loaded data, after its ``reduce_unit_detail_method`` and its coarse process
-frames, and next to :func:`flex_data._load_ramp_online.carried_obligations_yield_to_outages` (which still releases a
-separate_dispatch pin above an outage, W-0592):
+frames, and next to :func:`flex_data._load_ramp_online.carried_obligations_yield_to_outages` (W-0592):
 
 1. :func:`market_fixes_yield_to_stage_data` lowers each fix, per entity and step, to what the roll's data allow,
    keeping its sign (never raising it), in one pass whose result is consistent:

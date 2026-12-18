@@ -429,16 +429,6 @@ class FlexData:
     process_online: pl.DataFrame | None = None              # set: (p,)
     process_online_linear: pl.DataFrame | None = None        # set: (p,)
     process_online_integer: pl.DataFrame | None = None       # set: (p,)
-    # The processes whose startup_method is linear_fix_in_uc or integer_fix_in_uc (params._projection
-    # .process_online_fix_in_uc), online or not in this solve: a separate realization solve keeps their units online
-    # at the stochastic solve's value (the fix_online handoff, build_handoff_from_solution).  Read there, by
-    # solve._realization, by the units-online ties of a solve whose na_online_fix_in_uc is set and by
-    # coarse_tie_straddles (which processes such a solve ties).  A reader-less CSV reload seeds it from the dump
-    # (_csv_reload._field_seeds).
-    process_online_fix_in_uc: pl.DataFrame | None = None     # set: (p,)
-    # True in solve (1) of separate_dispatch (``solve_data/na_online_fix_in_uc``): across the forecasts only the
-    # units online of process_online_fix_in_uc are tied (model._non_anticipativity.na_role "uc_only").
-    na_online_fix_in_uc: bool = False
     # A roll of a stochastic planning stage of a market design (``solve_data/market_ties``): (kind, p) Utf8, the
     # decision types its stage fixes (online, flow, reserve) and the process of each, p null for every process; across
     # the forecasts only these are tied (model._non_anticipativity.na_role "market").  None for every other solve.
@@ -492,13 +482,9 @@ class FlexData:
     # adjacent and is, or ends where, the carried step ends, plus the forecast branches starting with them).
     # ``None`` without a carry or where the seam is at a gap, a representative-period start or a new year.
     dt_online_carry: pl.DataFrame | None = None
-    # OC1 #1 sub-slice (b) — separate_dispatch sibling online PIN.  The
-    # parent's committed ``v_online`` over the jump (read from the
-    # ``fix_online`` handoff), pinned onto the sibling's ``v_online`` by
-    # ``online_fix_eq`` so the realized dispatch honours the plan's
-    # commitment.  ``None`` on every solve that is not a realized-dispatch
-    # sibling with a carried pin (→ byte-identical baseline path).  A roll of a market stage holds the units online
-    # its design's fix ledger fixed (``solve._fix_ledger``, provider key ``solve_data/market_fix_online``).
+    # (p, d, t), units: the units online a roll of a market stage holds (``online_fix_eq``), fixed by the earlier
+    # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_online``); ``None``
+    # on every other solve.
     p_fix_online: Param | None = None                        # (p, d, t)
     # (p, source, sink, d, t), MW, Utf8 keys: the flows a roll of a market stage holds, fixed by the earlier planning
     # rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_flow``); ``flow_fix_eq``.

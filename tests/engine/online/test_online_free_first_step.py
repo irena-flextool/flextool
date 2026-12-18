@@ -64,7 +64,7 @@ ROLLING = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
 
 
 def _first_step_case(tmp_path_factory, startup_cost: float, mode: str):
-    values = uc(PLANT, 0.2, "integer_fix_in_uc") + _steps_of(3) + _demand([250.0, 250.0, 0.0]) + [
+    values = uc(PLANT, 0.2, "integer") + _steps_of(3) + _demand([250.0, 250.0, 0.0]) + [
         ["unit", PLANT, "startup_cost", b64(startup_cost, "float")]] + (ROLLING if mode == "rolling" else [])
     url, scen = make_db(tmp_path_factory, alt=f"free1_{mode}_{int(startup_cost)}", values=values,
                         base_chain=PLANT_CHAIN)
@@ -103,7 +103,7 @@ def test_min_uptime_owes_nothing_for_the_first_step(tmp_path_factory) -> None:
     and no surplus.  Before, t1 wrapped to the offline t4: a start-up at t1, and minimum_uptime then held the unit
     online at t2-t3 with 100 MW of surplus each (the phantom start-up of the two-stage infeasibility, in its
     smallest form)."""
-    values = uc(PLANT, 0.2, "integer_fix_in_uc") + _steps_of(4) + _demand([250.0, 0.0, 0.0, 0.0]) + [
+    values = uc(PLANT, 0.2, "integer") + _steps_of(4) + _demand([250.0, 0.0, 0.0, 0.0]) + [
         ["unit", PLANT, "startup_cost", b64(10.0, "float")],
         ["unit", PLANT, "minimum_time_method", b64("min_uptime", "str")],
         ["unit", PLANT, "min_uptime", b64(3.0, "float")]]
@@ -132,10 +132,18 @@ def _leaf(data) -> dict:
     return {"type": "map", "index_type": "str", "data": data}
 
 
-def _reporter(startup: str):
-    """The reported two-stage case: every unit ``startup`` (linear or binary), one forecast (``mid``) plus the
-    ``realized: yes`` branch at each roll start, min up / down times 10 h, no start-up cost."""
+def _reporter(startup: str, fixed: bool = True):
+    """The reported two-stage case (the fixture's market design 1week_rolling: the stochastic stage
+    1week_rolling_uc fixing the units online of the group fix_in_uc, the realization stage 1week_rolling_dispatch):
+    every unit ``startup`` (linear or integer), in fix_in_uc when *fixed* (the fixture's two units are), one
+    forecast (``mid``) plus the ``realized: yes`` branch at each roll start, min up / down times 10 h, no start-up
+    cost."""
     def patch(data: dict) -> dict:
+        if not fixed:
+            def member(e) -> bool:
+                return e[0] == "group__unit" and list(e[1])[0] == "fix_in_uc"
+            data["entities"] = [e for e in data["entities"] if not member(e)]
+            data["entity_alternatives"] = [e for e in data["entity_alternatives"] if not member(e)]
         for r in data["parameter_values"]:
             if r[0] == "unit" and r[2] == "startup_method":
                 r[3] = _enc(startup, "str")
@@ -143,7 +151,7 @@ def _reporter(startup: str):
                 r[3] = _enc(10.0, "float")
             elif r[0] == "unit" and r[2] == "startup_cost":
                 r[3] = _enc(0.0, "float")
-            elif r[0] == "solve" and r[1] == "1week_rolling" and r[2] == "stochastic_branches":
+            elif r[0] == "solve" and r[1].startswith("1week_rolling") and r[2] == "stochastic_branches":
                 m = _dec(r[3])
                 m["data"][0][1]["data"] = [x for x in m["data"][0][1]["data"] if x[0] in ("realized", "mid")]
                 r[3] = _enc(m, r[3][1])
@@ -214,8 +222,8 @@ def _run_rolling(tmp_path: Path, patch) -> dict:
     return run_chain_from_db(url, "rolling_separate_dispatch", work_folder=work, warm=False, keep_solutions=True)
 
 
-ROLLS = ["1week_rolling_roll_0", "1week_rolling__realized_dispatch_roll_0", "1week_rolling_roll_1",
-         "1week_rolling__realized_dispatch_roll_1", "1week_rolling_roll_2", "1week_rolling__realized_dispatch_roll_2"]
+ROLLS = ["1week_rolling_uc_roll_0", "1week_rolling_dispatch_roll_0", "1week_rolling_uc_roll_1",
+         "1week_rolling_dispatch_roll_1", "1week_rolling_uc_roll_2", "1week_rolling_dispatch_roll_2"]
 
 
 def _at(step, var: str, d: str, t: str) -> dict[str, float]:
@@ -223,17 +231,17 @@ def _at(step, var: str, d: str, t: str) -> dict[str, float]:
     return {p: x for p, x in zip(v["p"], v["value"])}
 
 
-@pytest.mark.parametrize("startup", ["linear", "integer_fix_in_uc"])
-def test_two_stage_rolling_with_min_up_down_times_solves(tmp_path_factory, startup) -> None:
+@pytest.mark.parametrize("startup, fixed", [("linear", False), ("integer", True)])
+def test_two_stage_rolling_with_min_up_down_times_solves(tmp_path_factory, startup, fixed) -> None:
     """The reported case: a rolling two-stage solve (one forecast + realized, 24-h jump, 48-h horizon) whose units
     have 10-h minimum up and down times.  With linear units the first realization roll was infeasible: its first
     step wrapped to the jump end, the stochastic roll's to the horizon end, so the pinned units online implied a
     start-up the stochastic roll never made, inside the minimum up time.  Now all six solves are optimal, and at
     t0001 the start-ups and shut-downs are 0 in the stochastic roll and its realization alike (a free start in both).
-    The free start alone made the linear case feasible with its units online still pinned; since then a realization
-    decides linear units online again (test_realization_inherits), and only the binary ones stay pinned."""
+    The free start alone made the linear case feasible with its units online still pinned; here the linear units are
+    out of fix_in_uc (decided again in the realization, test_realization_inherits) and the integer ones held."""
     var = f"v_online_{'linear' if startup == 'linear' else 'integer'}"
-    steps = _run_rolling(tmp_path_factory.mktemp(f"reporter_{startup}"), _reporter(startup))
+    steps = _run_rolling(tmp_path_factory.mktemp(f"reporter_{startup}"), _reporter(startup, fixed))
     assert list(steps) == ROLLS
     assert all(s.solution.optimal for s in steps.values())
     da, rz = steps[ROLLS[0]], steps[ROLLS[1]]
@@ -241,7 +249,7 @@ def test_two_stage_rolling_with_min_up_down_times_solves(tmp_path_factory, start
         for ev in ("v_startup", "v_shutdown"):
             at = _at(step, ev + var[len("v_online"):], d, "t0001")
             assert set(at) == {"coal_plant", "gas_plant"} and all(v == 0.0 for v in at.values()), (d, ev, at)
-    if startup == "integer_fix_in_uc":     # the realization keeps the binary units online of the stochastic roll's tied steps
+    if fixed:     # the realization keeps the binary units online of the stochastic roll's tied steps
         assert _at(rz, var, "period1", "t0001") == pytest.approx(_at(da, var, "period1_mid", "t0001"), abs=1e-9)
 
 

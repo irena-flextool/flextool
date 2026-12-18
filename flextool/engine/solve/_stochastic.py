@@ -677,13 +677,9 @@ class StochasticSolver:
         """
         triggers = self._fan_points(solves, branch_start_time_lists, complete_solves)
         # The complete solves whose jumps realization rolls realize: a planned roll (``roll_tail_plan``) of the solve
-        # itself (within_solve) or of its engine-added realization solve (separate_dispatch).  A solve that
-        # realization_roll_method gates but that gets no realization roll (a rolling separate_dispatch solve whose
-        # realization solve is not added, e.g. without realized_periods) reads no such tier.
+        # itself (within_solve; the realization stage of a market design included).
         solve_cfg = getattr(self.state, "solve", None)
-        rdp = getattr(solve_cfg, "realized_dispatch_parent", None) or {}
-        planned_complete = {complete_solves.get(x, x) for x in (getattr(solve_cfg, "roll_tail_plan", None) or {})}
-        planned_solves = planned_complete | {rdp[x] for x in planned_complete if x in rdp}
+        planned_solves = {complete_solves.get(x, x) for x in (getattr(solve_cfg, "roll_tail_plan", None) or {})}
         for s in solves:
             if s not in unfanned_realized:
                 continue
