@@ -1,8 +1,8 @@
-"""Data version 89: a ``separate_dispatch`` solve becomes a two-stage market design and the ``startup_methods``
+"""Data version 88: a ``separate_dispatch`` solve becomes a two-stage market design and the ``startup_methods``
 members ``linear_fix_in_uc`` / ``integer_fix_in_uc`` their plain counterparts (``specs/market_simulation/m5/spec.md``,
 defaults 1–8).
 
-A database at 88 (the v86 schema migrated to 88) gets, before step 89:
+A database at 87 (the v86 schema migrated to 87) gets, before step 88:
 
 * solve ``rt`` rolling (jump 24, horizon 48) with ``dispatch_realization_method`` ``deterministic`` in ``base`` and
   ``separate_dispatch`` in ``sd``; a solve ``rt_uc`` already exists, so the uc stage is ``rt_uc_2``;
@@ -33,7 +33,7 @@ from spinedb_api import Array, Map, from_database, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
-from flextool.update_flextool.db_migration.v89_separate_dispatch import (
+from flextool.update_flextool.db_migration.v88_separate_dispatch import (
     CONNECTION_STARTUP_TEXT,
     DISPATCH_TEXT,
     UNIT_STARTUP_TEXT,
@@ -56,9 +56,9 @@ def _value(db, cls: str, name: str, parameter: str, alternative: str, parsed) ->
 
 @pytest.fixture(scope="module")
 def migrated(v86_schema_db_url, tmp_path_factory) -> tuple[Path, str]:
-    path = tmp_path_factory.mktemp("v89_sd") / "db.sqlite"
+    path = tmp_path_factory.mktemp("v88_sd") / "db.sqlite"
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
-    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
         for alt in ("base", "sd", "a", "b"):
             if not db.get_item("alternative", name=alt):
@@ -91,7 +91,7 @@ def migrated(v86_schema_db_url, tmp_path_factory) -> tuple[Path, str]:
         _value(db, "unit", "coal", "startup_method", "b", "integer")
         _value(db, "unit", "gas", "startup_method", "base", "integer")
         _value(db, "connection", "line", "startup_method", "base", "linear_fix_in_uc")
-        db.commit_session("v88 data")
+        db.commit_session("v87 data")
     log = _quiet(migrate_database, str(path), keep_copy=False)
     return path, log
 
@@ -208,13 +208,13 @@ def test_a_database_without_separate_dispatch_or_fix_in_uc_keeps_its_data(v86_sc
     """Only the members and descriptions change: no solve, group or value is added."""
     path = tmp_path / "db.sqlite"
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
-    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
         db.add_entity(entity_class_name="solve", name="s")
         db.add_entity(entity_class_name="unit", name="u")
         _value(db, "solve", "s", "dispatch_realization_method", "base", "within_solve")
         _value(db, "unit", "u", "startup_method", "base", "integer")
-        db.commit_session("v88 data")
+        db.commit_session("v87 data")
     _quiet(migrate_database, str(path), keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
         assert {e["name"] for e in db.get_items("entity", entity_class_name="solve")} == {"s"}
@@ -228,11 +228,11 @@ def test_fix_in_uc_without_stochastic_branches_is_rewritten_without_a_notice(v86
     value becomes ``linear`` and nothing is printed about realization solves (it has none: the same model)."""
     path = tmp_path / "db.sqlite"
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
-    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
         db.add_entity(entity_class_name="unit", name="u")
         _value(db, "unit", "u", "startup_method", "base", "linear_fix_in_uc")
-        db.commit_session("v88 data")
+        db.commit_session("v87 data")
     log = _quiet(migrate_database, str(path), keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
         assert _values(db, "unit", "u") == {("startup_method", "base"): "linear"}

@@ -76,7 +76,7 @@ FIXTURE = REPO / "tests" / "fixtures" / "stochastics.json"
 
 # --- rolling dispatch ---------------------------------------------------------------------------------------------
 ROLL_SOLVE = "rolling_dispatch"
-#: The stages of a market design made of a solve (as the data version 89 upgrade names them): the stochastic stage
+#: The stages of a market design made of a solve (as the data version 88 upgrade names them): the stochastic stage
 #: that fixes the units online of ``FIXED_GROUP``, and the realization.
 STAGES = ("_uc", "_dispatch")
 FIXED_GROUP = "fix_in_uc"

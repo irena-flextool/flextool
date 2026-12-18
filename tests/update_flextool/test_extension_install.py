@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import shutil
 import sqlite3
 from pathlib import Path
@@ -340,17 +341,52 @@ def test_adding_refuses_an_older_database(core_db, tmp_path) -> None:
         _quiet(add_extensions, str(path), [UC])
 
 
+#: The definitions the market part of step 88 adds or changes (the description; for the startup methods and
+#: ``dispatch_realization_method`` also the default that named a removed member, none in the shipped schema).
+V88_MARKET_DEFINITIONS = {("solve", "market_stages"), ("solve", "decision_offset"), ("solve", "lead_time"),
+                          ("solve", "fixing_duration"), ("solve", "fixes"), ("solve", "solve_mode"),
+                          ("solve", "dispatch_realization_method"), ("unit", "startup_method"),
+                          ("connection", "startup_method"), ("reserve", "realization_release_method")}
+#: The list members it adds and removes, ``(list, value)``.
+V88_MARKET_ADDED = {("solve_mode", "market_design"), ("realization_release_methods", "keep"),
+                    ("realization_release_methods", "release")}
+V88_MARKET_REMOVED = {("startup_methods", "linear_fix_in_uc"), ("startup_methods", "integer_fix_in_uc"),
+                      ("dispatch_realization_methods", "separate_dispatch")}
+
+
+def _members(rows: dict[str, set]) -> set[tuple[str, str]]:
+    """``(list, value)`` of the list members of :func:`_schema_rows` (without the stored index)."""
+    return {(name, json.loads(value)) for name, value, _index in rows["members"]}
+
+
 def test_upgrade_marks_every_extension_installed(v86_schema_db_url, tmp_path) -> None:
     """A database of an earlier version (here 86, through 87) gets every extension, written at data version 88,
-    and the full schema: an existing user sees no change."""
+    and the full schema: an existing user sees no change.  The marking itself changes no class, definition (with its
+    default, type and description), list member or group; the rest of step 88 changes only the market items."""
+    from flextool.update_flextool.db_migration.common import _commit_step
+    from flextool.update_flextool.db_migration.v88 import _v88_mark_installed
+
     path = _copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), tmp_path)
     _quiet(migrate_database, str(path), up_to=FIRST_VERSION - 1, keep_copy=False)
     at_87 = _schema_rows(path)
+    marked = tmp_path / "marked.sqlite"
+    shutil.copy(path, marked)
+    with open_database_mapping(f"sqlite:///{marked}") as db:
+        _v88_mark_installed(db)
+        _commit_step(db, "marking")
+    assert _metadata(marked) == _every(FIRST_VERSION)
+    assert _schema_rows(marked) == at_87
     _quiet(migrate_database, str(path), up_to=FIRST_VERSION, keep_copy=False)
     assert _metadata(path) == _every(FIRST_VERSION)
-    # step 88 changes no class, definition (with its default, type and description), list member or group
     rows = _schema_rows(path)
-    assert {k: v for k, v in rows.items() if k != "version"} == {k: v for k, v in at_87.items() if k != "version"}
+    for key in ("classes", "groups"):
+        assert rows[key] == at_87[key]
+    assert {row[:2] for row in rows["definitions"] ^ at_87["definitions"]} == V88_MARKET_DEFINITIONS
+    assert {row[:2] for row in rows["types"] ^ at_87["types"]} == V88_MARKET_DEFINITIONS - {
+        ("solve", "solve_mode"), ("solve", "dispatch_realization_method"), ("unit", "startup_method"),
+        ("connection", "startup_method")}
+    assert _members(rows) - _members(at_87) == V88_MARKET_ADDED
+    assert _members(at_87) - _members(rows) == V88_MARKET_REMOVED
     _quiet(migrate_database, str(path), keep_copy=False)
     assert schema_differs_ro(path) is False
 

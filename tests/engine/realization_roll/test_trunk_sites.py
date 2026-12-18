@@ -205,7 +205,7 @@ def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory,
 # ---------------------------------------------------------------------------
 
 def _rsd_horizon_is_jump(folder: Path) -> Path:
-    """``rolling_separate_dispatch.json`` (since data version 89 the market design ``1week_rolling`` of the stages
+    """``rolling_separate_dispatch.json`` (since data version 88 the market design ``1week_rolling`` of the stages
     ``1week_rolling_uc`` and ``1week_rolling_dispatch``) with ``rolling_solve_horizon`` = its jump (24 h) on every
     stage: each realization roll's plan is ``deterministic``, so it builds without a label with steps."""
     data = json.loads((FIXTURES / "rolling_separate_dispatch.json").read_text(encoding="utf-8"))

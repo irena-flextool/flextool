@@ -158,7 +158,7 @@ class TestBuildSheetSpecs:
         # merged unit__inputNode / unit__outputNode get their multi-index sheet unit_node_s, as other_operational_cost
         # takes a stochastic-time map (102).  The CO2-cap fees of group add their ladder sheets
         # group_fee_above_co2_max_period and group_fee_above_co2_max_total; their constants and period maps go to
-        # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).  Database version 89:
+        # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).  Database version 88:
         # the map solve.fixes of the market stages adds solve_fixes (106), the reserve parameter
         # realization_release_method the sheet reserve (107).
         assert 55 <= count <= 107, f"Expected 55-107 sheets, got {count}"

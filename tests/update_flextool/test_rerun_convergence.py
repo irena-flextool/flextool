@@ -95,7 +95,7 @@ def test_a_clean_migration_finds_nothing_already_applied(v2_chain, v75_chain, on
 
 
 #: The v83 lists every chain ends with (the members the parts append, ``binary`` removed by part 2), without the
-#: members v89 removes (``linear_fix_in_uc``, ``integer_fix_in_uc``, ``separate_dispatch``).
+#: members v88 removes (``linear_fix_in_uc``, ``integer_fix_in_uc``, ``separate_dispatch``).
 V83_LISTS = {
     "minimum_time_methods": ("min_uptime", "min_downtime", "both", "none"),
     "startup_methods": ("no_startup", "linear", "integer"),
@@ -137,7 +137,7 @@ def test_online_seed_at_83(online_chain) -> None:
     uD: D_S1 resolves by D_E; D_S2 needs both → both into D_base (D_E still wins in D_S1).  uE: online by its rising
     curve, the default up time → min_uptime into E_base.  u1 is off in every scenario.  Part 2: every binary (uC,
     cX and both defaults) is integer_fix_in_uc.  Part 5: sol_roll gets within_solve in P_base; part 3 lists it and
-    the separate_dispatch sol_sep.  At the current version (v89): every integer_fix_in_uc is integer, sol_sep is a
+    the separate_dispatch sol_sep.  At the current version (v88): every integer_fix_in_uc is integer, sol_sep is a
     market design in P_base and its v83 marker is gone."""
     writes = {("uA", "A_base"): "both", ("uB", "B_base"): "both", ("uB", "B_off"): "none", ("uC", "C_base"): "both",
               ("uD", "D_base"): "both", ("uE", "E_base"): "min_uptime"}

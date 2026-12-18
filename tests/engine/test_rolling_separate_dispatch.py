@@ -1,8 +1,8 @@
-"""The market design that a rolling ``separate_dispatch`` solve becomes (data version 89): interleaved
+"""The market design that a rolling ``separate_dispatch`` solve becomes (data version 88): interleaved
 stochastic-stage and realization-stage rolls, each realization roll holding the commitment of its stage roll.
 
 The fixture's ``1week_rolling`` (``dispatch_realization_method=separate_dispatch``, ``solve_mode=rolling_window``
-before 89) is the market design ``[1week_rolling_uc, 1week_rolling_dispatch]``: both stages copy its settings
+before 88) is the market design ``[1week_rolling_uc, 1week_rolling_dispatch]``: both stages copy its settings
 (jump 24, horizon 48, ``within_solve``), and ``1week_rolling_uc`` fixes ``online`` of the group ``fix_in_uc`` (its
 integer units).  The stage clock runs ``[uc_roll_0, disp_roll_0, uc_roll_1, disp_roll_1, ...]``:
 
@@ -558,7 +558,7 @@ def test_mintime_lookback_between_fixed_steps_is_left_out_of_the_realization(cha
     commitment, and the realization roll, which holds that commitment at every jump step of both units (both are in
     the group fix_in_uc), leaves out every look-back row whose step and look-back step are both fixed (market stages
     do: the fixing stage respected them, m2a/spec.md) — so none over the jump, where the separate realization solve
-    before data version 89 repeated them.  (The look-ahead of the realization roll looks back into the jump: other
+    before data version 88 repeated them.  (The look-ahead of the realization roll looks back into the jump: other
     rows.)"""
     steps, _ = chain
     cols = ("p", "d", "t", "d_back", "t_back")

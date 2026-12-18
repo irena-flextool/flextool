@@ -83,7 +83,7 @@ def _run(tmp_path_factory, *, n_periods: int, fans: list[tuple[str, str, str, st
 
     *fans* are ``stochastic_branches`` rows ``(period, branch, analysis_time, realized, weight)``; *method* the
     ``dispatch_realization_method``, or ``design``: ``sol`` is the two-stage market design that a ``separate_dispatch``
-    solve becomes in data version 89 (stages ``sol_uc`` and ``sol_dispatch`` with the settings of ``sol`` and
+    solve becomes in data version 88 (stages ``sol_uc`` and ``sol_dispatch`` with the settings of ``sol`` and
     ``within_solve``, ``sol_uc`` fixing the units online of the empty group ``fix_in_uc``); without
     *with_realized_periods* the solve has no ``realized_periods``.  Since 4.7.0 a rolling ``within_solve`` roll
     realizes its jump on the realized branch and branches at the end of its jump; the stochastic stage's rolls branch

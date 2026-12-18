@@ -1,4 +1,4 @@
-"""Part of data version 89 (FlexTool 4.9.0): ``dispatch_realization_method`` ``separate_dispatch`` becomes a market
+"""Part of data version 88 (FlexTool 4.8.0): ``dispatch_realization_method`` ``separate_dispatch`` becomes a market
 design, and the ``startup_methods`` members ``linear_fix_in_uc`` / ``integer_fix_in_uc`` their plain counterparts
 (``specs/market_simulation/m5/spec.md``).
 
@@ -16,9 +16,9 @@ investment solve that does not roll (W-0640) and refused on a solve that contain
 ``within_solve``.  A solve without ``solve_mode`` (a single solve) gets stages with ``solve_mode`` ``single_solve``;
 ``rolling_duration`` stays on the design solve (it ends the design's clock).  Every
 ``_fix_in_uc`` value and default becomes ``linear`` / ``integer``, and the members ``separate_dispatch``,
-``linear_fix_in_uc`` and ``integer_fix_in_uc`` leave their lists.  A database with a ``separate_dispatch`` value gets
-the extensions *complex solves* and *stochastics* when it lacks them.  The v83 behaviour-change marker of the
-``separate_dispatch`` solves (the 4.7.0 notice W-0636 about their solve (1)) goes with the method.
+``linear_fix_in_uc`` and ``integer_fix_in_uc`` leave their lists.  The step marks every extension installed before
+this part, so a market design has the extensions *complex solves* and *stochastics* it needs.  The v83
+behaviour-change marker of the ``separate_dispatch`` solves (the 4.7.0 notice W-0636 about their solve (1)) goes with the method.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from flextool.update_flextool.db_migration.v83 import (
     _v83_check_members,
     _v83_check_no_references,
 )
-from flextool.update_flextool.extensions import install_into, read_installed, resolve_description
+from flextool.update_flextool.extensions import read_installed, resolve_description
 
 SEPARATE_DISPATCH = "separate_dispatch"
 WITHIN_SOLVE = "within_solve"
@@ -55,8 +55,6 @@ NOT_COPIED = frozenset(("market_stages", "fixes", "decision_offset", "lead_time"
                         "contains_solves", "rolling_duration", "invest_periods", "realized_invest_periods"))
 #: The parameters that make a solve an investment solve (``separate_dispatch`` was ignored there).
 _INVEST = ("invest_periods", "realized_invest_periods")
-#: The extensions a market design of a migrated solve needs.
-EXTENSIONS = ("complex_solves", "stochastics")
 
 _UNIT_STARTUP_OLD = (
     "[choice] Whether the unit has online variables, and of which kind.\n"
@@ -100,7 +98,7 @@ _DISPATCH_TAIL = "- An **investment solve** ignores it and follows `invest_solve
 _DISPATCH_OLD = (_DISPATCH_HEAD + "- `separate_dispatch`: a stochastic solve **commits** the `_fix_in_uc` units, then a "
                  "realization solve dispatches.\n" + _DISPATCH_TAIL)
 DISPATCH_TEXT = _DISPATCH_HEAD + _DISPATCH_TAIL
-#: ``{(class, name): (shipped 4.8.0 text, 4.9.0 text)}``, each possibly with extension variants.
+#: ``{(class, name): (the text step 87 writes, the text of step 88)}``, each possibly with extension variants.
 TEXTS: dict[tuple[str, str], tuple[object, object]] = {
     ("unit", "startup_method"): (_UNIT_STARTUP_OLD, UNIT_STARTUP_TEXT),
     ("connection", "startup_method"): (_CONNECTION_STARTUP_OLD, CONNECTION_STARTUP_TEXT),
@@ -136,23 +134,6 @@ def _set_value(db, solve: str, name: str, alternative: str, parsed) -> None:
 
 def _solve_values(db, solve: str) -> list:
     return [pv for pv in db.find_parameter_values(entity_class_name="solve", entity_byname=(solve,))]
-
-
-def install_for_separate_dispatch(db) -> None:
-    """Install *complex solves* and *stochastics* in a database that has a ``separate_dispatch`` value but lacks them
-    (the market design it becomes needs them), printing what was added.  Runs before the step's definitions so that
-    they reach the new extensions.  No commit."""
-    if _pdef_or_none(db, "solve", "dispatch_realization_method") is None:
-        return
-    if not any(pv["parsed_value"] == SEPARATE_DISPATCH for pv in db.find_parameter_values(
-            entity_class_name="solve", parameter_definition_name="dispatch_realization_method")):
-        return
-    if set(EXTENSIONS) <= read_installed(db):
-        return
-    added = install_into(db, EXTENSIONS)
-    if added:
-        print(f"v89: added the extension(s) {', '.join(sorted(added))}: a separate_dispatch solve becomes a market "
-              "design, which needs them.")
 
 
 def _fix_in_uc_values(db) -> list:
@@ -257,7 +238,7 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
 
 
 def migrate_separate_dispatch(db) -> None:
-    """The ``separate_dispatch`` and ``_fix_in_uc`` part of step 89 (see the module docstring).  Idempotent (a
+    """The ``separate_dispatch`` and ``_fix_in_uc`` part of step 88 (see the module docstring).  Idempotent (a
     database without those values and members is left as it is); no commit."""
     methods = ([] if _pdef_or_none(db, "solve", "dispatch_realization_method") is None else
                list(db.find_parameter_values(entity_class_name="solve",
@@ -297,14 +278,14 @@ def migrate_separate_dispatch(db) -> None:
         mixed = sorted(s for s in designs if any(pv["entity_byname"][0] == s and pv["parsed_value"] not in
                                                  (SEPARATE_DISPATCH, None) for pv in methods))
         for solve, (uc, dispatch) in designs.items():
-            print(f"v89: solve {solve} had dispatch_realization_method separate_dispatch; it is now a market design "
+            print(f"v88: solve {solve} had dispatch_realization_method separate_dispatch; it is now a market design "
                   f"(solve_mode market_design) with the stages {uc} (stochastic, fixes the units online of group "
                   f"{group}) and {dispatch} (the realization). Results are the same.")
         if plain:
-            print("v89: separate_dispatch did nothing on these investment solves or solves that contain solves; they "
+            print("v88: separate_dispatch did nothing on these investment solves or solves that contain solves; they "
                   f"now have within_solve (the same model): {', '.join(plain)}")
         if mixed:
-            print("v89: these solves have another dispatch_realization_method in some alternative; in a scenario "
+            print("v88: these solves have another dispatch_realization_method in some alternative; in a scenario "
                   "where that one wins over the separate_dispatch alternative, check solve_mode (the market design "
                   f"is in the separate_dispatch alternative): {', '.join(mixed)}")
     stochastic = by_solve or (_pdef_or_none(db, "solve", "stochastic_branches") is not None and any(
@@ -316,7 +297,7 @@ def migrate_separate_dispatch(db) -> None:
         db.update_parameter_value(id=pv["id"], value=val, type=typ)
     if rewritten and stochastic:
         # Without stochastic_branches no solve has a realization solve: plain linear / integer is the same model.
-        print("v89: the startup_method members linear_fix_in_uc and integer_fix_in_uc are now linear and integer. A "
+        print("v88: the startup_method members linear_fix_in_uc and integer_fix_in_uc are now linear and integer. A "
               "separate_dispatch solve keeps the units online of these units and connections through its market "
               "design (group fix_in_uc); any other realization solve now decides their units online again with the "
               "realized data, as for linear and integer:")
@@ -348,8 +329,8 @@ def _remove_members(db, list_name: str, renames: dict[str, str]) -> None:
     pending = _detach_list_defaults(db, list_name, renames)
     removing = {lv["id"]: lv["parsed_value"] for lv in db.get_items("list_value", parameter_value_list_name=list_name)
                 if getattr(lv["id"], "db_id", lv["id"]) in planned}
-    _v83_check_no_references(db, list_name, removing, version=89)
+    _v83_check_no_references(db, list_name, removing, version=88)
     for lv_id in removing:
         db.remove_item("list_value", lv_id)
     _attach_list_defaults(db, pending)
-    _v83_check_members(db, list_name, before, removed=planned, version=89)
+    _v83_check_members(db, list_name, before, removed=planned, version=88)

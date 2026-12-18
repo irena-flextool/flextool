@@ -46,7 +46,7 @@ def _rolling_nested_error(solve: str) -> FlexToolConfigError:
 def _dispatch_realization_raw_guard(solve_cfg, base_name: str) -> None:
     """Validate an authored ``dispatch_realization_method``: ``deterministic`` (the shipped default: a solve with
     ``stochastic_branches`` reads only its ``realized: yes`` branch, ``apply_deterministic_realization``)
-    or ``within_solve``.  (``separate_dispatch`` is a two-stage market design since data version 89, which the
+    or ``within_solve``.  (``separate_dispatch`` is a two-stage market design since data version 88, which the
     upgrade writes.)
 
     The guard reads the RAW authored value rather than the resolver's output:
@@ -87,7 +87,7 @@ def _spawn_realized_dispatch_siblings(
     ════════════════════════════════════════════════════════════════════
     The engine-added realization solve (spec ``stochastics_reassessment.md``
     §B/§H; slices W4a-W4d; its ``separate_dispatch`` trigger became a market
-    design in data version 89) is split across these pieces — THIS function is
+    design in data version 88) is split across these pieces — THIS function is
     the entry point that ties them together:
 
     * schema (W4a): ``solve.dispatch_realization_method`` {within_solve,

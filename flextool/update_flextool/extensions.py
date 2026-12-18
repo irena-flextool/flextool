@@ -72,7 +72,7 @@ EXTENSIONS: tuple[Extension, ...] = (
         classes=("reserve", "upDown"),
         definition_patterns=("has_non_synchronous", "non_synchronous_limit", "penalty_non_synchronous",
                              "is_non_synchronous"),
-        # The reserve release of a market design's realization (data version 89): the definition is on reserve.
+        # The reserve release of a market design's realization (data version 88): the definition is on reserve.
         value_lists=("reserve_methods", "realization_release_methods"),
     ),
     Extension(
@@ -110,7 +110,7 @@ EXTENSIONS: tuple[Extension, ...] = (
         definition_patterns=("decomposition", "decomposition_method", "benders_*", "representative_period_*",
                              "use_for_representative_periods", "reduce_system_detail_method",
                              "reduce_unit_detail_method"),
-        # The market stages (data version 89).
+        # The market stages (data version 88).
         definitions=tuple(("solve", name) for name in (
             "market_stages", "decision_offset", "lead_time", "fixing_duration", "fixes")),
         value_lists=("decomposition_schemes", "decomposition_methods", "reduce_system_detail_methods",

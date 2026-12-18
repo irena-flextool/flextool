@@ -1,8 +1,8 @@
-"""Data version 89 (FlexTool 4.9.0): the market stages, all in the extension complex solves.
+"""Data version 88 (FlexTool 4.8.0): the market stages, in the extensions complex solves and reserves.
 
-Step 89 adds the ``solve_mode`` member ``market_design``, the ``solve`` definitions ``market_stages``,
+Step 88, after it marks every extension installed, adds the ``solve_mode`` member ``market_design``, the ``solve`` definitions ``market_stages``,
 ``decision_offset``, ``lead_time``, ``fixing_duration`` and ``fixes`` (no default, no value) and the ``solve_mode``
-description naming ``market_design`` (only where it is the shipped 4.8.0 text).  A database at 88 without complex
+description naming ``market_design`` (only where it is the text step 87 writes).  A database without complex
 solves gets none of it.  Spec: ``specs/market_simulation/m1a/spec.md``.
 """
 from __future__ import annotations
@@ -16,13 +16,13 @@ from pathlib import Path
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_migration import runner
 from flextool.update_flextool.db_migration.head import schema_differs_ro
-from flextool.update_flextool.db_migration.runner import _stage_version
-from flextool.update_flextool.db_migration.v89 import SOLVE_MODE_TEXT
+from flextool.update_flextool.db_migration.v88 import SOLVE_MODE_TEXT
 from flextool.update_flextool.initialize_database import initialize_database
 
 NEW = {"market_stages", "decision_offset", "lead_time", "fixing_duration", "fixes"}
-#: The shipped 4.8.0 ``solve_mode`` description (the core text).
+#: The ``solve_mode`` description step 87 writes (the core text).
 OLD_TEXT = ("[choice] Whether the solve is one problem or a sequence of rolling windows.\n"
             "- `single_solve` (default): the solve is **one** problem.\n"
             "- `rolling_window`: the solve is a sequence of **rolls**, set by the `rolling_...` parameters.")
@@ -51,16 +51,10 @@ def _market_items(path: Path) -> tuple[set[str], set[str], str]:
     return defs & NEW, {m.strip('"') for m in members}, text
 
 
-def _stamp(path: Path, version: int) -> None:
-    with open_database_mapping(f"sqlite:///{path}") as db:
-        _stage_version(db, version)
-        db.commit_session(f"stamp {version}")
-
-
 def test_a_full_database_gets_the_market_items(v86_schema_db_url, tmp_path) -> None:
     path = tmp_path / "db.sqlite"
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
-    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     defs, members, text = _market_items(path)
     assert defs == set() and "market_design" not in members and text == OLD_TEXT
     _quiet(migrate_database, str(path), keep_copy=False)
@@ -74,7 +68,7 @@ def test_a_full_database_gets_the_market_items(v86_schema_db_url, tmp_path) -> N
 def test_an_edited_solve_mode_description_is_kept(v86_schema_db_url, tmp_path) -> None:
     path = tmp_path / "db.sqlite"
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
-    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
         pdef = db.get_item("parameter_definition", entity_class_name="solve", name="solve_mode")
         db.update_parameter_definition(id=pdef["id"], description="my own text")
@@ -84,13 +78,21 @@ def test_an_edited_solve_mode_description_is_kept(v86_schema_db_url, tmp_path) -
 
 
 def test_a_core_only_database_at_88_gets_nothing(tmp_path) -> None:
-    """A core-only database at 88 (the core schema is the same at 88 and 89: every v89 item is in complex
-    solves) stays core-only through step 89."""
+    """The market part of step 88 (everything after the extensions are marked installed) leaves a core-only
+    database at 88 core-only: every item of it is in complex solves or reserves.  Step 88 itself never runs on a
+    database at 88; this is its guard for the head rerun and for later steps."""
+    from flextool.update_flextool.db_migration.common import _commit_step
+    from flextool.update_flextool.db_migration.v88 import _v88_market_stages
+
     path = tmp_path / "core.sqlite"
     _quiet(initialize_database, str(package_data_path("schemas/spinedb_schema.json")), str(path), extensions=())
-    _stamp(path, 88)
+    assert runner._current_version_ro(path, None) == 88  # a new database is at the current version
     before = _market_items(path)
     assert before == (set(), {"single_solve", "rolling_window"}, OLD_TEXT)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        _quiet(_v88_market_stages, db)
+        _commit_step(db, "market part")
+    assert _market_items(path) == before
     _quiet(migrate_database, str(path), keep_copy=False)
     assert _market_items(path) == before
     assert schema_differs_ro(path) is False
@@ -108,10 +110,10 @@ def _release_items(path: Path) -> tuple[set[str], object]:
 
 
 def test_a_database_with_reserves_gets_the_reserve_release(v86_schema_db_url, tmp_path) -> None:
-    """Step 89's part in the extension reserves: the list keep / release and the definition, default keep."""
+    """Step 88's part in the extension reserves: the list keep / release and the definition, default keep."""
     path = tmp_path / "db.sqlite"
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
-    _quiet(migrate_database, str(path), up_to=88, keep_copy=False)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     assert _release_items(path) == (set(), None)
     _quiet(migrate_database, str(path), keep_copy=False)
     assert _release_items(path) == ({"keep", "release"}, "keep")

@@ -80,7 +80,7 @@ def _v83_scenarios_text(scenarios) -> str:
 
 
 def _v83_check_members(db, name: str, before: dict, removed=frozenset(), *, version: int = 83) -> None:
-    """The member guard of a step that removes list members (v83, v89): every member of the value list *name* in *before* (:func:`_list_members`, taken before
+    """The member guard of a step that removes list members (v83, v88): every member of the value list *name* in *before* (:func:`_list_members`, taken before
     the part) that the part does not remove on purpose (*removed*: database ids) is still there with the same
     ``(list, value, type)``, and every id of *removed* is gone.  Raises :class:`FlexToolMigrationError` (before the
     step's commit) otherwise."""

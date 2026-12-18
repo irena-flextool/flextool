@@ -1,5 +1,5 @@
 """The realization rolls of ``rolling_separate_dispatch.json`` (design rev 7.1 §8.3 T-b1, T-b3, T-b4; rev 4 §7 / rev
-2 §5 for the hand values): since data version 89 the rolls of the realization stage ``1week_rolling_dispatch`` of the
+2 §5 for the hand values): since data version 88 the rolls of the realization stage ``1week_rolling_dispatch`` of the
 market design ``1week_rolling``, after the rolls of its stochastic stage ``1week_rolling_uc`` (solve (1) of
 ``separate_dispatch``), which fixes the units online of the group ``fix_in_uc``.
 

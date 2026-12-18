@@ -188,7 +188,7 @@ def test_stochastic_branches_description_corrected(tmp_path: Path) -> None:
 
 def test_dispatch_realization_methods_value_list(tmp_path: Path) -> None:
     """``dispatch_realization_methods`` == {within_solve, separate_dispatch}
-    from v76, ``deterministic`` from v83 (part 5), and v89 removes ``separate_dispatch``."""
+    from v76, ``deterministic`` from v83 (part 5), and v88 removes ``separate_dispatch``."""
     db = _migrated_db(tmp_path)
     try:
         values = {

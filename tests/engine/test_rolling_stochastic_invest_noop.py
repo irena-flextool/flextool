@@ -39,7 +39,7 @@ dispatches the jump) and that looks ahead with the forecasts made at the end of
 the jump; the last roll is its jump only.  A roll builds no investment and
 therefore no capacity margin either, so such a solve runs as any rolling solve
 with ``invest_periods`` (:func:`test_within_solve_with_invest_periods_runs_without_margin`).
-(Before data version 89 it was pinned on ``separate_dispatch``, which the
+(Before data version 88 it was pinned on ``separate_dispatch``, which the
 upgrade makes ``within_solve`` on a solve with ``invest_periods``.)
 
 The fixture is built by IN-TEST injection onto a tmp copy of

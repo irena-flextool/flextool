@@ -12,7 +12,7 @@ could not dispatch → all demand went unserved (VOLL) / a commitment pin was in
 investments add to the existing capacity and never replace it.
 
 Fixture (``separate_dispatch_noinvest.json``, built from JSON per CLAUDE.md
-invariant 3): a fan-at-first stochastic separate_dispatch solve on ``p2035`` (since data version 89 the market
+invariant 3): a fan-at-first stochastic separate_dispatch solve on ``p2035`` (since data version 88 the market
 design ``stoch_rd`` of the single-solve stages ``stoch_rd_uc`` and ``stoch_rd_dispatch``, whose one roll each is
 the old solve (1) and its realization; "sibling" below is the realization stage's roll)
 (branches ``rlz`` w=0 realized / ``high`` w=0.5 / ``low`` w=0.5) over 3 steps.

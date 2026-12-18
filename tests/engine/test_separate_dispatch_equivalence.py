@@ -1,10 +1,10 @@
-"""A ``separate_dispatch`` solve upgraded to a two-stage market design (data version 89) solves the same model, roll
+"""A ``separate_dispatch`` solve upgraded to a two-stage market design (data version 88) solves the same model, roll
 by roll: the stochastic stage ``<solve>_uc`` roll k has the objective of the old solve (1) roll k (``<solve>_roll_k``,
 a single solve ``<solve>``), the realization stage ``<solve>_dispatch`` roll k that of the old realization roll
 (``<solve>__realized_dispatch_roll_k``, a single solve ``<solve>__realized_dispatch``).
 
 The expected objectives are those of the runs of the same fixtures at data version 88 by FlexTool before the upgrade
-(the fixtures in this repository were re-run through step 89 in the same change).  The single cases are also derived
+(the fixtures in this repository were re-run through step 88 in the same change).  The single cases are also derived
 by hand (``separate_dispatch_noinvest``: 5 256 000 the stochastic solve, 4 380 000 the realization;
 ``tests/engine/test_separate_dispatch_noinvest_capacity.py``).  ``rolling_perfect_separate_dispatch`` has one
 forecast equal to the realized wind, so each stochastic roll and its realization roll have the same objective.

@@ -165,7 +165,7 @@ def test_author_declared_realization_keeps_two_solves(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# T-sd2: a single separate_dispatch solve with a look-ahead period, as the market design data version 89 makes of it.
+# T-sd2: a single separate_dispatch solve with a look-ahead period, as the market design data version 88 makes of it.
 # ---------------------------------------------------------------------------
 
 SD2_PERIODS = {"p1": ("t01",), "p2": ("t02",)}

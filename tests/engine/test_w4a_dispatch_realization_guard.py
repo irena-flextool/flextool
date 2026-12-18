@@ -2,7 +2,7 @@
 
 ``solve.dispatch_realization_method`` selects how realized operations are produced: ``'deterministic'`` (the
 shipped default since 4.7.0) and ``'within_solve'``.  ``'separate_dispatch'`` is a two-stage market design since data
-version 89 (the upgrade writes it), so the value is refused like any other unrecognised one.
+version 88 (the upgrade writes it), so the value is refused like any other unrecognised one.
 
 The guard (:func:`_dispatch_realization_raw_guard`) reads the RAW authored value because the normalizing accessor
 (:meth:`SolveConfig.dispatch_realization_method_for`) would silently collapse a typo to ``'deterministic'``.  It is

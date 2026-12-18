@@ -1,5 +1,5 @@
 """What the realization of a single stochastic solve keeps of the units online, for each ``startup_method`` with
-online variables, in the two forms a single stochastic dispatch has since data version 89.
+online variables, in the two forms a single stochastic dispatch has since data version 88.
 
 * The market design (the fixture's ``separate_dispatch`` as the upgrade writes it): the stochastic stage
   ``stoch_rd_uc`` ties across its forecasts and fixes the units online of the group ``fix_in_uc``, and the realization

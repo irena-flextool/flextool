@@ -127,7 +127,7 @@ def _objectives(steps: dict, prefix: str) -> list[float]:
 
 @pytest.mark.parametrize("horizon, first", [(4.0, 6250.0), (6.0, 7750.0)])
 def test_two_stages_of_the_former_separate_dispatch(tmp_path, horizon, first):
-    """The form the data version 89 upgrade gives a rolling separate_dispatch solve (jump 4; coal was
+    """The form the data version 88 upgrade gives a rolling separate_dispatch solve (jump 4; coal was
     ``integer_fix_in_uc``): [da (within_solve, fixes the units online of thermal), rt (the same jump and horizon,
     within_solve)].  Roll 0 (decided at t01): coal is off at t01 (no demand) and tied online at t02..t04 (start-up
     4 000), in da over the forecasts (high: coal 50 MW, low: 100 MW, weight 0.5 each), in rt on the realized wind

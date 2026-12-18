@@ -561,13 +561,13 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Hours (Required if rolling_window solve). How long into the future the roll sees
     ('rolling_solve_jump', 'solve'): QuantityType.DURATION,
     # Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Should be smaller than the horizon
-    # The market stages (data version 89): the stages of a market design, a stage's timing and its fixes.
+    # The market stages (data version 88): the stages of a market design, a stage's timing and its fixes.
     ('market_stages', 'solve'): QuantityType.DIMENSIONLESS,
     ('decision_offset', 'solve'): QuantityType.DURATION,
     ('lead_time', 'solve'): QuantityType.DURATION,
     ('fixing_duration', 'solve'): QuantityType.DURATION,
     ('fixes', 'solve'): QuantityType.DIMENSIONLESS,
-    # Whether the realization of a market design releases the reserve (data version 89, keep / release).
+    # Whether the realization of a market design releases the reserve (data version 88, keep / release).
     ('realization_release_method', 'reserve'): QuantityType.DIMENSIONLESS,
     ('net_salvage_value', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Net salvage value: scrap value minus decommissioning cost, received once when capacity is retired.

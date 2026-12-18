@@ -599,7 +599,7 @@ FUEL_ENTITIES = [["commodity", "fuel", None], ["node", "fuel_node", None],
 
 
 def _on_stages(rows: list, solve: str) -> list:
-    """The ``solve`` rows of *solve* in *rows* given to both stages of the market design that data version 89 makes of
+    """The ``solve`` rows of *solve* in *rows* given to both stages of the market design that data version 88 makes of
     a ``separate_dispatch`` solve (``tests.engine._unit_db.as_market_design``), the other rows as they are."""
     out = []
     for r in rows:
@@ -611,7 +611,7 @@ def _on_stages(rows: list, solve: str) -> list:
 
 
 def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> dict:
-    """``stoch_two_period.json`` as the market design of a rolling ``separate_dispatch`` solve (data version 89: the
+    """``stoch_two_period.json`` as the market design of a rolling ``separate_dispatch`` solve (data version 88: the
     stages ``stoch_2p_uc`` and ``stoch_2p_dispatch``, horizon = jump = 3 h, one roll per period)
     with a forecast fan revealed at the start of each period (realized designation + forecasts high/low), and the
     thermal unit burning ``fuel`` bought on a cumulative ladder (tier 1 at 5 up to ``quantity``, tier 2 at 7
@@ -775,7 +775,7 @@ def _weekly_wind() -> list:
 
 
 def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
-    """The market design of a rolling ``separate_dispatch`` solve (data version 89) with stages of one roll (horizon =
+    """The market design of a rolling ``separate_dispatch`` solve (data version 88) with stages of one roll (horizon =
     jump = 168 h): its stochastic stage's roll is that of the design with single-solve stages over the same week: the
     same scenario paths, and the same per-path cumulative tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
     forecasts.)  The wind of every branch is given as one series made at t0001 over the whole week (the fixture's

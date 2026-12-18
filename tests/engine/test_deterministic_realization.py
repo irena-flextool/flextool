@@ -269,7 +269,7 @@ def test_resolver_and_guard() -> None:
     cfg = SimpleNamespace(dispatch_realization_method={"a": "Deterministic", "b": " within_solve ", "c": "",
                                                        "d": "separate_dispatch"})
     resolve = SolveConfig.dispatch_realization_method_for
-    # "d": the former separate_dispatch (a market design since data version 89) is no method.
+    # "d": the former separate_dispatch (a market design since data version 88) is no method.
     assert [resolve(cfg, s) for s in "abcde"] == [
         "deterministic", "within_solve", "deterministic", "deterministic", "deterministic"]
     for s in "abc":

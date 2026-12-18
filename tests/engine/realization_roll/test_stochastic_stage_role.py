@@ -1,5 +1,5 @@
 """T-d3a: the stochastic stage of the market design that a rolling ``separate_dispatch`` solve becomes (data version
-89; design rev 7.1 §2.5, D3) has the ``market`` non-anticipativity role: across its forecasts it ties only what it
+88; design rev 7.1 §2.5, D3) has the ``market`` non-anticipativity role: across its forecasts it ties only what it
 fixes, the units online of the group ``fix_in_uc``.
 
 Model: lp_snapshot's patch ``rsd_storage_reserve`` = ``rolling_separate_dispatch.json`` (the design ``1week_rolling``,

@@ -1,5 +1,5 @@
 """Jump = 1 step (design rev 7.1 §4 toy, §8.2 T-w2, §8.3 T-sd1 / T-b5 / T-b6 / T-a2): a rolling ``within_solve``
-solve and the two-stage market design that a rolling ``separate_dispatch`` solve becomes in data version 89 (the
+solve and the two-stage market design that a rolling ``separate_dispatch`` solve becomes in data version 88 (the
 stages ``st_uc``, fixing the units online of the group ``fix_in_uc`` = {coal}, and ``st_dispatch``).
 
 Model (``_toy``): one period ``p1`` on t01-t04 (1 h steps, ``years_represented`` 1: factor 8760 / 4 = 2190 per

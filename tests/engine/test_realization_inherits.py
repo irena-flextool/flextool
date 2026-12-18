@@ -1,5 +1,5 @@
 """What the realization stage of a rolling two-stage market design (the form of a rolling ``separate_dispatch``
-solve since data version 89) keeps of its stochastic stage: the units online of the group ``fix_in_uc``, which the
+solve since data version 88) keeps of its stochastic stage: the units online of the group ``fix_in_uc``, which the
 stochastic stage fixes (``fixes`` online -> fix_in_uc).
 
 Units in ``fix_in_uc``: each realization roll holds the units online over its jump at the stochastic roll's reference

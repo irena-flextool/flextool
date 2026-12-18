@@ -1,7 +1,7 @@
 """The realization roll wired in (design rev 7.1 §2.6, §8.2 T-w1 / T-w3 / T-w4, §8.3 jump = 1): no test seam.
 
 A rolling ``within_solve`` solve is one solve per roll (no realization solve is added); the two-stage market design
-that a rolling ``separate_dispatch`` solve becomes (data version 89) runs the stochastic stage's roll, then the
+that a rolling ``separate_dispatch`` solve becomes (data version 88) runs the stochastic stage's roll, then the
 realization stage's roll, which looks ahead after its jump with the forecasts made at the jump end.  Models: ``test_split_roll_lp._tw1`` (T-w1) and ``test_trunk_sites._spec``.
 Every expected value is derived by hand in the docstrings.
 """

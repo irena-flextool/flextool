@@ -2228,7 +2228,7 @@
     [
       "model",
       "version",
-      89.0,
+      88.0,
       null,
       "[version number] Data version of the database.\n- Constant.",
       "model"

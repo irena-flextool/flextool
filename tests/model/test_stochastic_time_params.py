@@ -537,7 +537,7 @@ def test_rank3_in_deterministic_solve_raises_no_realized_branch(tmp_path_factory
 
 def test_rank3_realization_stage_uses_realized_branch(tmp_path_factory) -> None:
     """The realization stage ``1week_rolling_dispatch`` of the rolling two-stage market design (the form of a rolling
-    ``separate_dispatch`` solve since data version 89; ``within_solve`` with the stochastic stage's branches): each
+    ``separate_dispatch`` solve since data version 88; ``within_solve`` with the stochastic stage's branches): each
     roll realizes the jump with the realized branch and looks ahead with the forecasts made at the end of the jump.
     A rank-3 availability authored on ``coal_plant`` resolves to the REALIZED branch's own value (0.73) on the jump
     ``period1`` (owner decision #82(4): a realized branch from elsewhere still counts; only the TRUE

@@ -299,7 +299,7 @@ SEPARATE = Path(__file__).resolve().parents[1] / "fixtures" / "separate_dispatch
 
 
 def test_market_stages_take_their_own_integers(tmp_path_factory) -> None:
-    """separate_dispatch_noinvest (since data version 89 the market design stoch_rd with the stages stoch_rd_uc and
+    """separate_dispatch_noinvest (since data version 88 the market design stoch_rd with the stages stoch_rd_uc and
     stoch_rd_dispatch) with reduce_unit_detail_method = integers on both stages and an integer peaker: each stage
     resolves its own level (continuous units online, no integer column).  The peaker is in the group fix_in_uc (as an
     upgraded integer_fix_in_uc unit is), so the realization holds the 2 units online the stochastic stage fixed, and

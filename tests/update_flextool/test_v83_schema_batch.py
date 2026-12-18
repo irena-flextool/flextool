@@ -40,9 +40,9 @@ from flextool.update_flextool.extensions import resolve_description
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SCHEMA = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"
-#: The members after v83, at the current version: v89 removes linear_fix_in_uc, integer_fix_in_uc and
+#: The members after v83, at the current version: v88 removes linear_fix_in_uc, integer_fix_in_uc and
 #: separate_dispatch.
-V89_REMOVED = ("linear_fix_in_uc", "integer_fix_in_uc", "separate_dispatch")
+V88_REMOVED = ("linear_fix_in_uc", "integer_fix_in_uc", "separate_dispatch")
 STARTUP_MEMBERS = ["no_startup", "linear", "integer"]
 DISPATCH_MEMBERS = ["within_solve", "deterministic"]
 #: The ``model.discount_offset_operations`` description a development build of v82 shipped (no 0-1 range).
@@ -153,7 +153,7 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
 @pytest.mark.parametrize("default", ["null", "binary"])
 def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path, default: str) -> None:
     """A ``NULL`` and a ``binary`` ``unit.startup_method`` default both end with the new description (by text alone,
-    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc`` (v83), then ``integer`` (v89)."""
+    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc`` (v83), then ``integer`` (v88)."""
     url = _copy(v82_schema_db_url, tmp_path)
     if default == "null":
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
@@ -272,7 +272,7 @@ def test_missing_member_at_83_is_not_current(v84_schema_db_url: str, tmp_path: P
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     with open_database_mapping(url) as db:
-        assert _members(db, name) == [x for x in before if x != member and x not in V89_REMOVED] + [member]
+        assert _members(db, name) == [x for x in before if x != member and x not in V88_REMOVED] + [member]
         if name == "dispatch_realization_methods":
             assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "within_solve"
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION

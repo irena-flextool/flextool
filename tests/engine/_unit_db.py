@@ -201,7 +201,7 @@ REALIZATION_SUFFIX = "__realized_dispatch"
 
 
 def as_single_within_solve(data: dict, solve: str, mode: str = "single_solve") -> None:
-    """The packed fixture *data* with the market design *solve* (the form data version 89 gives a ``separate_dispatch``
+    """The packed fixture *data* with the market design *solve* (the form data version 88 gives a ``separate_dispatch``
     solve) made a plain *mode* solve with ``dispatch_realization_method`` ``within_solve`` again: its
     ``market_stages`` are dropped, its ``market_design`` rows get *mode*, and each alternative of them gets the
     method (the stages stay in the data, unused)."""
@@ -218,8 +218,8 @@ def as_single_within_solve(data: dict, solve: str, mode: str = "single_solve") -
 
 def as_market_design(data: dict, solve: str, group: str = "fix_in_uc", members: tuple = (),
                      dispatch_periods: "tuple[str, ...] | None" = None) -> tuple[str, str]:
-    """The packed spec *data* with *solve* made the two-stage market design that data version 89 makes of a
-    ``separate_dispatch`` solve (``update_flextool.db_migration.v89_separate_dispatch``): the stages ``<solve>_uc``
+    """The packed spec *data* with *solve* made the two-stage market design that data version 88 makes of a
+    ``separate_dispatch`` solve (``update_flextool.db_migration.v88_separate_dispatch``): the stages ``<solve>_uc``
     and ``<solve>_dispatch`` copy every value of *solve* (``dispatch_realization_method`` ``within_solve``), the uc
     stage fixes ``online`` of the group *group* (made, with the ``group__unit`` *members*), and *solve* gets
     ``solve_mode`` ``market_design`` and ``market_stages`` in the alternative of its ``solve_mode`` (else of its

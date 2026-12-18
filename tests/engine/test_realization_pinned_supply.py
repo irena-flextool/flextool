@@ -3,7 +3,7 @@ capacity (maxFlow: v_flow ≤ κ · availability · existing).
 
 Hand-built data: node ``elec`` with ``penalty_method = off`` fed only by unit ``u``, 4 units of 125 MW (existing 4
 units), availability 0.75, one 1-h step: the unit can give 0.75 · 4 · 125 = 375 MWh.  (A realization solve pins no
-units online since data version 89: the bound is the built capacity.)
+units online since data version 88: the bound is the built capacity.)
 """
 from __future__ import annotations
 

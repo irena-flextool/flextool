@@ -40,7 +40,7 @@ SCENARIOS = ("invest_operations_only", "invest_after_reveal_period", "invest_the
 SOLVES = {
     "invest_operations_only": ["invest_plan", "invest_plan__realized_dispatch"],
     "invest_after_reveal_period": ["invest_plan", "invest_plan__realized_dispatch"],
-    # dispatch_2030 is a market design (the separate_dispatch of the example before data version 89): one roll of its
+    # dispatch_2030 is a market design (the separate_dispatch of the example before data version 88): one roll of its
     # stochastic stage and one of its realization stage.
     "invest_then_dispatch": ["invest_first", "dispatch_2030_uc_roll_0", "dispatch_2030_dispatch_roll_0"],
 }

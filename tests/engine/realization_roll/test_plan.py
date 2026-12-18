@@ -359,7 +359,7 @@ def _hours(start, end):
 
 
 def test_seam_windows_two_stage_market_design(tmp_path, monkeypatch):
-    # The market design of rolling_separate_dispatch (data version 89): its realization stage 1week_rolling_dispatch
+    # The market design of rolling_separate_dispatch (data version 88): its realization stage 1week_rolling_dispatch
     # has the realization rolls.  72 h, jump 24, horizon 48: rolls start at t0001, t0025, t0049.  Forecasts upper /
     # lower / mid (DB order) at each roll start: rolls 0-1 look ahead from t0025 / t0049, roll 2 (t0049-t0072) has
     # no tail.  "realized" is made at t0001 / t0025 / t0049; by distance from the rolls' starts t0001 / t0025 /

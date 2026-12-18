@@ -1623,7 +1623,7 @@ holds the steps after the jump, so the path of forecast f is the jump plus
 commitment against the forecasts that a separate realization keeps is a
 market design (a stochastic planning stage fixing `online` of a group, and
 a `within_solve` realization stage whose rolls are R_k on the stage clock;
-the data version 89 upgrade writes it for `separate_dispatch`). Single
+the data version 88 upgrade writes it for `separate_dispatch`). Single
 solves keep the realization solve over their realized periods.
 
 A split roll (a jump that ends inside a period) gives the base period both

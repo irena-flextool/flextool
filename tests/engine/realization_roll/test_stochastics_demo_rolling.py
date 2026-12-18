@@ -18,7 +18,7 @@ What each method does (the ``dispatch_realization_method`` docs, ``docs/how_to/s
   series; from ``s_{k+1}`` on each forecast made at ``s_{k+1}`` looks ahead in its own branch period ``<period>_<f>``,
   continuing from the last jump step.  Nothing is tied across the forecasts (no non-anticipativity rows): the jump is
   one decision.  The last roll (no look-ahead) is the jump only, on the actual series.
-* ``separate_dispatch`` (the alternative's name; since data version 89 ``rolling_dispatch`` is there a market design):
+* ``separate_dispatch`` (the alternative's name; since data version 88 ``rolling_dispatch`` is there a market design):
   two solves per roll, ``rolling_dispatch_uc_roll_k`` then ``rolling_dispatch_dispatch_roll_k``.  (1) the stochastic
   stage, fully stochastic from the roll's first step on the forecasts made at ``s_k``, tying across the forecasts
   only the units online of the group ``fix_in_uc`` (``coal_units``) over the jump, which it fixes; (2) the realization

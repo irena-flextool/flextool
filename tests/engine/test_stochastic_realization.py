@@ -2,14 +2,14 @@
 
 A stochastic solve optimises over forecasts only.  Its realized operations come from a realization solve that runs
 right after it over the same committed window, with its investments fixed; the units online and the reserve are
-decided again with the realized data (since data version 89; a commitment that the realization keeps is a market
+decided again with the realized data (since data version 88; a commitment that the realization keeps is a market
 design's, whose realization stage holds the first sorted forecast's tied units online).  A ``realized: yes`` designation whose fan
 reaches the committed window makes the engine add that solve when none is configured.
 
 Fixtures (built from JSON, CLAUDE.md invariant 3): ``stoch_t0_commit.json`` — a single solve over ``p2035`` (3 hourly
 steps), branches ``rlz`` (realized: yes, weight 0), ``high`` / ``low`` (0.5 each) revealed at t0001; a committable
 ``peaker`` (2 units of 50 MW, min_load 0.5) backs ``wind`` (100 MW, CF rlz 0.5 / high 0.8 / low 0.0) against 100 MW
-demand; its ``separate_dispatch`` is since data version 89 the market design ``stoch_rd`` of the single-solve
+demand; its ``separate_dispatch`` is since data version 88 the market design ``stoch_rd`` of the single-solve
 stages ``stoch_rd_uc`` and ``stoch_rd_dispatch``, which the variants here make a single ``within_solve`` solve again.
 ``w4b_reserve_dispatch.json`` — the same structure with an up-reserve on the peaker; the reserve tests below
 rebuild its units (:func:`_reserve_variant`).
@@ -362,7 +362,7 @@ def test_realization_decides_the_commitment_again(tmp_path_factory) -> None:
 
     Stochastic solve: a online alone serves 50 MW and holds the 30 MW reserve in its 50 MW headroom; b online would
     cost at least (50 − 10) · 50 = 2,000 € per step (its min_load displaces a) and buy nothing.  The realization
-    keeps no units online of it (since data version 89 only a market stage holds a commitment) and decides them
+    keeps no units online of it (since data version 88 only a market stage holds a commitment) and decides them
     again: a alone would serve the 90 MW and hold 10 MW, 20 MW short at 5,000 €/MW (or 10,000 € of balance slack per
     MWh moved); b online at its 50 MW min load leaves a 40 MW and 60 + 50 MW of headroom, at (50 − 10) · 50 = 2,000 €
     per step.  So a = 1, b = 1, flows a 40 / b 50 (a, the cheaper, takes the rest above b's floor; b off and a off

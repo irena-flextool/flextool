@@ -2,7 +2,7 @@
 
 Unit commitment on the committed/realized section (the "jump") is here-and-now: it is chosen before the scenario is
 known, so ``v_online`` is tied EQUAL across the forecast branches over the whole jump.  The fixture's
-``separate_dispatch`` solve is, since data version 89, the market design ``stoch_rd`` with the single-solve stages
+``separate_dispatch`` solve is, since data version 88, the market design ``stoch_rd`` with the single-solve stages
 ``stoch_rd_uc`` (the stochastic stage: ties across its forecasts only the units online of the group ``fix_in_uc``,
 which it fixes, the ``market`` role of ``_non_anticipativity.na_role``) and ``stoch_rd_dispatch`` (the realization:
 holds those units online, ``online_fix_eq``, and dispatches the realized branch); a ``linear`` peaker outside the
