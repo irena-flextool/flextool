@@ -20,8 +20,9 @@ a chain of solves that splits a period between its solves (see Behaviour changes
 Data version 88 introduces database extensions (see New features): it records every extension as installed in the
 upgraded database, which keeps every class and parameter it had. It adds the parameters of market stages to the
 extension *complex solves* and the reserve parameter `realization_release_method` to the extension *reserves*, and
-it turns `dispatch_realization_method` `separate_dispatch` into a market design and the `startup_method` members
-*linear_fix_in_uc* / *integer_fix_in_uc* into *linear* / *integer* (see Behaviour changes).
+it turns `dispatch_realization_method` `separate_dispatch` — and a `within_solve` solve whose realization kept
+*linear_fix_in_uc* / *integer_fix_in_uc* units online — into a market design and those `startup_method` members into
+*linear* / *integer* (see Behaviour changes).
 
 ### Behaviour changes — read before upgrading
 
@@ -417,11 +418,19 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
 - **`startup_method` *linear_fix_in_uc* and *integer_fix_in_uc* are now *linear* and *integer*.**  Outside a
   `separate_dispatch` solve they acted only in a realization solve: one that FlexTool adds after a single
   `within_solve` solve with a `realized: yes` branch, after a rolling `within_solve` solve in a model with delayed
-  units, or one you declare after a stochastic solve.  Such a realization solve now keeps only the investments of its
-  stochastic solve and decides the units online again with the realized data, as it already did for *linear* and
-  *integer* units (note W-0588 says so).  To keep a commitment made against the forecasts, make the solve a market
-  design (a stochastic stage that fixes `online` of a group, and a realization stage; see "Commitment against the
-  forecasts, then the realized dispatch" in How to use stochastics).  The upgrade prints the values it changed.
+  units, or after a stochastic investment solve, or one you declare after a stochastic solve.  The upgrade makes the
+  first two the market design of a `separate_dispatch` solve (in the alternatives with `within_solve`; a solve that
+  invests, contains solves or is contained in one stays as it is): the stochastic stage `<solve>_uc` fixes `online` of
+  the group `fix_in_uc` and the realization stage `<solve>_dispatch` keeps it, so the realized results stay those of
+  4.7.  A rolling one's realization stage now looks ahead with the forecasts made at the end of each jump (the old
+  realization did not, only because of the delayed units; see the delay entry); its stochastic stage ties across the
+  forecasts only the units online of the group, where the old solve also tied storage, the other units online and
+  reserves, so where those ties mattered the committed units online, and the realized results, can differ.  The
+  realization of an investment solve, and one you declare, now keep only the investments and decide the units
+  online again with the realized data, as they already did for *linear* and *integer* units (note W-0588 says so);
+  the upgrade prints those units and the solves.  To keep a commitment made against the forecasts there, run a
+  market design after the investment solve (see "Commitment against the forecasts, then the realized dispatch" in
+  How to use stochastics).
 
 ### New features
 
@@ -714,7 +723,7 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
   stage's node prices over its fixing windows; none for a stage with integer variables, a stochastic stage's
   probability-weighted over its forecasts) and `market_imbalance_online__dt` / `_flow__dt` / `_reserve__dt` (the
   realization minus the last fixed value at each realized time step).  Where the fixing windows of a stage overlap,
-  its latest roll's value holds.  A later stage's price is the cost of re-dispatching with the earlier fixes, not an
+  its latest roll's value holds (a price: none where that roll has no shadow prices).  A later stage's price is the cost of re-dispatching with the earlier fixes, not an
   imbalance price.  The cost tables gain the lines *flow fix slack penalty* and *reserve fix slack penalty* (only in a
   run that used such a slack), so they add up to the objective of the realization.  Not in the results database or
   the result viewer.
@@ -736,7 +745,8 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
   `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
   `rolling_duration` (the design solve's `rolling_duration` ends the design's time, as it ends the rolls of a rolling
   solve) and decision times at starts of its time steps; the realization needs its `realized_periods`.
-  A market design contained in another solve is refused for now.
+  A market design contained in another solve is refused for now; inside an investment solve the error names both
+  solves (an investment solve decides only investments: run the market design after it in `model.solves`).
 - **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
   realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
   names (by `group__unit` and `group__connection`; `all`: every one) hold for its fixing window — from its decision
