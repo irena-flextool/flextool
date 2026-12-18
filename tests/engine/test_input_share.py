@@ -599,7 +599,10 @@ def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
     """Rolling: the roll sub-solves' fuel-arc ``p_flow_upper`` (CSV-chain
     seed) and ``p_indirect_input_cap`` both divide by the delayed input's
     ``conversion_flow_coeff`` 2: limit 0.6 / 0.9 / 2 per unit of
-    capacity, and west stops at 600 MW in every roll."""
+    capacity, and west stops at 600 MW in every roll.  The 1-h delay at
+    1-h steps leaves the first step of roll 0 without output (nothing
+    before the model start and no wrap in a roll); every later roll's first
+    step takes the previous roll's realized coal input."""
     rolling = [
         ["solve", "y2020_2day_dispatch", "solve_mode",
          _b64("rolling_window", "str")],
@@ -634,5 +637,6 @@ def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
         assert pfu["value"].to_list() == pytest.approx(
             [limit * CAPACITY / us] * pfu.height, rel=1e-6), name
         west = _flow(step, UNIT, "west")
+        first = 0.0 if name.endswith("_roll_0") else 0.6 * CAPACITY
         assert west.to_list() == pytest.approx(
-            [0.6 * CAPACITY] * west.len(), rel=1e-6), name
+            [first] + [0.6 * CAPACITY] * (west.len() - 1), rel=1e-6), name
