@@ -5,7 +5,7 @@ predecessor (``online_change``).  Each step takes its predecessor from exactly o
 
 * a ramp link (``dt_ramp_link``): the step directly before it on the timeline, inside this roll;
 * the carry (``dt_online_carry``): at the first step of a continuation roll whose predecessor was realized by the
-  previous roll, the previous roll's committed-jump-end ``v_online`` (``SolveHandoff.roll_end_online`` overlaid
+  previous roll, the previous roll's committed-jump-end ``v_online`` (``RealizedEnd.roll_end_online`` overlaid
   as ``FlexData.p_roll_continue_online``) enters as a constant, so a unit that stays committed across the roll
   boundary pays no start-up and a genuine OFF to ON start still does;
 * none (a free start, ``online_free_start_cells``): the first step of the solve and of a period that does not

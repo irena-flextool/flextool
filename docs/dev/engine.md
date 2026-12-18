@@ -122,7 +122,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
     zeros (the same convention as whole features). The static online sets of the outputs keep every process that
     some solve so far kept (`output_static_view(…, online_gone_everywhere)`, `online_gone`).
 
-- **Carry across levels.** The handoff records its producer's unit level (`SolveHandoff.unit_detail`) and the processes the producer left without online variables (`SolveHandoff.online_left_out`: all online processes under `online*`, those without a use under `integers*`).
+- **Carry across levels.** The realized end records its producer's unit level (`RealizedEnd.unit_detail`) and the processes the producer left without online variables (`RealizedEnd.online_left_out`: all online processes under `online*`, those without a use under `integers*`).
 
     A solve that keeps online variables and continues the ramp flow of such a producer drops that flow for those
     processes only and starts their ramp and commitment cold (`cold_start_online_flow_carry`). Any other online
@@ -1211,13 +1211,13 @@ and the corresponding `n_*` / `ndt_*` / `p_*` sets
 for inspection; nothing reads them.
 
 After a solve the `handoff/*` keys keep what that solve **consumed** (the
-translated and routed carriers), so `load_flextool(work_folder,
+translated carriers and the carried end states and totals), so `load_flextool(work_folder,
 provider=<post-solve provider>, db_reader=<the run's reader>)`
 (`tests._support.load.load_scenario`), or the unsupported reload of the
 provider's csv dump (`_csv_reload.load_from_dump`), rebuilds the LP that
 was solved.  The solve's own (**produced**)
-`SolveHandoff` is written beside them under `produced_handoff/*`
-(`translate_produced_handoff_to_provider`), with the running totals after the solve
+`SolveHandoff` and realized end are written beside them under `produced_handoff/*`
+(`translate_produced_handoff_to_provider`, `translate_end_to_provider(produced=True)`), with the running totals after the solve
 (`translate_totals_to_provider(produced=True)`; e.g. the final
 `produced_handoff/cumulative_commodity.csv` of a rolling ladder); nothing
 in the cascade reads those keys.
@@ -1674,7 +1674,7 @@ API of the other packages is in architecture.md
 | Trace a numerical issue | `solve_data/autoscale_<solve>.yaml` | The Layer 1 ranges + Layer 2/3 plans show which families are wide and which scalers fired. [scaling.md](scaling.md), architecture.md [Numerical scaling](architecture.md#numerical-scaling). |
 | Trace a feasibility issue | `vq_*` outputs in `output_parquet/` | Slack activity localises the infeasibility to a row family. [slack_convention.md](slack_convention.md). |
 | Add a new decomposition mode | `_benders.py` (+ `_region_filter/`) for spatial, `_warm.py` + `_orchestration/_cascade.py` `_drive_cascade` for temporal | Each carries the FlexTool-side glue around a `polar_high` driver. Read [decomposition.md](decomposition.md) first. |
-| Trace a wrong-period bug in rolling horizon | `_apply_db_overrides` in `flex_data/_db_overrides.py` | The handoff translation site. Cross-check against the `SolveHandoff` fields populated by `build_handoff_from_solution` and the routing in `solve/_carry_routing.py`. |
+| Trace a wrong-period bug in rolling horizon | `_apply_db_overrides` in `flex_data/_db_overrides.py` | The handoff translation site. Cross-check against the `SolveHandoff` fields populated by `build_handoff_from_solution`, the end states of `flex_data/_realized_end.realized_end` and what `RealizedTimeline.state_at` (`solve/_realized_timeline.py`) carries. |
 | Trace a warm-LP divergence | `_warm._reuse_blocker`, `_orchestration/_cascade.py` `solver_key` | A reuse requires every `FlexData` field and the solver configuration to be identical; the INFO line "warm reuse fell back to COLD REBUILD" names the blocker. A warm/cold divergence on a reused sub-solve means something that shapes the LP lives outside `FlexData` and the solver key: add it to the comparison. |
 | Add a new variable / dual to the parquet output | `flextool/process_outputs/read_highs_solution.VARIABLE_SPECS` | Append one `VariableSpec` (architecture.md [Solution extraction](architecture.md#solution-extraction)). |
 

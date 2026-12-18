@@ -226,7 +226,7 @@ def test_rolling_handoff_carries_trunk_committed_jump_end_storage(rolling_result
     Since 4.7.0 each roll realizes its jump under the period ``period1`` itself, so it produces the carry: its
     own ``v_state`` at the COMMITTED JUMP-END (``period1``, t(24k+24)) × the state unitsize, consumed by the next
     roll as ``p_roll_continue_state``.  It must not carry a forecast branch's state at the discarded look-ahead
-    HORIZON-END: the ``roll_end_state`` producer (``flex_data/_handoff.py``) reads the Provider anchor
+    HORIZON-END: the ``roll_end_state`` producer (``flex_data/_realized_end.py``) reads the Provider anchor
     ``solve_data/realized_dispatch`` (the realized jump only), not the forecast-expanded
     ``flex_data.realized_dispatch``, whose lexically-last ``(d, t)`` is a forecast at the window horizon.
 

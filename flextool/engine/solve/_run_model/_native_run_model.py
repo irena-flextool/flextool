@@ -1759,8 +1759,9 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_produced_handoff_to_provider(
                     _latest_handoff, sub_solve_provider,
                 )
-            _provider_translators.translate_end_to_provider(realized_timeline.written(solve), sub_solve_provider,
-                                                            produced=True)
+            _own_end = realized_timeline.written(solve)
+            if _own_end is not None:
+                _provider_translators.translate_end_to_provider(_own_end, sub_solve_provider, produced=True)
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
 
         # ---- Scaling report — handled by the orchestrator.

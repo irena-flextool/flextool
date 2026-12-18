@@ -597,12 +597,19 @@ def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, f
 
 def clock_from_time_index(time_index) -> Callable[[str, str, float], "Cell | None"]:
     """The clock adapter of the run's ``_carry_routing._TimeIndex``: ``(period, step, duration) → Cell`` on the step
-    clock's hours (``start_hours``), ranked by the period's rank (``position``); None for a step it cannot place."""
+    clock's hours (``start_hours``), ranked by the period's rank (``position``); None for a step it cannot place.  A
+    step that two solves place on different base timelines starts at its hours on the period's first base timeline
+    (where ``position`` places it), so the order of the clock is the order of ``position``."""
     def place(period: str, step: str, duration: float) -> "Cell | None":
         pos = time_index.position(period, step)
-        hours = time_index.start_hours(period, step)
-        if pos is None or hours is None:
+        if pos is None:
             return None
+        hours = time_index.start_hours(period, step)
+        if hours is None:
+            placed = time_index.timeline_position(period, step)
+            if placed is None:
+                return None
+            hours = (placed[1], time_index.hours(placed[1], 0, placed[2]))
         return Cell(time_index.base_of(period), pos[0], hours[1], float(duration))
     return place
 

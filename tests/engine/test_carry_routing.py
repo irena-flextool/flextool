@@ -306,3 +306,27 @@ def test_a_later_end_of_the_same_sub_solve_replaces_its_earlier_one():
     router.start("b")
     assert _value(router.state_at("b", ("p2", "t01")).roll_end_state) == 2.0
     assert _value(router.written("a").roll_end_state) == 2.0
+
+
+def test_a_step_placed_on_two_timelines_still_orders_by_its_first_placement(coded_log):
+    """Two solves put p1 on different base timelines (``tl`` t01..t03, ``tlx`` t00..t03): the clock places a step
+    where ``position`` does (its first placement), so an end at t03 does not lie before a first step t01 and is not
+    carried (W-0502), as with the base-timeline index."""
+    from flextool.engine.solve._realized_timeline import clock_from_time_index
+
+    E = SimpleNamespace
+    steps = [E(timestep=f"t{i:02d}", index=i - 1, duration="1") for i in range(1, 4)]
+    index = make_time_index(
+        ["early", "late"], {"early": {"p1": steps}, "late": {"p1": steps}}, {},
+        complete_solve={"early": "early", "late": "late"},
+        timesets_used_by_solves={"early": [("p1", "ts1")], "late": [("p1", "tsx")]},
+        timesets__timeline={"ts1": "tl", "tsx": "tlx"},
+        timelines={"tl": [("t01", 1.0), ("t02", 1.0), ("t03", 1.0)],
+                   "tlx": [("t00", 1.0), ("t01", 1.0), ("t02", 1.0), ("t03", 1.0)]},
+        original_timeline={})
+    timeline = RealizedTimeline(clock_from_time_index(index), parent_roll={"early": None, "late": None})
+    assert timeline.point("p1", "t03") is not None
+    got = _run(timeline, ["early", "late"], {"early": (5.0, ("p1", "t03"))},
+               {"early": ("p1", "t01"), "late": ("p1", "t01")})
+    assert got == {"early": None, "late": None}
+    assert "not carried ('early') [W-0502]" in coded_log()
