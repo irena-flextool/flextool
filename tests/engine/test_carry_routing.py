@@ -117,16 +117,42 @@ def test_window_realized_follows_the_realised_dispatch_of_nested_rolls():
                    "U1": ((90.0, 12.0, 8.0), 3.0)}
 
 
+def test_a_window_started_anew_does_not_continue_the_part_before_it():
+    """U0 (level 0) realises t07-t12 of window 0 (10 MWh/h, limit 10).  The dispatch level first appears in U1: D0
+    cannot see U0's end, starts the window anew (its own limit 8) and realises t13-t18 (5 MWh/h); D1 continues it
+    with t19-t24.  U2 reads the part D0 and D1 realised, 60 MWh / 12 h (as D1 handed it over), not U0's hours too."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
+    router = _timeline({"U0": None, "U1": None, "U2": None, "D0": "U1", "D1": "U1"})
+    steps = [f"t{h:02d}" for h in range(7, 25)]
+    for solve, first, realised in (
+            ("U0", ("p1", "t07"), _window_end(("p1", "t12"), dict.fromkeys(steps[:6], 10.0), 10.0)),
+            ("U1", ("p1", "t13"), None),
+            ("D0", ("p1", "t13"), _window_end(("p1", "t18"), dict.fromkeys(steps[6:12], 5.0), 8.0)),
+            ("D1", ("p1", "t19"), _window_end(("p1", "t24"), dict.fromkeys(steps[12:], 5.0)))):
+        router.start(solve)
+        router.state_at(solve, first)
+        if realised is not None:
+            router.write_end(realised, solve=solve)
+    router.start("U2")
+    router.state_at("U2", ("p1", "t25"))
+    part = carried_frames(router, "U2")["window_realized"]
+    assert part.select("value", "hours", "limit").row(0) == (60.0, 12.0, 8.0)
+
+
 def _holding_end(step: tuple[str, str], levels: dict, history: dict) -> RealizedEnd:
     """An end at ``step`` with storage levels ``levels`` {node: MWh} and the holding history ``history`` {node:
-    (from_hour, baseline, {step: (q_in, lnk)})} (1 h steps of p1)."""
+    (from_hour, baseline, [(step, q_in, lnk, duration)], first_hour)} (p1; ``first_hour`` when the end continues the
+    history it read from that hour back, else None)."""
     out = _end(0.0, step)
     out.roll_end_state = pl.DataFrame({"node": list(levels), "value": list(levels.values())})
-    out.holding_end = pl.DataFrame([(n, "p1", f, b) for n, (f, b, _c) in history.items()],
+    out.holding_end = pl.DataFrame([(n, "p1", f, b, first is not None, first)
+                                    for n, (f, b, _c, first) in history.items()],
                                    schema={"node": pl.Utf8, "period": pl.Utf8, "from_hour": pl.Float64,
-                                           "baseline": pl.Float64}, orient="row")
-    out.series = {q: [((n, "p1"), "p1", t, 1.0, (v[0] if q == "holding_in" else 0.0 if q == "holding_out" else v[1]))
-                      for n, (_f, _b, cells) in history.items() for t, v in cells.items()]
+                                           "baseline": pl.Float64, "continues": pl.Boolean,
+                                           "first_hour": pl.Float64}, orient="row")
+    out.series = {q: [((n, "p1"), "p1", t, dur, (q_in if q == "holding_in" else 0.0 if q == "holding_out" else lnk))
+                      for n, (_f, _b, cells, _first) in history.items() for t, q_in, lnk, dur in cells]
                   for q in ("holding_in", "holding_out", "holding_lnk")}
     return out
 
@@ -317,7 +343,8 @@ def test_holding_history_follows_the_carried_level_per_node():
     router = _timeline({"a": None, "b": None, "c": None})
     router.start("a")
     router.write_end(_holding_end(("p1", "t09"), {"x": 1.0, "y": 2.0},
-                                  {"x": (8.0, 0.0, {"t09": (1.0, 0.0)}), "y": (8.0, 0.0, {"t09": (2.0, 0.0)})}))
+                                  {"x": (8.0, 0.0, [("t09", 1.0, 0.0, 1.0)], None),
+                                   "y": (8.0, 0.0, [("t09", 2.0, 0.0, 1.0)], None)}))
     router.start("b")
     router.write_end(_holding_end(("p1", "t20"), {"x": 3.0}, {}))
     router.start("c")
@@ -326,25 +353,34 @@ def test_holding_history_follows_the_carried_level_per_node():
 
 
 def test_holding_history_chains_back_through_the_earlier_ends():
-    """a realises to hour 10 and hands on y's steps t07-t09 (q_in 1, 2, 3; lnk −0.1 each); b realises t10-t11 (q_in 4,
-    5; lnk −0.2 each), its holding window back from hour 12 starting at hour 9.  c reads b's steps and, back from them
-    while the steps join, a's steps that end after hour 9: t09 (3·e^{−0.4}), t10 (4·e^{−0.2}), t11 (5), b's baseline
-    6.  z: b's walk stopped at a gap before t11, so a's t09 (ending at 10, not at 11) is not read."""
+    """a realises to hour 10 and hands on the steps t07-t09 of y, z and w (q_in 1, 2, 3; lnk −0.1 each).  b realises
+    t10-t11 (q_in 4, 5; lnk −0.2 each), its holding window back from hour 12 starting at hour 9.
+    y: b's walk reached its first step (hour 10), which continued the history it read: c reads b's steps and a's that
+    end after hour 9: t09 (3·e^{−0.4}), t10 (4·e^{−0.2}), t11 (5), b's baseline 6.
+    z: b's walk stopped at a gap before t11 (it does not continue): b's t11 alone.
+    w: b continued w without history (W-0668): its deviation 7 MWh, a cell of no duration at hour 10, is handed on
+    decayed by b's steps (7·e^{−0.4}); a's steps are not read."""
     from flextool.engine.solve._realized_windows import carried_frames
 
     router = _timeline({"a": None, "b": None, "c": None})
     router.start("a")
-    a_steps = {"t07": (1.0, -0.1), "t08": (2.0, -0.1), "t09": (3.0, -0.1)}
-    router.write_end(_holding_end(("p1", "t09"), {"y": 1.0, "z": 1.0}, {"y": (7.0, 5.0, a_steps),
-                                                                          "z": (7.0, 5.0, a_steps)}))
+    a_steps = [("t07", 1.0, -0.1, 1.0), ("t08", 2.0, -0.1, 1.0), ("t09", 3.0, -0.1, 1.0)]
+    router.write_end(_holding_end(("p1", "t09"), {"y": 1.0, "z": 1.0, "w": 1.0},
+                                  {n: (7.0, 5.0, a_steps, None) for n in ("y", "z", "w")}))
     router.start("b")
-    router.write_end(_holding_end(("p1", "t11"), {"y": 2.0, "z": 2.0},
-                                  {"y": (9.0, 6.0, {"t10": (4.0, -0.2), "t11": (5.0, -0.2)}),
-                                   "z": (9.0, 6.0, {"t11": (5.0, -0.2)})}))
+    router.state_at("b", ("p1", "t10"))
+    b_steps = [("t10", 4.0, -0.2, 1.0), ("t11", 5.0, -0.2, 1.0)]
+    router.write_end(_holding_end(("p1", "t11"), {"y": 2.0, "z": 2.0, "w": 2.0},
+                                  {"y": (9.0, 6.0, b_steps, 10.0),
+                                   "z": (9.0, 6.0, [("t11", 5.0, -0.2, 1.0)], None),
+                                   "w": (9.0, 6.0, b_steps + [("t10", 7.0, 0.0, 0.0)], None)}))
     router.start("c")
     router.state_at("c", ("p1", "t12"))
     rows = carried_frames(router, "c")["holding_history"].rows()
-    assert rows == [("y", "p1", 9.0, 1.0, pytest.approx(3.0 * math.exp(-0.4)), 0.0, 6.0),
+    assert rows == [("w", "p1", 10.0, 0.0, pytest.approx(7.0 * math.exp(-0.4)), 0.0, 6.0),
+                    ("w", "p1", 10.0, 1.0, pytest.approx(4.0 * math.exp(-0.2)), 0.0, 6.0),
+                    ("w", "p1", 11.0, 1.0, 5.0, 0.0, 6.0),
+                    ("y", "p1", 9.0, 1.0, pytest.approx(3.0 * math.exp(-0.4)), 0.0, 6.0),
                     ("y", "p1", 10.0, 1.0, pytest.approx(4.0 * math.exp(-0.2)), 0.0, 6.0),
                     ("y", "p1", 11.0, 1.0, 5.0, 0.0, 6.0),
                     ("z", "p1", 11.0, 1.0, 5.0, 0.0, 6.0)]

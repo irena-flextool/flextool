@@ -13,7 +13,9 @@ from flextool.engine.model._pdt_join import compute_nodeState_dt
 from flextool.engine.model.core._storage_holding import (
     INBOUND,
     _links,
+    carried_firsts,
     decay,
+    deviation_rows,
     holding,
     holding_path,
     longest,
@@ -52,8 +54,12 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None"
     q_out, lnk)``: what entered (``q_in``) and left (``q_out``) the state there as in the state at the end of the step
     (× μ of the self-discharge; null where no flow term reaches the node) and the log of the part of the state the step
     keeps (``lnk``, :func:`decay`); ``start`` / ``duration`` on the step clock.  ``ends`` = ``(node, period,
-    from_hour, baseline)``: where that longest window starts and the storage's baseline energy (MWh) in the period of
-    ``last_step``.  The steps earlier solves realized are their own series.  None when there is none."""
+    from_hour, baseline, continues, first_hour)``: where that longest window starts, the storage's baseline energy
+    (MWh) in the period of ``last_step``, and whether the walk reaches back to the solve's first step (at
+    ``first_hour``) where that step continues the history of the end it read (the history then goes on in that end's
+    series).  A storage the walk reaches the first step of that continues a state without history (W-0668) gets the
+    carried deviation from the baseline as a cell of no duration at ``first_hour``
+    (``_storage_holding.deviation_rows``; ``lnk`` 0) and does not continue.  None when there is none."""
     if (flex_data is None or sol is None or last_step is None
             or not _has_rows(getattr(flex_data, "step_clock", None))):
         return None
@@ -75,6 +81,12 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None"
     path = holding_path(_links(d, h.held), _windows.time_path(d, clk))
     walk = _windows.walk_back(clk, path, anchors, ["n"])
     flows = _state_flows(d, sol, sorted(held["n"].to_list()))
+    # The storages whose walk reaches the solve's first step where it continues a carried state: those with a read
+    # history continue it, the others start from their carried deviation (W-0668, warned by the model build).
+    starts = carried_firsts(d, walk.first, ["n"], None, clk).join(
+        walk.first.select("n", "d_first", "t_first"), on="n", how="inner")
+    hist = getattr(d, "holding_history", None)
+    read = set(_utf8(hist.select(pl.col("node").alias("n")), ("n",))["n"].to_list()) if _has_rows(hist) else set()
     out = (walk.members.select("n", "d", "t")
            .join(decay(d, cells), on=["n", "d", "t"], how="left")
            .with_columns(pl.col("lnk").fill_null(0.0), pl.col("mu").fill_null(1.0))
@@ -84,6 +96,13 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None"
            .select(pl.col("n").alias("node"), "period", "d", "t", "start", "duration",
                    q_in=pl.col("q_in") * pl.col("mu"), q_out=pl.col("q_out") * pl.col("mu"), lnk="lnk")
            .sort("node", "period", "start"))
+    pseudo = starts.filter(~pl.col("n").is_in(sorted(read)))
+    if pseudo.height > 0:
+        dev = (deviation_rows(d, pseudo.select("n", "period", "first_hour"), reference(d, h))
+               .join(pseudo.select("n", "d_first", "t_first"), on="n", how="inner"))
+        out = pl.concat([out, dev.select(pl.col("n").alias("node"), "period", d="d_first", t="t_first",
+                                         start="start", duration="duration", q_in="q_in", q_out="q_out",
+                                         lnk=pl.lit(0.0))], how="vertical").sort("node", "period", "start", "duration")
     if out.height == 0:
         return None
     # The baseline energy of the period at its last realized step: a later solve that starts in another period moves
@@ -91,8 +110,11 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None"
     ref = _utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
     baseline = capacity_energy(d, held.select("n", d=pl.lit(last_d), t=pl.lit(str(last_step[1]))), ref,
                                chosen(sol), per_period=True)
+    cont = starts.filter(pl.col("n").is_in(sorted(read))).select("n", "first_hour", continues=pl.lit(True))
     ends = (anchors.select("n", "from_hour")
             .join(baseline.select("n", pl.col("value").alias("baseline")), on="n", how="left")
-            .select(pl.col("n").alias("node"), period=pl.lit(last_base), from_hour="from_hour", baseline="baseline")
+            .join(cont, on="n", how="left")
+            .select(pl.col("n").alias("node"), period=pl.lit(last_base), from_hour="from_hour", baseline="baseline",
+                    continues=pl.col("continues").fill_null(False), first_hour="first_hour")
             .sort("node"))
     return out, ends

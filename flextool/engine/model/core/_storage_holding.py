@@ -414,6 +414,14 @@ def carried_history(d, starts: pl.DataFrame, ref: pl.DataFrame, solve: "str | No
     from flextool import run_warnings
     run_warnings.warn_grouped("W-0668", sorted({storage_of(d).get(n, n) for n in pseudo["n"].to_list()}),
                               solve=solve)
+    return pl.concat([known, deviation_rows(d, pseudo, ref)], how="vertical")
+
+
+def deviation_rows(d, pseudo: pl.DataFrame, ref: pl.DataFrame) -> pl.DataFrame:
+    """``(n, period, start, duration, q_in, q_out, baseline)`` (:data:`HISTORY_SCHEMA`) of the storages ``pseudo``
+    (``n, period, first_hour``) continued without history: the carried deviation from the baseline (``ref`` × the
+    existing capacity) as charged (above) or discharged (below) just before the solve, a row of no duration at
+    ``first_hour``."""
     carry = _utf8(d.p_roll_continue_state.frame.select("n", pl.col("value").alias("_s")))
     cap = _utf8(d.p_state_existing_capacity.frame.select("n", pl.col("d").alias("period"), pl.col("value").alias("_c")))
     base = _utf8(ref.select("n", pl.col("d").alias("period"), pl.col("value").alias("_r")))
@@ -423,7 +431,7 @@ def carried_history(d, starts: pl.DataFrame, ref: pl.DataFrame, solve: "str | No
     rows = dev.select("n", "period", start=pl.col("first_hour"), duration=pl.lit(0.0),
                       q_in=pl.col("_dev").clip(lower_bound=0.0), q_out=(-pl.col("_dev")).clip(lower_bound=0.0),
                       baseline=pl.col("_r").fill_null(0.0) * pl.col("_c").fill_null(0.0))
-    return pl.concat([known, rows.select(list(HISTORY_SCHEMA))], how="vertical")
+    return rows.select(list(HISTORY_SCHEMA))
 
 
 def history_shares(rows: pl.DataFrame, from_hour: str = "from_hour") -> pl.DataFrame:

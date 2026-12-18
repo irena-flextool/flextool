@@ -4,7 +4,7 @@ open at its end and for the max holding time, and the ``handoff/*`` frames a lat
 A sub-solve's end (``RealizedEnd.series``, written with the end by ``RealizedTimeline.write_end``) holds:
 
 * ``window_start`` (kind, entity, period, w_key): the state (MWh) at the start of a storage balance window open at its
-  end, a point at the window's first step, written by the solve that resolved it (it holds the window's start, or no
+  end, a point at the window's first step in the solve, written by the solve that resolved it (it holds the window's start, or no
   earlier start was visible to it; ``model/core/_storage_windows_handoff``);
 * ``window_flow`` / ``window_hours`` (kind, entity, period, w_key): per realized step of a window limit's window open
   at its end, Δ·X (the net flow of a flow group, MWh; the terms of a window_total constraint) and Δ (hours);
@@ -13,9 +13,11 @@ A sub-solve's end (``RealizedEnd.series``, written with the end by ``RealizedTim
 * ``holding_in`` / ``holding_out`` (node, period): per realized step on a holding-time storage's state chain inside
   its longest holding time back from the end, what entered / left the state as in the state at the end of the step;
   ``holding_lnk`` (node, period): the log of the part of the state the step keeps (``model/core/_storage_holding``).
-  The end's ``holding_end`` frame holds per node where that longest window starts and the baseline energy.
+  A storage continued without history (W-0668) has its carried deviation as a step of no duration at the solve's
+  first hour.  The end's ``holding_end`` frame holds per node where that longest window starts, the baseline
+  energy and whether the history goes on in the end it read (``continues``, before ``first_hour``).
 
-A sub-solve reads them through the ends it continues from (``RealizedTimeline.visible``: the nesting level and
+A sub-solve reads them through the ends it continues from (``RealizedTimeline.ends_read``: the nesting level and
 "realized before my first step" rule of the end states), later writes replacing the hours they cover
 (:func:`carried_frames`).  Keys and values are those of the old whole-frame carriers, so the model reads the same
 ``FlexData.window_start_state`` / ``window_realized`` / ``holding_history``.
@@ -107,63 +109,87 @@ def _window_starts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame
     for key in _open_keys(timeline, WINDOW_START, seqs):
         found = timeline.latest(WINDOW_START, key, seqs=seqs)
         if found is not None:
-            rows.append((*key, found[1]))
+            rows.append((*key, found[2]))
     return pl.DataFrame(rows, schema=WINDOW_START_SCHEMA, orient="row") if rows else None
 
 
 def _window_parts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame | None":
     """``[kind, entity, period, start, value, hours, limit]``: the realized part of each window limit's window, the
-    history of its Δ·X and Δ over the window's hours, and its limit (the latest visible point; null without one)."""
+    history of its Δ·X and Δ over the window's hours, and its limit (the latest visible point; null without one).
+    The part begins with the write that resolved the limit (it holds the window's start, or started the window anew
+    without a handed-over part, W-0663): what the solves before it realized of the window is not continued."""
     rows = []
     for key in _open_keys(timeline, WINDOW_HOURS, seqs):
-        hours = timeline.cells(WINDOW_HOURS, key, "energy", seqs=seqs)
+        limit = timeline.latest(WINDOW_LIMIT, key, seqs=seqs)
+        since = frozenset(q for q in seqs if limit is None or q >= limit[0])
+        hours = timeline.cells(WINDOW_HOURS, key, "energy", seqs=since)
         if not hours:
             continue
         span = [(key[3], max(a + d for a, d, _v in hours) - key[3])]
-        value = timeline.history(WINDOW_FLOW, key, None, span, "energy", seqs=seqs)[0]
-        held = timeline.history(WINDOW_HOURS, key, None, span, "energy", seqs=seqs)[0]
-        limit = timeline.latest(WINDOW_LIMIT, key, seqs=seqs)
+        value = timeline.history(WINDOW_FLOW, key, None, span, "energy", seqs=since)[0]
+        held = timeline.history(WINDOW_HOURS, key, None, span, "energy", seqs=since)[0]
         rows.append((*key, 0.0 if value is None else value, 0.0 if held is None else held,
-                     None if limit is None else limit[1]))
+                     None if limit is None else limit[2]))
     return pl.DataFrame(rows, schema=WINDOW_REALIZED_SCHEMA, orient="row") if rows else None
+
+
+def _level_end(ends: list, node: str):
+    """The latest of ``ends`` holding a storage level for ``node``; None without one."""
+    found = None
+    for write in ends:
+        if write.state is not None and node in set(write.state["node"].cast(pl.Utf8).to_list()):
+            found = write
+    return found
+
+
+def _holding_row(write, node: str) -> "dict | None":
+    held = write.realized.holding_end
+    if held is None or held.height == 0:
+        return None
+    rows = held.filter(pl.col("node") == node)
+    return rows.row(0, named=True) if rows.height > 0 else None
 
 
 def _holding(timeline: RealizedTimeline, ends: list, seqs: frozenset) -> "pl.DataFrame | None":
     """``[node, period, start, duration, q_in, q_out, baseline]``: per node the holding history of the latest end it
-    continues its level from (none when that end has none for it): that end's steps and, back from them while the
-    steps join in time and end after the start of its longest holding window, the steps earlier ends realized; each
-    q decayed by the steps after it (× e^{Σ lnk})."""
-    latest: dict[str, "pl.DataFrame | None"] = {}
-    for write in ends:
-        if write.state is None:
-            continue
-        held = write.realized.holding_end
-        for node in write.state["node"].cast(pl.Utf8).to_list():
-            latest[node] = (held.filter(pl.col("node") == node)
-                            if held is not None and held.height > 0 else None)
+    continues its level from (none when that end has none for it): that end's steps that end after the start of its
+    longest holding window and, where that end continued the history of the end it read (``continues``), that end's
+    steps before its first hour, and so on back; each q decayed by the steps after it (× e^{Σ lnk})."""
+    nodes = sorted({str(n) for w in ends if w.state is not None for n in w.state["node"].cast(pl.Utf8).to_list()})
     rows = []
-    for node in sorted(latest):
-        end = latest[node]
-        if end is None or end.height == 0:
+    for node in nodes:
+        write = _level_end(ends, node)
+        head = _holding_row(write, node) if write is not None else None
+        if head is None:
             continue
-        period, from_hour, baseline = end.row(0)[1:4]
-        key = (node, str(period))
-        lnk = {(a, d): v for a, d, v in timeline.cells(HOLDING_LNK, key, "energy", seqs=seqs)}
-        q_in = {(a, d): v for a, d, v in timeline.cells(HOLDING_IN, key, "energy", seqs=seqs)}
-        q_out = {(a, d): v for a, d, v in timeline.cells(HOLDING_OUT, key, "energy", seqs=seqs)}
-        chain, after = [], 0.0
-        steps = sorted(lnk, reverse=True)
-        for i, (a, d) in enumerate(steps):
-            if a + d <= from_hour + _EPS:
+        period, from_hour, baseline = str(head["period"]), float(head["from_hour"]), head["baseline"]
+        key = (node, period)
+        chain, after, until = [], 0.0, None
+        while write is not None:
+            own = frozenset({write.seq})
+            lnk = {(a, d): v for a, d, v in timeline.cells(HOLDING_LNK, key, "energy", seqs=own)}
+            q_in = {(a, d): v for a, d, v in timeline.cells(HOLDING_IN, key, "energy", seqs=own)}
+            q_out = {(a, d): v for a, d, v in timeline.cells(HOLDING_OUT, key, "energy", seqs=own)}
+            reached = False
+            for a, d in sorted(lnk, reverse=True):
+                if until is not None and a + d > until + _EPS:
+                    continue
+                if a + d <= from_hour + _EPS:
+                    reached = True
+                    break
+                qi, qo = q_in.get((a, d), math.nan), q_out.get((a, d), math.nan)
+                if not (math.isnan(qi) and math.isnan(qo)):
+                    decayed = math.exp(after)
+                    chain.append((node, period, a, d, qi * decayed, qo * decayed, baseline))
+                after += lnk[(a, d)]
+            info = _holding_row(write, node)
+            if reached or info is None or not info["continues"]:
                 break
-            if i > 0 and abs(a + d - steps[i - 1][0]) > _EPS:
+            until = float(info["first_hour"])
+            write = _level_end(timeline.ends_read(write.writer), node)
+            if write is None or _holding_row(write, node) is None:
                 break
-            qi, qo = q_in.get((a, d), math.nan), q_out.get((a, d), math.nan)
-            if not (math.isnan(qi) and math.isnan(qo)):
-                decayed = math.exp(after)
-                chain.append((node, str(period), a, d, qi * decayed, qo * decayed, baseline))
-            after += lnk[(a, d)]
-        rows.extend(reversed(chain))
+        rows.extend(sorted(chain, key=lambda r: (r[2], r[3])))
     return pl.DataFrame(rows, schema=HOLDING_SCHEMA, orient="row") if rows else None
 
 

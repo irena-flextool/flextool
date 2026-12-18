@@ -25,7 +25,7 @@ back over any span at the reader's own steps through :func:`resample`, the one r
 replaces the hours it covers of the earlier ones (:func:`_supersede`).  An end state may carry series of its own
 (``RealizedEnd.series``: the realized parts of the open windows, the holding history, ``solve._realized_windows``):
 ``write_end`` places them on the clock under the end's write, so they are read through the same visible ends as the
-end state itself (``seqs``: :meth:`visible`).
+end state itself (``seqs``: the writes of :meth:`ends_read`).
 
 **End states** (:class:`RealizedEnd`, ``write_end`` / :meth:`state_at`): what a sub-solve hands on at the end of its
 realized part — the storage level, the units online, the ramp-limited flows and their step, the start-ups / shut-downs
@@ -120,9 +120,10 @@ class RealizedEnd:
     * ``online_history`` ``[process, period, step, startup, shutdown, duration, hours_to_end]``: the realized
       start-ups / shut-downs a minimum up / down time still covers, ``hours_to_end`` from the step's start to the end
       of the last realized step, the history the solve read continued;
-    * ``holding_end`` ``[node, period, from_hour, baseline]``: per storage node a max holding time acts on, where its
-      longest holding window back from the end of the last realized step starts (hours on the base period's clock)
-      and its baseline energy (MWh) in that period (``model/core/_storage_holding_handoff``).
+    * ``holding_end`` ``[node, period, from_hour, baseline, continues, first_hour]``: per storage node a max holding
+      time acts on, where its longest holding window back from the end of the last realized step starts (hours on the
+      base period's clock), its baseline energy (MWh) in that period, and whether its history goes on in the end it
+      read, before ``first_hour`` (``model/core/_storage_holding_handoff``).
 
     ``series``: quantity → rows ``(keys, period, step, duration, value)`` of the realized cells (named by the solve's
     steps; a zero ``duration`` is a point at the step's start) that ``write_end`` places on the clock under this end
@@ -324,10 +325,10 @@ class RealizedTimeline:
         return sorted(held)
 
     def latest(self, quantity: str, keys: tuple, *, solve: "str | None" = None,
-               seqs: "frozenset | None" = None) -> "tuple[Cell, float] | None":
-        """The ``(cell, value)`` of ``quantity`` of ``keys`` written last of what ``solve`` may read (a value that
-        belongs to its keys, not to hours: a window's start state or limit); None without one."""
-        rows = [(c, v) for seq, c, v in self._series.get(quantity, {}).get(tuple(keys), [])
+               seqs: "frozenset | None" = None) -> "tuple[int, Cell, float] | None":
+        """The ``(seq, cell, value)`` of ``quantity`` of ``keys`` written last of what ``solve`` may read (a value that
+        belongs to its keys, not to hours: a window's start state or limit; ``seq`` its write); None without one."""
+        rows = [(seq, c, v) for seq, c, v in self._series.get(quantity, {}).get(tuple(keys), [])
                 if self._series_visible(seq, solve, seqs)]
         return rows[-1] if rows else None
 
@@ -336,7 +337,7 @@ class RealizedTimeline:
         """The realized ``quantity`` of ``keys`` in base period ``base`` (None: keys that hold their period) mapped onto
         ``steps`` (``(start, duration)``
         hours, :func:`resample` of ``kind``), of what ``solve`` may read (written before it started; ``seqs``: only
-        those writes, e.g. the ends it continues from, :meth:`visible`).  A later write replaces the hours it covers of
+        those writes, e.g. the ends it continues from, :meth:`ends_read`).  A later write replaces the hours it covers of
         the earlier ones, whatever their step lengths (:func:`_supersede`)."""
         return resample(self.cells(quantity, keys, kind, base=base, solve=solve, seqs=seqs), steps, kind)
 
@@ -344,9 +345,9 @@ class RealizedTimeline:
     # -- end states ----------------------------------------------------------------------------------------------
 
     def write_end(self, end: "RealizedEnd | None", *, solve: "str | None" = None) -> None:
-        """Add the realized end ``end`` of ``solve`` (default: the sub-solve started last), when it realized a step,
-        a storage state or a window state.  A sub-solve has one end: a later write of it (the final solve after a
-        Benders investment solve) replaces its earlier one."""
+        """Add the realized end ``end`` of ``solve`` (default: the sub-solve started last), when it realized a step or
+        a storage state, with its series (``RealizedEnd.series``) under the same write.  A sub-solve has one end: a
+        later write of it (the final solve after a Benders investment solve) replaces its earlier one and its series."""
         solve = self.current if solve is None else solve
         if end is None:
             return
@@ -393,12 +394,6 @@ class RealizedTimeline:
             online_left_out=frozenset(last.online_left_out or ()) if last is not None else frozenset())
         self._read[solve] = out
         return out
-
-    def visible(self, solve: str) -> "frozenset | None":
-        """The writes of the ends ``solve`` continues from (:meth:`state_at`), the filter of its series reads; None
-        before it read its end state."""
-        sources = self._sources.get(solve)
-        return None if sources is None else frozenset(w.seq for w in sources)
 
     def end_write(self, solve: str) -> "_EndWrite | None":
         """The write of the realized end ``solve`` wrote last; None when it wrote none (or one without a state)."""
