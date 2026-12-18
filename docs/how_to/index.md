@@ -51,6 +51,7 @@ Each example will either include an example database file that is located in the
 - [How to make an LP investment and a detailed dispatch check](solve_sequences.md#how-to-make-an-lp-investment-and-a-detailed-dispatch-check)
     - [Several milestones: representative-period investment, then a full-year dispatch of each](solve_sequences.md#several-milestones-representative-period-investment-then-a-full-year-dispatch-of-each)
 - [How to use a rolling window for a dispatch model](solve_sequences.md#how-to-use-a-rolling-window-for-a-dispatch-model)
+- [How to simulate day-ahead, intraday and real-time markets](solve_sequences.md#how-to-simulate-day-ahead-intraday-and-real-time-markets)
 - [How to use Nested Rolling window solves (investments and long-term storage)](solve_sequences.md#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage)
     - [How to force-include adequacy-critical weeks in representative-period selection](solve_sequences.md#how-to-force-include-adequacy-critical-weeks-in-representative-period-selection)
     - [How to cluster representative periods on net load](solve_sequences.md#how-to-cluster-representative-periods-on-net-load)

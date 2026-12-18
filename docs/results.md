@@ -163,6 +163,10 @@ y-axis is `m3/h` for a water node and `MWh/h` by default. A label without tokens
     - *non-synchronous slack penalty* — M[CUR] cost of not meeting the non-synchronous constraint
     - *capacity margin penalty* — M[CUR] cost of not meeting the capacity margin constraint
     - *upward / downward reserve slack penalty* — M[CUR] cost of not meeting the reserve constraint
+    - *flow fix slack penalty* / *reserve fix slack penalty* — M[CUR] cost of the flows and reserve awards that a
+      stage of a market design fixed but a later stage could hold only in part (at the node's `penalty_up` /
+      `penalty_down`, the reserve's `penalty_reserve`; see [Market stages](#market-stages)); only in a run that
+      used such a slack in a realized time step.
     - *user constraint fee* / *user constraint period fee* — M[CUR] compliance fees of the user constraints with a
       `fee_above` / `fee_below`, of their rows per time step / per period (see [Compliance fees](#compliance-fees));
       only in a run with a fee. They are part of the total cost, not of the slack penalties.
@@ -706,6 +710,42 @@ A group with a fee on a CO2 cap (see the Groups reference, "Compliance fees on t
   currency per horizon tonne).
 
 A tier is one tier of a fee ladder, `1` for a fee given as a constant, a period or a time map.
+
+## Market stages
+
+A `market_design` solve (extension *complex solves*; [How to simulate day-ahead, intraday and real-time
+markets](how_to/solve_sequences.md#how-to-simulate-day-ahead-intraday-and-real-time-markets)) writes the results of
+its realization stage (the last one) as the run's results, like any solve. The other stages write only these tables,
+in a run with a market design. Their rows are (`solve`, `period`, `time`): `solve` is the stage, `period` and `time`
+the time steps of the design solve. A stage with longer time steps repeats its value on each time step it covers;
+where the fixing windows of a stage overlap (`fixing_duration` longer than the jump), a time step has the value of the
+stage's latest roll that holds it. None of them is in the results database.
+
+- `market_online__dt` (table `market_online_dt_e`, `process`) — [units] the units online that each stage fixed
+  (`fixes` `online`) over the fixing window of each of its rolls, as the stage decided them: before a later stage
+  lowered or released a fix (the run log lists those, note W-0599).
+- `market_flow__dt` (table `market_flow_dt_eee`, `process`, `source`, `sink`) — [MW] the flows each stage fixed
+  (`fixes` `flow`): the flows into a node (a unit's outputs, a connection's flow, a unit without an output: its
+  inputs), the net flow of a two-way connection.
+- `market_reserve__dt` (table `market_reserve_dt_eppe`, `process`, `reserve`, `updown`, `node`) — [MW] the reserve
+  awards each stage fixed (`fixes` `reserve`).
+- `market_prices__dt` (table `market_prices_dt_e`, `node`) — [CUR/MWh] the price of each stage: the shadow price of the
+  node balance of each of its rolls (as `node_prices__dt`) over the roll's fixing window, the realization's over its
+  jump (there it equals `node_prices__dt`). A stochastic stage gives the probability-weighted mean over its forecasts.
+  A stage with integer variables (`startup_method` *integer*) has no shadow prices, so no rows; a later stage that
+  keeps the commitment fixed can drop the integers with `reduce_unit_detail_method` *integers*. The price of a later
+  stage is the cost of re-dispatching the system with what the earlier stages fixed, not an imbalance price: FlexTool
+  does not settle deviations.
+- `market_imbalance_online__dt`, `market_imbalance_flow__dt`, `market_imbalance_reserve__dt` (tables
+  `market_imbalance_online_dt_e`, `market_imbalance_flow_dt_eee`, `market_imbalance_reserve_dt_eppe`) — what the
+  realization ran (units online, MW, MW) minus the last value a stage fixed, at each realized time step that some
+  stage fixed: the value of the stage that decided last for that time step, as decided (a lowered or released fix
+  therefore shows as an imbalance); a realized time step longer than the design's time steps compares with their
+  duration-weighted mean. `solve` is the realization stage.
+
+The fixes a stage holds only in part through the last-resort slack cost the node's or the reserve's penalty: the cost
+tables show it as *flow fix slack penalty* and *reserve fix slack penalty*, and the run log lists each such fix
+(notes W-0700, W-0701).
 
 ## Slack and penalty values
 

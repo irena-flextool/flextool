@@ -39,6 +39,26 @@ It turns `dispatch_realization_method` `separate_dispatch` into a market design 
 
 ### New features
 
+- **Market simulation: day-ahead, intraday and real-time stages in one run.**  A solve with `solve_mode`
+  `market_design` (extension *complex solves*) runs a sequence of market stages on one clock: each stage is a rolling
+  solve that decides at its own times, with its own horizon, time resolution and forecasts, and fixes the units
+  online, the reserve awards or the flows of the groups it names for a fixing window after a lead time; every later
+  stage holds those fixes, lowered to its own data where it cannot meet them, and the last stage, the realization,
+  dispatches the system with them.  Every stage starts from the realized state.  Stages may be stochastic, and the
+  realization can release the held reserves.  The schedules each stage fixed, each stage's prices and the
+  realization's imbalance against the schedule are new result tables, and the cost of the fixes a stage could hold
+  only in part is in the cost tables.  `dispatch_realization_method` `separate_dispatch` is now such a design (see
+  Behaviour changes).  How to: "How to simulate day-ahead, intraday and real-time markets" (Solve sequences); the
+  entries below give the details.
+- **Results of the market stages.**  A run with a market design writes `market_online__dt`, `market_flow__dt` and
+  `market_reserve__dt` (what each stage fixed, as decided, on the design's time steps), `market_prices__dt` (each
+  stage's node prices over its fixing windows; none for a stage with integer variables, a stochastic stage's
+  probability-weighted over its forecasts) and `market_imbalance_online__dt` / `_flow__dt` / `_reserve__dt` (the
+  realization minus the last fixed value at each realized time step).  Where the fixing windows of a stage overlap,
+  its latest roll's value holds.  A later stage's price is the cost of re-dispatching with the earlier fixes, not an
+  imbalance price.  The cost tables gain the lines *flow fix slack penalty* and *reserve fix slack penalty* (only in a
+  run that used such a slack), so they add up to the objective of the realization.  Not in the results database or
+  the result viewer.
 - **Market stages: the data of a market design (day-ahead, intraday, real time).** A solve with the new
   `solve_mode` `market_design` lists its stages in `market_stages`, in the order they run at one clock time; the
   last stage is the realization.  A stage is a rolling solve (`rolling_solve_jump` is its decision interval,
@@ -57,7 +77,7 @@ It turns `dispatch_realization_method` `separate_dispatch` into a market design 
   `period_timeset` on the design's time steps (with its own `new_stepduration`, a timeset of its own), no
   `rolling_duration` (the design solve's `rolling_duration` ends the design's time, as it ends the rolls of a rolling
   solve) and decision times at starts of its time steps; the realization needs its `realized_periods`.
-  The stages write no results of their own yet; a market design contained in another solve is refused for now.
+  A market design contained in another solve is refused for now.
 - **Market stages fix units online and flows for the later stages.** After each roll of a stage other than the
   realization, the units online (`fixes` `online`) and the flows (`flow`) of the units and connections of the group it
   names (by `group__unit` and `group__connection`; `all`: every one) hold for its fixing window — from its decision
