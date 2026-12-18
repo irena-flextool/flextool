@@ -1,6 +1,6 @@
 """The realized end of a solved sub-solve (``solve._realized_timeline.RealizedEnd``): the states the sub-solves after
 it continue from — the storage level, the units online, the ramp-limited flows and their step at the last realized
-step, the start-ups / shut-downs a minimum up / down time still covers, and the window and holding states.
+step, the start-ups / shut-downs a minimum up / down time still covers, and the window and holding series.
 
 The cascade builds it after each sub-solve and writes it to the run's realized timeline
 (``RealizedTimeline.write_end``); a later sub-solve reads the latest end realized before it at its nesting level or
@@ -331,19 +331,22 @@ def realized_end(sol, work_folder: Path, solve_name: str, *, flex_data=None, pro
                 online_history_df = (combined.rename({"p": "process", "d": "period", "t": "step"})
                                      .sort(["process", "hours_to_end"], descending=[False, True]))
 
+    # ---- the window and holding history: series of the realized timeline (solve._realized_windows) ----
     from flextool.engine.model._window_rows_handoff import window_realized_handoff
     from flextool.engine.model.core._storage_holding_handoff import holding_history_handoff
     from flextool.engine.model.core._storage_windows_handoff import window_start_handoff
+    from flextool.engine.solve._realized_windows import end_series
 
+    holding = holding_history_handoff(flex_data, sol, last_step)
     return RealizedEnd(
         roll_end_state=roll_end_state_df,
         roll_end_online=roll_end_online_df,
         roll_end_flow=roll_end_flow_df,
         roll_end_step=roll_end_step_df,
         online_history=online_history_df,
-        window_start_state=window_start_handoff(flex_data, sol, last_step),
-        window_realized=window_realized_handoff(flex_data, sol, last_step),
-        holding_history=holding_history_handoff(flex_data, sol, last_step),
+        holding_end=holding[1] if holding is not None else None,
+        series=end_series(window_start_handoff(flex_data, sol, last_step),
+                          window_realized_handoff(flex_data, sol, last_step), holding),
     )
 
 

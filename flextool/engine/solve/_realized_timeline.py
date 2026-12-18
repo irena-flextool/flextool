@@ -21,11 +21,15 @@ disjoint (``_realized_overlap``: the last solve that realizes a period wins).  `
 increments that end by a point in time.
 
 **Series** (``write_series`` / :meth:`history`): values per cell (a power, an energy, an event count, a level) read
-back over any span at the reader's own steps through :func:`resample`, the one resolution mapper.
+back over any span at the reader's own steps through :func:`resample`, the one resolution mapper.  A later write
+replaces the hours it covers of the earlier ones (:func:`_supersede`).  An end state may carry series of its own
+(``RealizedEnd.series``: the realized parts of the open windows, the holding history, ``solve._realized_windows``):
+``write_end`` places them on the clock under the end's write, so they are read through the same visible ends as the
+end state itself (``seqs``: :meth:`visible`).
 
 **End states** (:class:`RealizedEnd`, ``write_end`` / :meth:`state_at`): what a sub-solve hands on at the end of its
 realized part — the storage level, the units online, the ramp-limited flows and their step, the start-ups / shut-downs
-a minimum up / down time still covers, the window and holding states — placed on the clock at the start of its last
+a minimum up / down time still covers, the window and holding series — placed on the clock at the start of its last
 realized step.  A sub-solve continues from the latest end realized before it at its own nesting level or deeper
 (owner decision Q-c15e-B, with the nested clarification of 2026-10-25):
 
@@ -41,14 +45,14 @@ realized step.  A sub-solve continues from the latest end realized before it at 
 and reads what its parent could, plus the end its parent realized when that ends before the sibling's first step (the
 realization of an investment solve starts at the reveal, ``SolveConfig.realization_window``).  An end that does not lie
 before the reader's first step is not used (W-0502); the first sub-solve of a level that a shallower level realized a
-state before is named (W-0503).  The storage level and the holding history go per node, the window states per (kind,
-entity), each from the latest end holding it; the step group (units online, ramp flows, the step, the online history,
+state before is named (W-0503).  The storage level goes per node from the latest end holding it (the holding history
+with it, ``solve._realized_windows``); the step group (units online, ramp flows, the step, the online history,
 the producer's unit detail) whole from the latest end with a realized step: the next roll's unit commitment and ramps
 continue the dispatch realized last, also across a storage or investment solve in between.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable
 
 import polars as pl
@@ -116,8 +120,13 @@ class RealizedEnd:
     * ``online_history`` ``[process, period, step, startup, shutdown, duration, hours_to_end]``: the realized
       start-ups / shut-downs a minimum up / down time still covers, ``hours_to_end`` from the step's start to the end
       of the last realized step, the history the solve read continued;
-    * ``window_start_state`` / ``window_realized`` / ``holding_history``: as ``model/core/_storage_windows_handoff``,
-      ``model/_window_rows_handoff`` and ``model/core/_storage_holding_handoff`` produce them.
+    * ``holding_end`` ``[node, period, from_hour, baseline]``: per storage node a max holding time acts on, where its
+      longest holding window back from the end of the last realized step starts (hours on the base period's clock)
+      and its baseline energy (MWh) in that period (``model/core/_storage_holding_handoff``).
+
+    ``series``: quantity → rows ``(keys, period, step, duration, value)`` of the realized cells (named by the solve's
+    steps; a zero ``duration`` is a point at the step's start) that ``write_end`` places on the clock under this end
+    (``solve._realized_windows``: the window starts, the realized window parts, the holding history).
 
     ``unit_detail`` / ``online_left_out``: the producer's ``reduce_unit_detail_method`` and the processes it left
     without online variables (``preprocess._reduce_detail.online_gone``): a solve that keeps online variables starts
@@ -127,9 +136,8 @@ class RealizedEnd:
     roll_end_flow: "pl.DataFrame | None" = None
     roll_end_step: "pl.DataFrame | None" = None
     online_history: "pl.DataFrame | None" = None
-    window_start_state: "pl.DataFrame | None" = None
-    window_realized: "pl.DataFrame | None" = None
-    holding_history: "pl.DataFrame | None" = None
+    holding_end: "pl.DataFrame | None" = None
+    series: dict = field(default_factory=dict)
     unit_detail: str = "none"
     online_left_out: frozenset = frozenset()
 
@@ -143,12 +151,6 @@ class RealizedEnd:
 
 #: The step group of an end state: read whole from the latest end with a realized step.
 STEP_GROUP: tuple[str, ...] = ("roll_end_online", "roll_end_flow", "roll_end_step", "online_history")
-
-_WINDOW_START_SCHEMA = {"kind": pl.Utf8, "entity": pl.Utf8, "period": pl.Utf8, "start": pl.Float64,
-                        "value": pl.Float64}
-_WINDOW_REALIZED_COLUMNS = ("kind", "entity", "period", "start", "value", "hours", "limit")
-_HOLDING_SCHEMA = {"node": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "duration": pl.Float64,
-                   "q_in": pl.Float64, "q_out": pl.Float64, "baseline": pl.Float64}
 
 
 @dataclass(frozen=True)
@@ -195,7 +197,9 @@ class RealizedTimeline:
         self._written: dict[str, RealizedEnd] = {}
         self._warned: set = set()
         self._totals: dict[str, list[_Increment]] = {q: [] for q in TOTALS}
-        self._series: dict[str, list[tuple[int, tuple, Cell, float]]] = {}
+        #: quantity → keys → ``(seq, cell, value)`` in write order
+        self._series: dict[str, dict[tuple, list[tuple[int, Cell, float]]]] = {}
+        self._sources: dict[str, list[_EndWrite]] = {}
         self._seq = 0
         self._cutoff: dict[str, int] = {}
         #: the sub-solve started last (the writer of the next writes)
@@ -287,21 +291,54 @@ class RealizedTimeline:
         """Add the realized values ``(keys, cell, value)`` of ``quantity`` (the sub-solve started last).  A later write of
         the same keys and cell overrides the earlier one for the readers that start after it (the last realization of
         a time wins)."""
-        self._series.setdefault(quantity, []).extend(
-            (self._seq, tuple(keys), cell, float(value)) for keys, cell, value in rows)
+        self._add_series(quantity, rows, self._seq)
         self._seq += 1
 
-    def history(self, quantity: str, keys: tuple, base: str, steps: list[tuple[float, float]], kind: str,
-                *, solve: "str | None" = None) -> list["float | None"]:
-        """The realized ``quantity`` of ``keys`` in base period ``base`` mapped onto ``steps`` (``(start, duration)``
-        hours, :func:`resample` of ``kind``), of what ``solve`` may read (written before it started).  A later write
-        replaces the hours it covers of the earlier ones, whatever their step lengths (:func:`_supersede`)."""
-        cutoff = self._cutoff.get(solve, self._seq) if solve is not None else self._seq
+    def _add_series(self, quantity: str, rows, seq: int) -> None:
+        by_keys = self._series.setdefault(quantity, {})
+        for keys, cell, value in rows:
+            by_keys.setdefault(tuple(keys), []).append((seq, cell, float(value)))
+
+    def _series_visible(self, seq: int, solve: "str | None", seqs: "frozenset | None") -> bool:
+        if seqs is not None:
+            return seq in seqs
+        return seq < (self._cutoff.get(solve, self._seq) if solve is not None else self._seq)
+
+    def series_keys(self, quantity: str, *, solve: "str | None" = None,
+                    seqs: "frozenset | None" = None) -> list[tuple]:
+        """The keys of ``quantity`` with a value ``solve`` may read (written before it started; ``seqs``: only those
+        writes), sorted."""
+        return sorted(k for k, rows in self._series.get(quantity, {}).items()
+                      if any(self._series_visible(seq, solve, seqs) for seq, _c, _v in rows))
+
+    def cells(self, quantity: str, keys: tuple, kind: str, *, base: "str | None" = None, solve: "str | None" = None,
+              seqs: "frozenset | None" = None) -> list[tuple[float, float, float]]:
+        """The realized cells ``(start, duration, value)`` of ``quantity`` of ``keys`` (in base period ``base``; None:
+        every base the keys are written in) that ``solve`` may read (written before it started; ``seqs``: only those
+        writes), sorted by start: a later write replaces the hours it covers of the earlier ones, whatever their step
+        lengths (:func:`_supersede` of ``kind``)."""
         held: list[tuple[float, float, float]] = []
-        for seq, k, c, v in self._series.get(quantity, []):
-            if k == tuple(keys) and c.base == base and seq < cutoff:
+        for seq, c, v in self._series.get(quantity, {}).get(tuple(keys), []):
+            if (base is None or c.base == base) and self._series_visible(seq, solve, seqs):
                 held = _supersede(held, c.start, c.duration, kind) + [(c.start, c.duration, v)]
-        return resample(sorted(held), steps, kind)
+        return sorted(held)
+
+    def latest(self, quantity: str, keys: tuple, *, solve: "str | None" = None,
+               seqs: "frozenset | None" = None) -> "tuple[Cell, float] | None":
+        """The ``(cell, value)`` of ``quantity`` of ``keys`` written last of what ``solve`` may read (a value that
+        belongs to its keys, not to hours: a window's start state or limit); None without one."""
+        rows = [(c, v) for seq, c, v in self._series.get(quantity, {}).get(tuple(keys), [])
+                if self._series_visible(seq, solve, seqs)]
+        return rows[-1] if rows else None
+
+    def history(self, quantity: str, keys: tuple, base: "str | None", steps: list[tuple[float, float]], kind: str,
+                *, solve: "str | None" = None, seqs: "frozenset | None" = None) -> list["float | None"]:
+        """The realized ``quantity`` of ``keys`` in base period ``base`` (None: keys that hold their period) mapped onto
+        ``steps`` (``(start, duration)``
+        hours, :func:`resample` of ``kind``), of what ``solve`` may read (written before it started; ``seqs``: only
+        those writes, e.g. the ends it continues from, :meth:`visible`).  A later write replaces the hours it covers of
+        the earlier ones, whatever their step lengths (:func:`_supersede`)."""
+        return resample(self.cells(quantity, keys, kind, base=base, solve=solve, seqs=seqs), steps, kind)
 
 
     # -- end states ----------------------------------------------------------------------------------------------
@@ -315,16 +352,28 @@ class RealizedTimeline:
             return
         self._written[solve] = end
         cutoff = self._cutoff.get(solve)
-        self._ends = [w for w in self._ends if not (w.writer == solve and cutoff is not None and w.seq >= cutoff)]
+        if cutoff is not None:
+            replaced = {w.seq for w in self._ends if w.writer == solve and w.seq >= cutoff}
+            if replaced:
+                self._ends = [w for w in self._ends if w.seq not in replaced]
+                for by_keys in self._series.values():
+                    for keys, rows in by_keys.items():
+                        by_keys[keys] = [r for r in rows if r[0] not in replaced]
         state = end.roll_end_state
         if state is not None and state.height == 0:
             state = None
         end_step = end.end_step()
-        if (state is None and end_step is None and not _has_rows(end.window_start_state)
-                and not _has_rows(end.window_realized)):
+        if state is None and end_step is None:
             return
         self._ends.append(_EndWrite(self._seq, solve, self.nesting_level(solve), end_step,
                                     self.point(*end_step) if end_step is not None else None, state, end))
+        for quantity, rows in (end.series or {}).items():
+            placed = []
+            for keys, period, step, duration, value in rows:
+                cell = self.cell(period, step, duration)
+                if cell is not None:
+                    placed.append((keys, cell, value))
+            self._add_series(quantity, placed, self._seq)
         self._seq += 1
 
     def state_at(self, solve: str, first_step: "tuple[str, str] | None",
@@ -334,18 +383,31 @@ class RealizedTimeline:
         shallower-state warning does not name (they start from the upper solve's plan).  Kept as what ``solve`` read
         (:meth:`read`)."""
         sources = self._end_sources(solve, first_step, quiet)
+        self._sources[solve] = sources
         stepped = [w for w in sources if w.end_step is not None]
         last = stepped[-1].realized if stepped else None
         out = RealizedEnd(
             roll_end_state=_latest_state(sources),
-            window_start_state=_latest_window_start(sources),
-            window_realized=_latest_window_realized(sources),
-            holding_history=_latest_holding(sources),
             **{f: (getattr(last, f) if last is not None else None) for f in STEP_GROUP},
             unit_detail=last.unit_detail if last is not None else "none",
             online_left_out=frozenset(last.online_left_out or ()) if last is not None else frozenset())
         self._read[solve] = out
         return out
+
+    def visible(self, solve: str) -> "frozenset | None":
+        """The writes of the ends ``solve`` continues from (:meth:`state_at`), the filter of its series reads; None
+        before it read its end state."""
+        sources = self._sources.get(solve)
+        return None if sources is None else frozenset(w.seq for w in sources)
+
+    def end_write(self, solve: str) -> "_EndWrite | None":
+        """The write of the realized end ``solve`` wrote last; None when it wrote none (or one without a state)."""
+        writes = [w for w in self._ends if w.writer == solve]
+        return writes[-1] if writes else None
+
+    def ends_read(self, solve: str) -> list[_EndWrite]:
+        """The ends ``solve`` continues from (:meth:`state_at`), oldest first; empty before it read its end state."""
+        return list(self._sources.get(solve, []))
 
     def read(self, solve: str) -> "RealizedEnd | None":
         """The end state ``solve`` read at its start (:meth:`state_at`); None before it read one."""
@@ -407,10 +469,6 @@ class RealizedTimeline:
                                           f"higher level before it")
 
 
-def _has_rows(frame: "pl.DataFrame | None") -> bool:
-    return frame is not None and frame.height > 0
-
-
 def _latest_state(sources: list[_EndWrite]) -> "pl.DataFrame | None":
     """``[node, value]`` (MWh, sorted by node): per node the level of the latest end holding it."""
     latest: dict[str, float] = {}
@@ -425,61 +483,6 @@ def _latest_state(sources: list[_EndWrite]) -> "pl.DataFrame | None":
     nodes = sorted(latest)
     return pl.DataFrame({"node": nodes, "value": [latest[n] for n in nodes]},
                         schema={"node": pl.Utf8, "value": pl.Float64})
-
-
-def _latest_window_start(sources: list[_EndWrite]) -> "pl.DataFrame | None":
-    """``window_start_state`` rows, per (kind, entity) the rows of the latest end holding one."""
-    latest: dict[tuple, list] = {}
-    for write in sources:
-        frame = write.realized.window_start_state
-        if not _has_rows(frame):
-            continue
-        own: dict[tuple, list] = {}
-        for row in frame.select(list(_WINDOW_START_SCHEMA)).iter_rows():
-            own.setdefault((str(row[0]), str(row[1])), []).append(row)
-        latest.update(own)
-    if not latest:
-        return None
-    return pl.DataFrame([row for k in sorted(latest) for row in latest[k]], schema=_WINDOW_START_SCHEMA,
-                        orient="row")
-
-
-def _latest_window_realized(sources: list[_EndWrite]) -> "pl.DataFrame | None":
-    """``window_realized`` rows, per (kind, entity) the row of the latest end holding one."""
-    cols = _WINDOW_REALIZED_COLUMNS
-    latest: dict[tuple[str, str], tuple] = {}
-    for write in sources:
-        frame = write.realized.window_realized
-        if not _has_rows(frame):
-            continue
-        for row in frame.select(cols).iter_rows():
-            latest[(str(row[0]), str(row[1]))] = row
-    if not latest:
-        return None
-    return pl.DataFrame([latest[k] for k in sorted(latest)],
-                        schema={**{c: pl.Utf8 for c in cols[:3]}, **{c: pl.Float64 for c in cols[3:]}},
-                        orient="row")
-
-
-def _latest_holding(sources: list[_EndWrite]) -> "pl.DataFrame | None":
-    """``holding_history`` rows, per node the rows of the end whose storage level the node continues from (the latest
-    end holding a level for it): the history and its baseline belong to the carried level; none when that end has
-    none for the node."""
-    latest: dict[str, list] = {}
-    for write in sources:
-        if write.state is None:
-            continue
-        frame = write.realized.holding_history
-        own: dict[str, list] = {}
-        if _has_rows(frame):
-            for row in frame.select(list(_HOLDING_SCHEMA)).iter_rows():
-                own.setdefault(str(row[0]), []).append(row)
-        for node in write.state["node"].cast(pl.Utf8).to_list():
-            latest[node] = own.get(node, [])
-    rows = [row for node in sorted(latest) for row in latest[node]]
-    if not rows:
-        return None
-    return pl.DataFrame(rows, schema=_HOLDING_SCHEMA, orient="row")
 
 
 def _supersede(held: list, start: float, duration: float, kind: str) -> list:
@@ -563,7 +566,8 @@ def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, f
     duration)``): the one resolution mapper of the run.
 
     * ``power`` (MW): the duration-weighted mean of the cells over the part of the step they cover;
-    * ``energy`` (MWh): the sum of each cell's value pro rata to the share of the cell inside the step;
+    * ``energy`` (MWh): the sum of each cell's value pro rata to the share of the cell inside the step (a cell
+      wholly inside: its value);
     * ``event`` (a start-up count): the sum of the cells that start inside the step;
     * ``level`` (MWh at the end of a cell): the value of the cell that ends where the step ends.
 
@@ -587,7 +591,8 @@ def resample(cells: list[tuple[float, float, float]], steps: list[tuple[float, f
             if overlap <= _EPS or d <= 0:
                 continue
             covered += overlap
-            weighted += v * overlap if kind == "power" else v * overlap / d
+            # an energy cell wholly inside the step counts whole (no v·d/d rounding)
+            weighted += (v * overlap if kind == "power" else v if overlap >= d - _EPS else v * overlap / d)
         if covered <= _EPS:
             out.append(None)
         else:

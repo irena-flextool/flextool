@@ -73,9 +73,9 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
 
 
 # The carriers a nested sub-solve takes from its parent (PIN): a partial translate that lands after the sequential
-# one.  The end states realized before a sub-solve (storage level, units online, ramp flows, the online history, the
-# window and holding states) come from the run's realized timeline (translate_end_to_provider), as do the running
-# totals (translate_totals_to_provider).  A new carrier (e.g. a realization pin of another variable family) adds one
+# one.  The end states realized before a sub-solve (storage level, units online, ramp flows, the online history) come
+# from the run's realized timeline (translate_end_to_provider), as do the window and holding history
+# (translate_windows_to_provider) and the running totals (translate_totals_to_provider).  A new carrier (e.g. a realization pin of another variable family) adds one
 # row to SolveHandoff._FIELDS, to PIN_FIELDS, to _FIELD_TO_KEY and to _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys
 # constant, a FlexData field with its loader, and for a pin its constraint (EQ. header, CONSTRAINT_FAMILIES entry)
 # and its _reduce_detail field list entry: the full recipe is in docs/dev/architecture.md (realization solve
@@ -152,9 +152,6 @@ END_KEYS: tuple[tuple[str, str], ...] = (
     ("roll_end_flow",       K.HANDOFF_ROLL_END_FLOW),
     ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
     ("online_history",      K.HANDOFF_ONLINE_HISTORY),
-    ("window_start_state",  K.HANDOFF_WINDOW_START_STATE),
-    ("window_realized",     K.HANDOFF_WINDOW_REALIZED),
-    ("holding_history",     K.HANDOFF_HOLDING_HISTORY),
 )
 
 
@@ -165,6 +162,30 @@ def translate_end_to_provider(end, provider, *, produced: bool = False) -> None:
     keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
     for field_name, key in END_KEYS:
         frame = getattr(end, field_name, None) if end is not None else None
+        if frame is None:
+            frame = _empty_handoff_frame(key)
+        provider.put(K.produced_handoff_key(key) if produced else key, frame)
+
+
+# Window and holding frame of the run's realized timeline (``solve._realized_windows.carried_frames``) → its
+# ``handoff/<field>`` Provider key.
+WINDOW_KEYS: tuple[tuple[str, str], ...] = (
+    ("window_start_state", K.HANDOFF_WINDOW_START_STATE),
+    ("window_realized", K.HANDOFF_WINDOW_REALIZED),
+    ("holding_history", K.HANDOFF_HOLDING_HISTORY),
+)
+
+
+def translate_windows_to_provider(timeline, solve: str, provider, *, produced: bool = False) -> None:
+    """Write the window starts, the realized window parts and the holding history ``solve`` reads from the run's
+    realized timeline (``solve._realized_windows.carried_frames``, after ``RealizedTimeline.state_at``) as their
+    ``handoff/<field>`` Provider entries (an empty header-only frame where it reads none); ``produced``: what a solve
+    continuing ``solve``'s own end would read, under the ``produced_handoff/<field>`` keys (for inspection)."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
+    frames = carried_frames(timeline, solve, produced=produced)
+    for field_name, key in WINDOW_KEYS:
+        frame = frames.get(field_name)
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key) if produced else key, frame)

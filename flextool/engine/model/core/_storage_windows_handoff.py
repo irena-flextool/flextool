@@ -1,6 +1,6 @@
-"""The handoff of the storage balance windows: the state at the start of the window open at the last realized step
-(``RealizedEnd.window_start_state``), which a later solve that continues the window ends it at
-(``model/core/_storage_windows.py``)."""
+"""The handoff of the storage balance windows: the state at the start of the window open at the last realized step, a
+point of the realized timeline (``solve._realized_windows``, quantity ``window_start``), which a later solve that
+continues the window ends it at (``model/core/_storage_windows.py``)."""
 from __future__ import annotations
 
 import polars as pl
@@ -81,9 +81,10 @@ def chosen(sol):
 
 def _open_window_starts(d, sol, at: pl.DataFrame, lengths: pl.DataFrame, key: str, kind: str,
                         members: "pl.DataFrame | None") -> "pl.DataFrame | None":
-    """``(kind, entity, period, start, value)`` of the windows of ``lengths`` that hold the step ``at`` and do not
-    end there: the carried start of a window that began in an earlier solve, else the state before its first step
-    (summed over a group's storages)."""
+    """``(kind, entity, period, start, value, d_f, t_f)`` of the windows of ``lengths`` that hold the step ``at`` and
+    do not end there, whose start this solve resolves: the state before its first step ``(d_f, t_f)`` (summed over a
+    group's storages) where the window starts in the solve or no earlier solve handed its start over (a window with a
+    carried start keeps the point an earlier solve wrote)."""
     through = _windows.window_through(d, lengths, [key], at, what=WHAT, entity="storage" if key == "n" else "group",
                                       names=storage_of(d) if key == "n" else None)
     if through is None:
@@ -95,24 +96,26 @@ def _open_window_starts(d, sol, at: pl.DataFrame, lengths: pl.DataFrame, key: st
     if open_.height == 0:
         return None
     earlier = _carried(d, kind, open_.filter(~pl.col("reached")), key)
-    known = earlier.filter(pl.col("value").is_not_null()).select(key, "period", "w_key", "value")
     resolve = pl.concat([open_.filter(pl.col("reached")),
                          earlier.filter(pl.col("value").is_null()).select(open_.columns)], how="vertical")
+    if resolve.height == 0:
+        return None
+    firsts = resolve.select(key, "period", "w_key", "d_f", "t_f").unique(subset=[key, "period", "w_key"])
     if key == "g":
         resolve = resolve.join(members, on="g", how="inner")
-    if resolve.height > 0:
-        src = start_sources(d, resolve.select(*dict.fromkeys([key, "period", "w_key", "n", "d_f", "t_f"])))
-        values = (_source_values(d, sol, src).group_by(key, "period", "w_key")
-                  .agg(pl.col("value").sum()).select(key, "period", "w_key", "value"))
-        known = pl.concat([known, values], how="vertical")
-    out = known.select(kind=pl.lit(kind), entity=pl.col(key), period="period", start="w_key", value="value")
+    src = start_sources(d, resolve.select(*dict.fromkeys([key, "period", "w_key", "n", "d_f", "t_f"])))
+    values = (_source_values(d, sol, src).group_by(key, "period", "w_key")
+              .agg(pl.col("value").sum()).select(key, "period", "w_key", "value"))
+    out = values.join(firsts, on=[key, "period", "w_key"], how="inner").select(
+        kind=pl.lit(kind), entity=pl.col(key), period="period", start="w_key", value="value", d_f="d_f", t_f="t_f")
     return out if out.height > 0 else None
 
 
 def window_start_handoff(flex_data, sol, last_step: "tuple[str, str] | None") -> "pl.DataFrame | None":
-    """``RealizedEnd.window_start_state`` of a solved solve: for each storage node and storage group with a
-    storage_balance_window, the state (MWh) at the start of the window that holds the last realized step
-    ``last_step`` (period, step), when the window does not end there; None when there is none."""
+    """The window starts a solved solve resolved (:func:`_open_window_starts`): for each storage node and storage group
+    with a storage_balance_window, ``(kind, entity, period, start, value, d_f, t_f)`` the state (MWh) at the start of
+    the window that holds the last realized step ``last_step`` (period, step), when the window does not end there,
+    with the window's first step in the solve; None when there is none."""
     if (flex_data is None or sol is None or last_step is None
             or not _has_rows(getattr(flex_data, "step_clock", None))):
         return None

@@ -33,10 +33,11 @@ carriers, named metric columns for multi-value):
     fix_storage_usage      [node, period, step, p_fix_storage_usage]
 
 The running totals (``handoff/cumulative_co2``, ``cumulative_commodity``, ``cum_sim_hours``,
-``cumulative_flowgroup``) and the end states (``handoff/roll_end_state``, ``roll_end_online``, ``roll_end_flow``,
-``roll_end_step``, ``online_history``, ``window_start_state``, ``window_realized``, ``holding_history``) are not
-carried by the handoff: the run's realized timeline (``solve._realized_timeline``) holds them and the cascade reads
-what was realized before each sub-solve.
+``cumulative_flowgroup``), the end states (``handoff/roll_end_state``, ``roll_end_online``, ``roll_end_flow``,
+``roll_end_step``, ``online_history``) and the window and holding history (``window_start_state``,
+``window_realized``, ``holding_history``, ``solve._realized_windows``) are not carried by the handoff: the run's
+realized timeline (``solve._realized_timeline``) holds them and the cascade reads what was realized before each
+sub-solve.
 
 (Δ.1 — ``periods_already_emitted`` was previously listed here; it
 moved to ``_writer.OutputWriterState`` since it gates writer-

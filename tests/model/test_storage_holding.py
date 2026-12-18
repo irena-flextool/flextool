@@ -189,7 +189,7 @@ def test_h4_rolling_carries_the_history(tmp_path_factory) -> None:
     rolls = list(_h3(tmp_path_factory, 2.0, rolling=True).values())
     realized = [v for roll in rolls for v in _state(roll, 200.0)[:4]][:24]
     assert realized == pytest.approx(_state(single, 200.0), abs=1e-6)
-    hist = rolls[0].realized_end.holding_history
+    hist = rolls[1].flex_data.holding_history                     # what roll 0 handed over
     assert hist.select("node", "period").rows() == [("S|state", "p2020")] * 2
     assert hist.select("start", "duration", "q_in", "q_out").to_numpy().ravel().tolist() == pytest.approx(
         [2.0, 1.0, 30.0, 0.0, 3.0, 1.0, 30.0, 0.0], abs=1e-6)
@@ -350,7 +350,7 @@ def test_rejections(tmp_path_factory, extra, match) -> None:
 # storage_max_advance_time = storage_max_delay_time = 48, its start free (fix_nothing): it starts at 2500 MWh.
 # Each forecast holds its own rows along its path (the steps after the jump in the forecast period).  A roll's
 # horizon end inside the week is no baseline step (the next roll continues); the last roll ends the week (t0168)
-# at 2500.  Every roll before the last hands on its history.
+# at 2500.  Every roll after the first continues the history the roll before handed over.
 
 def test_h10_forecasts_hold_their_own_windows(tmp_path_factory) -> None:
     from tests.model.test_balance_penalty_shapes import STOCHASTICS_JSON, _chain
@@ -371,7 +371,7 @@ def test_h10_forecasts_hold_their_own_windows(tmp_path_factory) -> None:
     assert rows.select("d", "t").rows() == [("period1", "t0168")]
     end = utf8(last.solution.value("v_state")).filter((pl.col("n") == "hydro_reservoir") & (pl.col("t") == "t0168"))
     assert float(end["value"][0]) * 5000.0 == pytest.approx(2500.0, abs=1e-5)
-    assert all(r.realized_end.holding_history is not None for r in rolls[:-1])
+    assert all(r.flex_data.holding_history is not None for r in rolls[1:])
 
 
 # ── H11: two periods, the seam ───────────────────────────────────────────────────────────────────────────────────

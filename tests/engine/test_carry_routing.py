@@ -7,6 +7,7 @@ parent realised when it starts later.
 """
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import polars as pl
@@ -71,34 +72,63 @@ def test_rolling_under_rolling():
     assert got == {"S0": None, "D0": None, "D1": 1.0, "S1": 2.0, "D2": 2.0, "D3": 3.0}
 
 
+def _window_end(step: tuple[str, str], flows: dict, limit: "float | None" = None,
+                start: "float | None" = None) -> RealizedEnd:
+    """An end at ``step`` with the realized part of the window 0 of flow group fg: ``flows`` {step: MWh} (1 h each),
+    the limit when this solve resolved it, the window start state when it resolved one."""
+    key = ("max_window_flow", "fg", "p1", 0.0)
+    out = _end(0.0, step)
+    out.series = {"window_flow": [(key, "p1", t, 1.0, v) for t, v in flows.items()],
+                  "window_hours": [(key, "p1", t, 1.0, 1.0) for t in flows]}
+    if limit is not None:
+        out.series["window_limit"] = [(key, "p1", min(flows), 0.0, limit)]
+    if start is not None:
+        out.series["window_start"] = [(("node", "s", "p1", 0.0), "p1", min(flows), 0.0, start)]
+    return out
+
+
 def test_window_realized_follows_the_realised_dispatch_of_nested_rolls():
-    """The realised part of a window (window_realized) is carried as the storage state is.  Upper rolls U0, U1 (level 0)
-    ⊃ dispatch rolls D0, D1 (level 1) in U0.  U0 realises t01-t12 with its own plan of the window (12 h, 120 MWh);
-    D0 and D1 then dispatch t01-t06 and t07-t12 (D1 continuing D0's part: 12 h, 90 MWh in all).  U1 (t13...) continues
-    the window from what was dispatched, D1's 90 MWh, not U0's plan: the same rule as its storage state; D0 has no
-    carry (the first of its level), D1 continues D0."""
+    """The realised part of a window is read through the ends a solve continues from, as the storage state is.
+    Upper rolls U0, U1 (level 0) ⊃ dispatch rolls D0, D1 (level 1) in U0.  U0 realises t01-t12 with its own plan of
+    the window (12 × 10 = 120 MWh, limit 10, start state 7); D0 and D1 then dispatch t01-t06 (5+5+5+5+10+10 = 40 MWh,
+    limit 8, start state 3: the first of its level resolves its own) and t07-t12 (5+5+10+10+10+10 = 50 MWh).  D0 reads
+    nothing (U0 is shallower), D1 reads D0's 40 MWh / 6 h; U1 (t13...) reads what was dispatched, not U0's plan: D0's
+    and D1's cells replace U0's hours, 90 MWh / 12 h, D0's limit and start state (the latest written)."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
     parent = {"U0": None, "U1": None, "D0": "U0", "D1": "U0"}
     router = _timeline(parent)
-    cols = {"kind": pl.Utf8, "entity": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "value": pl.Float64,
-            "hours": pl.Float64, "limit": pl.Float64}
-
-    def handoff(value: float, hours: float, step: tuple[str, str]):
-        out = _end(0.0, step)
-        out.window_realized = pl.DataFrame([("max_window_flow", "fg", "p1", 0.0, value, hours, 10.0)], schema=cols,
-                                           orient="row")
-        return out
-
+    hours = [f"t{h:02d}" for h in range(1, 13)]
     got = {}
-    for solve, first, realised in (("U0", ("p1", "t01"), handoff(120.0, 12.0, ("p1", "t12"))),
-                                   ("D0", ("p1", "t01"), handoff(40.0, 6.0, ("p1", "t06"))),
-                                   ("D1", ("p1", "t07"), handoff(90.0, 12.0, ("p1", "t12"))),
-                                   ("U1", ("p1", "t13"), None)):
+    for solve, first, realised in (
+            ("U0", ("p1", "t01"), _window_end(("p1", "t12"), dict.fromkeys(hours, 10.0), 10.0, 7.0)),
+            ("D0", ("p1", "t01"), _window_end(("p1", "t06"), dict(zip(hours[:6], [5.0] * 4 + [10.0] * 2)), 8.0, 3.0)),
+            ("D1", ("p1", "t07"), _window_end(("p1", "t12"), dict(zip(hours[6:], [5.0] * 2 + [10.0] * 4)))),
+            ("U1", ("p1", "t13"), None)):
         router.start(solve)
-        carry = router.state_at(solve, first).window_realized
-        got[solve] = None if carry is None else carry.select("value", "hours").row(0)
+        router.state_at(solve, first)
+        frames = carried_frames(router, solve)
+        part, start = frames["window_realized"], frames["window_start_state"]
+        got[solve] = (None if part is None else part.select("value", "hours", "limit").row(0),
+                      None if start is None else start["value"][0])
         if realised is not None:
             router.write_end(realised, solve=solve)
-    assert got == {"U0": None, "D0": None, "D1": (40.0, 6.0), "U1": (90.0, 12.0)}
+    assert got == {"U0": (None, None), "D0": (None, None), "D1": ((40.0, 6.0, 8.0), 3.0),
+                   "U1": ((90.0, 12.0, 8.0), 3.0)}
+
+
+def _holding_end(step: tuple[str, str], levels: dict, history: dict) -> RealizedEnd:
+    """An end at ``step`` with storage levels ``levels`` {node: MWh} and the holding history ``history`` {node:
+    (from_hour, baseline, {step: (q_in, lnk)})} (1 h steps of p1)."""
+    out = _end(0.0, step)
+    out.roll_end_state = pl.DataFrame({"node": list(levels), "value": list(levels.values())})
+    out.holding_end = pl.DataFrame([(n, "p1", f, b) for n, (f, b, _c) in history.items()],
+                                   schema={"node": pl.Utf8, "period": pl.Utf8, "from_hour": pl.Float64,
+                                           "baseline": pl.Float64}, orient="row")
+    out.series = {q: [((n, "p1"), "p1", t, 1.0, (v[0] if q == "holding_in" else 0.0 if q == "holding_out" else v[1]))
+                      for n, (_f, _b, cells) in history.items() for t, v in cells.items()]
+                  for q in ("holding_in", "holding_out", "holding_lnk")}
+    return out
 
 
 def test_parent_realising_its_window_is_not_a_child_start():
@@ -281,31 +311,62 @@ def test_step_group_comes_whole_from_the_latest_end_with_a_step():
 
 
 def test_holding_history_follows_the_carried_level_per_node():
-    """Per node the holding rows of the end whose level the node continues from; none when that end has none."""
+    """Per node the holding history of the end whose level the node continues from; none when that end has none."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
     router = _timeline({"a": None, "b": None, "c": None})
-    cols = {"node": pl.Utf8, "period": pl.Utf8, "start": pl.Float64, "duration": pl.Float64, "q_in": pl.Float64,
-            "q_out": pl.Float64, "baseline": pl.Float64}
     router.start("a")
-    end = _end(1.0, ("p1", "t10"), node="x")
-    end.roll_end_state = pl.DataFrame({"node": ["x", "y"], "value": [1.0, 2.0]})
-    end.holding_history = pl.DataFrame([("x", "p1", 9.0, 1.0, 1.0, 0.0, 0.0), ("y", "p1", 9.0, 1.0, 2.0, 0.0, 0.0)],
-                                       schema=cols, orient="row")
-    router.write_end(end)
+    router.write_end(_holding_end(("p1", "t09"), {"x": 1.0, "y": 2.0},
+                                  {"x": (8.0, 0.0, {"t09": (1.0, 0.0)}), "y": (8.0, 0.0, {"t09": (2.0, 0.0)})}))
     router.start("b")
-    router.write_end(_end(3.0, ("p1", "t20"), node="x"))
+    router.write_end(_holding_end(("p1", "t20"), {"x": 3.0}, {}))
     router.start("c")
-    assert router.state_at("c", ("p2", "t01")).holding_history.rows() == [("y", "p1", 9.0, 1.0, 2.0, 0.0, 0.0)]
+    router.state_at("c", ("p2", "t01"))
+    assert carried_frames(router, "c")["holding_history"].rows() == [("y", "p1", 9.0, 1.0, 2.0, 0.0, 0.0)]
+
+
+def test_holding_history_chains_back_through_the_earlier_ends():
+    """a realises to hour 10 and hands on y's steps t07-t09 (q_in 1, 2, 3; lnk −0.1 each); b realises t10-t11 (q_in 4,
+    5; lnk −0.2 each), its holding window back from hour 12 starting at hour 9.  c reads b's steps and, back from them
+    while the steps join, a's steps that end after hour 9: t09 (3·e^{−0.4}), t10 (4·e^{−0.2}), t11 (5), b's baseline
+    6.  z: b's walk stopped at a gap before t11, so a's t09 (ending at 10, not at 11) is not read."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
+    router = _timeline({"a": None, "b": None, "c": None})
+    router.start("a")
+    a_steps = {"t07": (1.0, -0.1), "t08": (2.0, -0.1), "t09": (3.0, -0.1)}
+    router.write_end(_holding_end(("p1", "t09"), {"y": 1.0, "z": 1.0}, {"y": (7.0, 5.0, a_steps),
+                                                                          "z": (7.0, 5.0, a_steps)}))
+    router.start("b")
+    router.write_end(_holding_end(("p1", "t11"), {"y": 2.0, "z": 2.0},
+                                  {"y": (9.0, 6.0, {"t10": (4.0, -0.2), "t11": (5.0, -0.2)}),
+                                   "z": (9.0, 6.0, {"t11": (5.0, -0.2)})}))
+    router.start("c")
+    router.state_at("c", ("p1", "t12"))
+    rows = carried_frames(router, "c")["holding_history"].rows()
+    assert rows == [("y", "p1", 9.0, 1.0, pytest.approx(3.0 * math.exp(-0.4)), 0.0, 6.0),
+                    ("y", "p1", 10.0, 1.0, pytest.approx(4.0 * math.exp(-0.2)), 0.0, 6.0),
+                    ("y", "p1", 11.0, 1.0, 5.0, 0.0, 6.0),
+                    ("z", "p1", 11.0, 1.0, 5.0, 0.0, 6.0)]
 
 
 def test_a_later_end_of_the_same_sub_solve_replaces_its_earlier_one():
-    """One end per sub-solve: the final solve after a Benders investment solve replaces the investment solve's end."""
+    """One end per sub-solve: the final solve after a Benders investment solve replaces the investment solve's end,
+    its window series with it (t09 of the first write is gone: 5 MWh in t10 alone)."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
     router = _timeline({"a": None, "b": None})
     router.start("a")
-    router.write_end(_end(1.0, ("p1", "t10")))
-    router.write_end(_end(2.0, ("p1", "t10")))
+    first = _window_end(("p1", "t10"), {"t09": 4.0, "t10": 1.0}, 9.0)
+    first.roll_end_state = pl.DataFrame({"node": ["s"], "value": [1.0]})
+    router.write_end(first)
+    second = _window_end(("p1", "t10"), {"t10": 5.0}, 9.0)
+    second.roll_end_state = pl.DataFrame({"node": ["s"], "value": [2.0]})
+    router.write_end(second)
     router.start("b")
     assert _value(router.state_at("b", ("p2", "t01")).roll_end_state) == 2.0
     assert _value(router.written("a").roll_end_state) == 2.0
+    assert carried_frames(router, "b")["window_realized"].select("value", "hours").row(0) == (5.0, 1.0)
 
 
 def test_a_step_placed_on_two_timelines_still_orders_by_its_first_placement(coded_log):

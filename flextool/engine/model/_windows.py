@@ -158,7 +158,7 @@ def with_carry(frame: pl.DataFrame, carry: "pl.DataFrame | None", kind: str, key
                columns: dict[str, str]) -> pl.DataFrame:
     """``frame`` (``key``, ``period``, ``w_key``, ...) with the carried part of each window an earlier solve began:
     the ``columns`` (carrier column -> new name) of the carrier rows ``carry`` (``(kind, entity, period, start,
-    ...)``, ``RealizedEnd.window_start_state`` / ``window_realized``) of ``kind`` whose ``(entity, period, start)``
+    ...)``, ``FlexData.window_start_state`` / ``window_realized``, ``solve._realized_windows``) of ``kind`` whose ``(entity, period, start)``
     is the window's ``(key, period, w_key)``; null where none matches.  The one rule by which a window is the same
     window in every solve and roll that holds part of it."""
     if carry is None or carry.height == 0:

@@ -1140,7 +1140,7 @@ split period writes no `period_total` user-constraint row of it (W-0598); no suc
 
 The other attributes are not carriers: `cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade
 (the `solve/_run_model/` package) reads for cyclic scopes and nested starts.  The end states a later sub-solve
-continues from (storage level, units online, ramp flows, the online history, the window and holding states) and the
+continues from (storage level, units online, ramp flows, the online history), the window and holding series and the
 running totals are not in the handoff: the run's realized timeline holds them (below).
 
 ### Realized timeline (running totals, end states)
@@ -1149,8 +1149,10 @@ The run's realized history lives in one run-scoped store, `solve/_realized_timel
 (`state.realized_timeline`, built by `native_run_model`), keyed by clock time on the base timeline: a step is a
 `Cell` (base period, the period's rank in the run order, start and duration in the step clock's hours,
 `_run_model/_step_clock.py`).  `resample` is the run's one resolution mapper (a power maps to the duration-weighted
-mean, an energy pro rata, events to the sum of the starts inside a step, a level to the value at the step's end);
-series (`write_series` / `history`) are read through it.
+mean, an energy pro rata — a cell wholly inside a step whole —, events to the sum of the starts inside a step, a level
+to the value at the step's end); series (`write_series` / `history`) are read through it, a later write replacing
+the hours it covers of earlier ones (`cells`; `latest` for a value of a key rather than of hours; `seqs` restricts a
+read to given writes, e.g. the ends a sub-solve continues from).
 
 The running totals are held there (`TOTALS`):
 
@@ -1191,9 +1193,22 @@ its last realized step (not a roll of a market design's planning stage).  At the
 | `roll_end_flow` | `[process, source, sink, period, step, duration, value]` | `v_flow` of every ramp-limited arc at the last realized step: the ramp carry-in (`p_roll_continue_flow`, `dt_ramp_carry`). Keyed on `roll_end_step`: an override without it is ignored, one with another step raises. |
 | `roll_end_step` | `[period, step, duration]` (+ `end_rank, end_root, end_index, end_branch` when read) | The last realized step, the one the next solve's first step continues from; `_carry_routing.with_end_position` adds its position on the base timeline when it is read. |
 | `online_history` | `[process, period, step, startup, shutdown, duration, hours_to_end]` | The realized `v_startup` / `v_shutdown` that a minimum up / down time still covers after the solve: the last realized step and its predecessors along `dt_ramp_link`, each with `hours_to_end` (hours from its start to the end of the last realized step); inside a forecasts-only fan under the tied forecast's steps. Rebuilt into `uptime_carry` / `downtime_carry` at the next solve's steps that follow its `dt_ramp_carry` and injected on the `minimum_uptime` RHS / `minimum_downtime` LHS. |
-| `window_start_state` | `[kind, entity, period, start, value]` | The state (MWh) at the start of the window that holds the last realized step, per storage node (`kind` node) and storage group (`kind` group: the summed state) with a `storage_balance_window`, when the window does not end there; `period` the base period (a branch period's anchor), `start` the window's key `w_key`, hours from the first step of the base timeline (`model/_windows.py`).  Carried per (kind, entity) like the storage level; a solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
-| `window_realized` | `[kind, entity, period, start, value, hours, limit]` | The realised part of the window that holds the last realized step, per flow group with a window flow limit (`kind` max_window_flow / min_window_flow: the net flow, MWh) and per window_total user constraint (`kind` window_total: its flow and online terms), when the window does not end there: the realised hours and the limit at the window's first step (`model/_window_rows_handoff.py`).  Carried per (kind, entity) like `window_start_state`; the solve that ends the window counts it (`model/_window_rows.py`). |
-| `holding_history` | `[node, period, start, duration, q_in, q_out, baseline]` | What entered (`q_in`) and left (`q_out`) the state of each storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's), MWh as still in the state at the end of the last realized step, in the steps of its state chain that end less than its longest holding time before that end (and the carried rows of earlier solves still inside it); `start` / `duration` on the step clock.  Carried per node with the storage level it belongs to; a later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`); `baseline` (MWh) is the storage's baseline energy in the period of the last realized step, which a solve that starts in another period moves its carried state from (the seam, `seam_terms`). |
+| `holding_end` | `[node, period, from_hour, baseline]` | Per storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's): where its longest holding window back from the end of the last realized step starts (hours on the base period's clock) and its baseline energy (MWh) in that period, which a solve that starts in another period moves its carried state from (the seam, `seam_terms`). |
+
+**Window and holding series** (`solve/_realized_windows.py`; `RealizedEnd.series`, placed on the clock by
+`write_end` under the end's write, so a sub-solve reads them through the same ends as its end state:
+`RealizedTimeline.visible`).  The producers write only what the solve itself realized; the parts earlier solves
+realized are their own series:
+
+| Series | Keys | Written | Read as |
+|---|---|---|---|
+| `window_start` | `(kind, entity, period, w_key)` | The state (MWh) at the start of a storage balance window open at the end (`kind` node / group: the summed state), a point at the window's first step, by the solve that resolved it (it holds the window's start, or no earlier start was visible to it; `model/core/_storage_windows_handoff.py`). | `handoff/window_start_state` `[kind, entity, period, start, value]`: per (kind, entity, period) the latest window, its latest point.  A solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
+| `window_flow`, `window_hours`, `window_limit` | `(kind, entity, period, w_key)` | Per realized step of a window limit's window open at the end (flow groups with `max_window_flow` / `min_window_flow`: the net flow, MWh; window_total user constraints: their flow and online terms) Δ·X and Δ; the limit at the window's first step by the solve that had none handed over (`model/_window_rows_handoff.py`). | `handoff/window_realized` `[kind, entity, period, start, value, hours, limit]`: `history(window_flow / window_hours, …, [(w_key, end − w_key)], "energy")` over the visible writes (a later write replaces the hours it covers: a nested dispatch replaces its upper solve's plan), the latest limit.  The solve that ends the window counts it (`model/_window_rows.py`). |
+| `holding_in`, `holding_out`, `holding_lnk` | `(node, period)` | Per step on a holding-time storage's state chain back from the last realized step that ends inside its longest holding time: what entered / left the state, as in the state at the end of the step (× μ; NaN where no flow term reaches the node), and the step's log decay (`model/core/_storage_holding_handoff.py`). | `handoff/holding_history` `[node, period, start, duration, q_in, q_out, baseline]`: per node from the latest visible end holding its level (none when that end has no `holding_end` row for it), that end's steps and, back while the steps join in time and end after its `from_hour`, the steps earlier ends realized, each × e^{Σ lnk of the later steps}.  A later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`). |
+
+`native_run_model` puts the three frames into the `handoff/*` keys after `state_at`
+(`translate_windows_to_provider`); `produced_handoff/*` holds what a solve continuing the sub-solve's own end would
+read.
 
 **Producer and transport.** `build_handoff_from_solution` (`flex_data/_handoff.py`)
 populates one `SolveHandoff` from the just-completed solve's `polar_high`
@@ -1398,8 +1413,9 @@ representative-period nodes) and no `fix_start` pin; the others get
 `fix_start` (or the open first step).  `p_nested_solve_first` is not
 read by storage (it gates the divest history).
 
-`window_start_state` / `window_realized` are carried by the same rule per (kind, entity): the window a sub-solve
-continues began in the solve whose state it continues; `holding_history` per node, from the end its level comes from.
+`window_start_state` / `window_realized` are read through the same ends (the window and holding series of the
+realized timeline, `solve/_realized_windows.py`): the window a sub-solve continues began in a solve whose state it
+may continue; `holding_history` per node, from the end its level comes from and back through the ends before it.
 
 **Time windows** (`model/_windows.py`): `solve/_run_model/_step_clock.py` writes the step clock of every sub-solve
 (`solve_data/step_clock`: each step's start and length in hours from the first step of its base timeline, on a

@@ -22,6 +22,8 @@ def test_resample_energy_splits_pro_rata() -> None:
     """A 2 h cell of 30 MWh on two 1 h steps: 15 MWh each; two 1 h cells (4, 6 MWh) on one 2 h step: 10 MWh."""
     assert resample([(0.0, 2.0, 30.0)], [(0.0, 1.0), (1.0, 1.0)], "energy") == [15.0, 15.0]
     assert resample([(0.0, 1.0, 4.0), (1.0, 1.0, 6.0)], [(0.0, 2.0)], "energy") == [10.0]
+    # a cell wholly inside the step counts whole: 0.1 MWh over 3 h is 0.1 (not 0.1·3/3 = 0.10000000000000002)
+    assert resample([(0.0, 3.0, 0.1)], [(0.0, 3.0)], "energy") == [0.1]
 
 
 def test_resample_event_counts_the_starts_inside() -> None:

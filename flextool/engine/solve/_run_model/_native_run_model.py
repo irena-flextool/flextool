@@ -1599,6 +1599,7 @@ def native_run_model(state, solver) -> int:
         _carried.roll_end_state = _routed_state
         _carried.roll_end_step = _carry_routing.with_end_position(_carried.roll_end_step, _time_index.end_of)
         _provider_translators.translate_end_to_provider(_carried, sub_solve_provider)
+        _provider_translators.translate_windows_to_provider(realized_timeline, solve, sub_solve_provider)
         # The processes the carried end's producer left without online variables: a solve that keeps online
         # variables starts the ramp and the commitment of those units cold (preprocess._reduce_detail).
         state.current_carry_online_left_out = _carried.online_left_out
@@ -1827,6 +1828,8 @@ def native_run_model(state, solver) -> int:
             _own_end = realized_timeline.written(solve)
             if _own_end is not None:
                 _provider_translators.translate_end_to_provider(_own_end, sub_solve_provider, produced=True)
+                _provider_translators.translate_windows_to_provider(realized_timeline, solve, sub_solve_provider,
+                                                                    produced=True)
             _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, produced=True)
 
         # ---- Scaling report — handled by the orchestrator.

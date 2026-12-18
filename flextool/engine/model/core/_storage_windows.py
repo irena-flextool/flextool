@@ -7,8 +7,9 @@ window starts from, S⁻, is the state before the window's first step f, as the 
 step, or the wrap of a cyclic binding method), ``v_state_rp_start`` at a representative block's first step, the
 carried state (``p_roll_continue_state``) or the fix_start energy at the solve's first step, or the state of f
 itself at an open first step (no state change there).  A window that began in an earlier solve (a roll, a solve
-of a chain) starts from the state that solve handed over (``FlexData.window_start_state``, routed with the storage
-state; :func:`window_start_handoff` is the producer).
+of a chain) starts from the state that solve handed over (``FlexData.window_start_state``, a point of the realized timeline
+read through the ends the solve continues from, ``solve._realized_windows``; ``window_start_handoff`` is the
+producer).
 """
 from __future__ import annotations
 

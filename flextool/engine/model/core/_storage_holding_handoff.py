@@ -1,5 +1,5 @@
 """The handoff of the max holding time: what entered and left each holding-time storage in the realised steps that a
-later solve's windows may still reach (``RealizedEnd.holding_history``; the rows are
+later solve's windows may still reach, series of the realized timeline (``solve._realized_windows``; the rows are
 ``model/core/_storage_holding.py``)."""
 from __future__ import annotations
 
@@ -11,19 +11,13 @@ from flextool.engine.model._common import _has_rows
 from flextool.engine.model._self_discharge import capacity_energy
 from flextool.engine.model._pdt_join import compute_nodeState_dt
 from flextool.engine.model.core._storage_holding import (
-    HISTORY_SCHEMA,
     INBOUND,
-    STEP,
     _links,
-    carried_firsts,
-    carried_history,
     decay,
-    history_shares,
     holding,
     holding_path,
     longest,
     reference,
-    window_coefficients,
 )
 from flextool.engine.model.core._storage_windows import _utf8
 from flextool.engine.model.core._storage_windows_handoff import chosen
@@ -49,14 +43,17 @@ def _state_flows(d, sol, nodes: list[str]) -> pl.DataFrame:
     return pl.concat(parts, how="vertical").group_by("n", "d", "t").agg(pl.col("q_in").sum(), pl.col("q_out").sum())
 
 
-def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None") -> "pl.DataFrame | None":
-    """``RealizedEnd.holding_history`` of a solved solve: for each storage node a max holding time acts on, the
-    steps on its state chain back from the last realized step ``last_step`` (period, step) that end less than its
-    longest holding time (its own or a group's, in that period) before the end of that step, with what entered
-    (``q_in``) and left (``q_out``) the state there as still in the state at the end of ``last_step`` (decayed by the
-    self-discharge since); where the walk reaches the start of the solve, also the carried history of earlier
-    solves still inside it; ``baseline``: the storage's baseline energy (MWh) in the period of ``last_step``.  None
-    when there is none."""
+def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None"
+                            ) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
+    """``(cells, ends)`` of a solved solve, the holding history it hands on (series of the realized timeline,
+    ``solve._realized_windows``): for each storage node a max holding time acts on, the steps on its state chain back
+    from the last realized step ``last_step`` (period, step) that end less than its longest holding time (its own or a
+    group's, in that period) before the end of that step.  ``cells`` = ``(node, period, d, t, start, duration, q_in,
+    q_out, lnk)``: what entered (``q_in``) and left (``q_out``) the state there as in the state at the end of the step
+    (× μ of the self-discharge; null where no flow term reaches the node) and the log of the part of the state the step
+    keeps (``lnk``, :func:`decay`); ``start`` / ``duration`` on the step clock.  ``ends`` = ``(node, period,
+    from_hour, baseline)``: where that longest window starts and the storage's baseline energy (MWh) in the period of
+    ``last_step``.  The steps earlier solves realized are their own series.  None when there is none."""
     if (flex_data is None or sol is None or last_step is None
             or not _has_rows(getattr(flex_data, "step_clock", None))):
         return None
@@ -68,7 +65,7 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
     last = clk.filter((pl.col("d") == str(last_step[0])) & (pl.col("t") == str(last_step[1])))
     if last.height == 0:
         return None
-    last_d, end = str(last["d"][0]), float(last["end"][0])
+    last_d, end, last_base = str(last["d"][0]), float(last["end"][0]), str(last["base"][0])
     held = longest(d, h).filter(pl.col("d") == last_d).select("n", "value")
     if held.height == 0:
         return None
@@ -77,23 +74,16 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
     cells = _utf8(compute_nodeState_dt(d).select("n", "d", "t")).filter(pl.col("n").is_in(h.held))
     path = holding_path(_links(d, h.held), _windows.time_path(d, clk))
     walk = _windows.walk_back(clk, path, anchors, ["n"])
-    coef, total = window_coefficients(walk, ["n"], None, clk, decay(d, cells))
-    flows = _state_flows(d, sol, sorted(held["n"].to_list())).rename({"d": STEP[0], "t": STEP[1]})
-    own = (coef.join(flows, on=["n", *STEP], how="inner")
-           .join(clk.select(pl.col("d").alias(STEP[0]), pl.col("t").alias(STEP[1]), pl.col("base").alias("period"),
-                            pl.col("hour").alias("start"), "duration"), on=list(STEP), how="inner")
-           .select("n", "period", "start", "duration", q_in=pl.col("q_in") * pl.col("w"),
-                   q_out=pl.col("q_out") * pl.col("w")))
-    parts = [own]
-    starts = carried_firsts(d, walk.first, ["n"], None, clk)
-    if starts.height > 0:
-        carried = (starts.join(anchors.select("n", "from_hour"), on="n", how="inner")
-                   .join(total, on=["n", "d", "t"], how="inner"))
-        rows = history_shares(carried.join(carried_history(d, starts, reference(d, h), None),
-                                           on=["n", "period"], how="inner"))
-        parts.append(rows.select("n", "period", "start", "duration", q_in=pl.col("q_in") * pl.col("lnk").exp(),
-                                 q_out=pl.col("q_out") * pl.col("lnk").exp()))
-    out = pl.concat([p.select(*[c for c in HISTORY_SCHEMA if c != "baseline"]) for p in parts], how="vertical")
+    flows = _state_flows(d, sol, sorted(held["n"].to_list()))
+    out = (walk.members.select("n", "d", "t")
+           .join(decay(d, cells), on=["n", "d", "t"], how="left")
+           .with_columns(pl.col("lnk").fill_null(0.0), pl.col("mu").fill_null(1.0))
+           .join(flows, on=["n", "d", "t"], how="left")
+           .join(clk.select("d", "t", pl.col("base").alias("period"), pl.col("hour").alias("start"), "duration"),
+                 on=["d", "t"], how="inner")
+           .select(pl.col("n").alias("node"), "period", "d", "t", "start", "duration",
+                   q_in=pl.col("q_in") * pl.col("mu"), q_out=pl.col("q_out") * pl.col("mu"), lnk="lnk")
+           .sort("node", "period", "start"))
     if out.height == 0:
         return None
     # The baseline energy of the period at its last realized step: a later solve that starts in another period moves
@@ -101,6 +91,8 @@ def holding_history_handoff(flex_data, sol, last_step: "tuple[str, str] | None")
     ref = _utf8(reference(d, h).select("n", "d", pl.col("value").cast(pl.Float64)), ("n", "d"))
     baseline = capacity_energy(d, held.select("n", d=pl.lit(last_d), t=pl.lit(str(last_step[1]))), ref,
                                chosen(sol), per_period=True)
-    out = out.join(baseline.select("n", pl.col("value").alias("baseline")), on="n", how="left")
-    return out.select(list(HISTORY_SCHEMA)).rename({"n": "node"}).sort("node", "period", "start")
-
+    ends = (anchors.select("n", "from_hour")
+            .join(baseline.select("n", pl.col("value").alias("baseline")), on="n", how="left")
+            .select(pl.col("n").alias("node"), period=pl.lit(last_base), from_hour="from_hour", baseline="baseline")
+            .sort("node"))
+    return out, ends

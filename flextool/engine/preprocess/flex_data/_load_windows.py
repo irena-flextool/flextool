@@ -9,11 +9,11 @@ import polars as pl
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 
-#: The columns of the carried window starts (``RealizedEnd.window_start_state``).
+#: The columns of the carried window starts (``solve._realized_windows``).
 WINDOW_START_COLUMNS: tuple[str, ...] = ("kind", "entity", "period", "start", "value")
-#: The columns of the carried realised window parts (``RealizedEnd.window_realized``).
+#: The columns of the carried realised window parts (``solve._realized_windows``).
 WINDOW_REALIZED_COLUMNS: tuple[str, ...] = ("kind", "entity", "period", "start", "value", "hours", "limit")
-#: The columns of the carried holding-time history (``RealizedEnd.holding_history``).
+#: The columns of the carried holding-time history (``solve._realized_windows``).
 HOLDING_HISTORY_COLUMNS: tuple[str, ...] = ("node", "period", "start", "duration", "q_in", "q_out", "baseline")
 
 
