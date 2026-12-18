@@ -11,7 +11,11 @@ and these solves, each with ``dispatch_realization_method`` ``within_solve`` in 
   delays it realized in its own rolls and pinned nothing);
 * ``inv``: single with ``invest_periods`` → unchanged; its realization now decides coal's units online again, so the
   step prints coal and names ``inv``;
-* ``inner``: single with a ``realized: yes`` branch, contained in ``outer`` → unchanged (no realization solve).
+* ``inner``: single with a ``realized: yes`` branch, contained in ``outer`` → unchanged (no realization solve);
+* ``decl``: single with a ``realized: yes`` branch, followed in ``model.solves`` by ``decl_r`` (single, no
+  ``stochastic_branches``): ``decl_r`` was its realization solve (it kept coal online) → unchanged, named in the notice;
+* ``late``: single, periods p1, p2, realized p1, ``realized: yes`` only at p2 (look-ahead): no realization solve →
+  unchanged.
 
 Expected by the rules alone (spec default 1, m5/spec.md defaults 1–3).
 """
@@ -45,10 +49,10 @@ def _value(db, cls: str, name, parameter: str, alternative: str, parsed) -> None
                            parameter_definition_name=parameter, alternative_name=alternative, value=val, type=typ)
 
 
-def _branches(realized: bool) -> Map:
-    """period p1 → branch → analysis_time t01 → realized → weight."""
+def _branches(realized: bool, period: str = "p1") -> Map:
+    """period → branch → analysis_time t01 → realized → weight."""
     rows = [("f1", "no", 1.0)] + ([("rlz", "yes", 0.0)] if realized else [])
-    return Map(["p1"], [Map([b for b, _r, _w in rows],
+    return Map([period], [Map([b for b, _r, _w in rows],
                             [Map(["t01"], [Map([r], [w], index_name="realized")], index_name="analysis_time")
                              for _b, r, w in rows], index_name="branch")], index_name="period")
 
@@ -58,14 +62,16 @@ def _build(v86_schema_db_url: str, folder: Path, *, delay: bool) -> tuple[Path, 
     shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
     _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
     with open_database_mapping(f"sqlite:///{path}") as db:
-        for solve in ("one", "noreal", "roll", "inv", "inner", "outer"):
+        for solve in ("one", "noreal", "roll", "inv", "inner", "outer", "decl", "decl_r", "late"):
             db.add_entity(entity_class_name="solve", name=solve)
+        db.add_entity(entity_class_name="model", name="m")
+        _value(db, "model", "m", "solves", "base", Array(["decl", "decl_r"]))
         db.add_entity(entity_class_name="unit", name="coal")
         _value(db, "unit", "coal", "startup_method", "base", "integer_fix_in_uc")
         if delay:
             db.add_entity(entity_class_name="unit", name="slow")
             _value(db, "unit", "slow", "delay", "base", 2.0)
-        for solve in ("one", "noreal", "roll", "inv", "inner"):
+        for solve in ("one", "noreal", "roll", "inv", "inner", "decl"):
             _value(db, "solve", solve, "dispatch_realization_method", "base", "within_solve")
             _value(db, "solve", solve, "stochastic_branches", "base", _branches(solve != "noreal"))
             _value(db, "solve", solve, "period_timeset", "base", Map(["p1"], ["ts"], index_name="period"))
@@ -75,6 +81,14 @@ def _build(v86_schema_db_url: str, folder: Path, *, delay: bool) -> tuple[Path, 
         _value(db, "solve", "roll", "rolling_solve_horizon", "base", 48.0)
         _value(db, "solve", "inv", "invest_periods", "base", Array(["p1"]))
         _value(db, "solve", "outer", "contains_solves", "base", Array(["inner"]))
+        for name, value in (("period_timeset", Map(["p1"], ["ts"], index_name="period")),
+                            ("realized_periods", Array(["p1"])), ("solve_mode", "single_solve")):
+            _value(db, "solve", "decl_r", name, "base", value)
+        _value(db, "solve", "late", "dispatch_realization_method", "base", "within_solve")
+        _value(db, "solve", "late", "stochastic_branches", "base", _branches(True, "p2"))
+        _value(db, "solve", "late", "period_timeset", "base", Map(["p1", "p2"], ["ts", "ts"], index_name="period"))
+        _value(db, "solve", "late", "realized_periods", "base", Array(["p1"]))
+        _value(db, "solve", "late", "solve_mode", "base", "single_solve")
         db.commit_session("v87 data")
     return path, _quiet(migrate_database, str(path), keep_copy=False)
 
@@ -134,9 +148,10 @@ def test_solves_without_a_pinned_realization_keep_their_values(migrated) -> None
     """No realization solve (forecasts only, contained in a solve), a rolling solve without delayed units (realized
     in its own rolls) and an investment solve stay as they are."""
     path, log = migrated
-    assert _solves(path) == {"one", "one_uc", "one_dispatch", "noreal", "roll", "inv", "inner", "outer"}
+    assert _solves(path) == {"one", "one_uc", "one_dispatch", "noreal", "roll", "inv", "inner", "outer", "decl",
+                             "decl_r", "late"}
     with open_database_mapping(f"sqlite:///{path}") as db:
-        for solve in ("noreal", "roll", "inv", "inner"):
+        for solve in ("noreal", "roll", "inv", "inner", "decl", "late"):
             values = _values(db, "solve", solve)
             assert values[("dispatch_realization_method", "base")] == "within_solve"
             assert values[("solve_mode", "base")] in ("single_solve", "rolling_window")
@@ -145,7 +160,7 @@ def test_solves_without_a_pinned_realization_keep_their_values(migrated) -> None
 
 def test_the_notice_names_the_realizations_that_now_decide_the_units_online(migrated) -> None:
     _path, log = migrated
-    assert "The realization of the stochastic solves inv (of an investment solve" in log
+    assert "The realization of the stochastic solves decl, inv (of an investment solve" in log
     assert "  unit coal [base] = integer_fix_in_uc" in log
 
 
@@ -158,6 +173,31 @@ def test_a_rolling_solve_in_a_model_with_delayed_units_is_a_design(migrated_with
         assert (dispatch[("rolling_solve_jump", "base")], dispatch[("rolling_solve_horizon", "base")]) == (24.0, 48.0)
         assert _values(db, "solve", "roll_uc")[("fixes", "base")] == {"online": "fix_in_uc"}
     assert "v88: solve roll had dispatch_realization_method within_solve" in log
+
+
+def test_a_separate_dispatch_solve_with_a_plain_within_solve_alternative_is_named(v86_schema_db_url,
+                                                                                  tmp_path) -> None:
+    """Rolling, ``separate_dispatch`` in ``base``, ``within_solve`` in ``ws``, no delayed units: the design is in
+    ``base`` only, so a scenario where ``ws`` wins still gets ``solve_mode`` ``market_design``: the step names it."""
+    path = tmp_path / "db.sqlite"
+    shutil.copy(Path(v86_schema_db_url.removeprefix("sqlite:///")), path)
+    _quiet(migrate_database, str(path), up_to=87, keep_copy=False)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        db.add_alternative(name="ws")
+        db.add_entity(entity_class_name="solve", name="rs")
+        db.add_entity(entity_class_name="unit", name="coal")
+        _value(db, "unit", "coal", "startup_method", "base", "integer_fix_in_uc")
+        _value(db, "solve", "rs", "solve_mode", "base", "rolling_window")
+        _value(db, "solve", "rs", "dispatch_realization_method", "base", "separate_dispatch")
+        _value(db, "solve", "rs", "dispatch_realization_method", "ws", "within_solve")
+        _value(db, "solve", "rs", "stochastic_branches", "base", _branches(True))
+        _value(db, "solve", "rs", "realized_periods", "base", Array(["p1"]))
+        db.commit_session("v87 data")
+    log = _quiet(migrate_database, str(path), keep_copy=False)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        assert _values(db, "solve", "rs")[("market_stages", "base")] == ["rs_uc", "rs_dispatch"]
+        assert ("solve_mode", "ws") not in _values(db, "solve", "rs")
+    assert "check solve_mode (the market design is in the alternative of separate_dispatch or within_solve): rs" in log
 
 
 def test_without_fix_in_uc_units_nothing_becomes_a_design(v86_schema_db_url, tmp_path) -> None:

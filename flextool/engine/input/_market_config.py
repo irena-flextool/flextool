@@ -335,7 +335,9 @@ def check_market_designs(cfg, db: "DatabaseMapping") -> None:
         if cfg.contains_solves.get(design):
             problems.append(f"solve '{design}' is a market design with contains_solves: a market design contains "
                             "no solves, its stages are in market_stages")
-        investing = [s for s in _containers(cfg, design) if s in invest]
+        # An investment solve does not roll (a rolling solve builds no investment in its rolls).
+        investing = [s for s in _containers(cfg, design)
+                     if s in invest and cfg.solve_modes.get(s) != "rolling_window"]
         if investing:
             problems.append(f"solve '{design}' is a market design inside the investment solve '{investing[0]}' "
                             "(contains_solves): an investment solve decides only investments; run the market design "

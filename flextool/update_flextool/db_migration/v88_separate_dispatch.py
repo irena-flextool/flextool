@@ -261,26 +261,59 @@ def _names_in(value) -> list[str]:
     return [str(value)] if isinstance(value, str) else []
 
 
-def _designates_realized(value, depth: int = 0) -> bool:
-    """Whether the ``stochastic_branches`` map *value* (period, branch, analysis_time, realized → weight) has a
-    ``realized`` index ``yes``."""
+def _has_yes(value, depth: int = 1) -> bool:
     if not isinstance(value, Map):
         return False
     if depth == 3:
         return any(str(i).strip().lower() == "yes" for i in value.indexes)
-    return any(_designates_realized(v, depth + 1) for v in value.values)
+    return any(_has_yes(v, depth + 1) for v in value.values)
 
 
-def _declared_realizations(db, stochastic: set[str]) -> set[str]:
-    """The stochastic solves followed in some ``model.solves`` by a solve without ``stochastic_branches``: the
-    engine takes such a follower as their realization solve when it matches them (``_realization.
-    configured_realization_solve``)."""
+def _reaches_realized(branches, timeset, realized) -> bool:
+    """Whether a ``realized: yes`` row of the ``stochastic_branches`` map *branches* (period, branch, analysis_time,
+    realized → weight) opens a fan that reaches a realized period: a period of *realized* at or after the row's period
+    in the ``period_timeset`` *timeset* order (``_realization.designation_reaches_committed_window``, which added the
+    realization solve)."""
+    if not isinstance(branches, Map):
+        return False
+    order = [str(k) for k in timeset.indexes] if isinstance(timeset, Map) else []
+    real = {str(v) for v in (realized.values if isinstance(realized, Array) else [realized] if realized else [])}
+    for period, branch in zip(branches.indexes, branches.values):
+        if not _has_yes(branch):
+            continue
+        period = str(period)
+        if period in real or (period in order and real & set(order[order.index(period):])):
+            return True
+    return False
+
+
+def _designated(db) -> set[str]:
+    """The solves whose ``realized: yes`` designation reaches a realized period in some alternative
+    (:func:`_reaches_realized`; each value with the solve's ``period_timeset`` and ``realized_periods`` of any
+    alternative)."""
+    def by_solve(parameter: str) -> dict[str, list]:
+        out: dict[str, list] = {}
+        for pv in _solve_values_of(db, parameter):
+            out.setdefault(pv["entity_byname"][0], []).append(pv["parsed_value"])
+        return out
+
+    timesets, realized = by_solve("period_timeset"), by_solve("realized_periods")
+    return {s for s, values in by_solve("stochastic_branches").items()
+            if any(_reaches_realized(b, t, r) for b in values for t in timesets.get(s, [None])
+                   for r in realized.get(s, []))}
+
+
+def _declared_realizations(db, stochastic: set[str], modes: dict[str, set]) -> set[str]:
+    """The stochastic solves followed in some ``model.solves`` by a solve without ``stochastic_branches`` and with
+    their ``solve_mode`` values: the engine takes such a follower as their realization solve when it matches them
+    (``_realization.configured_realization_solve``)."""
     out = set()
     if _pdef_or_none(db, "model", "solves") is None:
         return out
     for pv in db.find_parameter_values(entity_class_name="model", parameter_definition_name="solves"):
         order = _names_in(pv["parsed_value"])
-        out |= {s for s, follower in zip(order, order[1:]) if s in stochastic and follower not in stochastic}
+        out |= {s for s, follower in zip(order, order[1:])
+                if s in stochastic and follower not in stochastic and modes.get(s, set()) == modes.get(follower, set())}
     return out
 
 
@@ -310,9 +343,13 @@ def migrate_separate_dispatch(db) -> None:
     # solve, or a rolling one in a model with delayed units (without them it realized in its own rolls).
     delays = _pdef_or_none(db, "unit", "delay") is not None and any(
         True for _ in db.find_parameter_values(entity_class_name="unit", parameter_definition_name="delay"))
-    designated = {pv["entity_byname"][0] for pv in branches if _designates_realized(pv["parsed_value"])}
-    pinned = sorted(s for s in within if fix_in_uc and s in designated and s not in invest | containing | contained
-                    and (s not in rolling or delays))
+    modes: dict[str, set] = {}
+    for pv in _solve_values_of(db, "solve_mode"):
+        modes.setdefault(pv["entity_byname"][0], set()).add(pv["parsed_value"])
+    # A solve with a realization solve declared after it kept it (that one pinned the units), no added one.
+    declared = _declared_realizations(db, stochastic, modes)
+    pinned = sorted(s for s in within if fix_in_uc and s in _designated(db) and s not in declared
+                    and s not in invest | containing | contained and (s not in rolling or delays))
     designs: dict[str, tuple[str, str, str]] = {}
     plain: list[str] = []
     group = (_free_name(_names(db, "group"), GROUP)
@@ -332,8 +369,8 @@ def migrate_separate_dispatch(db) -> None:
         alternatives = by_solve.get(solve, []) + (within[solve] if solve in pinned else [])
         designs[solve] = _make_design(db, solve, sorted(alternatives), taken, group)
     mixed = sorted(s for s in designs if any(
-        pv["entity_byname"][0] == s and pv["parsed_value"] not in (SEPARATE_DISPATCH, WITHIN_SOLVE, None)
-        for pv in methods))
+        pv["entity_byname"][0] == s and pv["parsed_value"] not in
+        (SEPARATE_DISPATCH, WITHIN_SOLVE if s in pinned else SEPARATE_DISPATCH, None) for pv in methods))
     for solve, (uc, dispatch) in designs.items():
         if solve not in pinned:
             why, same = "had dispatch_realization_method separate_dispatch", "Results are the same."
@@ -341,7 +378,9 @@ def migrate_separate_dispatch(db) -> None:
             why = ("had dispatch_realization_method within_solve" + (" or separate_dispatch" if solve in by_solve
                                                                        else "")
                    + " and a realization solve that kept the units online of the _fix_in_uc units")
-            same = "The realization keeps their units online as before."
+            same = ("The realization keeps their units online as before; the stochastic stage ties only those "
+                    "across the forecasts (not storage, other units online or reserves)"
+                    + (", and a rolling realization now looks ahead with the forecasts." if solve in rolling else "."))
         print(f"v88: solve {solve} {why}; it is now a market design (solve_mode market_design) with the stages {uc} "
               f"(stochastic, fixes the units online of group {group}) and {dispatch} (the realization). {same}")
     if plain:
@@ -352,7 +391,7 @@ def migrate_separate_dispatch(db) -> None:
               "where that one wins over the alternative of the market design, check solve_mode (the market design "
               f"is in the alternative of separate_dispatch or within_solve): {', '.join(mixed)}")
     # The realizations that stay: of a stochastic investment solve, or declared after a stochastic solve.
-    kept = sorted(((stochastic & invest) | _declared_realizations(db, stochastic)) - set(designs))
+    kept = sorted(((stochastic & invest) | declared) - set(designs))
     rewritten = []
     for pv in fix_in_uc:
         rewritten.append(_describe_pv(pv))
@@ -360,9 +399,9 @@ def migrate_separate_dispatch(db) -> None:
         db.update_parameter_value(id=pv["id"], value=val, type=typ)
     if rewritten and kept:
         print("v88: the startup_method members linear_fix_in_uc and integer_fix_in_uc are now linear and integer. The "
-              f"realization of the stochastic solves {', '.join(kept)} (of an investment solve, or a deterministic "
-              "solve after them in model.solves) now decides the units online of these units and connections again "
-              "with the realized data, as for linear and integer:")
+              f"realization of the stochastic solves {', '.join(kept)} (of an investment solve, or the solve declared "
+              "after them in model.solves as their realization) now decides the units online of these units and "
+              "connections again with the realized data, as for linear and integer:")
         for line in rewritten:
             print("  " + line)
     for md in db.get_items("metadata"):
