@@ -141,6 +141,9 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/project_package.py": 1647,
     "tools/assistant_eval.py": 3531,
     "tools/lp_snapshot.py": 3490,
+    # One topic: the proof that a split only moved code; the class-into-mixins check (check 8) shares its
+    # resolution, scope and order logic.
+    "tools/split_check.py": 1530,
 }
 
 _VALUE_CAST = re.compile(r"""col\(\s*["']value["']\s*\)\s*\.cast\(\s*(pl\.)?(Utf8|String)\b""")
