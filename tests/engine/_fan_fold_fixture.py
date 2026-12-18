@@ -198,7 +198,7 @@ def put_split_scaffold(put) -> None:
 def split_uncovered_error(subject: str, param: str) -> str:
     """The ``pytest.raises(match=...)`` pattern of ``split_uncovered`` for entity *subject* and parameter *param*."""
     return (re.escape(f"{subject}, parameter '{param}': solve '{ROLL}' has stochastic_branches and "
-                      "dispatch_realization_method deterministic, or realizes a jump of a rolling within_solve or "
-                      "separate_dispatch solve, so it reads the value of the realized: yes branch ('r') as one "
+                      "dispatch_realization_method deterministic, or realizes a jump of a rolling within_solve "
+                      "solve, so it reads the value of the realized: yes branch ('r') as one "
                       "timeline.  No realized series covers time step 't2' (period 'p'); the realized series "
                       "start at analysis_time 't1', 't0'."))
