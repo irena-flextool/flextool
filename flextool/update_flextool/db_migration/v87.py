@@ -519,18 +519,6 @@ def _v87_remove_share_loss_of_load(db) -> None:
 
 # --- the step ---------------------------------------------------------------------------------------------------
 
-def _v87_definitions(db) -> None:
-    """The v87 definitions a database at 87 or 88 lacks (step 88, and the 4.8.0 refresh before step 89); an
-    existing definition keeps its fields, no value is written.  Idempotent."""
-    _v87_priced_limits_definitions(db)
-    _v87_plb_profile_fee_definitions(db)
-    _v87_flowgroup_fee_definitions(db)
-    _v87_pld_co2_fee_definitions(db)
-    _v87_twa_window_definitions(db)
-    _v87_window_limit_definitions(db)
-    _v87_twb_holding_definitions(db)
-
-
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
     idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
