@@ -21,7 +21,6 @@ from spinedb_api import to_database
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
-from flextool.update_flextool.db_migration.head import _head_schema_missing_ro, _refresh_head_schema
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
 
 from tests.update_flextool._rerun import snapshot
@@ -74,21 +73,3 @@ def test_rerun_changes_nothing(migrated, tmp_path) -> None:
     with open_database_mapping(f"sqlite:///{copy}") as db:
         _migrate_v87_schema_batch(db)
     assert snapshot(copy) == before
-
-
-def test_head_refresh_adds_the_87_definitions(migrated, tmp_path) -> None:
-    copy = tmp_path / "head.sqlite"
-    shutil.copy(migrated.removeprefix("sqlite:///"), copy)
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        for name in _FEES:
-            db.remove_item("parameter_definition",
-                           db.get_item("parameter_definition", entity_class_name="constraint", name=name)["id"])
-        db.commit_session("drop the 87 additions")
-    assert _head_schema_missing_ro(copy)
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        _refresh_head_schema(db)
-        db.commit_session("refresh")
-    assert not _head_schema_missing_ro(copy)
-    with open_database_mapping(f"sqlite:///{copy}") as db:
-        for name in _FEES:
-            assert db.get_item("parameter_definition", entity_class_name="constraint", name=name)

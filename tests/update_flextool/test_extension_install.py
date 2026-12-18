@@ -3,8 +3,8 @@ the introducing data version 88; the migration never adding what an uninstalled 
 
 Design: ``specs/extensions/design.md`` §4 (adding writes the extension's items from the shipped schema, no history
 replayed), §5 (steps run an extension's part only when the list has it; a missing definition of an installed
-extension stops the migration; the introducing version marks every extension installed), §11 (the head refresh and
-the shared adders re-added definitions; the stale checks compared with the full schema) and §12 (the command-line
+extension stops the migration; the introducing version marks every extension installed), §11 (the shared adders
+re-added definitions; the stale checks compared with the full schema) and §12 (the command-line
 default is every extension).  Spec: ``specs/release_4.8.0/ext2/spec.md``.
 
 The extensions are user constraints, reserves, transfer physics and complex investments (``extensions.EXTENSIONS``);
@@ -357,10 +357,9 @@ def test_upgrade_marks_every_extension_installed(v86_schema_db_url, tmp_path) ->
 
 def test_migration_on_a_core_only_database_adds_nothing(core_db, tmp_path) -> None:
     """Guard: every step after the introducing version 88 (none yet at 88; step 88 itself never runs on a database
-    that records its extensions), the head refresh and a whole migration leave a core-only
+    that records its extensions) and a whole migration leave a core-only
     database's schema as it is."""
     from flextool.update_flextool.db_migration.common import _commit_step
-    from flextool.update_flextool.db_migration.head import _refresh_head_schema
     from flextool.update_flextool.db_migration.runner import _apply_step
 
     path = _copy(core_db, tmp_path)
@@ -368,7 +367,6 @@ def test_migration_on_a_core_only_database_adds_nothing(core_db, tmp_path) -> No
     with open_database_mapping(f"sqlite:///{path}") as db:
         for version in range(FIRST_VERSION + 1, FLEXTOOL_DB_VERSION + 1):
             _quiet(_apply_step, db, version)
-        _refresh_head_schema(db)
         _commit_step(db, "guard")
     assert _schema_of(path) == before
     _quiet(migrate_database, str(path), keep_copy=False)

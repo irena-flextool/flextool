@@ -343,7 +343,7 @@ def _v85_definitions(db) -> None:
             continue
         src = _pdef_or_none(db, old_cls, old)
         if src is None:
-            # A database at 85 (the head refresh): the shipped definition.
+            # A database without the old definition: the shipped definition.
             shipped = _shipped_definition(db, cls, new)
             if shipped is not None:
                 db.add_parameter_definition(entity_class_name=cls, name=new, **shipped)

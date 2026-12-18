@@ -23,8 +23,6 @@ from flextool.update_flextool.db_migration.common import (
 )
 from flextool.update_flextool.db_migration.head import (
     _head_defaults_stale_ro,
-    _head_schema_missing_ro,
-    _refresh_head_schema,
     _refresh_v84_release,
 )
 from flextool.update_flextool.db_migration.v85 import _migrate_v85_schema_batch
@@ -229,10 +227,9 @@ def _current_version_ro(path, up_to: int | None) -> int | None:
     Nothing to do means: the current data version (and not below *up_to*), no list default stored as text that
     :func:`~flextool.update_flextool.list_default_repair.repair_list_defaults` repairs (checked first: the later
     probes parse defaults), a current SpineDB schema revision, no superseded unit-count description
-    (:func:`_refresh_unit_count_texts` would rewrite one), every definition and list member the current version's
-    schema step adds and no superseded shipped default and description pair or description
-    (:func:`_head_defaults_stale_ro`; :func:`_refresh_head_schema` would add or replace one).  Anything that cannot
-    be read gives ``None``: it is decided under the lock.
+    (:func:`_refresh_unit_count_texts` would rewrite one) and no superseded shipped default and description pair or
+    description (:func:`_head_defaults_stale_ro`).  Anything that cannot be read gives ``None``: it is decided under
+    the lock.
     """
     from flextool.update_flextool.frozen import read_db_version_ro, schema_outdated_ro
     from flextool.update_flextool.list_default_repair import list_defaults_repairable_ro
@@ -241,7 +238,7 @@ def _current_version_ro(path, up_to: int | None) -> int | None:
     if version != FLEXTOOL_DB_VERSION or (up_to is not None and up_to > version):
         return None
     if (list_defaults_repairable_ro(path) or schema_outdated_ro(path) or _unit_count_texts_stale_ro(path)
-            or _head_schema_missing_ro(path) or _head_defaults_stale_ro(path)):
+            or _head_defaults_stale_ro(path)):
         return None
     return version
 
@@ -325,7 +322,6 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
         else:
             if int(version) == FLEXTOOL_DB_VERSION:
                 _refresh_unit_count_texts(db)
-                _refresh_head_schema(db)
                 _commit_step(db, REFRESH_COMMIT)
             print(database_path+ " already up-to-date at version "+ str(version))
 

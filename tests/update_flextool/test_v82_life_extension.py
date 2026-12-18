@@ -82,15 +82,13 @@ def _copy(url: str, name: str) -> str:
 
 @pytest.fixture(scope="module")
 def migrated(tmp_path_factory) -> dict:
-    """A database migrated from 81 to 82 (and a copy of it migrated on to the current version), and one stamped 84
+    """A database migrated from 81 to 82, and one stamped 84
     from which the six definitions were removed (the state an earlier build of v82 left), migrated to the current
     version (and a copy of it after the 4.7.0 refresh alone, still at 84); the same database at 84 with the six,
     migrated to the current version, is what the refresh must reach."""
     url = _seed(tmp_path_factory, "le_from81", 81)
     before = _state(url)
     migrate_database(url, up_to=82)
-    current = _copy(url, "current.sqlite")
-    migrate_database(current)
     head = _seed(tmp_path_factory, "le_at84", 84)
     complete = _copy(head, "complete.sqlite")
     migrate_database(complete)
@@ -101,16 +99,14 @@ def migrated(tmp_path_factory) -> dict:
         db.commit_session("an earlier build of v82: no life extension")
     without = _state(head)
     path = Path(head.removeprefix("sqlite:///"))
-    # At the current version a missing definition was flagged by head._head_schema_missing_ro (the definitions of the
-    # current release's step); at 84 the walk to the current version runs, so runner._current_version_ro, which that
-    # probe fed, is None.
+    # At 84 the walk to the current version runs, so runner._current_version_ro is None.
     flagged = runner._current_version_ro(path, None) is None
     head84 = _copy(head, "refreshed_at84.sqlite")
     with open_database_mapping(head84) as db:
         dm_head._refresh_v84_release(db)
         db.commit_session("the 4.7.0 refresh")
     migrate_database(head)
-    return {"url": url, "before": before, "after": _state(url), "current": current, "head": head,
+    return {"url": url, "before": before, "after": _state(url), "head": head,
             "head84": head84, "without": without, "flagged": flagged, "refreshed": _state(head),
             "complete": _state(complete), "path": path}
 
@@ -169,7 +165,6 @@ def test_a_database_without_them_is_flagged_and_completed(migrated) -> None:
     assert refreshed == complete
     assert {k: refreshed["defs"][k] for k in _at_current(migrated["after"]["defs"])} == _at_current(
         migrated["after"]["defs"])
-    assert not dm_head._head_schema_missing_ro(migrated["path"])
 
 
 def _no_commit(db, step, monkeypatch) -> None:
@@ -190,19 +185,15 @@ def _no_commit(db, step, monkeypatch) -> None:
             db.commit_session("rerun")
 
 
-@pytest.mark.parametrize("part", ["_v82_definitions_part", "_v82_descriptions", "_migrate_v82_schema_batch",
-                                  "_refresh_head_schema"])
-@pytest.mark.parametrize("which", ["url", "head"])
+@pytest.mark.parametrize("part", ["_v82_definitions_part", "_v82_descriptions", "_migrate_v82_schema_batch"])
+@pytest.mark.parametrize("which", ["url", "head84"])
 def test_rerun_commits_nothing(migrated, part, which, monkeypatch) -> None:
     """The v82 parts rerun where v82 ran last: the database from 81 at 82, the one from 84 after the 4.7.0 refresh
-    (still at 84).  The head refresh, about the current version, reruns on each migrated to it."""
-    if part == "_refresh_head_schema":
-        url = migrated["current" if which == "url" else "head"]
-    else:
-        url = migrated["url" if which == "url" else "head84"]
+    (still at 84)."""
+    url = migrated[which]
     before = _state(url)
     with open_database_mapping(url) as db:
-        _no_commit(db, getattr(dm_head if part == "_refresh_head_schema" else v82, part), monkeypatch)
+        _no_commit(db, getattr(v82, part), monkeypatch)
     assert _state(url) == before
 
 

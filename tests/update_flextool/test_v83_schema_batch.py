@@ -24,7 +24,6 @@ from pathlib import Path
 import polars as pl
 import pytest
 from spinedb_api import import_data, to_database
-from spinedb_api.exception import NothingToCommit
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner, v83
@@ -115,13 +114,10 @@ def _commit_count(url: str) -> int:
         con.close()
 
 
-def _assert_second_refresh_commits_nothing(url: str, values_before: dict) -> None:
-    """The values are unchanged, a direct second refresh has nothing to commit, and a second open adds no commit."""
+def _assert_second_open_commits_nothing(url: str, values_before: dict) -> None:
+    """The values are unchanged and a second open adds no commit."""
     with open_database_mapping(url) as db:
         assert _values(db) == values_before
-        with pytest.raises(NothingToCommit):
-            head._refresh_head_schema(db)
-            db.commit_session("rerun")
     commits = _commit_count(url)
     assert f"already up-to-date at version {FLEXTOOL_DB_VERSION}" in _migrate(url)
     assert _commit_count(url) == commits
@@ -246,7 +242,7 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
     # The package re-exports a function of the module's name: patch the module itself.
     monkeypatch.setattr(importlib.import_module("flextool.update_flextool.migrate_before_run"), "migration_lock",
                         no_lock)
-    _assert_second_refresh_commits_nothing(url, values_before)
+    _assert_second_open_commits_nothing(url, values_before)
 
 
 @pytest.mark.parametrize("name, member", [("startup_methods", "integer"), ("minimum_time_methods", "both"),
@@ -268,17 +264,15 @@ def test_missing_member_at_83_is_not_current(v84_schema_db_url: str, tmp_path: P
         db.commit_session(f"no {member}")
         values_before = _values(db)
     path = _path(url)
-    # head._head_schema_missing_ro is about the step of the current release (85); at 84 the walk to the current
-    # version runs whatever the members: the precondition is the one it fed, below.
+    # At 84 the walk to the current version runs whatever the members.
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     with open_database_mapping(url) as db:
         assert _members(db, name) == [x for x in before if x != member] + [member]
         if name == "dispatch_realization_methods":
             assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "within_solve"
-    assert not head._head_schema_missing_ro(path)
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
-    _assert_second_refresh_commits_nothing(url, values_before)
+    _assert_second_open_commits_nothing(url, values_before)
 
 
 def test_missing_v82_definition_at_83_is_added(schema_db_url: str, v84_schema_db_url: str, tmp_path: Path) -> None:
@@ -296,7 +290,7 @@ def test_missing_v82_definition_at_83_is_added(schema_db_url: str, v84_schema_db
         db.update_parameter_definition(id=_definition(db, "node", "life_extension_cost")["id"],
                                        description="my own text")
         db.commit_session("an older v83 database")
-    # head._head_schema_missing_ro flagged this at the current version; at 84 the file is stale by its version.
+    # At 84 the file is stale by its version.
     assert runner._current_version_ro(path, None) is None and _stale_version(path) == 84
     _migrate(url)
     with open_database_mapping(url) as db:

@@ -234,7 +234,7 @@ def _v82_superseded() -> dict[tuple[str, str], tuple[str | None, str]]:
     """``{(class, name): (default, description)}``: the default and description pairs of v82 definitions that a
     development build of v82 shipped and that have since been superseded (the current description is in
     :func:`_v82_texts`; the default stays).  A database at 82 that has exactly such a pair gets the current
-    description (:func:`_refresh_head_schema`)."""
+    description (:func:`_v82_superseded_texts`, applied by ``head._refresh_v84_release`` and the v83 step)."""
     out: dict[tuple[str, str], tuple[str | None, str]] = {("model", "discount_offset_operations"): (
         0.5, "[years] Where in each year operating and fixed costs are weighed by social_discount_rate, counted from "
              "the start of the year: 0.5 (default) the middle of the year, standing for costs spread over the year. "

@@ -519,28 +519,6 @@ def _v87_remove_share_loss_of_load(db) -> None:
 
 # --- the step ---------------------------------------------------------------------------------------------------
 
-def v87_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the v87 step adds: what a database at 87 must have (on the classes it has).
-    The commodity price part adds none (it widens a type list); the window_total part adds a list member."""
-    return ({(cls, name) for cls, name, *_rest in (*V87_FEE_DEFINITIONS, *V87_PROFILE_FEE_DEFINITIONS,
-                                                   *V87_FLOWGROUP_FEE_DEFINITIONS, *V87_CO2_FEE_DEFINITIONS,
-                                                   *V87_WINDOW_DEFINITIONS, *V87_WINDOW_LIMIT_DEFINITIONS,
-                                                   *V87_HOLDING_DEFINITIONS)},
-            dict(V87_WINDOW_LIST_MEMBERS))
-
-
-def _v87_definitions(db) -> None:
-    """The v87 definitions a database at 87 lacks (``head._refresh_head_schema``); an existing definition keeps its
-    fields, no value is written.  Idempotent."""
-    _v87_priced_limits_definitions(db)
-    _v87_plb_profile_fee_definitions(db)
-    _v87_flowgroup_fee_definitions(db)
-    _v87_pld_co2_fee_definitions(db)
-    _v87_twa_window_definitions(db)
-    _v87_window_limit_definitions(db)
-    _v87_twb_holding_definitions(db)
-
-
 def _migrate_v87_schema_batch(db) -> None:
     """All schema changes of database version 87 (v86 -> v87), in one step committed at the end; each part is
     idempotent: the compliance fees on user constraints, on profiles, on flow-group limits and on the CO2 caps,
