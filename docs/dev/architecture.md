@@ -365,7 +365,7 @@ error, never a silent default.
 
 #### Parameter shapes & `(d,t)` broadcasting
 
-`engine/input/_param_shapes.py` is the authoritative resolver for how a DB-authored parameter maps onto the model
+`engine/input/_param_shapes/` is the authoritative resolver for how a DB-authored parameter maps onto the model
 axes. **Never detect a parameter's period / time axis by column name.** Spine writes a Map's index column under the
 author's `index_name`, defaulting to the silent `"x"` when unset — so a column-name check like `("t","time","step")`
 misclassifies a time series as a scalar and broadcasts it with a `how="cross"` Cartesian product against the full

@@ -1,10 +1,11 @@
 # Engine rules (`flextool/engine/`)
 
-- **Parameter shapes.** A DB parameter's period / time axis comes from `input/_param_shapes.py`:
+- **Parameter shapes.** A DB parameter's period / time axis comes from `input/_param_shapes/`:
   `resolve_param_shape` → `broadcast_to_period_time` → `promote_param_to_dt`; a new parameter goes in
-  `PARAM_ALLOWED_SHAPES`.  Never detect the axis by column name: Spine names an unnamed Map index `"x"`, so a
-  `"t" in df.columns` check misreads a time series as a scalar and cross-joins it against the timeline (2³² overflow
-  on long runs, a silent flatten on short ones).  `tests/test_invariant_guards.py` counts such checks.
+  `PARAM_ALLOWED_SHAPES` (`_param_shapes/_table.py`).  Never detect the axis by column name: Spine names an unnamed
+  Map index `"x"`, so a `"t" in df.columns` check misreads a time series as a scalar and cross-joins it against the
+  timeline (2³² overflow on long runs, a silent flatten on short ones).  `tests/test_invariant_guards.py` counts
+  such checks.
   Model-internal axes (e.g. rolling `roll`) live in `flextool/schemas/flextool_axis_contract.json`.
 - **Time aggregation.** A new time-series parameter needs its `TIME_AGGREGATION` kind in
   `input/_solve_step_aggregation.py` (how a solve's `new_stepduration` combines it).  Emit folds read

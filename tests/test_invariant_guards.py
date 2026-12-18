@@ -42,7 +42,7 @@ _AXIS_BY_NAME = re.compile(r"""["'](t|time|step|d|period)["'] (not )?in [A-Za-z_
 #: wrote, which is fine; the count stops a new one appearing unnoticed.
 AXIS_BY_NAME_BASELINE: dict[str, int] = {
     "flextool/engine/input/_inmemory_reader.py": 3,
-    "flextool/engine/input/_param_shapes.py": 4,
+    "flextool/engine/input/_param_shapes/_resolve.py": 4,
     "flextool/engine/model/_commodity_ladder.py": 1,
     "flextool/engine/model/_cumulative_invest.py": 2,
     "flextool/engine/model/_period_rows.py": 2,
@@ -107,7 +107,6 @@ GROWTH_SLACK = 150
 LARGE_MODULES: dict[str, int] = {
     "flextool/assistant/chat_cli.py": 1592,
     "flextool/assistant/session.py": 1948,
-    "flextool/engine/input/_param_shapes.py": 3525,
     "flextool/engine/input/_solve_config.py": 1915,
     "flextool/engine/input/_spinedb_reader.py": 1890,
     "flextool/engine/input/_timeline.py": 1872,
@@ -160,7 +159,7 @@ def test_no_new_axis_detection_by_column_name():
             grown[rel] = (AXIS_BY_NAME_BASELINE.get(rel, 0), n)
     assert not grown, (
         f"New column-name axis checks (baseline, now): {grown}.  A DB parameter's period / time axis must come from "
-        "flextool/engine/input/_param_shapes.py (resolve_param_shape -> broadcast_to_period_time -> "
+        "flextool/engine/input/_param_shapes/ (resolve_param_shape -> broadcast_to_period_time -> "
         "promote_param_to_dt); Spine names an unnamed Map index 'x', so a column-name check misreads a time series. "
         "If the frame is model-internal (columns the engine wrote itself), raise the baseline in "
         "tests/test_invariant_guards.py and say why in the commit message.")

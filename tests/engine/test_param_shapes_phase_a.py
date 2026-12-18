@@ -1,6 +1,6 @@
 """Phase A — per-parameter axis-tuple contract extension.
 
-Tests the registry/contract additions made in ``_param_shapes.py``:
+Tests the registry/contract additions made in ``_param_shapes``:
 
 * New :class:`Shape` members ``SCALAR_STR``, ``MAP_TIER_FACET`` and
   ``MAP_PERIOD_TIER_FACET`` exist and have :class:`ParamAxes` decompositions
