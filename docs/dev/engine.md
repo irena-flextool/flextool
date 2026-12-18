@@ -1127,7 +1127,6 @@ columns are those of the module docstring:
 | `roll_end_flow` | `[process, source, sink, period, step, duration, value]` | `v_flow` of every ramp-limited arc at the last realized step: the ramp carry-in (`p_roll_continue_flow`, `dt_ramp_carry`). Keyed on `roll_end_step`: an override without it is ignored, one with another step raises. |
 | `roll_end_step` | `[period, step, duration]` (+ `end_rank, end_root, end_index, end_branch` once routed) | The last realized step, the one the next solve's first step continues from; the routing adds its position on the base timeline. |
 | `online_history` | `[process, period, step, startup, shutdown, duration, hours_to_end]` | The realized `v_startup` / `v_shutdown` that a minimum up / down time still covers after the solve: the last realized step and its predecessors along `dt_ramp_link`, each with `hours_to_end` (hours from its start to the end of the last realized step); inside a forecasts-only fan under the tied forecast's steps. Rebuilt into `uptime_carry` / `downtime_carry` at the next solve's steps that follow its `dt_ramp_carry` and injected on the `minimum_uptime` RHS / `minimum_downtime` LHS. |
-| `fix_online` | `[process, period, step, value]` | A `separate_dispatch` parent's committed `v_online` over the jump (from a forecast branch, unit count), pinned into the realization solve (`p_fix_online`, `online_fix_eq_*`); only `process_online_fix_in_uc` processes. |
 | `fix_storage_quantity` | `[node, period, step, p_fix_storage_quantity]` | Parent-imposed storage quota (hard equality). |
 | `fix_storage_price` | `[node, period, step, p_fix_storage_price]` | Parent's storage dual fed into `p_storage_state_reference_price`. |
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
@@ -1215,34 +1214,30 @@ slack.
 
 **Realization-solve carriers.** A realization solve (the deterministic
 solve after a stochastic one) takes the `PIN_FIELDS` carriers of its
-parent: the investments and `fix_online` (the NA-tied units online of the
-processes in `process_online_fix_in_uc`, `startup_method`
-*linear_fix_in_uc* / *integer_fix_in_uc*: `online_fix_eq_linear` /
-`online_fix_eq_integer`; the units online of *linear* and *integer*
-processes are re-decided). It does not take reserve: it meets the reserve
-requirements with its own data. A per-unit reserve pin was tried and
-removed; a later reserve-market stage that realizes reserve separately
-must handle why it failed: reserve provision has no cost, so the
-stochastic solve's per-unit allocation is degenerate (solver noise); an
-`==` pin is infeasible against the profile, storage-reserve and ramp rows
-when the realized data is lower; a requirement that varies with the data
-(stochastic `reservation`, dynamic, n-1) is set day-ahead in a real
-market, so the stage has to choose between the procured and the
-recomputed amount; and the per-unit day-ahead tie
-(`non_anticipativity_reserve`, kept) assumes non-transferable awards. Such
-a carrier (`fix_online` is the pattern) needs:
+parent: the investments (and, nested, the storage fixes). It decides the
+units online and the reserve again with its own data. A commitment that a
+later solve keeps is a market design's (`solve/_fix_ledger.py`: the fixes
+of a planning stage, held in the later stages as `p_fix_online`,
+`p_fix_flow`, `p_fix_reserve`), not a handoff carrier: the ledger keeps the
+fixes over their validity window, which outlives the next sub-solve. A
+per-unit reserve pin as a handoff carrier was tried and removed (reserve
+provision has no cost, so the stochastic solve's per-unit allocation is
+degenerate; an `==` pin is infeasible against the profile, storage-reserve
+and ramp rows when the realized data is lower); market stages fix reserve
+awards with their lowering rules and slack instead (`m3/spec.md`). A new
+pin carrier needs:
 
 - one row in `SolveHandoff._FIELDS`, `PIN_FIELDS`, `_FIELD_TO_KEY` and
   `_HANDOFF_EMPTY_SCHEMAS`, and a `handoff/...` key constant in
-  `preprocess/_provider_keys.py` (`HANDOFF_FIX_ONLINE`);
-- a producer: `online_tie_cells` / `reference_forecasts` are the pattern;
-- a FlexData field (`p_fix_online`) and its loader from the handoff key;
-- one entry in `flex_data.coarse_pin_varies`;
+  `preprocess/_provider_keys.py`;
+- a producer in `flex_data._handoff.build_handoff_from_solution`;
+- a FlexData field and its loader from the handoff key;
+- one entry in `flex_data.coarse_pin_varies` when it pins a variable of a
+  coarse process;
 - its constraint, with an `EQ.` header and a `CONSTRAINT_FAMILIES` entry in
   `autoscale/_layer2_types.py`;
 - the field in the `_reduce_detail` field list of the detail level that
-  leaves its variable out (`p_fix_online` sits with the online fields; a
-  reserve carrier goes in `RESERVE_FIELDS`).
+  leaves its variable out (a reserve carrier goes in `RESERVE_FIELDS`).
 
 ### How the fix_storage carriers enter the child solve
 
@@ -1563,8 +1558,8 @@ Behaviours to know:
 The non-anticipativity constraints (`add_dispatch_constraints`
 in `_non_anticipativity.py`) close the LP back together at the anchor period across
 sibling branches — the storage use (`v_flow` into a stochastic node), the first state and block
-starts (`v_state`), `v_online` and `v_reserve`; which of them a solve has is its role (`na_role`: `full`, `uc_only`
-for solve (1) of separate_dispatch, `market` for a roll of a stochastic planning stage, which adds
+starts (`v_state`), `v_online` and `v_reserve`; which of them a solve has is its role (`na_role`: `full`, or
+`market` for a roll of a stochastic planning stage, which ties only what its stage fixes and adds
 `non_anticipativity_flow`). The implementation pins the
 sibling-branch variables via Var renaming (`d → b`) so the engine's
 join routes the same Var through two key columns at once.
@@ -1572,7 +1567,7 @@ join routes the same Var through two key columns at once.
 ### Realization rolls
 
 A top-level rolling solve (or the realization stage of a market design) with `stochastic_branches` and an explicit
-`dispatch_realization_method` `within_solve` or `separate_dispatch`
+`dispatch_realization_method` `within_solve`
 (`_realization_tail.realization_roll_method`; not with an
 author-declared realization solve, nested solves or delayed units) is
 solved as realization rolls R_k (`roll_tail_plan` → `RollTail`, keyed on the
@@ -1582,11 +1577,11 @@ own name (the label), and after the jump looks ahead with every forecast
 made at the end of the jump (`roll_branch_rows`): each forecast copy `p_f`
 holds the steps after the jump, so the path of forecast f is the jump plus
 `p_f` (the trunk). A roll whose horizon ends with its jump is
-`deterministic` (realized data only). `within_solve`: R_k is the only solve
-of the roll. `separate_dispatch`: solve (1) is the stochastic solve over the
-forecasts made at the roll start and ties only the units online of
-`process_online_fix_in_uc` (`solve_data/na_online_fix_in_uc`, na role
-`uc_only`); its realization solve is R_k with the pins over the jump. Single
+`deterministic` (realized data only). R_k is the only solve of the roll. A
+commitment against the forecasts that a separate realization keeps is a
+market design (a stochastic planning stage fixing `online` of a group, and
+a `within_solve` realization stage whose rolls are R_k on the stage clock;
+the data version 89 upgrade writes it for `separate_dispatch`). Single
 solves keep the realization solve over their realized periods.
 
 A split roll (a jump that ends inside a period) gives the base period both
@@ -1618,10 +1613,12 @@ The last stage is the realization: it realizes its jumps.  A **planning stage** 
 does not record it in the `CarryRouter` and does not record the model-start storage level from it, so every roll
 starts from the realization's carriers.  Its rolling-storage instance bookkeeping (`_RollingStorage`, keyed by its
 own (stage, parent)) is kept.  A planning roll that no realization roll could use (delivery from the clock end, or
-after the last realization roll) is not made, so a design run ends with a realization roll.  Step 1b (the rolling
-separate_dispatch interleave) is independent of the stage clock: a stage cannot be `separate_dispatch`
-(`_market_config`), so a market design never reaches it; the stage clock interleaves the stochastic and the realizing
-rolls at their own cadences instead.
+after the last realization roll) is not made, so a design run ends with a realization roll.  Step 1b (the
+interleave of a rolling realization solve with its stochastic solve's rolls) is independent of the stage clock: a stage
+has no realization solve, so a market design never reaches it; the stage clock interleaves the stochastic and the
+realizing rolls at their own cadences instead.  A stage with `solve_mode` `single_solve` decides once (jump = horizon
+= `_market_config.ONCE`, infinity, set by `resolve_stage_modes`): one roll from its `decision_offset` to the clock
+end; it is left out of the nesting check.
 
 **Stochastic stages** (`m4/spec.md`).  A stage with `stochastic_branches` reads them by its
 `dispatch_realization_method` (deterministic: its realized branch).  A planning stage with `within_solve` fans out at
@@ -1663,8 +1660,8 @@ fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole un
 ≤ `maxOutputSum`, released below a lower / fixed profile; online: ≤ the units built and `online_limit_cells`, whole
 units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
 units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in
-`SolveState.current_fix_lowered`; `carried_obligations_yield_to_outages` follows (its pin cut then only acts on
-separate_dispatch pins, a market fix being capped already; its up-time carry cut stays); then
+`SolveState.current_fix_lowered`; `carried_obligations_yield_to_outages` follows (it cuts the carried up-time only; a
+market fix is capped already); then
 `market_min_time_rows_between_fixes` trims the min up / down look-backs whose start-ups or shut-downs follow from
 fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
 steps.  After the roll solves `native_run_model` calls `FixLedger.lower` (each covered clock step × after / before),

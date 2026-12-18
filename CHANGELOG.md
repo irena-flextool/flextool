@@ -1,8 +1,39 @@
 ## Release 4.9.0 (unreleased) — market stages (data version 89)
 
 Data version 89 adds the parameters of market stages to the extension *complex solves*, and the reserve parameter
-`realization_release_method` to the extension *reserves*. It writes no value: a migrated database solves the same
-model with the same results, and a database without these extensions gets none of them.
+`realization_release_method` to the extension *reserves*; a database without these extensions gets none of them.
+It turns `dispatch_realization_method` `separate_dispatch` into a market design and the `startup_method` members
+*linear_fix_in_uc* / *integer_fix_in_uc* into *linear* / *integer* (see Behaviour changes).
+
+### Behaviour changes — read before upgrading
+
+- **`separate_dispatch` is a two-stage market design.**  The upgrade to data version 89 makes every solve with
+  `dispatch_realization_method` `separate_dispatch` a market design, in the alternative that had the method: its
+  `solve_mode` is `market_design` and its `market_stages` are two new solves, `<solve>_uc` (the stochastic stage,
+  `dispatch_realization_method` `within_solve`, `fixes` `online` → the new group `fix_in_uc`) and `<solve>_dispatch`
+  (the realization, `within_solve`); both copy every other value of the solve in every alternative.  The group
+  `fix_in_uc` holds the units and connections that had a `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*,
+  active in each alternative where they had it (an entity alternative), so in every scenario it holds the units
+  whose units online the realization kept.  A single (non-rolling) solve becomes the same design with single-solve
+  stages: a stage with `solve_mode` `single_solve` decides once, with one roll over the design's whole time (new).
+  The results are the same as before, roll by roll: the stochastic stage's roll k is the old solve (1) of roll k, the
+  realization stage's roll k the old realization roll (`<solve>__realized_dispatch_roll_k` is now
+  `<solve>_dispatch_roll_k`), except that the minimum up and down time rows between two fixed time steps are left
+  out (market stages do that; the fixing stage respected them) and that a solution with the same cost may differ
+  where it is not unique (with storage, a roll can then hand a different state to the next roll, whose objective
+  changes).  The stochastic stage writes no results (as before, the realization's results are the
+  run's).  On an investment solve, where `separate_dispatch` did nothing (warning W-0640, now retired), and on a
+  solve that contains solves, where it stopped the run, it becomes `within_solve`.  The upgrade prints each
+  solve it changed and installs the extensions *complex solves* and *stochastics* where a database with such a solve
+  lacks them.  Notice W-0636 (4.7.0, about the first solve of `separate_dispatch`) is retired with the method.
+- **`startup_method` *linear_fix_in_uc* and *integer_fix_in_uc* are now *linear* and *integer*.**  Outside a
+  `separate_dispatch` solve they acted only in a realization solve: one that FlexTool adds after a single
+  `within_solve` solve with a `realized: yes` branch, after a rolling `within_solve` solve in a model with delayed
+  units, or one you declare after a stochastic solve.  Such a realization solve now keeps only the investments of its
+  stochastic solve and decides the units online again with the realized data, as it already did for *linear* and
+  *integer* units (note W-0588 says so).  To keep a commitment made against the forecasts, make the solve a market
+  design (a stochastic stage that fixes `online` of a group, and a realization stage; see "Commitment against the
+  forecasts, then the realized dispatch" in How to use stochastics).  The upgrade prints the values it changed.
 
 ### New features
 
@@ -65,16 +96,14 @@ model with the same results, and a database without these extensions gets none o
   fixed still limits the reserve held on that flow (by the whole ramp room).  In Excel the parameter is on the new
   sheet `reserve`.
 - **Stochastic market stages.**  A stage with `stochastic_branches` and `dispatch_realization_method` `within_solve`
-  solves forecasts (without a method it reads only its `realized: yes` branch, as any solve; `separate_dispatch` on a
-  stage is refused: the stages are the separate dispatch).  Each roll of a stochastic stage other than the realization
+  solves forecasts (without a method it reads only its `realized: yes` branch, as any solve).  Each roll of a stochastic stage other than the realization
   solves the forecasts made at its decision time and fixes only what they all share: what its `fixes` select (units
   online, reserve awards, flows) is the same in every forecast from the decision to the end of its jump or of its
   fixing window, whichever is later — no new parameter — while the rest (storage use, the units it does not fix) is
   decided per forecast (also a flow with a `lower_limit` or `fixed` profile, and a time step an earlier fix holds
   already).  A stochastic realization stage realizes each jump with the `realized: yes` branch and looks
   ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
-  each forecast.  A day-ahead stage over forecasts with a real-time stage gives the same results as the equivalent
-  rolling `separate_dispatch` solve.
+  each forecast.
 
 ## Release 4.8.0 (unreleased) — storages get their own class; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
 
