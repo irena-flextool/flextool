@@ -22,7 +22,7 @@ from tkinter import ttk
 
 logger = logging.getLogger(__name__)
 
-#: The main window's ``bind_all`` shortcuts (``main_window.py``) that must not fire from a dialog.  Its single-key
+#: The main window's ``bind_all`` shortcuts (``main_window``) that must not fire from a dialog.  Its single-key
 #: shortcuts are bound on the main window's own tag, which a dialog's widgets do not carry.
 SHIELDED_KEYS = ("<F9>", "<Alt-Key-c>", "<Control-Key-a>", "<Control-Key-A>")
 #: How long the deferred grab is retried, and the step between tries.
@@ -38,7 +38,7 @@ def install_shield(toplevel: tk.Misc) -> None:
 
 
 def centre_on(dialog: tk.Toplevel, parent: tk.Misc) -> None:
-    """Place *dialog* in the middle of *parent* (``main_window.py``'s dialogs do the same)."""
+    """Place *dialog* in the middle of *parent* (``main_window``'s dialogs do the same)."""
     try:
         dialog.update_idletasks()
         px, py = parent.winfo_rootx(), parent.winfo_rooty()

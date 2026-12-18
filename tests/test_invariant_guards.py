@@ -127,7 +127,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/export_to_tabular/excel_writer.py": 3570,
     "flextool/gui/dialogs/plot_settings_picker.py": 2215,
     "flextool/gui/execution_manager.py": 2080,
-    "flextool/gui/main_window.py": 6943,
     "flextool/gui/result_viewer.py": 4662,
     "flextool/input_derivation/_validators.py": 3303,
     "flextool/plot_outputs/plan.py": 1869,

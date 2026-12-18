@@ -26,6 +26,7 @@ import pytest
 from flextool.cli.cmd_run_flextool import build_parser
 from flextool.gui import execution_manager as em
 from flextool.gui import main_window as mw
+from flextool.gui.main_window import _scenario_lists
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.cli_format import format_cmd_for_log, terminal_command
 from flextool.gui.data_models import ProjectSettings
@@ -567,7 +568,7 @@ def test_the_executed_list_unchecks_and_refuses_rows_whose_run_did_not_succeed(p
     host.current_project = project.name
     host._open_run_log = MethodType(mw.MainWindow._open_run_log, host)
     host._view_scenario_plots = lambda *a: pytest.fail("the result viewer was opened for a failed run")
-    monkeypatch.setattr(mw, "get_projects_dir", lambda: project.parent)
+    monkeypatch.setattr(_scenario_lists, "get_projects_dir", lambda: project.parent)
     mw.MainWindow._open_executed_row(host, rows["bad"])
     (window,) = [w for w in tk_root.winfo_children() if isinstance(w, tk.Toplevel)]
     text = window._text.get("1.0", "end")
@@ -595,7 +596,7 @@ def test_the_run_log_window_shows_a_long_log_as_its_head_and_tail(project, tk_ro
     mw.MainWindow._refresh_executed_scenarios(host)
     rows = {host.executed_tree.set(iid, "scenario_name"): iid for iid in host.executed_tree.get_children()}
     host.current_project = project.name
-    monkeypatch.setattr(mw, "get_projects_dir", lambda: project.parent)
+    monkeypatch.setattr(_scenario_lists, "get_projects_dir", lambda: project.parent)
     mw.MainWindow._open_run_log(host, rows["bad"])
     (window,) = [w for w in tk_root.winfo_children() if isinstance(w, tk.Toplevel)]
     lines = window._text.get("1.0", "end").splitlines()
@@ -620,8 +621,8 @@ def test_scan_survives_a_malformed_or_unreadable_status(project):
     assert set(rows) == {"good", "bad", "old", "live", "csv", "shape", "cut"}
     assert {name for name, info in rows.items() if info.checkable} == {"good", "old"}
     # Wrong shape: damaged (a cross).  Cut short just now: probably being written (an ellipsis).
-    assert (rows["shape"].run_state, mw.row_check_glyph(rows["shape"], False)) == ("malformed", "\u2717")
-    assert (rows["cut"].run_state, mw.row_check_glyph(rows["cut"], False)) == ("unreadable", "\u2026")
+    assert (rows["shape"].run_state, _scenario_lists.row_check_glyph(rows["shape"], False)) == ("malformed", "\u2717")
+    assert (rows["cut"].run_state, _scenario_lists.row_check_glyph(rows["cut"], False)) == ("unreadable", "\u2026")
     assert rows["cut"].unusable_reason == ("the run record could not be read (it may be being written); try again "
                                            "in a moment")
 

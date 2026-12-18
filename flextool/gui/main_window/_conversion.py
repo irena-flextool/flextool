@@ -1,0 +1,919 @@
+"""Conversion between xlsx and sqlite, the xlsx version update, CLI and auxiliary jobs, pre-conversion before a run and
+file conflicts.
+
+A mixin of :class:`flextool.gui.main_window.MainWindow`.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
+from flextool.gui.project_utils import get_projects_dir
+from flextool.gui.settings_io import save_project_settings
+from flextool.gui.data_models import ScenarioInfo
+from flextool.gui.dialogs import message_box
+from flextool.gui.error_handling import safe_callback
+from flextool.sqlite_url import sqlite_url_string
+from flextool.gui.main_window._helpers import _DOCS_EXCEL, _DOCS_TROUBLESHOOTING, logger
+
+
+def _unlink_sqlite(db_path: Path) -> None:
+    """Delete an SQLite file and its WAL/SHM journals, retrying on Windows lock errors.
+
+    On Windows, SQLAlchemy's connection pool may briefly hold file handles
+    after a ``DatabaseMapping`` context manager exits (the engine is not
+    disposed in ``__exit__``).  A short retry loop lets the GC and OS
+    release the handles before we give up.
+    """
+    import gc
+    import time
+
+    for path in (db_path, db_path.with_suffix(".sqlite-wal"), db_path.with_suffix(".sqlite-shm")):
+        if not path.exists():
+            continue
+        for attempt in range(5):
+            try:
+                path.unlink()
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                gc.collect()
+                time.sleep(0.5)
+
+
+class ConversionMixin:
+    """The main window's file conversions and auxiliary jobs."""
+
+    # ── Convert button handler ──────────────────────────────────────
+
+    @safe_callback
+    def _on_convert_source(self) -> None:
+        """Convert the selected input source between xlsx and sqlite formats."""
+        if not self.input_source_mgr or not self.current_project:
+            return
+
+        selected = self._get_selected_sources()
+        if len(selected) != 1:
+            return
+
+        source_name, _status = selected[0]
+        ext = Path(source_name).suffix.lower()
+
+        if ext == ".xlsx":
+            self._convert_xlsx_to_sqlite(source_name)
+        elif ext == ".sqlite":
+            self._convert_sqlite_to_xlsx(source_name)
+
+    # ── Conversion: xlsx → sqlite ────────────────────────────────
+
+    def _convert_xlsx_to_sqlite(
+        self, source_name: str, confirm: bool = True,
+        copied_to_input_sources: bool = False,
+    ) -> None:
+        """Convert an xlsx input source to sqlite format via subprocess.
+
+        Args:
+            source_name: Name of the xlsx file in ``input_sources/``.
+            confirm: If True (default), ask the user to confirm before
+                converting.  Set to False when the caller has already
+                obtained confirmation (e.g. from the add-dialog).
+            copied_to_input_sources: True when the file was just copied into
+                ``input_sources/`` (the add-dialog copy option), so the log
+                opens by stating that.
+        """
+        project_path = get_projects_dir() / self.current_project
+        input_dir = project_path / "input_sources"
+        xlsx_path = input_dir / source_name
+
+        if not xlsx_path.exists():
+            self._tell_file_missing(xlsx_path)
+            return
+
+        stem = Path(source_name).stem
+        target_sqlite = input_dir / f"{stem}.sqlite"
+
+        # Ask first: the conflict answer below replaces or renames a file, which a Cancel here must not do.
+        if confirm and message_box.ask(
+            self, "Convert to a database?",
+            f"'{source_name}' becomes a database input source. The Excel file is moved to the 'converted' "
+            "folder, so nothing is lost.",
+            buttons=(("Convert", "convert"), ("Cancel", None)), docs=_DOCS_EXCEL,
+        ) != "convert":
+            return
+
+        # Check if target already exists in input_sources/
+        if not self._resolve_file_conflict(target_sqlite):
+            return
+
+        # Convert into a working file that lives OUTSIDE input_sources/ (the
+        # only directory the input-source scan reads), then publish it to the
+        # real name with an atomic rename once it is fully imported and
+        # migrated.  Until then a refresh can never see — and therefore never
+        # open — a half-written database underneath the migration.  Same
+        # filesystem (both under the project) keeps the rename atomic.
+        work_dir = project_path / "intermediate"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        work_sqlite = work_dir / f"{stem}.convert.sqlite"
+        work_sqlite.unlink(missing_ok=True)  # clear any leftover from a crash
+        target_db_url = sqlite_url_string(work_sqlite)
+
+        # Detect Excel format / version and initialize DB with the right template
+        from flextool.process_inputs import (
+            detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
+            MIN_SUPPORTED_SPECIFICATION_VERSION,
+            read_specification_changelog_version,
+            unsupported_specification_message,
+        )
+        info = detect_excel_format(xlsx_path)
+
+        # Reject specification Excels whose template layout predates the
+        # importer before doing any work (clean message instead of a buried
+        # subprocess failure).
+        changelog_version: int | None = None
+        if info.format == ExcelFormat.SPECIFICATION:
+            changelog_version = read_specification_changelog_version(xlsx_path)
+            if (
+                changelog_version is not None
+                and changelog_version < MIN_SUPPORTED_SPECIFICATION_VERSION
+            ):
+                message_box.tell(
+                    self, "This Excel layout is too old to import",
+                    unsupported_specification_message(changelog_version),
+                    kind="error", docs=_DOCS_EXCEL,
+                )
+                return
+
+        # The template, the pre-migration, the importer and the final migration of this workbook's format.
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
+        try:
+            plan = plan_workbook_import(xlsx_path, info)
+        except UnknownWorkbook as exc:
+            message_box.tell(self, "FlexTool does not recognise this Excel file", str(exc), kind="error",
+                             docs=_DOCS_EXCEL)
+            return
+        needs_migration = plan.migrate_after
+
+        # Narrate the plan so the log explains what is happening.
+        plan_lines: list[str] = []
+        if copied_to_input_sources:
+            plan_lines.append(
+                f"'{source_name}' copied to the input_sources folder."
+            )
+        if info.format == ExcelFormat.SPECIFICATION:
+            detected = f"v{changelog_version}" if changelog_version is not None else "an older version"
+            plan_lines += [
+                f"Detected FlexTool specification (3.x) input, layout {detected}.",
+                "Step 1: import to SQLite using the legacy (pre-v25) importer.",
+                f"Step 2: migrate the database to the current version "
+                f"({CURRENT_FLEXTOOL_DB_VERSION}).",
+            ]
+        elif info.format == ExcelFormat.OLD_V2:
+            plan_lines += [
+                "Detected FlexTool 2.x (.xlsm) input.",
+                "Step 1: import to SQLite using the FlexTool 2.x importer.",
+                f"Step 2: migrate the database to the current version "
+                f"({CURRENT_FLEXTOOL_DB_VERSION}).",
+            ]
+        elif needs_migration:
+            ver = f"v{info.version}" if info.version is not None else "an older version"
+            plan_lines += [
+                f"Detected self-describing input ({ver}).",
+                "Step 1: import to SQLite.",
+                f"Step 2: migrate the database to the current version "
+                f"({CURRENT_FLEXTOOL_DB_VERSION}).",
+            ]
+        else:
+            plan_lines += ["Detected current-version input; importing to SQLite."]
+        intro = "\n".join(plan_lines)
+
+        # The final migration to current happens after the import (_run_conversion_subprocess).
+        try:
+            prepare_import_database(plan, work_sqlite)
+        except FileNotFoundError as exc:
+            message_box.tell(
+                self, "FlexTool's template file is missing",
+                f"{exc} The installation may be incomplete.", kind="error", docs=_DOCS_TROUBLESHOOTING,
+            )
+            return
+
+        cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, target_db_url)]
+        if info.format == ExcelFormat.OLD_V2:
+            # The sensitivities must be written before the migration, inside
+            # the same import, so the optional master workbook is asked now.
+            from flextool.gui.dialogs.add_dialog import ask_old_flextool_master
+            master_path = ask_old_flextool_master(
+                self, xlsx_path.parent, self.winfo_width(),
+                self.winfo_screenheight(),
+            )
+            if master_path is False:
+                work_sqlite.unlink(missing_ok=True)
+                return
+            if master_path is not None:
+                cmd += ["--master", str(master_path)]
+
+        # Build version note for the log window.  For specification Excels the
+        # meaningful version is the changelog (layout) version, not info.version
+        # (which is the fixed v25 schema they import against).
+        version_note: str | None = None
+        layout_version = (
+            changelog_version if info.format == ExcelFormat.SPECIFICATION
+            else info.version
+        )
+        if layout_version is not None and layout_version < CURRENT_FLEXTOOL_DB_VERSION:
+            version_note = (
+                f"Note: the source Excel '{source_name}' uses the older v{layout_version} "
+                f"input layout; it has been moved to the 'converted' folder. The "
+                f"imported database has been migrated to the current FlexTool version "
+                f"(v{CURRENT_FLEXTOOL_DB_VERSION}). To get an Excel in the current "
+                f"format, export this database back to xlsx."
+            )
+
+        self._run_conversion_subprocess(
+            cmd, source_name, xlsx_path, work_sqlite,
+            f"Convert: {source_name} \u2192 sqlite",
+            migrate_db_path=str(work_sqlite) if needs_migration else None,
+            version_note=version_note,
+            publish_path=target_sqlite,
+            intro=intro,
+        )
+
+    # ── Update xlsx version via round-trip ───────���──────────────
+
+    def _update_xlsx_version(self, source_name: str) -> None:
+        """Migrate an older xlsx to the current version in-place.
+
+        Round-trips through a temporary SQLite database:
+        old xlsx → temp sqlite (import + migrate) → updated xlsx.
+        """
+        from flextool.gui.execution_manager import JobType
+        from flextool.process_inputs import (
+            detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
+        )
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
+
+        project_path = get_projects_dir() / self.current_project
+        input_dir = project_path / "input_sources"
+        xlsx_path = input_dir / source_name
+
+        if not xlsx_path.exists():
+            self._tell_file_missing(xlsx_path)
+            return
+
+        info = detect_excel_format(xlsx_path)
+        flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
+        try:
+            plan = plan_workbook_import(xlsx_path, info)
+        except UnknownWorkbook as exc:
+            message_box.tell(self, "FlexTool does not recognise this Excel file", str(exc), kind="error",
+                             docs=_DOCS_EXCEL)
+            return
+        if info.format == ExcelFormat.SELF_DESCRIBING and not plan.migrate_after:
+            return      # already current: nothing to do
+
+        # Create a temporary directory for the intermediate sqlite
+        import tempfile
+        tmp_dir = Path(tempfile.mkdtemp(prefix="flextool_update_"))
+        tmp_sqlite = tmp_dir / "temp_import.sqlite"
+        tmp_db_url = sqlite_url_string(tmp_sqlite)
+        import_cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, tmp_db_url)]
+
+        export_cmd = [
+            sys.executable, SAFE_PATH_FLAG, "-m",
+            "flextool.cli.cmd_export_to_tabular",
+            tmp_db_url,
+            str(xlsx_path),
+            "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
+        ]
+
+        # Initialize the temp database (and migrate it up to the workbook's version)
+        prepare_import_database(plan, tmp_sqlite)
+
+        # Set up execution job
+        self._ensure_execution_mgr()
+        if self.execution_mgr is None:
+            return
+
+        job = self.execution_mgr.add_auxiliary_job(
+            JobType.CONVERSION,
+            f"Update: {source_name} \u2192 version {CURRENT_FLEXTOOL_DB_VERSION}",
+            f"format_convert:{source_name}",
+        )
+        mgr = self.execution_mgr
+        mgr.append_stdout(job.job_id, f"Updating {source_name} to version {CURRENT_FLEXTOOL_DB_VERSION}\n")
+        mgr.append_stdout(job.job_id, "Step 1: Import into temporary database")
+        mgr.append_stdout(job.job_id, " ".join(import_cmd))
+        mgr.append_stdout(job.job_id, "")
+
+        self._open_or_raise_execution_window()
+        if self.execution_window is not None:
+            self.execution_window.select_job(job.job_id)
+
+        def _worker() -> None:
+            import shutil as _shutil
+            success = False
+            try:
+                env = child_env(PYTHONUNBUFFERED="1")
+
+                # Step 1: import old Excel into temp sqlite
+                proc = subprocess.Popen(
+                    import_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
+                )
+                with mgr._lock:
+                    job.process = proc
+                for line in proc.stdout:  # type: ignore[union-attr]
+                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
+                proc.wait()
+
+                if proc.returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nImport failed (exit code {proc.returncode}).")
+                    return
+
+                # Step 2: migrate temp sqlite to current version
+                mgr.append_stdout(job.job_id, "\nStep 2: Migrating database to current version...")
+                try:
+                    from flextool.update_flextool.db_migration import migrate_database as _migrate
+                    _migrate(str(tmp_sqlite), keep_copy=False)
+                    mgr.append_stdout(job.job_id, "Database migration completed.")
+                except Exception as mig_exc:
+                    mgr.append_stdout(job.job_id, f"Database migration failed: {mig_exc}")
+                    return
+
+                # The workbook is rewritten in place: a migration that crosses the version keeping a copy keeps
+                # the workbook as it was (FlexTool 4.7 can still read it).
+                from flextool.update_flextool.migration_backup import (
+                    KEPT_COPY_VERSION,
+                    keeps_copy,
+                    kept_workbook_path,
+                )
+                if (info.version is not None and keeps_copy(xlsx_path)
+                        and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION):
+                    kept = kept_workbook_path(xlsx_path, info.version)
+                    _shutil.copy2(xlsx_path, kept)
+                    mgr.append_stdout(job.job_id, f"\nThe workbook before the update is kept as {kept.name}.")
+
+                # Step 3: export back to Excel
+                mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
+                mgr.append_stdout(job.job_id, " ".join(export_cmd))
+                proc2 = subprocess.Popen(
+                    export_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
+                )
+                with mgr._lock:
+                    job.process = proc2
+                for line in proc2.stdout:  # type: ignore[union-attr]
+                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
+                proc2.wait()
+
+                if proc2.returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {proc2.returncode}).")
+                    return
+
+                success = True
+                mgr.append_stdout(
+                    job.job_id,
+                    f"\nSuccessfully updated {source_name} to version {CURRENT_FLEXTOOL_DB_VERSION}.",
+                )
+            except Exception as exc:
+                logger.error("Version update failed: %s", exc, exc_info=True)
+                mgr.append_stdout(job.job_id, f"\nError: {exc}")
+            finally:
+                # Clean up temp directory
+                try:
+                    _shutil.rmtree(tmp_dir, ignore_errors=True)
+                except Exception:
+                    pass
+
+            mgr.finish_job(job.job_id, success)
+            self.post_to_main(self._refresh_input_sources)
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
+    # ── Conversion: sqlite → xlsx ────────────────────────────────
+
+    def _convert_sqlite_to_xlsx(self, source_name: str) -> None:
+        """Convert a sqlite input source to xlsx format via subprocess."""
+        project_path = get_projects_dir() / self.current_project
+        input_dir = project_path / "input_sources"
+        sqlite_path = input_dir / source_name
+
+        if not sqlite_path.exists():
+            self._tell_file_missing(sqlite_path)
+            return
+
+        stem = Path(source_name).stem
+        target_xlsx = input_dir / f"{stem}.xlsx"
+
+        # Ask first: the conflict answer below replaces or renames a file, which a Cancel here must not do.
+        if message_box.ask(
+            self, "Convert to Excel?",
+            f"'{source_name}' becomes an Excel input source. The database is moved to the 'converted' folder, "
+            "so nothing is lost.",
+            buttons=(("Convert", "convert"), ("Cancel", None)), docs=_DOCS_EXCEL,
+        ) != "convert":
+            return
+
+        if not self._resolve_file_conflict(target_xlsx):
+            return
+
+        db_url = sqlite_url_string(sqlite_path)
+        cmd = [
+            sys.executable, SAFE_PATH_FLAG, "-m",
+            "flextool.cli.cmd_export_to_tabular",
+            db_url,
+            str(target_xlsx),
+            "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
+        ]
+
+        self._run_conversion_subprocess(
+            cmd, source_name, sqlite_path, target_xlsx,
+            f"Convert: {source_name} \u2192 xlsx",
+        )
+
+    # ── Conversion subprocess runner ─────────────────────────────
+
+    def _run_conversion_subprocess(
+        self,
+        cmd: list[str],
+        source_name: str,
+        source_path: Path,
+        target_path: Path,
+        description: str,
+        migrate_db_path: str | None = None,
+        version_note: str | None = None,
+        publish_path: Path | None = None,
+        intro: str | None = None,
+    ) -> None:
+        """Run a conversion command as an auxiliary job in the execution window.
+
+        After the subprocess completes, optionally runs database migration,
+        then moves the source to converted/ and refreshes the input sources.
+        """
+        from flextool.gui.execution_manager import JobType
+
+        self._ensure_execution_mgr()
+        if self.execution_mgr is None:
+            return
+
+        job = self.execution_mgr.add_auxiliary_job(
+            JobType.CONVERSION,
+            description,
+            f"format_convert:{source_name}",
+        )
+
+        flextool_root = get_projects_dir().parent
+        cmd_str = " ".join(cmd)
+        self.execution_mgr.append_stdout(job.job_id, f"Converting {description}\n")
+        if intro:
+            self.execution_mgr.append_stdout(job.job_id, intro)
+            self.execution_mgr.append_stdout(job.job_id, "")
+        self.execution_mgr.append_stdout(job.job_id, cmd_str)
+        self.execution_mgr.append_stdout(job.job_id, "")
+
+        self._open_or_raise_execution_window()
+        if self.execution_window is not None:
+            self.execution_window.select_job(job.job_id)
+
+        mgr = self.execution_mgr  # capture for thread
+        from flextool.update_flextool import (
+            FLEXTOOL_DB_VERSION as CURRENT_FLEXTOOL_DB_VERSION,
+        )
+
+        def _worker() -> None:
+            success = False
+            try:
+                env = child_env(PYTHONUNBUFFERED="1")
+                proc = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
+                )
+                with mgr._lock:
+                    job.process = proc
+
+                for line in proc.stdout:  # type: ignore[union-attr]
+                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
+
+                proc.wait()
+                success = proc.returncode == 0
+                failed_stage = None if success else "import"
+
+                if success and migrate_db_path:
+                    mgr.append_stdout(
+                        job.job_id,
+                        "\n=== Step 1 complete: data imported into the SQLite "
+                        "database. ===\n"
+                        "=== Step 2: migrating the database schema to the "
+                        "current version. ===",
+                    )
+
+                    def _mig_progress(curr: int, target: int, nxt: int) -> None:
+                        mgr.append_stdout(
+                            job.job_id,
+                            f"  schema migration: v{curr} → v{nxt} (target v{target})",
+                        )
+
+                    try:
+                        from flextool.update_flextool.db_migration import migrate_database
+                        migrate_database(migrate_db_path, progress_callback=_mig_progress, keep_copy=False)
+                        mgr.append_stdout(
+                            job.job_id,
+                            f"Schema migration complete "
+                            f"(database is now at v{CURRENT_FLEXTOOL_DB_VERSION}).",
+                        )
+                    except Exception as exc:
+                        success = False
+                        failed_stage = "migration"
+                        mgr.append_stdout(job.job_id, f"Schema migration failed: {exc}")
+
+                # Publish atomically: the fully-imported, fully-migrated
+                # working file takes its real name only now.  Readers (the
+                # input-source scan) therefore never observed a partial DB.
+                final_path = target_path
+                if success and publish_path is not None:
+                    try:
+                        os.replace(target_path, publish_path)
+                        final_path = publish_path
+                    except OSError as exc:
+                        success = False
+                        failed_stage = "publish"
+                        mgr.append_stdout(
+                            job.job_id,
+                            f"Could not publish the converted database: {exc}",
+                        )
+
+                if success:
+                    published_name = (
+                        publish_path.name if publish_path is not None
+                        else final_path.name
+                    )
+                    mgr.append_stdout(
+                        job.job_id,
+                        f"\nDone — '{source_name}' imported and migrated. "
+                        f"Input source '{published_name}' is ready.",
+                    )
+                    if version_note:
+                        mgr.append_stdout(job.job_id, f"\n{version_note}")
+                elif failed_stage in ("migration", "publish"):
+                    mgr.append_stdout(
+                        job.job_id,
+                        "\nConversion failed after import. If the database might "
+                        "be open elsewhere (a Spine DB editor or another FlexTool "
+                        "window), close it and convert again.",
+                    )
+                else:
+                    mgr.append_stdout(
+                        job.job_id,
+                        f"\nConversion failed during import (exit code {proc.returncode}).",
+                    )
+            except Exception as exc:
+                logger.error("Conversion subprocess failed: %s", exc, exc_info=True)
+                mgr.append_stdout(job.job_id, f"\nError: {exc}")
+                final_path = target_path
+
+            mgr.finish_job(job.job_id, success)
+            self.post_to_main(self._conversion_finished,
+                              success, source_name, source_path, final_path)
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
+    def _run_cli_job(
+        self,
+        steps: list[list[str]],
+        *,
+        job_type,
+        description: str,
+        action_key: str,
+        cwd: Path | None = None,
+        intro: str | None = None,
+        on_finish=None,
+    ) -> None:
+        """Run one or more subprocess steps as a single auxiliary Execution job.
+
+        Steps run in order, with combined stdout/stderr streamed to the job
+        log; the first non-zero exit aborts the rest. When the job ends,
+        *on_finish* (if given) is invoked on the Tk main thread with the
+        overall success flag. Generic counterpart to
+        :meth:`_run_conversion_subprocess` for commands with no file-move
+        bookkeeping (e.g. self-update, toolbox install).
+        """
+        self._ensure_execution_mgr()
+        if self.execution_mgr is None:
+            return
+
+        job = self.execution_mgr.add_auxiliary_job(job_type, description, action_key)
+        mgr = self.execution_mgr
+        if intro:
+            mgr.append_stdout(job.job_id, intro)
+
+        self._open_or_raise_execution_window()
+        if self.execution_window is not None:
+            self.execution_window.select_job(job.job_id)
+
+        cwd_str = str(cwd) if cwd is not None else None
+
+        def _worker() -> None:
+            success = True
+            collected: list[str] = []
+            try:
+                # pip / git steps: the pip steps carry -P themselves; no PYTHONSAFEPATH here (removed if this
+                # process has it), because pip runs the setup scripts of packages it builds, and those may need
+                # their own folder on sys.path.
+                env = pip_env(PYTHONUNBUFFERED="1")
+                for step in steps:
+                    mgr.append_stdout(job.job_id, "$ " + " ".join(step))
+                    proc = subprocess.Popen(
+                        step, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, bufsize=1, cwd=cwd_str, env=env,
+                    )
+                    with mgr._lock:
+                        job.process = proc
+                    for line in proc.stdout:  # type: ignore[union-attr]
+                        text = line.rstrip("\n")
+                        collected.append(text)
+                        mgr.append_stdout(job.job_id, text)
+                    proc.wait()
+                    if proc.returncode != 0:
+                        success = False
+                        mgr.append_stdout(
+                            job.job_id,
+                            f"\nStep failed (exit code {proc.returncode}); stopping.",
+                        )
+                        break
+            except Exception as exc:
+                logger.error("CLI job '%s' failed: %s", action_key, exc, exc_info=True)
+                mgr.append_stdout(job.job_id, f"\nError: {exc}")
+                success = False
+
+            mgr.finish_job(job.job_id, success)
+            if on_finish is not None:
+                self.post_to_main(on_finish, success, "\n".join(collected))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _conversion_finished(
+        self,
+        success: bool,
+        source_name: str,
+        source_path: Path,
+        target_path: Path,
+    ) -> None:
+        """Handle post-conversion tasks on the main thread."""
+        if not success:
+            if target_path.exists():
+                try:
+                    target_path.unlink()
+                except OSError:
+                    pass
+            return
+
+        project_path = get_projects_dir() / self.current_project
+        converted_dir = project_path / "converted"
+        moved = self._move_to_converted(source_path, converted_dir)
+
+        if moved and source_name in self.project_settings.input_source_numbers:
+            del self.project_settings.input_source_numbers[source_name]
+            save_project_settings(project_path, self.project_settings)
+
+        self._refresh_input_sources()
+
+    # ── xlsx pre-conversion pipeline (before execution) ──────────
+
+    def _start_xlsx_preconversion(self, scenarios: list[ScenarioInfo]) -> None:
+        """Convert unique xlsx sources to intermediate sqlite, then dispatch jobs.
+
+        Each source gets its own auxiliary job entry in the execution window.
+        """
+        project_path = get_projects_dir() / self.current_project
+        intermediate_dir = project_path / "intermediate"
+        intermediate_dir.mkdir(parents=True, exist_ok=True)
+
+        # Always reconvert — the user may have edited the xlsx since last run.
+        seen: set[str] = set()
+        queue: list[tuple[str, Path]] = []
+        for s in scenarios:
+            if s.source_name not in seen:
+                seen.add(s.source_name)
+                self.execution_mgr._converted_xlsx.discard(s.source_name)
+                xlsx_path = self.execution_mgr._resolve_source_path(s.source_name)
+                queue.append((s.source_name, xlsx_path))
+
+        self._xlsx_pending_scenarios = list(scenarios)
+
+        if not queue:
+            self._xlsx_preconversion_done(success=True)
+            return
+
+        self._xlsx_conversion_queue = queue
+        self._xlsx_converting_sources = {name for name, _ in queue}
+        self._update_available_scenario_tags()
+
+        # Show progress in the execution window
+        self._open_or_raise_execution_window()
+        self._xlsx_convert_next()
+
+    def _xlsx_convert_next(self) -> None:
+        """Convert the next xlsx source in the queue."""
+        from flextool.gui.execution_manager import JobType
+
+        if not self._xlsx_conversion_queue:
+            self._xlsx_preconversion_done(success=True)
+            return
+
+        source_name, xlsx_path = self._xlsx_conversion_queue.pop(0)
+        project_path = get_projects_dir() / self.current_project
+        stem = Path(source_name).stem
+        db_path = project_path / "intermediate" / f"{stem}.sqlite"
+        target_db_url = sqlite_url_string(db_path)
+
+        if db_path.exists():
+            _unlink_sqlite(db_path)
+
+        # The template, the pre-migration, the importer and the final migration of this workbook's format.
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
+        flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
+
+        # Create auxiliary job in the execution window
+        job = self.execution_mgr.add_auxiliary_job(
+            JobType.CONVERSION,
+            f"Convert: {source_name}",
+            f"conversion:{source_name}",
+            insert_before_source=source_name,
+        )
+        try:
+            plan = plan_workbook_import(xlsx_path)
+            prepare_import_database(plan, db_path)
+        except (UnknownWorkbook, FileNotFoundError) as exc:
+            self.execution_mgr.append_stdout(job.job_id, str(exc))
+            self.execution_mgr.finish_job(job.job_id, False)
+            self._xlsx_preconversion_done(success=False)
+            return
+        cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, target_db_url)]
+        migrate_db_path = str(db_path) if plan.migrate_after else None
+
+        self.execution_mgr.append_stdout(job.job_id, f"Converting {source_name} ...")
+        self.execution_mgr.append_stdout(job.job_id, " ".join(cmd))
+        self.execution_mgr.append_stdout(job.job_id, "")
+
+        self._open_or_raise_execution_window()
+        if self.execution_window is not None:
+            self.execution_window.select_job(job.job_id)
+
+        def _worker() -> None:
+            success = False
+            try:
+                env = child_env(PYTHONUNBUFFERED="1")
+                proc = subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
+                )
+                with self.execution_mgr._lock:
+                    job.process = proc
+
+                for line in proc.stdout:  # type: ignore[union-attr]
+                    self.execution_mgr.append_stdout(job.job_id, line.rstrip("\n"))
+
+                proc.wait()
+                success = proc.returncode == 0
+
+                if success and migrate_db_path:
+                    self.execution_mgr.append_stdout(job.job_id, "\nMigrating database...")
+                    try:
+                        from flextool.update_flextool.db_migration import migrate_database
+                        migrate_database(migrate_db_path, keep_copy=False)
+                        self.execution_mgr.append_stdout(job.job_id, "Migration completed.")
+                    except Exception as exc:
+                        self.execution_mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
+                        success = False
+
+                status = "succeeded" if success else f"failed (exit code {proc.returncode})"
+                self.execution_mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")
+            except Exception as exc:
+                self.execution_mgr.append_stdout(job.job_id, f"\nError: {exc}")
+
+            self.execution_mgr.finish_job(job.job_id, success)
+            self.post_to_main(self._xlsx_one_source_finished, source_name, success)
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
+    def _xlsx_one_source_finished(self, source_name: str, success: bool) -> None:
+        """Called on main thread when one xlsx source conversion finishes."""
+        if success:
+            self.execution_mgr._converted_xlsx.add(source_name)
+            self._xlsx_converting_sources.discard(source_name)
+            self._xlsx_convert_next()
+        else:
+            self._xlsx_preconversion_done(success=False)
+
+    def _xlsx_preconversion_done(self, success: bool) -> None:
+        """Called when all xlsx conversions are done (or one failed)."""
+        self._xlsx_converting_sources.clear()
+        self._xlsx_conversion_queue.clear()
+        self._update_available_scenario_tags()
+
+        scenarios = self._xlsx_pending_scenarios
+        self._xlsx_pending_scenarios = []
+
+        if success:
+            if scenarios:
+                added = self.execution_mgr.add_jobs(scenarios)
+                self.execution_mgr.start()
+                self._update_execution_menu_style()
+                self._open_or_raise_execution_window()
+                if added and self.execution_window is not None:
+                    self.execution_window.select_job(added[-1].job_id)
+        else:
+            message_box.tell(
+                self, "The conversion failed, so the scenarios were not run",
+                "The Excel file could not be converted to a database. The Execution window shows what went wrong.",
+                kind="error",
+            )
+
+    # ── File conflict resolution helpers ─────────────────────────
+
+    def _ask_file_conflict(self, filepath: Path) -> str:
+        """Ask user how to handle an existing file.
+
+        Returns: "overwrite", "rename", or "cancel".
+        """
+        answer = message_box.ask(
+            self, "A file with this name already exists",
+            f"'{filepath.name}' is already in {filepath.parent}.",
+            f"Replacing deletes that file; keeping renames it to {filepath.stem}.<hash>.backup{filepath.suffix}.",
+            buttons=(("Replace it", "overwrite"), ("Keep it as a .backup copy", "rename"), ("Cancel", None)),
+            default="rename",
+        )
+        return answer or "cancel"
+
+    @staticmethod
+    def _backup_with_hash(filepath: Path) -> Path:
+        """Rename a file to include a content hash and .backup suffix.
+
+        Example: foo.xlsx → foo.a1b2c3d4e5f6.backup.xlsx
+        """
+        content_hash = hashlib.sha256(filepath.read_bytes()).hexdigest()[:12]
+        backup_name = f"{filepath.stem}.{content_hash}.backup{filepath.suffix}"
+        backup_path = filepath.parent / backup_name
+        filepath.rename(backup_path)
+        return backup_path
+
+    def _resolve_file_conflict(self, target_path: Path) -> bool:
+        """Check if target exists and resolve the conflict.
+
+        Returns True if resolved (file removed/renamed or didn't exist),
+        False if user cancelled.
+        """
+        if not target_path.exists():
+            return True
+        action = self._ask_file_conflict(target_path)
+        if action == "cancel":
+            return False
+        if action == "rename":
+            self._backup_with_hash(target_path)
+        elif action == "overwrite":
+            target_path.unlink()
+        return True
+
+    def _move_to_converted(self, source_path: Path, converted_dir: Path) -> bool:
+        """Move source file to converted/ folder, handling conflicts.
+
+        Returns True if moved successfully, False otherwise.
+        """
+        converted_dir.mkdir(parents=True, exist_ok=True)
+        dest = converted_dir / source_path.name
+
+        if dest.exists():
+            action = self._ask_file_conflict(dest)
+            if action == "cancel":
+                return False
+            if action == "rename":
+                self._backup_with_hash(dest)
+            elif action == "overwrite":
+                dest.unlink()
+
+        try:
+            shutil.move(str(source_path), str(dest))
+            return True
+        except OSError as exc:
+            message_box.tell(
+                self, "The original file was not moved",
+                f"The conversion worked, but {source_path.name} could not be moved to the 'converted' folder "
+                f"({exc}). Move it there yourself.",
+                kind="warning",
+            )
+            return False

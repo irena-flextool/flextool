@@ -6,7 +6,7 @@
   [Close dialog].  It takes no grab and never waits (``ModalBase`` with ``modal=False``): it is shielded from the
   main window's shortcuts and centred on it.  Close dialog = the window button = Escape; Left / Right page.  However it closes,
   it calls :meth:`MessageCenter.window_closed` once with every message it listed.
-* :class:`MessageListController` — what ``main_window.py`` holds: one :class:`MessageCenter` per open project, the
+* :class:`MessageListController` — what ``main_window`` holds: one :class:`MessageCenter` per open project, the
   indicator button, the one window, and the deferred auto-show (after idle, then once the main window is viewable
   — retried every 250 ms for at most 5 s from the first try that finds it hidden — and no grab is held — retried
   every 250 ms as long as it is; when the message it was for is gone by then, nothing opens).  An open

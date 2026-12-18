@@ -627,7 +627,10 @@ Spawns CLI commands as subprocesses; never imports the engine directly.
 
 ```
 __main__.py                      Entry point → MainWindow.
-main_window.py                   MainWindow (tkinter.Tk root).
+main_window/                     MainWindow (tkinter.Tk root): __init__ builds the widgets; one mixin
+                                 per topic (_startup, _project, _settings, _trees, _source_tree,
+                                 _source_actions, _conversion, _scenario_lists, _execution, _outputs);
+                                 _helpers holds the shared constants.
 project_utils.py                 Create / list / rename projects.
 settings_io.py                   Load / save GlobalSettings + ProjectSettings.
 data_models.py                   Settings + ScenarioInfo dataclasses.
