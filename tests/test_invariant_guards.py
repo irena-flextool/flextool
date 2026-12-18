@@ -199,10 +199,10 @@ def test_modules_do_not_grow_past_their_ratchet():
             if lines > limit:
                 grown[rel] = (limit, lines)
     assert not grown, (
-        f"Modules over their size limit (limit, lines): {grown}.  Put the new code in a new module with one clear "
-        f"topic (a new module stays under {MAX_MODULE_LINES} lines) instead of growing a large one.  If the growth "
-        "really belongs there, raise the entry in LARGE_MODULES (tests/test_invariant_guards.py) and say why in the "
-        "commit message.")
+        f"Modules over their size limit (limit, lines): {grown}.  Put the code where it belongs by topic.  If that "
+        "is this module, raise its entry in LARGE_MODULES (tests/test_invariant_guards.py) and say why in the commit "
+        "message.  A module over its limit is a candidate for a planned refactor; do not split it piecemeal to get "
+        f"under the limit (a new module of its own topic stays under {MAX_MODULE_LINES} lines).")
 
 
 def test_large_module_list_has_no_stale_entries():

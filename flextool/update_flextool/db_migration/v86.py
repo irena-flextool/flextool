@@ -447,30 +447,6 @@ def _v86_co2_max_nested_method(db) -> None:
     _apply_text_edits(db, _V86_CO2_TEXT_EDITS)
 
 
-def v86_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the v86 step adds: what a database at 86 must have (on the classes it has)."""
-    return ({("storage", "storage_nested_method"), ("solve", "plans_to_lower_solve_periods"),
-             ("storage", "storage_nested_shortfall_penalty"), ("group", "co2_max_nested_method")},
-            {V86_NESTED_LIST: V86_NESTED_MEMBERS, V86_CO2_LIST: V86_CO2_MEMBERS})
-
-
-def _v86_definitions(db) -> None:
-    """The v86 definitions and list members a database at 86 lacks (``head._refresh_head_schema``): the added
-    definitions and lists of SL-1 and CO2-H, and a renamed definition the database lacks as the shipped schema has it
-    (:func:`v85._shipped_definition`); an existing definition keeps its fields, no value is written.  Idempotent."""
-    from flextool.update_flextool.db_migration.v85 import _shipped_definition
-
-    if db.get_item("parameter_value_list", name=V86_NESTED_LIST):
-        _append_list_members(db, V86_NESTED_LIST, V86_NESTED_MEMBERS)
-    for cls, _old, new in V86_RENAMES:
-        if db.get_item("entity_class", name=cls) and _pdef_or_none(db, cls, new) is None:
-            shipped = _shipped_definition(db, cls, new)
-            if shipped is not None:
-                db.add_parameter_definition(entity_class_name=cls, name=new, **shipped)
-    _v86_shortfall_definition(db)
-    _v86_co2_max_nested_method(db)
-
-
 def _migrate_v86_schema_batch(db) -> None:
     """All schema changes of database version 86 (v85 -> v86), in one step committed at the end; each part is
     idempotent: EX-1 (lifetime_method and the existing schedule), SL-1 (the storage plan renames), NS-1 (the

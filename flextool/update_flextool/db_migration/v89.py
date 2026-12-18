@@ -98,13 +98,6 @@ RELEASE_TEXT = (
 _RESERVE_GROUP = ("reserve", "7aaeb0", 40)
 
 
-def v89_head_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the v89 step adds: what a database at 89 with complex solves and reserves must
-    have."""
-    return ({("solve", name) for name, *_rest in V89_DEFINITIONS} | {("reserve", "realization_release_method")},
-            {**V89_LIST_MEMBERS, RELEASE_LIST[0]: RELEASE_LIST[1]})
-
-
 def _v89_solve_definitions(db) -> None:
     """The v89 definitions and list member a database with complex solves lacks (an existing definition keeps its
     fields; no value is written).  Idempotent; no commit."""
@@ -141,8 +134,8 @@ def _v89_reserve_definitions(db) -> None:
 
 
 def _v89_definitions(db) -> None:
-    """The v89 definitions and list members a database lacks, each of an extension it has (the head refresh and the
-    step).  Idempotent; no commit."""
+    """The v89 definitions and list members a database lacks, each of an extension it has.  Idempotent; no
+    commit."""
     _v89_solve_definitions(db)
     _v89_reserve_definitions(db)
 

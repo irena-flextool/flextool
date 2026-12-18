@@ -25,7 +25,7 @@ from flextool.update_flextool.db_migration.v87_layout import V87_DESCRIPTION_LAY
 
 from tests.db_utils import name_at_v85
 from tests.update_flextool.test_v83_schema_batch import (
-    _assert_second_refresh_commits_nothing, _copy, _definition, _migrate, _path, _raw, _shipped_texts, _values)
+    _assert_second_open_commits_nothing, _copy, _definition, _migrate, _path, _raw, _shipped_texts, _values)
 from flextool.update_flextool.db_handle import open_database_mapping
 
 NEW_CO2_METHOD = ("[choice] Choice of the CO2 method: none, price, period, total, price_period, price_total, "
@@ -140,7 +140,7 @@ def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Pa
 
     monkeypatch.setattr(importlib.import_module("flextool.update_flextool.migrate_before_run"), "migration_lock",
                         no_lock)
-    _assert_second_refresh_commits_nothing(url, values_before)
+    _assert_second_open_commits_nothing(url, values_before)
 
 
 #: The descriptions that databases made from a release's shipped database or template (FlexTool 3.22.0-3.43.0) hold
@@ -187,7 +187,7 @@ def test_release_texts_at_82_become_the_shipped_ones(v82_schema_db_url: str, tmp
         held = {key: _definition(db, *key)["description"] for key in RELEASE_OLD_TEXTS}
         values_before = _values(db)
     assert held == {key: shipped[key] for key in RELEASE_OLD_TEXTS}
-    _assert_second_refresh_commits_nothing(url, values_before)
+    _assert_second_open_commits_nothing(url, values_before)
 
 
 def test_release_text_edited_by_the_user_is_kept(v82_schema_db_url: str, tmp_path: Path) -> None:

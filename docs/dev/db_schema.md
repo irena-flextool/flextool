@@ -43,7 +43,7 @@ installed in every upgraded database.  From 88 on the list decides: a step part 
 `common.extension_installed(db, name, requires=...)` (which stops the migration when an installed extension lacks a
 required definition), the shared adders of `common.py` skip the items of extensions the database lacks, and
 `head.schema_differs_ro` compares a database with core plus its installed extensions.
-`tests/update_flextool/test_extension_install.py` runs every step after 88, the head refresh and a migration on a
+`tests/update_flextool/test_extension_install.py` runs every step after 88 and a migration on a
 core-only database and checks that its schema does not grow.
 
 A description that names an item of an extension has variants: in this file the description is

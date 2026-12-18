@@ -1,4 +1,5 @@
-"""The current data version: its rerunnable step and the refresh of a database already at it."""
+"""The current data version: its rerunnable step and the read-only checks of a database already at it; the 4.7.0
+refresh of a database at 84."""
 import functools
 import json
 from typing import Callable
@@ -6,14 +7,13 @@ from typing import Callable
 from spinedb_api import from_database
 
 from flextool._resources import package_data_path
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration.common import _append_list_members, _pair_is, _replace_text_pairs
 from flextool.update_flextool.extensions import extension_names, read_installed_ro, uninstalled_items
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 from flextool.update_flextool.db_migration.v83 import _replace_release_texts, _V83_NEW_MEMBERS, _v83_superseded_texts
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
 from flextool.update_flextool.db_migration.v88 import _migrate_v88_schema_batch
-from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch, _v89_definitions, v89_head_additions
+from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
 
 
 def _rerun_v87_v89(db) -> None:
@@ -27,14 +27,6 @@ def _rerun_v87_v89(db) -> None:
 #: appended to their tables after the version was first stamped reach the shipped schema (a database at the current
 #: version is otherwise not migrated again): 89 (4.9.0), and 87 and 88 while 4.8.0 is not released.
 RERUNNABLE_HEAD_STEP: dict[int, Callable] = {89: _rerun_v87_v89}
-
-
-def _head_schema_additions() -> tuple[set[tuple[str, str]], dict[str, tuple[str, ...]]]:
-    """``(definitions, list members)`` the schema step of the current release adds: what a database at that version
-    must have (on the classes it has, of the extensions it has): those of step 89 (:func:`v89.v89_head_additions`)."""
-    if FLEXTOOL_DB_VERSION != 89:
-        return set(), {}
-    return v89_head_additions()
 
 
 def _schema_entries_ro(path) -> tuple[set[str], set[tuple[str, str]], dict[str, set], frozenset[str]] | None:
@@ -101,25 +93,6 @@ def schema_differs_ro(path) -> bool | None:
     return have[0] != classes or have[1] != definitions or have[2] != members
 
 
-def _head_schema_missing_ro(path) -> bool:
-    """Whether the database *path* (read read-only) lacks a definition (on a class it has) or a list member (of a
-    list it has) that the schema step of the current data version adds (``True`` when it cannot be read)."""
-    definitions, lists = _head_schema_additions()
-    if not definitions and not lists:
-        return False
-    have = _schema_entries_ro(path)
-    if have is None:
-        return True
-    classes, have_definitions, members, installed = have
-    skip = uninstalled_items(installed)
-    definitions = {d for d in definitions if d not in skip.definitions}
-    lists = {name: tuple(m for m in wanted if (name, m) not in skip.value_list_entries)
-             for name, wanted in lists.items()}
-    if any(cls in classes and (cls, name) not in have_definitions for cls, name in definitions):
-        return True
-    return any(name in members and not set(wanted) <= members[name] for name, wanted in lists.items())
-
-
 def _head_superseded() -> dict[tuple[str, str], list[tuple[str | None, str]]]:
     """The superseded shipped ``(default, description)`` pairs that the refresh of the current data version replaces,
     per definition.  None at 89: no 4.9.0 shipped pair is superseded."""
@@ -180,14 +153,6 @@ def _head_defaults_stale_ro(path) -> bool:
 
     return any(texts.get((cls, name)) == (desc or "") or _is_superseded_pair(cls, name, parsed(value, typ), desc)
                for cls, name, value, typ, desc in rows)
-
-
-def _refresh_head_schema(db) -> None:
-    """Bring a database at the current data version to the schema of its release's step: the v89 definitions and
-    list member it lacks (:func:`v89._v89_definitions`; an existing definition keeps its fields, no value is written;
-    nothing of an extension it lacks).  Idempotent."""
-    if FLEXTOOL_DB_VERSION == 89:
-        _v89_definitions(db)
 
 
 def _refresh_v84_release(db) -> None:

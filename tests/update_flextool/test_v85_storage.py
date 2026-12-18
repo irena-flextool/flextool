@@ -250,23 +250,3 @@ def test_a_built_file_keeps_no_copy(v84_db: Path, tmp_path: Path) -> None:
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(str(dst), keep_copy=False)
     assert _copies(tmp_path) == []
-
-
-def test_head_refresh_adds_a_missing_definition(migrated: dict, tmp_path: Path) -> None:
-    """A database at the current version without a definition its step adds is refreshed (the definition comes back,
-    no value is written): at 89, ``solve.fixes``."""
-    from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.db_migration import head, runner
-
-    dst = tmp_path / "db.sqlite"
-    shutil.copy(migrated["path"], dst)
-    url = f"sqlite:///{dst}"
-    with open_database_mapping(url) as db:
-        (pdef,) = db.get_items("parameter_definition", entity_class_name="solve", name="fixes")
-        db.remove_item("parameter_definition", pdef["id"])
-        db.commit_session("a database at the current version without a definition of its step")
-    assert head._head_schema_missing_ro(dst)
-    with contextlib.redirect_stdout(io.StringIO()):
-        migrate_database(url)
-    assert not head._head_schema_missing_ro(dst)
-    assert runner._current_version_ro(dst, None) == FLEXTOOL_DB_VERSION

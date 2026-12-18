@@ -28,7 +28,6 @@ start from the seed at 84 and migrate it to the current version.
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 import pytest
@@ -122,12 +121,7 @@ def renamed(tmp_path_factory) -> dict:
     before = _state(url)
     migrate_database(url, up_to=82)
     clean = _seed(tmp_path_factory, "v82_clean", 82)
-    # The same database migrated on to the current version: the head refresh reruns on that one.
-    current = Path(url.removeprefix("sqlite:///")).with_name("current.sqlite")
-    shutil.copy2(url.removeprefix("sqlite:///"), current)
-    current_url = f"sqlite:///{current.as_posix()}"
-    migrate_database(current_url)
-    return {"url": url, "before": before, "after": _state(url), "clean": _state(clean), "current": current_url}
+    return {"url": url, "before": before, "after": _state(url), "clean": _state(clean)}
 
 
 def test_values_keep_their_bytes_under_the_new_names(renamed) -> None:
@@ -219,18 +213,15 @@ def _no_commit(db, step, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("part", ["_v82_rename_definitions", "_v82_definitions_part", "_v82_descriptions",
-                                  "_v82_automatic_replacement_marker", "_migrate_v82_schema_batch",
-                                  "_refresh_head_schema"])
+                                  "_v82_automatic_replacement_marker", "_migrate_v82_schema_batch"])
 def test_rerun_commits_nothing(renamed, part, monkeypatch) -> None:
-    """The v82 parts rerun on the database at 82; the head refresh, which is about the current version, on the same
-    database migrated on to it."""
-    url = renamed["current" if part == "_refresh_head_schema" else "url"]
+    """The v82 parts rerun on the database at 82."""
+    url = renamed["url"]
     before = _state(url)
     with open_database_mapping(url) as db:
-        _no_commit(db, getattr(head if part == "_refresh_head_schema" else v82, part), monkeypatch)
+        _no_commit(db, getattr(v82, part), monkeypatch)
     assert _state(url) == before
-    if part != "_refresh_head_schema":
-        assert before == renamed["after"]
+    assert before == renamed["after"]
 
 
 def _discount_part(state: dict) -> dict:
