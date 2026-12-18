@@ -430,10 +430,12 @@ def test_rolling_rows_hold_pro_rata_less_what_was_realized(tmp_path_factory) -> 
         gas = _energy(before, "gas") if before else 0.0
         oil = _energy(before, "oil") if before else 0.0
         pb = build(steps[name].flex_data)
+        # Bound + what was realized = the pro-rata limit: compared on the limit's scale, since the last roll's
+        # bound cancels to 0 (all 40 / 360 MWh realized) and its float rounding is relative to 87 600 / 788 400.
         _lb, ub = row_bounds(pb, PT, "c,")[f"{PT}[c,p2020]"]
-        assert ub == pytest.approx(87_600.0 * f - W * gas, rel=1e-9)
+        assert ub + W * gas == pytest.approx(87_600.0 * f, rel=1e-9)
         lb, _ub = row_bounds(pb, GE, "c2,")[f"{GE}[c2,p2020]"]
-        assert lb == pytest.approx(788_400.0 * f - W * oil, rel=1e-9)
+        assert lb + W * oil == pytest.approx(788_400.0 * f, rel=1e-9)
     assert _energy(steps, "gas") == pytest.approx(40.0, abs=TOL)
     assert _energy(steps, "oil") == pytest.approx(360.0, abs=TOL)
 
