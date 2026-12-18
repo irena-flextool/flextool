@@ -740,7 +740,7 @@ def native_run_model(state, solver) -> int:
     _model_start = min(_first_positions) if _first_positions else None
     _rolling_storage = _RollingStorage()
     # The run's realized history on the step clock (_realized_timeline): the cascade writes each sub-solve's realized
-    # part into it, a sub-solve reads what was realized before its first step.
+    # part into it, a sub-solve reads what the sub-solves before it realized.
     realized_timeline = RealizedTimeline(clock_from_time_index(_time_index), siblings=_siblings,
                                          scope_of=_instance_of)
     state.realized_timeline = realized_timeline
@@ -1535,7 +1535,7 @@ def native_run_model(state, solver) -> int:
         # fix_usage storage use its solve instance realized so far.
         realized_timeline.start(solve)
         _provider_translators.translate_totals_to_provider(realized_timeline, sub_solve_provider, solve=solve)
-        _usage_total = realized_timeline.total("storage_usage", solve=solve, scope=_instance_of[solve])
+        _usage_total = realized_timeline.total("storage_usage", solve=solve, scope=realized_timeline.scope(solve))
         _realised_usage = ({} if _usage_total is None else
                            {(d, n): v for n, d, v in _usage_total.select("node", "period", "value").iter_rows()})
         _first_step = _carry_routing.first_step(active_time_lists[solve])

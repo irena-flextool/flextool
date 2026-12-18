@@ -74,7 +74,7 @@ in `flextool.engine.preprocess._provider_keys`; import as
 | `K.HANDOFF_DIVEST_CUMULATIVE` | Cumulative divestments carried forward | `entity, value` |
 | `K.HANDOFF_ROLL_END_STATE` | End-of-horizon storage state (downward roll) | `node, value` |
 | `K.HANDOFF_UPWARD_ROLL_END_STATE` | End-of-horizon storage state (upward roll) | `node, value` |
-| `K.HANDOFF_CUMULATIVE_CO2` | Cumulative CO2 per group/period for the next emission cap | `group, period, value` |
+| `K.HANDOFF_CUMULATIVE_CO2` | Cumulative CO2 per group/period for the next emission cap | `group, period, value, represented` |
 | `K.HANDOFF_CUMULATIVE_COMMODITY` | Cumulative commodity-ladder realised MWh | `commodity, tier, period, p_ladder_cum_realized_mwh` |
 | `K.HANDOFF_CUM_SIM_HOURS` | Cumulative simulated hours per period (commodity ladder denominator) | `period, p_ladder_cum_sim_hours` |
 | `K.HANDOFF_FIX_STORAGE_QUANTITY` | Fixed storage quantity at specific steps | `node, period, step, p_fix_storage_quantity` |

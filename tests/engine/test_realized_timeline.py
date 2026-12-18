@@ -124,3 +124,37 @@ def test_history_resamples_the_series_a_reader_may_read() -> None:
     tl.start("s2")
     assert tl.history("flow", ("u",), "p1", [(0.0, 2.0)], "power", solve="s2") == [20.0]
     assert tl.history("flow", ("u",), "p1", [(0.0, 2.0)], "power", solve="s1") == [15.0]
+
+
+def test_history_later_coarse_write_replaces_the_finer_hours() -> None:
+    """Flows 10 and 20 MW in hours 0 and 1, then a later 2 h realization of 40 MW over both: a reader after it reads
+    40 MW over (0, 2), not a mean of all three cells.  A later 1 h write of 30 MW over hour 1 of a 2 h energy cell of
+    40 MWh leaves 20 MWh in hour 0: (0, 2) holds 20 + 30 = 50 MWh."""
+    tl = RealizedTimeline(_place)
+    tl.start("s0")
+    tl.write_series("flow", [(("u",), Cell("p1", 0, 0.0, 1.0), 10.0), (("u",), Cell("p1", 0, 1.0, 1.0), 20.0)])
+    tl.start("s1")
+    tl.write_series("flow", [(("u",), Cell("p1", 0, 0.0, 2.0), 40.0)])
+    tl.write_series("energy", [(("u",), Cell("p1", 0, 0.0, 2.0), 40.0)])
+    tl.start("s2")
+    tl.write_series("energy", [(("u",), Cell("p1", 0, 1.0, 1.0), 30.0)])
+    tl.start("s3")
+    assert tl.history("flow", ("u",), "p1", [(0.0, 2.0)], "power", solve="s3") == [40.0]
+    assert tl.history("energy", ("u",), "p1", [(0.0, 2.0)], "energy", solve="s3") == [50.0]
+
+
+def test_point_and_sibling_scope() -> None:
+    """``point`` is a step's start on the clock (t3 of p2: rank 1, hour 2).  A realization sibling writes and reads
+    the scoped totals of its parent's solve instance, so the parent's later rolls count what the sibling drew."""
+    tl = RealizedTimeline(_place, siblings={"disp_0": "uc_0"},
+                          scope_of={"uc_0": "X", "uc_1": "X", "disp_0": "X_realized"})
+    assert tl.point("p2", "t3") == TimePoint(1, 2.0)
+    assert tl.point("p2", "x") is None
+    assert tl.scope("disp_0") == "X"
+    use = {"node": pl.Utf8, "period": pl.Utf8, "value": pl.Float64}
+    tl.start("uc_0")
+    tl.start("disp_0")
+    tl.write_total("storage_usage", pl.DataFrame([("s", "p1", 4.0)], schema=use, orient="row"),
+                   _cells(tl, "p1", ["t1"]))
+    tl.start("uc_1")
+    assert tl.total("storage_usage", solve="uc_1", scope=tl.scope("uc_1")).rows() == [("s", "p1", 4.0)]

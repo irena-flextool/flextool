@@ -3,8 +3,8 @@
 After each sub-solve the cascade writes, per running total, the sum over the sub-solve's realized cells
 (``flex_data.realized_dispatch``) of each period: the CO2 tonnes of the capped groups, the commodity bought per finite
 ladder tier, the simulated hours, the net flow of the flow groups with a cumulative limit and the energy drawn from
-the storages an upper solve caps by fix_usage.  The next sub-solve reads the totals realized before its first step
-(``RealizedTimeline.total``) through the ``handoff/cumulative_*`` keys.
+the storages an upper solve caps by fix_usage.  The next sub-solves read the totals the sub-solves before them
+realized (``RealizedTimeline.total``) through the ``handoff/cumulative_*`` keys.
 
 ``realized_dispatch`` holds no cell of a stochastic fan: only the jump is realized (a split realization roll's jump
 under the period label).  The parent of an engine-added realization sibling (``separate_dispatch``) writes nothing:

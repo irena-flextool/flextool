@@ -83,7 +83,7 @@ def p_f_d_k_from_source(
     new period's own local progress each time the chain advances (#143).  Inputs:
 
     * ``solve_data/steps_in_use.csv`` — per-(d, t) step duration sum.
-    * ``solve_data/ladder_cum_sim_hours.csv`` — handoff carrier; default
+    * ``handoff/cum_sim_hours`` — the realized hours total of the run's realized timeline; default
       0.0 when row absent.
     * ``solve_data/complete_period_share_of_year_calc.csv`` — per-period
       hour share of the year (already-computed §3.1.4 frame).

@@ -198,7 +198,7 @@ class FlexData:
     # never negative by construction.  p_co2_f_d_k is the raw solve_data/f_d_k.csv Param (d,) — the
     # same per-period "share of d's hours reached by the end of this roll's horizon" the ladder's
     # annual tier cap uses, read independently of the ladder gate (f_d_k.csv is always emitted).
-    # p_co2_cum_realized_tonnes (g, d) is the cumulative_co2 handoff carrier, net of removal credits
+    # p_co2_cum_realized_tonnes (g, d) is the realized CO2 total (handoff/cumulative_co2), net of removal credits
     # (#19). co2_horizon_fraction_reached is the whole-chain fraction (years_represented-weighted) that
     # p_co2_max_total scales by. See _co2_carry.load_co2_rolling_carry and model/core/'s co2_max_period /
     # co2_max_total EQ headers.

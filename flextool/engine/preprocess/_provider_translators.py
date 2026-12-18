@@ -178,8 +178,8 @@ TOTAL_KEYS: tuple[tuple[str, str], ...] = (
 def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = None, before=None,
                                  produced: bool = False) -> None:
     """Write the running totals of the run's realized timeline (``solve._realized_timeline.RealizedTimeline``) as
-    their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized before its first step ``before``
-    (an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
+    their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized by the sub-solves before it (``before``:
+    only what ends by that point in time; an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
     ``produced_handoff/<field>`` keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
     for quantity, key in TOTAL_KEYS:
         frame = timeline.total(quantity) if produced else timeline.total(quantity, solve=solve, before=before)

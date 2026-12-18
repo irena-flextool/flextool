@@ -86,10 +86,34 @@ def _day0_output(step) -> float:
     return float((flow["value"] * flow["us"]).sum())
 
 
+def _day0_tonnes(step) -> float:
+    """CO2 of the gas ``gas_peaker`` burnt in ``day0``'s realized steps (gas co2_content 0.2 t/MWh, 1 h steps): its
+    fuel is v_flow · unitsize · slope plus the min_load_efficiency section fuel v_online · section · unitsize
+    (docs: the fuel of a min_load_efficiency unit), times step_duration."""
+    fd = step.flex_data
+    us = float(utf8(fd.p_unitsize.frame).filter(pl.col("p") == "gas_peaker")["value"][0])
+    realized = utf8(fd.realized_dispatch).rename({"period": "d", "step": "t"})
+    sd = utf8(fd.p_step_duration.frame).select("d", "t", sd="value")
+    flow = (utf8(step.solution.value("v_flow")).filter((pl.col("p") == "gas_peaker") & (pl.col("source") == "gas_supply"))
+            .join(realized, on=["d", "t"])
+            .join(utf8(fd.p_slope.frame).filter(pl.col("p") == "gas_peaker").select("d", "t", slope="value"),
+                  on=["d", "t"])
+            .join(sd, on=["d", "t"]))
+    assert flow.height == 72
+    fuel = float((flow["value"] * us * flow["slope"] * flow["sd"]).sum())
+    online = (utf8(step.solution.value("v_online_linear")).filter(pl.col("p") == "gas_peaker")
+              .join(realized, on=["d", "t"])
+              .join(utf8(fd.p_section.frame).filter(pl.col("p") == "gas_peaker").select("d", "t", section="value"),
+                    on=["d", "t"])
+              .join(sd, on=["d", "t"]))
+    fuel += float((online["value"] * online["section"] * us * online["sd"]).sum())
+    return 0.2 * fuel
+
+
 def test_first_realization_roll_reads_the_earlier_solves_totals(tmp_path_factory) -> None:
     """The first realization roll reads ``day0``'s ``period1`` history, as its stochastic roll does:
     flow = Σ v_flow·unitsize of ``day0`` (R0), hours = 72 (72 one-hour steps), weight = years_represented /
-    period_share = 1 / (72 / 8760) = 121.67; and the same CO2 tonnes of ``period1``."""
+    period_share = 1 / (72 / 8760) = 121.67; and ``day0``'s CO2 tonnes of ``period1`` (:func:`_day0_tonnes`)."""
     steps = _steps(tmp_path_factory)
     r0 = _day0_output(steps["day0"])
     assert r0 > 0.0
@@ -103,8 +127,12 @@ def test_first_realization_roll_reads_the_earlier_solves_totals(tmp_path_factory
         assert hours == 72.0
         assert weight == pytest.approx(8760.0 / 72.0, rel=1e-12)
         assert fd.p_co2_cum_realized_tonnes is not None
-    tonnes = [utf8(fd.p_co2_cum_realized_tonnes.frame).rows() for fd in (stoch, real)]
-    assert tonnes[0] == tonnes[1] and [r[1] for r in tonnes[0]] == ["period1"] and tonnes[0][0][2] > 0.0
+    t0 = _day0_tonnes(steps["day0"])
+    assert t0 > 0.0
+    for fd in (stoch, real):
+        rows = utf8(fd.p_co2_cum_realized_tonnes.frame).rows()
+        assert [r[:2] for r in rows] == [("co2_limit", "period1")]
+        assert rows[0][2] == pytest.approx(t0, rel=1e-12)
 
 
 def test_first_realization_roll_limit_counts_the_earlier_solve(tmp_path_factory) -> None:

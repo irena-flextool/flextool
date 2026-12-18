@@ -89,8 +89,9 @@ def load_co2_rolling_carry(sd: Path, *, provider: "object | None" = None):
     consumers then treat every period as fully reached (1.0), the pre-fix behaviour.
 
     ``p_co2_cum_realized_tonnes`` — tonnes already realized per ``(group, period)``, net of removal
-    credits (#19): the ``cumulative_co2`` handoff carrier (``preprocess/emit/_co2_accumulators.py``).
-    ``None`` on the first solve of a chain (no prior carrier); consumers then treat realized as 0.
+    credits (#19): the ``handoff/cumulative_co2`` total of the run's realized timeline (the parts of
+    ``preprocess/emit/_co2_accumulators.co2_realized_increment``).  ``None`` when nothing is realized yet; consumers
+    then treat realized as 0.
 
     ``p_co2_cum_realized_represented`` — the carrier's ``represented`` column: the same tonnes ×
     years_represented[d] / period_share[d] of the solve that realized them (co2_max_total's LHS units);

@@ -118,6 +118,17 @@ class RealizedTimeline:
         """The step placed on the clock; None when it cannot be placed."""
         return self._place(str(period), str(step), float(duration))
 
+    def point(self, period: str, step: str) -> "TimePoint | None":
+        """Where the step starts on the clock; None when it cannot be placed."""
+        cell = self.cell(period, step, 0.0)
+        return None if cell is None else TimePoint(cell.rank, cell.start)
+
+    def scope(self, solve: str) -> object:
+        """The solve instance whose scoped totals ``solve`` writes and reads: a realization sibling's is its
+        parent's (the parent's rolls and the sibling's rolls realize one instance's hours, each once)."""
+        parent = self._siblings.get(solve)
+        return self._scope_of.get(parent if parent is not None and parent in self._scope_of else solve)
+
     # -- run order -----------------------------------------------------------------------------------------------
 
     def start(self, solve: str) -> None:
@@ -149,7 +160,7 @@ class RealizedTimeline:
         by_period: dict[str, dict] = {}
         for key, values in _rows(spec, frame).items():
             by_period.setdefault(key[-1], {})[key] = values
-        scope = self._scope_of.get(solve) if spec.scoped else None
+        scope = self.scope(solve) if spec.scoped else None
         for period, rows in by_period.items():
             placed = cells.get(period) or []
             ends = [c.end for c in placed if c is not None]
@@ -181,13 +192,35 @@ class RealizedTimeline:
     def history(self, quantity: str, keys: tuple, base: str, steps: list[tuple[float, float]], kind: str,
                 *, solve: "str | None" = None) -> list["float | None"]:
         """The realized ``quantity`` of ``keys`` in base period ``base`` mapped onto ``steps`` (``(start, duration)``
-        hours, :func:`resample` of ``kind``), of what ``solve`` may read (written before it started)."""
+        hours, :func:`resample` of ``kind``), of what ``solve`` may read (written before it started).  A later write
+        replaces the hours it covers of the earlier ones, whatever their step lengths (:func:`_supersede`)."""
         cutoff = self._cutoff.get(solve, self._seq) if solve is not None else self._seq
-        latest: dict[Cell, float] = {}
+        held: list[tuple[float, float, float]] = []
         for seq, k, c, v in self._series.get(quantity, []):
             if k == tuple(keys) and c.base == base and seq < cutoff:
-                latest[c] = v
-        return resample(sorted((c.start, c.duration, v) for c, v in latest.items()), steps, kind)
+                held = _supersede(held, c.start, c.duration, kind) + [(c.start, c.duration, v)]
+        return resample(sorted(held), steps, kind)
+
+
+def _supersede(held: list, start: float, duration: float, kind: str) -> list:
+    """``held`` cells ``(start, duration, value)`` without the hours ``[start, start + duration)``: a cell that
+    overlaps them keeps the parts outside, an energy part pro rata, a power its value, an event only the part that
+    holds the cell's start, a level only the part that ends where the cell ends."""
+    end = start + duration
+    out = []
+    for a, d, v in held:
+        b = a + d
+        if b <= start + _EPS or a >= end - _EPS:
+            out.append((a, d, v))
+            continue
+        for lo, hi in ((a, min(b, start)), (max(a, end), b)):
+            if hi - lo <= _EPS:
+                continue
+            if kind == "energy":
+                out.append((lo, hi - lo, v * (hi - lo) / d))
+            elif kind == "power" or (kind == "event" and abs(lo - a) < _EPS) or (kind == "level" and abs(hi - b) < _EPS):
+                out.append((lo, hi - lo, v))
+    return out
 
 
 def _rows(spec: TotalSpec, frame: pl.DataFrame) -> dict:
