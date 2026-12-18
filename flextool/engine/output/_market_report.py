@@ -220,8 +220,13 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
 
     if sol is None or flex_data is None:
         return None
-    specs = (("flow", "vq_flow_fix", "p_fix_flow", ("p", "source", "sink"), flow_fix_penalty),
-             ("reserve", "vq_reserve_fix", "p_fix_reserve", ("p", "r", "ud", "n"), reserve_fix_penalty))
+    specs = [spec for spec in (
+        ("flow", "vq_flow_fix", "p_fix_flow", ("p", "source", "sink"), flow_fix_penalty),
+        ("reserve", "vq_reserve_fix", "p_fix_reserve", ("p", "r", "ud", "n"), reserve_fix_penalty))
+        if spec[1] in getattr(sol, "_vars", {}) and getattr(flex_data, spec[2], None) is not None]
+    if not specs:
+        # A roll without fixed market decisions has no slack (and its FlexData may have no p_unitsize).
+        return None
     unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
     weight = (_utf8(flex_data.p_step_duration.frame.select("d", "t", pl.col("value").cast(pl.Float64).alias("__dt")),
                     ("d", "t")))
@@ -232,9 +237,7 @@ def fix_slack_rows(sol, flex_data) -> "pl.DataFrame | None":
                   .with_columns((pl.col("__dt") * pl.col("__tw").fill_null(1.0)).alias("__dt")).drop("__tw"))
     parts = []
     for kind, var, fix_name, entity, penalty in specs:
-        fix = getattr(flex_data, fix_name, None)
-        if var not in getattr(sol, "_vars", {}) or fix is None:
-            continue
+        fix = getattr(flex_data, fix_name)
         keys = [*entity, "d", "t"]
         slack = _utf8(sol.value(var).select(*keys, pl.col("value").cast(pl.Float64)), keys)
         cells = (_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64)), keys)

@@ -210,3 +210,15 @@ def test_a_stochastic_stage_price_is_the_probability_weighted_mean_over_its_fore
                            "value": [30.0, 40.0, 20.0, 99.0], "weight": [1.0, 0.25, 0.75, 0.25]})
     out = prices_on_timeline(prices, {"f1": "p1", "f2": "p1"}).sort("step")
     assert out["value"].to_list() == pytest.approx([30.0, 25.0])
+
+
+def test_a_roll_without_fixed_decisions_has_no_fix_slack_report():
+    """A roll of an ordinary solve has no fix slack variables: no rows and no file, also when its FlexData has no
+    ``p_unitsize`` (a model whose processes give no unitsize) — the report must not stop the roll's other outputs."""
+    from types import SimpleNamespace
+
+    from flextool.engine.output._market_report import fix_slack_rows
+
+    sol = SimpleNamespace(_vars={"v_flow": object()})
+    flex_data = SimpleNamespace(p_unitsize=None, p_fix_flow=None, p_fix_reserve=None)
+    assert fix_slack_rows(sol, flex_data) is None
