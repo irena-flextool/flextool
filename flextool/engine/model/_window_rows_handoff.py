@@ -115,7 +115,7 @@ def _typed_steps(d, steps: pl.DataFrame) -> pl.DataFrame:
     return steps.with_columns(pl.col("d").cast(schema["d"]), pl.col("t").cast(schema["t"]))
 
 
-def _constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFrame:
+def constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFrame:
     """``(cn, d, t, value)`` (Utf8 keys): the flow and online terms of the constraints ``cns`` on ``steps`` (one row
     per term, not summed), evaluated on the solution."""
     from flextool.engine.model.core._prepare import _two_way_one_var_arcs
@@ -172,7 +172,7 @@ def _constraint_parts(d, sol, at: pl.DataFrame) -> "list[tuple[pl.DataFrame, pl.
     if found is None:
         return []
     windows, members = found
-    values = _constraint_values(d, sol, windows.get_column("cn").unique().to_list(),
+    values = constraint_values(d, sol, windows.get_column("cn").unique().to_list(),
                                 members.select("d", "t").unique())
     limits = first_step_values(d, getattr(d, "pdt_constraint_window_constant", None), "cn")
     part = _part(d, windows, members, values, "cn", TOTAL_KIND, limits, 0.0)

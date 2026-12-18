@@ -38,6 +38,17 @@ it turns `dispatch_realization_method` `separate_dispatch` into a market design 
   `dispatch_realization_method` *within_solve*, and the realization stage of a market design, realize each jump with
   look-ahead also in a model with delayed units (the input of the realized jump reaches each forecast): the
   realization solve after each roll and note W-0594 are gone.
+- **`period_total` user constraints hold in every roll of a rolling solve.** A rolling solve whose rolls did not each
+  realize whole periods left the constraints with `constraint_period_method` *period_total* out (with a warning; an
+  error when no other solve enforced them), as did a solve of a chain holding only a part of a period (W-0598), a
+  planning stage of a market design, and the look-ahead part of a period in any roll.  Now each roll writes the row
+  for the part of the period it reaches: the limit times the share of the period's hours reached by the end of its
+  horizon, minus what the earlier rolls and solves realized, for *less_than*, *greater_than* and *equal* alike (as
+  `co2_max_period` and the cumulative flow limits of a group).  A compliance fee is paid on the deviation of that
+  part (per year, times the share reached); the reported fee is the last realizing roll's, at the period's end the
+  realized period's.  Results change for models with *period_total* constraints in rolling solves, in chains that
+  split a period, and in rolls whose look-ahead holds a period in part.  The warning, the error and note W-0598 are
+  gone.
 - **The first realization roll counts what earlier solves realized.** In a stochastic solve with a separate
   realization solve (`dispatch_realization_method` *within_solve* in a single solve with a `realized: yes` branch;
   also *separate_dispatch*, now a market design) that runs after

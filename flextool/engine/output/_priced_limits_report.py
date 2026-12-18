@@ -17,8 +17,9 @@ live, :func:`write_priced_limits_report` reads the deviation variables of every 
                the realized part of the period, e.g. MWh)
     fee        CUR per unit of deviation (per hour on a step row, per year on a period row)
     cost       CUR: deviation · fee · step_duration · timestep_weight on a step row (the cost of the step, as the
-               other per-step costs), deviation · fee on a period row (a year's cost) and on a settled row (the cost
-               over the realized part of the period, as a sum of step costs)
+               other per-step costs), deviation · fee on a period row (a year's cost; a period_total row of a part
+               of the period × f, the share of the period reached) and on a settled row (the cost over the realized
+               part of the period, as a sum of step costs)
 
 Step rows are filtered to the steps the solve realizes, period rows and settled rows to the periods whose dispatch it
 realizes.  A row of capacity terms only (built in every roll) reports the share of the period the solve realizes:
@@ -127,6 +128,10 @@ def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
                 per = fee.group_by("cn", "d", "tier").agg(pl.col("value").first().alias("fee"))
                 frame = (frame.join(per, on=["cn", "d", "tier"], how="left")
                          .with_columns(t=pl.lit(None, dtype=pl.Utf8), cost=pl.col("value") * pl.col("fee")))
+                if kind == "period_total":
+                    # The deviation is per year of the part of the period reached (f): it costs f of a year's fee.
+                    frame = (frame.join(_share_reached(flex_data), on="d", how="left")
+                             .with_columns(cost=pl.col("cost") * pl.col("__f").fill_null(1.0)).drop("__f"))
             out.append(frame.select(
                 pl.lit(USER_CONSTRAINT).alias("family"), pl.col("cn").alias("entity"), pl.lit(side).alias("side"),
                 "tier", pl.lit("step" if kind == "step" else "period").alias("level"),
@@ -135,6 +140,19 @@ def _user_constraint_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:
                 pl.col("cost").cast(pl.Float64),
                 pl.lit(kind).alias("__kind")))
     return out
+
+
+def _share_reached(flex_data) -> pl.DataFrame:
+    """``[d, __f]`` (Utf8 d): f_d_k, the share of each period's hours reached by the end of the solve's horizon (a
+    forecast branch period inheriting its period's); empty without it (every period reached whole)."""
+    from flextool.engine.model._common import branch_periods_inherit
+
+    fdk = getattr(flex_data, "p_co2_f_d_k", None)
+    if fdk is None:
+        return pl.DataFrame(schema={"d": pl.Utf8, "__f": pl.Float64})
+    frame = fdk.frame.collect() if isinstance(fdk.frame, pl.LazyFrame) else fdk.frame
+    return (branch_periods_inherit(flex_data, frame.select("d", "value"), ())
+            .select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("__f")))
 
 
 def _instant_flow_rows(sol: "Solution", flex_data) -> list[pl.DataFrame]:

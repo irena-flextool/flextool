@@ -55,6 +55,7 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
                                       "p_ladder_cum_realized_mwh"),
     K.HANDOFF_CUM_SIM_HOURS:      ("period", "p_ladder_cum_sim_hours"),
     K.HANDOFF_CUMULATIVE_FLOWGROUP: ("group", "period", "flow", "hours", "weight"),
+    K.HANDOFF_CUMULATIVE_USER_CONSTRAINT: ("constraint", "period", "value", "hours"),
     K.HANDOFF_WINDOW_START_STATE: ("kind", "entity", "period", "start", "value"),
     K.HANDOFF_WINDOW_REALIZED:    ("kind", "entity", "period", "start", "value", "hours", "limit"),
     K.HANDOFF_HOLDING_HISTORY: ("node", "period", "start", "duration", "q_in", "q_out", "baseline"),
@@ -212,6 +213,7 @@ TOTAL_KEYS: tuple[tuple[str, str], ...] = (
     ("commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
     ("sim_hours", K.HANDOFF_CUM_SIM_HOURS),
     ("flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
+    ("user_constraint", K.HANDOFF_CUMULATIVE_USER_CONSTRAINT),
 )
 
 

@@ -50,7 +50,6 @@ from flextool.engine.solve._co2_total_scope import (
 )
 from flextool.engine.solve._realized_overlap import (
     check_dispatch_after_investments,
-    check_period_total_on_split_periods,
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
@@ -211,8 +210,6 @@ def native_run_model(state, solver) -> int:
         active_time_lists.update(result.active_time_lists)
         plan_time_lists.update(result.plan_time_lists)
         realized_time_lists.update(copy.deepcopy(result.realized_time_lists))
-    # A period_total user constraint must hold in some solve of the run (rolls that split periods leave it out).
-    solve_builder.check_period_total_enforced()
 
     # ------------------------------------------------------------------
     # 1b. A rolling realization solve — INTERLEAVE its rolls with the rolls of
@@ -476,10 +473,6 @@ def native_run_model(state, solver) -> int:
     # The periods that the solves of the run split, with the hours the run realizes of each: the period's length in
     # every solve that realizes a part of it (``solve_data/split_period_hours``, item 1071).
     _split_hours = split_period_hours(realized_time_lists, complete_solve, _realized_period_names)
-    check_period_total_on_split_periods(state.solve, _split_hours, complete_solve, {
-        _cs: get_active_time(_cs, state.solve.timesets_used_by_solves, state.timeline.timeset_durations,
-                             state.timeline.timelines, state.timeline.timesets__timeline)
-        for _cs in _split_hours})
 
     # Investment-period overlap: a period's investments should be
     # realized by one solve only.  Warning only (the maintainer decides
@@ -1039,11 +1032,6 @@ def native_run_model(state, solver) -> int:
         # Written for every sub-solve, as the level Provider is shared by the iters of a level.
         sub_solve_provider.put(RUN_CALENDAR_KEY, run_calendar)
         sub_solve_provider.put(RUN_EXISTING_COHORT_KEY, run_existing_cohort)
-        # Whether this sub-solve leaves the period_total user constraints out (a roll of a rolling solve that
-        # does not realize whole periods in one roll); written for every sub-solve, the Provider is shared.
-        sub_solve_provider.put(_provider_keys.SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF,
-                               pl.DataFrame({"value": [solve in state.solve.period_total_off_solves]},
-                                            schema={"value": pl.Boolean}))
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END,
                                pl.DataFrame({"value": [storage_solve_at_model_end[i]]}, schema={"value": pl.Boolean}))
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_STORAGE_RP_CHAIN_AT_MODEL_END,

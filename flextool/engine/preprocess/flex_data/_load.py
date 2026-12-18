@@ -39,6 +39,7 @@ from flextool.engine.preprocess._co2_carry import load_co2_plan_quota, load_co2_
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.emit._base_steps import NEW_STEP_BASE_STEPS
 from flextool.engine.preprocess.emit import _flowgroup_accumulators as _fg
+from flextool.engine.preprocess.emit import _user_constraint_accumulators as _uc_carry
 from flextool.engine.preprocess.flex_data._readers import (
     _loadflex_prof,
     _provider_has,
@@ -619,6 +620,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_co2_plan_quota_period = co2_plan_quota_period,
             p_co2_plan_quota_total = co2_plan_quota_total,
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
+            user_constraint_realized = _uc_carry.load_user_constraint_carry(provider),
 
             process_indirect = indir_set,
             process_input_flows = indir_in,
@@ -859,16 +861,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             from flextool.engine.preprocess.params._derived import apply_delay_shifts
             apply_delay_shifts(flex_data, read_handoff_frame(provider, _dk.HANDOFF_DELAY_HISTORY)
                                if provider is not None else None)
-
-        # constraint_period_method period_total: off in the rolls of a rolling solve that does not realize whole
-        # periods in one roll (the run's pre-solve check warned).
-        from flextool.engine.preprocess import _provider_keys as _pk
-        if provider is not None and _provider_has(provider, _pk.SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF,
-                                                  sd / "user_constraint_period_total_off.csv"):
-            pto = _provider_read(provider, _pk.SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF,
-                                 sd / "user_constraint_period_total_off.csv")
-            if pto is not None and pto.height > 0 and "value" in pto.columns:
-                flex_data.user_constraint_period_total_off = bool(pto["value"].cast(pl.Boolean)[0])
 
         # Coarse new_stepduration groups: the coarse steps of their nodes, from this solve's own steps (every
         # solve, roll, nested and stochastic sub-solve).

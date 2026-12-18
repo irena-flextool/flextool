@@ -939,9 +939,8 @@ def _patch_rk_period_node(data: dict) -> dict:
     """The period-level families a split realization roll sums over a path, on the rolling stochastic week (horizon
     96 h, jump 24 h): co2_max_period on gas_market (2e6 t), the annual price ladder on coal (tier 1 at 14 up to 1e7
     MWh/a, tier 2 at 18), max_cumulative_flow of period1 on coal_plant's output (1500 MW), a balance_within_period
-    node ``water`` (inflow 200 MW) feeding ``water_plant`` (300 MW) into demand_node.  No period_total user
-    constraint: the run refuses one that no solve enforces, and rolls that split a period never enforce it.
-    Today's LPs; the baseline of the realization rolls."""
+    node ``water`` (inflow 200 MW) feeding ``water_plant`` (300 MW) into demand_node.  The baseline of the realization
+    rolls."""
     ladder = {"index_type": "str", "rank": 2, "index_name": "tier",
               "data": [["1", {"type": "map", "index_type": "str", "rank": 1,
                                "data": [["price", 14.0], ["quantity", 1.0e7]]}],
@@ -995,8 +994,8 @@ def _patch_rk_blocks(data: dict) -> dict:
 
 
 def _patch_rk_delay(data: dict) -> dict:
-    """gas_plant with a 2 h delay on the rolling stochastic week: the delayed flows of each roll wrap within its
-    period part.  Today's LPs (a model with a delayed unit keeps today's realization)."""
+    """gas_plant with a 2 h delay on the rolling stochastic week: realization rolls whose first steps take the delayed
+    flows realized before them and whose tails take the jump's (no wrap)."""
     return _rk_seam(data, "rk_delay", [["unit", "gas_plant", "delay", 2.0]])
 
 

@@ -11,7 +11,7 @@ hours.  A point in time is a :class:`TimePoint` ``(rank, hour)``; points order b
 
 **Totals** (:data:`TOTALS`): running sums per period that limits count against (the realized CO2, the commodity
 bought per ladder tier, the simulated hours, the net flow of a flow group, the energy drawn from a storage an upper
-solve caps by fix_usage).  A sub-solve writes one increment per (quantity, keys, base period): the sum over its
+solve caps by fix_usage, the terms of a period_total user constraint).  A sub-solve writes one increment per (quantity, keys, base period): the sum over its
 realized cells in that period, placed at the span of those cells (one roll's realized cells of a period never
 straddle a later roll's first step, and summing per cell would re-associate the float sums).  :meth:`total` folds
 the increments written before the reader started (a realization sibling: before its parent started), in write order.
@@ -104,6 +104,9 @@ TOTALS: dict[str, TotalSpec] = {
     "flowgroup": TotalSpec(keys=("group",), sums=("flow", "hours"), lasts=("weight",)),
     # MWh drawn from a storage an upper solve caps by fix_usage, per solve instance
     "storage_usage": TotalSpec(keys=("node",), sums=("value",), scoped=True),
+    # the flow and online terms of a period_total user constraint (Σ step_duration · timestep_weight · terms) and
+    # their hours (Σ step_duration · timestep_weight)
+    "user_constraint": TotalSpec(keys=("constraint",), sums=("value", "hours")),
 }
 
 @dataclass

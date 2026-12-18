@@ -95,8 +95,10 @@ it:
    probability in the objective; the settlement reads the realized branch.
 
 A limit per time step (instant flow, profiles, user constraints with rows per time step) pays its fee in each time
-step, like any operating cost; nothing needs settling. A user constraint's *period_total* row is written only in the
-rolls that realize whole periods and pays its fee there.
+step, like any operating cost; nothing needs settling. A user constraint's *period_total* row is carried over the rolls
+like a CO2 period cap: each roll writes it for the part of the period reached, less what was realized, and pays its
+deviation times the share reached; the reported fee is that of the last roll that realizes steps of the period (at
+the period's end, the realized period's).
 
 ## Results
 

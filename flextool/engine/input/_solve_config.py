@@ -35,7 +35,6 @@ from typing import TYPE_CHECKING, Any
 
 import spinedb_api as api
 
-from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._market_config import (
     MARKET_DESIGN,
     check_market_designs,
@@ -587,11 +586,6 @@ class SolveConfig:
         # window), keyed by sub-solve; set by the stage clock during the solve-tree walk, empty without a market design.
         self.market_rolls: dict[str, Any] = {}
 
-        # User constraints with constraint_period_method period_total (load_from_db); the rolls that leave their
-        # rows out and the solves that write them (RecursiveSolveBuilder._check_period_total_rolls).
-        self.period_total_constraints: list[str] = []
-        self.period_total_off_solves: set[str] = set()
-        self.period_total_enforcing_solves: set[str] = set()
 
         # Mutable tracking — populated during the recursive solve loop.
         self.real_solves: list[str] = []
@@ -902,19 +896,6 @@ class SolveConfig:
         obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():
             setattr(obj, field_name, obj.periods_to_tuples(db=db, cl="solve", par=par, split=True))
-        period_method: dict = params_to_dict(
-            db=db, cl="constraint", par="constraint_period_method", mode=DictMode.DICT
-        )
-        # Only a constraint with a sense has rows (flex_data builds cdt_* from the sense, the schema default for a
-        # constraint without a stored one); one without would trigger a spurious rolling warning or the "no solve
-        # enforces" error.
-        senses = params_to_dict(db=db, cl="constraint", par="sense", mode=DictMode.DICT)
-        default_sense = parameter_definition_default(db, "constraint", "sense")
-        obj.period_total_constraints = sorted(
-            name for name, value in period_method.items()
-            if value == "period_total"
-            and senses.get(name, default_sense) in ("equal", "less_than", "greater_than")
-        )
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()
         obj._check_rolling_times()

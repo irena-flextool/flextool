@@ -240,26 +240,7 @@ def expand_market_design(builder: "RecursiveSolveBuilder", design_solve: str,
         if names[stage.name]:
             sc.first_of_complete_solve.append(names[stage.name][0])
             sc.last_of_solve.append(names[stage.name][-1])
-    realization = design.realization.name
-    builder._check_period_total_rolls(
-        realization, stage_times[realization],
-        {n: result.realized_time_lists[n] for n in names[realization]}, design.realization.jump)
-    _planning_period_total_off(sc, design, names, stage_times, result.active_time_lists)
     return result
-
-
-def _planning_period_total_off(sc, design: "MarketDesign", names: dict[str, list[str]], stage_times: dict,
-                               active_time_lists: dict) -> None:
-    """Leave the ``period_total`` user constraints out of a planning roll that does not hold every step of each of
-    its periods (a part of a period would get the whole period's limit)."""
-    if not getattr(sc, "period_total_constraints", None):
-        return
-    for stage in design.stages[:-1]:
-        full = stage_times[stage.name]
-        for name in names[stage.name]:
-            if any([e.timestep for e in entries] != [e.timestep for e in full[period]]
-                   for period, entries in active_time_lists[name].items()):
-                sc.period_total_off_solves.add(name)
 
 
 __all__ = ["PlannedRoll", "StageRoll", "active_time", "clock_hours", "clock_steps", "expand_market_design",

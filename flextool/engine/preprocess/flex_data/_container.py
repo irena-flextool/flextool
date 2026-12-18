@@ -250,9 +250,10 @@ class FlexData:
     p_constraint_fee_below_quantity: Param | None = None
     # Constraints with constraint_period_method period_total (one annualised row per period); None = all per_timestep.
     constraint_period_total: pl.DataFrame | None = None  # set: (cn,)
-    # A rolling solve whose rolls do not each realize whole periods leaves the period_total rows out
-    # (solve_data/user_constraint_period_total_off, written per sub-solve by _run_model).
-    user_constraint_period_total_off: bool = False
+    # (cn, d, value, hours): the flow and online terms (Σ step_duration·timestep_weight·terms) and hours of each
+    # period_total constraint realized by earlier rolls and solves (handoff/cumulative_user_constraint; the carry of
+    # its partial rows, emit/_user_constraint_accumulators).
+    user_constraint_realized: pl.DataFrame | None = None
     p_node_constraint_invested_capacity_coeff: Param | None = None  # (n, cn)
     p_process_constraint_invested_capacity_coeff: Param | None = None  # (p, cn)
     p_node_constraint_state_coeff: Param | None = None  # (n, cn) — user-cstr v_state coefficient

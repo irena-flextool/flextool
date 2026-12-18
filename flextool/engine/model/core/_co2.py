@@ -11,19 +11,10 @@ from flextool.engine.model._common import (
     leaf_rows,
     on_paths,
     path_rows,
+    with_share_reached,
 )
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
-
-
-def _with_share_reached(d, rows: pl.DataFrame) -> pl.DataFrame:
-    """``rows`` (with ``d``) plus ``fdk``: f_d_k[α(d)] (``p_co2_f_d_k``, a forecast branch period inheriting its
-    period's), 1.0 where it has no row or is absent (a single solve)."""
-    fdk = getattr(d, "p_co2_f_d_k", None)
-    if fdk is None:
-        return rows.with_columns(fdk=pl.lit(1.0))
-    return (rows.join(branch_periods_inherit(d, fdk.frame, ()).rename({"value": "fdk"}), on="d", how="left")
-            .with_columns(pl.col("fdk").fill_null(1.0)))
 
 
 def _co2_period_cap_with_carry(d) -> Param:
@@ -60,7 +51,7 @@ def _co2_period_cap_with_carry(d) -> Param:
     forgiveness: the excess is paid once, at settlement, ``output/_co2_fee_settlement``).
     """
     keys = d.group_d_co2_capped.select("g", "d").unique()
-    cap = _with_share_reached(d, keys.join(d.p_co2_max_period.frame.rename({"value": "cap"}), on=["g", "d"],
+    cap = with_share_reached(d, keys.join(d.p_co2_max_period.frame.rename({"value": "cap"}), on=["g", "d"],
                                            how="left"))
     cap = cap.join(branch_periods_inherit(d, d.p_period_share.frame, ()).rename({"value": "share"}),
                    on="d", how="left")
@@ -451,7 +442,7 @@ def _co2_fee_term(b: _Build, family: str, over: pl.DataFrame, *, mask: "pl.DataF
     # The CO2 emissions over the horizon above the cap, tCO2 of the whole horizon (horizon_fraction_reached of it
     # counts in the row).
     if family == "co2_max_period":
-        rows = _with_share_reached(d, rows.select("g", "d"))
+        rows = with_share_reached(d, rows.select("g", "d"))
         scale = Param(("g", "d"), rows.select("g", "d", value="fdk"))
         var = _priced_limits.add_deviation(b, "vq_co2_max_period", rows.select("g", "d"), quantity)
         weight = _co2_period_fee_weight(b, rows)

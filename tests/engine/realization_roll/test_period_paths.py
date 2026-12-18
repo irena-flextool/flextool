@@ -172,34 +172,26 @@ def _period_total() -> dict:
                           pack(pmap([("c", 1.0)], index_name="constraint"), "map"), "init"]])
 
 
-def test_period_total_is_refused_when_rolls_split_the_period(tmp_path, monkeypatch):
-    """The rolls realize p1 in halves (jump 2 of 4 steps), so no solve of the run holds p1 whole and none enforces
-    a period_total row; with no other solve the run refuses ``c`` (``_recursive_solve._check_period_total_rolls``).
-    A split realization roll therefore never builds a period_total row."""
-    from flextool.engine.input._solve_state import FlexToolConfigError
-
-    with pytest.raises(FlexToolConfigError, match=r"User constraints 'c' have constraint_period_method period_total, "
-                                                  r"but no solve of the run enforces them: the rolls of 'st'"):
-        sr._run(_period_total(), tmp_path, monkeypatch)
-
-
 def test_period_total_constraint_on_the_path(tmp_path, monkeypatch):
-    """The path form of the period_total rows (unreachable in a run, see the test above: here that check is
-    forced to enforce).  The window fraction of a path is (2 + 2) / 4 = 1, so the tail rows exist and hold the
-    path: R_0 as T-pc, 109 500.  (Per name every fraction is 0.5: no row, R_0 = 10 x 2 + 0.5 x 20 = 30 -> 65 700.)
-    R_1 (p1 t03-t04, window fraction 0.5) has no row and is not asserted: unconstrained, it burns 2 MWh more coal,
-    4 MWh in p1 against the 2 MWh limit, which is why the run turns period_total off for such solves."""
-    from flextool.engine.solve import _recursive_solve
+    """The path form of the period_total rows.  R_0 (jump p1 t01-t02, tails p1_A / p1_B t03-t04): one row per tail
+    period over its path, f = (2 jump h + 2 tail h) / 4 = 1 (f_d_k counts the jump), nothing realized: RHS 4380, as
+    T-pc, 109 500.  R_1 (p1 t03-t04, the realization of the second jump): f = (2 realized h + 2 own) / 4 = 1, so its
+    row is 2190 · Σ coal ≤ 4380 − 2190 · R with R the coal R_0 realized (MWh at t01, t02): the period's 2 MWh less
+    what the jump used, not the whole limit again."""
+    import polars as pl
 
-    def enforcing(self, solve, *args):
-        self.state.solve.period_total_enforcing_solves.add(solve)
+    from tests.engine._lp_rows import row_bounds
+    from tests.engine._unit_db import build
 
-    monkeypatch.setattr(_recursive_solve.RecursiveSolveBuilder, "_check_period_total_rolls", enforcing)
-    built, steps, _datas = sr._run(_period_total(), tmp_path, monkeypatch)
-    assert sorted(_rows_named(built[0][1], "process_constraint_less_than_period_total")) == [
-        "process_constraint_less_than_period_total[c,p1_A]", "process_constraint_less_than_period_total[c,p1_B]"]
-    assert _rows_named(built[1][1], "process_constraint_less_than_period_total") == {}
+    built, steps, datas = sr._run(_period_total(), tmp_path, monkeypatch)
+    family = "process_constraint_less_than_period_total"
+    assert sorted(_rows_named(built[0][1], family)) == [f"{family}[c,p1_A]", f"{family}[c,p1_B]"]
     assert sr._objectives(steps)[0] == pytest.approx(109_500.0, rel=1e-9)
+    r0 = list(steps.values())[0]
+    us = float(datas[0].p_unitsize.frame.filter(pl.col("p").cast(pl.Utf8) == "coal_u")["value"][0])
+    coal = sum(sr._value(r0.solution.value("v_flow"), p="coal_u", sink="elec", d="p1", t=t) for t in ("t01", "t02"))
+    _lb, ub = row_bounds(build(datas[1]), family, "c,")[f"{family}[c,p1]"]
+    assert ub == pytest.approx(4380.0 - 2190.0 * coal * us, rel=1e-9, abs=1e-6)
 
 
 def test_f_d_k_twin_counts_the_jump():

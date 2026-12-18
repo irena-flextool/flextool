@@ -1135,8 +1135,8 @@ complete solve keeps the solve's own share; `complete_hours_in_period` stays the
 scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
 `co2_max_total` solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
 plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  A solve that holds only a part of a
-split period writes no `period_total` user-constraint row of it (W-0598); no such row anywhere is an error
-(`_realized_overlap.check_period_total_on_split_periods`).
+split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
+`user_constraint` total below), as a roll does.
 
 The other attributes are not carriers: `cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade
 (the `solve/_run_model/` package) reads for cyclic scopes and nested starts.  The end states a later sub-solve
@@ -1163,6 +1163,7 @@ The running totals are held there (`TOTALS`):
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew. |
+| `user_constraint` | `[constraint, period, value, hours]` | `handoff/cumulative_user_constraint` | Realized flow and online terms (Σ step_duration · timestep_weight · terms) and hours of each `period_total` user constraint (`emit/_user_constraint_accumulators`).  Read as `user_constraint_realized` into the carry of the `process_constraint_*_period_total` rows of a solve that holds a period in part: constant × f_d_k − R / period_share, the capacity terms × (H + Hr / period_share), a fee's deviation × f_d_k. |
 
 After each sub-solve the cascade writes its realized part (`flex_data/_realized_totals.write_realized_totals`: one
 increment per total, key and period, the sum over `flex_data.realized_dispatch`, placed at the span of those cells;

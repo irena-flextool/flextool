@@ -475,3 +475,15 @@ def branch_periods_inherit(d, frame: pl.DataFrame, group_keys: "tuple[str, ...]"
     share, f_d_k, the realized carry) through it, so every forecast continues from its period's realized history.
     """
     return inherit_anchor_period(frame, _period_branch_pairs(d), group_keys=group_keys)
+
+
+def with_share_reached(d, rows: pl.DataFrame) -> pl.DataFrame:
+    """``rows`` (with ``d``) plus ``fdk``: f_d_k[α(d)] (``p_co2_f_d_k``, the share of the period's hours reached by the
+    end of the solve's horizon; a forecast branch period inheriting its period's), 1.0 where it has no row or is
+    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_period``, the period_total
+    user constraints)."""
+    fdk = getattr(d, "p_co2_f_d_k", None)
+    if fdk is None:
+        return rows.with_columns(fdk=pl.lit(1.0))
+    return (rows.join(branch_periods_inherit(d, fdk.frame, ()).rename({"value": "fdk"}), on="d", how="left")
+            .with_columns(pl.col("fdk").fill_null(1.0)))

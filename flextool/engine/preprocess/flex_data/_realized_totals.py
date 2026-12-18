@@ -2,8 +2,8 @@
 
 After each sub-solve the cascade writes, per running total, the sum over the sub-solve's realized cells
 (``flex_data.realized_dispatch``) of each period: the CO2 tonnes of the capped groups, the commodity bought per finite
-ladder tier, the simulated hours, the net flow of the flow groups with a cumulative limit and the energy drawn from
-the storages an upper solve caps by fix_usage.  The next sub-solves read the totals the sub-solves before them
+ladder tier, the simulated hours, the net flow of the flow groups with a cumulative limit, the energy drawn from
+the storages an upper solve caps by fix_usage and the terms of the period_total user constraints.  The next sub-solves read the totals the sub-solves before them
 realized (``RealizedTimeline.total``) through the ``handoff/cumulative_*`` keys.
 
 ``realized_dispatch`` holds no cell of a stochastic fan: only the jump is realized (a split realization roll's jump
@@ -39,6 +39,7 @@ def realized_increments(flex_data, sol, *, provider, work_folder: Path) -> dict[
     has none."""
     from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment
     from flextool.engine.preprocess.emit._flowgroup_accumulators import flowgroup_realized_increment
+    from flextool.engine.preprocess.emit._user_constraint_accumulators import user_constraint_realized_increment
     from flextool.engine.preprocess.flex_data._handoff_commodity import (
         commodity_realized_increment,
         sim_hours_realized_increment,
@@ -52,6 +53,7 @@ def realized_increments(flex_data, sol, *, provider, work_folder: Path) -> dict[
         "sim_hours": sim_hours_realized_increment(sd, flex_data=flex_data, provider=provider),
         "flowgroup": flowgroup_realized_increment(flex_data, sol),
         "storage_usage": storage_usage_realized_increment(sol, flex_data),
+        "user_constraint": user_constraint_realized_increment(flex_data, sol),
     }
 
 
