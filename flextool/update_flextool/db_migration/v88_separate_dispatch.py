@@ -19,6 +19,14 @@ investment solve that does not roll (W-0640) and refused on a solve that contain
 ``linear_fix_in_uc`` and ``integer_fix_in_uc`` leave their lists.  The step marks every extension installed before
 this part, so a market design has the extensions *complex solves* and *stochastics* it needs.  The v83
 behaviour-change marker of the ``separate_dispatch`` solves (the 4.7.0 notice W-0636 about their solve (1)) goes with the method.
+
+``_fix_in_uc`` units also kept their units online in the realization solve FlexTool added after a ``within_solve`` solve
+with a ``realized: yes`` branch: a single solve, and a rolling solve in a model with delayed units (``unit.delay``;
+without delays a rolling ``within_solve`` solve realized in its own rolls and pinned nothing).  In a database with a
+``_fix_in_uc`` value such a solve (no investment solve, not containing or contained in solves) becomes the same
+two-stage design in its ``within_solve`` alternatives (``specs/market_simulation/m5b/spec.md``).  A realization that
+stays — of a stochastic investment solve, or one the author declared after a stochastic solve — now decides the units
+online again: the step prints the ``_fix_in_uc`` entities and those solves.
 """
 from __future__ import annotations
 
@@ -196,8 +204,9 @@ def _single_solve_realized_window(values: list) -> "set[str] | None":
 
 
 def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group: str) -> tuple[str, str]:
-    """Make *solve* the design solve of a two-stage market design in *alternatives* (see the module docstring);
-    returns the names of its uc stage and realization stage."""
+    """Make *solve* the design solve of a two-stage market design in *alternatives*, where its
+    ``dispatch_realization_method`` is ``separate_dispatch`` or ``within_solve`` (see the module docstring); returns
+    the names of its uc stage and realization stage."""
     stages = []
     for suffix in STAGE_SUFFIXES:
         stages.append(_free_name(taken, solve + suffix))
@@ -222,8 +231,9 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
             db.add_parameter_value(entity_class_name="solve", entity_byname=(stage,), parameter_definition_name=name,
                                    alternative_name=pv["alternative_name"], value=val, type=typ)
     for pv in values:
+        # The design solve's method is its stages' now.
         if pv["parameter_definition_name"] == "dispatch_realization_method" and \
-                pv["parsed_value"] == SEPARATE_DISPATCH:
+                pv["parsed_value"] in (SEPARATE_DISPATCH, WITHIN_SOLVE) and pv["alternative_name"] in alternatives:
             db.remove_item("parameter_value", pv["id"])
     if not any(pv["parameter_definition_name"] == "solve_mode" for pv in values):
         # A solve without solve_mode was a single solve; a stage without one rolls.
@@ -237,70 +247,122 @@ def _make_design(db, solve: str, alternatives: list[str], taken: set[str], group
     return stages[0], stages[1]
 
 
+def _solve_values_of(db, parameter: str) -> list:
+    """The values of the ``solve`` parameter *parameter* (none when the database lacks it)."""
+    if _pdef_or_none(db, "solve", parameter) is None:
+        return []
+    return list(db.find_parameter_values(entity_class_name="solve", parameter_definition_name=parameter))
+
+
+def _names_in(value) -> list[str]:
+    """The solve names of a ``contains_solves`` / ``model.solves`` value (an array or one name)."""
+    if isinstance(value, Array):
+        return [str(v) for v in value.values]
+    return [str(value)] if isinstance(value, str) else []
+
+
+def _designates_realized(value, depth: int = 0) -> bool:
+    """Whether the ``stochastic_branches`` map *value* (period, branch, analysis_time, realized → weight) has a
+    ``realized`` index ``yes``."""
+    if not isinstance(value, Map):
+        return False
+    if depth == 3:
+        return any(str(i).strip().lower() == "yes" for i in value.indexes)
+    return any(_designates_realized(v, depth + 1) for v in value.values)
+
+
+def _declared_realizations(db, stochastic: set[str]) -> set[str]:
+    """The stochastic solves followed in some ``model.solves`` by a solve without ``stochastic_branches``: the
+    engine takes such a follower as their realization solve when it matches them (``_realization.
+    configured_realization_solve``)."""
+    out = set()
+    if _pdef_or_none(db, "model", "solves") is None:
+        return out
+    for pv in db.find_parameter_values(entity_class_name="model", parameter_definition_name="solves"):
+        order = _names_in(pv["parsed_value"])
+        out |= {s for s, follower in zip(order, order[1:]) if s in stochastic and follower not in stochastic}
+    return out
+
+
 def migrate_separate_dispatch(db) -> None:
     """The ``separate_dispatch`` and ``_fix_in_uc`` part of step 88 (see the module docstring).  Idempotent (a
     database without those values and members is left as it is); no commit."""
-    methods = ([] if _pdef_or_none(db, "solve", "dispatch_realization_method") is None else
-               list(db.find_parameter_values(entity_class_name="solve",
-                                             parameter_definition_name="dispatch_realization_method")))
+    methods = _solve_values_of(db, "dispatch_realization_method")
     by_solve: dict[str, list[str]] = {}
+    within: dict[str, list[str]] = {}
     for pv in methods:
         if pv["parsed_value"] == SEPARATE_DISPATCH:
             by_solve.setdefault(pv["entity_byname"][0], []).append(pv["alternative_name"])
-    designs: dict[str, tuple[str, str]] = {}
+        elif pv["parsed_value"] == WITHIN_SOLVE:
+            within.setdefault(pv["entity_byname"][0], []).append(pv["alternative_name"])
+    fix_in_uc = _fix_in_uc_values(db)
+    # An investment solve decides investments and does not roll (the engine's is_investment_solve): on a rolling
+    # solve with invest_periods separate_dispatch acted.
+    rolling = {pv["entity_byname"][0] for pv in _solve_values_of(db, "solve_mode")
+               if pv["parsed_value"] == "rolling_window"}
+    invest = {pv["entity_byname"][0] for name in _INVEST for pv in _solve_values_of(db, name)} - rolling
+    nesting = _solve_values_of(db, "contains_solves")
+    containing = {pv["entity_byname"][0] for pv in nesting}
+    contained = {c for pv in nesting for c in _names_in(pv["parsed_value"])}
+    branches = _solve_values_of(db, "stochastic_branches")
+    stochastic = {pv["entity_byname"][0] for pv in branches}
+    # A within_solve solve whose added realization solve kept the units online of the _fix_in_uc units: a single
+    # solve, or a rolling one in a model with delayed units (without them it realized in its own rolls).
+    delays = _pdef_or_none(db, "unit", "delay") is not None and any(
+        True for _ in db.find_parameter_values(entity_class_name="unit", parameter_definition_name="delay"))
+    designated = {pv["entity_byname"][0] for pv in branches if _designates_realized(pv["parsed_value"])}
+    pinned = sorted(s for s in within if fix_in_uc and s in designated and s not in invest | containing | contained
+                    and (s not in rolling or delays))
+    designs: dict[str, tuple[str, str, str]] = {}
     plain: list[str] = []
-    if by_solve:
-        # An investment solve decides investments and does not roll (the engine's is_investment_solve): on a
-        # rolling solve with invest_periods separate_dispatch acted.
-        rolling = {pv["entity_byname"][0] for pv in db.find_parameter_values(
-            entity_class_name="solve", parameter_definition_name="solve_mode")
-            if pv["parsed_value"] == "rolling_window"}
-        invest = {pv["entity_byname"][0] for name in _INVEST if _pdef_or_none(db, "solve", name) is not None
-                  for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name)
-                  } - rolling
-        containing = ({pv["entity_byname"][0] for pv in db.find_parameter_values(
-            entity_class_name="solve", parameter_definition_name="contains_solves")}
-            if _pdef_or_none(db, "solve", "contains_solves") is not None else set())
-        group = _free_name(_names(db, "group"), GROUP) if set(by_solve) - invest - containing else None
-        if group is not None:
-            db.add_entity(entity_class_name="group", name=group)
-            _group_memberships(db, group)
-        taken = _names(db, "solve")
-        for solve in sorted(by_solve):
-            if solve in invest or solve in containing:
-                plain.append(solve)
-                for pv in methods:
-                    if pv["entity_byname"][0] == solve and pv["parsed_value"] == SEPARATE_DISPATCH:
-                        val, typ = to_database(WITHIN_SOLVE)
-                        db.update_parameter_value(id=pv["id"], value=val, type=typ)
-                continue
-            designs[solve] = _make_design(db, solve, sorted(by_solve[solve]), taken, group)
-        mixed = sorted(s for s in designs if any(pv["entity_byname"][0] == s and pv["parsed_value"] not in
-                                                 (SEPARATE_DISPATCH, None) for pv in methods))
-        for solve, (uc, dispatch) in designs.items():
-            print(f"v88: solve {solve} had dispatch_realization_method separate_dispatch; it is now a market design "
-                  f"(solve_mode market_design) with the stages {uc} (stochastic, fixes the units online of group "
-                  f"{group}) and {dispatch} (the realization). Results are the same.")
-        if plain:
-            print("v88: separate_dispatch did nothing on these investment solves or solves that contain solves; they "
-                  f"now have within_solve (the same model): {', '.join(plain)}")
-        if mixed:
-            print("v88: these solves have another dispatch_realization_method in some alternative; in a scenario "
-                  "where that one wins over the separate_dispatch alternative, check solve_mode (the market design "
-                  f"is in the separate_dispatch alternative): {', '.join(mixed)}")
-    stochastic = by_solve or (_pdef_or_none(db, "solve", "stochastic_branches") is not None and any(
-        True for _ in db.find_parameter_values(entity_class_name="solve", parameter_definition_name="stochastic_branches")))
+    group = (_free_name(_names(db, "group"), GROUP)
+             if pinned or set(by_solve) - invest - containing else None)
+    if group is not None:
+        db.add_entity(entity_class_name="group", name=group)
+        _group_memberships(db, group)
+    taken = _names(db, "solve")
+    for solve in sorted(set(by_solve) | set(pinned)):
+        if solve in by_solve and (solve in invest or solve in containing):
+            plain.append(solve)
+            for pv in methods:
+                if pv["entity_byname"][0] == solve and pv["parsed_value"] == SEPARATE_DISPATCH:
+                    val, typ = to_database(WITHIN_SOLVE)
+                    db.update_parameter_value(id=pv["id"], value=val, type=typ)
+            continue
+        alternatives = by_solve.get(solve, []) + (within[solve] if solve in pinned else [])
+        designs[solve] = _make_design(db, solve, sorted(alternatives), taken, group)
+    mixed = sorted(s for s in designs if any(
+        pv["entity_byname"][0] == s and pv["parsed_value"] not in (SEPARATE_DISPATCH, WITHIN_SOLVE, None)
+        for pv in methods))
+    for solve, (uc, dispatch) in designs.items():
+        if solve not in pinned:
+            why, same = "had dispatch_realization_method separate_dispatch", "Results are the same."
+        else:
+            why = ("had dispatch_realization_method within_solve" + (" or separate_dispatch" if solve in by_solve
+                                                                       else "")
+                   + " and a realization solve that kept the units online of the _fix_in_uc units")
+            same = "The realization keeps their units online as before."
+        print(f"v88: solve {solve} {why}; it is now a market design (solve_mode market_design) with the stages {uc} "
+              f"(stochastic, fixes the units online of group {group}) and {dispatch} (the realization). {same}")
+    if plain:
+        print("v88: separate_dispatch did nothing on these investment solves or solves that contain solves; they "
+              f"now have within_solve (the same model): {', '.join(plain)}")
+    if mixed:
+        print("v88: these solves have another dispatch_realization_method in some alternative; in a scenario "
+              "where that one wins over the alternative of the market design, check solve_mode (the market design "
+              f"is in the alternative of separate_dispatch or within_solve): {', '.join(mixed)}")
+    # The realizations that stay: of a stochastic investment solve, or declared after a stochastic solve.
+    kept = sorted(((stochastic & invest) | _declared_realizations(db, stochastic)) - set(designs))
     rewritten = []
-    for pv in _fix_in_uc_values(db):
+    for pv in fix_in_uc:
         rewritten.append(_describe_pv(pv))
         val, typ = to_database(FIX_IN_UC[pv["parsed_value"]])
         db.update_parameter_value(id=pv["id"], value=val, type=typ)
-    if rewritten and stochastic:
-        # Without stochastic_branches no solve has a realization solve: plain linear / integer is the same model.
-        print("v88: the startup_method members linear_fix_in_uc and integer_fix_in_uc are now linear and integer. A "
-              "separate_dispatch solve keeps the units online of these units and connections through its market "
-              "design (group fix_in_uc); any other realization solve now decides their units online again with the "
-              "realized data, as for linear and integer:")
+    if rewritten and kept:
+        print("v88: the startup_method members linear_fix_in_uc and integer_fix_in_uc are now linear and integer. The "
+              f"realization of the stochastic solves {', '.join(kept)} (of an investment solve, or a deterministic "
+              "solve after them in model.solves) now decides the units online of these units and connections again "
+              "with the realized data, as for linear and integer:")
         for line in rewritten:
             print("  " + line)
     for md in db.get_items("metadata"):
