@@ -94,13 +94,12 @@ if in doubt; the easiest pattern is to start from a captured
 At the start of each sub-solve iteration, the orchestrator runs the
 following steps in order:
 
-1. **Sequential handoff translation.** The previous sub-solve's
-   `SolveHandoff` is fanned into `handoff/*` Provider keys
-   (`translate_handoff_to_provider`).
-2. **Parent handoff translation.** In nested cascades, the parent's
-   handoff is translated next, `PIN_FIELDS` only (realised investment /
-   existing / divest, fixed online, the nested storage fixes).
-3. **Realized timeline.** The end states — the storage level
+1. **Handoff translation.** One `SolveHandoff` (the investment chain
+   and the nested storage plans) is fanned into `handoff/*` Provider keys
+   (`translate_handoff_to_provider`): a nested sub-solve's parent's,
+   any other sub-solve's previous one's (a realization solve: the solve
+   it realizes).
+2. **Realized timeline.** The end states — the storage level
    (`handoff/roll_end_state`, `handoff/upward_roll_end_state`), the step
    group (online state, last flow, last step, online history) and the
    window and holding states — come from the run's realized timeline
@@ -109,16 +108,16 @@ following steps in order:
    empty when the sub-solve is the first of its level.  The running totals
    (`cumulative_*`, `cum_sim_hours`) are what the sub-solves before this
    one realized, from the same store.
-4. **Override callable.** If `state.override_provider` is non-`None`,
+3. **Override callable.** If `state.override_provider` is non-`None`,
    it is invoked. The returned dict is fanned into the parallel
    `override/*` Provider keys
    (`translate_overrides_to_provider`).
-5. **Preprocessing.** Per-solve preprocessing reads handoff values via
+4. **Preprocessing.** Per-solve preprocessing reads handoff values via
    `read_handoff_frame`, which checks the `override/*` slot first and
    falls back to `handoff/*`. Consumers stay key-stable.
-6. **Solve.** The LP is built (cold) or updated (warm) and dispatched
+5. **Solve.** The LP is built (cold) or updated (warm) and dispatched
    to the solver.
-7. **Produced handoff.** After the solve, the sub-solve's own
+6. **Produced handoff.** After the solve, the sub-solve's own
    `SolveHandoff` and realized end are written under `produced_handoff/*`
    (`translate_produced_handoff_to_provider`, `translate_end_to_provider`). The `handoff/*` keys keep
    the values the solve consumed, so a LP rebuilt from the post-solve

@@ -292,8 +292,9 @@ the engine through `FlexDataProvider`.
 ### `flextool/engine/` — the optimization engine
 
 The dominant package: it builds a `polar_high.Problem` from `FlexData`,
-solves it with HiGHS and threads cross-solve state through `SolveHandoff`,
-all in memory. Its internals are [engine.md](engine.md): the pipeline,
+solves it with HiGHS and threads cross-solve state through `SolveHandoff`
+(investments, nested plans) and the run's realized timeline (what was realized
+before each sub-solve), all in memory. Its internals are [engine.md](engine.md): the pipeline,
 `FlexData` and `FlexDataProvider` (the in-memory transport and its key
 families), the LP build and its feature flags, the emitters, the solve
 modes, the solve-to-solve handoff and the
@@ -946,8 +947,10 @@ The AI assistant (`flextool/assistant/`, `flextool/gui/assistant/`): [assistant.
 
 ## Solve-to-solve handoff
 
-`SolveHandoff`, its carriers, routing, the unit-commitment continuity rule and the recipe for a new
-realization-solve carrier are in [engine.md Solve-to-solve handoff](engine.md#solve-to-solve-handoff).
+`SolveHandoff` (the investment chain and the nested plans: one handoff per sub-solve, its nesting parent's or its
+sequential predecessor's), the realized timeline (running totals, end states, window / holding / delay history), the
+unit-commitment continuity rule and the recipe for a new handoff carrier are in
+[engine.md Solve-to-solve handoff](engine.md#solve-to-solve-handoff).
 
 ## Solution extraction
 

@@ -1112,8 +1112,11 @@ filter (architecture.md [decomposition](architecture.md#flextooldecomposition-be
 When a solve is part of a cascade (rolling-window, nested, or stochastic
 sub-solves), each completed solve produces a `SolveHandoff`
 (`solve/_handoff.py`) that seeds the next solve's preprocessing. Its
-carriers (`SolveHandoff._FIELDS`) are all `pl.DataFrame | None`; the
-columns are those of the module docstring:
+carriers (`SolveHandoff._FIELDS`: the investment chain and the nested storage plans) are all
+`pl.DataFrame | None`; the columns are those of the module docstring.  A sub-solve takes one handoff whole
+(`native_run_model`, `translate_handoff_to_provider`): a nested sub-solve its nesting parent's (the investments the
+parent realized, its storage plan), any other sub-solve its sequential predecessor's (`last_captured_solve`; a
+realization solve: the solve it realizes, which runs right before it).
 
 | Field | Columns | Meaning |
 |---|---|---|
@@ -1166,7 +1169,7 @@ The running totals are held there (`TOTALS`):
 | `user_constraint` | `[constraint, period, value, hours]` | `handoff/cumulative_user_constraint` | Realized flow and online terms (Σ step_duration · timestep_weight · terms) and hours of each `period_total` user constraint (`emit/_user_constraint_accumulators`).  Read as `user_constraint_realized` into the carry of the `process_constraint_*_period_total` rows of a solve that holds a period in part: constant × f_d_k − R / period_share, the capacity terms × (H + Hr / period_share), a fee's deviation × f_d_k. |
 
 After each sub-solve the cascade writes its realized part (`flex_data/_realized_totals.write_realized_totals`: one
-increment per total, key and period, the sum over `flex_data.realized_dispatch`, placed at the span of those cells;
+increment per total, key and period, the sum over `flex_data.realized_dispatch`;
 the parent of a realization sibling writes nothing, its sibling realizes the same window; nor does a roll of a
 market design's planning stage, which realizes nothing).  At the start of a
 sub-solve `native_run_model` puts the totals into the `handoff/*` keys (`translate_totals_to_provider`): the
@@ -1280,8 +1283,15 @@ model correctly refusing an un-absorbable commitment, resolved by allowing
 slack.
 
 **Realization-solve carriers.** A realization solve (the deterministic
-solve after a stochastic one) takes the `PIN_FIELDS` carriers of its
-parent: the investments (and, nested, the storage fixes). It decides the
+solve after a stochastic one) takes the handoff of its parent, which runs
+right before it: the investments. The rolls of an author-declared rolling
+realization solve run each right after the roll it realizes, with that
+roll's realized window as their solve window
+(`_realization.interleave_realization_rolls`, `native_run_model` step 1b):
+stochastic roll k+1 continues from what realization roll k realized, as
+the realized timeline answers in run order. The engine adds a realization
+solve only to a single solve (a rolling `within_solve` solve is solved as
+[realization rolls](#realization-rolls)). It decides the
 units online and the reserve again with its own data. A commitment that a
 later solve keeps is a market design's (`solve/_fix_ledger.py`: the fixes
 of a planning stage, held in the later stages as `p_fix_online`,
@@ -1294,7 +1304,7 @@ and ramp rows when the realized data is lower); market stages fix reserve
 awards with their lowering rules and slack instead (`m3/spec.md`). A new
 pin carrier needs:
 
-- one row in `SolveHandoff._FIELDS`, `PIN_FIELDS`, `_FIELD_TO_KEY` and
+- one row in `SolveHandoff._FIELDS`, `_FIELD_TO_KEY` and
   `_HANDOFF_EMPTY_SCHEMAS`, and a `handoff/...` key constant in
   `preprocess/_provider_keys.py`;
 - a producer in `flex_data._handoff.build_handoff_from_solution`;
@@ -1460,9 +1470,9 @@ realised last, also across a storage or investment solve in between.
 The producer extends the min up / down history the sub-solve read from
 the store (`RealizedTimeline.read`) when its realized chain reaches the
 step that continued from it (its `dt_ramp_carry`), adding that step's
-`hours_to_end`.  A nested parent's handoff is translated only for
-`PIN_FIELDS` (realised investment / existing / divest, fixed online,
-the nested storage fix).  The running totals come from the same store
+`hours_to_end`.  The handoff (investment chain, storage plans) is
+another matter: a nested sub-solve takes its parent's whole
+([Solve-to-solve handoff](#solve-to-solve-handoff)).  The running totals come from the same store
 ([Realized timeline](#realized-timeline-running-totals-end-states)), at
 any level.
 
@@ -1684,10 +1694,11 @@ The last stage is the realization: it realizes its jumps.  A **planning stage** 
 does not record the model-start storage level from it, and `_cascade` writes neither its end state nor its running
 totals to the realized timeline, so every roll starts from what the realization rolls realized.  Its rolling-storage
 instance bookkeeping (`_RollingStorage`, keyed by its own (stage, parent)) is kept.  A planning roll that no realization roll could use (delivery from the clock end, or
-after the last realization roll) is not made, so a design run ends with a realization roll.  Step 1b (the
-interleave of a rolling realization solve with its stochastic solve's rolls) is independent of the stage clock: a stage
-has no realization solve, so a market design never reaches it; the stage clock interleaves the stochastic and the
-realizing rolls at their own cadences instead.  A stage with `solve_mode` `single_solve` decides once (jump = horizon
+after the last realization roll) is not made, so a design run ends with a realization roll.  The interleave of an
+author-declared rolling realization solve with its stochastic solve's rolls
+(`_realization.interleave_realization_rolls`) is independent of the stage clock: a stage has no realization solve, so
+a market design never reaches it; the stage clock interleaves the stochastic and the realizing rolls at their own
+cadences instead.  A stage with `solve_mode` `single_solve` decides once (jump = horizon
 = `_market_config.ONCE`, infinity, set by `resolve_stage_modes`): one roll from the first start of its steps at or
 after its `decision_offset` to the clock end; its decision interval (`StageRoll.jump_end`) ends with its last
 `realized_periods` (the clock end without them), and so its fixes without `fixing_duration` and its tie: the periods
