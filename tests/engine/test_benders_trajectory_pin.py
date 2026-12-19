@@ -45,7 +45,7 @@ from tests._support.load import load_scenario
 _REGIONS = ["region_A", "region_B", "region_C"]
 
 # Every env knob the Benders loop (or its region autoscale) resolves.
-# Grep anchor: ``FLEXTOOL_BENDERS_`` in flextool/engine/solve/_benders.py.
+# Grep anchor: ``FLEXTOOL_BENDERS_`` in flextool/engine/solve/_benders/.
 _PINNED_ENV = [
     "FLEXTOOL_BENDERS_IN_OUT_WEIGHT",
     "FLEXTOOL_BENDERS_WORKERS",

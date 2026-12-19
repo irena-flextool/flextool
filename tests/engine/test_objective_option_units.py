@@ -265,7 +265,8 @@ def test_solve_benders_refuses_a_target_before_any_build(monkeypatch) -> None:
     def no_build(*a, **k):
         raise AssertionError("built a Problem before refusing the option")
 
-    monkeypatch.setattr(_benders, "WarmProblem", no_build)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", no_build)
+    monkeypatch.setattr(_benders._master, "WarmProblem", no_build)
     with pytest.raises(FlexToolConfigError, match=r"objective_target=-1000000000.0 is a whole-model objective target"):
         _benders.solve_benders(toy_data(), ["a", "b"], solver_options={"objective_target": -1e9})
 
@@ -297,8 +298,9 @@ def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, master, monke
             raise _Stop
         return real(problem)
 
-    real = _benders.WarmProblem
-    monkeypatch.setattr(_benders, "WarmProblem", record)
+    real = _benders._loop.WarmProblem
+    monkeypatch.setattr(_benders._loop, "WarmProblem", record)
+    monkeypatch.setattr(_benders._master, "WarmProblem", record)
     with pytest.raises(_Stop):
         _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], master=master, workers=1,
                                scale_the_objective=1e-3, solver_options={"mip_abs_gap": 1e5})

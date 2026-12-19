@@ -19,4 +19,9 @@
   into regions (`_region_data` builds one region and injects its half-flows), `_master_network.master_network_data`
   builds the master's reduced `FlexData`; arcs, master side, checks and region membership have their own modules
   (map in `_region_filter/__init__.py`).  `_benders` reads the public names through the package, so tests patch
-  `master_network_data` on the package (or `_benders._region_filter`); private names live on their submodule.
+  `master_network_data` on the package (or `_benders._master._region_filter`); private names live on their submodule.
+- **The Benders driver** is `_benders/` (a package): `_loop.solve_benders` and the loop around the polar-high
+  coordinator, `_master._BendersMaster`, the region autoscale and invest assembly in `_regions`, arcs in
+  `_coupling`, run options in `_options`, self-checks and failure messages in `_diagnostics` (map in
+  `_benders/__init__.py`).  Patch a name on the submodule whose code reads it (`WarmProblem` on `_loop` and
+  `_master`); `solve_benders` on the package (`_cascade` imports it from there).

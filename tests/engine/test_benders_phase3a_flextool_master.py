@@ -375,7 +375,7 @@ def test_region_layer2_fires_and_matches_unscaled(
         seen["with_plan"] += int(plan is not None)
         return plan
 
-    monkeypatch.setattr(_b, "_apply_region_autoscale", _spy_apply)
+    monkeypatch.setattr(_b._loop, "_apply_region_autoscale", _spy_apply)
     monkeypatch.setenv("FLEXTOOL_SCALING", "full")
     # The regions' own spread does not reach the default 9-decade trigger
     # since the cross-region half-flows carry an inf capacity (no limit, no
@@ -412,7 +412,7 @@ def test_region_layer2_fires_and_matches_unscaled(
     # --- Unscaled run (Layer-2 OFF): must reach the same optimum.  The two
     # solves take different simplex paths (differently-scaled matrices), so
     # compare the OBJECTIVE strictly but do not require identical vertices.
-    monkeypatch.setattr(_b, "_apply_region_autoscale", _real_apply)
+    monkeypatch.setattr(_b._loop, "_apply_region_autoscale", _real_apply)
     monkeypatch.setenv("FLEXTOOL_SCALING", "off")
     unscaled = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,

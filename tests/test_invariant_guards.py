@@ -72,7 +72,7 @@ AXIS_BY_NAME_BASELINE: dict[str, int] = {
     "flextool/engine/preprocess/params/_direct.py": 4,
     "flextool/engine/preprocess/params/_discount.py": 1,
     "flextool/engine/preprocess/params/_lifetime_costs.py": 1,
-    "flextool/engine/solve/_benders.py": 1,
+    "flextool/engine/solve/_benders/_master.py": 1,
     "flextool/engine/solve/_warm.py": 2,
 }
 
@@ -118,7 +118,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/preprocess/params/_branch.py": 2119,
     "flextool/engine/preprocess/params/_direct.py": 3243,
     "flextool/engine/preprocess/params/_projection.py": 2206,
-    "flextool/engine/solve/_benders.py": 3657,
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
     "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/engine/solve/_solver_dispatch.py": 1874,

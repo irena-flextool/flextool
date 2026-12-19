@@ -414,11 +414,15 @@ solving — useful for inspecting how the rewriter sees a given region.
 
 | Symbol | Module |
 |---|---|
-| `solve_benders(data, *, ...)` — top-level entry | `flextool/engine/solve/_benders.py` |
+| `solve_benders(data, *, ...)` — top-level entry | `flextool/engine/solve/_benders/_loop.py` (the package `_benders/` re-exports it) |
 | `BendersResult` — return type | same |
 | `pin_invest_decisions`, `check_final_objective`, `final_solve_on` (final solve, §2.9) | `flextool/engine/solve/_benders_final.py` |
 | `write_benders_invest_slice` (investment-only results, §2.9) | `flextool/engine/output/_benders_slice.py` |
-| `Coupling`, `_build_arcs`, the master + cut loop | `flextool/engine/solve/_benders.py` |
+| `Coupling`, `_build_arcs` | `flextool/engine/solve/_benders/_coupling.py` |
+| `_BendersMaster`, the cut row scale, the capacity clamp | `flextool/engine/solve/_benders/_master.py` |
+| the cut loop around the coordinator (`_solve_benders_inner`) | `flextool/engine/solve/_benders/_loop.py` |
+| region autoscale, `_Region`, the invest assembly | `flextool/engine/solve/_benders/_regions.py` |
+| run options / env knobs; self-checks and failure messages | `flextool/engine/solve/_benders/_options.py`; `_diagnostics.py` |
 | `master_network_data` (network-only reduced FlexData for the master) | `flextool/engine/solve/_region_filter/_master_network.py` |
 | `RegionSplit`, `HalfFlow` | `flextool/engine/solve/_region_filter/_regions.py` |
 | `split` | `flextool/engine/solve/_region_filter/_split.py` |

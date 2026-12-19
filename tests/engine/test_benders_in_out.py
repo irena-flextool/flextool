@@ -360,7 +360,7 @@ def test_in_out_handed_plan_costs_the_best_upper_bound(retuned_data, monkeypatch
     monkeypatch.delenv(_BENDERS_IN_OUT_WEIGHT_ENV, raising=False)
     masters: list = []
     captured: list[tuple[dict, dict]] = []
-    real_init, real_loop = _benders._BendersMaster.__init__, _benders.solve_benders_loop
+    real_init, real_loop = _benders._BendersMaster.__init__, _benders._loop.solve_benders_loop
 
     def init(self, *a, **k):
         real_init(self, *a, **k)
@@ -375,7 +375,7 @@ def test_in_out_handed_plan_costs_the_best_upper_bound(retuned_data, monkeypatch
         return real_loop(*a, on_incumbent=record, **k)
 
     monkeypatch.setattr(_benders._BendersMaster, "__init__", init)
-    monkeypatch.setattr(_benders, "solve_benders_loop", loop)
+    monkeypatch.setattr(_benders._loop, "solve_benders_loop", loop)
     res = solve_benders(retuned_data, _REGIONS, max_iters=60, tol=1e-6, scale_the_objective=1e-6,
                         in_out_weight=0.5)
     assert res.converged and captured
@@ -411,9 +411,9 @@ def test_in_out_warns_when_polar_high_lacks_the_upper_bound_fix(ti_data, monkeyp
         raise _Stop
 
     monkeypatch.delenv(_BENDERS_IN_OUT_WEIGHT_ENV, raising=False)
-    monkeypatch.setattr(_benders, "solve_benders_loop", stop)
+    monkeypatch.setattr(_benders._loop, "solve_benders_loop", stop)
     for fixed, weight, expect in ((False, 0.5, True), (True, 0.5, False), (False, 0.0, False)):
-        monkeypatch.setattr(_benders, "_IN_OUT_UB_FIXED", fixed)
+        monkeypatch.setattr(_benders._loop, "_IN_OUT_UB_FIXED", fixed)
         with pytest.raises(_Stop):
             solve_benders(ti_data, _REGIONS, in_out_weight=weight)
         out = capsys.readouterr().out

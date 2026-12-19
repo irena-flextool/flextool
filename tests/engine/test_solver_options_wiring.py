@@ -372,8 +372,9 @@ def test_benders_problems_receive_user_options(benders_db, tmp_path, monkeypatch
     from flextool.engine import run_chain_from_db
 
     url, cfg = benders_db
-    rec = _Recorder(_benders.WarmProblem)
-    monkeypatch.setattr(_benders, "WarmProblem", rec)
+    rec = _Recorder(_benders._loop.WarmProblem)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", rec)
+    monkeypatch.setattr(_benders._master, "WarmProblem", rec)
     steps = run_chain_from_db(input_db_url=url, scenario_name="custom", work_folder=tmp_path / "w",
                               solver_config_dir=cfg, keep_solutions=True)
     assert steps
@@ -395,8 +396,9 @@ def ti_data(scenario_run):
 def test_benders_regions_stay_single_threaded_with_parallel_workers(ti_data, monkeypatch) -> None:
     """With the region pass on several workers the user threads / parallel options reach the master only."""
     monkeypatch.delenv("FLEXTOOL_BENDERS_WORKERS", raising=False)
-    rec = _Recorder(_benders.WarmProblem, stop_after=1)
-    monkeypatch.setattr(_benders, "WarmProblem", rec)
+    rec = _Recorder(_benders._loop.WarmProblem, stop_after=1)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", rec)
+    monkeypatch.setattr(_benders._master, "WarmProblem", rec)
     user = {"threads": 2, "parallel": "on", "primal_feasibility_tolerance": 1e-9}
     with pytest.raises(_Stop):
         _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=3, solver_options=user)
@@ -405,7 +407,8 @@ def test_benders_regions_stay_single_threaded_with_parallel_workers(ti_data, mon
     assert region["primal_feasibility_tolerance"] == 1e-9 and region["run_crossover"] == "on"
 
     rec_seq = _Recorder(rec.real, stop_after=1)
-    monkeypatch.setattr(_benders, "WarmProblem", rec_seq)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", rec_seq)
+    monkeypatch.setattr(_benders._master, "WarmProblem", rec_seq)
     with pytest.raises(_Stop):
         _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=1, solver_options=user)
     assert rec_seq.seen[0]["threads"] == 2 and rec_seq.seen[0]["parallel"] == "on"
@@ -418,8 +421,8 @@ def test_benders_master_receives_user_options(monkeypatch) -> None:
         built["m"] = m
         raise _Stop
 
-    monkeypatch.setattr(_benders._region_filter, "master_network_data", lambda data, *a, **k: data)
-    monkeypatch.setattr(_benders, "WarmProblem", fake_warm_problem)
+    monkeypatch.setattr(_benders._master._region_filter, "master_network_data", lambda data, *a, **k: data)
+    monkeypatch.setattr(_benders._master, "WarmProblem", fake_warm_problem)
     master = object.__new__(_benders._BendersMaster)
     master.regions = ["r"]
     master._region_membership = None
@@ -458,13 +461,14 @@ def test_benders_converges_with_threads_and_parallel_regions(tmp_path, monkeypat
     url = json_to_db(FIXTURES / "lh2_three_region_trade_invest.json", tmp_path / "f.sqlite")
     migrate_database(url)
     seen: list[dict] = []
-    real = _benders.WarmProblem
+    real = _benders._loop.WarmProblem
 
     def record(problem):
         seen.append(dict(problem._solver_options or {}))
         return real(problem)
 
-    monkeypatch.setattr(_benders, "WarmProblem", record)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", record)
+    monkeypatch.setattr(_benders._master, "WarmProblem", record)
     steps = run_chain_from_db(input_db_url=url, scenario_name="lh2_three_region_trade_invest",
                               work_folder=tmp_path / "w", solver_config_dir=cfg, keep_solutions=True)
     step = next(reversed(list(steps.values())))
