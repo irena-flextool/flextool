@@ -311,7 +311,7 @@ def check_tail_weights(sub_solve: str, tail: RollTail, solve_branch__time_branch
                        weights: pl.DataFrame) -> None:
     """G2b: every forecast of the planned roll *sub_solve* reads its branch through a period that has its own
     ``solve_branch_weight`` row (*weights*, the emitted frame).  A missing row would read weight 1.0
-    (``params/_branch.py``), making the forecasts silently equally likely."""
+    (``params/_branch/_weights.py``), making the forecasts silently equally likely."""
     if tail.deterministic:
         return
     weighted = set(weights["branch"].to_list()) if weights.height else set()

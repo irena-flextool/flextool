@@ -39,7 +39,7 @@ def test_assert_lineage_castable_raises_lineage_filter_error():
 
 def test_assert_recourse_preconditions_raises_lineage_filter_error(
         monkeypatch):
-    from flextool.engine.preprocess.params import _branch as _derived_branch
+    from flextool.engine.preprocess.params._branch import _recourse as _derived_branch
 
     monkeypatch.setattr(
         _derived_branch, "check_recourse_npv_preconditions",

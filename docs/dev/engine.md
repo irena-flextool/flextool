@@ -702,7 +702,7 @@ Representative entries:
 | Module | Produces |
 |---|---|
 | `_block.py` | `BlockLayout` fan-out — per-entity blocks, overlap sets, block step durations. |
-| `_branch.py` | `period_branch`, `pdt_branch_weight`, `pd_branch_weight` — stochastic branch weighting. |
+| `_branch/` | Stochastic branches: `_readers` (the solve's branch inputs, `fan_period_labels`), `_weights` (`pdt_branch_weight`, `pd_branch_weight`, `dt_non_anticipativity`, `period_branch_full`), `_anchors` (branch periods inherit their anchor period's values), `_lineage` (scenario-lineage frames, `pd_non_anticipativity`), `_recourse` (recourse NPV preconditions), `_apply`. |
 | `_cohorts.py` | The cohort table (`cohort`, `cohort_alive`, `dd_forward`): the start of operation and end of life of the existing capacity and of each investment, the periods each is in service, the reach of a retirement; the `generation` rows of a `reinvest_automatic` chain (`chain_rows`: each plant that holds the root's capacity in turn, from its start of operation to its rounded end of life, at least one period each, to the end of the horizon; no capacity of their own); its views are the only lifetime gate (end of life, expired periods, investment alive / pre-built, retirement reach); `in_service` gives the model (`model/_capacity.py`) and the output readers the periods each investment and retirement counts in. |
 | `_cohort_handoff.py` | The cohorts carried between the solves of a run: `realized_cohorts` writes the handoff `realized_cohort` / `realized_retire` (the realized investments, their chains and life extensions, and the retirements per cohort, chain-cumulative); `existing_capacity` sums the existing and the carried cohorts into the capacity a solve starts from. |
 | `_extend.py` | The life extensions (`cd_extend`, `cdd_extend`, `cohort_extend`): each cohort that ends its life at the start of an investment period can be extended by `life_extension_years`; the extension cohort (`extend:<period>:<parent>`) and its periods in service join the cohort table; its prices and costs (`extension_prices`, `extension_costs`, `apply_extension_costs`), the one cost point. |
@@ -1271,7 +1271,7 @@ does not end at the carried step (history and step handed over from
 different solves). Time-keyed carries (ramp, online, min up / down) reach
 forecast branches through the `dt_*_carry` roots
 (`_ramp_links._with_fan_members`); the period-keyed
-`branch_periods_inherit_carry` (`params/_branch.py`) is deliberately not
+`branch_periods_inherit_carry` (`params/_branch/_anchors.py`) is deliberately not
 applied to them — `hours_to_end` plus the roots is its timeline
 counterpart, and a copy per branch would count twice. A solve whose first
 step continues a step of another time resolution (a 6 h storage roll
