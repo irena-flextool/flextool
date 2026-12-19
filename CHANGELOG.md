@@ -1,3 +1,9 @@
+## Unreleased
+
+### Fixes
+- The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.
+- The check for time-series keys that are not time steps (W-0309) no longer misses an off-timeline key inside a period × time map written with `type` after its data (databases FlexTool and Spine Toolbox write were not affected).
+
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 
 Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four). With

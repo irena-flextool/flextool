@@ -286,22 +286,6 @@ def p_ladder_cum_realized_mwh_from_workdir(
     return Param(("c", "i", "d"), out)
 
 
-# ---------------------------------------------------------------------------
-# Public — Γ.3.G field list (for selective scope-checking).
-# ---------------------------------------------------------------------------
-
-
-G_PUBLIC_FIELDS: tuple[str, ...] = (
-    "p_f_d_k",
-    "p_ladder_cum_realized_mwh",
-    "prundt",
-    "p_process_delay_weight",
-    "process_delayed__duration",
-    "pd_branch_weight",
-    "pdt_branch_weight",
-)
-
-
 def apply_derived_g(
     flex_data: object,
     source: "InputSource",

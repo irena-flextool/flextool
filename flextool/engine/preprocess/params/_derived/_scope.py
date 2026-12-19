@@ -6,38 +6,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import polars as pl
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_read
 from flextool.engine.preprocess.params._branch import fan_period_labels
+from flextool.engine.preprocess.params._projection._common import _try_param, _try_entities
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
-
-
-def _provider_has_key(provider, path: "Path | str") -> bool:
-    """Provider-only existence check.  Returns ``True`` iff the live
-    :class:`FlexDataProvider` carries the artefact for *path* (under
-    its canonical name); ``False`` when *provider* is ``None`` or the
-    key is missing.  The disk-fallback arm was removed in Step 2.5 —
-    cascade modules consume frames exclusively from the Provider.
-    """
-    if provider is None:
-        return False
-    return provider.has(_provider_key(path))
-
-
-def _provider_read(provider, path: "Path | str") -> "pl.DataFrame":
-    """Provider-only read.  Returns the frame for *path* (under its
-    canonical key) from the Provider.  Caller must guard with
-    :func:`_provider_has_key` first; calling with ``provider=None``
-    raises :class:`ValueError`.
-    """
-    if provider is None:
-        raise ValueError(
-            "_provider_read requires a FlexDataProvider; guard with "
-            "_provider_has_key first."
-        )
-    return provider.get(_provider_key(path))
 
 
 def _recourse_invest_active(
@@ -92,20 +67,6 @@ _enums: "dict | None" = None
 # ---------------------------------------------------------------------------
 
 
-def _try_param(source: "InputSource", entity_class: str,
-                parameter_name: str) -> pl.DataFrame | None:
-    """Return ``source.parameter(...)`` or ``None`` if class unknown /
-    parameter unknown / empty.  Mirrors ``_projection._try_param``.
-    """
-    try:
-        df = source.parameter(entity_class, parameter_name)
-    except KeyError:
-        return None
-    if df.height == 0:
-        return None
-    return df
-
-
 def _min_time_methods(source: "InputSource") -> dict[str, str]:
     """``{unit: minimum_time_method}``: the explicit value, else the definition default (``source.parameter``
     broadcasts a non-null default).  A unit absent from the result reads ``none``; a ``none`` default reads the same
@@ -130,16 +91,6 @@ def _try_param_explicit(source: "InputSource", entity_class: str,
     fn = getattr(source, "parameter_explicit", None) or source.parameter
     try:
         df = fn(entity_class, parameter_name)
-    except KeyError:
-        return None
-    if df.height == 0:
-        return None
-    return df
-
-
-def _try_entities(source: "InputSource", entity_class: str) -> pl.DataFrame | None:
-    try:
-        df = source.entities(entity_class)
     except KeyError:
         return None
     if df.height == 0:

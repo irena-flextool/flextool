@@ -236,15 +236,15 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # complete (CLAUDE.md #1).
     # ``f`` = cross-region trade flow, in the SAME unitsize-normalised units
     # as the region half-flow ``v_flow`` ⇒ same family as v_flow.
-    # flextool/engine/solve/_benders.py:483
+    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
     "f": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
     # ``C`` = invested trade-connection capacity (normalised) ⇒ same family
     # as v_invest_p.
-    # flextool/engine/solve/_benders.py:473
+    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
     "C": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
     # ``eta`` = per-region recourse cost (enters the objective at coef 1.0
     # carrying the region's currency cost) ⇒ CURRENCY column.
-    # flextool/engine/solve/_benders.py:489
+    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
     "eta": VarFamily(QuantityType.CURRENCY),
 }
 
@@ -708,7 +708,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "reserve_process_upward": CstrFamily(QuantityType.POWER),
     "reserve_process_downward": CstrFamily(QuantityType.POWER),
     # Connection reserve by its net position, in units of unitsize like maxFlow
-    # (flextool/engine/model/_reserve.py _add_connection_reserve_constraints).  Registered explicitly (the
+    # (flextool/engine/model/_reserve_connection.py _add_connection_reserve_constraints).  Registered explicitly (the
     # suffixed online / exact names too): no prefix of another family may resolve them silently.
     "connection_reserve_up": CstrFamily(QuantityType.DIMENSIONLESS),
     "connection_reserve_down": CstrFamily(QuantityType.DIMENSIONLESS),
@@ -820,12 +820,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # ``maxInvest``: C[conn] <= max_units — a count of units (C is in units
     # of unitsize), mirrors the entity-scope ``maxInvest_var_bound``
     # (DIMENSIONLESS RHS).
-    # flextool/engine/solve/_benders.py _BendersMaster._build (EQ. maxInvest)
+    # flextool/engine/solve/_benders/_master.py _BendersMaster._build (EQ. maxInvest)
     "maxInvest": CstrFamily(QuantityType.DIMENSIONLESS),
     # ``trade_capacity``: C[conn] - f[arc,d,t] >= 0 — the RHS is identically
     # zero (no per-row scaling), so CstrFamily(None) like the other zero-RHS
     # structural rows; the column scalers on C / f still propagate.
-    # flextool/engine/solve/_benders.py _BendersMaster._build (EQ. trade_capacity)
+    # flextool/engine/solve/_benders/_master.py _BendersMaster._build (EQ. trade_capacity)
     "trade_capacity": CstrFamily(None),
 }
 

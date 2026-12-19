@@ -25,17 +25,13 @@ from polar_high import Param, Sum, Where
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _windows
-from flextool.engine.model._common import _has_rows
+from flextool.engine.model._common import _has_rows, _collected
 
 FLOW_WHAT, CONSTRAINT_WHAT = "flow_window", "constraint_window"
 MAX_KIND, MIN_KIND, TOTAL_KIND = "max_window_flow", "min_window_flow", "window_total"
 #: The row step columns while a term is mapped from its own step to the window's last step.
 _WD, _WT = "__w_d", "__w_t"
 _utf8 = _windows._utf8
-
-
-def _collected(frame) -> pl.DataFrame:
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def _lengths(d, param: "Param | None", key: str, entities: "list[str] | None") -> "pl.DataFrame | None":

@@ -188,7 +188,7 @@ inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # ``_csv_reload._field_seeds``), so this slot is None.
     co2_content = None
     # Δ.17c Gap C: ``p_co2_price`` produced authoritatively by
-    # ``apply_direct_params`` via ``p_co2_price_from_source`` (uses the
+    # ``params._direct`` via ``p_co2_price_from_source`` (uses the
     # ``_param_shapes`` resolver — full scalar / 1d_map[period] /
     # 1d_map[time] / 2d_map[period,time] cascade with explicit allow-list).
     # Local CSV slice dropped.
@@ -267,7 +267,7 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     if flow_from_co2_capped_eff is None and flow_from_co2_capped_noEff is None and not startup_emitters:
         return (None, None, None, None, None, None)
     # Δ.17c Gap C: ``p_co2_max_period`` produced authoritatively by
-    # ``apply_direct_params`` via ``p_co2_max_period_from_source`` (uses
+    # ``params._direct`` via ``p_co2_max_period_from_source`` (uses
     # the ``_param_shapes`` resolver — scalar / 1d_map[period] cascade
     # with explicit allow-list).  Local pd_group.csv slice dropped.
     co2_max_period = None

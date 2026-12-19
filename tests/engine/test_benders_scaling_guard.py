@@ -60,7 +60,7 @@ def test_region_error_escapes_a_failing_layer3_apply(monkeypatch):
     def broken(*a, **k):
         raise RuntimeError("apply failed")
 
-    monkeypatch.setattr(_benders, "apply_scaling", broken)
+    monkeypatch.setattr(_benders._regions, "apply_scaling", broken)
     guard = {"solve_name": "invest_2030", "run_options": RunOptions.from_env({})}
     with pytest.raises(ScalingRangeError, match="Benders region region_X"):
         _benders._apply_region_autoscale(_wide_region(), _BASIC, "region_X", guard=guard)
@@ -83,7 +83,7 @@ def test_a_region_whose_readout_fails_says_the_guard_could_not_run(monkeypatch, 
     def broken(*a, **k):
         raise RuntimeError("readout failed")
 
-    monkeypatch.setattr(_benders, "detect_ranges", broken)
+    monkeypatch.setattr(_benders._regions, "detect_ranges", broken)
     guard = {"solve_name": "invest_2030", "run_options": RunOptions.from_env({})}
     for region in ("region_X", "region_Y"):
         assert _benders._apply_region_autoscale(_wide_region(), _BASIC, region, guard=guard) is None
@@ -104,14 +104,14 @@ def ti_data(scenario_run):
 
 def test_trade_fixture_regions_do_not_trip(ti_data, monkeypatch):
     seen = []
-    real = _benders.run_guard
+    real = _benders._regions.run_guard
 
     def spy(*a, **k):
         out = real(*a, **k)
         seen.append(out)
         return out
 
-    monkeypatch.setattr(_benders, "run_guard", spy)
+    monkeypatch.setattr(_benders._regions, "run_guard", spy)
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
     res = _benders.solve_benders(ti_data, _REGIONS, max_iters=20, tol=1e-4, solve_name="trade",
                                  run_options=RunOptions.from_env({}))

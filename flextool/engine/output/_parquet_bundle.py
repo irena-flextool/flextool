@@ -296,7 +296,7 @@ del _key, _cols, _idx, _note
 
 # -- processed / output_parquet/<scenario>/*.parquet -------------------------
 # These are emitted by ``write_outputs`` when ``parquet`` ∈ ``write_methods``.
-# Per-scenario subdir; see ``write_outputs.py:670-678`` for path construction.
+# Per-scenario subdir; see ``write_outputs.write_outputs`` for path construction.
 # Wide / long shapes carry MultiIndex column / row layouts that we don't
 # enumerate in detail (``columns`` left as ``()`` — "any columns").
 

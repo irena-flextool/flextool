@@ -323,7 +323,7 @@ parameter was **removed**; row scaling is now controlled by the
 the autoscaler. Every solve emits `p_use_row_scaling=0` by default, so
 the legacy family is off unless forced via the
 `FLEXTOOL_FORCE_ROW_SCALING` test hook. Output un-scaling is wired into
-`process_outputs/read_highs_solution.py` either way.
+`process_outputs/read_highs_solution/_extract.py` either way.
 
 ## Input values are not rounded
 

@@ -10,7 +10,7 @@ Before the fix, :meth:`SpineDbReader._unroll_rows` kept the whole-null
 value as a value-less *scalar* row, so :meth:`parameter` returned a
 ``[name, value]`` frame with no index column.  The downstream shape
 resolver
-(:func:`flextool.engine.preprocess.params._direct._resolve_constraint_index_col`)
+(:func:`flextool.engine.preprocess.params._direct._constraints._resolve_constraint_index_col`)
 then raised ``Unrecognised Map index column(s) []`` — the misleading
 "malformed Map" error in the bug report.
 

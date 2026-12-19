@@ -31,7 +31,9 @@ import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
     _emit,
-    _provider_key,
+    _read_n_col,
+    _read_pairs,
+    _read_singles,
 )
 
 
@@ -43,56 +45,6 @@ from flextool.engine.preprocess._provider_io import (
 # stay byte-identical to the legacy round-trip; ``provider.get`` returns
 # data rows only, so there is no header row to skip.
 # ---------------------------------------------------------------------------
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value."""
-    return "" if value is None else str(value)
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
-    return out
-
-
-def _read_n_col(path: Path, n: int,
-                *, provider: "object | None" = None) -> list[tuple[str, ...]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, ...]] = []
-    for row in df.iter_rows():
-        if len(row) < n:
-            continue
-        cells = tuple(_cell_str(row[i]) for i in range(n))
-        if all(cells):
-            out.append(cells)
-    return out
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[str] = []
-    for row in df.iter_rows():
-        if not row:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            out.append(c0)
-    return out
 
 
 # ---------------------------------------------------------------------------

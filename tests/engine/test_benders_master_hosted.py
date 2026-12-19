@@ -323,7 +323,7 @@ def test_stall_reference_includes_master_autarky(
         autarky_vals.append(v)
         return v
 
-    monkeypatch.setattr(fx_benders, "_master_autarky_cost", _spy_autarky)
+    monkeypatch.setattr(fx_benders._loop, "_master_autarky_cost", _spy_autarky)
 
     boot_costs: list[float] = []
 
@@ -372,7 +372,7 @@ def test_all_grouped_never_solves_master_autarky(
             "empty-set path must add NO extra master solve"
         )
 
-    monkeypatch.setattr(fx_benders, "_master_autarky_cost", _boom)
+    monkeypatch.setattr(fx_benders._loop, "_master_autarky_cost", _boom)
     res = solve_benders(ti_data, REGIONS_ABC, max_iters=40, tol=1e-4)
     assert res.converged
 
@@ -554,14 +554,14 @@ def test_trust_region_radius_is_absolute_box(mh_data, monkeypatch) -> None:
     class _Stop(Exception):
         pass
 
-    real_loop = fx_benders.solve_benders_loop
+    real_loop = fx_benders._loop.solve_benders_loop
 
     def _spy_loop(*args, options, **kwargs):
         captured.append(options)
         raise _Stop  # abort before the (heavy) loop — we only need `options`
 
-    monkeypatch.setattr(fx_benders, "solve_benders_loop", _spy_loop)
-    assert real_loop is not fx_benders.solve_benders_loop
+    monkeypatch.setattr(fx_benders._loop, "solve_benders_loop", _spy_loop)
+    assert real_loop is not fx_benders._loop.solve_benders_loop
 
     with pytest.raises(_Stop):
         solve_benders(

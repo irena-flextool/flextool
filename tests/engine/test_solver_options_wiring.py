@@ -331,7 +331,7 @@ def test_solver_precommand_is_never_run(tmp_path, monkeypatch) -> None:
 
 
 class _Recorder:
-    """Stand-in for ``_benders.WarmProblem`` that records the Problem options at construction."""
+    """Stand-in for ``_benders._loop.WarmProblem`` that records the Problem options at construction."""
 
     def __init__(self, real, stop_after: int | None = None):
         self.real, self.stop_after, self.seen = real, stop_after, []
@@ -372,8 +372,9 @@ def test_benders_problems_receive_user_options(benders_db, tmp_path, monkeypatch
     from flextool.engine import run_chain_from_db
 
     url, cfg = benders_db
-    rec = _Recorder(_benders.WarmProblem)
-    monkeypatch.setattr(_benders, "WarmProblem", rec)
+    rec = _Recorder(_benders._loop.WarmProblem)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", rec)
+    monkeypatch.setattr(_benders._master, "WarmProblem", rec)
     steps = run_chain_from_db(input_db_url=url, scenario_name="custom", work_folder=tmp_path / "w",
                               solver_config_dir=cfg, keep_solutions=True)
     assert steps
@@ -395,8 +396,9 @@ def ti_data(scenario_run):
 def test_benders_regions_stay_single_threaded_with_parallel_workers(ti_data, monkeypatch) -> None:
     """With the region pass on several workers the user threads / parallel options reach the master only."""
     monkeypatch.delenv("FLEXTOOL_BENDERS_WORKERS", raising=False)
-    rec = _Recorder(_benders.WarmProblem, stop_after=1)
-    monkeypatch.setattr(_benders, "WarmProblem", rec)
+    rec = _Recorder(_benders._loop.WarmProblem, stop_after=1)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", rec)
+    monkeypatch.setattr(_benders._master, "WarmProblem", rec)
     user = {"threads": 2, "parallel": "on", "primal_feasibility_tolerance": 1e-9}
     with pytest.raises(_Stop):
         _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=3, solver_options=user)
@@ -405,7 +407,8 @@ def test_benders_regions_stay_single_threaded_with_parallel_workers(ti_data, mon
     assert region["primal_feasibility_tolerance"] == 1e-9 and region["run_crossover"] == "on"
 
     rec_seq = _Recorder(rec.real, stop_after=1)
-    monkeypatch.setattr(_benders, "WarmProblem", rec_seq)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", rec_seq)
+    monkeypatch.setattr(_benders._master, "WarmProblem", rec_seq)
     with pytest.raises(_Stop):
         _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=1, solver_options=user)
     assert rec_seq.seen[0]["threads"] == 2 and rec_seq.seen[0]["parallel"] == "on"
@@ -418,8 +421,8 @@ def test_benders_master_receives_user_options(monkeypatch) -> None:
         built["m"] = m
         raise _Stop
 
-    monkeypatch.setattr(_benders._region_filter, "master_network_data", lambda data, *a, **k: data)
-    monkeypatch.setattr(_benders, "WarmProblem", fake_warm_problem)
+    monkeypatch.setattr(_benders._master._region_filter, "master_network_data", lambda data, *a, **k: data)
+    monkeypatch.setattr(_benders._master, "WarmProblem", fake_warm_problem)
     master = object.__new__(_benders._BendersMaster)
     master.regions = ["r"]
     master._region_membership = None
@@ -458,13 +461,14 @@ def test_benders_converges_with_threads_and_parallel_regions(tmp_path, monkeypat
     url = json_to_db(FIXTURES / "lh2_three_region_trade_invest.json", tmp_path / "f.sqlite")
     migrate_database(url)
     seen: list[dict] = []
-    real = _benders.WarmProblem
+    real = _benders._loop.WarmProblem
 
     def record(problem):
         seen.append(dict(problem._solver_options or {}))
         return real(problem)
 
-    monkeypatch.setattr(_benders, "WarmProblem", record)
+    monkeypatch.setattr(_benders._loop, "WarmProblem", record)
+    monkeypatch.setattr(_benders._master, "WarmProblem", record)
     steps = run_chain_from_db(input_db_url=url, scenario_name="lh2_three_region_trade_invest",
                               work_folder=tmp_path / "w", solver_config_dir=cfg, keep_solutions=True)
     step = next(reversed(list(steps.values())))
@@ -612,7 +616,7 @@ def test_second_run_in_a_process_uses_its_own_solver_config(gurobi_db, tmp_path,
         built.append(opt.read_text(encoding="utf-8") if opt is not None else "")
         return problem.solve(keep_solver=True)
 
-    monkeypatch.setattr(_subprocess_solve, "_solve_commercial_subprocess", commercial)
+    monkeypatch.setattr(_subprocess_solve._entry, "_solve_commercial_subprocess", commercial)
     run_chain_from_db(input_db_url=gurobi_db, scenario_name="custom", work_folder=tmp_path / "w1",
                       solver_config_dir=first)
     assert "FLEXTOOL_SOLVER_CONFIG_DIR" not in os.environ
@@ -639,7 +643,7 @@ def test_cli_gap_reaches_the_commercial_solver_and_its_args_line(gurobi_db, tmp_
         passed.append(dict(options))
         return problem.solve(keep_solver=True)
 
-    monkeypatch.setattr(_subprocess_solve, "_solve_commercial_subprocess", commercial)
+    monkeypatch.setattr(_subprocess_solve._entry, "_solve_commercial_subprocess", commercial)
     run_options = RunOptions.from_cli(
         build_parser().parse_args([gurobi_db, "--solver-mip-gap", "0.001"]), environ={})
     run_chain_from_db(input_db_url=gurobi_db, scenario_name="custom", work_folder=tmp_path / "w",
@@ -684,7 +688,7 @@ def test_option_files_are_read_once_per_run(gurobi_db, tmp_path, monkeypatch) ->
         passed.append(dict(options))
         return problem.solve(keep_solver=True)
 
-    monkeypatch.setattr(_subprocess_solve, "_solve_commercial_subprocess", commercial)
+    monkeypatch.setattr(_subprocess_solve._entry, "_solve_commercial_subprocess", commercial)
     run_chain_from_db(input_db_url=gurobi_db, scenario_name="custom", work_folder=tmp_path / "w",
                       solver_config_dir=cfg)
     assert passed and all(p == {"Threads": "3"} for p in passed), passed
@@ -717,7 +721,7 @@ def test_cli_flags_reach_a_fake_gurobi_cl_through_the_whole_run(gurobi_db, tmp_p
     stub_dir = tmp_path / "stub"
     stub_dir.mkdir()
     stub = _write_fake_gurobi(stub_dir, [], solve_mps=True)
-    monkeypatch.setattr(_subprocess_solve, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(_subprocess_solve._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     run_options = RunOptions.from_cli(build_parser().parse_args([
         gurobi_db, "--solver-config-dir", str(cfg), "--solver-mip-gap", "0.001", "--solver-time-limit", "60",
     ]), environ={})

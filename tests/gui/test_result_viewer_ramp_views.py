@@ -14,11 +14,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from flextool.gui.result_viewer import (
+from flextool.gui.result_viewer import ResultViewer
+from flextool.gui.result_viewer._helpers import (
     _DISPATCH_GROUP_PREFIX,
     _DISPATCH_NODE_PREFIX,
     _DISPATCH_VIEWS,
-    ResultViewer,
 )
 from flextool.scenario_comparison.data_models import TimeSeriesResults
 

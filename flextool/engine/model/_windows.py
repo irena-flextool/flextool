@@ -41,14 +41,11 @@ from dataclasses import dataclass
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.model._common import _has_rows
 
 EPS = 1e-6
 #: Hours of the calendar alignment: a week (Monday 00:00 of the clock's calendar origin) and a day (midnight).
 WEEK, DAY = 168.0, 24.0
-
-
-def _has_rows(frame) -> bool:
-    return frame is not None and frame.height > 0
 
 
 def _utf8(frame: pl.DataFrame, cols) -> pl.DataFrame:

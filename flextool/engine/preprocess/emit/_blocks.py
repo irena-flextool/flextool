@@ -43,10 +43,17 @@ from typing import TYPE_CHECKING, Iterable
 
 import polars as pl
 
-from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
 from flextool.engine.preprocess.params._coarse import coarse_membership_warnings, warn_coarse_membership
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import (
+    _cell_str,
+    _emit,
+)
+from flextool.engine.preprocess.params._block_layout import (
+    validate_group_membership,
+    _aggregate_timeline,
+    _cyclic_block_predecessors,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -135,81 +142,6 @@ class BlockBoundaries:
 
 
 # ---------------------------------------------------------------------------
-# Validation
-# ---------------------------------------------------------------------------
-
-
-def validate_group_membership(
-    group_unit: Iterable[tuple[str, str]],
-    group_connection: Iterable[tuple[str, str]],
-    group_node: Iterable[tuple[str, str]],
-    resolution_groups: dict[str, float],
-    decomposition_groups: dict[str, str],
-) -> None:
-    """Reject configurations with ambiguous block / region membership.
-
-    Rules
-    -----
-    Each entity (node / unit / connection) must be in **at most one**
-    resolution-group (a group with ``new_stepduration`` set) and
-    **at most one** decomposition-group (a group with
-    ``decomposition_method != 'none'``).  Membership in any number of
-    regular groups (CO2 caps, reserves, inertia …) is unconstrained.
-
-    Reserve participants may sit in a resolution-group: the reserve rows stay
-    on the solve's steps (a coarse process holds one reserve per coarse step,
-    ``model/_reserve``).
-
-    Args:
-        group_unit: ``(group, unit)`` membership tuples.
-        group_connection: ``(group, connection)`` membership tuples.
-        group_node: ``(group, node)`` membership tuples.
-        resolution_groups: group_name → new_stepduration hours.  Only
-            keys matter (the set of resolution-groups).
-        decomposition_groups: group_name → decomposition_method value.
-            Only groups with a value other than ``"none"`` count as
-            decomposition-groups.
-
-    Raises:
-        FlexToolConfigError: if any entity is in two or more
-            resolution-groups or two or more decomposition-groups.  The
-            message names the entity and both conflicting groups.
-    """
-    res_set = set(resolution_groups.keys())
-    decomp_set = {g for g, m in decomposition_groups.items() if m and m != "none"}
-
-    # Build entity → list[group_in_resolution / in_decomposition] maps.
-    entity_res: dict[str, list[str]] = defaultdict(list)
-    entity_decomp: dict[str, list[str]] = defaultdict(list)
-
-    for members in (group_unit, group_connection, group_node):
-        for g, e in members:
-            if g in res_set:
-                entity_res[e].append(g)
-            if g in decomp_set:
-                entity_decomp[e].append(g)
-
-    errors: list[str] = []
-    for e, gs in entity_res.items():
-        if len(gs) > 1:
-            errors.append(
-                f"entity '{e}' is a member of multiple resolution-groups "
-                f"({sorted(set(gs))}); each entity may belong to at most "
-                f"one group with new_stepduration set."
-            )
-    for e, gs in entity_decomp.items():
-        if len(gs) > 1:
-            errors.append(
-                f"entity '{e}' is a member of multiple decomposition-groups "
-                f"({sorted(set(gs))}); each entity may belong to at most "
-                f"one group with decomposition_method != 'none'."
-            )
-
-    if errors:
-        raise FlexToolConfigError("; ".join(errors))
-
-
-# ---------------------------------------------------------------------------
 # Block derivation
 # ---------------------------------------------------------------------------
 
@@ -261,25 +193,6 @@ def _solve_step_duration(
         if durations:
             return min(durations)
     return 1.0
-
-
-def _assign_entity_to_group(
-    entity: str,
-    memberships: Iterable[tuple[str, str]],
-    resolution_groups: dict[str, float],
-) -> str | None:
-    """Return the resolution-group *entity* belongs to, or None.
-
-    Linear scan kept for backwards compatibility with callers that pass a
-    raw membership iterable.  Hot per-entity-loop callers should build a
-    lookup once via :func:`_build_membership_index` instead — the linear
-    scan is O(M) per entity and turns the surrounding loop into O(N × M)
-    when called inside a `for entity in entities:` block.
-    """
-    for g, e in memberships:
-        if e == entity and g in resolution_groups:
-            return g
-    return None
 
 
 def _build_membership_index(
@@ -423,34 +336,6 @@ def _build_block_timelines(
         per_block[block] = block_rows
 
     return BlockTimelines(per_block=per_block)
-
-
-def _aggregate_timeline(
-    rows: list[tuple[str, float]], coarse_duration: float,
-) -> list[tuple[str, float]]:
-    """Chunk a fine-resolution timeline into *coarse_duration*-hour rows.
-
-    A chunk starts at a fine step and closes once its fine durations add up
-    to at least ``coarse_duration``; the last chunk of a period may be
-    shorter.  The coarse row's label is the label of the first fine step it
-    covers and its duration is ``coarse_duration`` (the group's step).
-    """
-    out: list[tuple[str, float]] = []
-    i = 0
-    n = len(rows)
-    eps = 1e-9
-    while i < n:
-        acc = 0.0
-        first_label = rows[i][0]
-        j = i
-        while j < n:
-            acc += float(rows[j][1])
-            j += 1
-            if acc >= coarse_duration - eps:
-                break
-        out.append((first_label, coarse_duration))
-        i = j
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -723,75 +608,6 @@ def derive_block_predecessors(
     return BlockPredecessors(rows=rows)
 
 
-def _cyclic_block_predecessors(
-    block: str,
-    per_period_rows: dict[str, list[tuple[str, float]]],
-) -> list[tuple[str, str, str, str, str, str, str]]:
-    """Cyclic predecessor pattern over a block's aggregated timeline.
-
-    Cycles within the whole block's timeline: the first step of the
-    first period wraps to the last step of the last period.  Within a
-    period interior steps point at the preceding step (jump=1), and
-    the first step of non-first periods points at the last step of
-    the previous period (jump across periods).
-
-    The ``step_previous_within_timeset`` column follows the pre-v51
-    convention: it equals ``step_previous`` for interior steps
-    (rows where the previous step is the immediately adjacent row in
-    the same period).  For first-of-period rows — where the jump
-    crosses a period boundary — it's pinned at the current period's
-    block-last step (matching the ``block_last.timestep`` projection
-    used by :func:`make_step_jump`).  In the degenerate case this
-    column is populated from the real ``jump_list`` instead of this
-    fallback, so the bit-identical promise still holds.
-    """
-    periods = list(per_period_rows.keys())
-    if not periods:
-        return []
-    first_period = periods[0]
-    last_period = periods[-1]
-
-    out: list[tuple[str, str, str, str, str, str, str]] = []
-    for pi, period in enumerate(periods):
-        rows = per_period_rows[period]
-        if not rows:
-            continue
-        block_last_step = rows[-1][0]
-        for si, (step, _dur) in enumerate(rows):
-            if si > 0:
-                prev_step = rows[si - 1][0]
-                prev_within_ts = prev_step
-                prev_period = period
-                prev_within_solve = prev_step
-            else:
-                # First step of the period — cross-period predecessor.
-                if period == first_period:
-                    # Wrap to last period's last step (cyclic).
-                    prev_period_rows = per_period_rows[last_period]
-                    prev_step = prev_period_rows[-1][0] if prev_period_rows else step
-                    prev_period = last_period
-                    prev_within_solve = prev_step
-                    prev_within_ts = block_last_step
-                else:
-                    prev_period = periods[pi - 1]
-                    prev_rows = per_period_rows[prev_period]
-                    prev_step = prev_rows[-1][0] if prev_rows else step
-                    prev_within_solve = prev_step
-                    prev_within_ts = block_last_step
-            out.append(
-                (
-                    block,
-                    period,
-                    step,
-                    prev_step,
-                    prev_within_ts,
-                    prev_period,
-                    prev_within_solve,
-                )
-            )
-    return out
-
-
 def derive_block_boundaries(
     block_assignments: BlockAssignments,
     block_timelines: BlockTimelines,
@@ -967,18 +783,6 @@ def emit_block_data(
 # ---------------------------------------------------------------------------
 # Orchestration hook
 # ---------------------------------------------------------------------------
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so the row-of-strings shape stays
-    byte-identical to the legacy CSV round-trip the block-assembly code
-    indexes positionally and compares against.
-    """
-    return "" if value is None else str(value)
 
 
 def _read_input_rows(

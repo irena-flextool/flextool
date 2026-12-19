@@ -60,7 +60,7 @@ _ADD_VAR_PATT = re.compile(r"add_var\(\s*[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
 _ADD_CSTR_PATT = re.compile(r"add_(?:row_rule_)?cstr\(\s*(?:b\s*,\s*)?[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
 
 
-# The solver-license probe in ``_solver_dispatch.py`` builds a
+# The solver-license probe in ``_solver_dispatch/_dispatch.py`` builds a
 # throwaway Problem with a one-var LP called ``"x"`` purely to check
 # whether the solver is licensed.  That variable never appears in a
 # FlexTool LP — it lives entirely inside the probe — so excluding it
@@ -222,7 +222,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "maxFlow_online_shutdown_branch_linear", "maxFlow_online_shutdown_branch_integer",
     "maxInputFlow_online_shutdown_branch_linear", "maxInputFlow_online_shutdown_branch_integer",
     "maxFlow_back_online_linear", "maxFlow_back_online_integer",
-    # connection reserve — _reserve.py f"connection_reserve_{ud}[_online_{kind}|_exact]"
+    # connection reserve — _reserve_connection.py f"connection_reserve_{ud}[_online_{kind}|_exact]"
     "connection_reserve_up", "connection_reserve_down",
     "connection_reserve_up_online_linear", "connection_reserve_up_online_integer",
     "connection_reserve_down_online_linear", "connection_reserve_down_online_integer",

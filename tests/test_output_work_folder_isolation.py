@@ -4,7 +4,7 @@ Two fresh-run defects, both caused by an output writer reading the work folder f
 the sub-solve's :class:`FlexDataProvider` snapshot:
 
 * ``v_dual_invest_{unit,connection,node}`` entity-class membership
-  (:func:`flextool.process_outputs.read_highs_solution._entity_class_members`, formerly
+  (:func:`flextool.process_outputs.read_highs_solution._writers._entity_class_members`, formerly
   ``_load_entity_class``, which read ``input/{process_unit,process_connection,node}.csv`` — files a
   normal run never writes).  Fixed in commit 163-1 (T1, T2).  The ``--csv-dump`` round-trip (T5)
   pins that turning the debug dump on/off does not change this output.

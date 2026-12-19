@@ -1,6 +1,6 @@
 """Δ.4 — second-wave Direct Param migration parity tests.
 
-Δ.4 extends ``apply_direct_params`` (formerly ``first_wave_overrides``)
+Δ.4 extends ``params._direct`` (formerly ``first_wave_overrides``)
 with helpers for scalar Direct Params previously read by
 the flex_data CSV loaders only:
 

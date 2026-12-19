@@ -81,8 +81,8 @@ def source_files(markdown_root: Path, package_dir: Path = PACKAGE_DIR) -> list[t
     patterns = (
         "engine/model/*.py",
         "engine/model/*/*.py",          # a package of the model (core) and its modules
-        "engine/solve/_benders.py",
-        "process_outputs/_output_meta.py",
+        "engine/solve/_benders/*.py",
+        "process_outputs/_output_meta/*.py",
         "process_outputs/write_spinedb.py",
         "schemas/default_plots.yaml",
         "docs_build/*.py",

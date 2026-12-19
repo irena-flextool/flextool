@@ -19,10 +19,8 @@ import numpy as np
 import pandas as pd
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.plan import (
-    _compute_bar_plan,
-    _compute_time_plan,
-)
+from flextool.plot_outputs.plan._bar_plan import _compute_bar_plan
+from flextool.plot_outputs.plan._time_plan import _compute_time_plan
 
 
 def _make_multiindex_columns(sub_vals, expand_vals, stack_vals):
@@ -126,7 +124,7 @@ class TestBarChunkColumnReconstruction:
 
         # We can't easily compare matplotlib Figure objects, but we can
         # inspect the reconstruction step that the plan builder uses.
-        from flextool.plot_outputs.plan import (
+        from flextool.plot_outputs.plan._selectors import (
             _select_bar_rows, _select_time_columns,
         )
         dfs = []

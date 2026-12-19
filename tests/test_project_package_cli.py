@@ -19,6 +19,9 @@ import pytest
 import yaml
 
 from flextool import project_package as pp
+from flextool.project_package import _common as pp_common
+from flextool.project_package import _import as pp_import
+from flextool.project_package import _solver_config as pp_solver_config
 from flextool import project_paths
 from flextool.cli import cmd_project_package as cli
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -149,7 +152,7 @@ def test_round_trip_keeps_files_times_numbers_and_frozen(workspace: dict) -> Non
         assert imported.stat().st_mtime_ns == original.stat().st_mtime_ns, rel
     for arcname, facts in manifest.files.items():
         rel = arcname.removeprefix("Proj/")
-        assert pp._hash_file(copy / rel) == facts["sha256"], rel
+        assert pp_common._hash_file(copy / rel) == facts["sha256"], rel
     assert fz.read_frozen(copy / "input_sources" / "ext.sqlite").label == "Reference 1.0"
 
     original = yaml.safe_load((project / "settings.yaml").read_text(encoding="utf-8"))
@@ -430,7 +433,7 @@ def test_disk_space_external_left_out_and_partial_hidden(workspace: dict, monkey
     assert manifest.external_not_included == ["ext.sqlite"]
     projects = workspace["projects"]
     usage = collections.namedtuple("usage", "total used free")
-    monkeypatch.setattr(pp.shutil, "disk_usage", lambda _p: usage(10**9, 10**9, 1000))
+    monkeypatch.setattr(pp_import.shutil, "disk_usage", lambda _p: usage(10**9, 10**9, 1000))
     with pytest.raises(pp.PackageError, match="MB free"):
         pp.import_project(out, projects, "Small")
     monkeypatch.undo()
@@ -675,14 +678,14 @@ def test_first_open_changes_nothing_when_a_file_cannot_be_held(
     """The second hold fails (a read-only folder, an antivirus lock): the first is renamed back, the folder
     stays, and the line says the runs keep the workspace's options (never "now use")."""
     project, imported = _old_import(tmp_path)
-    real = pp._rename_with_retry
+    real = pp_solver_config._rename_with_retry
 
     def fail_on_cplex(src: Path, dst: Path) -> None:
         if src.name == "cplex.opt":
             raise PermissionError(13, "Permission denied", str(dst))
         real(src, dst)
 
-    monkeypatch.setattr(pp, "_rename_with_retry", fail_on_cplex)
+    monkeypatch.setattr(pp_solver_config, "_rename_with_retry", fail_on_cplex)
     lines = pp.adopt_imported_solver_config(project)
     _unchanged(project, imported)
     assert len(lines) == 1 and "cannot check the solver option files" in lines[0]
@@ -705,14 +708,14 @@ def test_first_open_rolls_back_when_the_folder_cannot_be_renamed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     project, imported = _old_import(tmp_path)
-    real = pp._rename_with_retry
+    real = pp_solver_config._rename_with_retry
 
     def fail_on_folder(src: Path, dst: Path) -> None:
         if src == imported:
             raise PermissionError(13, "Permission denied", str(dst))
         real(src, dst)
 
-    monkeypatch.setattr(pp, "_rename_with_retry", fail_on_folder)
+    monkeypatch.setattr(pp_solver_config, "_rename_with_retry", fail_on_folder)
     lines = pp.adopt_imported_solver_config(project)
     _unchanged(project, imported)
     assert len(lines) == 1 and "cannot rename imported_solver_config/ to solver_config/" in lines[0]

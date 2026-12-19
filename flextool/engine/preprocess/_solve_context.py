@@ -245,7 +245,7 @@ class SolveContext:
 
         Path B / audit §Category B: cascade helpers that previously
         re-read the CSV (``_derived/_active_steps.py::_dt_period_active_steps_from_workdir``,
-        ``_derived/_ladder.py::p_f_d_k_from_source``; ``_branch.py:285``) should prefer this typed accessor.
+        ``_derived/_ladder.py::p_f_d_k_from_source``; ``_branch._readers.steps_in_use_lf``) should prefer this typed accessor.
         """
         if not self._steps_in_use_loaded:
             self._steps_in_use = _load_steps_in_use(
@@ -297,9 +297,7 @@ class SolveContext:
         ``solve_branch_weight.csv`` (rename ``branch`` → ``b``).  Empty
         when the file is missing.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_time.py::_read_solve_branch_weights``) should prefer
-        this typed accessor.
+        Prefer this typed accessor to re-reading the CSV.
         """
         if not self._solve_branch_weight_loaded:
             self._solve_branch_weight = _load_solve_branch_weight(

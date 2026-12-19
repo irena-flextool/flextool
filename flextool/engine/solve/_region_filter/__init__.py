@@ -31,15 +31,12 @@ Public surface
 --------------
 * :class:`HalfFlow`        — one severed arc; pairs across regions.
 * :class:`RegionSplit`     — output of :func:`split` for one region.
-* :func:`discover_regions` — returns ``[region_name, ...]`` from a
-  whole-system FlexData (reads ``p_group_decomposition.csv`` indirectly
-  via the populated ``group_entity`` / ``group_node`` frames).
 * :func:`split`            — produces ``list[RegionSplit]``.
 
 Modules
 -------
-* ``_regions``        — :class:`HalfFlow`, :class:`RegionSplit`, decomposition method, region membership,
-  master-hosted nodes; the module logger.
+* ``_regions``        — :class:`HalfFlow`, :class:`RegionSplit`, region membership, master-hosted nodes; the
+  module logger.
 * ``_frames``         — row filters of frames / Params by an entity set.
 * ``_arcs``           — arc classification, half-flows, master-local processes, the units the master holds.
 * ``_master_side``    — the master / region side of user constraints, feature groups, limits and CO2.
@@ -56,8 +53,6 @@ from flextool.engine.solve._region_filter._arcs import master_units, master_arc_
 from flextool.engine.solve._region_filter._regions import (
     HalfFlow,
     RegionSplit,
-    load_decomposition_method,
-    discover_regions,
     load_region_membership,
     process_region_by_nodes as process_region_by_nodes,
     compute_master_hosted_nodes,
@@ -69,9 +64,7 @@ __all__ = [
     "compute_master_hosted_nodes",
     "master_arc_counts",
     "master_units",
-    "discover_regions",
     "split",
     "master_network_data",
-    "load_decomposition_method",
     "load_region_membership",
 ]

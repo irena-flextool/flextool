@@ -1,0 +1,499 @@
+"""The input-source list: its events, context menus, ghost rows, freezing, tooltips and button states.
+
+A mixin of :class:`flextool.gui.main_window.MainWindow`.
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import simpledialog
+
+from flextool.gui._menus import popup_at_pointer
+from flextool.gui.dialogs import message_box
+from flextool.gui.main_window._helpers import (
+    CHECK_ON,
+    ERROR_ROW_TIP,
+    STATUS_EDITING,
+    STATUS_EMPTY,
+    STATUS_ERR,
+    STATUS_OK,
+    _DOCS_MIGRATION,
+    _EXT_IID_PREFIX,
+    _GHOST_IID_PREFIX,
+    _is_ghost_iid,
+    _source_name_from_iid,
+    logger,
+)
+
+
+def _folders(count: int) -> str:
+    """ "The result folder" / "The N result folders", for the ghost-row questions."""
+    return "The result folder" if count == 1 else f"The {count} result folders"
+
+
+class SourceTreeMixin:
+    """The main window's input-source list."""
+
+    def _on_input_sources_toggled(self, _changed: list[str]) -> None:
+        """CheckTreeController callback for input_sources_tree."""
+        self._update_available_scenarios()
+        self._save_checked_input_sources()
+
+    def _on_input_source_dblclick(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Double-click on an input source row opens it for editing; a red row with a message opens that message."""
+        item = self.input_sources_tree.identify_row(event.y)
+        if item and not _is_ghost_iid(item):
+            # Select the item so _on_edit_source sees it as selected
+            self.input_sources_tree.selection_set(item)
+            if self._open_row_message(item):
+                return
+            self._on_edit_source()
+
+    def _on_input_source_return(self, _event: tk.Event) -> str | None:  # type: ignore[type-arg]
+        """Enter on a red row with a message opens that message (other rows: nothing, as before)."""
+        item = self.input_sources_tree.focus()
+        return "break" if item and self._open_row_message(item) else None
+
+    def _row_message_subject(self, item: str) -> str | None:
+        """The database key of the red ("error") row *item*, else ``None``."""
+        mgr = self.input_source_mgr
+        if mgr is None or _is_ghost_iid(item) or not self.input_sources_tree.tag_has("error", item):
+            return None
+        name = _source_name_from_iid(item)
+        source = next((s for s in mgr._sources if s.name == name), None)
+        if source is None:
+            return None
+        from flextool.gui.messages import database_key
+        return database_key(mgr.resolve_path(source))
+
+    def _open_row_message(self, item: str) -> bool:
+        """Open the message list at the first message about the red row *item*; ``False`` when there is none."""
+        messages = getattr(self, "_messages", None)
+        subject = self._row_message_subject(item)
+        return messages is not None and subject is not None and messages.open_about(subject)
+
+    # ── Right-click context menus ──────────────────────────────────
+
+    def _on_input_source_right_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Show context menu for input sources tree."""
+        tree = self.input_sources_tree
+        item = tree.identify_row(event.y)
+        if item:
+            # Select the right-clicked row if not already selected
+            if item not in tree.selection():
+                tree.selection_set(item)
+
+        if item and _is_ghost_iid(item):
+            self._show_ghost_source_menu(item, event)
+            return
+
+        menu = self._styled_popup_menu(self)
+        menu.add_command(label="Edit", command=self._on_edit_source)
+        menu.add_command(label="Convert", command=self._on_convert_source)
+        source = self._sqlite_menu_source(item)
+        if source is not None:
+            menu.add_separator()
+            menu.add_command(
+                label="Database extensions\u2026",
+                command=lambda s=source: self._on_database_extensions(s),
+            )
+            if source.status == "frozen_old":
+                menu.add_command(
+                    label="Migrate frozen database\u2026",
+                    command=lambda s=source: self._on_migrate_frozen_source(s),
+                )
+            if source.frozen_label is None:
+                menu.add_command(
+                    label="Freeze database\u2026",
+                    command=lambda s=source: self._on_freeze_source(s),
+                )
+            else:
+                menu.add_command(
+                    label="Unfreeze database",
+                    command=lambda s=source: self._on_unfreeze_source(s),
+                )
+        menu.add_separator()
+        menu.add_command(label="Delete", command=self._on_delete_source)
+        menu.add_separator()
+        menu.add_command(label="Refresh", command=self._on_refresh_sources)
+        popup_at_pointer(menu, event)
+
+    def _sqlite_menu_source(self, item: str):
+        """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
+        ``None``)."""
+        if not item or self.input_source_mgr is None:
+            return None
+        name = _source_name_from_iid(item)
+        if not name.lower().endswith(".sqlite"):
+            return None
+        return next((s for s in self.input_source_mgr._sources if s.name == name), None)
+
+    def _on_database_extensions(self, source) -> None:
+        """Right-click "Database extensions…": list the database's extensions and add the ticked ones."""
+        from flextool.gui.dialogs.extensions_dialog import DOCS, DatabaseExtensionsDialog
+
+        assert self.input_source_mgr is not None
+        path = self.input_source_mgr.resolve_path(source)
+
+        def no_uncommitted_changes() -> bool:
+            if not self.db_editor_mgr.has_uncommitted_changes(path):
+                return True
+            message_box.tell(
+                dialog, "Commit or discard your changes first",
+                f"{source.name} has changes in the database editor that are not committed. "
+                "Commit or discard them, then add the extensions.",
+                kind="warning", docs=DOCS,
+            )
+            return False
+
+        dialog = DatabaseExtensionsDialog(self, path, source.name, before_add=no_uncommitted_changes)
+        try:
+            dialog.wait_window()
+        except tk.TclError:
+            pass
+
+    def _on_freeze_source(self, source) -> None:
+        """Right-click "Freeze database…": ask a label and write the frozen marker (``flextool-freeze``)."""
+        from flextool.update_flextool.frozen import MAX_LABEL_LENGTH, FreezeError, freeze
+
+        assert self.input_source_mgr is not None
+        path = self.input_source_mgr.resolve_path(source)
+        if self.db_editor_mgr.has_uncommitted_changes(path):
+            message_box.tell(
+                self, "Commit or discard your changes first",
+                f"{source.name} has changes in the database editor that are not committed. "
+                "Commit or discard them, then freeze it.",
+                kind="warning", docs=_DOCS_MIGRATION,
+            )
+            return
+        label = simpledialog.askstring(
+            "Freeze database",
+            f"A frozen database is never upgraded without asking.\n"
+            f"Label for {source.name} (at most {MAX_LABEL_LENGTH} characters), "
+            f"for example \"Reference case 1.0\":",
+            parent=self,
+        )
+        if label is None:
+            return
+        try:
+            info = freeze(path, label)
+        except FreezeError as exc:
+            message_box.tell(self, "The database was not frozen", str(exc), kind="error", docs=_DOCS_MIGRATION)
+            return
+        except Exception as exc:
+            logger.warning("Freezing %s failed", path, exc_info=True)
+            message_box.tell(
+                self, "The database was not frozen", f"{source.name}: {exc}", "The full error is in the FlexTool log.",
+                kind="error", docs=_DOCS_MIGRATION,
+            )
+            return
+        message_box.tell(
+            self, "Database frozen",
+            f"{source.name} is frozen: {info.describe()}. FlexTool asks before it upgrades this file.",
+            docs=_DOCS_MIGRATION,
+        )
+        self._refresh_input_sources()
+
+    def _on_unfreeze_source(self, source) -> None:
+        """Right-click "Unfreeze database": remove the frozen marker after a confirm."""
+        from flextool.update_flextool.frozen import unfreeze
+
+        assert self.input_source_mgr is not None
+        path = self.input_source_mgr.resolve_path(source)
+        if message_box.ask(
+            self, "Unfreeze this database?",
+            f"FlexTool removes the frozen marker of {source.name} ('{source.frozen_label}'). "
+            "It then upgrades the file like any other input source.",
+            buttons=(("Unfreeze", "unfreeze"), ("Cancel", None)), kind="danger", docs=_DOCS_MIGRATION,
+        ) is None:
+            return
+        try:
+            unfreeze(path)
+        except Exception as exc:
+            logger.warning("Unfreezing %s failed", path, exc_info=True)
+            message_box.tell(
+                self, "The database was not unfrozen", f"{source.name}: {exc}", "The full error is in the FlexTool log.",
+                kind="error",
+            )
+            return
+        self._refresh_input_sources()
+
+    def _on_migrate_frozen_source(self, source) -> None:
+        """Right-click "Migrate frozen database…": ask again about a frozen source declined this session."""
+        assert self.input_source_mgr is not None
+        path = self.input_source_mgr.resolve_path(source)
+        copy = self.input_source_mgr.migrated_copy_of(path)
+        if copy is not None:
+            message_box.tell(
+                self, "Run the upgraded copy",
+                f"{source.name} already has an upgraded copy, {copy.name}. Run the copy. "
+                "To upgrade the frozen file again, delete the copy first.",
+                docs=_DOCS_MIGRATION,
+            )
+            return
+        self.input_source_mgr.undecline_frozen(path)
+        self._refresh_input_sources()
+
+    def _show_ghost_source_menu(self, item: str, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Context menu for a retired ghost row (deleted file, results remain).
+
+        Offers re-linking the orphaned result folders to a live source
+        (a cascade of current sources) or deleting the stale results
+        outright. Either action lets the next refresh drop the ghost.
+        """
+        try:
+            number = int(item[len(_GHOST_IID_PREFIX):])
+        except ValueError:
+            return
+
+        menu = self._styled_popup_menu(self)
+        live = [
+            s for s in (self.input_source_mgr._sources if self.input_source_mgr else [])
+        ]
+        if live:
+            relink = self._styled_popup_menu(menu)
+            for src in live:
+                relink.add_command(
+                    label=f"{src.name}  (source {src.number})",
+                    command=lambda n=src.number: self._relink_ghost_results(number, n),
+                )
+            menu.add_cascade(label="Re-link these results to…", menu=relink)
+        else:
+            menu.add_command(
+                label="Re-link these results to… (no live source)",
+                state="disabled",
+            )
+        menu.add_separator()
+        menu.add_command(
+            label="Delete these stale results",
+            command=lambda: self._delete_ghost_results(number),
+        )
+        menu.add_separator()
+        menu.add_command(label="Refresh", command=self._on_refresh_sources)
+        popup_at_pointer(menu, event)
+
+    def _delete_ghost_results(self, number: int) -> None:
+        """Delete the orphaned result folders behind a retired ghost row."""
+        if not self.input_source_mgr:
+            return
+        folders = self.input_source_mgr.result_folders_for_number(number)
+        if not folders:
+            self._refresh_input_sources()
+            return
+        names = [f.name for f, _ in folders]
+        answer = message_box.ask(
+            self, "Delete the old results?",
+            f"{_folders(len(folders))} of input source {number}, which no longer exists:",
+            message_box.all_names(names),
+            "Deleting cannot be undone.",
+            buttons=(("Delete", "delete"), ("Cancel", None)), kind="danger",
+        )
+        if answer is None:
+            return
+        self.input_source_mgr.delete_results(number)
+        self._refresh_input_sources()
+        self._refresh_executed_scenarios()
+
+    def _relink_ghost_results(self, old_number: int, new_number: int) -> None:
+        """Re-attribute a retired source's result folders to a live source."""
+        if not self.input_source_mgr:
+            return
+        folders = self.input_source_mgr.result_folders_for_number(old_number)
+        if not folders:
+            self._refresh_input_sources()
+            return
+        answer = message_box.ask(
+            self, f"Move these results to input source {new_number}?",
+            f"{_folders(len(folders))} of the removed input source {old_number}:",
+            message_box.name_list(f.name for f, _ in folders),
+            f"Moving renames them so that they belong to input source {new_number}.",
+            buttons=(("Move", "move"), ("Cancel", None)), kind="danger",
+        )
+        if answer is None:
+            return
+        _moved, conflicts = self.input_source_mgr.relink_results(
+            old_number, new_number
+        )
+        self._refresh_input_sources()
+        self._refresh_executed_scenarios()
+        if conflicts:
+            message_box.tell(
+                self, "Some results were not moved",
+                f"These folders already exist under input source {new_number}, or could not be moved, "
+                "and were left as they are:",
+                message_box.name_list(conflicts),
+                kind="warning",
+            )
+
+    def _on_input_source_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Show a tooltip when hovering over an error/empty row."""
+        tree = self.input_sources_tree
+        item = tree.identify_row(event.y)
+        if not item:
+            self._hide_input_status_tip()
+            return
+        values = tree.item(item, "values")
+        if not values:
+            self._hide_input_status_tip()
+            return
+
+        status_char = values[3]
+        source_name = _source_name_from_iid(item)
+        is_external = item.startswith(_EXT_IID_PREFIX)
+        tip_lines: list[str] = []
+        if _is_ghost_iid(item):
+            ghost = next(
+                (s for s in (self.input_source_mgr._last_ghosts
+                             if self.input_source_mgr else [])
+                 if f"{_GHOST_IID_PREFIX}{s.number}" == item),
+                None,
+            )
+            count = ghost.result_count if ghost else 0
+            named = ghost.name if ghost and not ghost.name.startswith("(source ") else None
+            origin = f"input file '{named}'" if named else "a deleted input file"
+            tip_lines.append(
+                f"Retired source {values[2]}: {origin} is gone, but "
+                f"{count} executed scenario result(s) still use it.\n"
+                "Kept so the results stay attributable; it disappears "
+                "automatically once those results are removed.\n"
+                "Right-click to re-link the results to a live source or "
+                "delete them."
+            )
+        elif status_char == STATUS_EMPTY:
+            tip_lines.append("No scenarios found in this file.")
+        elif status_char == STATUS_ERR:
+            messages = getattr(self, "_messages", None)
+            subject = self._row_message_subject(item)
+            if messages is not None and subject is not None and messages.message_about(subject) is not None:
+                tip_lines.append(ERROR_ROW_TIP)
+            else:
+                tip_lines.append("Could not read scenarios (invalid or missing file).")
+        elif status_char == STATUS_EDITING:
+            tip_lines.append("File is currently open for editing.")
+        if not _is_ghost_iid(item) and self.input_source_mgr is not None:
+            live = next(
+                (s for s in self.input_source_mgr._sources if s.name == source_name),
+                None,
+            )
+            if live is not None and live.frozen_note:
+                tip_lines.append(live.frozen_note)
+        if is_external:
+            rel = self.project_settings.external_refs.get(source_name, "")
+            tip_lines.append(
+                f"External reference: {rel}\n"
+                "Delete removes the reference only; the file stays in place."
+            )
+        if not tip_lines:
+            self._hide_input_status_tip()
+            return
+        tip_text = "\n\n".join(tip_lines)
+
+        # Show or reposition tooltip
+        if self._input_status_tip is not None:
+            try:
+                self._input_status_tip.wm_geometry(
+                    f"+{event.x_root + 15}+{event.y_root + 10}"
+                )
+                self._input_status_tip.children["!label"].configure(text=tip_text)
+                return
+            except (tk.TclError, KeyError):
+                self._input_status_tip = None
+
+        tw = tk.Toplevel(self)
+        tw.wm_overrideredirect(True)
+        tw.wm_attributes("-topmost", True)
+        tw.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
+        lbl = tk.Label(
+            tw, text=tip_text, justify="left",
+            background="#333333", foreground="#ffffff",
+            relief="solid", borderwidth=1, padx=8, pady=4,
+        )
+        lbl.pack()
+        self._input_status_tip = tw
+
+    def _hide_input_status_tip(self) -> None:
+        """Destroy the input source status tooltip if visible."""
+        if self._input_status_tip is not None:
+            try:
+                self._input_status_tip.destroy()
+            except tk.TclError:
+                pass
+            self._input_status_tip = None
+
+    # ── Input source button state management ────────────────────────
+
+    def _get_checked_sources(self) -> list[tuple[str, str]]:
+        """Return (name, status_char) for each checked input source row."""
+        checked: list[tuple[str, str]] = []
+        for item in self.input_sources_tree.get_children():
+            values = self.input_sources_tree.item(item, "values")
+            if values and values[0] == CHECK_ON:
+                checked.append((_source_name_from_iid(item), values[3]))
+        return checked
+
+    def _get_selected_sources(self) -> list[tuple[str, str]]:
+        """Return (name, status_char) for each highlighted (selected) input source row."""
+        selected: list[tuple[str, str]] = []
+        for item in self.input_sources_tree.selection():
+            if _is_ghost_iid(item):
+                continue  # ghost rows are informational, not actionable
+            values = self.input_sources_tree.item(item, "values")
+            if values:
+                selected.append((_source_name_from_iid(item), values[3]))
+        return selected
+
+    def _update_input_button_states(self) -> None:
+        """Enable or disable Edit, Convert, Delete based on Treeview selection (not checkboxes)."""
+        selected = self._get_selected_sources()
+
+        # ── Edit: exactly one selected, not in editing state ──
+        if len(selected) == 1:
+            _name, status = selected[0]
+            if status == STATUS_EDITING:
+                self.edit_source_btn.configure(state="disabled")
+            else:
+                self.edit_source_btn.configure(state="normal")
+        else:
+            self.edit_source_btn.configure(state="disabled")
+
+        # ── Convert: exactly one selected, xlsx or sqlite, status OK, not external ──
+        if len(selected) == 1:
+            name, status = selected[0]
+            is_convertible = name.lower().endswith((".xlsx", ".sqlite"))
+            is_external = (
+                self.input_source_mgr is not None
+                and name in self.input_source_mgr.settings.external_refs
+            )
+            if is_convertible and status == STATUS_OK and not is_external:
+                self.convert_source_btn.configure(state="normal")
+            else:
+                self.convert_source_btn.configure(state="disabled")
+        else:
+            self.convert_source_btn.configure(state="disabled")
+
+        # ── Delete: at least one selected ──
+        if selected:
+            self.delete_source_btn.configure(state="normal")
+        else:
+            self.delete_source_btn.configure(state="disabled")
+
+    def _flash_input_source_open(self, source_name: str) -> None:
+        """Briefly flash a source row red to signal "already open elsewhere"."""
+        candidates = (source_name, f"ext:{source_name}")
+        iid = next(
+            (c for c in candidates if self.input_sources_tree.exists(c)),
+            None,
+        )
+        if iid is None:
+            return
+        original = tuple(self.input_sources_tree.item(iid, "tags") or ())
+        self.input_sources_tree.item(iid, tags=("flash_open",) + original)
+        try:
+            self.bell()
+        except tk.TclError:
+            pass
+
+        def _revert() -> None:
+            if self.input_sources_tree.exists(iid):
+                self.input_sources_tree.item(iid, tags=original)
+
+        self.after(700, _revert)

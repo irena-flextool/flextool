@@ -11,7 +11,6 @@ import pytest
 
 import flextool.engine.preprocess.params._derived as dp
 from flextool.engine.preprocess.params._derived._invest_apply import (
-    _anchor_expand_explicit,
     _build_recourse_anchor_pairs,
 )
 from flextool.engine.preprocess.params._derived._periods import _expand_invest_branch_periods
@@ -98,27 +97,3 @@ def test_anchor_pairs_recourse(tmp_path):
 def test_anchor_pairs_flag_off_none(tmp_path):
     prov = _provider(tmp_path, flag="none", pb=PB, piu=PIU)
     assert _build_recourse_anchor_pairs(tmp_path, provider=prov) is None
-
-
-def test_anchor_expand_inherits_branch_rows(tmp_path):
-    prov = _provider(tmp_path, flag="recourse", pb=PB, piu=PIU)
-    dp._invest_apply._enter_recourse_anchor_scope(tmp_path, provider=prov)
-    explicit = pl.LazyFrame({
-        "e": ["peaker", "peaker"],
-        "d": ["p2035", "p2040"],
-        "value": [7.0, 9.0],
-    })
-    out = _anchor_expand_explicit(explicit).collect().sort("e", "d")
-    got = {(r["d"], r["value"]) for r in out.iter_rows(named=True)}
-    assert got == {
-        ("p2035", 7.0), ("p2035_low", 7.0),
-        ("p2040", 9.0), ("p2040_low", 9.0),
-    }
-
-
-def test_anchor_expand_noop_when_scope_none(tmp_path):
-    prov = _provider(tmp_path, flag="none", pb=PB, piu=PIU)
-    dp._invest_apply._enter_recourse_anchor_scope(tmp_path, provider=prov)  # sets None
-    explicit = pl.LazyFrame({"e": ["peaker"], "d": ["p2035"], "value": [7.0]})
-    out = _anchor_expand_explicit(explicit).collect()
-    assert out.height == 1 and out["d"].to_list() == ["p2035"]

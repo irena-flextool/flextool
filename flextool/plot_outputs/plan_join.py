@@ -13,7 +13,8 @@ from dataclasses import replace
 import pandas as pd
 
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel
-from flextool.plot_outputs.plan import PlotPlan, _encode_row_selector
+from flextool.plot_outputs.plan import PlotPlan
+from flextool.plot_outputs.plan._selectors import _encode_row_selector
 
 logger = logging.getLogger(__name__)
 

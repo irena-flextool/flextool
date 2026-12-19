@@ -1,7 +1,7 @@
 """Coverage + validity guardrails for derived output-column metadata.
 
 The metadata is *derived* from a small transform catalog (see
-``flextool/process_outputs/_output_meta.py``).  These tests keep the
+``flextool/process_outputs/_output_meta/``).  These tests keep the
 derivation honest and ratchet coverage upward — a NEW processed output may
 not land without either a transform declaration or an explicit allowlist
 entry, and allowlist entries must be removed once the output is declared.

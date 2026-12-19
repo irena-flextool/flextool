@@ -1165,7 +1165,7 @@ def _is_empty(val) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Solve reconstruction (mirrors the CSV branch, write_outputs.py:940-978)
+# Solve reconstruction (mirrors the CSV branch of write_outputs.write_outputs)
 # ---------------------------------------------------------------------------
 
 def _ensure_solve_level(df, s, has_time, table_name=None):

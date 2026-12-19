@@ -257,7 +257,7 @@ A typical workflow when introducing a new parameter or entity class:
 migration step and a version bump: value lists live in each database, so existing databases only get the value
 through `add_value_list_manual`. No data is rewritten. The engine side must accept the value too (for the two
 detail-reduction lists: `REDUCE_UNIT_DETAIL_METHODS` / `REDUCE_SYSTEM_DETAIL_METHODS` in
-`engine/input/_solve_config.py`, and `UNIT_PARTS` / `SYSTEM_TOKENS` in `engine/preprocess/_reduce_detail.py`).
+`engine/input/_solve_accessors.py`, and `UNIT_PARTS` / `SYSTEM_TOKENS` in `engine/preprocess/_reduce_detail.py`).
 
 !!! tip
     Steps that touch existing rows should be tolerant of partial state:

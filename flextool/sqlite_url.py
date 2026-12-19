@@ -39,6 +39,15 @@ def sqlite_url_string(path: str | os.PathLike[str]) -> str:
     return SQLITE_PREFIX + os.fspath(path)
 
 
+def _normalise_url(url: str) -> str:
+    """Accept either a bare filesystem path or a full SQLAlchemy URL.
+
+    A bare path (no ``"://"`` scheme) is promoted to a ``sqlite:///`` URL;
+    anything already carrying a scheme is passed through verbatim.
+    """
+    return url if "://" in url else sqlite_url_string(url)
+
+
 def read_only_sqlite_url_string(path: str | os.PathLike[str]) -> str:
     """``sqlite:///file:/a/b%20c.sqlite?mode=ro&uri=true``: the URL that opens *path* read-only as an SQLite
     URI (the file is never created or written).  See :func:`read_only_uri_of_posix`."""

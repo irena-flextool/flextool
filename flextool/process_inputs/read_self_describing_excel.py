@@ -55,7 +55,7 @@ COL_DEF_PREFIXES = (
 
 # Special parameter names recognised by the importer.
 #
-# The exporter (``excel_writer.py``) emits exactly ``"entity existence"`` as
+# The exporter (``excel_writer``) emits exactly ``"entity existence"`` as
 # the header label and ``"TRUE"`` / ``"FALSE"`` as the cell values.  The v2
 # reader is a faithful inverse of that exporter — it does NOT accept legacy
 # aliases (the old ``"entity alternative"`` header is rejected so users see
@@ -1400,7 +1400,7 @@ def _convert_value(val: str, dtype: str) -> Any:
             return val  # keep as string if conversion fails
     elif dtype == "boolean":
         # Strict match — the exporter only writes ``"TRUE"`` / ``"FALSE"``
-        # for boolean cells (see excel_writer.py:2272 / :2773).  Without
+        # for boolean cells (see excel_writer/_constant.py).  Without
         # call-site context we can't name the offending sheet/row, so the
         # error message asks the user to inspect their workbook; the
         # per-cell entity-existence path uses ``_parse_strict_bool`` and

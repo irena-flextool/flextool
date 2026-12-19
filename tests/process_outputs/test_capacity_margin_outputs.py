@@ -154,7 +154,7 @@ def test_a_coarse_row_is_evaluated_per_coarse_step(tmp_path_factory) -> None:
     connection h2_link; margin 10 MW): its row is one capacityMargin_coarse row per day, so the binding step is a
     day's first hour.  No firm or VRE unit feeds h2_sink, so nothing can hold the margin: h2_link counts by its
     flow, 5 MW, the requirement is 10 + 5 = 15 MW and the shortfall the whole margin, 10 MW."""
-    from flextool.engine.model._group_slack import capacity_margin_report
+    from flextool.engine.output._capacity_margin import capacity_margin_report
     from tests.engine._unit_db import last_stochastic
     from tests.engine.test_coarse_row_rule import _CM_SINK, _CM_SINK_ENTS, _DAYS, _case
 

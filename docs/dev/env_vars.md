@@ -31,7 +31,7 @@ For polar-high's own variables (`POLAR_HIGH_WRITE_MPS_PROFILE`, ...), see the
 
 ## Benders
 
-Read by `engine/solve/_benders.py`. A malformed value is ignored with a warning.
+Read by `engine/solve/_benders/` (`_options.py`; the pin diagnostic's three in `_loop.py`). A malformed value is ignored with a warning.
 
 | Variable | Default | Set to | What it does |
 |---|---|---|---|

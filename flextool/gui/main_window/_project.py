@@ -1,0 +1,681 @@
+"""Projects: the project dropdown and dialog, switching and resetting, window layout, closing, the lock-file timer.
+
+A mixin of :class:`flextool.gui.main_window.MainWindow`.
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk, simpledialog
+
+from flextool.gui.project_utils import get_projects_dir, list_projects, rename_project
+from flextool.gui.settings_io import (
+    load_project_settings,
+    save_global_settings,
+    save_project_settings,
+    solver_defaults_notice,
+)
+from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
+from flextool.gui.input_sources import InputSourceManager
+from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
+from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
+from flextool.gui.output_actions import OutputActionManager
+from flextool.gui.dialogs import message_box
+from flextool.gui.main_window._helpers import (
+    STATUS_EDITING,
+    STATUS_OK,
+    _DOCS_EXECUTION,
+    _EXT_IID_PREFIX,
+    _STOP_AND_CLOSE,
+    _STOP_AND_SWITCH,
+    _source_name_from_iid,
+    logger,
+)
+
+
+class ProjectMixin:
+    """The main window's project handling, window layout and close."""
+
+    # ── Project combo events ─────────────────────────────────────────
+
+    def _refresh_project_combo(self) -> None:
+        """Repopulate the project dropdown with current project list."""
+        projects = list_projects()
+        self.project_combo["values"] = projects
+        if self.current_project and self.current_project in projects:
+            self.project_combo.set(self.current_project)
+        elif not self.current_project:
+            self.project_combo.set("")
+
+    def _fit_project_combo_height(self) -> None:
+        """The project dropdown's ``postcommand``: as many rows as fit on the monitor (``fit_combobox_height``)."""
+        from flextool.gui.ui_metrics import fit_combobox_height
+        fit_combobox_height(self.project_combo)
+
+    def _on_project_combo_selected(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
+        selected = self.project_combo.get()
+        if selected and selected != self.current_project:
+            self._switch_project(selected)
+
+    def _on_combo_rename(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Trigger rename of the current project via a simple dialog."""
+        if not self.current_project:
+            message_box.tell(
+                self, "Open a project first",
+                "Choose a project in the Project list at the top, or create one with Projects….",
+            )
+            return
+
+        new_name = simpledialog.askstring(
+            "Rename project",
+            f"New name for '{self.current_project}':",
+            initialvalue=self.current_project,
+            parent=self,
+        )
+        if not new_name or new_name.strip() == self.current_project:
+            return
+        new_name = new_name.strip()
+
+        # The AI assistant's chat window closes first and its workers get a
+        # moment to finish; one still running a tool call refuses the rename.
+        if not self._assistant.before_project_change(self.current_project):
+            message_box.tell(self, "Wait for the AI assistant", ASSISTANT_STILL_FINISHING)
+            return
+        try:
+            rename_project(self.current_project, new_name)
+        except FileExistsError:
+            message_box.tell(
+                self, "Choose another project name", f"A project named '{new_name}' already exists.",
+                kind="warning",
+            )
+            self._assistant.ensure_open(self.current_project)
+            return
+        except FileNotFoundError:
+            message_box.tell(
+                self, "This project no longer exists",
+                f"'{self.current_project}' was moved or deleted outside FlexTool.",
+                kind="error",
+            )
+            return
+        except OSError as exc:
+            logger.warning("Renaming project %s failed", self.current_project, exc_info=True)
+            message_box.tell(
+                self, "The project was not renamed", str(exc), "The full error is in the FlexTool log.",
+                kind="error",
+            )
+            self._assistant.ensure_open(self.current_project)
+            return
+
+        # Update global settings if the renamed project was the recent one
+        if self.global_settings.recent_project == self.current_project:
+            self.global_settings.recent_project = new_name
+            save_global_settings(get_projects_dir(), self.global_settings)
+
+        self._switch_project(new_name)
+
+    def _open_project_dialog(self) -> None:
+        """Open the ProjectDialog and handle its result.
+
+        If the currently-open project was deleted via the dialog, reset
+        the main window to a no-project state (clear combo, drop child
+        windows, repopulate combo) before honouring any new selection.
+        """
+        # Import here to avoid circular imports at module level
+        from flextool.gui.dialogs.project_dialog import ProjectDialog
+
+        dlg = ProjectDialog(
+            self, current_project=self.current_project,
+            before_project_change=self._assistant.before_project_change,
+            jobs_running=self._project_jobs_running,
+        )
+
+        # The open project under the name the dialog left it with (it may
+        # have been renamed there).
+        current = dlg.renamed_current or self.current_project
+
+        # Handle deletion of the currently-open project before any
+        # potential switch — _switch_project below would otherwise
+        # overwrite current_project and mask the deletion.
+        deleted = bool(current) and current in dlg.deleted_names
+        if deleted:
+            self._reset_to_no_project()
+
+        if dlg.result:
+            self._switch_project(dlg.result)
+        elif dlg.renamed_current and not deleted:
+            # The open project was renamed: open it under its new name.
+            if self.global_settings.recent_project == self.current_project:
+                self.global_settings.recent_project = dlg.renamed_current
+            self._switch_project(dlg.renamed_current)
+        else:
+            # No project opened — refresh the combo so any deletions
+            # are reflected even if the user cancelled afterwards.
+            self._refresh_project_combo()
+            # A rename or deletion of the open project that was refused or
+            # failed left it open: keep its AI assistant runtime file.
+            if self.current_project and not deleted:
+                self._assistant.ensure_open(self.current_project)
+
+    def _project_jobs_running(self, name: str) -> bool:
+        """Whether project *name* has running or pending execution jobs (only the open project can)."""
+        return (name == self.current_project and self.execution_mgr is not None
+                and self.execution_mgr.has_pending_or_running())
+
+    def _reset_to_no_project(self) -> None:
+        """Tear down per-project state after the open project is deleted."""
+        # Close child windows tied to the deleted project.
+        self._assistant.close_for_project()
+        if self.execution_mgr is not None:
+            try:
+                self.execution_mgr.kill_all(KILL_REASON_PROJECT_DELETED)
+            except Exception:
+                logger.warning(
+                    "Failed to kill execution jobs after project deletion",
+                    exc_info=True,
+                )
+        if self.execution_window is not None and self.execution_window.winfo_exists():
+            self.execution_window.destroy()
+        self.execution_window = None
+        if self._result_viewer is not None and self._result_viewer.winfo_exists():
+            self._result_viewer.destroy()
+        self._result_viewer = None
+        self.execution_mgr = None
+        self.output_action_mgr = None
+
+        self.current_project = None
+        # Clear "recent project" so a future launch doesn't try to
+        # re-open the deleted one.
+        if self.global_settings.recent_project:
+            self.global_settings.recent_project = ""
+            try:
+                save_global_settings(get_projects_dir(), self.global_settings)
+            except Exception:
+                logger.warning(
+                    "Failed to clear recent project after deletion",
+                    exc_info=True,
+                )
+
+        # Reset UI: combo, title, highlight the Project button.
+        self._refresh_project_combo()
+        self.project_combo.set("")
+        self.title("FlexTool")
+        try:
+            self.project_menu_btn.configure(style="Accent.TButton")
+        except tk.TclError:
+            pass
+
+    def _on_reset_window_layout(self) -> None:
+        """Clear all saved window/sash positions and apply defaults.
+
+        Resets:
+          * ResultViewer window_geometry (all monitor configurations),
+            left_pane_width, scenario_pane_height and the recorded layout_cw.
+          * ExecutionWindow exec_jobs_sash, exec_jobs_layout_cw and the saved
+            per-configuration geometry.
+          * The main window's saved per-configuration geometry.
+          * The AI assistant window's saved per-configuration geometry.
+
+        Any currently open ResultViewer / ExecutionWindow / AI assistant
+        window is closed; the next time it opens it uses computed defaults.
+        The main-window default applies on next launch.
+        """
+        confirm = message_box.ask(
+            self, "Reset the window layout?",
+            "FlexTool forgets the saved sizes and positions of its windows. The result viewer, the Execution "
+            "window and the AI assistant window close now and open at their default size next time; the main "
+            "window does so at the next start.",
+            buttons=(("Reset", "reset"), ("Cancel", None)), kind="danger",
+        )
+        if confirm is None:
+            return
+
+        # The AI assistant window writes its size at close, so it closes
+        # before the saved sizes are cleared.
+        self._assistant.close_window()
+
+        # Project-scoped settings (viewer) — only if a project is loaded
+        if self.current_project:
+            vs = self.project_settings.viewer_settings
+            vs.window_geometry = {}
+            vs.left_pane_width = 0
+            vs.scenario_pane_height = 0
+            vs.layout_cw = 0
+            try:
+                projects_dir = get_projects_dir()
+                project_path = projects_dir / self.current_project
+                save_project_settings(project_path, self.project_settings)
+            except Exception:
+                logger.warning(
+                    "Failed to save project settings after layout reset",
+                    exc_info=True,
+                )
+
+        # Global settings (execution-window sash + saved geometries)
+        self.global_settings.exec_jobs_sash = 0
+        self.global_settings.exec_jobs_layout_cw = 0
+        self.global_settings.exec_jobs_geometry = {}
+        self.global_settings.main_window_geometry = {}
+        self.global_settings.assistant_window_geometry = {}
+        try:
+            save_global_settings(get_projects_dir(), self.global_settings)
+        except Exception:
+            logger.warning(
+                "Failed to save global settings after layout reset",
+                exc_info=True,
+            )
+
+        # Close any open child windows so defaults take effect next open
+        if self._result_viewer is not None and self._result_viewer.winfo_exists():
+            self._result_viewer.destroy()
+        self._result_viewer = None
+
+        if self.execution_window is not None and self.execution_window.winfo_exists():
+            self.execution_window.destroy()
+        self.execution_window = None
+
+        message_box.tell(self, "Window layout reset", "The windows open at their default size next time.")
+
+    # ── Project switching ────────────────────────────────────────────
+
+    def _switch_project(self, name: str) -> None:
+        """Switch to the project with the given *name*."""
+        # Close execution window and manager from the previous project
+        if self.execution_mgr is not None and self.execution_mgr.has_pending_or_running():
+            result = message_box.ask(
+                self, "Stop the running jobs?",
+                "Jobs of this project are still running or waiting. Switching project stops all of them.",
+                buttons=_STOP_AND_SWITCH, kind="danger", docs=_DOCS_EXECUTION,
+            )
+            if result is None:
+                # Reset the combo back – it already shows the new name
+                self.project_combo.set(self.current_project or "")
+                return
+            self.execution_mgr.kill_all(KILL_REASON_PROJECT_SWITCHED)
+
+        # The AI assistant's chat window belongs to the previous project.
+        self._assistant.close_for_project()
+        if self.execution_window is not None and self.execution_window.winfo_exists():
+            self.execution_window.destroy()
+        self.execution_window = None
+        if self._result_viewer is not None and self._result_viewer.winfo_exists():
+            self._result_viewer.destroy()
+        self._result_viewer = None
+        self.execution_mgr = None
+        self.output_action_mgr = None
+
+        self.current_project = name
+
+        # Remove green highlight from Project menu button
+        self.project_menu_btn.configure(style="TButton")
+
+        # Update combo
+        self._refresh_project_combo()
+        self.project_combo.set(name)
+
+        # Update window title
+        self.title(f"FlexTool \u2014 {name}")
+
+        # Save as recent
+        self.global_settings.recent_project = name
+        save_global_settings(get_projects_dir(), self.global_settings)
+
+        # Load project settings
+        projects_dir = get_projects_dir()
+        project_path = projects_dir / name
+        # A project imported by an earlier 4.4 build has its shipped solver options in imported_solver_config/,
+        # which no run reads: rename it to solver_config/ (screened) before any job of the project is built.
+        from flextool._solver_config_source import note_project_set_up_here
+        from flextool.project_package import adopt_imported_solver_config
+        for line in adopt_imported_solver_config(project_path):
+            logger.info(line)
+            print(line, flush=True)
+        # Item 240 B3: a project whose solver_config/ holds nothing but FlexTool's defaults, with no received file
+        # waiting for review, is noted as set up here, so option files put there later are trusted.
+        note_project_set_up_here(project_path)
+        solver_defaults_reset = False
+
+        def _on_solver_defaults_reset() -> None:
+            nonlocal solver_defaults_reset
+            solver_defaults_reset = True
+
+        self.project_settings = load_project_settings(
+            project_path, on_solver_defaults_reset=_on_solver_defaults_reset,
+        )
+        if solver_defaults_reset:
+            # Printed once: saving records the updated solver settings (their revision) in settings.yaml.  The
+            # message list keeps it until dismissed (posted below, once the project's list exists).
+            _notice = solver_defaults_notice(name)
+            logger.warning("%s", _notice)
+            print(_notice, flush=True)
+            save_project_settings(project_path, self.project_settings)
+
+        # Create input source manager and scenario managers
+        self.input_source_mgr = InputSourceManager(project_path, self.project_settings)
+        self.avail_scenario_mgr = AvailableScenarioManager(self.project_settings)
+        self.exec_scenario_mgr = ExecutedScenarioManager(
+            project_path, self.project_settings
+        )
+        self.output_action_mgr = OutputActionManager(
+            project_path=project_path,
+            settings=self.project_settings,
+            execution_mgr=self.execution_mgr,
+            on_complete=self._on_output_action_complete,
+        )
+
+        # Sync auto-generate checkboxes with loaded settings
+        self._load_auto_gen_vars()
+
+        # A new message list for this project (nothing seen yet).
+        if getattr(self, "_messages", None) is not None:
+            from flextool.gui.message_sources import project_sources
+
+            self._messages.open_project(name, sources=project_sources(self, project_path, name),
+                                        folder=project_path)
+            if solver_defaults_reset and self._messages.center is not None:
+                from datetime import datetime
+
+                from flextool.gui.messages import project_key
+
+                self._messages.center.post_event(
+                    "solver_defaults_updated", project_key(project_path), f"Project {name}",
+                    run=datetime.now().isoformat(timespec="seconds"),
+                )
+
+        self._clear_all_lists()
+        self._refresh_input_sources(trigger="project_open")
+        self._refresh_executed_scenarios()
+
+        # One-shot cleanup: drop scenario references from settings.yaml
+        # that no longer correspond to either an available input scenario
+        # or an on-disk output folder. This handles drift from prior
+        # sessions where sources were removed without a follow-up sweep.
+        if self._prune_dangling_scenario_state():
+            self._save_current_settings()
+            # Re-render lists to drop any pruned entries from view.
+            self._refresh_executed_scenarios()
+
+        # Start periodic lock file checking
+        self._start_lock_check_timer()
+
+        # Keep the AI assistant's runtime context file of this project.
+        self._assistant.project_opened(name)
+
+    def _clear_all_lists(self) -> None:
+        """Clear all treeview widgets."""
+        for item in self.input_sources_tree.get_children():
+            self.input_sources_tree.delete(item)
+        for item in self.available_tree.get_children():
+            self.available_tree.delete(item)
+        for item in self.executed_tree.get_children():
+            self.executed_tree.delete(item)
+
+    # ── Window close ─────────────────────────────────────────────────
+
+    def _cleanup_execution_jobs(self) -> None:
+        """Stop every job and wait for their run records (``ExecutionManager.cleanup``) without a frozen window.
+
+        With jobs running, the main window is hidden and a small note says what is happening; ``cleanup`` calls
+        back about every 0.1 s and the note's ``update`` keeps the event loop going, so the system never marks the
+        window "Not responding".  The wait is bounded by ``CLEANUP_WAIT_S``.
+        """
+        mgr = self.execution_mgr
+        if mgr is None:
+            return
+        if not mgr.has_pending_or_running():
+            mgr.cleanup()
+            return
+        note: tk.Toplevel | None = None
+        try:
+            self.withdraw()
+            note = tk.Toplevel(self)
+            note.title("FlexTool")
+            note.protocol("WM_DELETE_WINDOW", lambda: None)  # closing is already under way
+            ttk.Label(note, text="Stopping the runs and finishing their run records\u2026",
+                      padding=16).pack()
+            note.update()
+        except tk.TclError:
+            note = None
+
+        def progress() -> None:
+            if note is not None:
+                try:
+                    note.update()
+                except tk.TclError:
+                    pass
+
+        try:
+            mgr.cleanup(progress=progress)
+        finally:
+            if note is not None:
+                try:
+                    note.destroy()
+                except tk.TclError:
+                    pass
+
+    def _on_close(self) -> None:
+        """Save state and close the application."""
+        # Warn if executions are still active
+        if self.execution_mgr is not None and self.execution_mgr.has_pending_or_running():
+            result = message_box.ask(
+                self, "Stop the running jobs?",
+                "Jobs are still running or waiting. Closing FlexTool stops all of them.",
+                buttons=_STOP_AND_CLOSE, kind="danger",
+            )
+            if result is None:
+                return
+
+        # The message list: its window closes (recording what it listed), a pending auto-show is cancelled.
+        if getattr(self, "_messages", None) is not None:
+            self._messages.close()
+
+        # The AI assistant: windows withdrawn, answers stopped without asking
+        # (what was received is saved, a running tool call is recorded as not
+        # run), runtime file deleted, expired chats purged — within 3 s.  Before
+        # the settings are saved below: the chat window's size goes into them.
+        try:
+            self._assistant.on_flextool_close()
+        except Exception:
+            logger.exception("Error closing the AI assistant")
+
+        # Kill all running subprocesses (cleanup is idempotent).  It waits for
+        # the stopped jobs' run records (at most CLEANUP_WAIT_S): the window is
+        # hidden first and a small note keeps the event loop going meanwhile.
+        try:
+            if self.execution_mgr is not None:
+                self._cleanup_execution_jobs()
+        except Exception:
+            logger.exception("Error killing execution jobs during close")
+
+        # Cancel periodic lock check timer
+        try:
+            if self._lock_check_timer_id is not None:
+                self.after_cancel(self._lock_check_timer_id)
+                self._lock_check_timer_id = None
+        except Exception:
+            pass
+
+        # Clear xlsx pre-conversion state
+        self._xlsx_converting_sources.clear()
+        self._xlsx_conversion_queue.clear()
+        self._xlsx_pending_scenarios.clear()
+
+        # Close execution window if open
+        try:
+            if self.execution_window is not None and self.execution_window.winfo_exists():
+                self.execution_window.destroy()
+        except Exception:
+            pass
+        self.execution_window = None
+        self.execution_mgr = None
+
+        # Close result viewer if open
+        try:
+            if self._result_viewer is not None and self._result_viewer.winfo_exists():
+                self._result_viewer.destroy()
+        except Exception:
+            pass
+        self._result_viewer = None
+
+        # Save all current settings
+        if self.current_project:
+            try:
+                self.global_settings.recent_project = self.current_project
+                save_global_settings(get_projects_dir(), self.global_settings)
+
+                # Persist auto-generate settings
+                self.project_settings.auto_generate_scen_plots = self.auto_scen_plots_var.get()
+                self.project_settings.auto_generate_scen_excels = self.auto_scen_excels_var.get()
+                self.project_settings.auto_generate_scen_csvs = self.auto_scen_csvs_var.get()
+                self.project_settings.auto_generate_comp_plots = self.auto_comp_plots_var.get()
+                self.project_settings.auto_generate_comp_spinedb = self.auto_comp_spinedb_var.get()
+                self.project_settings.auto_generate_comp_excel = self.auto_comp_excel_var.get()
+                self.project_settings.debug_level = self.debug_var.get()
+                self.project_settings.save_memory = self.save_memory_var.get()
+
+                # Persist solver options.  Reuse the trace handler so
+                # the validate + commit logic stays in one place.
+                self._on_auto_gen_toggled()
+
+                # Persist scenario order
+                if self.avail_scenario_mgr:
+                    self.project_settings.scenario_order = (
+                        self.avail_scenario_mgr.get_order()
+                    )
+
+                # Persist checkbox states
+                self._collect_checked_input_sources()
+                self._collect_checked_available_scenarios()
+                self._collect_checked_executed_scenarios()
+
+                project_path = get_projects_dir() / self.current_project
+                save_project_settings(project_path, self.project_settings)
+            except Exception:
+                logger.exception("Error saving settings during close")
+
+        # Persist the main-window placement keyed by monitor configuration.
+        # Done unconditionally (even with no open project) so the menu
+        # reopens where the user left it on this layout.
+        try:
+            from flextool.gui.ui_metrics import monitor_signature
+            self.global_settings.main_window_geometry[monitor_signature(self)] = (
+                self.geometry()
+            )
+            save_global_settings(get_projects_dir(), self.global_settings)
+        except Exception:
+            logger.exception("Error saving main-window geometry during close")
+
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+    # ── Periodic lock file checking ───────────────────────────────────
+
+    def _start_lock_check_timer(self) -> None:
+        """Start (or restart) the periodic lock file check timer."""
+        if self._lock_check_timer_id is not None:
+            self.after_cancel(self._lock_check_timer_id)
+        self._lock_check_timer_id = self.after(5000, self._check_lock_files)
+
+    def _check_lock_files(self) -> None:
+        """Periodically check lock file status for existing input sources.
+
+        Updates the status indicator column in the input sources Treeview
+        without doing a full directory re-scan.
+        """
+        if self.input_source_mgr is None:
+            self._lock_check_timer_id = None
+            return
+
+        changed = False
+
+        def is_external(iid):
+            return iid.startswith(_EXT_IID_PREFIX)
+
+        sources_by_name = {s.name: s for s in self.input_source_mgr._sources}
+        for item in self.input_sources_tree.get_children():
+            values = self.input_sources_tree.item(item, "values")
+            if not values:
+                continue
+            source_name = _source_name_from_iid(item)
+            old_status_char = values[3]
+            if is_external(item):
+                source = next(
+                    (s for s in self.input_source_mgr._sources
+                     if s.name == source_name and s.external_rel_path),
+                    None,
+                )
+            else:
+                source = sources_by_name.get(source_name)
+            if source is not None:
+                filepath = self.input_source_mgr.resolve_path(source)
+            else:
+                filepath = self.input_source_mgr.input_dir / source_name
+
+            if not filepath.exists():
+                continue
+
+            is_locked = self.input_source_mgr._check_lock(filepath)
+            # For sqlite files, also check if a tracked editor process is running
+            if (
+                not is_locked
+                and source_name.lower().endswith(".sqlite")
+                and self.db_editor_mgr.is_editor_running(source_name)
+            ):
+                is_locked = True
+            # Also treat sources being pre-converted as locked
+            if not is_locked and source_name in self._xlsx_converting_sources:
+                is_locked = True
+            if is_locked and old_status_char != STATUS_EDITING:
+                self.input_sources_tree.set(item, "status", STATUS_EDITING)
+                changed = True
+            elif not is_locked and old_status_char == STATUS_EDITING:
+                # Lock was released -- mark as OK (will be verified on next full refresh)
+                self.input_sources_tree.set(item, "status", STATUS_OK)
+                changed = True
+
+        if changed:
+            self._update_input_button_states()
+            # Update editing source background in available scenarios
+            self._update_available_scenario_tags()
+
+        # Re-schedule
+        self._lock_check_timer_id = self.after(5000, self._check_lock_files)
+
+    # ── Button enable/disable during operations ───────────────────────
+
+    def _set_buttons_enabled(self, enabled: bool) -> None:
+        """Enable or disable major action buttons.
+
+        This is a safeguard against clicking buttons while the GUI is
+        processing an operation.
+        """
+        state = "normal" if enabled else "disabled"
+        buttons = [
+            self.add_source_btn,
+            self.edit_source_btn,
+            self.convert_source_btn,
+            self.delete_source_btn,
+            self.refresh_btn,
+            self.add_to_execution_btn,
+            self.calibrate_btn,
+            self.delete_results_btn,
+            self.plot_menu_btn,
+            self.execution_menu_btn,
+            self.view_results_btn,
+        ]
+        for btn in buttons:
+            try:
+                btn.configure(state=state)
+            except Exception:
+                pass
+        # Output status buttons
+        for btn in self.output_status_labels.values():
+            try:
+                btn.configure(state=state)
+            except Exception:
+                pass
+        for btn in self.output_action_btns.values():
+            try:
+                btn.configure(state=state)
+            except Exception:
+                pass

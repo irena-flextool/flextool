@@ -5,6 +5,7 @@ The old modules are read from git (``REV:PATH``), the new ones from the working 
     python tools/split_check.py --old BASE:flextool/engine/model/core.py flextool/engine/model/core [--import-check]
 
 (``--old`` once per old module, e.g. SPLIT-1 moved ``db_migration.py`` and ``v84_branching.py`` from 9605e9dd.)
+A tool split into modules it imports from its own folder through ``sys.path`` is checked with ``--root tools``.
 
 Checked, each failure printed and counted (exit code 1 when any; ``--accept REGEX`` lists a failure reviewed and
 accepted on purpose instead of counting it — name each one in the split's spec):
@@ -51,6 +52,28 @@ accepted on purpose instead of counting it — name each one in the split's spec
 6. Every comment line of the old modules is in the new ones (extra comments are listed, not failed); a comment
    reworded on purpose is named with ``--allow-lost-comment REGEX`` (listed, not failed).
 7. The top-level imports between the new modules have no cycle; with ``--import-check`` each new module imports.
+
+8. Classes split into mixins (``--class [OLD.DOTTED:]NAME``): the class *NAME* of the old modules becomes the class
+   of that name in the new modules plus mixin classes, the bases of it that are new classes (bound in its module
+   directly or through imports between the new modules).  Its header (decorators, keywords, the old bases) is
+   compared as a top-level statement with the mixins left out of the bases; the mixins come before every old base,
+   have no bases, keywords or decorators of their own, and serve one class.  Every member (method, class
+   attribute, nested class) of the old class body is in the new class or one mixin exactly once with the same
+   ``ast.dump`` (decorators included, imports as in 1); nothing else is added but a docstring of a mixin; the
+   class docstring stays.  A changed member is paired by name and reported at each innermost statement that
+   differs (``at old line N``), so ``--accept`` can name one line and the rest of the member is still checked.
+   The attribute lookup is as before: each name is defined in one of the classes only, so the MRO (the class,
+   then its mixins, then the old bases) finds the old definition; ``super().x`` (zero-argument, or
+   ``super(NAME, ...)``) must not now find a mixin's ``x``; a member in a mixin reads no ``__class__`` and uses no
+   private ``__x`` name (mangled with the class name).  Each class keeps the old relative order of its members; a
+   name a member reads in the class body (a decorator ``@x.setter``, a default) that an earlier member binds is in
+   the same class.  The global reads of every member resolve in the module of its class as in 2 (import-time
+   reads at the class statement; callers' patches as in 2), and the members with effects at class creation
+   (decorators other than ``staticmethod`` / ``classmethod`` / ``property`` / an accessor of a class property and
+   those named with ``--pure-decorator``; defaults and values that are not literals or names) run in their old
+   order: a mixin's body runs when the import reaches its module, the class's own body last.  Changed by such a
+   split, not checked: ``__qualname__`` / ``__module__`` of the moved members and ``vars(NAME)`` / ``NAME.__dict__``
+   (the members live in the mixins), and code that reads a method's source file.
 
 Not covered: dynamic access (``globals()[...]``, ``getattr(module, name)`` with a computed name); a function
 called at import time before a later top-level import it reads (ruff E402 flags that layout); ``try`` /
@@ -156,9 +179,11 @@ def _is_import_block(n: ast.stmt) -> bool:
             and all(isinstance(x, (ast.Import, ast.ImportFrom)) for x in n.body))
 
 
-def _old_mod(spec: str, text: str) -> _Mod:
+def _old_mod(spec: str, text: str, root: Path = ROOT) -> _Mod:
     path = Path(spec.split(":", 1)[-1])
-    parts = list(path.with_suffix("").parts)
+    rel = (ROOT / path).resolve()
+    parts = list((rel.relative_to(root.resolve()) if rel.is_relative_to(root.resolve()) else path)
+                 .with_suffix("").parts)
     is_pkg = parts[-1] == "__init__"
     return _make_mod(spec, ".".join(parts[:-1] if is_pkg else parts), is_pkg, path.as_posix(), ast.parse(text))
 
@@ -767,20 +792,271 @@ def _execution_order(mods: list[_Mod], first: set[str]) -> tuple[list[tuple[_Mod
     return order, reached
 
 
+# --- classes split into mixins (``--class``) ---------------------------------------------------------------------
+
+#: Decorators that only wrap the function they get: a member they decorate may run at its mixin's creation.
+_PURE_DECORATORS = ("staticmethod", "classmethod", "property")
+_ACCESSORS = ("setter", "getter", "deleter")
+
+
+@dataclass
+class _Member:
+    """An old member of a split class and where it is now (*k*: index of the new class in the new MRO)."""
+    old: ast.stmt
+    index: int                  # position among the old class's members
+    om: _Mod
+    new: ast.stmt
+    nm: _Mod
+    f: Path
+    k: int
+    local: set[str] = field(default_factory=set)    # class-body names it reads at class creation
+
+
+@dataclass
+class _ClassSplit:
+    name: str
+    om: _Mod
+    old_class: ast.ClassDef
+    classes: list[tuple[Path, _Mod, ast.ClassDef]]  # the new class, then its mixins in MRO order
+    members: list[_Member]
+
+
+def _member_label(n: ast.stmt) -> str:
+    names = sorted(_binds(_scope_nodes([n])[0]))
+    return names[0] if len(names) == 1 else (", ".join(names) or ast.unparse(n)[:40])
+
+
+def _blocks(n: ast.AST) -> list[str]:
+    """The fields of *n* that hold statement lists (``body``, ``handlers``, ``cases`` …)."""
+    return [k for k, v in ast.iter_fields(n) if isinstance(v, list) and v
+            and all(isinstance(x, (ast.stmt, ast.excepthandler, ast.match_case)) for x in v)]
+
+
+def _diff_lines(a: ast.AST, b: ast.AST, pa: str, pb: str, sa: set[str], sb: set[str],
+                line: tuple[int, int] = (0, 0)) -> list[tuple[int, int]]:
+    """``(old line, new line)`` of the innermost statements where the old *a* and the new *b* differ."""
+    line = (getattr(a, "lineno", line[0]), getattr(b, "lineno", line[1]))
+    if _dump(a, pa, sa) == _dump(b, pb, sb):
+        return []
+    blocks = _blocks(a)
+    if type(a) is type(b) and blocks == _blocks(b) and all(len(getattr(a, k)) == len(getattr(b, k)) for k in blocks):
+        ha, hb = copy.copy(a), copy.copy(b)
+        for k in blocks:
+            setattr(ha, k, [])
+            setattr(hb, k, [])
+        if _dump(ha, pa, sa) == _dump(hb, pb, sb):
+            return [d for k in blocks for x, y in zip(getattr(a, k), getattr(b, k))
+                    for d in _diff_lines(x, y, pa, pb, sa, sb, line)]
+    return [line]
+
+
+def _find_class(nm: _Mod, name: str, by_dotted: dict[str, _Mod],
+                seen: frozenset = frozenset()) -> tuple[_Mod, ast.ClassDef] | None:
+    """The class of the new modules that *name* binds in *nm* (followed through imports between them)."""
+    b = next((x for x in reversed(nm.bindings) if x.name == name), None)
+    if b is None or (nm.dotted, name) in seen:
+        return None
+    if b.kind == "def":
+        return (nm, b.node) if isinstance(b.node, ast.ClassDef) and b.node.name == name else None
+    if b.kind == "from" and b.target in by_dotted:
+        return _find_class(by_dotted[b.target], b.attr, by_dotted, seen | {(nm.dotted, name)})
+    return None
+
+
+def _split_classes(classes: tuple[str, ...], olds: dict[str, _Mod], news: dict[Path, _Mod], old_set: set[str],
+                   new_set: set[str], errors: list[str]) -> tuple[list[_ClassSplit], set[int]]:
+    """Check 8, statement part: each class named in *classes* (``[old dotted:]Name``) is the new class of that
+    name plus its mixins.  Its old and new class statements are cut to their headers in place (``class X(bases):
+    pass``, the mixins left out of the bases), so that the module checks compare the headers; the members are
+    paired here.  Returns the splits and the ids of the mixin class statements (not new statements)."""
+    by_dotted = {m.dotted: m for m in news.values()}
+    file_of = {m.dotted: f for f, m in news.items()}
+    old_names = {b.name for om in olds.values() for b in om.bindings if b.kind == "def"}
+    splits: list[_ClassSplit] = []
+    mixin_ids: set[int] = set()
+    for spec in classes:
+        want, _, cname = spec.rpartition(":")
+        found_old = [(om, n) for om in olds.values() if not want or om.dotted == want
+                     for n in _units(om.tree) if isinstance(n, ast.ClassDef) and n.name == cname]
+        found_new = [(f, nm, n) for f, nm in news.items()
+                     for n in _units(nm.tree) if isinstance(n, ast.ClassDef) and n.name == cname]
+        if len(found_old) != 1 or len(found_new) != 1:
+            errors.append(f"--class {spec}: {len(found_old)} old and {len(found_new)} new classes of that name "
+                          "(one each needed)")
+            continue
+        (om, oc), (f, nm, nc) = found_old[0], found_new[0]
+        mixins: list[tuple[Path, _Mod, ast.ClassDef]] = []
+        kinds: list[bool] = []
+        for b in nc.bases:
+            hit = _find_class(nm, b.id, by_dotted) if isinstance(b, ast.Name) else None
+            is_mixin = hit is not None and hit[1].name not in old_names
+            kinds.append(is_mixin)
+            if is_mixin:
+                mm, mc = hit
+                if id(mc) in mixin_ids or any(mc is x[2] for x in mixins):
+                    errors.append(f"{cname}: the mixin {mc.name} is a base more than once")
+                    continue
+                mixin_ids.add(id(mc))
+                mixins.append((file_of[mm.dotted], mm, mc))
+                if mc.bases or mc.keywords or mc.decorator_list or getattr(mc, "type_params", None):
+                    errors.append(f"{cname}: the mixin {mc.name} has bases, keywords or decorators")
+        if True in kinds and False in kinds and kinds.index(False) < len(kinds) - kinds[::-1].index(True) - 1:
+            errors.append(f"{cname}: a mixin follows an old base; the old base would win the attribute lookup")
+        if not mixins:
+            errors.append(f"--class {spec}: the new class has no mixin among its bases")
+        old_body, new_bodies = oc.body, [nc.body] + [mc.body for _, _, mc in mixins]
+        oc.body = [ast.Pass()]
+        nc.body = [ast.Pass()]
+        nc.bases = [b for b, is_mixin in zip(nc.bases, kinds) if not is_mixin]
+        classes_ = [(f, nm, nc)] + mixins
+        old_doc = old_body[0] if old_body and _is_docstring(old_body[0]) else None
+        old_members = old_body[1:] if old_doc is not None else list(old_body)
+        new_doc = new_bodies[0][0] if new_bodies[0] and _is_docstring(new_bodies[0][0]) else None
+        if (old_doc is None) != (new_doc is None) or (old_doc is not None and ast.dump(old_doc) != ast.dump(new_doc)):
+            errors.append(f"{cname}: the class docstring changed")
+        pool: dict[str, list[int]] = defaultdict(list)
+        for i, n in enumerate(old_members):
+            pool[_dump(n, om.package, old_set)].append(i)
+        placed: list[tuple[int, ast.stmt, int]] = []    # (k, new member, old index)
+        unmatched: list[tuple[int, ast.stmt]] = []
+        for k, body in enumerate(new_bodies):
+            cf, cm, _ = classes_[k]
+            skip_doc = k == 0 and new_doc is not None or k > 0 and body and _is_docstring(body[0])
+            for n in body[1:] if skip_doc else body:
+                hits = pool.get(_dump(n, cm.package, new_set))
+                if hits:
+                    placed.append((k, n, hits.pop(0)))
+                else:
+                    unmatched.append((k, n))
+        left = {i for hits in pool.values() for i in hits}
+        for k, n in unmatched:
+            cf, cm, _ = classes_[k]
+            label = _member_label(n)
+            partner = next((i for i in sorted(left) if type(old_members[i]) is type(n)
+                            and _member_label(old_members[i]) == label), None)
+            if partner is None:
+                errors.append(f"new member of {cname}: {cf}:{n.lineno} {label}")
+                continue
+            left.discard(partner)
+            placed.append((k, n, partner))
+            old = old_members[partner]
+            for ol, nl in _diff_lines(old, n, om.package, cm.package, old_set, new_set):
+                errors.append(f"changed: {cname}.{label} (old line {old.lineno}, now {cf}:{n.lineno}) "
+                              f"at old line {ol} (new line {nl})")
+        for i in sorted(left):
+            errors.append(f"missing from {cname} and its mixins: {_member_label(old_members[i])} "
+                          f"(old line {old_members[i].lineno})")
+        members = [_Member(old_members[i], i, om, n, classes_[k][1], classes_[k][0], k) for k, n, i in placed]
+        _check_members(cname, classes_, members, old_members, errors)
+        splits.append(_ClassSplit(cname, om, oc, classes_, members))
+    return splits, mixin_ids
+
+
+def _check_members(cname: str, classes: list[tuple[Path, _Mod, ast.ClassDef]], members: list[_Member],
+                   old_members: list[ast.stmt], errors: list[str]) -> None:
+    """Check 8, member part: one definition of each name, old order in each class, class-body reads in the
+    class that binds them, ``super()`` lookups and private (mangled) names as before."""
+    names = [_binds(_scope_nodes([n])[0]) for n in old_members]
+    where: dict[str, set[int]] = defaultdict(set)
+    for m in members:
+        for name in names[m.index]:
+            where[name].add(m.k)
+    for name, ks in sorted(where.items()):
+        if len(ks) > 1:
+            errors.append(f"{name} is defined in more than one of {cname} and its mixins: "
+                          f"{', '.join(classes[k][2].name for k in sorted(ks))}")
+    for k, (cf, _, c) in enumerate(classes):
+        idx = [m.index for m in sorted((m for m in members if m.k == k), key=lambda m: m.new.lineno)]
+        if idx != sorted(idx):
+            errors.append(f"{cf}: members of {c.name} out of their old order")
+    home = {name: m.k for m in members for name in names[m.index]}
+    defined_after = [set().union(*(names[m.index] for m in members if m.k > k)) for k in range(len(classes))]
+    for m in members:
+        label = f"{cname}.{_member_label(m.old)}"
+        early = set().union(*names[:m.index]) if m.index else set()
+        m.local = {x for x, at_import in _reads(m.old).reads.items() if at_import and x in early}
+        for x in sorted(m.local):
+            if home.get(x) != m.k:
+                errors.append(f"{label}: reads {x} from the class body, but {x} is now in another class")
+        parents = {id(c): p for p in ast.walk(m.new) for c in ast.iter_child_nodes(p)}
+        for x in ast.walk(m.new):
+            if isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id == "super":
+                if x.args and not (len(x.args) == 2 and isinstance(x.args[0], ast.Name)
+                                   and x.args[0].id == cname):
+                    continue        # super(Other, obj): not this class's lookup
+                k = m.k if not x.args else 0
+                p = parents.get(id(x))
+                if not isinstance(p, ast.Attribute):
+                    errors.append(f"{label}: super() at line {x.lineno} not as super().name")
+                elif p.attr in defined_after[k]:
+                    errors.append(f"{label}: super().{p.attr} at line {x.lineno} now finds a mixin's {p.attr}")
+            if m.k and isinstance(x, ast.Name) and x.id == "__class__":
+                errors.append(f"{label}: reads __class__ (the mixin, not {cname}) at line {x.lineno}")
+            ident = (x.attr if isinstance(x, ast.Attribute) else x.id if isinstance(x, ast.Name)
+                     else x.name if isinstance(x, (*_FUNCS, ast.ClassDef)) and x is not m.new else None)
+            if m.k and ident and ident.startswith("__") and not ident.endswith("__"):
+                errors.append(f"{label}: the private name {ident} (line {x.lineno}) is mangled with the mixin's "
+                              "class name")
+        if m.k and isinstance(m.new, (*_FUNCS, ast.ClassDef)) and m.new.name.startswith("__") \
+                and not m.new.name.endswith("__"):
+            errors.append(f"{label}: the private name {m.new.name} is mangled with the mixin's class name")
+
+
+def _member_effect_free(m: _Member, split: _ClassSplit, new_res: _Resolver, consts: set[str],
+                        pure_decorators: tuple[str, ...]) -> bool:
+    """*m* runs nothing at class creation beyond binding: pure defaults and values, decorators that only wrap."""
+    n = m.new
+    pos = m.nm.pos[id(split.classes[m.k][2])]
+    pure = [("builtin", d) for d in _PURE_DECORATORS] + [("ext", d) for d in pure_decorators]
+    for d in getattr(n, "decorator_list", []):
+        if isinstance(d, ast.Attribute) and isinstance(d.value, ast.Name) and d.value.id in m.local \
+                and d.attr in _ACCESSORS:
+            continue
+        if not (isinstance(d, ast.Name) and any(_same(new_res.resolve(m.nm, d.id, pos), p) for p in pure)):
+            return False
+    if isinstance(n, _FUNCS):
+        return all(_pure(x, consts) for x in n.args.defaults + n.args.kw_defaults)
+    if isinstance(n, (ast.Assign, ast.AnnAssign)):
+        return _pure(n.value, consts)
+    return isinstance(n, ast.Pass) or _is_docstring(n)
+
+
+def _check_class_effects(splits: list[_ClassSplit], news: dict[Path, _Mod], olds: dict[str, _Mod],
+                         new_res: _Resolver, pure_decorators: tuple[str, ...], errors: list[str]) -> None:
+    """Check 8, order part: the members with effects at class creation run in their old order along the import
+    (each mixin's body runs when its module is imported, the class's own body last)."""
+    order, _ = _execution_order(list(news.values()), {m.dotted for m in olds.values()})
+    run_at = {id(n): i for i, (_, n) in enumerate(order)}
+    for split in splits:
+        consts = _constants(split.om)
+        effectful = [m for m in split.members if not _member_effect_free(m, split, new_res, consts, pure_decorators)]
+        effectful.sort(key=lambda m: (run_at.get(id(split.classes[m.k][2]), -1), m.new.lineno))
+        bad = next(((a, b) for a, b in zip(effectful, effectful[1:]) if b.index < a.index), None)
+        if bad:
+            errors.append(f"{split.name}: members with effects at class creation run out of their old order: "
+                          f"{_member_label(bad[0].old)} (old line {bad[0].old.lineno}) before "
+                          f"{_member_label(bad[1].old)} (old line {bad[1].old.lineno}); a decorator that only "
+                          "wraps is named with --pure-decorator")
+
+
 # --- the check ---------------------------------------------------------------------------------------------------
 
 def check(old_specs: list[str], new_paths: list[str], import_check: bool = False,
-          allow_lost: tuple[str, ...] = ()) -> list[str]:
-    """The failures of the checks of this module (empty: the split only moved code)."""
+          allow_lost: tuple[str, ...] = (), classes: tuple[str, ...] = (),
+          pure_decorators: tuple[str, ...] = (), root: Path = ROOT) -> list[str]:
+    """The failures of the checks of this module (empty: the split only moved code).  *root*: the folder the
+    dotted module names are taken under (a folder on ``sys.path``, e.g. ``tools/`` for a tool and the modules it
+    imports from its own folder)."""
     files = _new_files(new_paths)
     olds = {spec: _git_show(spec) for spec in old_specs}
-    dotteds = {_old_mod(spec, "").dotted for spec in olds}
-    callers, patched = _callers(dotteds, files)
-    return check_texts(olds, {f: f.read_text(encoding="utf-8") for f in files}, import_check, allow_lost,
-                       callers=callers, patched=patched)
+    dotteds = {_old_mod(spec, "", root).dotted for spec in olds}
+    callers, patched = _callers(dotteds, files, root)
+    return check_texts(olds, {f: f.read_text(encoding="utf-8") for f in files}, import_check, allow_lost, root,
+                       callers=callers, patched=patched, classes=classes, pure_decorators=pure_decorators)
 
 
-def _callers(dotteds: set[str], exclude: list[Path]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+def _callers(dotteds: set[str], exclude: list[Path],
+             root: Path = ROOT) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """The names the tracked modules of the repository other than *exclude* take from each module of *dotteds*
     (``from D import x``, ``D.x``, ``alias.x`` after ``import D as alias`` / ``from P import last`` /
     ``alias = importlib.import_module("D")``), and the names they patch on it (``setattr`` / ``monkeypatch.setattr``
@@ -812,7 +1088,7 @@ def _callers(dotteds: set[str], exclude: list[Path]) -> tuple[dict[str, set[str]
             tree = ast.parse(f.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        dotted = _dotted(f)
+        dotted = _dotted(f, root) if f.is_relative_to(root.resolve()) else _dotted(f)
         package = dotted if f.name == "__init__.py" else dotted.rpartition(".")[0]
         alias: dict[str, str] = {}
         for x in ast.walk(tree):
@@ -858,16 +1134,19 @@ def _callers(dotteds: set[str], exclude: list[Path]) -> tuple[dict[str, set[str]
 
 def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_check: bool = False,
                 allow_lost: tuple[str, ...] = (), root: Path = ROOT,
-                callers: dict[str, set[str]] | None = None, patched: dict[str, set[str]] | None = None) -> list[str]:
+                callers: dict[str, set[str]] | None = None, patched: dict[str, set[str]] | None = None,
+                classes: tuple[str, ...] = (), pure_decorators: tuple[str, ...] = ()) -> list[str]:
     """:func:`check` of the old module texts ``{name: text}`` against the new ones ``{path: text}``; the new
     modules' dotted names are taken relative to *root*; *callers* ``{old dotted name: names}`` are the names other
     modules take from an old module, *patched* the names they patch on it (``monkeypatch.setattr``,
-    ``mock.patch``, an attribute assignment; :func:`_callers`)."""
+    ``mock.patch``, an attribute assignment; :func:`_callers`); *classes* the classes split into mixins
+    (``[old dotted:]Name``, check 8), *pure_decorators* the dotted names of decorators that only wrap."""
     errors: list[str] = []
     files = list(new_texts)
-    olds = {spec: _old_mod(spec, text) for spec, text in old_texts.items()}
+    olds = {spec: _old_mod(spec, text, root) for spec, text in old_texts.items()}
     news = {f: _new_mod(f, t, root) for f, t in new_texts.items()}
     old_set, new_set = {m.dotted for m in olds.values()}, {m.dotted for m in news.values()}
+    splits, mixin_ids = _split_classes(classes, olds, news, old_set, new_set, errors) if classes else ([], set())
 
     old_pool: dict[str, list[tuple[str, int, ast.stmt]]] = defaultdict(list)
     old_ident: dict[int, tuple[str, int]] = {}
@@ -881,6 +1160,8 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
     unmatched_new: list[tuple[Path, ast.stmt]] = []
     for f, nm in news.items():
         for n in _units(nm.tree):
+            if id(n) in mixin_ids:
+                continue
             hits = old_pool.get(_dump(n, nm.package, new_set))
             if hits:
                 spec, i, _ = hits.pop(0)
@@ -929,7 +1210,8 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
     old_res = _Resolver(list(olds.values()), old_ident)
     new_res = _Resolver(list(news.values()), match, _module_ids(olds, news, match))
     readers = _check_resolution(olds, news, match, old_node, used_by, extracted, extracted_file, old_res, new_res,
-                                errors)
+                                errors, splits)
+    _check_class_effects(splits, news, olds, new_res, pure_decorators, errors)
     _check_kept(olds, news, match, old_res, new_res, callers or {}, errors)
     for dotted, names in sorted((patched or {}).items()):
         for name in sorted(names):
@@ -937,7 +1219,7 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
             if elsewhere:
                 errors.append(f"callers patch {dotted}.{name}, but moved code reading {name} in "
                               f"{', '.join(sorted(elsewhere))} no longer sees the patch")
-    _check_order(olds, news, match, errors)
+    _check_order(olds, news, match, errors, splits)
 
     old_comments = sum((_comments(t) for t in old_texts.values()), Counter())
     new_comments = sum((_comments(t) for t in new_texts.values()), Counter())
@@ -951,8 +1233,9 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
     for cyc in _cycles(_import_graph(list(news.values()))):
         errors.append(f"import cycle: {' -> '.join(cyc)}")
     if import_check:
-        if str(ROOT) not in sys.path:
-            sys.path.insert(0, str(ROOT))
+        for folder in (ROOT, root):
+            if str(folder) not in sys.path:
+                sys.path.insert(0, str(folder))
         for f in files:
             try:
                 importlib.import_module(_dotted(f, root))
@@ -961,6 +1244,9 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
 
     print(f"old: {sum(len(_units(m.tree)) for m in olds.values())} top-level statements in "
           f"{len(old_texts)} module(s); new: {len(files)} module(s); extracted functions: {len(set(used_all))}")
+    for split in splits:
+        print(f"class {split.name}: {len(split.members)} members in {split.classes[0][2].name} and "
+              f"{len(split.classes) - 1} mixins ({', '.join(c.name for _, _, c in split.classes[1:])})")
     for f in files:
         print(f"  {_dotted(f, root)}: {new_texts[f].count(chr(10))} lines")
     if extra:
@@ -985,15 +1271,20 @@ def _module_ids(olds: dict[str, _Mod], news: dict[Path, _Mod], match: dict[int, 
 def _check_resolution(olds: dict[str, _Mod], news: dict[Path, _Mod], match: dict[int, tuple[str, int]],
                       old_node: dict[tuple[str, int], ast.stmt], used_by: dict[int, list[str]],
                       extracted: dict[str, ast.FunctionDef], extracted_file: dict[str, Path],
-                      old_res: _Resolver, new_res: _Resolver, errors: list[str]) -> dict[str, set[str]]:
-    """Check 2: the global reads of every moved statement and extracted body resolve as they did.  Returns the
-    new modules whose moved code reads each global name."""
+                      old_res: _Resolver, new_res: _Resolver, errors: list[str],
+                      splits: list[_ClassSplit] = ()) -> dict[str, set[str]]:
+    """Check 2: the global reads of every moved statement, extracted body and member of a class split into mixins
+    (check 8; read where its class is created) resolve as they did.  Returns the new modules whose moved code
+    reads each global name."""
     rebound: dict[str, set[str]] = defaultdict(set)     # name rebound by `global` -> new modules using it
     readers: dict[str, set[str]] = defaultdict(set)     # global name -> new modules whose moved code reads it
     old_writes: set[str] = set()
     for om in olds.values():
         for n in _units(om.tree):
             old_writes |= _reads(n).global_writes
+    for split in splits:      # their old class statements are cut to the header
+        for m in split.members:
+            old_writes |= _reads(m.old).global_writes
 
     def compare(where: str, nm: _Mod, om: _Mod, name: str, new_before: int | None,
                 old_before: int | None) -> None:
@@ -1001,41 +1292,47 @@ def _check_resolution(olds: dict[str, _Mod], news: dict[Path, _Mod], match: dict
         if not _same(nc, oc):
             errors.append(f"{where}: {name} resolves to {_fmt(nc)}, was {_fmt(oc)}")
 
+    moved: list[tuple[str, _Mod, ast.stmt, _Mod, ast.stmt, int, int, set[str]]] = []
     for f, nm in news.items():
         for n in _units(nm.tree):
-            if id(n) not in match:
+            if id(n) in match:
+                spec, i = match[id(n)]
+                om, old = olds[spec], old_node[(spec, i)]
+                moved.append((f"{f}:{n.lineno} {getattr(n, 'name', None) or ast.unparse(n)[:40]}", nm, n, om, old,
+                              nm.pos[id(n)], om.pos[id(old)], set()))
+    for split in splits:
+        for m in split.members:
+            moved.append((f"{m.f}:{m.new.lineno} {split.name}.{_member_label(m.old)}", m.nm, m.new, m.om, m.old,
+                          m.nm.pos[id(split.classes[m.k][2])], m.om.pos[id(split.old_class)], m.local))
+    for where, nm, n, om, old, new_pos, old_pos, local in moved:
+        used = used_by.get(id(n), [])
+        r = _reads(n)
+        for name in sorted(set(r.reads) - local):
+            if name in used:
+                g = extracted[name]
+                got = new_res.resolve(nm, name, None)
+                if got != ("new", str(extracted_file[name]), g.lineno):
+                    errors.append(f"{where}: {name} resolves to {_fmt(got)}, not the extracted function")
                 continue
-            spec, i = match[id(n)]
-            om, old = olds[spec], old_node[(spec, i)]
-            where = f"{f}:{n.lineno} {getattr(n, 'name', None) or ast.unparse(n)[:40]}"
-            used = used_by.get(id(n), [])
-            r = _reads(n)
-            for name in sorted(r.reads):
-                if name in used:
-                    g = extracted[name]
-                    got = new_res.resolve(nm, name, None)
-                    if got != ("new", str(extracted_file[name]), g.lineno):
-                        errors.append(f"{where}: {name} resolves to {_fmt(got)}, not the extracted function")
-                    continue
-                compare(where, nm, om, name, nm.pos[id(n)] if r.reads[name] else None,
-                        om.pos[id(old)] if r.reads[name] else None)
-                readers[name].add(nm.dotted)
-            got = new_res.nested_imports(n, nm)
-            for name in used:
-                got += new_res.nested_imports(extracted[name], news[extracted_file[name]])
-            want = old_res.nested_imports(old, om)
-            if got != want:
-                errors.append(f"{where}: imports inside it bind {sorted((b, _fmt(c)) for b, c in got.elements())}, "
-                              f"was {sorted((b, _fmt(c)) for b, c in want.elements())}")
-            for name in (set(r.reads) | r.global_writes | _binds(_scope_nodes([n])[0])) & old_writes:
-                rebound[name].add(nm.dotted)
-            for name in used:
-                gf = extracted_file[name]
-                for read in sorted(set(_reads(extracted[name]).reads) - {name}):
-                    compare(f"{gf}:{extracted[name].lineno} {name}", news[gf], om, read, None, None)
-                    readers[read].add(news[gf].dotted)
-                    if read in old_writes:
-                        rebound[read].add(news[gf].dotted)
+            compare(where, nm, om, name, new_pos if r.reads[name] else None, old_pos if r.reads[name] else None)
+            readers[name].add(nm.dotted)
+        got = new_res.nested_imports(n, nm)
+        for name in used:
+            got += new_res.nested_imports(extracted[name], news[extracted_file[name]])
+        want = old_res.nested_imports(old, om)
+        if got != want:
+            errors.append(f"{where}: imports inside it bind {sorted((b, _fmt(c)) for b, c in got.elements())}, "
+                          f"was {sorted((b, _fmt(c)) for b, c in want.elements())}")
+        binds = _binds(_scope_nodes([n])[0]) if id(n) in match else set()    # a member binds a class attribute
+        for name in (set(r.reads) | r.global_writes | binds) & old_writes:
+            rebound[name].add(nm.dotted)
+        for name in used:
+            gf = extracted_file[name]
+            for read in sorted(set(_reads(extracted[name]).reads) - {name}):
+                compare(f"{gf}:{extracted[name].lineno} {name}", news[gf], om, read, None, None)
+                readers[read].add(news[gf].dotted)
+                if read in old_writes:
+                    rebound[read].add(news[gf].dotted)
     for nm in news.values():     # an import of a rebound name (a re-export, too) holds a stale copy
         for b in nm.bindings:
             if b.name in old_writes and b.kind in ("from", "star"):
@@ -1089,9 +1386,10 @@ def _check_kept(olds: dict[str, _Mod], news: dict[Path, _Mod], match: dict[int, 
 _PURE_CALLS = {"frozenset", "tuple", "dict", "set", "list", "str", "int", "float", "bool"}
 
 
-def _side_effect_imports(om: _Mod) -> set[str]:
-    """The modules *om* imports at the top level for their effects only: no statement reads the name bound."""
-    read: set[str] = set()
+def _side_effect_imports(om: _Mod, member_reads: set[str] = frozenset()) -> set[str]:
+    """The modules *om* imports at the top level for their effects only: no statement reads the name bound (nor a
+    member of a class split into mixins, *member_reads*: its class statement is cut to the header)."""
+    read: set[str] = set(member_reads)
     for n in _units(om.tree):
         read |= set(_reads(n).reads)
     out: set[str] = set()
@@ -1162,7 +1460,7 @@ def _effect_free(n: ast.stmt, consts: set[str]) -> bool:
 
 
 def _check_order(olds: dict[str, _Mod], news: dict[Path, _Mod], match: dict[int, tuple[str, int]],
-                 errors: list[str]) -> None:
+                 errors: list[str], splits: list[_ClassSplit] = ()) -> None:
     """Check 4: old order within each new module, and of import-time effects along the package import."""
     for f, nm in news.items():
         by_spec: dict[str, list[int]] = defaultdict(list)
@@ -1189,7 +1487,8 @@ def _check_order(olds: dict[str, _Mod], news: dict[Path, _Mod], match: dict[int,
                 errors.append(f"{nm.dotted} holds import-time effects of {spec} (statement {i}) but an import of "
                               f"{', '.join(sorted(entries & reached))} does not run it")
     for spec, om in sorted(olds.items()):
-        effect_imports = _side_effect_imports(om)
+        effect_imports = _side_effect_imports(om, {x for split in splits if split.om is om
+                                                   for m in split.members for x in _reads(m.old).reads})
         done: set[str] = set()
         units = {id(n): i for i, n in enumerate(_units(om.tree))}
         for n in om.tree.body:
@@ -1216,8 +1515,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--accept", action="append", default=[], metavar="REGEX",
                         help="a failure matching REGEX is a change reviewed and accepted on purpose: listed, not "
                              "counted (repeatable; name it in the split's spec)")
+    parser.add_argument("--class", dest="classes", action="append", default=[], metavar="[OLD.DOTTED:]NAME",
+                        help="the class NAME of an old module is split into mixins: check its members (check 8; "
+                             "repeatable)")
+    parser.add_argument("--pure-decorator", action="append", default=[], metavar="DOTTED",
+                        help="a decorator that only wraps the function it gets (e.g. "
+                             "flextool.gui.error_handling.safe_callback): a member it decorates may run at its "
+                             "mixin's creation (repeatable)")
+    parser.add_argument("--root", type=Path, default=ROOT, metavar="DIR",
+                        help="the folder module names are taken under (default: the repository); e.g. tools for a "
+                             "tool that imports modules of its own folder through sys.path")
     args = parser.parse_args(argv)
-    found = check(args.old, args.new, args.import_check, tuple(args.allow_lost_comment))
+    found = check(args.old, args.new, args.import_check, tuple(args.allow_lost_comment), tuple(args.classes),
+                  tuple(args.pure_decorator), args.root.resolve())
     accepted = [re.compile(r) for r in args.accept]
     errors = [e for e in found if not any(r.search(e) for r in accepted)]
     for e in found:

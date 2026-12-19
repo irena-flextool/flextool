@@ -349,11 +349,13 @@ def test_a_solve_split_by_period_keeps_its_solver_and_settings(solver, shim, db,
 
 
 @pytest.mark.parametrize("solver", ["gurobi", "cplex", "copt"], indirect=True)
-def test_the_realization_solve_flextool_adds_runs_on_the_parents_solver(solver, shim, tmp_path) -> None:
-    """``separate_dispatch_noinvest`` (``tests/fixtures/separate_dispatch_noinvest.json``) with ``stoch_rd`` on
-    the solver and ``solver_mip_gap`` 0.2: the realization solve ``stoch_rd__realized_dispatch`` FlexTool adds
-    also runs on that solver with that gap (before the fix it ran on HiGHS).  Its objective is the hand-computed
-    4 380 000 of ``test_separate_dispatch_noinvest_capacity.py``.  Xpress is left out: the model has integers."""
+def test_market_stage_rolls_run_on_their_solves_solver(solver, shim, tmp_path) -> None:
+    """``separate_dispatch_noinvest`` (``tests/fixtures/separate_dispatch_noinvest.json``) is the market design
+    ``stoch_rd`` of the stages ``stoch_rd_uc`` and ``stoch_rd_dispatch``.  With both stages on the solver and
+    ``solver_mip_gap`` 0.2, the stage rolls FlexTool runs (``<stage>_roll_0``) run on that solver with that gap, not
+    on HiGHS (the cascade must look the solver up for a roll it creates).  The realization's objective is the
+    hand-computed 4 380 000 of ``tests/engine/test_separate_dispatch_noinvest_capacity.py``.  Xpress is left out:
+    the model has integers."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
@@ -361,7 +363,8 @@ def test_the_realization_solve_flextool_adds_runs_on_the_parents_solver(solver, 
     check_db = _check_db_module()
     data = json.loads((check_db.REPO / "tests" / "fixtures" / "separate_dispatch_noinvest.json").read_text(encoding="utf-8"))
     data = check_db._lp_snapshot()._overlay(data, name="on_solver", base="separate_dispatch_noinvest", values=[
-        ["solve", "stoch_rd", "solver", solver], ["solve", "stoch_rd", "solver_mip_gap", 0.2]])
+        ["solve", "stoch_rd_uc", "solver", solver], ["solve", "stoch_rd_uc", "solver_mip_gap", 0.2],
+        ["solve", "stoch_rd_dispatch", "solver", solver], ["solve", "stoch_rd_dispatch", "solver_mip_gap", 0.2]])
     json_path = tmp_path / "rd.json"
     json_path.write_text(json.dumps(data), encoding="utf-8")
     url = json_to_db(json_path, tmp_path / "rd.sqlite")
@@ -369,8 +372,8 @@ def test_the_realization_solve_flextool_adds_runs_on_the_parents_solver(solver, 
     steps = run_chain_from_db(input_db_url=url, scenario_name="on_solver", work_folder=tmp_path / "w",
                               solver_config_dir=_cfg(tmp_path, solver, f"{THREADS[solver]} 1\n"),
                               run_options=_run_options(url))
-    assert list(steps) == ["stoch_rd", "stoch_rd__realized_dispatch"]
-    assert steps["stoch_rd__realized_dispatch"].obj == pytest.approx(4_380_000.0, rel=1e-6)
+    assert list(steps) == ["stoch_rd_uc_roll_0", "stoch_rd_dispatch_roll_0"]
+    assert steps["stoch_rd_dispatch_roll_0"].obj == pytest.approx(4_380_000.0, rel=1e-6)
     calls = _calls(shim)
     assert len(calls) == 2, calls
     assert all(c["params"] == pytest.approx({GAP[solver]: 0.2, THREADS[solver]: 1}) for c in calls), calls

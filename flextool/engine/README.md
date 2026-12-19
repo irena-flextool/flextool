@@ -46,7 +46,7 @@ Imports point down the pipeline: solve → model → preprocess → input
 (`output/` and `autoscale/` are used by `solve/`). Known exceptions:
 `preprocess/flex_data/` imports model feature modules at top level and,
 inside functions, `solve/_orchestration`, `solve/_handoff` and
-`output/_dump_csvs`; `input/_timeline.py` imports `preprocess/_provider_io`;
+`output/_dump_csvs`; `input/_timeline.py` and `input/_active_time.py` import `preprocess/_provider_io`;
 several modules import `SolveHandoff` from `solve/_handoff` inside functions.
 `_csv_reload/` sits outside the pipeline: it may import any engine module, and no
 module outside it may import it.

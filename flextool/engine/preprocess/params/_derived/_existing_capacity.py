@@ -392,17 +392,6 @@ def p_entity_all_existing_from_source(source: "InputSource",
     return Param(("e", "d"), out)
 
 
-# ---------------------------------------------------------------------------
-# Public — Γ.3.D field list (for selective scope-checking).
-# ---------------------------------------------------------------------------
-
-
-D_PUBLIC_FIELDS: tuple[str, ...] = (
-    "p_entity_all_existing",
-    "process_reserve_upDown_node_active",
-)
-
-
 def apply_derived_d(
     flex_data: object,
     source: "InputSource",

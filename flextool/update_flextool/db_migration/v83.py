@@ -110,7 +110,7 @@ def _v83_read(alternatives, table, key, default=None) -> tuple:
     alternative holding a row, a null one included), else *default*; ``alternative`` is where that row is (None
     without one).  A winning null reads as unset, so *default* applies, not a lower alternative's value: the engine's
     scenario filter keeps the top row, ``SpineDbReader._unroll_rows`` drops a whole-null value and
-    ``_parameter_frame`` fills in the definition default (``engine/input/_spinedb_reader.py``); the solve reader
+    ``_parameter_frame`` fills in the definition default (``engine/input/_spinedb_reader/``); the solve reader
     ``params_to_dict`` (``engine/input/_solve_config.py``) skips it, and
     ``SolveConfig.dispatch_realization_method_for`` reads the absent value as within_solve."""
     where = _v77_winner(alternatives, table, key)

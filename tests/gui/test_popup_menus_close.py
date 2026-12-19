@@ -27,7 +27,8 @@ from flextool.gui.assistant.chat_window import ChatWindow, styled_menu
 from flextool.gui.assistant.transcript import Transcript
 from flextool.gui.execution_manager import JobStatus, JobType
 from flextool.gui.execution_window import ExecutionWindow
-from flextool.gui.main_window import _GHOST_IID_PREFIX, MainWindow
+from flextool.gui.main_window import MainWindow
+from flextool.gui.main_window._helpers import _GHOST_IID_PREFIX
 from tests.gui.assistant.tk_helpers import (  # noqa: F401 — real_input is a fixture
     click_on, closes, posted, pump, real_input, take_focus, xdotool)
 

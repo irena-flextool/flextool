@@ -119,7 +119,7 @@ def test_tooltip_and_dispatch_follow_the_node_units(tmp_path):
     rv._mode = _Mode("comparison")
     assert "m3/h" not in ResultViewer._entry_tooltip_text(rv, entry)
 
-    from flextool.gui.result_viewer import _scenario_unit_context
+    from flextool.gui.result_viewer._helpers import _scenario_unit_context
 
     loaded = _scenario_unit_context(rv, "S")
     assert loaded.node_units == {"water": "m3"}

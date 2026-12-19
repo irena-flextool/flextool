@@ -121,7 +121,7 @@ def _migrate_v56_fix_wrong_defaults(db) -> None:
       same two classes already carry ``null, null``.
 
     * ``reserve__upDown__group.penalty_reserve`` — currently ``5000.0``.
-      :func:`flextool.engine.preprocess.params._direct.p_reserve_upDown_group_penalty_reserve_from_source`
+      :func:`flextool.engine.preprocess.params._direct._reserves.p_reserve_upDown_group_penalty_reserve_from_source`
       reads via ``parameter_explicit`` and drops the broadcast default
       on the floor (the function's own docstring claims "None default
       — explicit rows only").  Soft-reserve violations enter the
@@ -132,7 +132,7 @@ def _migrate_v56_fix_wrong_defaults(db) -> None:
 
     * ``reserve__upDown__connection__node.max_share`` — currently
       ``0.0``.  The consumer
-      :func:`flextool.engine.preprocess.params._direct._process_reserve_node_param`
+      :func:`flextool.engine.preprocess.params._direct._reserves._process_reserve_node_param`
       also uses ``parameter_explicit``; the sister row on
       ``reserve__upDown__unit__node`` already has ``null, null``.
 

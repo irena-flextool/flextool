@@ -157,7 +157,7 @@ signals "this feature class is enabled, but no rows in this partition"
 eff partition). `None` always means "loader didn't touch this field".
 
 How a DB-authored parameter is mapped onto the Param's axes
-(`_param_shapes.py`, `PARAM_ALLOWED_SHAPES`, `resolve_param_shape`) is in
+(`_param_shapes/`, `PARAM_ALLOWED_SHAPES`, `resolve_param_shape`) is in
 architecture.md [Parameter shapes & `(d,t)` broadcasting](architecture.md#parameter-shapes-dt-broadcasting).
 The resolver reads each Map level's `index_name` from the DB because a
 `Map[time, period]` and a `Map[period, time]` have the same polars column
@@ -170,7 +170,7 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | Source | Implementation | When used |
 |---|---|---|
 | `CsvSource` | `_input_source.py` | Path wrapper for a sub-solve's work folder (`input/` + `solve_data/`). `load_flextool(path_or_csv_source, provider=..., db_reader=...)` forms the provider keys from its directories and reads the provider, never the files. |
-| `SpineDbReader` | `_spinedb_reader.py` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
+| `SpineDbReader` | `_spinedb_reader/` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
 
 **Database extensions.**  `SpineDbReader` adds the entity classes and parameter definitions of the shipped
@@ -232,7 +232,7 @@ divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
 A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
 parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
 to one arc: `connection__profile_sink` (connection, node, profile; read on the emit route by `emit/_arc_unions` and in
-the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
+the projection by `params/_projection/_process._profile_method_arc`) and `connection__coeff_sink` (connection; read by
 `p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
 `flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage` on the
 connection at the storage's node, and `StorageView.flow_group_links` each `flowGroup__storage` as the connection's
@@ -562,7 +562,7 @@ For a unit, connection or storage node `e` in period `d`:
    (`_eq_max_state`), not a variable bound.
 3. Constraints: the state change enters `nodeBalance_eq` through
    `_state_change_terms`, one term per `storage_binding_method`, using
-   the predecessor lookup `dtttdt` from `_timeline.py`. Start binding,
+   the predecessor lookup `dtttdt` from `_active_time.py` (`make_step_jump`). Start binding,
    cyclic period binding, state profiles and the solve-horizon reference
    value are `_eq_storage_start_binding`,
    `_eq_storage_start_binding_cyclic`, `_eq_state_profiles` and
@@ -649,12 +649,12 @@ In a stochastic solve every forecast branch period is an rp period with the time
 
 The three blended-weights methods that activate the block —
 `bind_within_solve_blended_weights`, `bind_within_period_blended_weights`,
-and `bind_forward_only_blended_weights` — are projected from the user-side
-`storage_binding_method` value list by
-`storage_bind_within_solve_blended_weights` /
+and `bind_forward_only_blended_weights` — are read from the per-solve
+`solve_data/node__storage_binding_method` frame (after the downgrades of
+`_run_model._rp_methods`) by `flex_data._load_storage._load_storage`,
+which populates the `storage_bind_within_solve_blended_weights` /
 `storage_bind_within_period_blended_weights` /
-`storage_bind_forward_only_blended_weights` in `_projection.py`,
-which populate the corresponding `FlexData` fields. `nodeState_rp` is
+`storage_bind_forward_only_blended_weights` `FlexData` fields. `nodeState_rp` is
 the union (the inter-period constraints all share it); the cyclic
 constraint further filters back to the within-solve / within-period
 subset because the forward-only variant deliberately leaves the chain
@@ -702,7 +702,7 @@ Representative entries:
 | Module | Produces |
 |---|---|
 | `_block.py` | `BlockLayout` fan-out — per-entity blocks, overlap sets, block step durations. |
-| `_branch.py` | `period_branch`, `pdt_branch_weight`, `pd_branch_weight` — stochastic branch weighting. |
+| `_branch/` | Stochastic branches: `_readers` (the solve's branch inputs, `fan_period_labels`), `_weights` (`pdt_branch_weight`, `pd_branch_weight`, `dt_non_anticipativity`, `period_branch_full`), `_anchors` (branch periods inherit their anchor period's values), `_lineage` (scenario-lineage frames, `pd_non_anticipativity`), `_recourse` (recourse NPV preconditions), `_apply`. |
 | `_cohorts.py` | The cohort table (`cohort`, `cohort_alive`, `dd_forward`): the start of operation and end of life of the existing capacity and of each investment, the periods each is in service, the reach of a retirement; the `generation` rows of a `reinvest_automatic` chain (`chain_rows`: each plant that holds the root's capacity in turn, from its start of operation to its rounded end of life, at least one period each, to the end of the horizon; no capacity of their own); its views are the only lifetime gate (end of life, expired periods, investment alive / pre-built, retirement reach); `in_service` gives the model (`model/_capacity.py`) and the output readers the periods each investment and retirement counts in. |
 | `_cohort_handoff.py` | The cohorts carried between the solves of a run: `realized_cohorts` writes the handoff `realized_cohort` / `realized_retire` (the realized investments, their chains and life extensions, and the retirements per cohort, chain-cumulative); `existing_capacity` sums the existing and the carried cohorts into the capacity a solve starts from. |
 | `_extend.py` | The life extensions (`cd_extend`, `cdd_extend`, `cohort_extend`): each cohort that ends its life at the start of an investment period can be extended by `life_extension_years`; the extension cohort (`extend:<period>:<parent>`) and its periods in service join the cohort table; its prices and costs (`extension_prices`, `extension_costs`, `apply_extension_costs`), the one cost point. |
@@ -718,14 +718,14 @@ Representative entries:
 | `_lifetime_costs.py` | The apply boundary: `apply_npv` (a Spine solve) and `apply_run_fields_of_synthetic_solve` (a roll or nested sub-solve) set the lifetime costs on `flex_data`. |
 | `_profiles.py` | `p_profile_value` and the `p_process_existing_count` factor used by profile-bound constraints. |
 | `_walks.py` | Backward / forward step lookups (`dtttdt`, `dtttdt_forward_only`, the block-interior variant). |
-| `_arc_unions.py` | Arc set algebra: `flow_to_n`, `flow_from_n`, the commodity-flow joins, the reverse-arc additions for connections. |
+| `emit/_arc_unions/` | The process-arc sets and parameters (`_arcs`), the param-in-use sets (`_param_in_use`) and the `nodeGroupDispatch` sets (`_node_group_dispatch`). |
 | `_calc_params.py` | The `pdtX` / `pdX` per-step parameter cascade. |
 | `_co2_accumulators.py` | Cumulative-CO2 ladder feeding the CO2-cap constraint. |
 | `_pdt_params.py` | The full `pdt_*` family (online indices, varCost frames, …). |
 | `_period_calc.py` | `p_period_share`, `complete_period_share_of_year`, `p_timeline_duration_in_years`. |
 | `_reserve_sets.py` | Reserve-up / reserve-down set machinery for `_reserve.py`. |
-| `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_lookup_positional` (provider-only read with positional column rename). |
-| `_vectorize.py` | Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying `__eo` / `__to` / `__po` order keys), the dict→lookup lift, the stochastic / parent-period fold, and the `repr()`-based value rendering. |
+| `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_get` / `_provider_has_key` / `_provider_read` (provider-only frame reads), `_provider_lookup_positional` (provider-only read with positional column rename), the frame-cell helper `_cell_str`, `_read_csv` (positional frame, empty all-Utf8 on a miss), `_drop_blank_rows`, the readers that keep the frame's cells as they are (`_read_raw_singles`, `_read_raw_pairs`) and the native-frame row readers (`_read_singles`, `_read_pairs`, `_read_triples`, `_read_n_col`, `_read_pairs_to_dict`, `_read_keyed_float` … `_read_keyed5_float`).  An emitter imports these; it does not keep a private copy. |
+| `_vectorize.py` | Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying `__eo` / `__to` / `__po` order keys), the dict→lookup lift, the stochastic / parent-period fold, the `repr()`-based value rendering and the all-Utf8 output frames (`_to_utf8_frame`, `_rows_to_frame`, `_empty_value_frame`, `_ordered_value_frame`). |
 
 ### Vectorized per-roll emit
 
@@ -900,7 +900,7 @@ Known gaps (not exercised, or not Enum, in this mode):
   load with `axis_enums=True` cover it.
 - Intended narrowing casts null labels outside the scenario's
   vocabulary: `d` casts of periods outside the solve (`_retire_settlement.py`,
-  `params/_derived/`) and the `constraint` cast in `_spinedb_reader.py`. No
+  `params/_derived/`) and the `constraint` cast in `_spinedb_reader/_unroll.py`. No
   LP effect in the fixtures; a site that needs such a label must not
   read it through the cast.
 
@@ -959,7 +959,7 @@ The rule: never `.join`, `.is_in` or `pl.concat` axis columns that may
 hold different vocabularies without `join_aligned` / `filter_isin` or
 first casting both to one target dtype.
 
-The parameter shapes in `_param_shapes.py` and the `dims=` tuple each
+The parameter shapes in `_param_shapes/` and the `dims=` tuple each
 loader passes to `polar_high.Param` are together the schema contract that
 the emitters obey and the meta-tests verify.
 
@@ -995,8 +995,8 @@ through `polar_high`.
 Spine shape — `SCALAR` → `(entity,)`, `MAP_PERIOD` → `(entity, d)`,
 `MAP_PERIOD_TIME` → `(entity, d, t)`. `polar_high` broadcasts lower-dim
 Params lazily in the LP, but a parquet writer that pivots a Param must not
-assume `(entity, d, t)`: every writer in
-`flextool/process_outputs/read_parameters.py` checks `param.dims` for `"d"`
+assume `(entity, d, t)`: every pivot of
+`read_parameters` (`flextool/process_outputs/_param_pivots.py`) checks `param.dims` for `"d"`
 and `"t"` and, when either is missing, promotes the Param against
 `flex_data.dt` with `_param_shapes.promote_param_to_dt` before the pivot.
 Empty Params take the empty-frame fallback.
@@ -1271,7 +1271,7 @@ does not end at the carried step (history and step handed over from
 different solves). Time-keyed carries (ramp, online, min up / down) reach
 forecast branches through the `dt_*_carry` roots
 (`_ramp_links._with_fan_members`); the period-keyed
-`branch_periods_inherit_carry` (`params/_branch.py`) is deliberately not
+`branch_periods_inherit_carry` (`params/_branch/_anchors.py`) is deliberately not
 applied to them — `hours_to_end` plus the roots is its timeline
 counterpart, and a copy per branch would count twice. A solve whose first
 step continues a step of another time resolution (a 6 h storage roll
@@ -1833,15 +1833,15 @@ API of the other packages is in architecture.md
 | You want to… | Start at | Then read |
 |---|---|---|
 | Add a constraint that uses only existing parameters | `model/core/_build.py` table of contents in `build_flextool` | Write an `_eq_<family>(b)` function: an early-return guard on its flag (`if not b.has_<x>: return`), then an `EQ. ─── <name>` header (formula, one to three lines on what it does) above the `m.add_cstr` call. Add it to the table of contents next to related families. A constraint of an optional feature goes into that feature's module (`add_constraints(b)`). Placement sets the LP row order: check the effect with `tools/lp_snapshot.py`. Register the constraint name in autoscale `CONSTRAINT_FAMILIES` (architecture.md [Layers](architecture.md#layers-bottom-up)), a period-level family also in `PERIOD_ROW_KINDS` / `REVIEWED_STEP_LEVEL` ([Realization rolls](#realization-rolls)), and list it in the `model/core/_build.py` module docstring. |
-| Add a new input parameter | `_param_shapes.py` `PARAM_ALLOWED_SHAPES` | Add the parameter's entry, then populate it in `_direct.py` (trivial DB read) or a new module in `preprocess/params/` (computed). Add the field to `FlexData` and to the relevant feature's required-field tuple in `model/core/`. Register it in autoscale `PARAMETER_TYPES`; a time series also needs its `TIME_AGGREGATION` kind (architecture.md [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve)). A parameter that takes several shapes needs a constant-vs-equivalent-map test (CONTRIBUTING.md "Shape-equivalence tests"). |
+| Add a new input parameter | `_param_shapes/_table.py` `PARAM_ALLOWED_SHAPES` | Add the parameter's entry, then populate it in the `_direct/` submodule of its topic (trivial DB read) or a new module in `preprocess/params/` (computed). Add the field to `FlexData` and to the relevant feature's required-field tuple in `model/core/`. Register it in autoscale `PARAMETER_TYPES`; a time series also needs its `TIME_AGGREGATION` kind (architecture.md [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve)). A parameter that takes several shapes needs a constant-vs-equivalent-map test (CONTRIBUTING.md "Shape-equivalence tests"). |
 | Add a new pre-solve set / index | `_per_solve_sets.py` if it's per-active-solve; a new module in `preprocess/emit/` otherwise | Wire the new function into `_apply_db_overrides` in `flex_data/_db_overrides.py`. A frame that links two steps goes in `STEP_RELATIONS`. |
 | Add a new optional feature | A new module next to `_reserve.py` / `_group_slack.py` | Give it `add_variables(b)` (variables with `VAR.` headers, set on `b`), `add_constraints(b)` and `objective_terms(b) -> Expr \| None`, each with an early-return guard on the feature's flag. Add the flag (and any variable fields) to `_Build`; set the flag in `_prepare`, with a `MY_FEATURE = (...)` required-field tuple and a `_check(d, MY_FEATURE, "my_feature")` call if it needs one. Call `add_variables` from `_declare_variables` and put `add_constraints` / `objective_terms` in the `build_flextool` table of contents. Register every new variable and constraint in autoscale `VARIABLE_FAMILIES` / `CONSTRAINT_FAMILIES`, add them to the `model/core/` module docstring, and check the LP with `tools/lp_snapshot.py`. |
 | Trace a numerical issue | `solve_data/autoscale_<solve>.yaml` | The Layer 1 ranges + Layer 2/3 plans show which families are wide and which scalers fired. [scaling.md](scaling.md), architecture.md [Numerical scaling](architecture.md#numerical-scaling). |
 | Trace a feasibility issue | `vq_*` outputs in `output_parquet/` | Slack activity localises the infeasibility to a row family. [slack_convention.md](slack_convention.md). |
-| Add a new decomposition mode | `_benders.py` (+ `_region_filter/`) for spatial, `_warm.py` + `_orchestration/_cascade.py` `_drive_cascade` for temporal | Each carries the FlexTool-side glue around a `polar_high` driver. Read [decomposition.md](decomposition.md) first. |
+| Add a new decomposition mode | `_benders/` (+ `_region_filter/`) for spatial, `_warm.py` + `_orchestration/_cascade.py` `_drive_cascade` for temporal | Each carries the FlexTool-side glue around a `polar_high` driver. Read [decomposition.md](decomposition.md) first. |
 | Trace a wrong-period bug in rolling horizon | `_apply_db_overrides` in `flex_data/_db_overrides.py` | The handoff translation site. Cross-check against the `SolveHandoff` fields populated by `build_handoff_from_solution`, the end states of `flex_data/_realized_end.realized_end` and what `RealizedTimeline.state_at` (`solve/_realized_timeline.py`) carries. |
 | Trace a warm-LP divergence | `_warm._reuse_blocker`, `_orchestration/_cascade.py` `solver_key` | A reuse requires every `FlexData` field and the solver configuration to be identical; the INFO line "warm reuse fell back to COLD REBUILD" names the blocker. A warm/cold divergence on a reused sub-solve means something that shapes the LP lives outside `FlexData` and the solver key: add it to the comparison. |
-| Add a new variable / dual to the parquet output | `flextool/process_outputs/read_highs_solution.VARIABLE_SPECS` | Append one `VariableSpec` (architecture.md [Solution extraction](architecture.md#solution-extraction)). |
+| Add a new variable / dual to the parquet output | `flextool/process_outputs/read_highs_solution/_specs.py` `VARIABLE_SPECS` | Append one `VariableSpec` (architecture.md [Solution extraction](architecture.md#solution-extraction)). |
 
 ## Conventions worth knowing
 

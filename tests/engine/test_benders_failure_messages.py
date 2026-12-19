@@ -16,8 +16,8 @@ from pathlib import Path
 from flextool.engine.solve import _benders
 from flextool.engine.solve._benders import _benders_failure_message
 
-# Located through the module so the test follows the file if it moves.
-_BENDERS_SRC = Path(_benders.__file__)
+# Located through the package so the test follows the files if they move.
+_BENDERS_SRC = sorted(Path(_benders.__file__).parent.glob("*.py"))
 
 # Model-instance vocabulary that must not appear in a user-facing diagnostic.
 # The H2_trade model labels connections "trade"/"pipeline"/"line" and groups of
@@ -43,9 +43,9 @@ def test_failure_message_has_three_plain_english_sections():
 def _failure_message_strings() -> list[tuple[str, int, str]]:
     """Every (kwarg, lineno, text) passed to a ``_benders_failure_message``
     call in the engine, with concatenated string-literal arguments joined."""
-    tree = ast.parse(_BENDERS_SRC.read_text(encoding="utf-8"))
+    trees = [ast.parse(src.read_text(encoding="utf-8")) for src in _BENDERS_SRC]
     out: list[tuple[str, int, str]] = []
-    for node in ast.walk(tree):
+    for node in (n for tree in trees for n in ast.walk(tree)):
         if (
             isinstance(node, ast.Call)
             and getattr(node.func, "id", "") == "_benders_failure_message"

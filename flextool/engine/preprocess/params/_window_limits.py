@@ -9,7 +9,7 @@ window (``model/_window_rows.py``).
 * ``constraint.constraint_period_method`` *window_total* with ``constraint.constraint_window`` [h]: the constant of
   such a constraint may also be a time series (the value at each window's first step); ``inf`` (less_than) /
   ``-inf`` (greater_than) is no row for that window, another infinity an error.  The other constraints read their
-  constant as before (``_direct.p_constraint_constant_from_source``, which leaves the window_total constraints out).
+  constant as before (``_direct._constraints.p_constraint_constant_from_source``, which leaves the window_total constraints out).
 """
 from __future__ import annotations
 

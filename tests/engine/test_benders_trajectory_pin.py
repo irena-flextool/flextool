@@ -7,7 +7,7 @@ Runs the unmodified HEAD ``solve_benders`` loop on the
 ``scale_the_objective=1.0``, and compares the per-iteration
 ``progress_callback`` payloads against literals captured from this exact
 loop.  This is the in-repo byte-parity gate for commit C5b (the rewire of
-``_benders.py`` onto the ``polar_high.benders`` coordinator) — see
+``_benders`` onto the ``polar_high.benders`` coordinator) — see
 ``specs/benders_master_hosted_nodes_plan.md`` §5 C5a and risk R7.
 
 SCOPE CAVEAT (read before "fixing" a failure of this test): the literals
@@ -45,7 +45,7 @@ from tests._support.load import load_scenario
 _REGIONS = ["region_A", "region_B", "region_C"]
 
 # Every env knob the Benders loop (or its region autoscale) resolves.
-# Grep anchor: ``FLEXTOOL_BENDERS_`` in flextool/engine/solve/_benders.py.
+# Grep anchor: ``FLEXTOOL_BENDERS_`` in flextool/engine/solve/_benders/.
 _PINNED_ENV = [
     "FLEXTOOL_BENDERS_IN_OUT_WEIGHT",
     "FLEXTOOL_BENDERS_WORKERS",

@@ -97,7 +97,7 @@ the scaler defaults to 1 so the factor is a no-op.
 4. **Output writer** — write `vq_foo.val` multiplied by whatever
    row-scaler factors are in effect so the CSV stays in absolute units.
 5. **Parquet registry** — add a `VariableSpec` in
-   `flextool/process_outputs/read_highs_solution.py`; set
+   `flextool/process_outputs/read_highs_solution/_specs.py`; set
    `unscale_by="node_cap"` or `"group_cap"` if the slack appears in a
    row-scaled constraint.
 6. **Baseline comparison** — run the engine gate and confirm

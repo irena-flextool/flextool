@@ -259,7 +259,7 @@ def _lp_needs(step) -> dict[tuple, float]:
 
 
 def _report_needs(step) -> dict[tuple, float]:
-    from flextool.engine.model._reserve import reserve_requirement_rows
+    from flextool.engine.output._reserve_report import reserve_requirement_rows
 
     rows = reserve_requirement_rows(step.flex_data, step.solution)
     assert rows is not None
@@ -346,7 +346,7 @@ def test_a_broken_evaluation_is_reported(timeseries, monkeypatch) -> None:
     """The check: a need 5 MW off the LP's (here: the evaluation made to miss 5 MW at t0002) leaves a deficit of 25
     MW against the LP's shortfall of 30 MW; the run-log line names the solve, the reserve, the group and the
     step.  Within the tolerance nothing is reported (the hand cases above)."""
-    import flextool.engine.model._reserve as reserve
+    import flextool.engine.output._reserve_report as reserve
     from flextool.engine.output._reserve_report import check_lines
 
     step = timeseries["step"]

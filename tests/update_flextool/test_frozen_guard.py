@@ -541,6 +541,7 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
     from types import SimpleNamespace
 
     from flextool.gui import main_window as mw
+    from flextool.gui.main_window import _execution
     from flextool.gui.data_models import ScenarioInfo
 
     mgr = _project(tmp_path)
@@ -560,7 +561,7 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
     }
 
     warnings: list[str] = []
-    monkeypatch.setattr(mw.message_box, "tell", lambda _parent, _title, *text, **_kw: warnings.append("\n".join(text)))
+    monkeypatch.setattr(_execution.message_box, "tell", lambda _parent, _title, *text, **_kw: warnings.append("\n".join(text)))
     # The refresh migrates the older-version source only (as if the schema one were an external source declined).
     host._sqlite_sources_not_current = lambda s: mw.MainWindow._sqlite_sources_not_current(host, s)
     host._refresh_input_sources = lambda: check_and_upgrade_database(old)

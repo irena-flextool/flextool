@@ -386,7 +386,7 @@ def storage_rows(node: str, *, unit_size_energy: float, number_of_existing_stora
                  alternative: str | None = None, described: bool = False, storage: str | None = None,
                  **parameters) -> tuple[list, list]:
     """``(entities, values)`` of a ``node_is_the_storage`` storage named as its *node* (or *storage*; data version 85), in the
-    ``[class, name]`` / ``[class, name, parameter, value]`` row form of ``tools/lp_snapshot._overlay``: the storage,
+    ``[class, name]`` / ``[class, name, parameter, value]`` row form of ``tools/lp_snapshot_fixtures/_common._overlay``: the storage,
     its ``storage__node`` link, ``storage_method``, ``unit_size_energy``, ``number_of_existing_storages`` (when
     given) and the other storage *parameters* (``storage_state_start=0.5``, ``invest_cost_energy=...``).
 

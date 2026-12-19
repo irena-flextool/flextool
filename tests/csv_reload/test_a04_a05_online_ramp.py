@@ -15,7 +15,7 @@ They overlay CSVs on a copied work folder and load it reader-less
   alias) leave ``process_min_load_eff == [coal_plant]``;
 * the all-empty / ramp-speed parts of the ramp blank-path test: the DB
   re-derives ``sink_up`` (still ``[coal_plant]`` under header-only
-  overlays) and ``apply_direct_params`` fills ``p_ramp_speed_up_sink``
+  overlays) and ``params._direct`` fills ``p_ramp_speed_up_sink``
   (0.001), so "all four None" holds only for a reader-less load.
 """
 from __future__ import annotations
@@ -168,7 +168,7 @@ def test_ramp_blank_paths_pss_none_and_all_empty_and_speed_none(
     on the ramp workdir) + A5-ramp_speed_params_always_none (direct,
     Δ.12 contract: even with populated direction sets the loader must
     leave all four ``p_ramp_speed_*`` Params as ``None`` — they're
-    filled later by ``apply_direct_params``).
+    filled later by ``params._direct``).
 
     Reload-only seed (c24 S1-7) for parts (2) and (3): see the module
     docstring; moved to tests/csv_reload/ by c24 S1-8.  Part (1) runs on the

@@ -473,14 +473,6 @@ def process_minload_from_p_min_load(p_min_load: "Param | None") -> pl.DataFrame 
 # ===========================================================================
 
 
-DERIVED_B_FIELDS = (
-    "p_flow_upper_existing",
-    "p_flow_constraint_coef",
-    "p_slope",
-    "p_min_load",
-)
-
-
 def apply_derived_b(
     flex_data: object,
     source: "InputSource",

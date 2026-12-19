@@ -232,7 +232,7 @@ def test_capacity_margin_report_counts_the_extended_capacity(tmp_path_factory) -
     so the plant still holds 500 MW of firm capacity in p2030 and p2035.  A capacity margin of 100 MW on west: the
     report's coal_plant firm row is that 500 MW (κ 1, the plant fully available) in every period, and at the binding
     step counted + shortfall = requirement (the report agrees with the LP's own slack)."""
-    from flextool.engine.model._group_slack import capacity_margin_report
+    from flextool.engine.output._capacity_margin import capacity_margin_report
 
     values = _values(cost=100.0, method="not_allowed") + [
         ["group", "cm", "capacity_margin_method", b64("absolute", "str")],

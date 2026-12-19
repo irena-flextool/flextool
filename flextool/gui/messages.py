@@ -1,7 +1,7 @@
 """The GUI message list's Tk-free core: message kinds, messages, the per-user store and the :class:`MessageCenter`.
 
 Design: ``specs/gui_message_list_design.md`` §3 (package M1).  No Tk here: the window (``dialogs/
-message_list_window.py``) and ``main_window.py`` drive a :class:`MessageCenter`; tests drive it headless.
+message_list_window.py``) and ``main_window`` drive a :class:`MessageCenter`; tests drive it headless.
 
 Messages are computed, not stored
 ---------------------------------

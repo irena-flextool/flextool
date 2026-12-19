@@ -8,6 +8,7 @@ provider: every backend is a :class:`FakeBackend`.
 from __future__ import annotations
 
 import json
+import random
 import re
 from pathlib import Path
 
@@ -599,7 +600,7 @@ def test_grade_ai_shuffles_across_folders(scoring, evaluator, tmp_path: Path, ca
     key = write_key(tmp_path / "key.yaml")
     grading = tmp_path / "grading"
     opus = Opus()
-    monkeypatch.setattr(evaluator.random, "SystemRandom", lambda: evaluator.random.Random(11))   # seed 11
+    monkeypatch.setattr(random, "SystemRandom", lambda: random.Random(11))   # seed 11
     assert grade_ai(evaluator, grading, key, folders[0], opus=opus) == 2
     assert "Grading one model is not blind" in capsys.readouterr().err
     said: list[str] = []
@@ -1547,7 +1548,7 @@ def test_start_only_writes_the_grading_and_sends_nothing(scoring, evaluator, tmp
     (same seed: equal apart from "created"), no cell state, no backend built, nothing in the ledger; then
     --export-requests exports every cell's request; on a started folder it changes nothing."""
     alpha, beta, key = _three_cells(scoring, evaluator, tmp_path)
-    monkeypatch.setattr(evaluator.random, "SystemRandom", _FixedSeed)
+    monkeypatch.setattr(random, "SystemRandom", _FixedSeed)
     api = tmp_path / "grading_api"
     assert grade_ai(evaluator, api, key, alpha, beta, opus=Opus()) == 0
     monkeypatch.delenv("ANTHROPIC_API_KEY")

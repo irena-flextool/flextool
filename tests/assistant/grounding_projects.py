@@ -278,7 +278,7 @@ def _number_sources(project: Path) -> int:
 
 
 def run_command(project: Path, source: Path, scenario: str, subdir: str) -> list[str]:
-    """``flextool-run`` with the window's command line (``gui/execution_manager.py`` ``_build_run_command``),
+    """``flextool-run`` with the window's command line (``gui/execution_manager/_commands.py`` ``_build_run_command``),
     parquet results only."""
     return [sys.executable, "-m", "flextool_run_supervisor",
             "sqlite:///" + str(source),

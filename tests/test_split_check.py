@@ -242,6 +242,19 @@ def test_a_relative_import_one_level_off_fails(tmp_path: Path) -> None:
     assert errors == [f"changed: f (old line 1, now {part}:1)", f"new statement: {part}:1 f"]
 
 
+def test_a_tool_split_into_modules_of_its_own_folder_is_checked_under_that_root(tmp_path: Path, monkeypatch) -> None:
+    """``--root tools``: a tool imports its new sibling module through ``sys.path`` (``from helpers import ...``),
+    and the old ``tools/tool.py`` and the new modules are named under that folder."""
+    monkeypatch.setattr(split_check, "ROOT", tmp_path)
+    old = "def helper(x):\n    return x + 1\n\n\ndef run(x):\n    return helper(x)\n"
+    tools = tmp_path / "tools"
+    texts = {tools / "helpers.py": "def helper(x):\n    return x + 1\n",
+             tools / "tool.py": "from helpers import helper\n\n\ndef run(x):\n    return helper(x)\n"}
+    assert split_check.check_texts({"tools/tool.py": old}, texts, root=tools) == []
+    errors = split_check.check_texts({"tools/tool.py": old}, texts, root=tmp_path)
+    assert f"{tools / 'tool.py'}:4 run: helper resolves to helpers.helper, was tools/tool.py statement 0" in errors
+
+
 def test_the_main_block_moves_to_the_package_main_module(tmp_path: Path) -> None:
     old = "import sys\n\nif __name__ == '__main__':\n    sys.exit(0)\n"
     assert split_check.check_texts({"pkg.py": old}, _texts(tmp_path, pkg__init='"""P."""\n', pkg__main=old)) == []
@@ -504,3 +517,212 @@ def test_a_failure_accepted_on_purpose_is_listed_not_counted(monkeypatch, capsys
     assert "FAIL changed: f" in out and "accepted on purpose: callers patch pkg.x" in out
     assert "split check: 1 failure(s)" in out
     assert split_check.main(["--old", "R:pkg.py", "pkg", "--accept", "^changed", "--accept", "^callers"]) == 0
+
+
+MIXIN_OLD = '''from collections import OrderedDict
+
+LIMIT = 3
+
+
+def _h(x):
+    return x + LIMIT
+
+
+def wrap(f):
+    return f
+
+
+class W(OrderedDict):
+    """A window."""
+
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+
+    @staticmethod
+    def a(x):
+        return _h(x)
+
+    LABELS = {"a": "A"}
+
+    def b(self):
+        # count up
+        self.n += _h(1)
+        return self.LABELS
+
+    @wrap
+    def c(self):
+        return self.a(self.n)
+
+    @wrap
+    def d(self):
+        return 1
+'''
+
+MIXIN_NEW = {
+    "pkg/__init__.py": '''"""The package."""
+from collections import OrderedDict
+
+from pkg._a import _AMixin
+from pkg._helpers import LIMIT, _h, wrap
+
+__all__ = ["LIMIT", "W", "_h", "wrap"]
+
+
+class W(_AMixin, OrderedDict):
+    """A window."""
+
+    def __init__(self):
+        super().__init__()
+        self.n = 0
+
+    @wrap
+    def c(self):
+        return self.a(self.n)
+
+    @wrap
+    def d(self):
+        return 1
+''',
+    "pkg/_helpers.py": '''LIMIT = 3
+
+
+def _h(x):
+    return x + LIMIT
+
+
+def wrap(f):
+    return f
+''',
+    "pkg/_a.py": '''from pkg._helpers import _h
+
+
+class _AMixin:
+    """The counting part of :class:`pkg.W`."""
+
+    @staticmethod
+    def a(x):
+        return _h(x)
+
+    LABELS = {"a": "A"}
+
+    def b(self):
+        # count up
+        self.n += _h(1)
+        return self.LABELS
+''',
+}
+
+
+def _mixins(tmp_path: Path, old: str = MIXIN_OLD, **changes: str) -> list[str]:
+    """``check_texts`` of the class split of *old* with *changes* ``{"pkg/_a.py": text}`` to :data:`MIXIN_NEW`."""
+    return _run(tmp_path, old, dict(MIXIN_NEW, **changes), classes=("W",))
+
+
+def test_a_class_split_into_mixins_passes(tmp_path: Path, capsys) -> None:
+    assert _mixins(tmp_path) == []
+    assert "class W: 6 members in W and 1 mixins (_AMixin)" in capsys.readouterr().out
+    # without --class the class is one changed statement, its mixin a new one
+    errors = _run(tmp_path, MIXIN_OLD, MIXIN_NEW)
+    assert "changed: W (old line 14, now pkg/__init__.py:10)" in errors
+    assert "new statement: pkg/_a.py:4 _AMixin" in errors
+
+
+def test_a_changed_member_is_reported_at_the_statement_that_differs(tmp_path: Path) -> None:
+    a = MIXIN_NEW["pkg/_a.py"]
+    assert _mixins(tmp_path, **{"pkg/_a.py": a.replace("_h(1)", "_h(2)")}) == [
+        "changed: W.b (old line 27, now pkg/_a.py:13) at old line 29 (new line 15)"]
+    # the rest of a changed member is still checked: here a global it reads
+    errors = _mixins(tmp_path, **{"pkg/_a.py": a.replace("_h(1)", "_h(2)").replace("from pkg._helpers import _h\n",
+                                                                                    "")})
+    assert errors == ["changed: W.b (old line 27, now pkg/_a.py:12) at old line 29 (new line 14)",
+                      "pkg/_a.py:7 W.a: _h resolves to missing _h, was pkg.py statement 1",
+                      "pkg/_a.py:12 W.b: _h resolves to missing _h, was pkg.py statement 1"]
+
+
+def test_a_member_added_lost_or_defined_twice_fails(tmp_path: Path) -> None:
+    a = MIXIN_NEW["pkg/_a.py"]
+    assert _mixins(tmp_path, **{"pkg/_a.py": a + "\n    def e(self):\n        return 2\n"}) == [
+        "new member of W: pkg/_a.py:18 e"]
+    lost = a.replace('    LABELS = {"a": "A"}\n\n', "")
+    assert _mixins(tmp_path, **{"pkg/_a.py": lost}) == ["missing from W and its mixins: LABELS (old line 25)"]
+    init = MIXIN_NEW["pkg/__init__.py"]
+    twice = {"pkg/__init__.py": init.replace("    @wrap\n    def d(self):\n        return 1\n", ""),
+             "pkg/_a.py": a + "\n    @wrap\n    def d(self):\n        return 1\n\n    def b(self):\n        return 0\n"}
+    errors = _mixins(tmp_path, **twice)
+    assert "new member of W: pkg/_a.py:22 b" in errors
+    a2 = a + "\n    def c(self):\n        return self.a(self.n)\n"
+    errors = _mixins(tmp_path, **{"pkg/_a.py": a2})
+    assert "new member of W: pkg/_a.py:18 c" in errors
+
+
+def test_the_mro_must_find_the_old_definitions(tmp_path: Path) -> None:
+    init = MIXIN_NEW["pkg/__init__.py"]
+    late = _mixins(tmp_path, **{"pkg/__init__.py": init.replace("W(_AMixin, OrderedDict)", "W(OrderedDict, _AMixin)")})
+    assert late == ["W: a mixin follows an old base; the old base would win the attribute lookup"]
+    # the same name in the class and a mixin: the class's own (here the moved one) would shadow the mixin's
+    a = MIXIN_NEW["pkg/_a.py"]
+    old = MIXIN_OLD.replace("    @wrap\n    def c(self):\n        return self.a(self.n)\n\n",
+                            "    @wrap\n    def c(self):\n        return self.a(self.n)\n\n    def b2(self):\n"
+                            "        return super().b()\n\n")
+    moved = init.replace("    @wrap\n    def d", "    def b2(self):\n        return super().b()\n\n    @wrap\n    def d")
+    errors = _mixins(tmp_path, old, **{"pkg/__init__.py": moved, "pkg/_a.py": a})
+    assert errors == ["W.b2: super().b at line 22 now finds a mixin's b"]
+
+
+def test_a_definition_in_two_of_the_classes_fails(tmp_path: Path) -> None:
+    old = MIXIN_OLD + "\n    def d(self):\n        return 2\n"     # the later d wins in the old class
+    init = MIXIN_NEW["pkg/__init__.py"]
+    a = MIXIN_NEW["pkg/_a.py"] + "\n    def d(self):\n        return 2\n"
+    assert _mixins(tmp_path, old, **{"pkg/__init__.py": init, "pkg/_a.py": a}) == [
+        "d is defined in more than one of W and its mixins: W, _AMixin"]
+    both = init + "\n    def d(self):\n        return 2\n"
+    assert _mixins(tmp_path, old, **{"pkg/__init__.py": both}) == []
+
+
+def test_a_mixin_member_using_a_mangled_name_or_class_cell_fails(tmp_path: Path) -> None:
+    old = MIXIN_OLD.replace("        self.n += _h(1)\n", "        self.n += _h(1)\n        self.__seen = __class__\n")
+    a = MIXIN_NEW["pkg/_a.py"].replace("        self.n += _h(1)\n",
+                                       "        self.n += _h(1)\n        self.__seen = __class__\n")
+    assert _mixins(tmp_path, old, **{"pkg/_a.py": a}) == [
+        "W.b: the private name __seen (line 16) is mangled with the mixin's class name",
+        "W.b: reads __class__ (the mixin, not W) at line 16"]
+
+
+def test_a_class_body_read_follows_the_binding_member(tmp_path: Path) -> None:
+    old = MIXIN_OLD.replace('    LABELS = {"a": "A"}\n', '    LABELS = {"a": "A"}\n    NAMES = tuple(LABELS)\n')
+    init = MIXIN_NEW["pkg/__init__.py"].replace('    """A window."""\n',
+                                                '    """A window."""\n\n    NAMES = tuple(LABELS)\n')
+    errors = _mixins(tmp_path, old, **{"pkg/__init__.py": init})
+    assert "W.NAMES: reads LABELS from the class body, but LABELS is now in another class" in errors
+    assert f"{Path('pkg/__init__.py')}: members of W out of their old order".replace(os.sep, "/") in errors
+
+
+def test_members_with_effects_at_class_creation_keep_their_order(tmp_path: Path) -> None:
+    old = "from abc import abstractmethod\n" + MIXIN_OLD.replace("    @wrap\n    def d", "    @abstractmethod\n    def d")
+    init = MIXIN_NEW["pkg/__init__.py"].replace("    @wrap\n    def d(self):\n        return 1\n", "")
+    a = "from abc import abstractmethod\n\n" + MIXIN_NEW["pkg/_a.py"]
+    a += "\n    @abstractmethod\n    def d(self):\n        return 1\n"
+    new = dict(MIXIN_NEW, **{"pkg/__init__.py": init, "pkg/_a.py": a})
+    # d's decorator now runs when pkg._a is imported, before c's in the class body of W
+    assert _run(tmp_path, old, new, classes=("W",)) == [
+        "W: members with effects at class creation run out of their old order: d (old line 38) before c (old line "
+        "34); a decorator that only wraps is named with --pure-decorator"]
+    assert _run(tmp_path, old, new, classes=("W",), pure_decorators=("abc.abstractmethod",)) == []
+
+
+def test_a_name_callers_patch_read_by_a_moved_member_fails(tmp_path: Path) -> None:
+    errors = _run(tmp_path, MIXIN_OLD, MIXIN_NEW, classes=("W",), patched={"pkg": {"_h"}})
+    assert errors == ["callers patch pkg._h, but moved code reading _h in pkg._a no longer sees the patch"]
+
+
+def test_an_import_read_only_by_members_is_not_an_import_for_effects(tmp_path: Path) -> None:
+    old = "import json\n" + MIXIN_OLD.replace("        self.n += _h(1)\n", "        self.n += _h(json.loads('1'))\n")
+    old = old.replace("LIMIT = 3\n", "LIMIT = 3\nTABLE = list(map(str, [LIMIT]))\n")
+    helpers = MIXIN_NEW["pkg/_helpers.py"].replace("LIMIT = 3\n", "LIMIT = 3\nTABLE = list(map(str, [LIMIT]))\n")
+    init = MIXIN_NEW["pkg/__init__.py"].replace("import LIMIT, _h, wrap", "import LIMIT, TABLE, _h, wrap").replace(
+        '__all__ = ["LIMIT",', '__all__ = ["LIMIT", "TABLE",')
+    a = MIXIN_NEW["pkg/_a.py"].replace("_h(1)", "_h(json.loads('1'))").replace(
+        "from pkg._helpers import _h\n", "from pkg._helpers import _h\n\nimport json\n")
+    # TABLE (an effect) now runs before json is imported; json is read by a member, so that order is free
+    assert _mixins(tmp_path, old, **{"pkg/__init__.py": init, "pkg/_helpers.py": helpers, "pkg/_a.py": a}) == []

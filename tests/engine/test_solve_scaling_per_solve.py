@@ -48,7 +48,7 @@ def _region_scaling_mode(url: str, tmp_path: Path, monkeypatch) -> ScalingMode:
         seen.append(cfg)
         raise _Stop
 
-    monkeypatch.setattr(_benders, "_apply_region_autoscale", record)
+    monkeypatch.setattr(_benders._loop, "_apply_region_autoscale", record)
     with pytest.raises(_Stop):
         run_chain_from_db(input_db_url=url, scenario_name="custom", work_folder=tmp_path / "work")
     assert seen, "the Benders solve built no region"

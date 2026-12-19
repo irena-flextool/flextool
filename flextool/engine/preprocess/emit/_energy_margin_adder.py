@@ -103,12 +103,10 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.preprocess.emit._inflow_scaling import (
-    _read_pairs,
-)
 from flextool.engine.preprocess._provider_io import (
     _emit,
     _provider_key,
+    _read_pairs,
 )
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.preprocess.emit._base_steps import read_new_step_base_steps

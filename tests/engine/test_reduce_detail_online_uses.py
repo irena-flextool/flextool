@@ -45,6 +45,8 @@ SOLVE = "y2020_2day_dispatch"
 UNITS = ("gs", "gm", "gr", "gi", "gp", "gn")
 _RUNS = RunCache()
 MODEL_DIR = Path(_reduce_detail.__file__).resolve().parents[1] / "model"
+#: The output modules that evaluate model rows at the solution: read like the model modules.
+REPORT_FILES = (MODEL_DIR.parent / "output" / "_reserve_report.py",)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -314,12 +316,12 @@ CONSUMERS: dict[str, set[str]] = {
     # Its rows are classified one by one in ONLINE_ROWS.
     "_online:add_constraints": {"online_model", "min_up_down", "reserves", "ramp_limits", "parent_commitment"},
     "_reserve:_drawn_terms": {"min_load_efficiency"},
-    "_reserve:_add_connection_reserve_constraints": {"reserves"},
+    "_reserve_connection:_add_connection_reserve_constraints": {"reserves"},
     "_reserve:_with_section": {"min_load_efficiency"},
     # The reserve report (outputs only): the drawn terms of _drawn_terms evaluated at the solution.  It reads the
     # units online only through process_min_load_eff, the use that keeps them, so a pruned unit has no online term
     # there either; it adds no use of its own.
-    "_reserve:_flows_at_nodes": {"min_load_efficiency"},
+    "_reserve_report:_flows_at_nodes": {"min_load_efficiency"},
     "_unit_floors:add_constraints": {"min_load"},
     "core:_prepare": {"online_model"},
     "core:_validate_no_online_dc_lines": {"validation"},
@@ -359,9 +361,10 @@ ONLINE_ROWS: dict[str, set[str]] = {
 
 def _online_readers() -> set[str]:
     out = set()
-    for path in sorted(MODEL_DIR.rglob("*.py")):
+    for path in [*sorted(MODEL_DIR.rglob("*.py")), *REPORT_FILES]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        module = path.relative_to(MODEL_DIR).parts[0].removesuffix(".py")   # a package (core) is one module
+        module = (path.stem if path in REPORT_FILES
+                  else path.relative_to(MODEL_DIR).parts[0].removesuffix(".py"))   # a package (core) is one module
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

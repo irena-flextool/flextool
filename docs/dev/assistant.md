@@ -92,6 +92,9 @@ nor the chat (`tests/assistant/test_import_hygiene.py`).
   the process-wide tool lock, the history kept valid for every provider after a cut-off, refusal, stop or error;
   compaction points (every `compaction_every` questions, a context overflow, a rejected signature, a resume with
   changed instructions) drop all provider data. `TurnWorker` runs turns in a daemon thread; a stop returns at once.
+  Beside it: `_session_data.py` (the session's messages, limits and turn data types), `_session_history.py`
+  (the continuation note and `Keep:` line, earlier answers, `/new carry`, `repair_history`, asking again),
+  `_session_checkpoint.py` (the checkpoint as plain JSON and back).
 - **Prompt** (`prompt.py`): five byte-stable layers (core rules, orientation, documentation map, level text,
   front-end note) and the context block (project, input source, scenario) at the start of a user message; the
   agent connection's instructions reuse the same rules.
@@ -126,7 +129,8 @@ nor the chat (`tests/assistant/test_import_hygiene.py`).
 - **Data notice** (`endpoint.py`): the route (loopback, local network, remote; the proxy; the forwarded host), the
   indicator line, and the notice a remote route needs before the first question. An acceptance is kept per
   preset, normalised address, proxy host, forwarded host and notice wording.
-- **Terminal** (`chat_cli.py`): the REPL (a terminal only) and `-q` (only the answer on stdout; exit codes 0 / 1 /
+- **Terminal** (`chat_cli.py`; its texts, streams and renderer in `_chat_terminal.py`, the provider choice and
+  interactive setup in `_chat_setup.py`): the REPL (a terminal only) and `-q` (only the answer on stdout; exit codes 0 / 1 /
   2 / 3 / 130). The question and the probe run in daemon threads, so Ctrl-C stops them at once. The banner gives the
   level and why (`level_lines`); `/context` the window, the result cap and the compaction rhythm of the session's
   budget; `--free-tier on|off|auto` overrides `settings.free_tier` for the session.

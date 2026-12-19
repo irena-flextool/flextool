@@ -109,8 +109,8 @@ def _has_warm(argv: list[str]) -> bool:
 
 
 def _install_spy(monkeypatch) -> _RunSpy:
-    spy = _RunSpy(_subp.subprocess.run)
-    monkeypatch.setattr(_subp.subprocess, "run", spy)
+    spy = _RunSpy(_subp._highs_subprocess.subprocess.run)
+    monkeypatch.setattr(_subp._highs_subprocess.subprocess, "run", spy)
     return spy
 
 
@@ -124,7 +124,7 @@ def test_first_transfer_probes_then_trusts(tmp_path: Path, monkeypatch) -> None:
     # margin compares two millisecond HiGHS run times, which a busy CI
     # runner can put on either side of it.
     monkeypatch.setenv("FLEXTOOL_WARM_AB_MARGIN", "inf")
-    monkeypatch.setattr(_subp, "_WARM_AB_MARGIN", float("inf"))
+    monkeypatch.setattr(_subp._highs_subprocess, "_WARM_AB_MARGIN", float("inf"))
     spy = _install_spy(monkeypatch)
 
     work = tmp_path / "work"
@@ -202,7 +202,7 @@ def test_regression_writes_nowarm_and_disables(
     # NEGATIVE margin: warm is judged a regression for any positive cold
     # time (warm_t > cold_t * (1 - 2.0) = cold_t * -1.0 is always true).
     monkeypatch.setenv("FLEXTOOL_WARM_AB_MARGIN", "-2.0")
-    monkeypatch.setattr(_subp, "_WARM_AB_MARGIN", -2.0)
+    monkeypatch.setattr(_subp._highs_subprocess, "_WARM_AB_MARGIN", -2.0)
     spy = _install_spy(monkeypatch)
 
     work = tmp_path / "work"
@@ -307,7 +307,7 @@ def _kill_matching(monkeypatch, killed, returncode: int = -9) -> _RunSpy:
     files (-9: SIGKILL; 1: a Windows ``taskkill /F`` or an exception in the child)."""
     import subprocess
 
-    real = _subp.subprocess.run
+    real = _subp._highs_subprocess.subprocess.run
 
     def run(cmd, *args, **kwargs):
         if killed(list(cmd)):
@@ -315,7 +315,7 @@ def _kill_matching(monkeypatch, killed, returncode: int = -9) -> _RunSpy:
         return real(cmd, *args, **kwargs)
 
     spy = _RunSpy(run)
-    monkeypatch.setattr(_subp.subprocess, "run", spy)
+    monkeypatch.setattr(_subp._highs_subprocess.subprocess, "run", spy)
     return spy
 
 
@@ -366,7 +366,7 @@ def test_a_killed_cold_probe_records_no_verdict(tmp_path: Path, monkeypatch, ret
     stale_probe_stats = work / "solve_data" / "subprocess" / "s.probe.stats.json"
     stale_probe_stats.write_text('{"run_time": 1.0}', encoding="utf-8")
 
-    real_run = _subp.subprocess.run
+    real_run = _subp._highs_subprocess.subprocess.run
     _kill_matching(monkeypatch, lambda argv: not _has_warm(argv), returncode)
     sol = solve_via_subprocess(_build_problem(seed=1), "highs", _opts(), solve_name="s", work_folder=work)
     assert sol.optimal
@@ -376,7 +376,7 @@ def test_a_killed_cold_probe_records_no_verdict(tmp_path: Path, monkeypatch, ret
 
     # The next solve is again a first transfer: probe + warm run, then the verdict.
     spy = _RunSpy(real_run)
-    monkeypatch.setattr(_subp.subprocess, "run", spy)
+    monkeypatch.setattr(_subp._highs_subprocess.subprocess, "run", spy)
     assert solve_via_subprocess(_build_problem(seed=1), "highs", _opts(), solve_name="s", work_folder=work).optimal
     assert sorted(_has_warm(c) for c in spy.calls) == [False, True]
     assert (cache_dir / f"{fp1}.abtested").exists()
@@ -389,7 +389,7 @@ def test_a_cold_probe_that_cannot_start_is_not_a_measurement(tmp_path: Path, mon
     def boom(*_args, **_kwargs):
         raise OSError("cannot start")
 
-    monkeypatch.setattr(_subp.subprocess, "run", boom)
+    monkeypatch.setattr(_subp._highs_subprocess.subprocess, "run", boom)
     assert _subp._run_cold_probe(
         mps_path=tmp_path / "s.mps",
         options_json=tmp_path / "s.options.json",

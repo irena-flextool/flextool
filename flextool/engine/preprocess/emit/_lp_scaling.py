@@ -18,44 +18,16 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess._provider_io import _emit
-from flextool.engine.preprocess.emit._vectorize import _render_value_column
+from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_singles, _read_raw_pairs
+from flextool.engine.preprocess.emit._vectorize import (
+    _rows_to_frame,
+    _ordered_value_frame,
+)
 
 
 # ---------------------------------------------------------------------------
 # CSV I/O helpers — same conventions as ``_per_solve``.
 # ---------------------------------------------------------------------------
-
-
-def _read_csv(path: Path, columns: list[str],
-              *, provider: "object | None" = None) -> pl.DataFrame:
-    """Provider-only — Step 2.5 Phase C dropped the disk-fallback arm."""
-    from flextool.engine.preprocess._provider_io import (
-        _provider_key,
-        _provider_lookup_positional,
-    )
-    seeded = _provider_lookup_positional(
-        provider, _provider_key(path), path, columns,
-    )
-    if seeded is not None:
-        return seeded
-    return pl.DataFrame(
-        {c: [] for c in columns},
-        schema={c: pl.Utf8 for c in columns},
-    )
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    df = _read_csv(path, ["v"], provider=provider)
-    return [v for v in df["v"].to_list() if v]
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    df = _read_csv(path, ["a", "b"], provider=provider)
-    return [(a, b) for a, b in zip(df["a"].to_list(), df["b"].to_list())
-            if a and b]
 
 
 def _read_keyed_value(path: Path,
@@ -98,27 +70,6 @@ def _read_node_period_value(path: Path,
     return out
 
 
-def _rows_to_frame(
-    header: tuple[str, str, str],
-    rows: list[tuple[str, str, object]],
-) -> pl.DataFrame:
-    """Materialise (k1, k2, repr(value)) rows as an all-Utf8 frame.
-
-    Pre-stringifies values via ``repr(v)`` (NOT ``repr(float(v))``) so
-    that an empty ``sum(())`` -> int 0 round-trips as ``"0"`` and a
-    float arithmetic result round-trips as ``"1.0"`` — matching the
-    legacy 3-col emitter's byte shape exactly.
-    """
-    return pl.DataFrame(
-        {
-            header[0]: [r[0] for r in rows],
-            header[1]: [r[1] for r in rows],
-            header[2]: [repr(r[2]) for r in rows],
-        },
-        schema={h: pl.Utf8 for h in header},
-    )
-
-
 # ---------------------------------------------------------------------------
 # Numeric primitive.
 # ---------------------------------------------------------------------------
@@ -153,9 +104,9 @@ def _compute_lp_scaling_frames(
     """
     out: dict[str, pl.DataFrame] = {}
 
-    nodes = _read_singles(input_dir / "node.csv", provider=provider)
-    groups = _read_singles(input_dir / "group.csv", provider=provider)
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
+    nodes = _read_raw_singles(input_dir / "node.csv", provider=provider)
+    groups = _read_raw_singles(input_dir / "group.csv", provider=provider)
+    period_in_use = _read_raw_singles(solve_data_dir / "period_in_use_set.csv",
                                    provider=provider)
 
     # solve_current → scaling_active.  Mod-faithful test:
@@ -164,7 +115,7 @@ def _compute_lp_scaling_frames(
         solve_data_dir / "p_use_row_scaling.csv",
         provider=provider,
     )
-    solve_current = _read_singles(solve_data_dir / "solve_current.csv",
+    solve_current = _read_raw_singles(solve_data_dir / "solve_current.csv",
                                    provider=provider)
     scaling_active = sum(
         p_use_row_scaling.get(c, 0.0) for c in solve_current
@@ -181,7 +132,7 @@ def _compute_lp_scaling_frames(
         solve_data_dir / "_node_cap_inflow_fallback.csv",
         provider=provider,
     )
-    group_node = _read_pairs(input_dir / "group__node.csv",
+    group_node = _read_raw_pairs(input_dir / "group__node.csv",
                               provider=provider)
     nodes_for_group: dict[str, list[str]] = {}
     for g, n in group_node:
@@ -324,35 +275,6 @@ def _compute_lp_scaling_frames(
 # ---------------------------------------------------------------------------
 
 
-def _empty_value_frame(header: tuple[str, str, str]) -> pl.DataFrame:
-    """An explicit all-Utf8 empty 3-col frame (key1, key2, value)."""
-    return pl.DataFrame(
-        {h: [] for h in header},
-        schema={h: pl.Utf8 for h in header},
-    )
-
-
-def _ordered_value_frame(
-    df: pl.DataFrame,
-    header: tuple[str, str, str],
-    order_cols: list[str],
-) -> pl.DataFrame:
-    """Sort *df* by *order_cols*, render its ``value_f`` Float64 column via
-    ``repr`` and project to the all-Utf8 ``(key1, key2, value)`` shape.
-
-    *df* must carry the two key columns named ``header[0]``/``header[1]``,
-    a Float64 ``value_f`` column, and the integer *order_cols*.  An empty
-    *df* yields the explicit empty schema.
-    """
-    if df.height == 0:
-        return _empty_value_frame(header)
-    df = df.sort(order_cols)
-    value = _render_value_column(df["value_f"])
-    return df.select([header[0], header[1]]).with_columns(
-        value.alias(header[2]),
-    )
-
-
 def _pow10_value_column(df: pl.DataFrame) -> pl.DataFrame:
     """Add a ``value_f`` column = ``_pow10_round_clamped(raw)`` per row.
 
@@ -390,16 +312,16 @@ def _compute_lp_scaling_frames_vectorized(
     out: dict[str, pl.DataFrame] = {}
 
     # ── Sources (copied verbatim from the legacy reader block) ─────────
-    nodes = _read_singles(input_dir / "node.csv", provider=provider)
-    groups = _read_singles(input_dir / "group.csv", provider=provider)
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
+    nodes = _read_raw_singles(input_dir / "node.csv", provider=provider)
+    groups = _read_raw_singles(input_dir / "group.csv", provider=provider)
+    period_in_use = _read_raw_singles(solve_data_dir / "period_in_use_set.csv",
                                    provider=provider)
 
     p_use_row_scaling = _read_keyed_value(
         solve_data_dir / "p_use_row_scaling.csv",
         provider=provider,
     )
-    solve_current = _read_singles(solve_data_dir / "solve_current.csv",
+    solve_current = _read_raw_singles(solve_data_dir / "solve_current.csv",
                                    provider=provider)
     scaling_active = sum(
         p_use_row_scaling.get(c, 0.0) for c in solve_current
@@ -415,7 +337,7 @@ def _compute_lp_scaling_frames_vectorized(
         solve_data_dir / "_node_cap_inflow_fallback.csv",
         provider=provider,
     )
-    group_node = _read_pairs(input_dir / "group__node.csv",
+    group_node = _read_raw_pairs(input_dir / "group__node.csv",
                               provider=provider)
     # (the legacy ``nodes_for_group`` per-group node list is NOT built: the
     # vectorized group chain joins the ``group_node`` pairs directly.)

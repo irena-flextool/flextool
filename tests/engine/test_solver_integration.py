@@ -278,7 +278,7 @@ def test_solver_not_installed_error() -> None:
     # Force the binary-lookup path to fail even if gurobi_cl happens to
     # be on the test machine.
     with patch(
-        "flextool.engine.solve._subprocess_solve._find_solver_binary",
+        "flextool.engine.solve._subprocess_solve._commercial_subprocess._find_solver_binary",
         return_value=None,
     ):
         with pytest.raises(FlexToolUserError) as ei:
@@ -406,11 +406,11 @@ def test_solver_options_passthrough(
 
     binary = Path("/fake/gurobi_cl")
     with patch(
-        "flextool.engine.solve._subprocess_solve._find_solver_binary",
+        "flextool.engine.solve._subprocess_solve._commercial_subprocess._find_solver_binary",
         return_value=binary,
     ), patch(
         # The solver process is started by ``_run_solver_process`` (item 238: a ``Popen`` that streams the log).
-        "flextool.engine.solve._subprocess_solve._run_solver_process",
+        "flextool.engine.solve._subprocess_solve._commercial_subprocess._run_solver_process",
         side_effect=_fake_subprocess_run,
     ):
         sol = run_one_solve(pb, cfg)
@@ -499,7 +499,7 @@ def test_multi_solver_scenario() -> None:
     # dispatch routes to FlexToolUserError with the gurobi-specific
     # hint, confirming the per-solve dispatch picks the right path.
     with patch(
-        "flextool.engine.solve._subprocess_solve._find_solver_binary",
+        "flextool.engine.solve._subprocess_solve._commercial_subprocess._find_solver_binary",
         return_value=None,
     ):
         with pytest.raises(FlexToolUserError) as ei:

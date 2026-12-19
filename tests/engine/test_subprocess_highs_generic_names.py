@@ -215,7 +215,7 @@ def test_tampered_sol_stops_the_subprocess_solve(tmp_path: Path, monkeypatch) ->
         sol_path.write_text("\n".join(_tamper_missing_column_and_count(lines)) + "\n", encoding="utf-8")
         return cp
 
-    monkeypatch.setattr(sps.subprocess, "run", run_then_drop_a_column)
+    monkeypatch.setattr(sps._highs_subprocess.subprocess, "run", run_then_drop_a_column)
     with pytest.raises(SubprocessSolutionMismatch, match="primal col section"):
         _subprocess_solve(_empty_middle_problem(5.0, 5.0), tmp_path / "work")
 
@@ -341,11 +341,11 @@ def test_save_memory_time_limit_status_mip_kept_lp_rejected(tmp_path: Path, monk
         h.writeSolution(sol_path, 0)
         return subprocess.CompletedProcess(cmd, 1)   # the child exits 1 for any non-optimal status
 
-    real_run = sps.subprocess.run
-    monkeypatch.setattr(sps.subprocess, "run", fake_child)
+    real_run = sps._highs_subprocess.subprocess.run
+    monkeypatch.setattr(sps._highs_subprocess.subprocess, "run", fake_child)
     mip = _solve_highs_subprocess(_small_knapsack(True), {}, solve_name="s", logger=None,
                                   work_folder=tmp_path / "mip")
-    monkeypatch.setattr(sps.subprocess, "run", real_run)
+    monkeypatch.setattr(sps._highs_subprocess.subprocess, "run", real_run)
     assert (mip.optimal, mip.shim_status) == (False, "TIME_LIMIT")
     np.testing.assert_allclose(mip.col_value, [1.0, 1.0])
     assert mip.obj == pytest.approx(-9.0)
@@ -385,14 +385,14 @@ def test_save_memory_time_limit_names_the_gap_the_child_wrote(tmp_path: Path, mo
             return subprocess.CompletedProcess(cmd, 1)
         return run
 
-    monkeypatch.setattr(sps.subprocess, "run", fake_child("0.002286"))
+    monkeypatch.setattr(sps._highs_subprocess.subprocess, "run", fake_child("0.002286"))
     sol = _solve_highs_subprocess(_small_knapsack(True), {}, solve_name="s", logger=None,
                                   work_folder=tmp_path / "gap")
     assert sol.shim_status == "TIME_LIMIT" and sol.shim_mip_gap == 0.002286
     acc = classify_acceptance(sol, ranges_post=None, solve_name="s")
     assert acc.accepted and "relative MIP gap 0.2286%" in acc.message
 
-    monkeypatch.setattr(sps.subprocess, "run", fake_child(None))
+    monkeypatch.setattr(sps._highs_subprocess.subprocess, "run", fake_child(None))
     sol = _solve_highs_subprocess(_small_knapsack(True), {}, solve_name="s", logger=None,
                                   work_folder=tmp_path / "nogap")
     assert sol.shim_mip_gap is None

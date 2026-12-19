@@ -44,7 +44,7 @@ from spinedb_api import import_data
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from spinedb_api.parameter_value import Map
-from flextool.sqlite_url import sqlite_url_string
+from flextool.sqlite_url import _normalise_url
 
 # Suffix appended to a scenario name to form its calibration alternative.
 _CALIB_ALT_SUFFIX = "_adeq_calib"
@@ -80,15 +80,6 @@ def calib_alt_name(scenario: str) -> str:
     duplicating the string literal.
     """
     return f"{scenario}{_CALIB_ALT_SUFFIX}"
-
-
-def _normalise_url(url: str) -> str:
-    """Accept either a bare filesystem path or a full SQLAlchemy URL.
-
-    A bare path (no ``"://"`` scheme) is promoted to a ``sqlite:///`` URL;
-    anything already carrying a scheme is passed through verbatim.
-    """
-    return url if "://" in url else sqlite_url_string(url)
 
 
 def write_calib_alt(

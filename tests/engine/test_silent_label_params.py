@@ -10,7 +10,7 @@ Items of specs/github_issues.md:
 * 167: a silent-label period Map with no key in the solve resolves to nothing (``pen``).
 * 168: one ambiguous silent-label entity drops the whole parameter for its class (``avail``, ``varcost``; the
   unconditional-write field ``self_discharge_loss``, ``sd``, is fixed by the per-entity fallback in
-  ``flextool/engine/input/_param_shapes.py`` -- ``resolve_param_shape`` now drops only the entity with no key
+  ``flextool/engine/input/_param_shapes/_resolve.py`` -- ``resolve_param_shape`` now drops only the entity with no key
   in the solve instead of the whole parameter).  ``sd_lab`` and ``sd_const_vs_map`` extend the fix's coverage
   (T168-2).  Keys that are periods of NO solve of the database (``p2050``, ``p_none``; T168-2's former
   ``roll_sd`` / ``roll_const_vs_map`` / ``stoch_eff`` / ``stoch_const_vs_map``) now stop the run with the

@@ -10,7 +10,7 @@ Production-path tests (provider clone + DB reader, ``load_scenario``):
 
 * A5-empty_when_pss_none on ``base`` (``tiny_run``).
 * A5-all_four_directions_independent: the ramp direction sets are
-  ``SIMPLE_PROJECTIONS`` of the DB (``params/_projection.py``), authoritative
+  ``SIMPLE_PROJECTIONS`` of the DB (``params/_projection/_apply.py``), authoritative
   when empty, so a seeded direction the DB leaves empty is None.
 * ``pdt_online_zero_startup_cost_excluded`` calls ``_load_online``
   directly with a stub source returning ``startup_cost=0`` and the

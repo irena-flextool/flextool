@@ -51,6 +51,7 @@ import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._timeline_rules import TimeStructure, solve_period_timesets
+from flextool.engine.preprocess.params._projection._common import _try_param
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -105,17 +106,6 @@ class PerSolveAggregates:
 # ---------------------------------------------------------------------------
 # Internal source helpers
 # ---------------------------------------------------------------------------
-
-
-def _try_param(source: "InputSource", entity_class: str,
-               parameter_name: str) -> pl.DataFrame | None:
-    try:
-        df = source.parameter(entity_class, parameter_name)
-    except KeyError:
-        return None
-    if df.height == 0:
-        return None
-    return df
 
 
 def _timeline_step_duration_lf(source: "InputSource"

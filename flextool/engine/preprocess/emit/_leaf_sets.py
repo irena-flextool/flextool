@@ -26,7 +26,10 @@ import polars as pl
 
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.input._axis_enums import alias_to_axis
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import (
+    _emit,
+    _read_csv,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._co2_methods import (
     CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS, CO2_PRICE_METHODS)
@@ -56,28 +59,6 @@ _CO2_MAX_TOTAL_METHOD = CO2_MAX_TOTAL_METHODS
 # of rows in any realistic fixture) so eager read is fine.  Missing source
 # means "empty set" — flextool's legacy code returns ``[]`` in that case.
 # ---------------------------------------------------------------------------
-
-def _read_csv(path: Path, columns: list[str],
-              *, provider: "object | None" = None) -> pl.DataFrame:
-    """Provider-only — returns an empty all-Utf8 frame on Provider miss.
-
-    Step 2.5 Phase C dropped the disk-fallback arm.  The
-    canonical-schema empty frame is the documented behaviour when an
-    upstream writer hasn't populated *path*'s key (legacy behaviour
-    for a missing on-disk CSV).
-    """
-    from flextool.engine.preprocess._provider_io import (
-        _provider_key,
-        _provider_lookup_positional,
-    )
-    seeded = _provider_lookup_positional(
-        provider, _provider_key(path), path, columns,
-    )
-    if seeded is not None:
-        return seeded
-    return pl.DataFrame(
-        {c: [] for c in columns}, schema={c: pl.Utf8 for c in columns},
-    )
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,5 @@
-"""Inflation and the year cascade (§3.1.3, §3.7.5/6): ``p_inflation_op``, its multi-year cascade and the
-per-period years, ``periodAll`` and the scalar inflation inputs."""
+"""Inflation and the year cascade (§3.1.3, §3.7.5/6): ``p_inflation_op``, its multi-year cascade, the
+per-period years and ``periodAll``."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -238,63 +238,6 @@ def p_inflation_op_multi_year_from_source(source: "InputSource",
 # ---------------------------------------------------------------------------
 
 
-def _solve_inflation_inputs(source: "InputSource") -> tuple[float, float, float]:
-    """Read the three scalar inflation inputs from ``model``.
-
-    Returns ``(rate, offset_invest, offset_ops)``.  Mirrors flextool's
-    ``_scalar_max`` over ``p_inflation_*.csv``:
-        * rate              → 0.0 when no explicit Spine value
-        * offset_invest     → 0.0 when no explicit Spine value
-        * offset_operations → 0.5 when no explicit Spine value
-
-    flextool's input_writer skips Spine *defaults* (only writes
-    explicit parameter rows to ``input/p_inflation_*.csv``), so the
-    downstream cascade reads ``_scalar_max(... default)`` and falls back
-    to the constant defaults documented above.  We mirror that: when
-    the SpineDbReader returns only the broadcast-default row (no
-    explicit per-entity row), we fall back to flextool's defaults.
-
-    We can't tell from a returned frame whether a value came from
-    explicit storage or default broadcast; we use ``parameter_default``
-    plus row count to detect the all-default case.  When the default
-    matches every row's value AND no explicit per-class row exists,
-    treat as "no explicit" (use flextool's CSV default).
-    """
-    def _explicit_max(par: str, default: float) -> float:
-        df = _try_param(source, "model", par)
-        if df is None or df.height == 0:
-            return default
-        # Detect "all rows = Spine default broadcast" case.  When the
-        # Spine reader's default-fill kicked in, every row's value
-        # equals the parameter_default and the CSV writer would have
-        # produced an empty file.  Fall back to flextool's constant.
-        try:
-            spine_default = source.parameter_default("model", par)
-        except KeyError:
-            spine_default = None
-        if spine_default is not None:
-            try:
-                spine_default_f = float(spine_default)
-            except (ValueError, TypeError):
-                spine_default_f = None
-            if spine_default_f is not None:
-                # If every row equals the default, treat as no explicit data.
-                vals = df["value"].cast(pl.Float64, strict=False).to_list()
-                if vals and all(
-                        (v is not None and abs(v - spine_default_f) < 1e-12)
-                        for v in vals):
-                    return default
-        try:
-            return float(df["value"].cast(pl.Float64).max())
-        except Exception:
-            return default
-
-    rate = _explicit_max("social_discount_rate", 0.0)
-    off_inv = _explicit_max("discount_offset_investment", 0.0)
-    off_ops = _explicit_max("discount_offset_operations", 0.5)
-    return rate, off_inv, off_ops
-
-
 def _years_for_period_from_source(source: "InputSource",
                                     active_solve: str | None,
                                     period_set: list[str],
@@ -434,96 +377,3 @@ def _periodAll_from_source(source: "InputSource",
         for d in ps:
             seen.setdefault(d, None)
     return list(seen.keys())
-
-
-def _inflation_yearly_from_source(source: "InputSource",
-                                     active_solve: str | None,
-                                     workdir: Path | None = None,
-                                     *,
-                                     provider: "object | None" = None,
-                                     ) -> tuple[dict[str, float],
-                                                 dict[str, float]] | None:
-    """Compute ``p_inflation_factor_investment_yearly[d]`` and
-    ``p_inflation_factor_operations_yearly[d]`` per
-    ``period_calculated_params.py:200-322``.
-
-    Returns ``(invest_factor, ops_factor)`` dicts keyed on period.
-    Returns ``None`` only when the periodAll set is empty.
-
-    Algorithm:
-      1. ``social_discount_rate``, ``discount_offset_investment`` / ``discount_offset_operations`` from model.
-      2. For each period ``d`` ∈ periodAll, build ``years_for_period[d]``
-         via :func:`_years_for_period_from_source`.
-      3. Build the GLOBAL year set = union of all year labels across
-         all periods, sort numerically (or lexically when non-numeric).
-      4. For each period ``d``:
-         a. Walk the global year set computing
-            ``global_pos[y2] = sum_{y' < y2 in global order} pyr[d, y']``
-            (inner accumulator restricted to the period's row).
-         b. For each y in years_for_period[d]:
-              base = global_pos[y]
-              until_inv = base + pyr[d, y] * offset_invest
-              until_ops = base + pyr[d, y] * offset_ops
-         c. ``inv_factor[d] = sum_y pyr[d, y] * (1 + rate)^(-until_inv)``
-            ``ops_factor[d] = sum_y pyr[d, y] * (1 + rate)^(-until_ops)``
-            When ``sum_y pyr[d, y] == 0`` → factor = 1.0.
-    """
-    period_universe = _periodAll_from_source(source, active_solve, workdir=workdir, provider=provider)
-    if not period_universe:
-        return None
-    rate, off_inv, off_ops = _solve_inflation_inputs(source)
-    one_plus_inflation_inv = (1.0 / (1.0 + rate)) if rate != -1.0 else 1.0
-    yfp = _years_for_period_from_source(source, active_solve,
-                                          period_universe)
-
-    # Global year set — union of all year labels.
-    global_year_set: dict[str, None] = {}
-    for years_list in yfp.values():
-        for y, _w in years_list:
-            global_year_set.setdefault(y, None)
-    try:
-        sorted_global_years = sorted(global_year_set.keys(),
-                                       key=lambda y: float(y))
-    except ValueError:
-        sorted_global_years = sorted(global_year_set.keys())
-
-    inflation_invest: dict[str, float] = {}
-    inflation_ops: dict[str, float] = {}
-
-    # Build a fast lookup: pyr_lookup[(d, y)] = width.
-    pyr_lookup: dict[tuple[str, str], float] = {}
-    for d, years in yfp.items():
-        for y, w in years:
-            pyr_lookup[(d, y)] = w
-
-    for d in period_universe:
-        years_for_d = yfp.get(d, [])
-        try:
-            sorted_d_years = sorted(years_for_d, key=lambda yw: float(yw[0]))
-        except ValueError:
-            sorted_d_years = sorted(years_for_d, key=lambda yw: yw[0])
-
-        # global_pos[y2] = sum_{y' in global, y' < y2} pyr[d, y'] (default 1)
-        cumulative = 0.0
-        global_pos: dict[str, float] = {}
-        for y2 in sorted_global_years:
-            global_pos[y2] = cumulative
-            cumulative += pyr_lookup.get((d, y2), 1.0)
-
-        sum_p_years_for_d = sum(w for _y, w in sorted_d_years)
-        if sum_p_years_for_d > 0:
-            inv_factor = 0.0
-            ops_factor = 0.0
-            for y, w in sorted_d_years:
-                base = global_pos.get(y, 0.0)
-                until_inv = base + w * off_inv
-                until_ops = base + w * off_ops
-                inv_factor += w * (one_plus_inflation_inv ** until_inv)
-                ops_factor += w * (one_plus_inflation_inv ** until_ops)
-            inflation_invest[d] = inv_factor
-            inflation_ops[d] = ops_factor
-        else:
-            inflation_invest[d] = 1.0
-            inflation_ops[d] = 1.0
-
-    return inflation_invest, inflation_ops

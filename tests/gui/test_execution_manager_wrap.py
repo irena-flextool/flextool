@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
-from flextool.gui import execution_manager as em
+from flextool.gui.execution_manager import _memory_guard as em
 
 
 @pytest.fixture(autouse=True)

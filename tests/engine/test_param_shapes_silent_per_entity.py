@@ -8,7 +8,7 @@ still cannot decide (no overlap at all, or overlap on both axes), the parameter 
 EVERY entity -- including a scalar entity that authored nothing ambiguous at all.
 
 The fix is per entity (``_silent_entity_axes`` + ``_per_entity_resolved``, ``flextool/engine/input/
-_param_shapes.py``): an entity whose silent-label map has no key that is a period or a timestep of the
+_param_shapes/_resolve.py``): an entity whose silent-label map has no key that is a period or a timestep of the
 active solve has no value in this solve (dropped, same as "not authored"); when the remaining entities
 split across both axes, the frame is built directly from each entity's own classified axis.
 

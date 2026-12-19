@@ -14,7 +14,8 @@ from flextool.docs_build import scope
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]          # .../flextool
 MODEL_DIR = PACKAGE_DIR / "engine" / "model"
-BENDERS_FILE = PACKAGE_DIR / "engine" / "solve" / "_benders.py"
+BENDERS_PACKAGE = PACKAGE_DIR / "engine" / "solve" / "_benders"
+BENDERS_FILE = BENDERS_PACKAGE / "_master.py"     # the master: its VAR. / EQ. / OBJ. headers
 BENDERS_TITLE = "Benders decomposition master"
 
 KINDS = ("EQ", "VAR", "OBJ")
@@ -334,7 +335,7 @@ def _md_escape(text: str) -> str:
 def _module_title(module: str) -> tuple[str, str]:
     """(section title, the module docstring's first line)."""
     if module == "_benders":
-        path = BENDERS_FILE
+        path = BENDERS_PACKAGE / "__init__.py"
     else:
         path = module_files(module)[0]
     doc = ast.get_docstring(ast.parse(path.read_text(encoding="utf-8"))) or ""

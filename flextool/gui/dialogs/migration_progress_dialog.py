@@ -8,7 +8,7 @@ from tkinter import ttk
 from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.ui_metrics import derived_font, font_size, scaled_px
 
-# Mirrors flextool.gui.main_window._SPINNER_FRAMES; duplicated to keep this
+# Mirrors flextool.gui.main_window._helpers._SPINNER_FRAMES; duplicated to keep this
 # dialog free of dependencies on main_window.
 _SPINNER_FRAMES = ["◐", "◓", "◑", "◒"]  # rotating circle (Geometric Shapes; render on Windows Tk, unlike the old U+29D6/7 hourglasses)
 

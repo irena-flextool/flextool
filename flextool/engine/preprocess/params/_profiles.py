@@ -71,7 +71,7 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _cell_str, _provider_has_key, _provider_read
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -98,39 +98,6 @@ from flextool.engine.input._solve_step_aggregation import aggregate_if_active
 # activation set by ``load_flextool`` automatically.
 _enums: "dict | None" = None
 
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so dict keys/values stay byte-identical
-    to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
-def _provider_has_key(provider, path: "Path") -> bool:
-    """Provider-only existence check used by the profile cascade.
-    Returns ``False`` when *provider* is ``None`` or the key is
-    missing.  The disk-fallback arm was removed in Step 2.5.
-    """
-    if provider is None:
-        return False
-    return provider.has(_provider_key(path))
-
-
-def _provider_read(provider, path: "Path") -> "pl.DataFrame":
-    """Provider-only read used by the profile cascade.  Guard with
-    :func:`_provider_has_key` first; calling without a provider
-    raises :class:`ValueError`.
-    """
-    if provider is None:
-        raise ValueError(
-            "_provider_read requires a FlexDataProvider; guard with "
-            "_provider_has_key first."
-        )
-    return provider.get(_provider_key(path))
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -239,7 +206,7 @@ def _silent_map_tier(keys: "object", periods: "set[str] | None",
     A key that is not a period of this solve (a period of another roll / sub-solve, or of no solve) does not
     stop the period reading: the map has no value in this solve's other periods and the profile is 0 there, as
     for a map labelled ``period``.  Unlike the parameter resolver, which drops such an entity without a word
-    (``_param_shapes._silent_entity_axes``), the run is told: ``validate_period_keys`` warns once per run about
+    (``_param_shapes._resolve._silent_entity_axes``), the run is told: ``validate_period_keys`` warns once per run about
     a profile period map that misses model periods, and stops the run on a map whose keys match both periods
     and time steps of the model (so the "both" case never reaches a solve from the database; here it keeps the
     time reading).  Keys matching neither stay ``time`` (0, as before; ``validate_period_keys`` reports keys

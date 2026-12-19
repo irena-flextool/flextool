@@ -44,7 +44,7 @@ def _gurobi_stub(tmp_path: Path, before: str = "", exit_code: int = 0, result: s
 
 
 def _solve(tmp_path: Path, monkeypatch, stub: Path, *, options=None, run_options=None, work=True):
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     return sps._solve_commercial_subprocess(
         _cost_lp(["A", "B", "C"]), "gurobi", options, solve_name="y2030 roll", logger=logging.getLogger("t"),
         work_folder=tmp_path / "work" if work else None, run_options=run_options or RunOptions.from_env({}),
@@ -101,7 +101,7 @@ def test_log_is_printed_once_after_the_marker_and_saved(tmp_path: Path, monkeypa
 def test_failed_solve_shows_its_log_once(tmp_path: Path, monkeypatch, capsys, caplog) -> None:
     """Through ``run_one_solve``: the log line is on the console once and in no message."""
     stub = _gurobi_stub(tmp_path, before='print("UNIQUE-FAIL-LINE")', exit_code=7, result=None)
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     with caplog.at_level(logging.DEBUG), pytest.raises(FlexToolUserError) as err:
         dispatch.run_one_solve(
             _cost_lp(["A", "B", "C"]), SolverConfig(name="gurobi"), logger=logging.getLogger("t"),
@@ -135,7 +135,7 @@ def _wait_gone(pid: int, timeout: float = 5.0) -> bool:
 def test_watchdog_stops_solver_and_its_child_and_keeps_the_log(tmp_path: Path, monkeypatch, capsys) -> None:
     """TimeLimit 0.5 s with no grace gives a 1 s watchdog: the solver and the process it started are stopped,
     and the log so far is kept."""
-    monkeypatch.setattr(dispatch, "_WATCHDOG_GRACE_S", 0.0)
+    monkeypatch.setattr(dispatch._commercial_options, "_WATCHDOG_GRACE_S", 0.0)
     pids = tmp_path / "pids"
     stub = _gurobi_stub(tmp_path, before=f"""\
         import os, subprocess, time
@@ -165,7 +165,7 @@ def test_watchdog_stops_solver_and_its_child_and_keeps_the_log(tmp_path: Path, m
 def test_orphan_holding_the_log_open_is_stopped(tmp_path: Path, monkeypatch, caplog, linger: float) -> None:
     """The solver starts a sleeper that inherits its output and exits 0: the solve returns after the bounded
     wait, warns once, parses the status and stops the sleeper."""
-    monkeypatch.setattr(sps, "_READER_JOIN_S", 1.0)
+    monkeypatch.setattr(sps._commercial_subprocess, "_READER_JOIN_S", 1.0)
     pid_file = tmp_path / "sleeper"
     stub = _gurobi_stub(tmp_path, before=f"""\
         import subprocess
@@ -289,7 +289,7 @@ class _SlowSink(io.StringIO):
 def test_slow_console_is_no_leftover_process(tmp_path: Path, monkeypatch, caplog) -> None:
     """The solver writes its log faster than the console shows it and exits.  Its output is closed, so the
     bounded wait must not report (or stop) a process that keeps it open, and every line is still shown."""
-    monkeypatch.setattr(sps, "_READER_JOIN_S", 0.5)
+    monkeypatch.setattr(sps._commercial_subprocess, "_READER_JOIN_S", 0.5)
     stub = _stub(tmp_path, 'import sys\nsys.stdout.write("".join(f"line {i}\\n" for i in range(2000)))\n')
     sink = _SlowSink()
     monkeypatch.setattr(sys, "stdout", sink)

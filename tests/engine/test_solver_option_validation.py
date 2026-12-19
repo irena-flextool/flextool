@@ -897,7 +897,7 @@ def test_highs_database_file_names_land_in_the_work_folder(
     assert not (folder / "precommand_ran").exists()
     precommand = [w for w in _warnings(caplog) if w.startswith("solver_precommand")]
     assert len(precommand) == 1 and f"solve {_E2E_SOLVE}" in precommand[0], precommand
-    assert _solver_dispatch._warned_precommands == {_E2E_SOLVE}
+    assert _solver_dispatch._run_checks._warned_precommands == {_E2E_SOLVE}
 
 
 def test_a_leading_byte_order_mark_is_not_part_of_the_first_name() -> None:

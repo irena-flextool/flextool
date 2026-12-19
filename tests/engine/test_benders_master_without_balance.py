@@ -27,7 +27,7 @@ def run(tmp_path_factory):
 
     url, scen = two_region.build(tmp_path_factory, transfer_method="regular", alt="master_without_balance")
     reduced, masters = [], []
-    real_reduce, real_build = _region_filter.master_network_data, fx_benders._build_flextool
+    real_reduce, real_build = _region_filter.master_network_data, fx_benders._master._build_flextool
 
     def _reduce(*args, **kwargs):
         reduced.append(real_reduce(*args, **kwargs))
@@ -40,7 +40,7 @@ def run(tmp_path_factory):
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(_region_filter, "master_network_data", _reduce)
-        mp.setattr(fx_benders, "_build_flextool", _build)
+        mp.setattr(fx_benders._master, "_build_flextool", _build)
         steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("master_without_balance_w"),
                                   keep_solutions=True)
     return steps[two_region.SOLVE], masters

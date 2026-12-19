@@ -14,6 +14,7 @@ from tkinter import ttk
 import pytest
 
 from flextool.gui import main_window as mw
+from flextool.gui.main_window import _settings
 
 pytestmark = pytest.mark.gui
 
@@ -59,12 +60,12 @@ def test_dialog_has_no_mip_gap_control_and_offers_default_entries(root):
         by_var.setdefault(str(w.cget("variable")), {})[str(w.cget("text"))] = str(w.cget("value"))
     scaling = next(v for v in by_var.values() if "Solver only" in v)
     presolve = next(v for v in by_var.values() if "Choose" in v)
-    assert scaling["Default (solve's scaling)"] == mw._SOLVER_DEFAULT
-    assert set(scaling.values()) == {mw._SOLVER_DEFAULT, "off", "solver_only", "basic", "full"}
-    assert presolve["Default (on)"] == mw._SOLVER_DEFAULT
-    assert set(presolve.values()) == {mw._SOLVER_DEFAULT, "on", "off", "choose"}
+    assert scaling["Default (solve's scaling)"] == _settings._SOLVER_DEFAULT
+    assert set(scaling.values()) == {_settings._SOLVER_DEFAULT, "off", "solver_only", "basic", "full"}
+    assert presolve["Default (on)"] == _settings._SOLVER_DEFAULT
+    assert set(presolve.values()) == {_settings._SOLVER_DEFAULT, "on", "off", "choose"}
     guard = next(v for v in by_var.values() if "Default (error)" in v)
-    assert guard == {"Default (error)": mw._SOLVER_DEFAULT, "Error": "error", "Warn": "warn", "Off": "off"}
+    assert guard == {"Default (error)": _settings._SOLVER_DEFAULT, "Error": "error", "Warn": "warn", "Off": "off"}
     labels = [str(w.cget("text")) for w in _widgets(dlg) if isinstance(w, ttk.Label)]
     assert labels.index("Scaling:") < labels.index("Scaling guard:") < labels.index("Presolve:")
     dlg.destroy()
@@ -73,16 +74,16 @@ def test_dialog_has_no_mip_gap_control_and_offers_default_entries(root):
 def test_choosing_default_and_ok_stores_no_value(root):
     dlg = _open_dialog(root)
     for w in _widgets(dlg):
-        if isinstance(w, ttk.Radiobutton) and str(w.cget("value")) == mw._SOLVER_DEFAULT:
+        if isinstance(w, ttk.Radiobutton) and str(w.cget("value")) == _settings._SOLVER_DEFAULT:
             w.invoke()
     (ok,) = [w for w in _widgets(dlg) if isinstance(w, ttk.Button) and str(w.cget("text")) == "OK"]
     ok.invoke()
-    assert root.scaling_var.get() == mw._SOLVER_DEFAULT
-    assert root.scaling_guard_var.get() == mw._SOLVER_DEFAULT
-    assert mw._var_to_choice(root.scaling_guard_var.get(), mw.SCALING_GUARD_CHOICES) is None
-    assert root.presolve_var.get() == mw._SOLVER_DEFAULT
-    assert mw._var_to_choice(root.scaling_var.get(), mw.SCALING_CHOICES) is None
-    assert mw._var_to_choice(root.presolve_var.get(), mw.PRESOLVE_CHOICES) is None
+    assert root.scaling_var.get() == _settings._SOLVER_DEFAULT
+    assert root.scaling_guard_var.get() == _settings._SOLVER_DEFAULT
+    assert _settings._var_to_choice(root.scaling_guard_var.get(), _settings.SCALING_GUARD_CHOICES) is None
+    assert root.presolve_var.get() == _settings._SOLVER_DEFAULT
+    assert _settings._var_to_choice(root.scaling_var.get(), _settings.SCALING_CHOICES) is None
+    assert _settings._var_to_choice(root.presolve_var.get(), _settings.PRESOLVE_CHOICES) is None
 
 
 @pytest.mark.parametrize("choice", ["error", "warn", "off"])
@@ -94,7 +95,7 @@ def test_picking_a_scaling_guard_mode_and_ok_stores_it(root, choice):
     pick.invoke()
     (ok,) = [w for w in _widgets(dlg) if isinstance(w, ttk.Button) and str(w.cget("text")) == "OK"]
     ok.invoke()
-    assert mw._var_to_choice(root.scaling_guard_var.get(), mw.SCALING_GUARD_CHOICES) == choice
+    assert _settings._var_to_choice(root.scaling_guard_var.get(), _settings.SCALING_GUARD_CHOICES) == choice
     assert root.scaling_var.get() == "basic"  # the other settings are untouched
 
 

@@ -19,4 +19,24 @@
   into regions (`_region_data` builds one region and injects its half-flows), `_master_network.master_network_data`
   builds the master's reduced `FlexData`; arcs, master side, checks and region membership have their own modules
   (map in `_region_filter/__init__.py`).  `_benders` reads the public names through the package, so tests patch
-  `master_network_data` on the package (or `_benders._region_filter`); private names live on their submodule.
+  `master_network_data` on the package (or `_benders._master._region_filter`); private names live on their submodule.
+- **The Benders driver** is `_benders/` (a package): `_loop.solve_benders` and the loop around the polar-high
+  coordinator, `_master._BendersMaster`, the region autoscale and invest assembly in `_regions`, arcs in
+  `_coupling`, run options in `_options`, self-checks and failure messages in `_diagnostics` (map in
+  `_benders/__init__.py`).  Patch a name on the submodule whose code reads it (`WarmProblem` on `_loop` and
+  `_master`); `solve_benders` on the package (`_cascade` imports it from there).
+- **The subprocess solve** is `_subprocess_solve/` (a package): `_entry.solve_via_subprocess` sends a solve to the
+  HiGHS `--save-memory` child (`_highs_subprocess`: warm-start A/B gate, option files, `.sol` reader) or to a
+  commercial program (`_commercial_subprocess`: binary lookup, live log, watchdog); the per-solver scripts and native
+  `.opt` files are in `_commercial_scripts`, the result parsers in `_commercial_results`, the shared names, errors
+  and `_SolHighsShim` in `_common` (map in `_subprocess_solve/__init__.py`).  Tests patch `_find_solver_binary`,
+  `_run_solver_process` and `_READER_JOIN_S` on `_commercial_subprocess`, `_solve_commercial_subprocess` on
+  `_entry`, `_WARM_AB_MARGIN` and `_write_highs_option_files` on `_highs_subprocess`.
+- **The solver options and dispatch** are `_solver_dispatch/` (a package): `_dispatch.run_one_solve` sends a solve
+  to in-process HiGHS or to `_subprocess_solve`; the option checks of every source are in `_option_checks`, the
+  effective HiGHS options in `_highs_option_values`, the commercial option stack, its watchdog and its once-per-run
+  notes in `_commercial_options`, the checks a run makes before its first solve and `reset_run_warnings` in
+  `_run_checks` (map in `_solver_dispatch/__init__.py`).  A warned-once set is cleared, never rebound, so
+  `reset_run_warnings` and its readers share one object; `_warned_ignored_highs_opt_keys` and
+  `_LICENSE_PROBE_CACHE` are rebound with `global` and stay unexported.  Tests patch `_WATCHDOG_GRACE_S` and
+  `_warned_thread_overrides` on `_commercial_options`, `run_one_solve` on the package (`_cascade` imports it there).

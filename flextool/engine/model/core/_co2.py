@@ -12,6 +12,7 @@ from flextool.engine.model._common import (
     on_paths,
     path_rows,
     with_share_reached,
+    _collected,
 )
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
@@ -453,10 +454,6 @@ def _co2_fee_term(b: _Build, family: str, over: pl.DataFrame, *, mask: "pl.DataF
         weight = _co2_total_fee_weight(b, rows, mask, scale)
     b.co2_fee_slacks[family] = (var, fee, weight)
     return -(_priced_limits.deviation(var) * scale)
-
-
-def _collected(frame) -> pl.DataFrame:
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:

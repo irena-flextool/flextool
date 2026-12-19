@@ -262,7 +262,8 @@ def _gate_patterns():
 
 # Files that may read the LP's columns as they are: the expansion helper itself, and Benders, which reads only the
 # half-flows of cross-region arcs (a cross-region process is never coarse).
-_RAW_READERS = {"flextool/engine/output/_coarse_flows.py", "flextool/engine/solve/_benders.py"}
+_RAW_READERS = {"flextool/engine/output/_coarse_flows.py", "flextool/engine/solve/_benders/_coupling.py",
+                "flextool/engine/solve/_benders/_loop.py"}
 
 
 def test_readers_expand_coarse_variables() -> None:

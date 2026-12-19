@@ -396,7 +396,7 @@ class FlexData:
     # term): p_ramp_cost_arc > 0.  Populated by ``apply_projection_params`` (params._projection.ramp_cost_arc_frame).
     process_source_sink_ramp_cost: pl.DataFrame | None = None
     # (p, source, sink): the ramp cost of each arc in CUR/MW of change, the sum of the ramp_cost of its sides whose
-    # own ramp_method is ramp_cost or both (> 0 only).  Populated by ``apply_direct_params``.
+    # own ramp_method is ramp_cost or both (> 0 only).  Populated by ``params._direct``.
     p_ramp_cost_arc: Param | None = None
     # method_2way_1var_off arcs (the .mod's signed-flow 2-way method,
     # ``v_flow ∈ [-cap, +cap]``).  The engine emits ``v_flow ≥ 0`` on the

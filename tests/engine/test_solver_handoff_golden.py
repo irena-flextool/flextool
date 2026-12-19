@@ -34,7 +34,7 @@ from flextool.engine.solve import _solver_dispatch, _subprocess_solve
 from flextool.run_options import RunOptions
 
 GOLDEN = Path(__file__).parent / "data" / "solver_handoff_golden.json"
-_TEMPLATES = Path(_subprocess_solve.__file__).parents[2] / "solver_config"
+_TEMPLATES = Path(_subprocess_solve.__file__).parents[3] / "solver_config"
 _FLAGS = ["--solver-mip-gap", "0.001", "--solver-time-limit", "1800"]
 
 
@@ -150,8 +150,8 @@ def _commercial_case(solver: str, opt_text: str | None, cfg: dict, flags: list[s
         seen.update(argv=list(argv), stdin=stdin_text)
         raise _Stop
 
-    monkeypatch.setattr(_subprocess_solve, "_find_solver_binary", lambda name: Path("bin"))
-    monkeypatch.setattr(_subprocess_solve, "_run_solver_process", record)
+    monkeypatch.setattr(_subprocess_solve._commercial_subprocess, "_find_solver_binary", lambda name: Path("bin"))
+    monkeypatch.setattr(_subprocess_solve._commercial_subprocess, "_run_solver_process", record)
     with pytest.raises(_Stop):
         _subprocess_solve._solve_commercial_subprocess(
             _tiny_problem(), solver, {o.name: o.value for o in resolved}, solve_name="invest", logger=None,

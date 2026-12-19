@@ -227,7 +227,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
 
     # Δ.12-drop: ``state_self_discharge`` (``p_state_self_discharge``) and
     # ``state_start`` (``p_state_start``) seeds dropped — both are now
-    # produced authoritatively by ``apply_direct_params`` via
+    # produced authoritatively by ``params._direct`` via
     # ``p_state_self_discharge_from_source`` / ``p_state_start_from_source``.
     state_self_discharge = None
     state_start = None
@@ -444,11 +444,11 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
             use_reference_value = None
 
     # Δ.17c Gap C: ``p_storage_state_reference_value`` produced
-    # authoritatively by ``apply_direct_params`` via
+    # authoritatively by ``params._direct`` via
     # ``p_storage_state_reference_value_from_source`` (uses the
     # ``_param_shapes`` resolver — full scalar / 1d_map[period] /
     # 1d_map[time] / 2d_map[period,time] cascade).  The
-    # ``use_reference_value`` consumer-side filter runs in apply_direct_params
+    # ``use_reference_value`` consumer-side filter runs in params._direct
     # — kept here as None so the override path takes ownership.
     p_ssrv = None
 
@@ -800,7 +800,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     node_profile_upper_df = node_profile_lower_df = node_profile_fixed_df = None
 
     # Δ.17c Gap C: ``p_node_availability`` produced authoritatively by
-    # ``apply_direct_params`` via ``p_node_availability_from_source``
+    # ``params._direct`` via ``p_node_availability_from_source``
     # (uses the ``_param_shapes`` resolver — full broadcast cascade with
     # explicit allow-list).  Local pdtNode.csv slice dropped.
     p_node_avail = None

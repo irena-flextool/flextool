@@ -49,13 +49,11 @@ from __future__ import annotations
 
 import polars as pl
 
-from flextool.engine.preprocess.emit._inflow_scaling import (
-    _read_keyed_float,
-    _read_pairs,
-)
 from flextool.engine.preprocess._provider_io import (
     _emit,
     _provider_key,
+    _read_keyed_float,
+    _read_pairs,
 )
 from flextool.engine.preprocess.emit._vectorize import _render_value_column
 

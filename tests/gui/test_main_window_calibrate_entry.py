@@ -26,6 +26,7 @@ from spinedb_api import Array, import_data
 
 from flextool._resources import package_data_path
 from flextool.gui import main_window as mw
+from flextool.gui.main_window import _execution
 from flextool.gui.data_models import ProjectSettings, ScenarioInfo
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.update_flextool import initialize_database
@@ -98,7 +99,7 @@ def _make_host(tk_root, tmp_path: Path, monkeypatch, checked):
     """Bind the handler's collaborators onto a real Tk root acting as `self`."""
     db_file = tmp_path / "mysource.sqlite"
     _build_db(str(db_file))
-    monkeypatch.setattr(mw, "get_projects_dir", lambda: tmp_path)
+    monkeypatch.setattr(_execution, "get_projects_dir", lambda: tmp_path)
 
     host = tk_root
     host.avail_scenario_mgr = _AvailMgr(checked)

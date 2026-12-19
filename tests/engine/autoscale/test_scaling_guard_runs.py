@@ -289,7 +289,7 @@ def test_roll_recheck_on_the_save_memory_path(dbs, tmp_path, monkeypatch):
 
     monkeypatch.setenv("FLEXTOOL_SCALING", "basic")
     monkeypatch.setenv("FLEXTOOL_SAVE_MEMORY", "1")
-    written = _Count(monkeypatch, _subprocess_solve, "_write_highs_option_files")
+    written = _Count(monkeypatch, _subprocess_solve._highs_subprocess, "_write_highs_option_files")
     _run(dbs["roll_adjust"], "roll_adjust", tmp_path, warm=False)
     exps = [dict(a[0]).get("user_bound_scale") for a, _k in written.calls]
     assert exps == ["-19", "-9"]
@@ -301,7 +301,7 @@ def test_later_roll_error_names_the_roll(dbs, tmp_path, monkeypatch, warm):
     from flextool.engine.solve import _subprocess_solve
 
     runs = _count_highs_runs(monkeypatch)
-    children = _Count(monkeypatch, _subprocess_solve, "_write_highs_option_files")
+    children = _Count(monkeypatch, _subprocess_solve._highs_subprocess, "_write_highs_option_files")
     with pytest.raises(ScalingRangeError) as exc:
         _run(dbs["roll_error"], "roll_error", tmp_path, warm=warm)
     # Roll 1 solved; roll 2 stopped before HiGHS ran (warm: in this process; warm=False routes HiGHS

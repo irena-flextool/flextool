@@ -584,7 +584,7 @@ def co2_plan(par, s, v, r, debug):
     return [(wide.astype(float), 'group_co2_plan_dt_gp')]
 
 
-#: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.model._group_slack.capacity_margin_report).
+#: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.output._capacity_margin.capacity_margin_report).
 CAPACITY_MARGIN_COLUMNS = (
     "margin", "peak_demand", "demand", "requirement", "firm", "vre", "storage_flow", "unit_flow",
     "connections_net", "consumption", "dumped", "counted", "shortfall", "penalty_cost", "capacity_price",
@@ -615,7 +615,7 @@ def capacity_margin(par, s, v, r, debug):
     return results
 
 
-#: The quantities of ``nodeGroup_reserve_dt_eegp``, in column order (engine.model._reserve.reserve_requirement_report).
+#: The quantities of ``nodeGroup_reserve_dt_eegp``, in column order (engine.output._reserve_report.reserve_requirement_report).
 RESERVE_GROUP_QUANTITIES = (
     "requirement", "requirement_timeseries", "requirement_dynamic", "requirement_n_1",
     "provided", "counted", "shortfall",
@@ -646,7 +646,7 @@ def _reserve_wide(frame, columns: list[str], values: list[str], dt_index) -> pd.
 
 def reserve_requirement(par, s, v, r, debug):
     """The reserve requirement of each reserve group (#234), from the requirement rows evaluated at the solution
-    (``engine.model._reserve.reserve_requirement_report``):
+    (``engine.output._reserve_report.reserve_requirement_report``):
 
     * ``nodeGroup_reserve_dt_eegp`` (period, time) × (reserve, updown, node_group, quantity): the binding row's
       ``requirement`` and ``counted`` reserve (so ``shortfall = requirement − counted`` when there is one), each

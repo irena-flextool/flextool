@@ -1,11 +1,10 @@
-"""The regions of a Benders decomposition: the :class:`HalfFlow` / :class:`RegionSplit` records, the decomposition
-method and region membership read from the solve's frames, the region of a process by its nodes and the
+"""The regions of a Benders decomposition: the :class:`HalfFlow` / :class:`RegionSplit` records, the region membership
+read from the solve's frames, the region of a process by its nodes and the
 master-hosted nodes; the module logger."""
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from pathlib import Path
 
 import polars as pl
 
@@ -62,61 +61,8 @@ class RegionSplit:
 
 
 # ---------------------------------------------------------------------------
-# Decomposition discovery
+# Region membership
 # ---------------------------------------------------------------------------
-
-
-def load_decomposition_method(
-    work_dir: "Path | str | None" = None,
-    *,
-    provider: "object | None" = None,
-) -> dict[str, str]:
-    """Return ``{group: method}`` from the Provider key
-    ``input/p_group_decomposition``.
-
-    *provider* is required (``provider=None`` raises ``ValueError``);
-    a provider without the key → ``{}``.  *work_dir* is retained for
-    call compatibility and is not read — the work folder on disk is
-    never consulted.
-
-    The whole-system loader doesn't surface the decomposition_method
-    parameter in :class:`FlexData` because it's only used by the
-    decomposition driver itself; this helper plus the Provider keep
-    it out of cascade memory until the driver needs it.
-    """
-    if provider is None:
-        raise ValueError(
-            "load_decomposition_method requires a FlexDataProvider; it "
-            "never reads input/p_group_decomposition.csv on disk."
-        )
-    key = "input/p_group_decomposition"
-    df: pl.DataFrame | None = provider.get(key) if provider.has(key) else None
-    if df is None or df.height == 0:
-        return {}
-    cols = df.columns
-    # Expected columns: group, groupParam, p_group
-    if "group" not in cols:
-        return {}
-    val_col = next((c for c in ("p_group", "value") if c in cols), None)
-    if val_col is None:
-        return {}
-    rows = (
-        df.filter(pl.col("groupParam") == "decomposition_method")
-        if "groupParam" in cols else df
-    )
-    return {r["group"]: r[val_col] for r in rows.iter_rows(named=True)}
-
-
-def discover_regions(
-    work_dir: "Path | str | None" = None,
-    *,
-    provider: "object | None" = None,
-) -> list[str]:
-    """Return the list of group names with
-    ``decomposition_method=benders_regional`` (Provider-only; see
-    :func:`load_decomposition_method`)."""
-    methods = load_decomposition_method(work_dir, provider=provider)
-    return sorted(g for g, m in methods.items() if m == "benders_regional")
 
 
 def load_region_membership(

@@ -1,9 +1,9 @@
 """Helpers shared by the commercial-CLI shims (``gurobi_cl``, ``cplex``, ``optimizer``, ``copt_cmd``).
 
 Each shim stands in for one solver's command-line program and is driven exactly as FlexTool drives the real one
-(``flextool/engine/solve/_subprocess_solve.py``: ``_gurobi_script`` / ``_cplex_script`` / ``_xpress_script`` /
-``_copt_script``), but solves with the solver's Python package.  The test puts a launcher named like the real
-program on ``PATH``; FlexTool finds it with ``shutil.which``.
+(``flextool/engine/solve/_subprocess_solve/_commercial_scripts.py``: ``_gurobi_script`` / ``_cplex_script`` /
+``_xpress_script`` / ``_copt_script``), but solves with the solver's Python package.  The test puts a launcher
+named like the real program on ``PATH``; FlexTool finds it with ``shutil.which``.
 
 Every call appends one JSON line to the file named by ``FLEXTOOL_SHIM_RECORD`` (when set): the arguments, the
 stdin script, each parameter **as the solver package reports it after the solve** (read back, not echoed), the

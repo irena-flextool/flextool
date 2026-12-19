@@ -11,7 +11,7 @@ silently falling back to the ~10s-later plateau.
 
 from __future__ import annotations
 
-from flextool.gui.execution_manager import (
+from flextool.gui.execution_manager._memory_guard import (
     _SOLVER_WARM_MARKERS,
     _is_solver_warm_marker,
 )

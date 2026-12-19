@@ -19,6 +19,7 @@ from flextool.assistant.llm_adapter import Message
 from flextool.assistant.runtime_context import runtime_path
 from flextool.assistant.store import Store, open_store
 from flextool.gui import main_window as main_window_module
+from flextool.gui.main_window import _project
 from flextool.gui import project_utils
 from flextool.gui.assistant import entry as entry_module
 from flextool.gui.assistant.entry import AssistantEntry
@@ -253,7 +254,7 @@ def test_a_rename_while_a_worker_runs_is_refused_and_the_runtime_file_kept(
     stuck = StuckWorker(projects / "Alpha")
     entry._finishing.append(stuck)
     shown: list[str] = []
-    monkeypatch.setattr(main_window_module.simpledialog, "askstring", lambda *a, **k: "Beta")
+    monkeypatch.setattr(_project.simpledialog, "askstring", lambda *a, **k: "Beta")
     monkeypatch.setattr(message_box, "tell", lambda _parent, _title, *texts, **k: shown.extend(texts))
     main._assistant = entry
     main_window_module.MainWindow._on_combo_rename(main, None)

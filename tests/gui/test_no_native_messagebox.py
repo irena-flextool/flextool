@@ -25,10 +25,10 @@ NATIVE_ALLOWED = {"flextool/env_check.py": 4}
 
 #: The kept input prompts (design decision 12): (file, function, simpledialog function) → number of calls.
 PROMPTS_ALLOWED = {
-    ("flextool/gui/main_window.py", "_on_combo_rename", "askstring"): 1,
-    ("flextool/gui/main_window.py", "_on_freeze_source", "askstring"): 1,
-    ("flextool/gui/main_window.py", "_on_font_size_custom", "askinteger"): 1,
-    ("flextool/gui/main_window.py", "_on_code_font_size_custom", "askinteger"): 1,
+    ("flextool/gui/main_window/_project.py", "_on_combo_rename", "askstring"): 1,
+    ("flextool/gui/main_window/_source_tree.py", "_on_freeze_source", "askstring"): 1,
+    ("flextool/gui/main_window/_settings.py", "_on_font_size_custom", "askinteger"): 1,
+    ("flextool/gui/main_window/_settings.py", "_on_code_font_size_custom", "askinteger"): 1,
 }
 #: Tcl's native dialogs, reachable through ``widget.tk.call(...)`` / ``.tk.eval(...)`` without tkinter.messagebox.
 TCL_DIALOGS = ("tk_messageBox", "tk_dialog")
@@ -172,7 +172,7 @@ def test_the_scan_allows_the_box_and_the_kept_prompts() -> None:
                      "flextool/gui/somewhere.py") == []
     assert _findings("from tkinter import messagebox\nmessagebox.showerror('a', 'b')", "flextool/env_check.py") == []
     prompt = "from tkinter import simpledialog\ndef _on_combo_rename(self):\n    simpledialog.askstring('a', 'b')\n"
-    assert _findings(prompt, "flextool/gui/main_window.py") == []
+    assert _findings(prompt, "flextool/gui/main_window/_project.py") == []
     # The same prompt in another function of that file is not allowed, nor a second one in the same function.
-    assert _findings(prompt.replace("_on_combo_rename", "_on_other"), "flextool/gui/main_window.py")
-    assert _findings(prompt + "    simpledialog.askstring('c', 'd')\n", "flextool/gui/main_window.py")
+    assert _findings(prompt.replace("_on_combo_rename", "_on_other"), "flextool/gui/main_window/_project.py")
+    assert _findings(prompt + "    simpledialog.askstring('c', 'd')\n", "flextool/gui/main_window/_project.py")

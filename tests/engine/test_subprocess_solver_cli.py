@@ -517,7 +517,7 @@ def test_a_work_folder_with_a_space_reaches_the_solver_as_bare_file_names(solver
     stub = tmp_path / "solver_stub"
     stub.write_text(_RECORDING_SOLVER.format(py=sys.executable, record=str(record)), encoding="utf-8")
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     pb = _cost_lp(["coal fired", "gas"])
     work = tmp_path / "my runs"
     with pytest.raises(RuntimeError, match="no solution file"):
@@ -585,7 +585,7 @@ def _fake_child(monkeypatch, returncode: int) -> list[list[str]]:
         calls.append(list(cmd))
         return subprocess.CompletedProcess(cmd, returncode)
 
-    monkeypatch.setattr(sps.subprocess, "run", run)
+    monkeypatch.setattr(sps._highs_subprocess.subprocess, "run", run)
     return calls
 
 
@@ -689,7 +689,7 @@ def test_a_solver_that_exits_0_without_a_result_never_gets_an_earlier_runs_file(
     stub = tmp_path / "solver_stub"
     stub.write_text(_SILENT_SOLVER.format(py=sys.executable), encoding="utf-8")
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     work = tmp_path / "work"
     out_dir = work / "solve_data" / "subprocess"
     out_dir.mkdir(parents=True)
@@ -908,7 +908,7 @@ def test_an_xpress_mip_runs_mipoptimize_and_stops_without_an_integer_solution(tm
     stub.write_text(_XPRESS_NO_INCUMBENT_STUB.format(py=sys.executable, slx=_XPRESS_SLX, prt=_XPRESS_PRT,
                                                      log=_XPRESS_NODE_LIMIT_NO_SOLUTION_LOG), encoding="utf-8")
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     work = tmp_path / "work"
     with pytest.raises(RuntimeError, match="stopped at its node limit before finding a solution"):
         sps._solve_commercial_subprocess(_mip_lp(["a", "b"]), "xpress", None, solve_name="probe", logger=None,

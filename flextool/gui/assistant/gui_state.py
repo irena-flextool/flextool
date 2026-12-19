@@ -49,7 +49,7 @@ def _check_on() -> str:
 
 def _input_sources(main: Any) -> tuple[tuple[tuple[str, int], ...], str | None]:
     """(name, number) of the checked live input sources, and the highlighted one's name."""
-    from flextool.gui.main_window import _is_ghost_iid, _source_name_from_iid
+    from flextool.gui.main_window._helpers import _is_ghost_iid, _source_name_from_iid
 
     tree = main.input_sources_tree
     on = _check_on()

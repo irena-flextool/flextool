@@ -3,7 +3,8 @@ name forms, which options name a file or folder or another computer, and the scr
 about to leave this computer (a project export).
 
 The engine (:mod:`flextool.engine.solve._solver_dispatch`, :mod:`flextool.engine.solve._subprocess_solve`) uses
-the line readers and the CPLEX ``set`` rule.  The input database's rules themselves (FlexTool's list of each
+the line readers, the CPLEX ``set`` rule and the name keys
+(:func:`commercial_option_key`).  The input database's rules themselves (FlexTool's list of each
 solver's parameters, item 240 B1) live in the engine: project import screens a received file with them
 (:func:`flextool.engine.solve._solver_dispatch.untrusted_option_file_problems`), as a run does.  The tables here
 serve the export's privacy screen: what a sent file must not carry unseen (a password, a folder of this computer).

@@ -49,7 +49,8 @@ import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
     _emit,
-    _provider_key,
+    _read_pairs,
+    _read_triples,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
     NODE_PARAM_DEF1,
@@ -65,49 +66,6 @@ from flextool.engine.preprocess.emit._vectorize import (
     collect_value_frame,
     lift_dict_to_lookup,
 )
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that so structural string keys stay
-    byte-identical to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
-def _read_pairs(path: Path,
-                *,
-                provider: "object | None" = None) -> list[tuple[str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
-    return out
-
-
-def _read_triples(path: Path,
-                  *,
-                  provider: "object | None" = None) -> list[tuple[str, str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
-        if c0 and c1 and c2:
-            out.append((c0, c1, c2))
-    return out
 
 
 # ---------------------------------------------------------------------------

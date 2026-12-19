@@ -174,12 +174,12 @@ def _fake_upgrade(change_id: str):
 
 
 def test_g3_upgrade_one_lists_the_marker_the_upgrade_added(schema_db_url, tmp_path, monkeypatch):
-    from flextool.gui import main_window
+    from flextool.gui.main_window import _source_actions
 
     path = _db(schema_db_url, tmp_path / "in" / "my model #1.sqlite")
     _add_marker(path, "storage_default_fix_nothing")                       # there before: not listed
-    monkeypatch.setattr(main_window, "check_and_upgrade_database", _fake_upgrade("rolling_within_solve_one_solve"))
-    r = main_window.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
+    monkeypatch.setattr(_source_actions, "check_and_upgrade_database", _fake_upgrade("rolling_within_solve_one_solve"))
+    r = _source_actions.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
     assert (r.upgraded, r.failed, r.notices, r.undecided) == (True, False, ("rolling_within_solve_one_solve",), ())
 
     # W-0634 with undecided units: the names come along.
@@ -190,8 +190,8 @@ def test_g3_upgrade_one_lists_the_marker_the_upgrade_added(schema_db_url, tmp_pa
         return True, False, []
 
     other = _db(schema_db_url, tmp_path / "in" / "other.sqlite")
-    monkeypatch.setattr(main_window, "check_and_upgrade_database", upgrade_min_time)
-    r = main_window.upgrade_one(other.name, other, "plain", None, progress_callback=None, cancel_check=None)
+    monkeypatch.setattr(_source_actions, "check_and_upgrade_database", upgrade_min_time)
+    r = _source_actions.upgrade_one(other.name, other, "plain", None, progress_callback=None, cancel_check=None)
     assert (r.notices, r.undecided, r.undecided_nodes) == (("minimum_time_method_written",), ("u_a", "u_b"), ())
 
     # W-0601 with undecided storage nodes: the nodes come along, in their own list.
@@ -202,13 +202,13 @@ def test_g3_upgrade_one_lists_the_marker_the_upgrade_added(schema_db_url, tmp_pa
         return True, False, []
 
     third = _db(schema_db_url, tmp_path / "in" / "third.sqlite")
-    monkeypatch.setattr(main_window, "check_and_upgrade_database", upgrade_storage)
-    r = main_window.upgrade_one(third.name, third, "plain", None, progress_callback=None, cancel_check=None)
+    monkeypatch.setattr(_source_actions, "check_and_upgrade_database", upgrade_storage)
+    r = _source_actions.upgrade_one(third.name, third, "plain", None, progress_callback=None, cancel_check=None)
     assert (r.notices, r.undecided, r.undecided_nodes) == (("storage_fix_method_rewritten",), (), ("s1",))
 
 
 def test_g3_frozen_copy_reads_the_copy_and_leaves_the_original(schema_db_url, tmp_path, monkeypatch):
-    from flextool.gui import main_window
+    from flextool.gui.main_window import _source_actions
 
     original = _db(schema_db_url, tmp_path / "frozen.sqlite")
     copy_path = tmp_path / "frozen_v83.sqlite"
@@ -219,8 +219,8 @@ def test_g3_frozen_copy_reads_the_copy_and_leaves_the_original(schema_db_url, tm
         _add_marker(Path(copy), "rolling_within_solve_one_solve")
         return True, False, ["copied"]
 
-    monkeypatch.setattr(main_window, "_migrate_frozen_copy", migrate_copy)
-    r = main_window.upgrade_one("frozen.sqlite", original, "frozen_copy", copy_path, progress_callback=None,
+    monkeypatch.setattr(_source_actions, "_migrate_frozen_copy", migrate_copy)
+    r = _source_actions.upgrade_one("frozen.sqlite", original, "frozen_copy", copy_path, progress_callback=None,
                                 cancel_check=None)
     assert Path(r.path) == copy_path and r.copy_of == "frozen.sqlite"
     assert r.notices == ("rolling_within_solve_one_solve",)
@@ -230,10 +230,10 @@ def test_g3_frozen_copy_reads_the_copy_and_leaves_the_original(schema_db_url, tm
 
 @pytest.mark.parametrize("failing_call", [1, 2])
 def test_g4_an_unreadable_marker_read_lists_nothing(schema_db_url, tmp_path, monkeypatch, failing_call):
-    from flextool.gui import main_window
+    from flextool.gui.main_window import _source_actions
 
     path = _db(schema_db_url, tmp_path / "m.sqlite")
-    monkeypatch.setattr(main_window, "check_and_upgrade_database", _fake_upgrade("rolling_within_solve_one_solve"))
+    monkeypatch.setattr(_source_actions, "check_and_upgrade_database", _fake_upgrade("rolling_within_solve_one_solve"))
     real, calls = frozen.read_markers_ro, []
 
     def read(p):
@@ -241,7 +241,7 @@ def test_g4_an_unreadable_marker_read_lists_nothing(schema_db_url, tmp_path, mon
         return None if len(calls) == failing_call else real(p)
 
     monkeypatch.setattr(frozen, "read_markers_ro", read)
-    r = main_window.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
+    r = _source_actions.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
     assert len(calls) == 2
     assert (r.upgraded, r.failed, r.notices, r.undecided) == (True, False, (), ())
 
@@ -249,21 +249,21 @@ def test_g4_an_unreadable_marker_read_lists_nothing(schema_db_url, tmp_path, mon
 def test_g5_an_older_spinedb_revision_reads_its_markers(schema_db_url, tmp_path, monkeypatch):
     """CR-1 B2: a file at an older SpineDB revision (which a DatabaseMapping refuses to open without upgrading)
     reads its markers the same, so its v82 marker is not taken as new."""
-    from flextool.gui import main_window
+    from flextool.gui.main_window import _source_actions
 
     path = _db(schema_db_url, tmp_path / "old.sqlite")
     _add_marker(path, "end_of_life_closest_seam")
     _sql(path, ("UPDATE alembic_version SET version_num = ?", ("989fccf80441",)))
     assert frozen.read_markers_ro(path) == {"end_of_life_closest_seam": '{"since": 83}'}
-    monkeypatch.setattr(main_window, "check_and_upgrade_database", _fake_upgrade("rolling_within_solve_one_solve"))
-    r = main_window.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
+    monkeypatch.setattr(_source_actions, "check_and_upgrade_database", _fake_upgrade("rolling_within_solve_one_solve"))
+    r = _source_actions.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
     assert r.notices == ("rolling_within_solve_one_solve",)
 
 
 def test_g5_the_before_read_runs_before_the_migration(schema_db_url, tmp_path, monkeypatch):
     """The markers are read from the file before the migration call and from the result after it: a before read
     after the migration would take every added marker as already there."""
-    from flextool.gui import main_window
+    from flextool.gui.main_window import _source_actions
 
     path = _db(schema_db_url, tmp_path / "m.sqlite")
     calls: list[str] = []
@@ -279,8 +279,8 @@ def test_g5_the_before_read_runs_before_the_migration(schema_db_url, tmp_path, m
         return True, False, []
 
     monkeypatch.setattr(frozen, "read_markers_ro", read)
-    monkeypatch.setattr(main_window, "check_and_upgrade_database", upgrade)
-    r = main_window.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
+    monkeypatch.setattr(_source_actions, "check_and_upgrade_database", upgrade)
+    r = _source_actions.upgrade_one(path.name, path, "plain", None, progress_callback=None, cancel_check=None)
     assert calls == ["read", "upgrade", "read"]
     assert r.notices == ("rolling_within_solve_one_solve",)
 

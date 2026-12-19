@@ -26,7 +26,7 @@ first, then trim a copy.
   editor: delete the definitions in the parameter definition table and the classes in the entity tree, then commit.
 - **Afterwards**: run every training scenario.  The engine reader adds every class and definition of the shipped
   schema that the database lacks, with the shipped default (`SpineDbReader._add_shipped_fallback` in
-  `flextool/engine/input/_spinedb_reader.py`, core items included), so a removed item behaves as an unset one.  A
+  `flextool/engine/input/_spinedb_reader/`, core items included), so a removed item behaves as an unset one.  A
   scenario whose values were removed gives different results; compare them with the untrimmed copy where it
   matters.
 

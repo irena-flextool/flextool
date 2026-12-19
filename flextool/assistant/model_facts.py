@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from flextool.assistant.context import AssistantContext, ContextSnapshot
 
 #: The version of the facts: bumped whenever what the facts say or how they are worded changes (the evaluation
-#: runner records it with each cell, ``tools/assistant_eval.py`` ``setting_key``).
+#: runner records it with each cell, ``tools/assistant_eval_run.py`` ``setting_key``).
 FACTS_VERSION = 4
 #: The first line of the facts in the context block (the scenario is named on the block's Scenario line).
 HEADER = "Model facts (from the scenario's input data and latest run):"
