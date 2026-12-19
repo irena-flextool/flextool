@@ -107,7 +107,6 @@ GROWTH_SLACK = 150
 #: Lines of each module over MAX_MODULE_LINES when the ratchet was set (2026-11-24).  Lower an entry when the
 #: module shrinks; drop it when it is split under the limit.
 LARGE_MODULES: dict[str, int] = {
-    "flextool/assistant/chat_cli.py": 1592,
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
     "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/plot_outputs/plot_bars.py": 1543,

@@ -27,31 +27,59 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import json
-import os
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, TextIO
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from flextool.assistant import endpoint, prompt
 from flextool.assistant.llm_adapter import (
     Backend,
     Connection,
-    Continuing,
-    Event,
-    Notice,
-    RetryWait,
     Route,
-    TextDelta,
-    Thinking,
-    ToolDone,
-    ToolRunning,
-    ToolWaiting,
-    Waiting,
 )
-from flextool.assistant.providers import PRESETS, Preset, knob_reports, model_id, relaxed_knobs
+from flextool.assistant.providers import PRESETS, knob_reports, relaxed_knobs
+from flextool.assistant._chat_terminal import (
+    BANNER,
+    BANNER_END,
+    BANNER_FREE,
+    BANNER_MODEL,
+    BANNER_SENT,
+    CONTEXT_LINE,
+    CONTEXT_NOT_YET,
+    FREE_TIER_FLAG,
+    HELP,
+    LEVEL_NAMES,
+    PRIVACY_ACCOUNT,
+    PRIVACY_FACTS,
+    PRIVACY_NONE,
+    Renderer,
+    SHOW_CONTEXT_LOCK_WAIT,
+    TEXTS,
+    Terminal,
+    WELCOME,
+    WINDOW_SOURCES,
+    args_text,
+    line_editor,
+)
+from flextool.assistant._chat_setup import (
+    BackendFactory,
+    Choice,
+    SetupProblem,
+    _choose_model,
+    _error_text,
+    _store_key,
+    choice_from,
+    connection_for,
+    default_backend_factory,
+    free_tier_setting,
+    interactive_setup,
+    level_lines,
+    list_models,
+    resolve_key,
+    save_choice,
+)
 
 if TYPE_CHECKING:
     from flextool.assistant.context import AssistantContext
@@ -61,669 +89,6 @@ if TYPE_CHECKING:
     from flextool.assistant.store import Conversation, Store
     from flextool.assistant.tiers import TierChoice
     from flextool.assistant.usage import Ledger
-
-BackendFactory = Callable[[Preset, Connection], Backend]
-
-# --- what the chat says (plain English, no abbreviations, no links) -------------------------------------------------
-#: The condensed welcome (the owner-approved window text, P2 §8.2, shortened for the terminal).
-WELCOME = (
-    "How the AI assistant works\n"
-    "Starting this chat sends none of your data to an AI service: your data leaves this computer only when you "
-    "send a question here. The assistant reads what it needs from your input data, results and run logs with "
-    "read-only tools and gives advice; it cannot change your model.\n"
-    "You need an account with an AI provider and its key, or an AI model running on this computer. Free plans "
-    "work, but they limit how many questions you can send and often let the provider use your data for training; "
-    "paid plans have higher limits and may more often let you limit how your data is used. Check the provider's "
-    "current policies yourself. A model running on this computer keeps your data here, but it needs a powerful "
-    "computer. Some models offered through programs on this computer still run elsewhere, such as Ollama's cloud "
-    "models; FlexTool tells you when that happens.\n"
-    "FlexTool picks the assistant level (basic, standard or advanced) from the model name and its context size; "
-    "you can choose a lower level with --tier. Type /help for the commands."
-)
-HELP = (
-    "Commands:\n"
-    "  /help          this list\n"
-    "  /new           start a new conversation\n"
-    "  /new carry     start a new conversation with a short summary of this one\n"
-    "  /retry         ask your last question again; its answer is replaced\n"
-    "  /edit          change your last question and ask it again; its answer is replaced\n"
-    "  /model NAME    use another model of this provider (/model alone lists them)\n"
-    "  /provider      choose another provider\n"
-    "  /privacy       where the data goes and the privacy settings sent with each request\n"
-    "  /usage         the tokens used today and by month, provider and model\n"
-    "  /context       what the assistant is told about your choices, and the model's context size\n"
-    "  /welcome       how the assistant works\n"
-    "  /save          keep this provider, model and level (and --free-tier) for the next start\n"
-    "  /quit          leave (Ctrl-D or Ctrl-C at the prompt also leaves)\n"
-    "End a line with \\ to continue the question on the next line. Ctrl-C stops an answer."
-)
-TEXTS: dict[str, str] = {
-    "needs_terminal": "The interactive chat needs a terminal; use -q for a single question.",
-    "no_provider": ("No AI provider is set up. Run flextool-assistant {project} once without -q to choose one."),
-    "unknown_saved_provider": "The saved provider {preset} is not known to this FlexTool; choose one again.",
-    "no_model": ("No model is chosen for {provider}. Add --model NAME; flextool-assistant --list-models --provider "
-                 "{preset} lists the models."),
-    "no_address": ("{provider} needs the address of the endpoint: add --base-url, for example "
-                   "--base-url http://localhost:8000/v1."),
-    "not_accepted": ("The data notice for {provider} at {endpoint} has not been accepted. Run once without -q, or "
-                     "add --accept-data-notice."),
-    "consent_question": "Type yes to send data to {provider}, anything else to stop: ",
-    "nothing_sent": "Nothing was sent to {provider}.",
-    "accepted_lasting": ("The data notice is accepted for {provider} at {endpoint}; it is asked again only when the "
-                         "provider, the address, the proxy or the notice changes."),
-    "accept_not_kept": "The acceptance could not be kept ({reason}); it holds for this session only.",
-    "stopped": "Stopped.",
-    "partial_not_sent": "The unfinished question was not sent.",
-    "unknown_command": "There is no command {command}. Type /help for the commands.",
-    "choose_provider": "Choose the AI service:",
-    "choose_number": "Number (Enter to stop): ",
-    "not_a_choice": "That is not one of the numbers.",
-    "address": "Address of the endpoint [{default}]: ",
-    "address_needed": "Address of the endpoint, for example http://localhost:8000/v1: ",
-    "key_found": "Using the key from {source}.",
-    "key_prompt": "Paste the key for {provider} (it is not shown): ",
-    "key_prompt_optional": "Paste the key for {provider} (it is not shown; Enter for none): ",
-    "key_needed": "{provider} needs a key; nothing was set up.",
-    "key_stored": "The key is stored in {source}.",
-    "key_file_question": "Type yes to store it there, anything else to use it for this session only: ",
-    "key_session": "The key is used for this session only.",
-    "key_removed": "The stored key for {provider} is removed.",
-    "forget_question": "Remove the stored {provider} key? [y/N] ",
-    "forget_kept": "The stored key for {provider} is kept.",
-    "forget_terminal": ("Removing the stored key asks first, and there is no terminal to ask in; add --yes to "
-                        "remove it without asking."),
-    "yes_only_with_forget": "--yes goes with --forget-key.",
-    "key_terminal": "Storing a key needs a terminal, so the key is never read from piped text.",
-    "key_file_only_with_set": "--key-file goes with --set-key.",
-    "key_not_needed": "{provider} needs no key.",
-    "models_head": "Models of {provider}:",
-    "hidden_models": "Not shown: {kinds}; add --all to list them.",
-    "hidden_model": "Not shown: {kinds}; add --all to list it.",
-    "hidden_pre-release": "{n} pre-releases",
-    "hidden_pre-release_one": "1 pre-release",
-    "hidden_alias": "{n} -latest aliases",
-    "hidden_alias_one": "1 -latest alias",
-    "hidden_older": "{n} older versions",
-    "hidden_older_one": "1 older version",
-    "hidden_not-chat": "{n} models that are not chat models",
-    "hidden_not-chat_one": "1 model that is not a chat model",
-    "hidden_unavailable": "{n} models a test found not available to your account",
-    "hidden_unavailable_one": "1 model a test found not available to your account",
-    "all_only_with_list": "--all goes with --list-models.",
-    "testing": "Testing {model} of {provider}…",
-    "model_choice": "Model (number or name; Enter to stop): ",
-    "model_name": "Model name (Enter to stop): ",
-    "no_models": "{provider} lists no models.",
-    "save_question": "Type yes to use this provider and model also next time, anything else for this time only: ",
-    "saved": "Saved: the chat starts with {provider} and {model} next time.",
-    "save_failed": "The settings could not be saved: {reason}",
-    "conversation_new": "A new conversation.",
-    "conversation_carry": "A new conversation; your next question starts with a short summary of the last one.",
-    "conversation_continued": "Continuing the conversation of {created} ({n} questions so far).",
-    "conversation_missing": "There is no saved conversation {which}for this project; starting a new one.",
-    "no_retry": "No question to ask again.",
-    "no_edit": "No question to edit.",
-    "asking_again": "Asking again: {question}",
-    "edit_line": "Change the question and press Enter; an empty line keeps the question and its answer.",
-    "edit_copy": ("Your last question is below. Type or paste it with your changes; an empty line keeps the "
-                  "question and its answer."),
-    "edit_kept": "Nothing changed: the question and its answer are kept.",
-    "model_switched": "The next question goes to {model}.",
-    "provider_switched": "The next question goes to {provider}, model {model}.",
-    "give_provider": "Give the provider with --provider, one of: {ids}.",
-    "tier_not_allowed": ("The level {level} is not available for this model, so nothing was sent. {why} Levels it "
-                         "allows: {allowed}."),
-}
-#: The parts of the banner.
-BANNER = "FlexTool assistant · project {project}"
-BANNER_MODEL = "Model {model} · {key}"
-BANNER_FREE = "Free plan: on, so each question uses fewer steps."
-#: The level line of the banner; *why* is the reason the model is at its level, or :data:`LEVEL_CHOSEN`.
-LEVEL_LINE = "Level: {level} ({why})"
-LEVEL_CHOSEN = "chosen; the automatic level for this model is {automatic}"
-BANNER_SENT = "Sent with every request: {reports}."
-BANNER_END = "Type /help for the commands and /quit to leave."
-WAITING = "Waiting for the model ({seconds} s) — Ctrl-C stops"
-THINKING = "thinking…"
-TOOL_WAITING = "· {name} waits for another tool call to finish"
-PRIVACY_NONE = "Sent with every request: no privacy setting (this service has none per request)."
-PRIVACY_ACCOUNT = "Set in your provider account (FlexTool cannot set these):"
-#: What /privacy says of the context block's model facts (sent with each question that has a scenario).
-PRIVACY_FACTS = ("With each question about a scenario (--scenario) the assistant is also sent its model facts: the "
-                 "names of its solves, periods, forecast branches and timesets, its time steps, and the run folder "
-                 "name and state of its latest run, with that run's error message.")
-CONTEXT_LINE = ("Context: {window} tokens ({source}); tool results up to {chars} characters; earlier results "
-                "shortened every {every}.")
-#: The longest /context waits for a tool call to finish before it shows the block without the model facts.
-SHOW_CONTEXT_LOCK_WAIT = 5.0
-CONTEXT_NOT_YET = "Context: not known yet (FlexTool checks it before the first question)."
-#: Where the context size of :data:`CONTEXT_LINE` came from (``Budget.window_source``).
-WINDOW_SOURCES: dict[str, str] = {
-    "loaded": "as the model is loaded on its server",
-    "model": "as the provider reports it for this model",
-    "model_list": "from the provider's model list",
-    "assumed": "assumed: this service does not report it",
-}
-#: ``--free-tier`` -> the setting (``None``: automatic).
-FREE_TIER_FLAG: dict[str, bool | None] = {"on": True, "off": False, "auto": None}
-
-LEVEL_NAMES: dict[str, str] = {internal: name for name, internal in prompt.LEVELS.items()}
-ARGS_MAX = 80
-
-
-# --- the terminal -----------------------------------------------------------------------------------------------
-def _isatty(stream: Any) -> bool:
-    try:
-        return bool(stream.isatty())
-    except (AttributeError, ValueError, OSError):
-        return False
-
-
-def enable_windows_colour() -> bool:
-    """Turn on the escape sequences of a Windows console (virtual-terminal mode); ``False`` when it cannot be."""
-    if os.name != "nt":
-        return True
-    try:
-        import ctypes
-
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.GetStdHandle(-11)                 # STD_OUTPUT_HANDLE
-        mode = ctypes.c_ulong()
-        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
-            return False
-        return bool(kernel32.SetConsoleMode(handle, mode.value | 0x0004))     # ENABLE_VIRTUAL_TERMINAL_PROCESSING
-    except (AttributeError, OSError):
-        return False
-
-
-@dataclass
-class Terminal:
-    """The streams of the chat.  *interrupt* is a second way to press Ctrl-C (tests set it); *secret_reader*
-    replaces :func:`getpass.getpass`."""
-
-    stdin: TextIO
-    stdout: TextIO
-    stderr: TextIO
-    color: bool = False
-    interrupt: threading.Event = field(default_factory=threading.Event)
-    secret_reader: Callable[[str], str | None] | None = None
-
-    @classmethod
-    def real(cls, *, no_color: bool) -> Terminal:
-        for stream in (sys.stdout, sys.stderr):
-            reconfigure = getattr(stream, "reconfigure", None)
-            if reconfigure is not None:
-                reconfigure(encoding="utf-8", errors="replace")
-        color = not no_color and _isatty(sys.stdout) and enable_windows_colour()
-        return cls(sys.stdin, sys.stdout, sys.stderr, color=color)
-
-    @property
-    def interactive(self) -> bool:
-        return _isatty(self.stdin)
-
-    def _is_console(self) -> bool:
-        return self.stdin is sys.stdin and self.stdout is sys.stdout and self.interactive
-
-    def read_line(self, text: str) -> str | None:
-        """One line typed after *text*; ``None`` at the end of the input.  Ctrl-C raises KeyboardInterrupt."""
-        if self._is_console():
-            try:
-                return input(text)
-            except EOFError:
-                return None
-        self.stdout.write(text)
-        self.stdout.flush()
-        line = self.stdin.readline()
-        if line == "":
-            return None
-        return line.rstrip("\r\n")
-
-    def secret(self, text: str) -> str | None:
-        """A line typed without echo (a key)."""
-        if self.secret_reader is not None:
-            return self.secret_reader(text)
-        import getpass
-
-        try:
-            return getpass.getpass(text)
-        except EOFError:
-            return None
-
-    def say(self, text: str, *, err: bool = False) -> None:
-        stream = self.stderr if err else self.stdout
-        stream.write(text + "\n")
-        stream.flush()
-
-
-def line_editor() -> Any | None:
-    """GNU readline, imported only when asked (importing it changes how :func:`input` reads); ``None`` without it
-    or with libedit (macOS), whose startup hook does not put text on the line the same way."""
-    try:
-        import readline
-    except ImportError:
-        return None
-    if getattr(readline, "backend", "readline") == "editline" or "libedit" in (readline.__doc__ or ""):
-        return None
-    if not (hasattr(readline, "set_startup_hook") and hasattr(readline, "insert_text")):
-        return None
-    return readline
-
-
-def _dim(text: str, color: bool) -> str:
-    return f"\033[2m{text}\033[0m" if color else text
-
-
-def args_text(arguments: str) -> str:
-    """A tool call's arguments as ``key="value"`` pairs, at most :data:`ARGS_MAX` characters."""
-    from flextool.assistant.caps import cap_text
-
-    try:
-        value = json.loads(arguments) if arguments else {}
-    except ValueError:
-        value = None
-    if isinstance(value, dict):
-        text = " ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in value.items())
-    else:
-        text = " ".join(arguments.split())
-    return cap_text(text, ARGS_MAX)
-
-
-def _seconds(value: float) -> str:
-    return f"{value:.1f} s"
-
-
-class Renderer:
-    """Shows the events of a turn.  The answer streams to stdout (in ``-q`` only the final answer, at the end);
-    tool lines, waits and notices are dim lines on stdout in the REPL and plain lines on stderr in ``-q``.  On a
-    terminal, waits and running tools are one line that is rewritten; elsewhere each kind is written once."""
-
-    def __init__(self, term: Terminal, *, quiet: bool) -> None:
-        self.term = term
-        self.quiet = quiet
-        self.info = term.stderr if quiet else term.stdout
-        self.color = term.color and not quiet
-        self.rewrite = _isatty(self.info)
-        self._lock = threading.Lock()
-        self._transient = False
-        self._last_kind: object = None
-        self._open_line = False
-
-    def _clear(self) -> None:
-        if self._transient:
-            self.info.write("\r\033[K")
-            self._transient = False
-
-    def _end_answer_line(self) -> None:
-        if self._open_line:
-            self.term.stdout.write("\n")
-            self._open_line = False
-
-    def _line(self, text: str) -> None:
-        self._clear()
-        if not self.quiet:
-            self._end_answer_line()
-        self.info.write(_dim(text, self.color) + "\n")
-        self.info.flush()
-        self._last_kind = None
-
-    def _passing(self, kind: object, text: str) -> None:
-        if self.rewrite:
-            if not self.quiet:
-                self._end_answer_line()
-            self.info.write("\r\033[K" + _dim(text, self.color))
-            self.info.flush()
-            self._transient = True
-        elif kind != self._last_kind:
-            self._line(text)
-        self._last_kind = kind
-
-    def event(self, ev: Event) -> None:
-        with self._lock:
-            if isinstance(ev, TextDelta):
-                if self.quiet or not ev.text:
-                    return
-                self._clear()
-                self.term.stdout.write(ev.text)
-                self.term.stdout.flush()
-                self._open_line = not ev.text.endswith("\n")
-            elif isinstance(ev, Thinking):
-                self._passing("thinking", THINKING)
-            elif isinstance(ev, Waiting):
-                self._passing("waiting", WAITING.format(seconds=ev.seconds))
-            elif isinstance(ev, RetryWait):
-                self._passing(("retry", ev.attempt), ev.reason)
-            elif isinstance(ev, ToolRunning):
-                if self.rewrite:            # elsewhere the line of the finished call is enough
-                    self._passing(("tool", ev.name), f"· {ev.name} {args_text(ev.args_preview)}…")
-            elif isinstance(ev, ToolWaiting):
-                self._passing(("tool wait", ev.name), TOOL_WAITING.format(name=ev.name))
-            elif isinstance(ev, ToolDone):
-                outcome = ev.summary if ev.ok else f"failed: {ev.summary}"
-                self._line(f"· {ev.name} {args_text(ev.arguments)} → {outcome} ({_seconds(ev.seconds)})")
-            elif isinstance(ev, Notice):
-                self._line(ev.text)
-            elif isinstance(ev, Continuing):
-                from flextool.assistant.session import continuing_text
-
-                self._line(continuing_text(ev.part, ev.of))
-
-    def note(self, text: str) -> None:
-        """A line of the chat itself (not of the model)."""
-        with self._lock:
-            self._line(text)
-
-    def message(self, text: str) -> None:
-        """An error or a stop: on stderr, after the answer so far."""
-        with self._lock:
-            self._clear()
-            self._end_answer_line()
-            self.term.stdout.flush()
-            self.term.stderr.write(text + "\n")
-            self.term.stderr.flush()
-            self._last_kind = None
-
-    def finish(self) -> None:
-        """The end of an answer: the streamed line closed."""
-        with self._lock:
-            self._clear()
-            self._end_answer_line()
-            self.term.stdout.flush()
-
-
-# --- the provider -----------------------------------------------------------------------------------------------
-class SetupProblem(Exception):
-    """The chat cannot start or go on; the message says why.  *code* is the exit code."""
-
-    def __init__(self, text: str, code: int = 2) -> None:
-        super().__init__(text)
-        self.code = code
-
-
-@dataclass
-class Choice:
-    """The provider, address, model and level of this session (flags over the saved settings)."""
-
-    preset: Preset
-    base_url: str
-    model: str | None
-    tier: str | None                    # the user's level (basic / standard / advanced); None: from the model
-    knobs: dict[str, object]
-    session_key: str | None = field(default=None, repr=False)      # typed in, kept for this session only
-
-    def tier_choice(self, facts: ModelFacts | None = None) -> TierChoice:
-        """The level of this model (P3 §3): with the probe's *facts*, else with the facts FlexTool last found for
-        it (the name alone when there are none).  Raises :class:`~flextool.assistant.tiers.WindowTooSmall` only
-        for the probe's facts."""
-        from flextool.assistant import probes, tiers
-
-        model = self.model or ""
-        if facts is not None:
-            route = endpoint.route_for(self.preset, self.base_url, facts=facts)
-            return tiers.resolve_tier(self.preset, model, facts, self.tier, route)
-        route = endpoint.route_for(self.preset, self.base_url, model=model)
-        cached = probes.cached_facts(self.preset.id, self.base_url, model) if model else None
-        try:
-            return tiers.resolve_tier(self.preset, model, cached, self.tier, route)
-        except tiers.WindowTooSmall:
-            return tiers.resolve_tier(self.preset, model, None, self.tier, route)
-
-    @property
-    def level(self) -> str:
-        """The internal level name before the probe (:meth:`tier_choice`)."""
-        return self.tier_choice().chosen
-
-
-
-def level_lines(tier: TierChoice, *, chosen: bool) -> list[str]:
-    """The banner's level line and the sentences about the level (P3 §5): the reason in the line, then why higher
-    levels are left out, the context's ceiling, the name-only and lowered notices.  *chosen*: the user gave the
-    level (``--tier`` or the saved one) and it is in use."""
-    from flextool.assistant import tiers
-
-    if chosen:
-        why = LEVEL_CHOSEN.format(automatic=tier.automatic_name)
-    else:
-        why = tier.reason
-    lines = tier.lines()
-    if tier.source != "fallback":
-        placement = tier.placement()
-        lines = [line for line in lines if line != placement]
-        if placement.endswith(tiers.NO_HIGHER):
-            lines.insert(0, tiers.NO_HIGHER)
-    return [LEVEL_LINE.format(level=tier.level_name, why=why), *lines]
-
-
-def free_tier_setting(args: argparse.Namespace, settings: Settings) -> bool | None:
-    """The free-plan setting of this session: ``--free-tier``, else the saved one (``None``: automatic)."""
-    flag = getattr(args, "free_tier", None)
-    return settings.free_tier if flag is None else FREE_TIER_FLAG[flag]
-
-
-def _check_address(url: str) -> str:
-    from flextool.assistant.net import BaseUrlRefused, check_base_url
-
-    try:
-        return check_base_url(url)
-    except BaseUrlRefused as exc:
-        raise SetupProblem(str(exc)) from None
-
-
-def choice_from(args: argparse.Namespace, settings: Settings, term: Terminal | None = None) -> Choice | None:
-    """The provider of this session: the flags, then the saved settings of the same provider; ``None`` when no
-    provider is set."""
-    saved = settings.provider
-    preset_id = args.provider or saved.preset
-    if not preset_id:
-        return None
-    preset = PRESETS.get(preset_id)
-    if preset is None:
-        if term is not None:
-            term.say(TEXTS["unknown_saved_provider"].format(preset=preset_id), err=True)
-        return None
-    same = preset_id == saved.preset
-    base_url = args.base_url or (saved.base_url if same else None) or preset.base_url
-    if not base_url:
-        raise SetupProblem(TEXTS["no_address"].format(provider=preset.label))
-    return Choice(preset=preset, base_url=_check_address(base_url), model=args.model or (saved.model if same else None),
-                  tier=args.tier or (saved.tier if same else None), knobs=dict(saved.knobs))
-
-
-def resolve_key(choice: Choice) -> tuple[str, str, str | None]:
-    """``(key or "", where it came from, a note on the keyring)`` of *choice*."""
-    from flextool.assistant import keys
-
-    if choice.session_key:
-        return choice.session_key, "what you typed in this session", None
-    key, source, note = keys.resolve_key(choice.preset, choice.base_url)
-    if key:
-        return key, source.describe(choice.preset), None
-    return "", "", note
-
-
-def connection_for(choice: Choice, route: Route | None = None) -> Connection:
-    """The connection of *choice*; its route from the model name until the probe settles it."""
-    key, source, _note = resolve_key(choice)
-    if route is None:
-        route = endpoint.route_for(choice.preset, choice.base_url, model=choice.model)
-    return Connection(base_url=choice.base_url, model=model_id(choice.preset.id, choice.model or ""), api_key=key,
-                      key_source=source,
-                      knobs=dict(choice.knobs), route=route)
-
-
-def default_backend_factory(verbose: bool) -> BackendFactory:
-    def make(preset: Preset, conn: Connection) -> Backend:
-        from flextool.assistant.llm_adapter import make_backend
-
-        return make_backend(preset, conn, verbose=verbose)
-    return make
-
-
-def _error_text(err: Exception) -> str:
-    from flextool.assistant.llm_errors import LLMError, message_for
-
-    return message_for(err, "terminal") if isinstance(err, LLMError) else str(err)
-
-
-def list_models(choice: Choice, factory: BackendFactory, conn: Connection | None = None) -> list:
-    """The live model list of *choice*'s provider (sends the key, no case data); *conn*: its connection, when the
-    caller already has it."""
-    backend = factory(choice.preset, conn or connection_for(choice))
-    try:
-        return backend.list_models()
-    finally:
-        backend.close()
-
-
-# --- the interactive setup ----------------------------------------------------------------------------------------
-def _ask_number(term: Terminal, count: int) -> int | None:
-    while True:
-        answer = term.read_line(TEXTS["choose_number"])
-        if answer is None or not answer.strip():
-            return None
-        if answer.strip().isdigit() and 1 <= int(answer.strip()) <= count:
-            return int(answer.strip()) - 1
-        term.say(TEXTS["not_a_choice"])
-
-
-def _setup_key(term: Terminal, choice: Choice) -> bool:
-    """Find or ask for the key of *choice*; ``False`` when a needed key was not given."""
-    from flextool.assistant import keys
-
-    preset = choice.preset
-    if not (preset.key_required or preset.key_optional):
-        return True
-    key, source, note = keys.resolve_key(preset, choice.base_url)
-    if key:
-        term.say(TEXTS["key_found"].format(source=source.describe(preset)))
-        return True
-    if note:
-        term.say(note)
-    asked = TEXTS["key_prompt" if preset.key_required else "key_prompt_optional"].format(provider=preset.label)
-    typed = (term.secret(asked) or "").strip()
-    if not typed:
-        if preset.key_required:
-            term.say(TEXTS["key_needed"].format(provider=preset.label))
-            return False
-        return True
-    _store_key(term, preset, choice.base_url, typed, choice)
-    return True
-
-
-def _store_key(term: Terminal, preset: Preset, base_url: str | None, key: str, choice: Choice | None,
-               *, to_file: bool = False) -> bool:
-    """Store *key* in the keyring (or the key file after its warning); a key that cannot be stored is used for
-    this session only (with *choice*)."""
-    from flextool.assistant import keys
-
-    if not to_file:
-        try:
-            source = keys.store_key(preset, base_url, key)
-            term.say(TEXTS["key_stored"].format(source=source.describe(preset)))
-            return True
-        except keys.KeyStoreError as exc:
-            term.say(str(exc))
-    term.say(keys.key_file_warning())
-    answer = term.read_line(TEXTS["key_file_question"])
-    if answer is not None and answer.strip().lower() == "yes":
-        try:
-            source = keys.store_key(preset, base_url, key, to_file=True)
-        except keys.KeyStoreError as exc:
-            term.say(str(exc))
-        else:
-            term.say(TEXTS["key_stored"].format(source=source.describe(preset)))
-            return True
-    if choice is not None:
-        choice.session_key = key
-        term.say(TEXTS["key_session"])
-    return False
-
-
-def _choose_model(term: Terminal, choice: Choice, factory: BackendFactory) -> str | None:
-    from flextool.assistant.llm_errors import LLMError, render
-
-    try:
-        models = list_models(choice, factory)
-    except LLMError as exc:
-        term.say(render("model_list", reason=_error_text(exc).rstrip(".")))
-        models = None
-    if models:
-        from flextool.assistant.providers import shown_models
-
-        shown = set(shown_models(choice.preset, [e.id for e in models]))
-        models = [e for e in models if e.id in shown]
-        term.say(TEXTS["models_head"].format(provider=choice.preset.label))
-        for i, entry in enumerate(models, 1):
-            term.say(f"  {i}. {entry.id}" + (f"  ({entry.note})" if entry.note else ""))
-        answer = term.read_line(TEXTS["model_choice"])
-        if answer is None or not answer.strip():
-            return None
-        text = answer.strip()
-        if text.isdigit() and 1 <= int(text) <= len(models):
-            return models[int(text) - 1].id
-        return text
-    if models is not None:
-        term.say(TEXTS["no_models"].format(provider=choice.preset.label))
-    answer = term.read_line(TEXTS["model_name"])
-    return answer.strip() if answer and answer.strip() else None
-
-
-def interactive_setup(term: Terminal, settings: Settings, factory: BackendFactory,
-                      tier: str | None = None) -> Choice | None:
-    """Choose the provider, its address, key and model in the terminal; offer to save them.  ``None``: stopped."""
-    presets = list(PRESETS.values())
-    term.say(TEXTS["choose_provider"])
-    for i, preset in enumerate(presets, 1):
-        where = " (a model on this computer)" if preset.local else ""
-        term.say(f"  {i}. {preset.label}{where}")
-    index = _ask_number(term, len(presets))
-    if index is None:
-        return None
-    preset = presets[index]
-    base_url = preset.base_url
-    if preset.base_url is None or preset.local:
-        while True:
-            asked = TEXTS["address"].format(default=preset.base_url) if preset.base_url else TEXTS["address_needed"]
-            answer = term.read_line(asked)
-            if answer is None:
-                return None
-            text = answer.strip() or (preset.base_url or "")
-            if not text:
-                continue
-            try:
-                base_url = _check_address(text)
-                break
-            except SetupProblem as exc:
-                term.say(str(exc))
-    assert base_url is not None
-    choice = Choice(preset=preset, base_url=base_url, model=None, tier=tier, knobs=dict(settings.provider.knobs))
-    if not _setup_key(term, choice):
-        return None
-    choice.model = _choose_model(term, choice, factory)
-    if not choice.model:
-        return None
-    answer = term.read_line(TEXTS["save_question"])
-    if answer is not None and answer.strip().lower() == "yes":
-        save_choice(term, settings, choice)
-    return choice
-
-
-def save_choice(term: Terminal, settings: Settings, choice: Choice) -> bool:
-    from flextool.assistant import _files
-    from flextool.assistant.settings import save_settings
-
-    provider = settings.provider
-    provider.preset = choice.preset.id
-    provider.base_url = None if choice.base_url == choice.preset.base_url else choice.base_url
-    provider.model = choice.model
-    provider.tier = choice.tier
-    provider.knobs = dict(choice.knobs)
-    try:
-        save_settings(settings)
-    except (_files.NewerFormat, _files.LockTimeout, OSError) as exc:
-        term.say(TEXTS["save_failed"].format(reason=exc))
-        return False
-    term.say(TEXTS["saved"].format(provider=choice.preset.label, model=choice.model))
-    return True
 
 
 # --- the chat -----------------------------------------------------------------------------------------------------
@@ -1590,3 +955,18 @@ def main(argv: list[str] | None = None, *, backend_factory: BackendFactory | Non
         parser.error("--mcp and --call start from flextool-assistant itself")
     return run(args, parser, backend_factory=backend_factory, terminal=terminal)
 
+
+__all__ = [
+    "Chat",
+    "Choice",
+    "FREE_TIER_FLAG",
+    "HELP",
+    "Renderer",
+    "TEXTS",
+    "Terminal",
+    "WELCOME",
+    "WINDOW_SOURCES",
+    "args_text",
+    "main",
+    "run",
+]

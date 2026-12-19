@@ -15,7 +15,7 @@ import sys
 
 import pytest
 
-from flextool.assistant import chat_cli, cli, endpoint, llm_errors, net, probes, prompt, session, tiers
+from flextool.assistant import _chat_terminal, cli, endpoint, llm_errors, net, probes, prompt, session, tiers
 from flextool.assistant.context import ContextSnapshot, GuiState, ResultRef, ViewerState, gui_snapshot
 from flextool.assistant.tools import orientation
 from flextool.assistant.providers import PRESETS
@@ -70,11 +70,11 @@ def _texts() -> list[tuple[str, str]]:
             if name.isupper() and isinstance(getattr(tiers, name), str)]
     out += [(f"endpoint {name}", getattr(endpoint, name)) for name in dir(endpoint) if name.startswith("INDICATOR_")]
     out += [(f"endpoint {name}", getattr(endpoint, name)) for name in ("NOTICE", "NOTICE_PROXY", "NOTICE_HEADERS")]
-    out += [("chat WELCOME", chat_cli.WELCOME), ("chat HELP", chat_cli.HELP)]
-    out += [(f"chat TEXTS[{k}]", v) for k, v in chat_cli.TEXTS.items()]
-    out += [(f"chat WINDOW_SOURCES[{k}]", v) for k, v in chat_cli.WINDOW_SOURCES.items()]
-    out += [(f"chat {name}", getattr(chat_cli, name)) for name in ("LEVEL_LINE", "LEVEL_CHOSEN")]
-    out += [(f"chat {name}", getattr(chat_cli, name)) for name in dir(chat_cli)
+    out += [("chat WELCOME", _chat_terminal.WELCOME), ("chat HELP", _chat_terminal.HELP)]
+    out += [(f"chat TEXTS[{k}]", v) for k, v in _chat_terminal.TEXTS.items()]
+    out += [(f"chat WINDOW_SOURCES[{k}]", v) for k, v in _chat_terminal.WINDOW_SOURCES.items()]
+    out += [(f"chat {name}", getattr(_chat_terminal, name)) for name in ("LEVEL_LINE", "LEVEL_CHOSEN")]
+    out += [(f"chat {name}", getattr(_chat_terminal, name)) for name in dir(_chat_terminal)
             if name.startswith(("BANNER", "PRIVACY_", "CONTEXT_")) or name in ("WAITING", "THINKING", "TOOL_WAITING")]
     out += [(f"window {name}", getattr(gui_strings, name)) for name in dir(gui_strings)
             if name.isupper() and isinstance(getattr(gui_strings, name), str)]
