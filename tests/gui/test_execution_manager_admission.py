@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 
 import flextool.gui.execution_manager as em
+from flextool.gui.execution_manager import _memory_guard
 from flextool.gui.data_models import ExecutionLimits, ProjectSettings, ScenarioRun
 from flextool.gui.execution_manager import (
     ExecutionJob,
@@ -286,7 +287,7 @@ class TestWarmedBackstop:
         m, wd = self._watchdog(tmp_path)
         job = _scenario(1, "a", JobStatus.RUNNING)
         job.start_time = datetime.now() - timedelta(
-            seconds=em.WARM_TIMEOUT_S + 1
+            seconds=_memory_guard.WARM_TIMEOUT_S + 1
         )
         with m._lock:
             wd._maybe_mark_warmed(job, 100.0)

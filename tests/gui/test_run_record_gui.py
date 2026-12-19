@@ -25,6 +25,7 @@ import pytest
 
 from flextool.cli.cmd_run_flextool import build_parser
 from flextool.gui import execution_manager as em
+from flextool.gui.execution_manager import _commands
 from flextool.gui import main_window as mw
 from flextool.gui.main_window import _scenario_lists
 from flextool.gui.check_tree import CheckTreeController
@@ -42,6 +43,7 @@ STUB = Path(__file__).resolve().parents[1] / "run_record" / "_stub_engine.py"
 @pytest.fixture
 def manager(tmp_path, monkeypatch) -> ExecutionManager:
     monkeypatch.setattr(em, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
+    monkeypatch.setattr(_commands, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
     return ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
 
 
@@ -192,6 +194,7 @@ def test_cleanup_keeps_calling_its_progress_callback_while_it_waits(manager):
 
 def test_the_list_is_refreshed_after_the_record_is_finished(tmp_path, monkeypatch):
     monkeypatch.setattr(em, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
+    monkeypatch.setattr(_commands, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
     folder = tmp_path / "output_parquet" / "scen"
     at_status: list[str] = []
     at_close: list[str] = []

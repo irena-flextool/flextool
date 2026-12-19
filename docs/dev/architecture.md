@@ -637,7 +637,10 @@ settings_io.py                   Load / save GlobalSettings + ProjectSettings.
 data_models.py                   Settings + ScenarioInfo dataclasses.
 input_sources.py                 InputSourceManager (file selection).
 scenario_lists.py                Available / executed scenario managers.
-execution_manager.py             ExecutionManager (threaded subprocess pool).
+execution_manager/               ExecutionManager (threaded subprocess pool): __init__ holds the queue,
+                                 scheduler, workers and controls; _jobs the job model; _memory_guard the
+                                 subprocess wrap, warmed detection and MemoryWatchdog; _aux_stop stops an
+                                 auxiliary job; _commands (mixin) the run and comparison command lines.
 execution_window.py              ExecutionWindow (progress).
 output_actions.py                Plot / export action wiring.
 output_log_window.py             Log display.
