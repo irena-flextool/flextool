@@ -17,29 +17,8 @@ import polars as pl
 from flextool.engine.preprocess._provider_io import (  # noqa: E402
     _cell_str,
     _provider_key,
+    _read_csv,
 )
-
-
-def _read_csv(path: Path, columns: list[str],
-              *,
-              provider: "object | None" = None) -> pl.DataFrame:
-    """Provider-only — Step 2.5 Phase C dropped the disk-fallback arm.
-
-    Returns the Provider's frame sliced to *columns* with positional
-    rename; returns an empty all-Utf8 frame when the Provider misses
-    the key (matches legacy missing-CSV behaviour).
-    """
-    from flextool.engine.preprocess._provider_io import (
-        _provider_lookup_positional,
-    )
-    seeded = _provider_lookup_positional(
-        provider, _provider_key(path), path, columns,
-    )
-    if seeded is not None:
-        return seeded
-    return pl.DataFrame(
-        {c: [] for c in columns}, schema={c: pl.Utf8 for c in columns},
-    )
 
 
 def _drop_blank_rows(df: pl.DataFrame, required_cols: list[str]) -> pl.DataFrame:
@@ -101,22 +80,6 @@ def _rows_to_frame_3(rows: list[tuple[str, str, str]],
 # helpers in ``process_arc_unions``; we keep them local to this module
 # rather than reaching into the legacy module so the native port has no
 # transitive import from preprocessing.
-
-
-def _read_singles_csv(path: Path,
-                       *,
-                       provider: "object | None" = None) -> list[str]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[str] = []
-    for row in df.iter_rows():
-        if not row:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            out.append(c0)
-    return out
 
 
 def _read_pairs_csv(path: Path,

@@ -36,7 +36,15 @@ from typing import Iterable
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import (
+    _cell_str,
+    _provider_key,
+    _read_keyed2_float,
+    _read_keyed3_float,
+    _read_keyed4_float,
+    _read_keyed5_float,
+    _read_singles,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -107,54 +115,6 @@ def stochastic_members(group_entity_csv: Path, group_stochastic_csv: Path, *, pr
                 out.add(c1)
     return out
 
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so dict keys stay byte-identical to
-    the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
-def _read_pd(path: Path,
-              *, provider: "object | None" = None) -> dict[tuple[str, str, str], float]:
-    """4-col frame: (entity, param, period, value)."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
-        if c0 and c1 and c2:
-            try:
-                out[(c0, c1, c2)] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_p(path: Path,
-             *, provider: "object | None" = None) -> dict[tuple[str, str], float]:
-    """3-col frame: (entity, param, value)."""
-    out: dict[tuple[str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            try:
-                out[(c0, c1)] = float(row[2])
-            except (ValueError, TypeError):
-                continue
-    return out
-
 
 def _read_pdt(path: Path,
                *, provider: "object | None" = None) -> dict[tuple[str, str, str, str], float]:
@@ -170,82 +130,6 @@ def _read_pdt(path: Path,
         if c0 and c1 and c2 and c3:
             try:
                 out[(c0, c1, c2, c3)] = float(row[4])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_pt(path: Path,
-              *, provider: "object | None" = None) -> dict[tuple[str, str, str], float]:
-    """4-col frame: (entity, param, time, value)."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
-        if c0 and c1 and c2:
-            try:
-                out[(c0, c1, c2)] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_pbt(path: Path,
-               *, provider: "object | None" = None) -> dict[tuple[str, str, str, str, str], float]:
-    """6-col frame: (entity, param, branch, time_start, time, value)."""
-    out: dict[tuple[str, str, str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 6:
-            continue
-        c = [_cell_str(row[i]) for i in range(5)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2], c[3], c[4])] = float(row[5])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_pd_3(path: Path,
-                *, provider: "object | None" = None) -> dict[tuple[str, str, str, str], float]:
-    """5-col frame: (e1, e2, param, period, value)."""
-    out: dict[tuple[str, str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 5:
-            continue
-        c = [_cell_str(row[i]) for i in range(4)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2], c[3])] = float(row[4])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_pt_3(path: Path,
-                *, provider: "object | None" = None) -> dict[tuple[str, str, str, str], float]:
-    """5-col frame: (e1, e2, param, time, value)."""
-    out: dict[tuple[str, str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 5:
-            continue
-        c = [_cell_str(row[i]) for i in range(4)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2], c[3])] = float(row[4])
             except (ValueError, TypeError):
                 continue
     return out
@@ -319,21 +203,6 @@ def _read_period_branch(path: Path,
         c0, c1 = _cell_str(row[0]), _cell_str(row[1])
         if c0 and c1:
             out.setdefault(c1, []).append(c0)
-    return out
-
-
-def _read_singles(path: Path,
-                   *, provider: "object | None" = None) -> list[str]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[str] = []
-    for row in df.iter_rows():
-        if not row:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            out.append(c0)
     return out
 
 
@@ -1057,8 +926,8 @@ class PdLookup:
         *,
         provider: "object | None" = None,
     ) -> None:
-        self._pd = _read_pd(pd_csv, provider=provider)
-        self._p = _read_p(p_csv, provider=provider)
+        self._pd = _read_keyed3_float(pd_csv, provider=provider)
+        self._p = _read_keyed2_float(p_csv, provider=provider)
         self._branches_for_d = _read_period_branch(period_branch_csv, provider=provider)
 
     def get(self, e: str, param: str, d: str) -> float:
@@ -1146,10 +1015,10 @@ class PdtLookup:
         provider: "object | None" = None,
         branch_time_start_csv: "Path | None" = None,
     ) -> None:
-        self._pbt = _read_pbt(pbt_csv, provider=provider)
-        self._pd = _read_pd(pd_csv, provider=provider)
-        self._pt = _read_pt(pt_csv, provider=provider)
-        self._p = _read_p(p_csv, provider=provider)
+        self._pbt = _read_keyed5_float(pbt_csv, provider=provider)
+        self._pd = _read_keyed3_float(pd_csv, provider=provider)
+        self._pt = _read_keyed3_float(pt_csv, provider=provider)
+        self._p = _read_keyed2_float(p_csv, provider=provider)
         self._pdt = _read_pdt(pdt_csv, provider=provider) if pdt_csv is not None else {}
         self._ts_for_d = _read_pairs_to_dict(period_time_first_csv, key_col=0, provider=provider)
         self._tb_for_d = _read_pairs_to_dict(solve_branch_csv, key_col=0, provider=provider)
@@ -1256,8 +1125,8 @@ class PdtLookupPerSide:
         branch_time_start_csv: "Path | None" = None,
     ) -> None:
         self._pbt = _read_pbt_3(pbt_csv, provider=provider)
-        self._pd = _read_pd_3(pd_csv, provider=provider)
-        self._pt = _read_pt_3(pt_csv, provider=provider)
+        self._pd = _read_keyed4_float(pd_csv, provider=provider)
+        self._pt = _read_keyed4_float(pt_csv, provider=provider)
         self._p = _read_p_3(p_csv, provider=provider)
         self._ts_for_d = _read_pairs_to_dict(period_time_first_csv, key_col=0, provider=provider)
         self._tb_for_d = _read_pairs_to_dict(solve_branch_csv, key_col=0, provider=provider)

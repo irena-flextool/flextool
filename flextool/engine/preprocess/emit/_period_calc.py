@@ -47,7 +47,10 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._constants import HOURS_PER_YEAR
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import (
+    _emit,
+    _read_csv,
+)
 from flextool.engine.preprocess.params._branch import branch_periods_inherit_carry
 from flextool.engine.preprocess.params._discount import _INFL_OFFSET_INV_DEFAULT, _INFL_OFFSET_OPS_DEFAULT
 from flextool.engine.preprocess.params._derived._time import split_period_hours_of
@@ -57,30 +60,6 @@ from flextool.engine.preprocess.params._derived._time import split_period_hours_
 # CSV I/O helpers — same conventions as ``_per_solve`` /
 # ``_lp_scaling``.
 # ---------------------------------------------------------------------------
-
-
-def _read_csv(path: Path, columns: list[str],
-              *, provider: "object | None" = None) -> pl.DataFrame:
-    """Eager-read a tiny flextool CSV via the Provider.
-
-    Returns the Provider's frame sliced to *columns* with positional
-    rename; returns an empty all-``Utf8`` frame when the Provider
-    misses the key.  Step 2.5 Phase C dropped the disk-fallback arm —
-    cascade modules read the Provider only.
-    """
-    from flextool.engine.preprocess._provider_io import (
-        _provider_key,
-        _provider_lookup_positional,
-    )
-    seeded = _provider_lookup_positional(
-        provider, _provider_key(path), path, columns,
-    )
-    if seeded is not None:
-        return seeded
-    return pl.DataFrame(
-        {c: [] for c in columns},
-        schema={c: pl.Utf8 for c in columns},
-    )
 
 
 def scalar_max(csv_path: Path, default: float, *, provider: "object | None" = None) -> float:

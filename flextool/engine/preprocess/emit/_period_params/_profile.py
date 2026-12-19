@@ -10,6 +10,8 @@ from flextool.engine.preprocess._provider_io import (
     _emit,
     _provider_key,
     _read_pairs,
+    _read_pairs_to_dict,
+    _read_triples,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -27,9 +29,7 @@ from flextool.engine.preprocess.emit._vectorize import (
     lift_dict_to_lookup,
 )
 from flextool.engine.preprocess.emit._period_params._common import (
-    _read_pairs_to_dict,
     _read_singles,
-    _read_triples,
     _utf8_frame,
 )
 

@@ -724,7 +724,7 @@ Representative entries:
 | `_pdt_params.py` | The full `pdt_*` family (online indices, varCost frames, …). |
 | `_period_calc.py` | `p_period_share`, `complete_period_share_of_year`, `p_timeline_duration_in_years`. |
 | `_reserve_sets.py` | Reserve-up / reserve-down set machinery for `_reserve.py`. |
-| `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_lookup_positional` (provider-only read with positional column rename), the frame-cell helper `_cell_str` and the pair reader `_read_pairs`. |
+| `_provider_io.py` (in `preprocess/`) | The shared Provider helpers every emitter routes through: `_emit` (register a frame), `_provider_key` (path → key), `_provider_lookup_positional` (provider-only read with positional column rename), the frame-cell helper `_cell_str`, `_read_csv` (positional frame, empty all-Utf8 on a miss) and the native-frame row readers (`_read_singles`, `_read_pairs`, `_read_triples`, `_read_n_col`, `_read_pairs_to_dict`, `_read_keyed_float` … `_read_keyed5_float`).  An emitter imports these; it does not keep a private copy. |
 | `_vectorize.py` | Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying `__eo` / `__to` / `__po` order keys), the dict→lookup lift, the stochastic / parent-period fold, and the `repr()`-based value rendering. |
 
 ### Vectorized per-roll emit

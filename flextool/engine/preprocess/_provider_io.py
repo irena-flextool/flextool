@@ -92,6 +92,60 @@ def _provider_lookup_positional(
     out.columns = columns
     return out
 
+def _read_csv(path: Path, columns: list[str],
+              *, provider: "object | None" = None) -> pl.DataFrame:
+    """The first ``len(columns)`` columns of *path*'s Provider frame, renamed by position to *columns*; an empty
+    all-Utf8 frame on a Provider miss.
+
+    Step 2.5 Phase C dropped the disk-fallback arm.  The
+    canonical-schema empty frame is the documented behaviour when an
+    upstream writer hasn't populated *path*'s key (legacy behaviour
+    for a missing on-disk CSV).
+    """
+    seeded = _provider_lookup_positional(
+        provider, _provider_key(path), path, columns,
+    )
+    if seeded is not None:
+        return seeded
+    return pl.DataFrame(
+        {c: [] for c in columns}, schema={c: pl.Utf8 for c in columns},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Native-frame row readers.
+#
+# These read the in-memory polars frame directly from the Provider via
+# ``provider.get(_provider_key(path))`` instead of round-tripping through
+# CSV text (the former write-CSV + manual ``line.split(",")``
+# path, which had no quoted-field handling).
+#
+# Type-fidelity contract — reproduce *exactly* what the legacy
+# ``line.rstrip("\n").split(",")`` over a ``DataFrame.write_csv``
+# serialisation would have yielded:
+#
+#   * Key columns (single-value entries and dict-key positions) were
+#     split strings.  ``write_csv`` serialises ``null`` → ``""`` and any
+#     scalar (Enum / Int / Float / Utf8) → its string form.  We coerce
+#     each key cell with :func:`_cell_str` (``None`` → ``""``, else
+#     ``str``) and apply the original truthiness guard to the *string*
+#     form so a null cell is skipped (matching the legacy ``if parts[i]``
+#     test) while a literal ``"0"`` is kept.
+#   * Value columns were re-coerced with ``float(...)``.  We apply
+#     ``float(...)`` to the native cell — harmless on an already-float
+#     frame, necessary on an int frame, and identical to the legacy
+#     ``float(str_cell)`` on a stringified-value frame.  A value that
+#     cannot be parsed as a float is skipped: the legacy ``except
+#     ValueError`` is widened to ``except (ValueError, TypeError)`` so a
+#     native ``None`` value cell (``float(None)`` raises ``TypeError``)
+#     is skipped exactly as the legacy ``float("")`` ``ValueError`` was.
+#
+# ``provider.get`` returns data rows only (no header), so there is no
+# header row to skip; an empty / missing frame yields the same empty
+# list / dict the legacy loop produced.
+# ---------------------------------------------------------------------------
+
+
 
 def _cell_str(value: "object | None") -> str:
     """Reproduce a ``csv.reader`` cell string for a native frame value.
@@ -124,10 +178,189 @@ def _read_pairs(path: Path,
     return out
 
 
+def _read_singles(path: Path,
+                  *, provider: "object | None" = None) -> list[str]:
+    """First-column reader → list of non-empty first-column strings."""
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return []
+    out: list[str] = []
+    for row in df.iter_rows():
+        if not row:
+            continue
+        c0 = _cell_str(row[0])
+        if c0:
+            out.append(c0)
+    return out
+
+
+def _read_triples(path: Path,
+                  *, provider: "object | None" = None) -> list[tuple[str, str, str]]:
+    """First-three-column reader → list of (c0, c1, c2) with all three non-empty."""
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return []
+    out: list[tuple[str, str, str]] = []
+    for row in df.iter_rows():
+        if len(row) < 3:
+            continue
+        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
+        if c0 and c1 and c2:
+            out.append((c0, c1, c2))
+    return out
+
+
+def _read_n_col(path: Path, n: int,
+                *, provider: "object | None" = None) -> list[tuple[str, ...]]:
+    """First-*n*-column reader → list of n-tuples with every cell non-empty."""
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return []
+    out: list[tuple[str, ...]] = []
+    for row in df.iter_rows():
+        if len(row) < n:
+            continue
+        cells = tuple(_cell_str(row[i]) for i in range(n))
+        if all(cells):
+            out.append(cells)
+    return out
+
+
+def _read_pairs_to_dict(path: Path, key_col: int,
+                        *, provider: "object | None" = None,
+                        ) -> dict[str, list[str]]:
+    """Two-col frame → {row[key_col]: [row[other_col], ...]} preserving order."""
+    out: dict[str, list[str]] = {}
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return out
+    other_col = 1 - key_col
+    for row in df.iter_rows():
+        if len(row) < 2:
+            continue
+        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
+        if c0 and c1:
+            cells = (c0, c1)
+            out.setdefault(cells[key_col], []).append(cells[other_col])
+    return out
+
+
+def _read_keyed_float(path: Path,
+                      *, provider: "object | None" = None,
+                      ) -> dict[str, float]:
+    """Two-col frame (key, value) → {key: float}."""
+    out: dict[str, float] = {}
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return out
+    for row in df.iter_rows():
+        if len(row) < 2:
+            continue
+        c0 = _cell_str(row[0])
+        if c0:
+            try:
+                out[c0] = float(row[1])
+            except (ValueError, TypeError):
+                continue
+    return out
+
+
+def _read_keyed2_float(path: Path,
+                       *, provider: "object | None" = None,
+                       ) -> dict[tuple[str, str], float]:
+    """Three-col frame (key1, key2, value) → {(k1, k2): float}.
+
+    Malformed or non-numeric rows silently skipped.
+    """
+    out: dict[tuple[str, str], float] = {}
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return out
+    for row in df.iter_rows():
+        if len(row) < 3:
+            continue
+        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
+        if c0 and c1:
+            try:
+                out[(c0, c1)] = float(row[2])
+            except (ValueError, TypeError):
+                continue
+    return out
+
+
+def _read_keyed3_float(path: Path,
+                       *, provider: "object | None" = None,
+                       ) -> dict[tuple[str, str, str], float]:
+    """Four-col frame (k1, k2, k3, value) → {(k1, k2, k3): float}."""
+    out: dict[tuple[str, str, str], float] = {}
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return out
+    for row in df.iter_rows():
+        if len(row) < 4:
+            continue
+        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
+        if c0 and c1 and c2:
+            try:
+                out[(c0, c1, c2)] = float(row[3])
+            except (ValueError, TypeError):
+                continue
+    return out
+
+
+def _read_keyed4_float(path: Path,
+                       *, provider: "object | None" = None) -> dict[tuple[str, str, str, str], float]:
+    """Five-col frame (k1, k2, k3, k4, value) → {(k1, k2, k3, k4): float}."""
+    out: dict[tuple[str, str, str, str], float] = {}
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return out
+    for row in df.iter_rows():
+        if len(row) < 5:
+            continue
+        c = [_cell_str(row[i]) for i in range(4)]
+        if all(c):
+            try:
+                out[(c[0], c[1], c[2], c[3])] = float(row[4])
+            except (ValueError, TypeError):
+                continue
+    return out
+
+
+def _read_keyed5_float(path: Path,
+                       *, provider: "object | None" = None) -> dict[tuple[str, str, str, str, str], float]:
+    """Six-col frame (k1, …, k5, value) → {(k1, …, k5): float}, e.g. (entity, param, branch, time_start, time)."""
+    out: dict[tuple[str, str, str, str, str], float] = {}
+    df = provider.get(_provider_key(path))
+    if df is None:
+        return out
+    for row in df.iter_rows():
+        if len(row) < 6:
+            continue
+        c = [_cell_str(row[i]) for i in range(5)]
+        if all(c):
+            try:
+                out[(c[0], c[1], c[2], c[3], c[4])] = float(row[5])
+            except (ValueError, TypeError):
+                continue
+    return out
+
+
+
 __all__ = [
     "_cell_str",
     "_emit",
     "_provider_key",
     "_provider_lookup_positional",
+    "_read_csv",
+    "_read_keyed2_float",
+    "_read_keyed3_float",
+    "_read_keyed4_float",
+    "_read_keyed5_float",
+    "_read_keyed_float",
+    "_read_n_col",
     "_read_pairs",
+    "_read_pairs_to_dict",
+    "_read_singles",
+    "_read_triples",
 ]

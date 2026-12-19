@@ -10,7 +10,11 @@ import polars as pl
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.preprocess._provider_io import (
     _emit,
+    _read_keyed2_float,
+    _read_keyed3_float,
+    _read_keyed_float,
     _read_pairs,
+    _read_singles,
 )
 from flextool.engine.preprocess.emit._base_steps import (
     base_steps_of_solve_steps,
@@ -19,12 +23,6 @@ from flextool.engine.preprocess.emit._base_steps import (
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
 from flextool.engine.preprocess.emit._vectorize import _render_value_column
-from flextool.engine.preprocess.emit._inflow_scaling._readers import (
-    _read_keyed2_float,
-    _read_keyed3_float,
-    _read_keyed_float,
-    _read_singles,
-)
 from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
 
 

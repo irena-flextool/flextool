@@ -28,7 +28,10 @@ import polars as pl
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._lifetime_roles import NO_REINVESTMENT
 from flextool.engine.preprocess import _provider_keys as K
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import (
+    _emit,
+    _read_csv,
+)
 from flextool.engine.preprocess.params._branch import fan_period_labels
 from flextool.engine.preprocess.params._cohorts import eol_methods_of
 from flextool.engine.preprocess.params._derived._periods import _expand_invest_branch_periods
@@ -56,26 +59,6 @@ _DIVEST_PERIOD_METHODS: frozenset[str] = frozenset((
 # ---------------------------------------------------------------------------
 # CSV I/O helpers — same conventions as _leaf_sets / _mid_sets.
 # ---------------------------------------------------------------------------
-
-
-def _read_csv(path: Path, columns: list[str],
-              *, provider: "object | None" = None) -> pl.DataFrame:
-    """Provider-only — returns an empty all-Utf8 frame on Provider miss.
-    Step 2.5 Phase C dropped the disk-fallback arm.
-    """
-    from flextool.engine.preprocess._provider_io import (
-        _provider_key,
-        _provider_lookup_positional,
-    )
-    seeded = _provider_lookup_positional(
-        provider, _provider_key(path), path, columns,
-    )
-    if seeded is not None:
-        return seeded
-    return pl.DataFrame(
-        {c: [] for c in columns},
-        schema={c: pl.Utf8 for c in columns},
-    )
 
 
 def _to_utf8_frame(

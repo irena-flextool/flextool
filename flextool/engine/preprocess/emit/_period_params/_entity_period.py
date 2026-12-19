@@ -12,6 +12,7 @@ from flextool.engine.preprocess._provider_io import (
     _emit,
     _provider_key,
     _read_pairs,
+    _read_triples,
 )
 from flextool.engine.preprocess.emit._vectorize import (
     build_entity_dt_grid,
@@ -20,7 +21,6 @@ from flextool.engine.preprocess.emit._vectorize import (
 )
 from flextool.engine.preprocess.emit._period_params._common import (
     _read_singles,
-    _read_triples,
     _utf8_frame,
 )
 
@@ -570,21 +570,6 @@ def emit_pssdt_varCost_filters(
 
 # ---- write_ed_period_params (mod L1252-1255 family, ed_*_period) ----------
 
-def _read_ed_pairs(path: Path,
-                   *, provider: "object | None" = None,
-                   ) -> list[tuple[str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
-    return out
-
 
 def _ed_period_compute(
     src_pairs: list[tuple[str, str]],
@@ -643,10 +628,10 @@ def _ed_period_inputs(input_dir: Path, solve_data_dir: Path,
     node_set = frozenset(
         _read_singles(input_dir / "node.csv", provider=provider)
     )
-    ed_invest_pairs = _read_ed_pairs(
+    ed_invest_pairs = _read_pairs(
         solve_data_dir / "ed_invest.csv", provider=provider,
     )
-    ed_divest_pairs = _read_ed_pairs(
+    ed_divest_pairs = _read_pairs(
         solve_data_dir / "ed_divest.csv", provider=provider,
     )
     return pp, pn, process_set, node_set, ed_invest_pairs, ed_divest_pairs

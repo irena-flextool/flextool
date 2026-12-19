@@ -9,7 +9,10 @@ from flextool.engine.preprocess._provider_io import (
     _cell_str,
     _emit,
     _provider_key,
+    _read_keyed2_float,
+    _read_keyed5_float,
     _read_pairs,
+    _read_pairs_to_dict,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -18,7 +21,6 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     _check_pre_reveal_reads_have_forecast,
     _check_forecast_covers_horizon,
     _check_ungrouped_reads_have_realized_branch,
-    _read_pbt,
     fold_over_tiers,
     inherit_pd_branch_periods,
     read_fan_for_d,
@@ -33,7 +35,6 @@ from flextool.engine.preprocess.emit._vectorize import (
     lift_dict_to_lookup,
 )
 from flextool.engine.preprocess.emit._period_params._common import (
-    _read_pairs_to_dict,
     _read_singles,
     _utf8_frame,
 )
@@ -67,29 +68,6 @@ _GROUP_PARAM_DEFAULT_5000: frozenset[str] = frozenset((
 ))
 
 
-def _read_p_2(path: Path,
-              *, provider: "object | None" = None,
-              ) -> dict[tuple[str, str], float]:
-    """Read a 3-col CSV ``(key1, key2, value)`` into a dict.
-
-    Mirrors legacy ``_read_p_2`` (entity_period_calc_params.py L1965).
-    """
-    out: dict[tuple[str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            try:
-                out[(c0, c1)] = float(row[2])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
 def _read_pd_2(path: Path,
                *, provider: "object | None" = None,
                ) -> dict[tuple[str, str, str], float]:
@@ -108,7 +86,6 @@ def _read_pd_2(path: Path,
             except (ValueError, TypeError):
                 continue
     return out
-
 
 
 def _inherit_pd_2_branch_periods(pd_: dict, dt: "list[tuple[str, str]]", solve_data_dir: Path,
@@ -156,7 +133,7 @@ def derive_pdGroup(input_dir: Path, solve_data_dir: Path,
       5. ``0``.
     """
     pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
-    p_g = _read_p_2(input_dir / "p_group.csv", provider=provider)
+    p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
     branches_for_d = _read_branches_for_d(
         solve_data_dir / "period__branch.csv", provider=provider,
     )
@@ -232,7 +209,7 @@ def derive_pdGroup_vectorized(input_dir: Path, solve_data_dir: Path,
     re-expanding to every output row.
     """
     pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
-    p_g = _read_p_2(input_dir / "p_group.csv", provider=provider)
+    p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
     branches_for_d = _read_branches_for_d(
         solve_data_dir / "period__branch.csv", provider=provider,
     )
@@ -358,7 +335,7 @@ def derive_pdtGroup(input_dir: Path, solve_data_dir: Path,
     """
     pt_g = _read_pd_2(solve_data_dir / "pt_group.csv", provider=provider)  # same (k1, k2, k3, v) shape
     pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
-    p_g = _read_p_2(input_dir / "p_group.csv", provider=provider)
+    p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
     groups = _read_singles(input_dir / "group.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
     pd_g = _inherit_pd_2_branch_periods(pd_g, dt, solve_data_dir, key_cols=["group", "param", "period"],
@@ -413,7 +390,7 @@ def derive_pdtGroup_vectorized(input_dir: Path, solve_data_dir: Path,
     """
     pt_g = _read_pd_2(solve_data_dir / "pt_group.csv", provider=provider)
     pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
-    p_g = _read_p_2(input_dir / "p_group.csv", provider=provider)
+    p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
     groups = _read_singles(input_dir / "group.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
     pd_g = _inherit_pd_2_branch_periods(pd_g, dt, solve_data_dir, key_cols=["group", "param", "period"],
@@ -481,7 +458,7 @@ class _CommodityFold:
                  *, provider: "object | None") -> None:
         read = set(commodities) - set(_read_singles(solve_data_dir / "commodity_with_ladder.csv",
                                                     provider=provider))
-        self.pbt = {k: v for k, v in _read_pbt(solve_data_dir / "pbt_commodity.csv", provider=provider).items()
+        self.pbt = {k: v for k, v in _read_keyed5_float(solve_data_dir / "pbt_commodity.csv", provider=provider).items()
                     if k[0] in read}
         self.stoch: set[str] = set()
         self.ts_for_d: dict[str, list[str]] = {}
@@ -535,7 +512,7 @@ def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
     """
     pt = _read_pd_2(solve_data_dir / "pt_commodity.csv", provider=provider)
     pd_ = _read_pd_2(input_dir / "pd_commodity.csv", provider=provider)
-    p = _read_p_2(input_dir / "p_commodity.csv", provider=provider)
+    p = _read_keyed2_float(input_dir / "p_commodity.csv", provider=provider)
     commodities = _read_singles(input_dir / "commodity.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
     pd_ = _inherit_pd_2_branch_periods(pd_, dt, solve_data_dir,
@@ -588,7 +565,7 @@ def derive_pdtCommodity_vectorized(input_dir: Path, solve_data_dir: Path,
     """
     pt = _read_pd_2(solve_data_dir / "pt_commodity.csv", provider=provider)
     pd_ = _read_pd_2(input_dir / "pd_commodity.csv", provider=provider)
-    p = _read_p_2(input_dir / "p_commodity.csv", provider=provider)
+    p = _read_keyed2_float(input_dir / "p_commodity.csv", provider=provider)
     commodities = _read_singles(input_dir / "commodity.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
     pd_ = _inherit_pd_2_branch_periods(pd_, dt, solve_data_dir,

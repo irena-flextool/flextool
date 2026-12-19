@@ -23,8 +23,14 @@ from typing import TYPE_CHECKING
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
+    _cell_str,
     _emit,
     _provider_key,
+    _read_keyed2_float,
+    _read_keyed_float,
+    _read_pairs,
+    _read_singles,
+    _read_triples,
 )
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess._provider_translators import read_handoff_frame
@@ -89,102 +95,6 @@ def _ed_value_frame(
 # header row to skip; an empty / missing frame yields the same empty
 # output the legacy loop produced.
 # ---------------------------------------------------------------------------
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so dict keys / structural strings stay
-    byte-identical to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[str] = []
-    for row in df.iter_rows():
-        if not row:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            out.append(c0)
-    return out
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
-    return out
-
-
-def _read_triples(path: Path,
-                  *, provider: "object | None" = None) -> list[tuple[str, str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
-        if c0 and c1 and c2:
-            out.append((c0, c1, c2))
-    return out
-
-
-def _load_ed_value_csv(path: Path,
-                       *, provider: "object | None" = None,
-                       ) -> dict[tuple[str, str], float]:
-    """``[entity, period, value]`` (data rows) → ``{(e, d): v}``."""
-    out: dict[tuple[str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            try:
-                out[(c0, c1)] = float(row[2])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _load_e_value_csv(path: Path,
-                      *, provider: "object | None" = None,
-                      ) -> dict[str, float]:
-    """``[entity, value]`` (data rows) → ``{e: v}``."""
-    out: dict[str, float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            try:
-                out[c0] = float(row[1])
-            except (ValueError, TypeError):
-                continue
-    return out
 
 
 def _load_param_value_at(
@@ -310,7 +220,6 @@ def emit_existing_capacity(input_dir: Path, solve_data_dir: Path, *, provider) -
                        schema={"entity": pl.Utf8, "p_entity_invested": pl.Utf8}))
 
 
-
 # ---------------------------------------------------------------------------
 # write_p_entity_capacity_max_chain — mod L1699-1764 (4 cascading entity-
 # capacity ceiling params).
@@ -338,21 +247,21 @@ def _compute_p_entity_capacity_max_chain(
         _read_singles(solve_data_dir / "period_in_use_set.csv", provider=provider)
     )
 
-    all_existing = _load_ed_value_csv(solve_data_dir / "p_entity_all_existing.csv",
+    all_existing = _read_keyed2_float(solve_data_dir / "p_entity_all_existing.csv",
                                        provider=provider)
-    cum_max_cap = _load_ed_value_csv(solve_data_dir / "ed_cumulative_max_capacity.csv",
+    cum_max_cap = _read_keyed2_float(solve_data_dir / "ed_cumulative_max_capacity.csv",
                                       provider=provider)
     # As in `_derived/_invest_sets.py`: entities that author
     # cumulative_max_capacity at all (any period) — an entity absent here never set the
     # parameter, as opposed to an authored-but-zero value.
     cmc_authors = {e for (e, _d) in cum_max_cap}
-    invest_max_period = _load_ed_value_csv(
+    invest_max_period = _read_keyed2_float(
         solve_data_dir / "ed_invest_max_period.csv",
         provider=provider,
     )
-    unitsize = _load_e_value_csv(solve_data_dir / "p_entity_unitsize.csv",
+    unitsize = _read_keyed_float(solve_data_dir / "p_entity_unitsize.csv",
                                   provider=provider)
-    e_invest_max_total = _load_e_value_csv(
+    e_invest_max_total = _read_keyed_float(
         solve_data_dir / "e_invest_max_total.csv",
         provider=provider,
     )

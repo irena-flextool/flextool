@@ -18,31 +18,16 @@ from pathlib import Path
 
 import polars as pl
 
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import (
+    _emit,
+    _read_csv,
+)
 from flextool.engine.preprocess.emit._vectorize import _render_value_column
 
 
 # ---------------------------------------------------------------------------
 # CSV I/O helpers — same conventions as ``_per_solve``.
 # ---------------------------------------------------------------------------
-
-
-def _read_csv(path: Path, columns: list[str],
-              *, provider: "object | None" = None) -> pl.DataFrame:
-    """Provider-only — Step 2.5 Phase C dropped the disk-fallback arm."""
-    from flextool.engine.preprocess._provider_io import (
-        _provider_key,
-        _provider_lookup_positional,
-    )
-    seeded = _provider_lookup_positional(
-        provider, _provider_key(path), path, columns,
-    )
-    if seeded is not None:
-        return seeded
-    return pl.DataFrame(
-        {c: [] for c in columns},
-        schema={c: pl.Utf8 for c in columns},
-    )
 
 
 def _read_singles(path: Path,

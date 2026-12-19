@@ -46,7 +46,10 @@ import polars as pl
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
 from flextool.engine.preprocess.params._coarse import coarse_membership_warnings, warn_coarse_membership
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import (
+    _cell_str,
+    _emit,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -967,18 +970,6 @@ def emit_block_data(
 # ---------------------------------------------------------------------------
 # Orchestration hook
 # ---------------------------------------------------------------------------
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so the row-of-strings shape stays
-    byte-identical to the legacy CSV round-trip the block-assembly code
-    indexes positionally and compares against.
-    """
-    return "" if value is None else str(value)
 
 
 def _read_input_rows(

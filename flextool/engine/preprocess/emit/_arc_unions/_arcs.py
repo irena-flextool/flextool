@@ -11,14 +11,14 @@ from flextool.engine.preprocess._provider_io import (
     _cell_str,
     _emit,
     _provider_key,
+    _read_csv,
+    _read_singles,
 )
 from flextool.engine.preprocess.emit._arc_unions._common import (
     _drop_blank_rows,
-    _read_csv,
     _read_n_col_csv,
     _read_n_col_rows,
     _read_pairs_csv,
-    _read_singles_csv,
     _rows_to_frame,
 )
 
@@ -748,10 +748,10 @@ def derive_p_storage_state_reference_price(
                     except (ValueError, TypeError):
                         continue
 
-    nodes_state = _read_singles_csv(
+    nodes_state = _read_singles(
         solve_data_dir / "nodeState.csv", provider=provider,
     )
-    period_in_use = _read_singles_csv(
+    period_in_use = _read_singles(
         solve_data_dir / "period_in_use_set.csv", provider=provider,
     )
 

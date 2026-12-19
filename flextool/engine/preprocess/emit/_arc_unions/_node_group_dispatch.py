@@ -6,12 +6,12 @@ from pathlib import Path
 import polars as pl
 from flextool.engine.preprocess._provider_io import (
     _emit,
+    _read_singles,
 )
 from flextool.engine.preprocess.emit._arc_unions._common import (
     _read_n_col_csv,
     _read_n_col_rows,
     _read_pairs_csv,
-    _read_singles_csv,
     _read_singles_list,
     _rows_to_frame,
     _rows_to_frame_2,
@@ -102,16 +102,16 @@ def _compute_node_group_dispatch_sets(
     """One shared scan; returns ``{filename → (header, rows)}`` for the
     12 nodeGroupDispatch CSVs.
     """
-    ngd = _read_singles_csv(
+    ngd = _read_singles(
         input_dir / "nodeGroupDispatch.csv", provider=provider,
     )
-    fag = frozenset(_read_singles_csv(
+    fag = frozenset(_read_singles(
         input_dir / "flowAggregator.csv", provider=provider,
     ))
-    p_unit = frozenset(_read_singles_csv(
+    p_unit = frozenset(_read_singles(
         input_dir / "process_unit.csv", provider=provider,
     ))
-    p_conn = frozenset(_read_singles_csv(
+    p_conn = frozenset(_read_singles(
         input_dir / "process_connection.csv", provider=provider,
     ))
 

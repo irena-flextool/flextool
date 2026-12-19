@@ -71,7 +71,10 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import (
+    _cell_str,
+    _provider_key,
+)
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -97,17 +100,6 @@ from flextool.engine.input._solve_step_aggregation import aggregate_if_active
 # ContextVar) when this is ``None``, so substrate sites pick up
 # activation set by ``load_flextool`` automatically.
 _enums: "dict | None" = None
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so dict keys/values stay byte-identical
-    to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
 
 
 def _provider_has_key(provider, path: "Path") -> bool:

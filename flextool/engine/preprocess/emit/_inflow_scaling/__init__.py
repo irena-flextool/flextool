@@ -51,7 +51,6 @@ parity with the legacy emitter.
 
 Modules:
 
-* ``_readers`` — the native-frame row readers (also read by the energy-margin emitters).
 * ``_frames`` — the row-wise oracle ``_compute_inflow_scaling_frames``, its vectorized twin and
   ``emit_node_inflow_scaling_params``.
 * ``_diagnostics`` — the ``f`` annualisation-divergence diagnostic.
@@ -64,14 +63,10 @@ from flextool.engine.preprocess.emit._inflow_scaling._frames import (
     _compute_inflow_scaling_frames_vectorized,
     emit_node_inflow_scaling_params,
 )
-from flextool.engine.preprocess.emit._inflow_scaling._readers import (
-    _read_keyed_float,
-)
 
 __all__ = [
     "_compute_inflow_scaling_diagnostics",
     "_compute_inflow_scaling_frames",
     "_compute_inflow_scaling_frames_vectorized",
-    "_read_keyed_float",
     "emit_node_inflow_scaling_params",
 ]

@@ -50,8 +50,15 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
+    _cell_str,
     _emit,
     _provider_key,
+    _read_keyed4_float,
+    _read_keyed5_float,
+    _read_n_col,
+    _read_pairs,
+    _read_pairs_to_dict,
+    _read_singles,
 )
 from flextool.engine.preprocess._reserve_methods import demanded_reserves
 from flextool.engine.preprocess.emit._pdt_lookup import (
@@ -120,84 +127,6 @@ def _to_utf8_frame(
 # ---------------------------------------------------------------------------
 
 
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a CSV cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; the legacy ``line.split(",")`` then
-    read those strings back.  Mirror that here so dict keys / structural
-    strings stay byte-identical to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    """First-column reader (data rows only)."""
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[str] = []
-    for row in df.iter_rows():
-        if not row:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            out.append(c0)
-    return out
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    """First-two-column reader (data rows only)."""
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
-    return out
-
-
-def _read_n_col(path: Path, n: int,
-                *, provider: "object | None" = None) -> list[tuple[str, ...]]:
-    """First-n-column reader; rows with any empty key skipped."""
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, ...]] = []
-    for row in df.iter_rows():
-        if len(row) < n:
-            continue
-        cells = tuple(_cell_str(row[i]) for i in range(n))
-        if all(cells):
-            out.append(cells)
-    return out
-
-
-def _read_pairs_to_dict(path: Path, key_col: int,
-                        *, provider: "object | None" = None,
-                        ) -> dict[str, list[str]]:
-    """Two-col frame → {row[key_col]: [row[other_col], ...]} preserving order."""
-    out: dict[str, list[str]] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    other_col = 1 - key_col
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            cells = (c0, c1)
-            out.setdefault(cells[key_col], []).append(cells[other_col])
-    return out
-
-
 def _read_pbt_reserve(
     path: Path,
     *, provider: "object | None" = None,
@@ -216,49 +145,6 @@ def _read_pbt_reserve(
         if all(c):
             try:
                 out[(c[0], c[1], c[2], c[3], c[4], c[5], c[6])] = float(row[7])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_pt_reserve(
-    path: Path,
-    *, provider: "object | None" = None,
-) -> dict[tuple[str, str, str, str, str], float]:
-    """``pt_reserve__upDown__group.csv`` →
-    {(r, ud, g, param, t): float}."""
-    out: dict[tuple[str, str, str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 6:
-            continue
-        c = [_cell_str(row[i]) for i in range(5)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2], c[3], c[4])] = float(row[5])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_p_reserve(
-    path: Path,
-    *, provider: "object | None" = None,
-) -> dict[tuple[str, str, str, str], float]:
-    """``p_reserve__upDown__group.csv`` → {(r, ud, g, param): float}."""
-    out: dict[tuple[str, str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 5:
-            continue
-        c = [_cell_str(row[i]) for i in range(4)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2], c[3])] = float(row[4])
             except (ValueError, TypeError):
                 continue
     return out
@@ -340,10 +226,10 @@ def derive_pdtReserve_upDown_group(
     pbt = _read_pbt_reserve(
         solve_data_dir / "pbt_reserve__upDown__group.csv", provider=provider,
     )
-    pt = _read_pt_reserve(
+    pt = _read_keyed5_float(
         solve_data_dir / "pt_reserve__upDown__group.csv", provider=provider,
     )
-    p = _read_p_reserve(
+    p = _read_keyed4_float(
         input_dir / "p_reserve__upDown__group.csv", provider=provider,
     )
 
@@ -492,7 +378,7 @@ def _compute_process_reserve_active(
     )
     prun_set = set(prun)
     ratios: dict[tuple[str, str, str, str], dict[str, float]] = {}
-    for (p, r, ud, n, param), v in _read_p_process_reserve(
+    for (p, r, ud, n, param), v in _read_keyed5_float(
         input_dir / "p_process__reserve__upDown__node.csv", provider=provider,
     ).items():
         if param in ("increase_reserve_ratio", "large_failure_ratio") \
@@ -503,7 +389,7 @@ def _compute_process_reserve_active(
         group_methods=group_methods,
         group_nodes=group_nodes,
         relationship_ratios=ratios,
-        group_ratios={(r, ud, g): v for (r, ud, g, param), v in _read_p_reserve(
+        group_ratios={(r, ud, g): v for (r, ud, g, param), v in _read_keyed4_float(
             input_dir / "p_reserve__upDown__group.csv", provider=provider,
         ).items() if param == "increase_reserve_ratio"},
     )
@@ -548,28 +434,6 @@ def emit_process_reserve_upDown_node_active_and_prundt(
 # ---------------------------------------------------------------------------
 
 
-def _read_p_process_reserve(
-    path: Path,
-    *, provider: "object | None" = None,
-) -> dict[tuple[str, str, str, str, str], float]:
-    """``p_process__reserve__upDown__node.csv`` →
-    {(process, reserve, upDown, node, param): float}."""
-    out: dict[tuple[str, str, str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 6:
-            continue
-        c = [_cell_str(row[i]) for i in range(5)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2], c[3], c[4])] = float(row[5])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
 def _compute_reserve_filters(
     input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None,
@@ -582,7 +446,7 @@ def _compute_reserve_filters(
     """Shared scan of the four reserve-filter frames.  All value cells
     pre-stringified via ``repr(float(v))``.
     """
-    p_prn = _read_p_process_reserve(
+    p_prn = _read_keyed5_float(
         input_dir / "p_process__reserve__upDown__node.csv", provider=provider,
     )
     active = _read_n_col(
